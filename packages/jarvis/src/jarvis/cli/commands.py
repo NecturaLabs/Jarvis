@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from jarvis import __version__, cliout, config, paths
 from jarvis.agent import Hooks
-from jarvis.client import build_info, gate
+from jarvis.client import build_info, coding, gate
 from jarvis.client import client as remote_client
 from jarvis.client import creds as creds_mod
 from jarvis.client.cli import (
@@ -239,6 +239,10 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
     ]
     folder = Path(args.folder).expanduser().resolve() if args.folder else Path.cwd().resolve()
     read_only = bool(getattr(args, "read_only", False))
+    if not read_only:
+        tool_names.extend(["redact_xlsx", "redact_docx", "edit_document", "create_document"])
+    if not read_only and gate.pdf_available():
+        tool_names.append("redact_pdf")
     if read_only or not gate.preview_browser(folder):
         tool_names = [name for name in tool_names if not name.startswith("preview_")]
     if read_only:
@@ -261,7 +265,8 @@ def cmd_tools(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         }
         tool_names = [name for name in tool_names if name in readable]
     classes = config.load().boundaries.classes
-    tool_names = [name for name in tool_names if classes.get(name) != "deny"]
+    denied = frozenset(name for name, value in classes.items() if value == "deny")
+    tool_names = coding.available_tools(tool_names, denied)
     args.tools_answer = {"tools": tool_names, "count": len(tool_names)}
     for name in tool_names:
         print(name)

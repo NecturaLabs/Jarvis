@@ -76,7 +76,14 @@ def direct(command: str) -> list[str]:
     Raises:
         ValueError: the command is blank or contains shell syntax.
     """
-    if any(c in command for c in "|;&<>\n`$"):
+    controls = "|;&<>\n`$"
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=controls)
+    lexer.commenters = ""
+    lexer.whitespace_split = True
+    lexer.whitespace = " \t\r"
+    if any(c in command for c in "`$\n") or any(
+        token and all(char in controls for char in token) for token in lexer
+    ):
         raise ValueError(
             "Run one executable per check. Send separate calls for chained commands or pipelines."
         )

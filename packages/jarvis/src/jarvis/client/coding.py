@@ -37,25 +37,55 @@ def settings(cfg: config.Config, effort: config.Effort) -> config.ChatConfig:
     )
 
 
+_SERVICES = {
+    "music": ("spotify_", "Spotify"),
+    "workspace": ("workspace_", "remote files"),
+    "artifacts": ("artifact_", "remote documents"),
+    "guides": ("read_guide", "design, UI checks, repairs, linting and documentation"),
+    "preview": ("preview_", "isolated local browser"),
+}
+
+
+def available_tools(names: list[str], denied: frozenset[str]) -> list[str]:
+    """Omit groups with no loader and controls that cannot open a browser."""
+    if denied.intersection({"read_file", "write_file", "run_command"}):
+        denied |= {
+            "redact_pdf",
+            "redact_docx",
+            "redact_xlsx",
+            "edit_document",
+            "create_document",
+        }
+    optional = tuple(prefix for prefix, _ in _SERVICES.values())
+    kept = [
+        name
+        for name in names
+        if name not in denied
+        and not ("use_tools" in denied and name.startswith(optional))
+        and not ("preview_open" in denied and name.startswith("preview_"))
+    ]
+    if "use_tools" in kept and not any(n.startswith(optional) for n in kept):
+        kept.remove("use_tools")
+    return kept
+
+
 def project_registry(
     ops: list[Operation], *, cleanup: tuple[Callable[[], None], ...] = ()
 ) -> Registry:
     """Keep project tools ready while loading optional service schemas on demand."""
-    services = {"music": "spotify_", "workspace": "workspace_", "artifacts": "artifact_"}
-    if any(op.name == "read_guide" for op in ops):
-        services["guides"] = "read_guide"
-    if any(op.name == "preview_open" for op in ops):
-        services["preview"] = "preview_"
+    services = {
+        name: prefix
+        for name, (prefix, _) in _SERVICES.items()
+        if any(op.name.startswith(prefix) for op in ops)
+    }
+    if not services:
+        core = ToolGroup(CORE_NAME, "Project tools", tuple(op.name for op in ops))
+        return Registry(ops, groups=(core,), client=True, resets=cleanup, leaves=cleanup)
     load = Operation(
         "use_tools",
-        "Load optional tools before calling them: music for Spotify, workspace for remote "
-        "files, artifacts for remote documents."
-        + (
-            " Guides cover design, UI checks, repairs and documentation."
-            if "guides" in services
-            else ""
-        )
-        + (" Preview controls an isolated local build." if "preview" in services else ""),
+        "Load optional tools before calling them. "
+        + ". ".join(f"{name} for {_SERVICES[name][1]}" for name in services)
+        + ".",
         {
             "type": "object",
             "properties": {

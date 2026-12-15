@@ -1,5 +1,7 @@
 """Client requests cross the shared gate, including failures before the operation runs."""
 
+import base64
+import io
 import json
 import os
 import sys
@@ -11,6 +13,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from PIL import Image
 
 from jarvis import config
 from jarvis.agent import Hooks
@@ -1673,6 +1676,7 @@ def test_denied_edit_removes_unusable_command_from_next_request_step(
     offered = runtime.model.chat.call_args.args[1]
     names = {tool["function"]["name"] for tool in offered}
     assert "run_command" not in names
+    assert not names.intersection({"serve_site", "web_search", "reddit_search", "web_read"})
     assert "read_file" in names
     drive(runtime, ("run_command", {"command": "echo next"}))
     assert runtime.gate.journal.actions[-1]["status"] == "ok"
@@ -2152,6 +2156,8 @@ def test_write_schema_budgets_parts_before_generation(runtime: ClientRuntime) ->
     write = runtime.registry.get("write_file")
     assert write
     assert "append" in write.description
+    assert '"mode":"append"' in write.description
+    assert '"mode":"create"' in write.description
     offered = write.tool_schema()["function"]["parameters"]
     assert offered["properties"]["content"]["maxLength"] <= 3000
     with pytest.raises(ArgumentError, match="too long"):
@@ -2270,6 +2276,12 @@ def test_frontend_guide_requests_loopback_and_port_allocation(runtime: ClientRun
     assert "127.0.0.1" in content
     assert "port: 0" in content
     assert "server.port" in content
+    assert "example.com" in content
+    assert "invented URLs" in content
+    assert "sticky" in content
+    assert "scroll-margin" in content
+    for requirement in ("semantic HTML", "local assets", "placeholder links", "serve_site"):
+        assert requirement in content
 
 
 def test_write_chunks_keep_utf8_and_line_boundaries() -> None:
@@ -2297,3 +2309,571 @@ def test_interrupted_chunk_never_publishes_partial_file(
     assert any(call.text and not call.ok for call in calls)
     assert target.read_bytes() == original
     assert not list(runtime.folder.glob(".jarvis-*"))
+
+
+def test_preview_accepts_references_as_displayed(runtime: ClientRuntime) -> None:
+    op = runtime.registry.get("preview_interact")
+    assert op
+    for ref in ("e28", "@e28"):
+        validate_args(op, {"handle": "1" * 16, "action": "click", "ref": ref})
+    with pytest.raises(ArgumentError):
+        validate_args(op, {"handle": "1" * 16, "action": "click", "ref": "e12suffix"})
+
+
+@pytest.mark.parametrize("mode", ["ask", "auto", "yolo"])
+def test_interactive_site_uses_approval_and_stops_on_exit(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    monkeypatch.setattr("jarvis.client.runtime.site_runtime", lambda _: "/tools/bun")
+    server = Mock()
+    server.poll.return_value = None
+    start = Mock(return_value=(server, 54321))
+    monkeypatch.setattr("jarvis.client.preview.start_site", start)
+    client = build_tester_runtime(
+        runtime.folder,
+        yolo=mode == "yolo",
+        options=RuntimeOptions(
+            channel="interactive",
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+        ),
+    )
+    site = runtime.folder / "public"
+    site.mkdir()
+    (site / "index.html").write_text("hello")
+    approve = Mock(return_value="y")
+    client.gate.confirm_command = approve
+    if mode == "ask":
+        client.gate.confirm_edit = lambda _: True
+    shown = drive(client, ("serve_site", {"path": "public"}))
+    assert any(c.ok and c.text and "http://127.0.0.1:54321/" in c.text for c in shown)
+    assert approve.call_count == int(mode != "yolo")
+    start.assert_called_once()
+    client.agent.release_operations()
+    server.terminate.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["read-only", "editor", "one-shot", "no-project", "no-command", "no-preview", "denied"],
+)
+def test_site_is_only_offered_in_authorized_interactive_sessions(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, scenario: str
+) -> None:
+    monkeypatch.setattr("jarvis.client.runtime.site_runtime", lambda _: "/tools/bun")
+    deny = {"no-command": "run_command", "no-preview": "preview_open", "denied": "serve_site"}.get(
+        scenario
+    )
+    cfg = config.Config.model_validate({"boundaries": {"classes": {deny: "deny"} if deny else {}}})
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        options=RuntimeOptions(
+            channel=scenario if scenario in {"one-shot", "editor"} else "interactive",
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+            project_access=scenario != "no-project",
+            read_only=scenario == "read-only",
+        ),
+    )
+    assert client.registry.get("serve_site") is None
+
+
+def test_site_rechecks_trust_denial_and_public_contents(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jarvis.client.runtime.site_runtime", lambda _: "/tools/bun")
+    start = Mock()
+    monkeypatch.setattr("jarvis.client.preview.start_site", start)
+    client = build_tester_runtime(
+        runtime.folder,
+        options=RuntimeOptions(
+            channel="interactive",
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+        ),
+    )
+    op = client.registry.get("serve_site")
+    assert op
+    for invalid in ({}, {"path": ".", "port": 1}, {"path": ".", "host": "example.org"}):
+        with pytest.raises(ArgumentError):
+            validate_args(op, invalid)
+    site = client.folder / "public"
+    site.mkdir()
+    (site / "index.html").write_text("hi")
+    assert not op.run({"path": "public"}).ok
+    client.gate.yolo = True
+    with request_scope(foreign=False) as req:
+        req.blocked.add("write_file")
+        assert not op.run({"path": "public"}).ok
+    client.gate.allowed = lambda: False
+    assert not op.run({"path": "public"}).ok
+    client.gate.allowed = lambda: True
+    (site / "private.txt").write_text("private")
+    assert not op.run({"path": "public"}).ok
+    assert not op.run({"path": ".."}).ok
+    start.assert_not_called()
+
+
+def test_preview_accepts_broken_anchor_metric(runtime: ClientRuntime) -> None:
+    inspect = runtime.registry.get("preview_inspect")
+    assert inspect
+    opened = runtime.registry.get("preview_open")
+    assert opened
+    assert "one call at a time" in opened.description
+    assert "plain HTML" in inspect.description
+    args = {"handle": "f" * 16, "metric": "brokenAnchorCount"}
+    assert validate_args(inspect, args) == args
+    example = {**args, "metric": "exampleLinkCount"}
+    assert validate_args(inspect, example) == example
+
+
+def test_exact_edit_of_own_new_file_uses_only_matching_bytes(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    write = runtime.registry.get("write_file")
+    assert write
+    path = runtime.folder / "notes"
+    edit = {"path": "notes", "mode": "edit", "find": "two", "content": "three"}
+    with request_scope(foreign=False):
+        assert write.run({"path": "notes", "content": "one "}).ok
+        assert write.run({"path": "notes", "mode": "append", "content": "two"}).ok
+        assert write.run(edit).ok
+        assert path.read_text() == "one three"
+        assert not write.run({**edit, "find": "one three"}).ok
+        path.write_text("new two")
+        assert not write.run(edit).ok
+    with request_scope(foreign=False):
+        assert not write.run(edit).ok
+    assert path.read_text() == "new two"
+
+
+def test_local_chunk_receipt_explains_continuation_and_revision(runtime: ClientRuntime) -> None:
+    write = runtime.registry.get("write_file")
+    read = runtime.registry.get("read_file")
+    assert write
+    assert read
+    runtime.gate.yolo = True
+    with request_scope(foreign=False):
+        for mode in ("create", "append"):
+            result = write.run({"path": "notes", "mode": mode, "content": "part"})
+            assert result.ok
+            assert '"mode":"append"' in result.note
+            assert "find" in result.note
+        assert "read_file only" in read.run({"path": "notes"}).note
+        mixed = write.run({"path": "notes", "mode": "append", "find": "part", "content": "x"})
+        assert not mixed.ok
+        assert "mode=append" in mixed.text
+        assert (runtime.folder / "notes").read_text() == "partpart"
+
+
+def test_serve_uses_the_exact_entry_after_reading_its_own_text(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jarvis.client.runtime.site_runtime", lambda _: "/tools/bun")
+    start = Mock(return_value=(Mock(), 51000))
+    monkeypatch.setattr("jarvis.client.preview.start_site", start)
+    client = build_tester_runtime(
+        runtime.folder,
+        yolo=True,
+        options=RuntimeOptions(
+            channel="interactive",
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+        ),
+    )
+    op = client.registry.get("serve_site")
+    assert op
+    path = "public/index.html"
+    try:
+        calls = drive(
+            client,
+            ("write_file", {"path": path, "content": "A public page"}),
+            ("read_file", {"path": path}),
+            ("serve_site", {"path": path}),
+        )
+        assert any(c.op == "serve_site" and c.ok and c.text for c in calls)
+        start.assert_called_once()
+        (client.folder / "widget.py").write_text("Try public/index.html")
+        calls = drive(client, READ, ("serve_site", {"path": path}))
+        assert any(c.op == "serve_site" and not c.ok for c in calls)
+        start.assert_called_once()
+        assert "public/index.html" in op.description
+        assert isinstance(client.model.chat, Mock)
+        system = client.model.chat.call_args_list[0].args[0][0]["content"]
+        assert "before shell commands" in system
+        assert "list_files" in system
+    finally:
+        client.agent.release_operations()
+
+
+def test_boolean_append_uses_the_same_chunk_guards(runtime: ClientRuntime) -> None:
+    runtime.gate.yolo = True
+    append = {"path": "notes", "append": True, "content": "part two"}
+    calls = drive(
+        runtime,
+        ("write_file", {"path": "notes", "content": "part one "}),
+        ("write_file", append),
+    )
+    assert all(c.ok for c in calls)
+    path = runtime.folder / "notes"
+    assert path.read_text() == "part one part two"
+    for invalid in (append, {**append, "mode": "write"}, {**append, "append": "true"}):
+        calls = drive(runtime, ("write_file", invalid))
+        assert any(not c.ok for c in calls)
+        assert path.read_text() == "part one part two"
+
+
+def test_interactive_preview_delivers_pixels_to_model_only(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read, write = os.pipe()
+    with os.fdopen(write, "wb") as sender:
+        png = io.BytesIO()
+        Image.new("RGB", (96, 72), "navy").save(png, "PNG")
+        sender.write(base64.b64encode(png.getvalue()) + b'\t{"measurements":{}}\n')
+    child = Mock(poll=lambda: None, stdout=os.fdopen(read, "rb"), stdin=io.BytesIO())
+    monkeypatch.setattr("jarvis.client.preview.launch_preview", lambda *_: child)
+    (runtime.folder / "index.html").write_text("<h1>Demo</h1>")
+    client = build_tester_runtime(
+        runtime.folder,
+        options=RuntimeOptions(
+            channel="interactive",
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+        ),
+    )
+    try:
+        calls = drive(
+            client, ("use_tools", {"groups": ["preview"]}), ("preview_open", {"path": "."})
+        )
+        assert isinstance(client.model.chat, Mock)
+        messages = client.model.chat.call_args.args[0]
+        images = [
+            part["image_url"]["url"]
+            for message in messages
+            if isinstance(message.get("content"), list)
+            for part in message["content"]
+            if part.get("type") == "image_url"
+        ]
+        assert len(images) == 1
+        assert images[0].startswith("data:image/png;base64,")
+        assert not any("base64" in (call.text or "") for call in calls)
+        assert "base64" not in (runtime.folder.parent / "audit.jsonl").read_text()
+    finally:
+        client.agent.release_operations()
+
+
+@pytest.mark.parametrize("denied", ["preview_open", "preview_interact", "read_guide", "use_tools"])
+def test_optional_tools_only_advertise_reachable_capabilities(
+    runtime: ClientRuntime, denied: str
+) -> None:
+    cfg = config.Config.model_validate({"boundaries": {"classes": {denied: "deny"}}})
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        options=RuntimeOptions(
+            channel="interactive",
+            transport=runtime.session.transport,
+            state_dir=runtime.folder.parent,
+        ),
+    )
+    drive(client)
+    assert isinstance(client.model.chat, Mock)
+    messages, schemas = client.model.chat.call_args.args[:2]
+    assert denied not in messages[0]["content"]
+    assert denied not in json.dumps(schemas)
+    groups = {g.name for g in client.registry.groups()}
+    load = client.registry.get("use_tools")
+    if denied == "use_tools":
+        assert not groups
+        assert not load
+        assert client.registry.get("read_file")
+    else:
+        assert load
+        assert set(load.parameters["properties"]["groups"]["items"]["enum"]) == groups
+        if denied == "preview_open":
+            assert not client.registry.get("preview_interact")
+        if denied == "read_guide":
+            assert "guides" not in groups
+
+
+def test_writer_offers_one_mode_selector_and_accepts_false_on_exact_edits(
+    runtime: ClientRuntime,
+) -> None:
+    write = runtime.registry.get("write_file")
+    assert write
+    props = write.tool_schema()["function"]["parameters"]["properties"]
+    assert "append" not in props
+    assert "append" in props["mode"]["enum"]
+    runtime.gate.yolo = True
+    calls = drive(
+        runtime,
+        ("write_file", {"path": "page", "content": "old title"}),
+        (
+            "write_file",
+            {"path": "page", "mode": "edit", "append": False, "find": "old", "content": "new"},
+        ),
+    )
+    assert all(c.ok for c in calls)
+    assert (runtime.folder / "page").read_text() == "new title"
+
+
+@pytest.mark.parametrize(
+    "reply", ["I verified the interaction.", "Finished.", "http://127.0.0.1:4123/se…"]
+)
+def test_checked_site_survives_unsubstantiated_or_incomplete_final_answer(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, reply: str
+) -> None:
+    monkeypatch.setattr("jarvis.client.runtime.site_runtime", lambda _: "/tools/bun")
+    server = Mock(poll=lambda: None)
+    monkeypatch.setattr("jarvis.client.preview.start_site", Mock(return_value=(server, 51000)))
+    client = build_tester_runtime(
+        runtime.folder,
+        yolo=True,
+        options=RuntimeOptions(
+            channel="interactive",
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+        ),
+    )
+    (client.folder / "public").mkdir()
+    (client.folder / "public/index.html").write_text("Demo")
+    call = {
+        "id": "1",
+        "type": "function",
+        "function": {"name": "serve_site", "arguments": json.dumps({"path": "public/index.html"})},
+    }
+    client.model.chat = Mock(
+        side_effect=[
+            {"role": "assistant", "content": "", "tool_calls": [call]},
+            *[{"role": "assistant", "content": reply}] * 2,
+        ]
+    )
+    try:
+        report = client.agent.handle("Serve the page", Hooks())
+        assert "http://127.0.0.1:51000/" in report
+        assert "I verified the interaction" not in report
+        assert "4123" not in report
+        client.model.chat = Mock(return_value={"role": "assistant", "content": "Other reply."})
+        assert "51000" not in client.agent.handle("Unrelated", Hooks())
+    finally:
+        client.agent.release_operations()
+
+
+def test_core_coding_principles_and_linting_guide(runtime: ClientRuntime) -> None:
+    drive(runtime)
+    assert isinstance(runtime.model.chat, Mock)
+    prompt = runtime.model.chat.call_args.args[0][0]["content"]
+    assert "existing dependencies" in prompt
+    assert "linting" in prompt
+    assert "package scripts by name" in prompt
+    guide = runtime.registry.get("read_guide")
+    assert guide
+    args = validate_args(guide, {"id": "linting"})
+    text = guide.run(args).text
+    for term in (".lint/check.sh", "package.json", "bun run lint", "type checking", "suppress"):
+        assert term in text
+    assert ".lint/check.sh" not in prompt
+
+
+def test_local_hosting_requests_a_concise_answer_after_an_unsupported_claim(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("jarvis.client.runtime.site_runtime", lambda _: "/tools/bun")
+    monkeypatch.setattr(
+        "jarvis.client.preview.start_site", Mock(return_value=(Mock(poll=lambda: None), 51000))
+    )
+    client = build_tester_runtime(
+        runtime.folder,
+        yolo=True,
+        options=RuntimeOptions(
+            channel="interactive",
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+        ),
+    )
+    (client.folder / "public").mkdir()
+    (client.folder / "public/index.html").write_text("Demo")
+    serve = {"name": "serve_site", "arguments": json.dumps({"path": "public/index.html"})}
+    client.model.chat = Mock(
+        side_effect=[
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": "1", "type": "function", "function": serve}],
+            },
+            {"role": "assistant", "content": "I verified the interaction."},
+            {"role": "assistant", "content": "http://127.0.0.1:51000/"},
+        ]
+    )
+    try:
+        assert client.agent.handle("Serve the page", Hooks()) == "http://127.0.0.1:51000/"
+        reminders = [
+            m["content"] for m in client.model.chat.call_args.args[0] if m["role"] == "user"
+        ]
+        assert any("Lead with the checked URL" in m for m in reminders)
+    finally:
+        client.agent.release_operations()
+
+
+def test_preview_wheel_bounds_large_distances_but_keeps_target_validation(
+    runtime: ClientRuntime,
+) -> None:
+    op = runtime.registry.get("preview_interact")
+    assert op
+    args = {"action": "wheel", "handle": "1" * 16, "dx": -7000, "dy": 5000}
+    assert validate_args(op, args) == {**args, "dx": -2000, "dy": 2000}
+    with pytest.raises(ArgumentError):
+        validate_args(op, {**args, "handle": "wrong"})
+    with pytest.raises(ArgumentError):
+        validate_args(op, {**args, "dy": "bottom"})
+
+
+@pytest.mark.parametrize("mode", ["ask", "auto", "yolo", "one-shot"])
+def test_pdf_redaction_creates_only_a_new_local_copy(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    monkeypatch.setattr("jarvis.client.gate.pdf_available", lambda: True)
+    convert = Mock(return_value=(b"%PDF-output\x00", 2, {"phone": 3}))
+    monkeypatch.setattr("jarvis.client.pdf.redact", convert)
+    client = build_tester_runtime(
+        runtime.folder,
+        yolo=mode == "yolo",
+        options=RuntimeOptions(
+            channel="one-shot" if mode == "one-shot" else "interactive",
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+        ),
+    )
+    confirm = Mock(return_value="y")
+    client.gate.confirm_command = confirm
+    if mode == "ask":
+        client.gate.confirm_edit = lambda _: True
+    source = runtime.folder / "sample.pdf"
+    original = b"%PDF-fixture\x00"
+    source.write_bytes(original)
+    args = {"path": "sample.pdf", "output": "copy.pdf", "fields": ["phone"]}
+    calls = drive(
+        client, ("redact_pdf", args), prompt="Remove phone numbers from sample.pdf into copy.pdf"
+    )
+    assert any(c.op == "redact_pdf" and c.ok and c.text and "phone" in c.text for c in calls)
+    assert source.read_bytes() == original
+    assert (runtime.folder / "copy.pdf").read_bytes() == b"%PDF-output\x00"
+    assert confirm.call_count == int(mode != "yolo")
+    assert convert.call_count == 1
+    op = client.registry.get("redact_pdf")
+    assert op
+    assert not op.run(args).ok
+    assert not op.run({**args, "output": "sample.pdf"}).ok
+    assert not op.run({**args, "output": "../other.pdf"}).ok
+    assert not op.run({**args, "output": "other.txt"}).ok
+    for bad in ([], ["unknown"]):
+        with pytest.raises(ArgumentError):
+            validate_args(op, {**args, "fields": bad})
+    assert convert.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "denied",
+    [
+        "read_only",
+        "untrusted",
+        "editor",
+        "read_file",
+        "write_file",
+        "run_command",
+        "redact_pdf",
+        "missing",
+    ],
+)
+def test_pdf_tool_respects_session_and_tool_permissions(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch, denied: str
+) -> None:
+    monkeypatch.setattr("jarvis.client.gate.pdf_available", lambda: denied != "missing")
+    classes = (
+        {denied: "deny"}
+        if denied in {"read_file", "write_file", "run_command", "redact_pdf"}
+        else {}
+    )
+    cfg = config.Config.model_validate({"boundaries": {"classes": classes}})
+    client = build_tester_runtime(
+        runtime.folder,
+        cfg=cfg,
+        options=RuntimeOptions(
+            channel="editor" if denied == "editor" else "interactive",
+            state_dir=runtime.folder.parent,
+            transport=runtime.session.transport,
+            project_access=denied != "untrusted",
+            read_only=denied == "read_only",
+        ),
+    )
+    assert not client.registry.get("redact_pdf")
+
+
+def test_document_tools_visible_at_discovery(runtime: ClientRuntime) -> None:
+    (runtime.folder / "sample.xlsx").write_bytes(b"PK")
+    listed = runtime.registry.get("list_files")
+    assert listed
+    assert "redact_xlsx" in listed.run({}).note
+    assert "redact_xlsx" in {row["function"]["name"] for row in runtime.registry.tool_schemas(())}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX quoting")
+def test_quoted_code_in_one_direct_check(runtime: ClientRuntime) -> None:
+    tool = runtime.registry.get("run_command")
+    assert tool
+    runtime.gate.yolo = True
+    assert tool.run(
+        {"mode": "check", "command": f"""{sys.executable} -c "import sys; print(sys.version)" """}
+    ).ok
+    assert not tool.run(
+        {"mode": "check", "command": f"""{sys.executable} -c "print('x')" ; true"""}
+    ).ok
+
+
+def test_listing_empty_path_uses_default(runtime: ClientRuntime) -> None:
+    op = runtime.registry.get("list_files")
+    assert op
+    assert op.run({"path": ""}).ok
+
+
+def test_document_edit_is_atomic_and_never_overwrites(runtime: ClientRuntime) -> None:
+    op = runtime.registry.get("edit_document")
+    assert op
+    source = runtime.folder / "form.docx"
+    source.write_bytes(b"Invalid")
+    runtime.gate.yolo = True
+    args = {
+        "path": "form.docx",
+        "output": "edited.docx",
+        "changes": [{"action": "clear", "target": "Name"}],
+    }
+    assert not op.run(validate_args(op, args)).ok
+    assert not (runtime.folder / "edited.docx").exists()
+    assert source.read_bytes() == b"Invalid"
+
+
+@pytest.mark.parametrize("kind", ["pdf", "docx", "xlsx"])
+def test_native_document_roundtrip(runtime: ClientRuntime, kind: str) -> None:
+    create = runtime.registry.get("create_document")
+    edit = runtime.registry.get("edit_document")
+    assert create
+    assert edit
+    runtime.gate.yolo = True
+    name = f"example.{kind}"
+    args = {
+        "title": "Appointment",
+        "output": name,
+        "fields": [{"name": "Code", "value": "Original"}, {"name": "Time", "value": "Friday"}],
+    }
+    assert create.run(validate_args(create, args)).ok
+    assert not create.run(args).ok
+    source = (runtime.folder / name).read_bytes()
+    changed = {
+        "path": name,
+        "output": "copy." + kind,
+        "changes": [{"action": "clear", "target": "Sheet1!B2" if kind == "xlsx" else "Code"}],
+    }
+    assert edit.run(validate_args(edit, changed)).ok
+    assert source == (runtime.folder / name).read_bytes()
+    assert source != (runtime.folder / changed["output"]).read_bytes()

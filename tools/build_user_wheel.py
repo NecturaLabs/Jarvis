@@ -92,7 +92,7 @@ def _collect_sources(info: bytes) -> list[tuple[str, bytes]]:
     for file in sorted(SRC.rglob("*")):
         if not file.is_file() or "__pycache__" in file.parts:
             continue
-        if file.suffix not in _INCLUDED_SUFFIXES:
+        if file.suffix not in _INCLUDED_SUFFIXES and file != SRC / "client/office_namespaces.xml":
             continue
         rel = file.relative_to(SRC).as_posix()
         entries[f"jarvis/{rel}"] = file.read_bytes()

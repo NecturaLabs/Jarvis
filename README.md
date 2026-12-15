@@ -145,6 +145,10 @@ Jarvis is pre-1.0 software; see [Status](#status).
   or a video file on the PC, and Jarvis watches it: a transcript made on the PC, several frames it looks
   at, and its facts, up to an hour at a time or a part of a longer one. It can also look at a picture on
   the web, or at all the pictures of a page, itself.
+- **CLI website checks.** In a trusted interactive chat, Jarvis can inspect
+  [screenshots of an isolated page](docs/reference/chat.md#local-edits-and-checks)
+  at desktop and phone widths. With Bun installed it can serve a public static
+  folder on loopback, check the address and leave the site up until chat closes.
 - **Web workspace checks.** In Coding mode, Jarvis can build a static page and check its
   scrolling, keyboard focus and layout in an isolated [preview](docs/web-chat.md#profiles-and-tools).
   It reports which checks failed or still need a fresh build. When requesting a repair,

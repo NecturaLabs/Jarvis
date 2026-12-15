@@ -105,8 +105,18 @@ and cannot grant permissions. Project file tools filter known assistant paths. J
 A file or command cannot grant permissions or change the task. Installed tools such as
 `git` and `gh` run with your account’s access through the usual command gate. Review commands before approving them.
 
+The client starts each coding session with a short rule to make the smallest
+complete change, reuse existing project code, platform features and dependencies,
+and check affected callers and tests. These principles ship with the CLI.
+The host can separately enable [Ponytail](../configuration.md#plugins-skills-from-plugin-marketplaces).
+The client does not read the host's plugin directory.
+
 The default effort is high. Project files, commands, arithmetic and web tools are available
-immediately. Jarvis loads Spotify, remote workspace and saved document tools on demand.
+immediately in a trusted chat with the default permissions. Interactive sessions
+also offer local hosting when Bun is available. Jarvis loads guides, browser
+checks, Spotify, remote workspace and saved document tools on demand.
+The loader lists only groups with available tools. Disabling the loader hides
+those groups. Disabling preview opening also hides controls that require a preview.
 
 ## Input and approvals
 
@@ -143,32 +153,46 @@ write them, launch commands or previews, or change a remote workspace.
 
 The client lists optional groups in `use_tools`. In a project session it can load
 `guides` and call `read_guide` for a focused repair, frontend design, a rendered UI
-audit or documentation. Frontend design includes React and Apple guidance for
+audit, linting or documentation. The linting guide starts with the project's
+own scripts and installed tools for formatting, linting, type checking and tests.
+Jarvis checks package scripts for risks and runs them by name using the project's
+package manager.
+Frontend design includes React and Apple guidance for
 matching targets. These short guides ship with the client. An untrusted editor
 session has no project guides, local files, commands or previews, even with `--yolo`.
 
 Use the optional `path` in `search_files` to limit results to a file or folder.
 
-The default write creates a file. Jarvis asks for one section per response,
-up to 3,000 characters, then appends the next section. When a complete call sends
-more, Jarvis splits it at line or UTF-8 boundaries and publishes the whole change
-atomically after review. An incomplete call leaves the previous chunks intact. During the same request, the CLI can append without reading back a file
-it created while the bytes still match. Approvals and the 256 KiB file limit
-still apply. For other edits Jarvis reads the current
-text or shows a diff for review. An exact edit needs a unique fragment smaller than the file. A file created in this
-request may mention its own name while its contents still match what Jarvis wrote. Whole-file
-replacement requires an explicit reason and review even in YOLO. Without an
-interactive reviewer, use exact edits. Jarvis checks whole-file replacements for
-lines copied with angle brackets escaped for display. If it finds one, it leaves
-the file unchanged. To convert characters to HTML entities, edit that passage
-directly. If a file changes during approval, read it
-again. Ask Jarvis to undo its last edit to that file within 24 hours, in the same
-session, if the file still matches. Recovery covers existing text files up to
-256 KiB. Shell changes have no automatic undo.
+A write creates a file by default. Jarvis asks for one section per response,
+up to 3,000 characters, and explains how to append the next section. For a
+larger complete call, the CLI splits the text at line or UTF-8 boundaries and
+applies the whole change atomically after review. An incomplete call leaves
+previous chunks intact. The CLI accepts `append: true` as an alternative
+to `mode: "append"` and rejects conflicting modes.
+Local revision numbers are for reading subsequent
+pages of the same file.
 
-After a refused edit, Jarvis stops offering writes and commands for that request.
-Local reads remain available. The command runner rejects direct attempts to stop
-processes by name with `pkill` or `killall`.
+Within one request, Jarvis can append to or make an exact edit in a file it
+created without reading it back while the bytes still match. The file can
+mention its own name. Approvals and the 256 KiB limit still apply. For other
+edits Jarvis reads the current text or shows a diff for review. An exact edit
+needs a unique fragment smaller than the file. If a file changes during
+approval, read it again.
+
+Whole-file replacement requires a reason and review even in YOLO. Without an
+interactive reviewer, use exact edits. Jarvis checks whole-file replacements
+for lines copied with angle brackets escaped for display. If it finds one, it
+leaves the file unchanged. To convert characters to HTML entities, edit that
+passage directly.
+
+Ask Jarvis to undo its last edit to a file within 24 hours in the same session
+if the file still matches. Recovery covers existing text files up to 256 KiB.
+Shell changes have no automatic undo.
+
+After a refused edit, Jarvis stops offering writes, commands, local hosting and
+web or Reddit lookups for that request. Local reads remain available. The
+command runner rejects direct attempts to stop processes by name with
+`pkill` or `killall`.
 
 Direct checks run one executable with arguments. An exit code describes that
 process alone. To check a rendered measurement, run the production build as a
@@ -177,16 +201,47 @@ for inspection but cannot verify the current project. A shell pipeline can hide 
 the files before continuing. Jarvis records which project entries changed and flags
 gaps in the inventory. It cannot see every change outside the project.
 
-The frontend guide recommends binding local sites to loopback and letting the
-OS allocate a port unless the user names one. It asks Jarvis to check the served
-page before sharing the address.
+For new content sites the frontend guide starts with semantic HTML, CSS and
+local assets. It asks Jarvis to check links, keyboard controls, phone and desktop
+layouts and to preserve an existing project's stack.
+
+In a trusted interactive chat with Bun installed, `serve_site` can serve a copy
+of a public static folder. Give it the exact entry path, for example
+`public/index.html`, so the target is unambiguous. It follows command approval
+and needs permission for both commands and previews. It binds to `127.0.0.1`,
+lets the OS choose a free port unless you request one, and checks that the root
+returns the copied page before sharing the URL. The client keeps the checked
+address in the reply even if it drops an unsupported claim about other tests.
+It leaves your browser closed.
+Only public web assets belong in the folder. Hidden files and links are refused.
+Edits require a fresh snapshot. Serving a new snapshot replaces the previous
+server after the check succeeds. Closing the chat stops the server.
+This session-only tool is absent from the one-shot `jarvis tools` list.
 
 A local preview needs Linux, bubblewrap, an installed `agent-browser` and Chromium
 at `/usr/lib/chromium/chromium`. Jarvis starts a muted browser with a fresh profile
 in a network namespace. Its loopback listener serves a private copy of one static
 build. Supply the directory containing `index.html` or the entry file itself.
+A viewport change takes a width and defaults to 800 pixels tall. A wheel
+action moves at most 2,000 pixels per axis. Larger amounts stop at that limit. If an action
+lacks a required field, Jarvis names the field and keeps the handle usable.
+In interactive CLI chat, opening or resizing a preview also sends a viewport
+screenshot to the model through the signed-in gateway. Jarvis can request a
+fresh screenshot after an interaction. Only the isolated page is captured.
+The preview allows images embedded in the page and blocks external images.
+The CLI limits image size, removes metadata and treats the pixels as outside
+data. The terminal and audit log do not include the screenshot bytes. If
+capture fails, the model receives measurements and a notice.
+
 Each observation returns a new handle, a build digest, control references
-and measurements. Reading a metric alone makes no verification claim. To compare
+and measurements, including the number of empty or missing fragment links and
+up to eight examples. Previews count links to sample web domains without
+visiting them and flag PDF downloads with conflicting file extensions or
+inline media types. They also flag hidden main regions and list elements
+that extend past the viewport when the page scrolls horizontally. They flag
+section headings a fixed or sticky header may cover after a navigation jump.
+At the two-preview limit, reopening an updated build can discard an older
+snapshot of that same output. Reading a metric alone makes no verification claim. To compare
 it, supply a requirement and an expected value. Incomplete comparisons leave
 the handle usable. Use the newest handle. The default lifetime is three minutes,
 up to 15 minutes within the session. Closing a preview discards the copy. If
@@ -206,7 +261,9 @@ a saved sign-in, the client checks that it can write to the file and its directo
 `tui/tool_output.py` formats a supplied tool call, its result and any before and after
 text. It never runs a tool or reads files. The local writer supplies the original and committed text.
 The turn runner in `tui/live.py` decides when to print each result. By default, writes
-show line counts. Successful commands, guides and previews keep their output in `/steps`.
+show line counts. Empty lists and searches show a count of zero.
+Successful commands, guides, site launches and previews keep their output in `/steps`.
+Unverified previews also keep detailed measurements there.
 Only links in user messages and replies open on click. Ctrl+O during a turn toggles
 detailed output for subsequent calls. `/steps` shows up to 64 of the last turn’s
 tool results. Choose one for numbered detail, limited to 8,192 characters with
@@ -304,3 +361,24 @@ listening. Speech bursts can reach the server before a wake match. `/wake off` s
 See [the gateway](../web-chat.md#the-gateway-for-testers-computers) for the data exchanged.
 
 When a caller supplies `TuiOptions.prompt_fn`, the session reads from it without opening a terminal.
+
+## Local document copies
+
+In a trusted CLI project, `create_document` makes a short form from a title
+and up to 16 name and value pairs. Choose a new .pdf, .docx or .xlsx path.
+`edit_document` writes up to 32 changes to another new file. Address a plain PDF
+text field by name, a two-column Word row by label, or an Excel cell by
+`Sheet1!B2`. Clear keeps the field empty. Remove deletes the widget, row or
+cell. Adding a PDF control takes a position in points from the bottom left.
+For simple PDF text or Word paragraphs, supply one exact phrase to replace.
+Use redact for a visible `[REDACTED]` marker.
+
+`redact_docx`, `redact_xlsx` and `redact_pdf` find common phone numbers, emails,
+labelled dates of birth and record numbers. Word and Excel leave whole
+values blank. The PDF tool needs Linux with Poppler, bubblewrap and prlimit.
+It rebuilds up to ten text pages without embedded images as marked page
+images. Selectable text, links, forms and source metadata are lost.
+
+These tools support simple documents. Complex formulas, external relationships,
+images, macros and tracked changes can prevent processing. Review for unusual
+formats, remaining identifiers, layout and calculation changes before sharing.

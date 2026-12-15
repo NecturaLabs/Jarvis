@@ -1501,6 +1501,8 @@ alone never scored above 0.052. The full table and the choice are in
 | rich (inline Markdown, diffs, and live rendering in `jarvis`) | 15.0.0 | MIT |
 | sounddevice (cross-platform microphone capture and playback in `jarvis`) | 0.5.6 | MIT |
 | tomlkit (saves a setting into `config.toml` without touching the rest) | 0.15.3 | MIT |
+| lxml (local Word and Excel XML, already used by trafilatura) | 6.1.3 | BSD-3-Clause |
+| pypdf (local PDF forms, no extra runtime dependencies) | 7.4.0 | BSD-3-Clause |
 | trafilatura (the main text of a web page) | 2.4.0 | Apache-2.0 |
 | wsproto (WebSocket framing for live speech and wake-listen; needs h11, already in the lock) | 1.3.2 | MIT |
 

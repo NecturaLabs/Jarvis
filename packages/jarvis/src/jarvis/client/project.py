@@ -44,6 +44,8 @@ class WriteFile(Operation):
         schema = super().tool_schema()
         params = schema["function"]["parameters"]
         props = params["properties"].copy()
+        # Accept the Boolean spelling without offering competing controls.
+        props.pop("append", None)
         for key in ("content", "find"):
             props[key] = {**props[key], "maxLength": CHUNK}
         schema["function"]["parameters"] = {**params, "properties": props}
@@ -139,8 +141,8 @@ class Image:
     mode: int
 
 
-def image(path: Path, fd: int | None, limit: int = SCAN) -> Image:
-    """Read a bounded single-link text file and detect changes during the read.
+def image(path: Path, fd: int | None, limit: int = SCAN, *, binary: bool = False) -> Image:
+    """Read a bounded single-link file and detect changes during the read.
 
     Raises:
         ValueError: the file cannot be safely read as a complete text preimage.
@@ -149,13 +151,14 @@ def image(path: Path, fd: int | None, limit: int = SCAN) -> Image:
     with os.fdopen(os.open(leaf, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK, dir_fd=fd), "rb") as handle:
         before = os.fstat(handle.fileno())
         if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > limit:
-            raise ValueError("Choose a single-link regular text file within the size limit.")
+            raise ValueError("Choose a single-link regular file within the size limit.")
         data = handle.read(limit + 1)
         if len(data) != before.st_size or revision(os.fstat(handle.fileno())) != revision(before):
             raise ValueError(STALE)
-        if b"\0" in data:
-            raise ValueError("Binary files are unsupported.")
-        data.decode()
+        if not binary:
+            if b"\0" in data:
+                raise ValueError("Binary files are unsupported.")
+            data.decode()
         return Image(data, revision(before), before.st_mode & 0o777)
 
 
@@ -181,7 +184,10 @@ def _change(old: Image | None, args: dict[str, Any], journal: Journal) -> bytes:
     mode = args.get("mode", "create")
     data = str(args["content"]).encode()
     if mode != "edit" and "find" in args:
-        raise ValueError("Use mode edit with find.")
+        raise ValueError(
+            "For mode=append omit find and send only the next section. "
+            "For a replacement use mode=edit with one unique find."
+        )
     if old is None:
         if mode in {"create", "write"}:
             return data
@@ -212,7 +218,10 @@ def _exact_edit(old: Image, args: dict[str, Any], data: bytes) -> bytes:
         or old.data.find(find) < 0
         or old.data.find(find) != old.data.rfind(find)
     ):
-        raise ValueError("Use one unique find in edit mode. Replacement needs a reason and review.")
+        raise ValueError(
+            "Use mode=edit with one unique exact find from the current file. "
+            "To continue at the end use mode=append without find."
+        )
     return old.data.replace(find, data, 1)
 
 
@@ -240,6 +249,7 @@ class Edit:
     before: Image | None
     chain: tuple[tuple[int, int], ...]
     data: bytes
+    binary: bool = False
 
     def validate(self) -> None:
         """Recheck authority and the original directory chain.
@@ -299,20 +309,25 @@ class Edit:
             )
             try:
                 with os.fdopen(handle, "wb") as stream:
-                    for chunk in chunks(self.data):
+                    for chunk in (self.data,) if self.binary else chunks(self.data):
                         self.validate()
                         stream.write(chunk)
                     fchmod_if_supported(stream.fileno(), self.before.mode if self.before else 0o600)
                     stream.flush()
                     os.fsync(stream.fileno())
                     written = revision(os.fstat(stream.fileno()))
-                staged = image(temp, fd, LIMIT)
+                staged = image(temp, fd, SCAN if self.binary else LIMIT, binary=self.binary)
                 if staged.revision != written or staged.data != self.data:
                     raise ValueError(STALE)
                 self._place(path, fd, name, target)
             finally:
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(name, dir_fd=fd)
+
+
+def document_edit(root: Path, rel: Path, gate: CommandGate) -> Edit:
+    """Bind a new binary output to the parent chain before approval."""
+    return Edit(root, rel, gate, None, _chain(root, rel), b"", binary=True)
 
 
 def _check_entry(rel: Path, before: Image | None) -> None:
@@ -378,6 +393,12 @@ def write(
     notify(rel, len(data))
     return Result(
         f"Wrote local {rel.as_posix()} ({len(data)} bytes).",
+        note=(
+            'To continue use the same path, "mode":"append" and only the next content. '
+            "Omit find and revision."
+            if not before or args.get("mode") == "append"
+            else ""
+        ),
         acted=True,
         change=(before.data.decode() if before else "", data.decode()),
     )
@@ -385,11 +406,11 @@ def write(
 
 def _has_baseline(rel: Path, before: Image | None, mode: str) -> bool:
     request = current_request()
-    # Only a new file whose bytes we still own can continue across chunks.
+    # Only a file authored in this request can use its committed bytes as a baseline.
     if (
         request
         and before
-        and mode == "append"
+        and mode in {"append", "edit"}
         and request.created_files.get(rel.as_posix()) == digest(before.data)
     ):
         return True

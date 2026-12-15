@@ -1409,6 +1409,11 @@ Without editing the file: `jarvisctl tools` lists every tool with its setting (`
 sets one. Use `default` to restore the shipped setting. The command records the change in
 the audit log (`tool_class_changed`) and restarts the voice service.
 
+In the tester CLI, set `serve_site = "deny"` under `[boundaries.classes]` to
+disable static hosting. Denying `run_command` or `preview_open` also disables
+hosting. Denying `preview_open` turns off isolated previews and their screenshots.
+Denying `use_tools` disables optional groups, including guides and previews.
+
 ## Opening a program
 
 Jarvis opens a program only when you ask it to, in any words: one listed in `[apps]`, or, with

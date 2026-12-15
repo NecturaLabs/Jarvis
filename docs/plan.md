@@ -32,6 +32,8 @@ Details of what is built are in [configuration.md](configuration.md) and
 
 The CLI runs local project operations under its own command and edit approvals.
 It supports [read-only review, exact edits, direct checks and isolated previews](reference/chat.md#local-edits-and-checks).
+Interactive previews send the model a view of the isolated page. The CLI can
+serve a public static folder with Bun on loopback until chat closes.
 Remote changes use the [file revision](testers.md#what-a-tester-can-do).
 Also beyond the plan: long-term memory ([ADR 0040](adr/0040-long-term-memory.md)): lasting facts the owner
 tells Jarvis, asked to keep or said in passing, in its own SQLite file with a word index (`memory_save`, `memory_search`, `memory_forget`); no

@@ -1,6 +1,7 @@
 """The `Agent` layer that cuts a reply or call that is too long and words how a request ends."""
 
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 from jarvis.agent.claims import (
@@ -57,6 +58,9 @@ if TYPE_CHECKING:
     from jarvis.agent.stream import ReplyStream
     from jarvis.agent.turn import TurnState
     from jarvis.operations import Result
+
+
+_UNCONFIRMED = "I could not confirm that claim. Only the recorded checks establish what passed."
 
 
 class AgentWords(AgentLongRun):
@@ -286,7 +290,29 @@ class AgentWords(AgentLongRun):
         lines = STATUS_LINES.get(self._language())
         if self._sent_to_look(turn, reply):
             return None
-        return self._claim_checked(turn, reply, lines)
+        checked = self._claim_checked(turn, reply, lines)
+        if (
+            checked is not None
+            and self._registry.client
+            and turn.request
+            and turn.request.served_ports
+        ):
+            return self._site_report(checked, turn.request.served_ports[-1]())
+        return checked
+
+    @staticmethod
+    def _site_report(reply: str, port: int | None) -> str:
+        """Keep the runner's checked URL when prose is missing, malformed or unverified."""
+        if port is None:
+            return "The local site stopped before I could share it."
+        url = f"http://127.0.0.1:{port}/"
+        links = re.findall(r"https?://(?:localhost|127[.]0[.]0[.]1):[^\s)>`]+", reply)
+        if links and all(link.rstrip(".,!") == url for link in links):
+            return reply
+        receipt = f"Bun served the page at {url}\nKeep this chat open to use it."
+        if links or reply == _UNCONFIRMED:
+            return receipt + "\nI could only confirm that the page loaded."
+        return f"{receipt}\n\n{reply}"
 
     def _claim_checked(
         self, turn: TurnState, reply: str, lines: Mapping[str, str] | None
@@ -322,16 +348,19 @@ class AgentWords(AgentLongRun):
     @staticmethod
     def _scope_report(turn: TurnState, reply: str) -> str | None:
         if turn.nudged or turn.last:
-            return "I could not confirm that claim. Only the recorded checks establish what passed."
+            return _UNCONFIRMED
         turn.nudged = True
+        reminder = (
+            "Lead with the checked URL and say when the server stops. Briefly state any "
+            "real failure or unchecked behavior. Avoid a tool log or broad testing claims."
+            if turn.request and turn.request.served_ports
+            else "Report what the runner observed and what remains unchecked. "
+            "Use exact measurements and exit codes. Avoid general verification claims."
+        )
         turn.messages.extend(
             (
                 {"role": "assistant", "content": reply},
-                {
-                    "role": "user",
-                    "content": "Report what the runner observed and what remains unchecked. "
-                    "Use exact measurements and exit codes. Avoid general verification claims.",
-                },
+                {"role": "user", "content": reminder},
             )
         )
         return None

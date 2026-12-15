@@ -7,7 +7,7 @@ from typing import Any, Final
 from urllib.parse import urlsplit
 
 from jarvis.client.client import GatewayError, TokenSession, _extract_error, _json_object
-from jarvis.operations import Operation, Result
+from jarvis.operations import Operation, Result, current_request
 from jarvis.policy import Origin
 from jarvis.web.reddit import reddit_thread
 
@@ -159,6 +159,10 @@ def _unreadable(session: TokenSession, args: dict[str, Any], text: str) -> Resul
 def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -> list[Operation]:
     """Offer public lookups. The gateway validates the same bounded schemas."""
 
+    def available() -> bool:
+        request = current_request()
+        return not request or "write_file" not in request.blocked
+
     def hint(tool: str, text: str) -> str:
         return "" if tool in denied else text
 
@@ -175,6 +179,7 @@ def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -
             side_effect=False,
             contained=True,
             sends_out=True,
+            offered=available,
             slow=True,
             concurrent=True,
             hashed=frozenset({"query", "subreddit"}),
@@ -189,6 +194,7 @@ def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -
             side_effect=False,
             contained=True,
             sends_out=True,
+            offered=available,
             slow=True,
             concurrent=True,
             hashed=frozenset({"post_id"}),
@@ -205,6 +211,7 @@ def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -
             side_effect=False,
             contained=True,
             sends_out=True,
+            offered=available,
             slow=True,
             concurrent=True,
             first_note=(
@@ -225,6 +232,7 @@ def operations(session: TokenSession, *, denied: frozenset[str] = frozenset()) -
             side_effect=False,
             contained=True,
             sends_out=True,
+            offered=available,
             slow=True,
             concurrent=True,
             hashed=frozenset({"url", "find"}),

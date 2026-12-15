@@ -25,7 +25,7 @@ import tempfile
 import threading
 import time
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from importlib import metadata
 from pathlib import Path
@@ -149,6 +149,7 @@ class CommandGate:
     editor_edit: Callable[[dict[str, Any], str | None, str], bool] | None = None
     editor_action: Callable[[str, dict[str, Any], str], bool] | None = None
     journal: Journal = field(init=False)
+    document_tools: tuple[str, ...] = ()
     budget: int = 20000
     confirm_command: Callable[[str], str] | None = None
     confirm_edit: Callable[[str], bool] | None = None
@@ -168,13 +169,14 @@ class CommandGate:
         print(f"\nRun command: {shown}", file=out)
         return self.prompt("Allow? [y]es once / [a]ll this session / [n]o: ")
 
-    def approve(self, command: str) -> bool:
+    def approve(self, command: str, *, private: bool = False) -> bool:
         """Ask the tester whether `command` may run (or auto-approve under `allow_all`/`yolo`)."""
+        logged = "document change" if private else command
         if self.yolo:
-            self._record("tester_yolo_command", command)
+            self._record("tester_yolo_command", logged)
             return True
         if self.allow_all:
-            self._record("tester_command_allowed", command, mode="session")
+            self._record("tester_command_allowed", logged, mode="session")
             return True
         shown = terminal_text(command)
         try:
@@ -183,12 +185,12 @@ class CommandGate:
             choice = "n"
         if choice in {"a", "all"}:
             self.allow_all = True
-            self._record("tester_command_allowed", command, mode="session")
+            self._record("tester_command_allowed", logged, mode="session")
             return True
         if choice in {"y", "yes"}:
-            self._record("tester_command_allowed", command, mode="once")
+            self._record("tester_command_allowed", logged, mode="once")
             return True
-        self._record("tester_command_refused", command)
+        self._record("tester_command_refused", logged)
         return False
 
 
@@ -549,7 +551,7 @@ def _read_folder_file(root: Path, args: dict[str, Any], budget: int) -> Result:
         page = "".join(page.splitlines(keepends=True)[: int(args["lines"])])
     end = start + len(page)
     more = end < len(text)
-    note = f"Local revision {image.revision}. " + (
+    note = f"Local revision {image.revision} for read_file only. " + (
         f"Truncated. Continue with offset={end} and this revision." if more else "Complete."
     )
     request = current_request()
@@ -624,7 +626,7 @@ def _rows(rows: Iterator[Row], args: dict[str, Any], budget: int, limit: int) ->
 
 
 def _list_folder(root: Path, args: dict[str, Any]) -> Iterator[Row]:
-    target = project_path(root, str(args.get("path", ".")))
+    target = project_path(root, str(args.get("path") or "."))
     for entry in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower(), p.name)):
         rel = entry.relative_to(root)
         if reserved(rel) or entry.is_symlink() or _protected(entry) or not str(rel).isprintable():
@@ -717,6 +719,30 @@ def _read_lines(root: Path, args: dict[str, Any]) -> Result:
     return _line_page(raw, start, int(args.get("lines", MAX_READ_BYTES)))
 
 
+def _write_mode(args: dict[str, Any]) -> dict[str, Any]:
+    if "append" not in args:
+        return args
+    clean = {key: value for key, value in args.items() if key != "append"}
+    if args["append"] is False and args.get("mode") != "append":
+        return clean
+    if args["append"] is True and args.get("mode", "append") == "append":
+        return {**clean, "mode": "append"}
+    raise ValueError("Use mode=append alone to continue a file.")
+
+
+def _document_hint(result: Result, access: CommandGate) -> Result:
+    for tool in access.document_tools:
+        if any(
+            ref.path.lower().endswith("." + tool.removeprefix("redact_")) for ref in result.entries
+        ):
+            result = replace(
+                result,
+                note=result.note + f" For redaction call {tool} directly."
+                " Verification is built in. Avoid shell and text dumps.",
+            )
+    return result
+
+
 def file_operations(
     root: Path,
     *,
@@ -736,7 +762,8 @@ def file_operations(
         if root.is_symlink() or project.identity(root) != bound or not access.allowed():
             raise ValueError("Project access changed. Trust the folder before continuing.")
         if name == "list_files":
-            return _rows(_list_folder(root, args), args, access.budget, 200)
+            result = _rows(_list_folder(root, args), args, access.budget, 200)
+            return _document_hint(result, access)
         if name == "search_files":
             return _rows(_search_folder(root, args), args, access.budget, MAX_SEARCH_HITS)
         if name == "read_file":
@@ -744,7 +771,7 @@ def file_operations(
                 return _read_lines(root, args)
             return _read_folder_file(root, args, access.budget)
         target = project_path(root, str(args["path"]))
-        return project.write(root, target.relative_to(root), args, access, notify)
+        return project.write(root, target.relative_to(root), _write_mode(args), access, notify)
 
     def dispatch(name: str, args: dict[str, Any]) -> Result:
         try:
@@ -811,8 +838,9 @@ def file_operations(
         project.WriteFile(
             name="write_file",
             description=f"Send one short section per response, under {project.CHUNK} characters. "
-            "For a new file use create once, then append only the next chunk to that path. "
-            "Read existing files before editing. "
+            'Use "mode":"create" once per new file. Continue with "mode":"append" on the '
+            "same path and only the next section in content. "
+            "Read pre-existing files before editing. "
             "Use literal angle brackets in code. For mode=edit set find to a unique exact "
             "fragment smaller than the file and content to its replacement. "
             "Write needs a reason and review. Restore with empty content.",
@@ -821,6 +849,7 @@ def file_operations(
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "maxLength": 200},
                     "content": {"type": "string", "maxLength": project.LIMIT},
+                    "append": {"type": "boolean"},
                     "mode": {
                         "type": "string",
                         "enum": ["create", "write", "edit", "append", "restore"],
@@ -1163,6 +1192,165 @@ def _run_install(command: list[str], cwd: Path, env: dict[str, str]) -> bool:
     )
 
 
+_PDF_BINARIES = ("bwrap", "prlimit", "pdftotext", "pdftoppm", "pdfimages")
+_FILTER_BYTES = 32 * 1024 * 1024
+
+
+def pdf_available() -> bool:
+    """The isolated PDF reader needs the local Linux Poppler tools."""
+    return sys.platform == "linux" and all(
+        os.access("/usr/bin/" + name, os.X_OK) for name in _PDF_BINARIES
+    )
+
+
+def pdf_filter(data: bytes, mode: str, page: int = 1) -> bytes:
+    """Read a single PDF over stdin in a private, offline namespace.
+
+    Raises:
+        ValueError: the reader failed or exceeded its limits.
+    """
+    sandbox_temp = "/tmp"  # ruff: ignore[hardcoded-temp-file] - private tmpfs in the sandbox
+    interval = ["-f", str(page), "-l", str(page)]
+    args = {
+        "images": ["pdfimages", "-list", "-"],
+        "layout": ["pdftotext", "-cropbox", "-tsv", "-", "-"],
+        "render": ["pdftoppm", "-cropbox", "-singlefile", *interval, "-r", "216", "-png", "-"],
+        "text": ["pdftotext", "-", "-"],
+    }[mode]
+    namespace = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
+    namespace.extend(["--ro-bind", "/usr", "/usr", "--ro-bind", "/etc/fonts", "/etc/fonts"])
+    for lib in ("/lib", "/lib64"):
+        namespace.extend(["--symlink", "usr/lib", lib])
+    namespace.extend(["--proc", "/proc", "--dev", "/dev"])
+    limits = ["/usr/bin/prlimit", "--as=805306368", "--cpu=12", f"--fsize={_FILTER_BYTES}"]
+    cmd = [
+        *namespace,
+        "--tmpfs",
+        sandbox_temp,
+        "--chdir",
+        sandbox_temp,
+        *limits,
+        "--",
+        "/usr/bin/" + args[0],
+        *args[1:],
+    ]
+    with tempfile.TemporaryFile() as out:
+        try:
+            subprocess.run(
+                cmd,
+                input=data,
+                stdout=out,
+                stderr=subprocess.DEVNULL,
+                env={"HOME": sandbox_temp, "LANG": "C", "PATH": "/usr/bin"},
+                check=True,
+                timeout=18,
+            )
+        except subprocess.SubprocessError as exc:
+            raise ValueError(
+                "PDF processing failed. Check the file and local Poppler support."
+            ) from exc
+        if out.tell() >= _FILTER_BYTES:
+            raise ValueError("PDF reader output exceeded the limit.")
+        out.seek(0)
+        return out.read()
+
+
+def site_runtime(root: Path) -> str | None:
+    """Only offer installed Bun outside the project."""
+    executable = shutil.which("bun")
+    if not executable:
+        return None
+    path = Path(executable)
+    if not path.is_absolute() or path.resolve().is_relative_to(root.resolve()):
+        return None
+    return str(path.resolve())
+
+
+# Only the private snapshot is visible to the HTTP handler. Load every asset
+# before reporting readiness so later edits cannot change the response.
+_MAX_PORT = 65535
+_STATIC_SERVER = """
+import {renameSync} from "node:fs";
+const files = new Map();
+for (const name of new Bun.Glob("**/*").scanSync({cwd:"build",onlyFiles:true})) {
+  const file = Bun.file("build/" + name);
+  const data = new Blob([await file.arrayBuffer()], {type:file.type});
+  files.set("/" + name.replaceAll("\\\\", "/"), data);
+}
+const server = Bun.serve({
+  hostname:"127.0.0.1", port:Number(process.env.PORT),
+  fetch(req) {
+    const host = req.headers.get("host");
+    if (!["127.0.0.1:" + server.port, "localhost:" + server.port].includes(host))
+      return new Response(null, {status:400});
+    if (!["GET","HEAD"].includes(req.method)) return new Response(null, {status:405});
+    let path;
+    try { path = decodeURIComponent(new URL(req.url).pathname); }
+    catch { return new Response(null, {status:400}); }
+    const file = files.get(path.endsWith("/") ? path + "index.html" : path);
+    if (!file) return new Response("Not found", {status:404});
+    const headers = {"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff"};
+    return new Response(file, {headers});
+  }
+});
+process.stdin.on("end", () => process.exit(0));
+process.stdin.resume();
+const response = await fetch("http://127.0.0.1:" + server.port + "/");
+const expected = Buffer.from(await files.get("/index.html").arrayBuffer());
+if (!response.ok || !expected.equals(Buffer.from(await response.arrayBuffer()))) process.exit(1);
+await Bun.write("ready.tmp", String(server.port));
+renameSync("ready.tmp", "ready");
+"""
+
+
+def stop_site(child: subprocess.Popen[bytes]) -> None:
+    """Reap only the Bun process started by this session."""
+    if child.poll() is None:
+        child.terminate()
+    try:
+        child.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait(timeout=2)
+    finally:
+        if child.stdin:
+            child.stdin.close()
+
+
+def start_site(runtime: str, directory: Path, port: int) -> tuple[subprocess.Popen[bytes], int]:
+    """Start Bun without project scripts, inherited secrets or startup files."""
+    env = {"PORT": str(port), "HOME": str(directory), "TMPDIR": str(directory)}
+    if os.name == "nt":
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    child = subprocess.Popen(
+        [runtime, "--no-env-file", "--no-install", "-e", _STATIC_SERVER],
+        cwd=directory,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        return child, _wait_site(child, directory / "ready", port)
+    except BaseException:
+        stop_site(child)
+        raise
+
+
+def _wait_site(child: subprocess.Popen[bytes], ready: Path, port: int) -> int:
+    request = current_request()
+    until = time.monotonic() + 8
+    while child.poll() is None and time.monotonic() < until:
+        if request and request.cancelled():
+            break
+        if ready.exists() and (text := ready.read_text(encoding="ascii")).isdigit():
+            actual = int(text)
+            if 0 < actual <= _MAX_PORT and port in {0, actual}:
+                return actual
+        time.sleep(0.025)
+    raise ValueError("Bun did not confirm the page. Check the folder and requested port.")
+
+
 def preview_browser(root: Path) -> str | None:
     """Find installed isolated preview support without starting or installing it."""
     browser = shutil.which("agent-browser")
@@ -1279,14 +1467,17 @@ def browser_batch(commands: list[list[str]]) -> list[dict[str, Any]]:
         "--bail",
     ]
     with tempfile.TemporaryFile() as output:
-        subprocess.run(
-            argv,
-            input=json.dumps(commands).encode(),
-            stdout=output,
-            stderr=subprocess.DEVNULL,
-            timeout=16,
-            check=True,
-        )
+        try:
+            subprocess.run(
+                argv,
+                input=json.dumps(commands).encode(),
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+                timeout=16,
+                check=True,
+            )
+        except subprocess.SubprocessError as exc:
+            raise ValueError("Browser action failed.") from exc
         output.seek(0)
         rows = json.loads(output.read(2_000_000))
     if len(rows) != len(commands) or not all(row.get("success") for row in rows):

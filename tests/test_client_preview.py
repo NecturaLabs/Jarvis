@@ -1,5 +1,6 @@
 """The local preview protocol, from a static copy to the observations the CLI returns."""
 
+import base64
 import io
 import json
 import os
@@ -11,6 +12,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from PIL import Image
 
 from jarvis.client import gate, preview, preview_worker
 from jarvis.client.recovery import Journal
@@ -126,6 +128,7 @@ def test_preview_actions_rotate_handles_and_close_the_worker(build: Path, pipe: 
     sent = []
     for args in [
         {"path": "dist"},
+        {"action": "viewport", "width": 360},
         {"action": "viewport", "width": 390, "height": 844},
         {"action": "click", "ref": "@e1"},
         {"action": "focus", "ref": "@e2"},
@@ -149,6 +152,7 @@ def test_preview_actions_rotate_handles_and_close_the_worker(build: Path, pipe: 
         sent.append(json.loads(pipe.stdin.getvalue().splitlines()[-1]))
     assert sent == [
         ["open"],
+        ["set", "viewport", "360", "800"],
         ["set", "viewport", "390", "844"],
         ["click", "@e1"],
         ["focus", "@e2"],
@@ -200,3 +204,126 @@ def test_browser_batch_expects_one_result_per_action(
     else:
         with pytest.raises(ValueError, match="action failed"):
             gate.browser_batch(actions)
+
+
+def test_reopen_reclaims_only_obsolete_copy_of_same_output(
+    build: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    access = gate.CommandGate()
+    access.journal = Journal(build.parent, build.parent / "state")
+    views = preview.Previews(build.parent, access)
+
+    def launch(*_: object) -> Mock:
+        read, write = os.pipe()
+        with os.fdopen(write, "wb") as writer:
+            writer.write(b"{}\n")
+        return Mock(poll=lambda: None, stdout=os.fdopen(read, "rb"), stdin=io.BytesIO())
+
+    monkeypatch.setattr(preview, "launch_preview", launch)
+    opened = views.operations()[0]
+    try:
+        assert opened.run({"path": "dist"}).ok
+        assert opened.run({"path": "dist"}).ok
+        assert not opened.run({"path": "dist"}).ok
+        older = next(iter(views.views))
+        (build / "index.html").write_text("updated")
+        assert opened.run({"path": "dist"}).ok
+        assert older not in views.views
+        assert len(views.views) == 2
+    finally:
+        views.close()
+
+
+def test_missing_preview_input_does_not_report_a_stale_handle(build: Path, pipe: Mock) -> None:
+    access = gate.CommandGate()
+    access.journal = Journal(build.parent, build.parent / "state")
+    views = preview.Previews(build.parent, access)
+    ops = {op.name: op for op in views.operations()}
+    pipe.writer.write(b"{}\n")
+    try:
+        handle = ops["preview_open"].run({"path": "dist"}).note.split()[2].rstrip(".")
+        for action, field in [("viewport", "width"), ("type", "ref"), ("wheel", "dy")]:
+            result = ops["preview_interact"].run({"handle": handle, "action": action})
+            assert not result.ok
+            assert field in result.text
+            assert "newest" not in result.text
+        assert ops["preview_close"].run({"handle": handle}).ok
+    finally:
+        views.close()
+
+
+def test_site_runtime_requires_bun_outside_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    for command in (None, "bun", str(project / "bin/bun")):
+        monkeypatch.setattr(gate.shutil, "which", Mock(return_value=command))
+        assert gate.site_runtime(project) is None
+    binary = str(tmp_path / "tools/bun")
+    monkeypatch.setattr(gate.shutil, "which", Mock(return_value=binary))
+    assert gate.site_runtime(project) == binary
+
+
+def test_site_reaps_failed_startup_and_does_not_inherit_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failed = Mock()
+    failed.poll.return_value = 1
+    launch = Mock(return_value=failed)
+    monkeypatch.setenv("UNRELATED_ENVIRONMENT", "value")
+    monkeypatch.setattr(gate.subprocess, "Popen", launch)
+    with pytest.raises(ValueError, match="Bun did not confirm"):
+        gate.start_site("/tools/bun", tmp_path, 5050)
+    assert "UNRELATED_ENVIRONMENT" not in launch.call_args.kwargs["env"]
+    assert launch.call_args.kwargs["env"]["PORT"] == "5050"
+    failed.wait.assert_called_once()
+    failed.stdin.close.assert_called_once()
+
+
+def test_interactive_preview_separates_pixels_from_tool_text(build: Path, pipe: Mock) -> None:
+    access = gate.CommandGate()
+    access.journal = Journal(build.parent, build.parent / "state")
+    views = preview.Previews(build.parent, access, visual=True)
+    ops = {op.name: op for op in views.operations()}
+    try:
+        image = io.BytesIO()
+        Image.new("RGB", (120, 80), "green").save(image, "PNG")
+        frame = base64.b64encode(image.getvalue())
+        pipe.writer.write(frame + b'\t{"measurements":{"width":120}}\n')
+        opened = ops["preview_open"].run({"path": "dist"})
+        assert opened.ok
+        assert opened.look
+        assert (opened.look.width, opened.look.height) == (120, 80)
+        assert frame.decode() not in opened.text + opened.note
+        assert json.loads(opened.text)["measurements"]["width"] == 120
+        assert json.loads(pipe.stdin.getvalue().splitlines()[0]) == ["capture", "open"]
+        handle = opened.note.split()[2].rstrip(".")
+        pipe.writer.write(b'bad\t{"measurements":{"width":390}}\n')
+        moved = ops["preview_interact"].run({"handle": handle, "action": "viewport", "width": 390})
+        assert moved.ok
+        assert moved.look is None
+        assert "unavailable" in moved.note
+        assert "bad" not in moved.text
+    finally:
+        views.close()
+
+
+def test_inline_icons_are_allowed_without_external_image_hosts() -> None:
+    directives = [part.strip() for part in preview_worker.CSP.split(";")]
+    assert "img-src 'self' data:" in directives
+    assert "default-src 'self'" in directives
+    assert "object-src 'none'" in directives
+
+
+def test_placeholder_links_trigger_actionable_preview_feedback(build: Path, pipe: Mock) -> None:
+    access = gate.CommandGate()
+    access.journal = Journal(build.parent, build.parent / "state")
+    views = preview.Previews(build.parent, access)
+    pipe.writer.write(b'{"measurements":{"exampleLinkCount":1,"downloadMismatchCount":1}}\n')
+    try:
+        result = views.operations()[0].run({"path": "dist"})
+        assert result.ok
+        assert "plain text" in result.note
+        assert "download" in result.note
+    finally:
+        views.close()

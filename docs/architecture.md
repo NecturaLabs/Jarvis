@@ -1,7 +1,7 @@
 # Architecture
 
-The decisions behind Jarvis are in [plan.md](plan.md) and the [ADRs](adr/). The voice service
-owns the microphone. Strata serves the local model; typed operations pass through policy.
+[Plan](plan.md) and [ADRs](adr/). The voice service owns the mic.
+Strata hosts inference. Policy gates typed operations.
 
 ```text
  jarvis.service (jarvisctl run)                          jarvis-strata.service
@@ -25,17 +25,17 @@ owns the microphone. Strata serves the local model; typed operations pass throug
  └──────────────────────────────────────────┘
 ```
 
-In remote mode the HTTP arrow leads to the owner's Strata backend, often over an SSH tunnel. The client keeps
-wake, the agent loop, policy, tools, audit and speech, and sends a key and the model's whole input, tool
-results and pictures included. Backend-only setup installs the Strata unit under the user's `default.target`.
-The remote voice unit does not depend on Strata. See
-[ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
+Remote clients run wake, agent, policy, tools, audit and speech. They send a key and full model
+input, including tool results and images, to the owner's Strata, often via SSH. Backend setup uses
+the user's `default.target`. Remote voice runs independently of Strata.
+See [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 ## Modules
 
-The uv workspace has two source roots. Paths below are relative to
-`packages/jarvis/src/jarvis/` or `packages/jarvis-host/src/jarvis_host/`.
+Paths under `packages/jarvis/src/jarvis/` or `packages/jarvis-host/src/jarvis_host/` include
 
+- Local forms in `document_tools.py`, `documents.py`, `document_create.py`, `forms.py`,
+  `pdf.py` and `office.py`.
 - `cli/commands.py` and `client/acp.py` share `coding.py`, `instructions.py`, `research.py`,
   `spotify.py`, `project.py`, `checks.py` and `recovery.py`. `preview.py` isolates builds in
   `preview_worker.py`. Editors use `acp_io.py` for content, `acp_session.py` for recovery

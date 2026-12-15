@@ -8,6 +8,34 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI can create simple PDF, Word and Excel forms, change text or fields in
+  a separate copy and remove common identifiers locally. A cleared field stays
+  empty. Inline redactions use `[REDACTED]`. PDF pattern removal produces flat pages.
+
+
+- The CLI shows zero entries for empty folders and zero matches for empty
+  searches in compact output. Preview controls accept references with or
+  without `@`. Previews flag broken fragments, sample links, hidden main content and
+  horizontal overflow. They flag navigation targets that may land under a
+  sticky header and PDF downloads that point to a different format.
+  Viewport checks accept a width alone. Large wheel
+  movements stop at 2,000 pixels per axis. Unverified observations stay in
+  `/steps`.
+- The CLI asks Jarvis to reuse existing code and dependencies. A new linting
+  guide covers project checks, formatting and type checking.
+- The CLI lists only optional groups it can load. Disabling the preview
+  browser also hides its controls.
+- Jarvis can see the rendered page in interactive CLI previews. Opening a
+  preview or changing its size sends the isolated viewport to the model.
+- Interactive chats can serve a public static folder with Bun. Jarvis checks
+  the loopback URL, keeps it in the final reply and stops the server when the
+  chat closes.
+  The frontend guide covers stack choice, responsive layout and working links.
+- Chunk receipts show how to continue a file. A Boolean append flag uses
+  the same checks as append mode. Jarvis can make
+  an exact edit in a file it just created while the bytes match. A refused edit
+  pauses web and Reddit searches for the rest of the request.
+
 - The CLI splits oversized file writes automatically and keeps one review per
   change. Preview measurements can be read without an expected value. The
   frontend guide recommends an OS-assigned loopback port for local sites.

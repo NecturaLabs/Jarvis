@@ -34,6 +34,12 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
         "list_dir": ("List", "path", "."),
         "search_files": ("Search", "query", ""),
         "run_command": ("Bash", "command", ""),
+        "serve_site": ("Serve", "path", ""),
+        "create_document": ("Create document", "output", ""),
+        "edit_document": ("Edit document", "output", ""),
+        "redact_docx": ("Redact Word", "output", ""),
+        "redact_xlsx": ("Redact Excel", "output", ""),
+        "redact_pdf": ("Redact PDF", "output", ""),
         "preview_open": ("Preview", "path", ""),
         "read_guide": ("Guide", "id", ""),
         "reddit_search": ("Reddit search", "query", ""),
@@ -118,10 +124,24 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
         call.ok
         and not expanded
         and (
-            call.op in {"use_tools", "run_command", "read_guide"} or call.op.startswith("preview_")
+            call.op in {"use_tools", "run_command", "read_guide", "serve_site"}
+            or call.op.startswith("preview_")
         )
     ):
         return out
+    _append_output(out, call, body, expanded=expanded, width=width)
+    return out
+
+
+def _append_output(out: Text, call: CallShown, body: str, *, expanded: bool, width: int) -> None:
+    if (
+        not expanded
+        and not call.ok
+        and call.op.startswith("preview_")
+        and body.startswith("{")
+        and '"measurements"' in body
+    ):
+        body = "Preview unverified. See /steps for observations."
     lines = body.splitlines()
     if not expanded and call.ok and (note := _summary(call, body)):
         out.append("\n  └ " + fit(note, width - 5), style="jarvis.muted")
@@ -136,7 +156,6 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
             out.append(f"\n{prefix}{clean}", style="jarvis.muted")
         if len(lines) > limit:
             out.append(f"\n    … +{len(lines) - limit} lines", style="jarvis.muted")
-    return out
 
 
 def _heading(call: CallShown, *, expanded: bool, width: int) -> Text:
@@ -192,7 +211,7 @@ def _summary(call: CallShown, body: str) -> str:
     if call.op in {"web_read", "reddit_read"}:
         return body.splitlines()[0].removeprefix("Page ").rstrip(":")
     if call.op in {"list_files", "list_dir", "search_files"}:
-        count = len(body.splitlines())
+        count = 0 if body == "No entries." else len(body.splitlines())
         noun = "match" if call.op == "search_files" else "entry"
         return f"{count} {noun if count == 1 else 'matches' if noun == 'match' else 'entries'}"
     return ""

@@ -331,7 +331,17 @@ class AgentSteps(AgentCalls):
             tools = [
                 tool
                 for tool in tools
-                if tool["function"]["name"] not in {"run_command", "write_file"}
+                if tool["function"]["name"]
+                not in {
+                    "run_command",
+                    "write_file",
+                    "serve_site",
+                    "redact_pdf",
+                    "redact_xlsx",
+                    "redact_docx",
+                    "edit_document",
+                    "create_document",
+                }
             ]
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         if turn.stopped:  # stopped while the work so far was condensed

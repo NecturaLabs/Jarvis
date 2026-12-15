@@ -207,7 +207,14 @@ The client removes files older than 24 hours when it next opens a runtime.
 `jarvis uninstall --yes --purge-state` remove it with the sessions.
 
 Preview measurements, page text, control names, browser errors and console messages can enter
-the conversation and reach the model gateway. The preview sends no screenshots.
+the conversation and reach the model gateway. In interactive CLI chat, opening
+or resizing a preview also sends a screenshot of the isolated viewport to the
+model. Jarvis can request another after interacting with the page. Visible
+content can include personal details, so use sample data in public assets.
+The browser runs with a fresh profile and has no access to desktop windows
+or browser sessions. The CLI strips image metadata and keeps screenshot bytes
+out of tool text and the audit log. Use `--read-only` or set `preview_open`
+to `"deny"` in the client's `[boundaries.classes]` to disable previews.
 The audit log’s version 1 tool outcomes contain categories, timing and a random
 attempt ID. Other audit events follow the configured text policy.
 
@@ -364,3 +371,12 @@ build is available the client requests its wheel. These requests do not include 
 gateway token, folder or chat. When you exit chat or run `jarvis update`,
 uv or pip may fetch dependencies from PyPI.
 Source checkouts and other non-interactive commands do not check for updates.
+
+## Local document tools
+
+The tester CLI processes supported PDF, Word and Excel files in the trusted
+folder. These tools return counts or status to the model. The original file
+stays local. Paths and values you type into chat or supply for creation and
+editing are still part of the conversation. File inspection through other
+tools can also expose content to the model. Pattern removal can miss values
+or remove unrelated matches. It does not certify anonymity.

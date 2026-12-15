@@ -254,6 +254,7 @@ class Request:
     inspections: dict[str, tuple[str, int, int]] = field(default_factory=dict, repr=False)
     blocked: set[str] = field(default_factory=set, repr=False)
     created_files: dict[str, str] = field(default_factory=dict, repr=False)
+    served_ports: list[Callable[[], int | None]] = field(default_factory=list, repr=False)
     refused_files: set[str] = field(default_factory=set, repr=False)
     remote_reads: dict[str, int] = field(default_factory=dict, repr=False)
     printed: set[str] = field(default_factory=set[str], repr=False)

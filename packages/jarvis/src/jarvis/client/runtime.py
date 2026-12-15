@@ -18,8 +18,20 @@ from jarvis import __version__, calc, config, paths
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.artifacts import ARTIFACTS_DIR, ArtifactOps, artifact_extension, slugify
 from jarvis.audit import AuditLog
-from jarvis.client import build_info, checks, coding, instructions, project, research, trust
+from jarvis.client import (
+    build_info,
+    checks,
+    coding,
+    document_tools,
+    instructions,
+    office,
+    pdf,
+    project,
+    research,
+    trust,
+)
 from jarvis.client import creds as creds_mod
+from jarvis.client import gate as local_gate
 from jarvis.client.client import (
     GatewayError,
     GatewayModel,
@@ -39,6 +51,7 @@ from jarvis.client.gate import (
     preview_browser,
     report_written_file,
     shell_operation,
+    site_runtime,
     terminal_text,
 )
 from jarvis.client.preview import Previews
@@ -130,16 +143,58 @@ def _project_guidance(registry: Registry) -> list[str]:
     if registry.get("write_file") and registry.get("read_file"):
         guidance.append(
             "Split long files from the start. Write one short section per response, "
-            "about 40 lines or fewer for long lines. Wait for the result. Use create "
-            "then append without repeating earlier chunks. "
-            "Paths from shell output can block edits. Read the entire file with read_file "
-            "before each mode=edit. Use one unique exact match. Reread stale files. "
+            "about 40 lines or fewer for long lines. Wait for the result. Use mode=create "
+            "then mode=append without repeating earlier chunks. "
+            "Paths from shell output can block edits. Before mode=edit read the entire file "
+            "with read_file unless you just created it. Use one unique exact match. "
+            "Reread stale files. "
             "After a denied edit, stop changes and commands. Report unfinished work."
+        )
+    if registry.get("serve_site"):
+        guidance.append(
+            "For a new static site use semantic HTML. Keep invented links as plain text. "
+            "No placeholder downloads. Keep anchor targets visible below navigation. "
+            "Create CSS and scripts first, then public/index.html. "
+            "Keep all assets in public/. Finish new files before reading them back. "
+            'When hosting is requested call serve_site with {"path":"public/index.html"} '
+            "immediately after writing, before shell commands or previews. It checks "
+            "the files, runs Bun and verifies the URL. Avoid shell listings. Serve again "
+            "after changes. Lead with the checked URL and say the chat must stay open. "
+            "Keep the handoff short. Summarize real issues without a tool transcript."
+        )
+    if (
+        registry.get("preview_open")
+        and registry.get("preview_interact")
+        and registry.get("serve_site")
+    ):
+        guidance.append(
+            "For website work inspect the rendered result after serving. Load preview tools, "
+            "preview_open the site folder, then preview_interact action=viewport width=390. "
+            "Review both screenshots for legibility, layout and visible content. "
+            "Use each fresh handle once. No build command is needed for plain HTML."
         )
     if registry.get("run_command"):
         guidance.append(
             "Use mode=check for one direct command at a time. Confirm tests ran, inspect failures "
-            "and review the final diff before claiming success."
+            "and review the final diff before claiming success. Inspect package scripts "
+            "for risks. Run package scripts by name with the project's package manager, "
+            "not by copying shell text from files."
+        )
+    if registry.get("create_document"):
+        guidance.append("Use create_document for new PDF, Word or Excel forms.")
+    if registry.get("edit_document"):
+        guidance.append(
+            "Use edit_document for local text and field changes. clear leaves a blank. "
+            "remove deletes the field."
+        )
+    docs = [name for name in ("redact_pdf", "redact_xlsx", "redact_docx") if registry.get(name)]
+    if docs:
+        guidance.append(
+            "For local document redaction FIRST call "
+            + " or ".join(docs)
+            + " with path, output and fields. These tools detect matches and verify the copy. "
+            "No shell, scripts, raw reads, uploads or temporary text. "
+            "Report counts and limits. Do not claim full anonymization."
         )
     return guidance
 
@@ -166,7 +221,8 @@ def _available_tools(registry: Registry, *, local: bool) -> list[str]:
         capabilities.append(
             "For new UI or redesigns, first call "
             "use_tools with guides and read_guide frontend_design. Use project_repair for "
-            "repairs, rendered_ui for browser checks and documentation for guides."
+            "repairs, rendered_ui for browser checks and documentation for guides. "
+            "Before lint checks load the linting guide."
         )
     return capabilities
 
@@ -333,13 +389,26 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
     out = sys.stderr if opts.stream is None else opts.stream
     write_cb = opts.on_written or (lambda path, size: report_written_file(path, size, stream=out))
     project: list[Operation] = []
-    previews = Previews(folder, gate)
+    previews = Previews(folder, gate, visual=opts.channel == "interactive")
     if opts.project_access:
         project.append(instructions.guide_operation(gate.budget))
         if not opts.read_only and preview_browser(folder):
             project.extend(previews.operations())
         project.extend(file_operations(folder, on_written=write_cb, gate=gate))
         project.append(shell_operation(folder, gate, timeout_s=timeout_s))
+        if opts.channel != "editor" and not opts.read_only:
+            project.extend(document_tools.operations(folder, gate))
+            project.extend(office.operations(folder, gate))
+            if local_gate.pdf_available():
+                project.append(pdf.operation(folder, gate))
+        if (
+            opts.channel == "interactive"
+            and not opts.read_only
+            and not denied.intersection({"preview_open", "run_command", "serve_site"})
+            and gate.allowed()
+            and (bun := site_runtime(folder))
+        ):
+            project.append(previews.site_operation(bun))
     ops: list[Operation] = [
         no_action_operation(),
         *project,
@@ -353,7 +422,11 @@ def _tester_registry(  # ruff: ignore[too-many-parameters] - explicit client cap
         ops = [op for op in ops if not op.side_effect and not op.name.startswith("preview_")]
     if opts.channel == "editor":
         ops = [_editor_operation(op, gate) for op in ops]
-    return coding.project_registry(ops, cleanup=(previews.close, workspace.observed.clear))
+    names = coding.available_tools([op.name for op in ops], denied)
+    gate.document_tools = tuple(name for name in names if name.startswith("redact_"))
+    return coding.project_registry(
+        [op for op in ops if op.name in names], cleanup=(previews.close, workspace.observed.clear)
+    )
 
 
 def _access(folder: Path, state_dir: Path | None, *, yolo: bool) -> Callable[[], bool]:
@@ -416,7 +489,7 @@ def build_tester_runtime(
         timeout_s=int(active_cfg.coding.shell.timeout_s or DEFAULT_TIMEOUT_S),
         opts=opts,
         denied=denied,
-    ).without(denied)
+    )
     agent = Agent(
         model,
         registry,

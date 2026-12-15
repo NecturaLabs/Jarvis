@@ -740,3 +740,28 @@ def test_compact_preview_and_wrapped_error() -> None:
         "preview_open", {}, "id", "Choose a build directory containing index.html.", ok=False
     )
     assert "directory" in format_tool_block(failure, width=24).plain
+
+
+@pytest.mark.parametrize(
+    ("op", "summary"), [("list_files", "0 entries"), ("search_files", "0 matches")]
+)
+def test_empty_tool_page_reports_zero_rows(op: str, summary: str) -> None:
+    call = CallShown(op, {}, "empty", "No entries.")
+    assert summary in format_tool_block(call).plain
+    assert "No entries." in format_tool_block(call, expanded=True).plain
+
+
+def test_unverified_preview_keeps_large_observation_in_steps() -> None:
+    raw = '{"measurements":{"width":390},"controls":"long control list"}'
+    call = CallShown("preview_inspect", {}, "preview", raw, ok=False)
+    compact = format_tool_block(call).plain
+    assert "unverified" in compact.lower()
+    assert "measurements" not in compact
+    assert raw in format_tool_block(call, expanded=True).plain
+
+
+def test_serve_keeps_model_instructions_out_of_the_compact_chat() -> None:
+    text = "Bun checked http://127.0.0.1:52551/ against index.html. Share that URL exactly."
+    call = CallShown("serve_site", {"path": "public"}, "site", text)
+    assert "Share that" not in format_tool_block(call).plain
+    assert text in format_tool_block(call, expanded=True).plain
