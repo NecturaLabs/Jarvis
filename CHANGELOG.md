@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI checks for read-only sign-in storage before refreshing and explains
+  how to sign in again if the gateway rejects the saved login.
+
 - The CLI asks for long files in chunks from the first write. It can append
   to a file it just created without rereading every previous chunk. File searches
   can target a single file or directory.

@@ -158,6 +158,12 @@ def read_saved(state_dir: Path | None) -> Credentials | None:
     return saved
 
 
+def writable_login(state_dir: Path | None) -> bool:
+    """Check both the saved file and the directory used for atomic replacement."""
+    path = auth_path(state_dir)
+    return os.access(path, os.W_OK) and os.access(path.parent, os.W_OK)
+
+
 def lease(path: Path) -> int:
     """Open a private nonblocking lease. Closing the descriptor releases it.
 

@@ -192,7 +192,8 @@ stream and an ambiguous network failure end the request. Resume the conversation
 to inspect prior actions and continue explicitly. Jarvis checks local receipts
 against the project and leaves uncertain actions pending. If a gateway call fails,
 the terminal keeps the partial report alongside the error. An unreadable login,
-a signed-out device and a changed account have separate messages.
+a signed-out device and a changed account have separate messages. Before refreshing
+a saved sign-in, the client checks that it can write to the file and its directory.
 
 ## Tool output
 

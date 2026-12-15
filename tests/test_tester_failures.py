@@ -506,3 +506,21 @@ def test_web_read_respects_disabled_reddit_routes(tmp_path: Path, disabled: str)
     assert op
     assert not op.run({"url": "https://old.reddit.com/r/Coffee/comments/abc123/post/"}).ok
     assert calls == ([] if disabled == "reddit_read" else ["/gateway/v1/web/read"])
+
+
+def test_read_only_sign_in_never_starts_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    creds.save(SAVED)
+    send = Mock(return_value=httpx.Response(400, json={"error": "invalid_grant"}))
+    session = TokenSession(SAVED, clock=lambda: 9e9, transport=httpx.MockTransport(send))
+    monkeypatch.setattr("jarvis.client.creds.os.access", lambda *_args: False)
+    with pytest.raises(GatewayError, match="read-only") as problem:
+        session.current()
+    assert problem.value.code == "storage"
+    send.assert_not_called()
+    assert creds.load() == SAVED
+
+
+def test_expired_grant_without_description_gives_recovery_step() -> None:
+    transport = httpx.MockTransport(lambda _: httpx.Response(400, json={"error": "invalid_grant"}))
+    with pytest.raises(GatewayError, match="jarvis login"):
+        refresh_credentials(SAVED, transport=transport)

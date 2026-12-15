@@ -433,6 +433,8 @@ def refresh_credentials(
     Raises:
         GatewayError: the refresh token was revoked, terms changed, account paused, or offline.
     """
+    if check_login and not creds_mod.writable_login(state_dir):
+        raise GatewayError("Saved sign-in is read-only. Restore write access.", code="storage")
     try:
         with _http_client(creds.server, timeout=15.0, transport=transport) as client:
             resp = client.post(
@@ -444,7 +446,7 @@ def refresh_credentials(
         raise GatewayError(msg, code="network") from exc
     if resp.is_error:
         code, message = _extract_error(resp)
-        if code in {"invalid_grant", "invalid_token"} and not message:
+        if code in {"invalid_grant", "invalid_token"}:
             message = "This computer's sign-in is no longer valid. Run `jarvis login` again."
         raise GatewayError(message, code=code, status=resp.status_code)
     body = _json_object(resp)
@@ -528,18 +530,15 @@ class TokenSession:
         cancelled: Callable[[], bool],
     ) -> creds_mod.Credentials:
         # Only one process may spend a refresh token. A replay revokes the device grant.
-        with creds_mod.locked(creds_mod.auth_path(self._state_dir).with_suffix(".rotate")):
+        state = self._state_dir
+        with creds_mod.locked(creds_mod.auth_path(state).with_suffix(".rotate")):
             active = self._active_login(previous)
             if active != previous:
                 return active
             if cancelled():
                 raise ModelCancelledError("Request cancelled.")
             return refresh_credentials(
-                previous,
-                state_dir=self._state_dir,
-                clock=self._clock,
-                transport=transport,
-                check_login=True,
+                previous, state_dir=state, clock=self._clock, transport=transport, check_login=True
             )
 
     def _refresh(self) -> creds_mod.Credentials:
