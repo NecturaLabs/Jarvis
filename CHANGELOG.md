@@ -14,8 +14,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - After a refused local edit, the CLI stops offering commands for that request
   and records any checks it blocks.
 - The client uses the configured coding timeout for model calls, within the
-  remaining request time.
-
+  remaining request time. Only the request thread checks for cancellation.
 - Choose a 12-hour or 24-hour clock under **Time format** in `/config`.
   The CLI uses 12-hour time by default, including in Usage and saved sessions.
 - The CLI no longer shows “Ask Jarvis…” in an empty prompt, even when a menu is open.

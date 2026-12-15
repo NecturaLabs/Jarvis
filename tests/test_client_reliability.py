@@ -24,6 +24,7 @@ from jarvis.operations import (
     ArgumentError,
     Result,
     UncertainOutcomeError,
+    current_request,
     request_scope,
     validate_args,
 )
@@ -2034,3 +2035,22 @@ def test_gateway_joins_bytes_across_reads(runtime: ClientRuntime, *, stream: boo
     answer = runtime.model.chat([], [], timeout_s=5, on_delta=delivered if stream else None)
     assert answer["content"] == "done"
     assert delivered.call_count == int(stream)
+
+
+def test_reader_cannot_inherit_request_callbacks(runtime: ClientRuntime) -> None:
+    caller = threading.get_ident()
+    threads: set[int] = set()
+
+    def cancelled() -> bool:
+        threads.add(threading.get_ident())
+        return False
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        assert threading.get_ident() != caller
+        assert current_request() is None
+        return httpx.Response(200, json={"choices": [{"message": {"content": "done"}}]})
+
+    runtime.session.transport = httpx.MockTransport(respond)
+    with request_scope(foreign=False, cancelled=cancelled):
+        assert runtime.model.chat([], [], timeout_s=5)["content"] == "done"
+    assert threads == {caller}

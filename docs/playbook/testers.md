@@ -132,6 +132,15 @@ checks package isolation. It publishes no CLI files.
    terminal attempt counts. The historical call metric excludes ordinary non-OK
    results. Never infer the reason for a refusal from a count.
 
+### Check cancellation
+
+Run the following test on Python 3.14 with thread context inheritance enabled.
+Only the request thread should receive the cancellation callback.
+
+```sh
+uv run python -X thread_inherit_context=1 -m pytest -q tests/test_client_reliability.py -k reader_cannot_inherit
+```
+
 ### Compare CLI builds
 
 1. Pin the installed wheel, engine, weights, context, effort, deadlines and

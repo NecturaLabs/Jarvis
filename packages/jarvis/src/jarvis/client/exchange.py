@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import queue
 import threading
 from typing import TYPE_CHECKING, Protocol
@@ -92,7 +93,12 @@ class Exchange[T: Body]:
         if not _READERS.acquire(blocking=False):
             raise OSError("No available gateway reader.")
         try:
-            threading.Thread(target=self._read, daemon=True, name="jarvis-generation").start()
+            threading.Thread(
+                target=self._read,
+                daemon=True,
+                name="jarvis-generation",
+                context=contextvars.Context(),
+            ).start()
         except RuntimeError:
             _READERS.release()
             raise
