@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import files, paths
+from jarvis.client.timestamps import format_clock
 from jarvis.memory import DAMAGED, Conversation
 from jarvis.redact import MARK, redact
 from jarvis.tui.console import sanitize_terminal
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.client.client import GatewayModel
+    from jarvis.config import TimeFormat
 
 _SESSION_ID: Final = re.compile(r"^[a-f0-9]{8,32}$")
 _MAX_PREVIEW: Final = 72
@@ -42,11 +44,15 @@ class SessionSummary:
     @property
     def last_active(self) -> str:
         """Show the last save in the local time zone without a leading zero on the hour."""
+        return self.last_active_at("12h")
+
+    def last_active_at(self, mode: TimeFormat) -> str:
+        """Show the date and the viewer's preferred clock in the resume picker."""
         try:
             stamp = datetime.fromtimestamp(self.updated_at).astimezone()
         except OSError, OverflowError, ValueError:
             return "—"
-        clock = stamp.strftime("%I:%M %p").lstrip("0")
+        clock = format_clock(stamp, mode)
         return f"{stamp:%d/%m/%Y}  {clock}"
 
 

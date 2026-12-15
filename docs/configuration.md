@@ -36,6 +36,10 @@ Under `[chat]`, `while_working = "steer"` lets Enter guide a running CLI request
 Use `"queue"` to send the message on the next turn. Change this in `/config` under
 **Enter while working** or with `/followups steer` or `/followups queue`.
 
+Under `[chat]`, `time_format = "12h"` shows local times like `2:15 AM`.
+Use `"24h"` for `02:15`. Change it in `/config` under **Time format**.
+The CLI and Jarvis Web save their preferences separately.
+
 Hands-free listening (`--listen` or `/wake on`)
 sends speech bursts, including speech before a match, to the server. With `speak_replies` enabled, typed replies also
 go to the server for synthesis. `--no-voice` disables both input and playback.

@@ -23,6 +23,7 @@ from jarvis.client.runtime import (
     build_tester_runtime,
     probe_connections,
 )
+from jarvis.client.timestamps import format_timing
 from jarvis.memory import DAMAGED, Conversation
 from jarvis.tui.composer import Composer, StatusInfo, parse_shell_escape, read_git_branch
 from jarvis.tui.console import TuiConsole, sanitize_terminal
@@ -199,6 +200,7 @@ class _Interactive:
             mode=mode,
             spotify_linked=spotify_linked,
             ptt_key=self.cfg.client.ptt_key,
+            time_format=self.cfg.chat.time_format,
             while_working=self.cfg.chat.while_working,
             vision=probed.pictures,
         )
@@ -319,7 +321,7 @@ class _Interactive:
             if turn.reply:
                 reply = reply_turn(turn.reply, "", links=self.console.is_tty, clock="")
                 if timing := self.timings.get(turn.uid):
-                    reply = replace(reply, timing=timing)
+                    reply = replace(reply, timing=format_timing(timing, self.status.time_format))
                 if frames and self.opts.prompt_fn is None:
                     self.composer.viewport.show_reply(reply)
                 else:

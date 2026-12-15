@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from textwrap import wrap
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.utils import get_cwidth
@@ -12,6 +12,9 @@ from rich.cells import chop_cells
 from jarvis.client.client import format_amount, format_local_reset
 from jarvis.tui.console import sanitize_terminal, usage_color
 from jarvis.tui.viewport import fit
+
+if TYPE_CHECKING:
+    from jarvis.config import TimeFormat
 
 type Row = list[tuple[str, str]]
 
@@ -115,17 +118,19 @@ def _meter(ratio: float, size: int, color: str) -> Row:
     ]
 
 
-def _window(label: str, unit: str, raw: object, width: int) -> list[Row]:
+def _window(label: str, unit: str, raw: object, width: int, mode: TimeFormat) -> list[Row]:
     unavailable = [[("bold", f"  {label}"), ("", "   Unavailable")]]
     if not isinstance(raw, dict):
         return unavailable
     try:
-        return _values(label, unit, raw, width)
+        return _values(label, unit, raw, width, mode)
     except TypeError, ValueError, OverflowError, OSError:
         return unavailable
 
 
-def _values(label: str, unit: str, raw: dict[str, object], width: int) -> list[Row]:
+def _values(
+    label: str, unit: str, raw: dict[str, object], width: int, mode: TimeFormat
+) -> list[Row]:
     used, limit = raw.get("used", 0), raw.get("limit")
     if not isinstance(used, int) or (limit is not None and not isinstance(limit, int)):
         raise TypeError
@@ -156,7 +161,7 @@ def _values(label: str, unit: str, raw: dict[str, object], width: int) -> list[R
     rows.append(_meter(ratio, max(1, column - 2), color))
     reset = raw.get("resets", raw.get("resets_at"))
     if isinstance(reset, int | float) and reset > 0:
-        rows.append([("dim", "  Resets "), ("nodim", format_local_reset(reset))])
+        rows.append([("dim", "  Resets "), ("nodim", format_local_reset(reset, time_format=mode))])
     return rows
 
 
@@ -194,7 +199,9 @@ def _wrap_usage(row: Row, width: int) -> list[Row]:
     return result
 
 
-def usage_rows(data: dict[str, object], width: int, room: int) -> list[Row]:
+def usage_rows(
+    data: dict[str, object], width: int, room: int, mode: TimeFormat = "12h"
+) -> list[Row]:
     """Render account limits in two groups without inventing unavailable windows."""
     tier = " ".join(sanitize_terminal(str(data.get("tier") or "")).split())
     title = f"Token usage ({tier})" if tier else "Token usage"
@@ -210,7 +217,7 @@ def usage_rows(data: dict[str, object], width: int, room: int) -> list[Row]:
             transfers = True
             rows.extend([[], [("ansicyan bold", "  Hourly transfers (cloud workspace)")]])
         rows.append([])
-        rows.extend(_window(label, unit, data.get(key), min(_CAP, width - 4)))
+        rows.extend(_window(label, unit, data.get(key), min(_CAP, width - 4), mode))
     rows = [part for row in rows for part in _wrap_usage(row, width)]
     for index in range(len(rows) - 1, -1, -1):
         if len(rows) <= room:

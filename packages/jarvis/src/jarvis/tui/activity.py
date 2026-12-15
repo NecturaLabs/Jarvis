@@ -59,7 +59,7 @@ class Activity:
         self.frame = frame
         self.key = key
         self.status = status
-        self.clock = local_clock()
+        self.clock = local_clock(status.time_format if status else "12h")
         self.buffer = buffer
         self.followups = followups
         self.rendered: tuple[str, int] = ("", 0)

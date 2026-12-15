@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Final, cast, override
 
 import httpx
 
-from jarvis import __version__
+from jarvis import __version__, config
 from jarvis.artifacts import (
     ARTIFACTS_DIR,
     CATEGORIES,
@@ -33,6 +33,7 @@ from jarvis.artifacts import (
 )
 from jarvis.client import build_info
 from jarvis.client import creds as creds_mod
+from jarvis.client.timestamps import format_clock
 from jarvis.model import (
     DEFAULT_MAX_TOKENS,
     Delta,
@@ -201,18 +202,21 @@ def _http_client(
     )
 
 
-def format_local_reset(resets_at: float | None, *, now: float | None = None) -> str:
+def format_local_reset(
+    resets_at: float | None, *, now: float | None = None, time_format: config.TimeFormat = "12h"
+) -> str:
     """Format a UTC Unix timestamp in the tester's local clock time."""
     if resets_at is None or resets_at <= 0:
         return ""
     current = datetime.fromtimestamp(time.time() if now is None else now).astimezone()
     target = datetime.fromtimestamp(resets_at).astimezone()
+    clock = format_clock(target, time_format)
     if target.date() == current.date():
-        return target.strftime("%H:%M")
+        return clock
     delta_days = (target.date() - current.date()).days
     if 0 < delta_days < _WEEK_DAYS:
-        return target.strftime("%a %H:%M")
-    return target.strftime("%Y-%m-%d %H:%M")
+        return f"{target:%a} {clock}"
+    return f"{target:%Y-%m-%d} {clock}"
 
 
 def format_amount(value: int, *, unit: str) -> str:
@@ -232,7 +236,9 @@ def _bar(used: int, limit: int | None) -> str:
     return f"[{'#' * filled}{'.' * (_BAR_WIDTH - filled)}] {pct:3d}%"
 
 
-def _window_line(label: str, raw: object, *, unit: str, now: float | None = None) -> str:
+def _window_line(
+    label: str, raw: object, *, unit: str, now: float | None, time_format: config.TimeFormat
+) -> str:
     if not isinstance(raw, dict):
         return f"{label:<11} unavailable"
     used = int(raw.get("used") or 0)
@@ -243,25 +249,33 @@ def _window_line(label: str, raw: object, *, unit: str, now: float | None = None
     bar = _bar(used, limit_int)
     used_s = format_amount(used, unit=unit)
     amount = f"{used_s} / {format_amount(limit_int, unit=unit)}" if limit_int else used_s
-    reset = format_local_reset(resets_at, now=now) if limit_int and resets_at else ""
+    reset = (
+        format_local_reset(resets_at, now=now, time_format=time_format)
+        if limit_int and resets_at
+        else ""
+    )
     suffix = f" (resets {reset})" if reset else ""
     return f"{label:<11} {bar}  {amount}{suffix}"
 
 
-def format_usage_lines(data: dict[str, object], *, now: float | None = None) -> list[str]:
+def format_usage_lines(
+    data: dict[str, object], *, now: float | None = None, time_format: config.TimeFormat = "12h"
+) -> list[str]:
     """Render `/gateway/v1/usage` JSON into human-readable bars with local reset times."""
     tier = str(data.get("tier") or "T1")
     paused = bool(data.get("paused"))
     header = f"Tier: {tier}" + (" (paused)" if paused else "")
-    lines = [
-        header,
-        _window_line("5-hour", data.get("five_hours"), unit="tokens", now=now),
-        _window_line("Weekly", data.get("week"), unit="tokens", now=now),
-    ]
-    if "upload" in data:
-        lines.append(_window_line("Uploads/h", data.get("upload"), unit="bytes", now=now))
-    if "download" in data:
-        lines.append(_window_line("Downl./h", data.get("download"), unit="bytes", now=now))
+    lines = [header]
+    for key, label, unit in (
+        ("five_hours", "5-hour", "tokens"),
+        ("week", "Weekly", "tokens"),
+        ("upload", "Uploads/h", "bytes"),
+        ("download", "Downl./h", "bytes"),
+    ):
+        if unit == "tokens" or key in data:
+            lines.append(
+                _window_line(label, data.get(key), unit=unit, now=now, time_format=time_format)
+            )
     return lines
 
 
@@ -295,7 +309,12 @@ def _extract_error(response: httpx.Response, *, now: float | None = None) -> tup
         payload = None
     code, message, resets_at = _error_parts(payload)
     if response.status_code == HTTPStatus.TOO_MANY_REQUESTS and resets_at is not None:
-        local = format_local_reset(resets_at, now=now)
+        # A settings error must not mask the original gateway refusal.
+        try:
+            mode = config.load().chat.time_format
+        except config.ConfigError, OSError:
+            mode = "12h"
+        local = format_local_reset(resets_at, now=now, time_format=mode)
         base = message.rstrip(".") if message else "Usage limit reached"
         if local and local not in base:
             message = f"{base}. Resets at {local} local time."

@@ -1964,7 +1964,9 @@ def test_resume_restores_reply_metrics_and_title_failure_does_not_echo_input(
 ) -> None:
     trust.trust(tmp_path, state_dir=tmp_path)
     monkeypatch.setattr("jarvis.agent.Agent.last_rate", lambda _self: 42.5)
-    monkeypatch.setattr("jarvis.tui.live.local_clock", lambda: "2:37 PM")
+    monkeypatch.setattr(
+        "jarvis.tui.live.local_clock", lambda mode: "2:37 PM" if mode == "12h" else "14:37"
+    )
     gateway = FakeGateway()
 
     def handle(req: httpx.Request) -> httpx.Response:
@@ -1991,6 +1993,8 @@ def test_resume_restores_reply_metrics_and_title_failure_does_not_echo_input(
     timing = next(line.strip() for line in live.splitlines() if "Done in " in line)
     assert "42.5 TPS · 2:37 PM" in timing
     assert timing in run()
+    run("/time-format 24h")
+    assert timing.replace("2:37 PM", "14:37") in run()
     [saved] = SessionStore(tmp_path / "sessions").list_sessions()
     assert not saved.title
 
@@ -2116,3 +2120,18 @@ def test_resume_interruption_warning_is_short_and_immediate(
     console.flush_warnings()
     assert "shell unverified" not in stream.getvalue()
     assert stream.getvalue().count("Previous turn interrupted") == 1
+
+
+@pytest.mark.parametrize("mode", ["12h", "24h"])
+def test_usage_command_respects_clock_without_changing_raw_resets(
+    signed_client: CliContext, capsys: pytest.CaptureFixture[str], mode: str
+) -> None:
+    cfg = config.load()
+    settings = cfg.chat.model_copy(update={"time_format": mode})
+    config.save(cfg.model_copy(update={"chat": settings}), base=cfg)
+    args = argparse.Namespace()
+    assert cmd_usage(args, ctx=signed_client) == 0
+    report = capsys.readouterr().out
+    reset = args.usage_answer["five_hours"]["resets_at"]
+    assert reset == 1_800_000_000
+    assert format_local_reset(reset, time_format=settings.time_format) in report

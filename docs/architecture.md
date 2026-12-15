@@ -195,11 +195,10 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 
 ### Terminal and editor sessions
 
-The [terminal client](reference/chat.md) and gateway ACP server build the same agent in
-`client/runtime.py`. Local tools run on the signed-in computer. Model requests carry the
-conversation and any tool results through the gateway. The gateway resolves the device
-to a profile before allowing access to speech, Spotify or remote workspaces.
-The host's `jarvisctl acp` uses Strata directly and has its own session store.
+The [CLI](reference/chat.md) and gateway ACP share `client/runtime.py`. Shell commands run locally.
+The gateway receives conversations and tool results and checks device access to web research,
+speech, Spotify and remote files. Host `jarvisctl acp` uses Strata directly and stores sessions separately.
+`client/timestamps.py` formats CLI times without changing stored data.
 
 ### PC operations
 

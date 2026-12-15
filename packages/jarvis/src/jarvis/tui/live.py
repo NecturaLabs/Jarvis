@@ -273,7 +273,7 @@ class TurnRunner:
                 result.reply,
                 rate_label(rate or state.rate, measured=bool(rate)),
                 links=self.console.is_tty,
-                clock=state.clock or local_clock(),
+                clock=state.clock or local_clock(self.status.time_format if self.status else "12h"),
                 elapsed=None
                 if result.cancelled or result.failed
                 else time.monotonic() - state.started,

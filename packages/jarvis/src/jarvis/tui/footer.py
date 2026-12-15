@@ -18,7 +18,7 @@ from jarvis.tui.viewport import fit
 if TYPE_CHECKING:
     from rich.text import Text
 
-    from jarvis.config import Effort
+    from jarvis.config import Effort, TimeFormat
     from jarvis.tui.monitor import Resources
 
 
@@ -61,6 +61,7 @@ class StatusInfo:
     voice_state: str = "off"
     ptt_recording: bool = False
     ptt_key: str = "c-g"
+    time_format: TimeFormat = "12h"
     while_working: str = "steer"
     vision: bool | None = None
     media: MediaDraft = field(default_factory=MediaDraft)

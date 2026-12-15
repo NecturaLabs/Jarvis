@@ -65,6 +65,7 @@ PC_AUDIO_SETTING = "audio.listen_to_pc"
 MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
 OpClassName = Literal["safe", "deny"]
 
+type TimeFormat = Literal["12h", "24h"]
 type Effort = Literal["none", "low", "medium", "high"]
 # What later requests keep of one: its request, reply, actions and look-ups, or also its work.
 type MemoryDetail = Literal["condensed", "full"]
@@ -203,6 +204,7 @@ class ChatConfig(AgentConfig):
     # Coding mode's footer names the repository the chat was opened in, its test count and
     # its branch's CI state, read with `git` and `gh` (GitHub is asked once a minute).
     project_line: bool = True
+    time_format: TimeFormat = "12h"
     # What Enter does while a request runs: steer it (the words join it before the model's next
     # call) or queue them as the next request.
     while_working: Literal["steer", "queue"] = "steer"

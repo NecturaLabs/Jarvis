@@ -17,6 +17,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from jarvis.client.timestamps import format_clock
 from jarvis.tui.console import sanitize_terminal
 from jarvis.tui.pointer import addresses
 
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from rich.markdown import MarkdownContext, MarkdownElement
     from rich.text import JustifyMethod
 
+    from jarvis.config import TimeFormat
     from jarvis.tui.console import TuiConsole
 
 
@@ -130,13 +132,9 @@ def duration(seconds: float) -> str:
     return f"{prefix}{remainder / 100:g}s"
 
 
-_NOON = 12
-
-
-def local_clock() -> str:
-    """Return a compact local 12-hour time, including at noon and midnight."""
-    now = datetime.now().astimezone()
-    return f"{now.hour % _NOON or _NOON}:{now.minute:02d} {'PM' if now.hour >= _NOON else 'AM'}"
+def local_clock(mode: TimeFormat = "12h") -> str:
+    """Render the viewer's local wall clock."""
+    return format_clock(datetime.now().astimezone(), mode)
 
 
 @dataclass(frozen=True)

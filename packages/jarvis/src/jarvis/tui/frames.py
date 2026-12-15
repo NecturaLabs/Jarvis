@@ -17,6 +17,7 @@ from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.utils import get_cwidth
 
+from jarvis.client.timestamps import format_timing
 from jarvis.tui.pointer import Pointer
 
 if TYPE_CHECKING:
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from prompt_toolkit.key_binding.key_processor import KeyPressEvent
     from prompt_toolkit.mouse_events import MouseEvent
 
+    from jarvis.config import TimeFormat
     from jarvis.tui.footer import StatusInfo
 
 
@@ -156,6 +158,7 @@ class FrameOutput(Vt100_Output):
     offset = 0
     view_rows = 1
     wrapped: list[str] | None = None
+    timing_rows: dict[int, str]
     input_lines: dict[int, bool]
     input_rows: list[tuple[int, bool]]
     wrap_width = 0
@@ -175,11 +178,22 @@ class FrameOutput(Vt100_Output):
         self.status = status
         self.transcript = []
         self.input_lines = {}
+        self.timing_rows = {}
         self.input_rows = []
         self.wrapped = []
         self.wrapped_count = 0
         self.offset = 0
         self.opening = ""
+
+    def update_times(self, mode: TimeFormat) -> None:
+        """Reformat only recorded metric rows, never clock-like text in a conversation."""
+        if self.transcript is None:
+            return
+        for index, old in self.timing_rows.items():
+            updated = format_timing(old, mode)
+            self.transcript[index] = self.transcript[index].replace(old, updated)
+            self.timing_rows[index] = updated
+        self.wrapped = None
 
     def scroll(self, delta: int) -> None:
         """Move through committed lines and stop at either end."""

@@ -279,6 +279,6 @@ def cmd_usage(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         print(cliout.check(str(exc), ok=False))
         return 1
     args.usage_answer = {"server": saved.server, **data}
-    for line in format_usage_lines(data):
+    for line in format_usage_lines(data, time_format=config.load(env.config_file).chat.time_format):
         print(line)
     return 0

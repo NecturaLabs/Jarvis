@@ -62,6 +62,7 @@ def handle_slash(line: str, ctx: SlashContext) -> bool:
         "/resume": _handle_resume,
         "/effort": _handle_effort,
         "/followups": _handle_followups,
+        "/time-format": _handle_time_format,
         "/spotify": _handle_spotify,
         "/wake": _handle_wake,
     }
@@ -224,7 +225,7 @@ def _handle_resume(arg: str, ctx: SlashContext) -> None:
                 session.session_id,
                 session.title or "Untitled",
                 hint=f"{tokens:,} tokens" if tokens is not None else "—",
-                last_active=session.last_active,
+                last_active=session.last_active_at(ctx.status.time_format),
             )
         )
     picked = pick_one(
@@ -237,6 +238,24 @@ def _handle_resume(arg: str, ctx: SlashContext) -> None:
     )
     if picked:
         _handle_resume(picked, ctx)
+
+
+def _handle_time_format(arg: str, ctx: SlashContext) -> None:
+    choice = arg.lower()
+    if choice not in {"12h", "24h"}:
+        ctx.console.print(
+            Text(
+                f"Time format · {ctx.status.time_format}. Use /time-format 12h or /time-format 24h."
+            )
+        )
+        return
+    saved = config.load()
+    chat = saved.chat.model_copy(update={"time_format": choice})
+    config.save(saved.model_copy(update={"chat": chat}), base=saved)
+    ctx.status.time_format = chat.time_format
+    if ctx.console.frames:
+        ctx.console.frames.update_times(chat.time_format)
+    ctx.console.print(Text(f"· Time format · {choice}", style="jarvis.ok"))
 
 
 def _handle_followups(arg: str, ctx: SlashContext) -> None:
@@ -338,7 +357,7 @@ def _handle_usage(ctx: SlashContext) -> None:
             Text(f"Could not read usage: {sanitize_terminal(str(exc))}", style="jarvis.err")
         )
         return
-    for line in format_usage_lines(data):
+    for line in format_usage_lines(data, time_format=ctx.status.time_format):
         ctx.console.print(Text(sanitize_terminal(line)))
 
 

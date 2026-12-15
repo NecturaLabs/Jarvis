@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Choose a 12-hour or 24-hour clock under **Time format** in `/config`.
+  The CLI uses 12-hour time by default, including in Usage and saved sessions.
 - The CLI no longer shows “Ask Jarvis…” in an empty prompt, even when a menu is open.
 - On Linux and macOS, drag across text in a CLI draft to copy it, then type
   or paste to replace it. The purple highlight stays after copying. Backspace

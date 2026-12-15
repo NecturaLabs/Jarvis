@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from functools import lru_cache
 from itertools import groupby
 from operator import itemgetter
@@ -27,12 +28,13 @@ from prompt_toolkit.layout.screen import Char, WritePosition
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
+from rich.text import Text
 
 from jarvis import __version__
 from jarvis.client import build_info
 from jarvis.tui.console import no_color_enabled, sanitize_terminal
 from jarvis.tui.frames import PROMPT_ROWS, FrameOutput
-from jarvis.tui.transcript import print_prompt
+from jarvis.tui.transcript import Turn, print_prompt
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -505,10 +507,21 @@ class PromptViewport:
 
     def show_reply(self, reply: RenderableType) -> None:
         """Commit once. Kitty reflows full-width padding into otherwise empty rows."""
+        frames = self.console.frames
+        timing = ""
+        if frames and frames.transcript is not None and isinstance(reply, Turn) and reply.timing:
+            # Store the footer as one logical row. FrameOutput wraps it to the current width.
+            timing = reply.timing
+            reply = replace(reply, timing="")
         with self.console.transcript.capture() as capture:
             self.console.transcript.print(reply, width=min(104, self._width()))
         with self.console.sync_frame():
             lines = [line.rstrip(" ") for line in capture.get().splitlines()]
+            if timing and frames and frames.transcript is not None:
+                frames.timing_rows[len(frames.transcript) + len(lines)] = timing
+                with self.console.transcript.capture() as footer:
+                    self.console.transcript.print(Text("  " + timing, style="dim"), soft_wrap=True)
+                lines.append(footer.get().rstrip("\n"))
             self.console.commit("\n".join(lines) + "\n\n")
 
     def commit_input(self, raw: str) -> None:

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
+import time
 from concurrent.futures import Future
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from prompt_toolkit.application import Application, get_app
@@ -16,6 +19,7 @@ from prompt_toolkit.utils import get_cwidth
 
 from jarvis import config
 from jarvis.client.client import GatewayError
+from jarvis.client.timestamps import format_clock
 from jarvis.tui.console import no_color_enabled
 from jarvis.tui.frames import FrameOutput, configure_escape
 from jarvis.tui.panels import TABS, Row, columns, lines, shortcuts, status_rows, tabs, usage_rows
@@ -59,17 +63,25 @@ class Settings:
     loading: bool = False
     requests: dict[str, Future[PanelData]] = field(default_factory=dict)
     offset: int = 0
+    clock_tick: asyncio.TimerHandle | None = field(init=False, default=None)
     page_rows: int = field(init=False, default=1)
     last_offset: int = field(init=False, default=0)
 
     def matches(self) -> list[tuple[str, str, str]]:
         """List only actions already available in the running session."""
+        if self.editing == "Time format":
+            now = datetime.now().astimezone()
+            return [
+                (f"{label} ({format_clock(now, mode)})", hint, action)
+                for (label, hint, action), mode in zip(self.choices, ("12h", "24h"), strict=True)
+            ]
         if self.editing:
             return self.choices
         rows = [
             ("Thinking effort", self.status.effort, "/effort"),
             ("Wake listening", self.status.voice_state, "/wake"),
             ("Model", self.status.model, "/model"),
+            ("Time format", self.status.time_format, "/time-format"),
             ("Enter while working", self.status.while_working, "/followups"),
             ("Spotify", "linked" if self.status.spotify_linked else "status", "/spotify"),
             ("Trusted folders", "view", "/trust"),
@@ -82,6 +94,9 @@ class Settings:
         if command == "/effort":
             values = [(value, value) for value in config.EFFORTS]
             current = self.status.effort
+        elif command == "/time-format":
+            values = [("12h", "12-hour"), ("24h", "24-hour")]
+            current = self.status.time_format
         elif command == "/followups":
             values = [("steer", "Steer this turn"), ("queue", "Queue for the next turn")]
             current = self.status.while_working
@@ -184,7 +199,7 @@ class Settings:
         if self.error:
             body = status_rows((("Error", self.error),), width)
         elif self.tab == "Usage":
-            body = usage_rows(self.usage or {}, width, room)
+            body = usage_rows(self.usage or {}, width, room, self.status.time_format)
         else:
             body = status_rows(self.details, width)
         self.last_offset = max(0, len(body) - room)
@@ -234,6 +249,13 @@ class Settings:
             current.add_done_callback(lambda _: app.invalidate())
 
     def _view(self) -> FormattedText:
+        if self.clock_tick:
+            self.clock_tick.cancel()
+        if self.editing == "Time format":
+            # Redraw at the next local minute without polling the closed or idle panel.
+            self.clock_tick = asyncio.get_running_loop().call_later(
+                60 - time.time() % 60, get_app().invalidate
+            )
         if self.loading and (pending := self.requests[self.tab]).done():
             snapshot = pending.result()
             self.usage, self.details, self.error = snapshot.usage, snapshot.details, snapshot.error
@@ -274,7 +296,12 @@ class Settings:
             erase_when_done=True,
         )
         configure_escape(app)
-        return app.run(pre_run=lambda: self._open(self.tab, app))
+        try:
+            return app.run(pre_run=lambda: self._open(self.tab, app))
+        finally:
+            if self.clock_tick:
+                self.clock_tick.cancel()
+                self.clock_tick = None
 
     def _submit(self, event: KeyPressEvent) -> None:
         if self.heading:

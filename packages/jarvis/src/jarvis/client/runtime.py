@@ -452,6 +452,6 @@ def tester_status_lines(
 def tester_usage_lines(session: TokenSession) -> list[str]:
     """Fetch and format usage bars for `/usage` in tester chat mode."""
     try:
-        return format_usage_lines(get_usage(session))
+        return format_usage_lines(get_usage(session), time_format=config.load().chat.time_format)
     except GatewayError as exc:
         return [f"Could not read usage: {exc}"]

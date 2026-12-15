@@ -60,6 +60,15 @@ uses the gateway’s reported context window and the local `[chat]` settings for
 tool results, call counts and time limits. The default idle timeout is zero, so leaving
 the terminal open between requests preserves the conversation.
 
+## Time format
+
+In `/config`, choose **Time format** to see the current local time on both clocks.
+The default is **12-hour** with AM or PM. Choose **24-hour** or type
+`/time-format 24h`. Use `/time-format 12h` to switch back.
+The setting applies to reply times, including saved replies, the session list,
+Usage reset times, `jarvis usage` and quota notices. Saved replies keep the local time recorded when Jarvis answered.
+Elapsed times and token rates stay the same.
+
 ## Paste text
 
 Pastes longer than five lines or 500 characters appear as one marker, such as

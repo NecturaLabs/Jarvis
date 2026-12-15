@@ -67,6 +67,7 @@ SLASH_COMMANDS: Final[tuple[tuple[str, str], ...]] = (
     ("/steps", "Inspect results from the last turn"),
     ("/context", "Show context usage and conversation size"),
     ("/followups", "Set Enter while working (steer or queue)"),
+    ("/time-format", "Set the clock for all timestamps (12h or 24h)"),
     ("/exit", "Exit Jarvis"),
 )
 
