@@ -359,10 +359,6 @@ class Composer:
         _bind_submission(kb, self.status, self.pastes)
         bind_history(kb)
 
-        @kb.add("escape", "enter")
-        def _newline(event: KeyPressEvent) -> None:
-            event.current_buffer.insert_text("\n")
-
         @kb.add("s-tab")
         def _cycle_mode(event: KeyPressEvent) -> None:
             self.status.mode = self._on_cycle_mode()
@@ -473,13 +469,19 @@ def _bind_suggestions(kb: KeyBindings) -> None:
         event.current_buffer.cancel_completion()
 
 
+def _newline(event: KeyPressEvent) -> None:
+    if event.current_buffer.selection_state:
+        event.current_buffer.cut_selection()
+    event.current_buffer.insert_text("\n")
+
+
 def _bind_submission(kb: KeyBindings, status: StatusInfo, pastes: PasteStore) -> None:
+    kb.add("escape", "enter")(_newline)
+
     @kb.add(Keys.Ignore)
     def _modified(event: KeyPressEvent) -> None:
         if event.data in NEWLINE:
-            if event.current_buffer.selection_state:
-                event.current_buffer.cut_selection()
-            event.current_buffer.insert_text("\n")
+            _newline(event)
         elif event.data in SEND_NOW:
             _submit(event)
 

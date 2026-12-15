@@ -49,6 +49,8 @@ def output(monkeypatch: pytest.MonkeyPatch) -> FrameOutput:
     ("motion", "replacement", "expected"),
     [
         (drag(5, 16, 7, 16), "Z", "abZfg"),
+        (drag(5, 16, 7, 16), "\x1b\r", "ab\nfg"),
+        (drag(5, 16, 7, 16), "\x1b[13;3u", "ab\nfg"),
         (drag(7, 16, 5, 16), "\x7f", "abfg"),
         (drag(5, 16, 7, 16), "\x1b[3~", "abfg"),
         (drag(7, 16, 5, 16), "\x1b[200~new\x1b[201~", "abnewfg"),

@@ -13,8 +13,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   and Delete remove the selection. Large pastes appear as a single marker
   while Jarvis works.
 - Esc keeps your draft without leaving key codes in it when Num Lock or Caps
-  Lock is on. In xterm, Shift+Enter and Alt+Enter insert a line break in the
-  draft and leave approval prompts open.
+  Lock is on. When xterm reports Shift+Enter or Alt+Enter separately from
+  Enter, Jarvis inserts a line break in drafts and ignores the shortcut in
+  approval prompts.
 - ACP editors show a short model name and capitalize effort labels. The model
   and effort IDs stay the same.
 

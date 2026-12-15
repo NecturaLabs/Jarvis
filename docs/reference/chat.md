@@ -65,8 +65,9 @@ Pastes longer than five lines or 500 characters appear as one marker, such as
 `[Pasted text #1 +54 lines]`. Backspace after the marker removes the whole paste.
 This works while Jarvis replies, too. Esc keeps the unsent draft and any selection.
 Use Alt+Enter to add a line without sending. Shift+Enter works too if your
-terminal reports it separately from Enter. When you send or steer, Jarvis
-receives the full text.
+terminal reports it separately from Enter. A line break replaces selected text.
+When you send or steer, Jarvis receives the full text. You can recall large
+pastes in the same editor. Jarvis leaves them out of the input history file.
 
 ## Paste an image or video
 
@@ -118,8 +119,7 @@ mode and expires on a mode change, `/clear` or resume. Local file approvals show
 
 `tui/composer.py` completes slash commands and project paths after `@`. Enter sends the
 message with the highlighted completion. Tab inserts it without sending.
-Alt+Enter adds a line. Long pastes expand when submitted. You can recall their text
-in the same editor. The input history file omits large pastes. `tui/picker.py` handles
+`tui/picker.py` handles
 arrow-key choices and numbered prompts on a plain stream. For a command that spans
 several pages, use Page Up and Page Down. Read to the last page before approving.
 Esc cancels. `tui/live.py` coordinates the running turn and pauses for approvals. `tui/console.py` removes terminal controls
