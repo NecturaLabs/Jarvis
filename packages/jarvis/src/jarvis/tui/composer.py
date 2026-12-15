@@ -25,6 +25,7 @@ from jarvis.client.instructions import reserved
 from jarvis.tui.console import TuiConsole
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.frames import FrameOutput, bind_history, configure_escape
+from jarvis.tui.media import PASTE_TOKEN, PasteStore
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.viewport import PromptViewport, input_style, parse_shell_escape
 
@@ -82,11 +83,6 @@ _SKIP_DIRS: Final = frozenset(
         ".ruff_cache",
     }
 )
-_PASTE_LINE_THRESHOLD: Final = 5
-_PASTE_CHAR_THRESHOLD: Final = 500
-_PASTE_TOKEN: Final = re.compile(r"\[Pasted text #(\d+) \+\d+ lines\]")
-
-
 MAX_DEPTH = 6
 FILE_CACHE_S = 5.0
 EXIT_WINDOW_S = 2.0
@@ -174,40 +170,6 @@ def list_project_files(folder: Path, *, limit: int = 500) -> list[str]:
     return results
 
 
-class PasteStore:
-    """Collapses large pasted blocks into `[Pasted text #N +M lines]` and expands on submit."""
-
-    def __init__(self) -> None:
-        """Initialize an empty paste store."""
-        self._items: dict[int, str] = {}
-        self._next = 1
-
-    def collapse(self, text: str) -> str:
-        """Collapse `text` if it exceeds the paste threshold; otherwise return `text` as-is."""
-        lines = text.splitlines()
-        if len(lines) <= _PASTE_LINE_THRESHOLD and len(text) <= _PASTE_CHAR_THRESHOLD:
-            return text
-        idx = self._next
-        self._next += 1
-        self._items[idx] = text
-        return f"[Pasted text #{idx} +{len(lines)} lines]"
-
-    def expand(self, text: str) -> str:
-        """Replace collapsed paste placeholders back with their full pasted text."""
-        if not self._items:
-            return text
-
-        def _repl(match: re.Match[str]) -> str:
-            idx = int(match.group(1))
-            return self._items.get(idx, match.group(0))
-
-        return _PASTE_TOKEN.sub(_repl, text)
-
-    def clear(self) -> None:
-        """Forget stored pastes after a turn is submitted."""
-        self._items.clear()
-
-
 class _DraftHistory(FileHistory):
     """Recall expanded pastes in this editor without saving their bodies to disk."""
 
@@ -226,10 +188,7 @@ class _DraftHistory(FileHistory):
 
     @override
     def store_string(self, string: str) -> None:
-        large = (
-            len(string) > _PASTE_CHAR_THRESHOLD or len(string.splitlines()) > _PASTE_LINE_THRESHOLD
-        )
-        if not (self.temporary or large or _PASTE_TOKEN.search(string)):
+        if not (self.temporary or self.pastes.large(string) or PASTE_TOKEN.search(string)):
             with contextlib.suppress(OSError):
                 super().store_string(string)
 
@@ -237,7 +196,7 @@ class _DraftHistory(FileHistory):
     def load_history_strings(self) -> Iterable[str]:
         with contextlib.suppress(OSError, UnicodeError):
             for line in super().load_history_strings():
-                if not _PASTE_TOKEN.search(line):
+                if not PASTE_TOKEN.search(line):
                     yield line
 
 
@@ -304,7 +263,7 @@ class Composer:
         """Initialize the composer with keybindings, completer, and persistent history."""
         self.folder = folder
         self.status = status
-        self.pastes = PasteStore()
+        self.pastes = status.media.pastes
         self.voice_pending: Callable[[], bool] | None = None
         self._on_cycle_mode = on_cycle_mode
         self._on_ptt_toggle = on_ptt_toggle

@@ -153,6 +153,12 @@ class Editor(io.StringIO):
         self.server.handle_message(_message(method, **params))
         return self.frames[-1]
 
+    def assert_only_model_lookup(self) -> None:
+        (request,) = self.requests
+        assert request.method == "GET"
+        assert request.url == httpx.URL("https://example.org/gateway/v1/models")
+        assert not request.content
+
     def open_session(self, *, form: bool = False) -> str:
         caps = {"elicitation": {"form": {}}} if form else {}
         self.rpc("initialize", protocolVersion=1, clientCapabilities=caps)
@@ -399,7 +405,7 @@ def test_close_and_load_replay_once_only_in_the_original_scope(editor: Editor) -
     assert peer.rpc("session/load", **params)["result"]["configOptions"][0]["currentValue"] == "low"
     assert _text(peer.frames, "user_message_chunk").count("cobalt-marker") == 1
     assert _text(peer.frames) == "ok"
-    assert not peer.requests
+    peer.assert_only_model_lookup()
     peer.prompt(sid)
     body = json.loads(peer.requests[-1].content)
     assert body["reasoning_effort"] == "low"
@@ -491,17 +497,23 @@ def test_bad_config_is_recoverable(editor: Editor) -> None:
 def test_effort_matches_cli_settings_and_gateway_budgets(editor: Editor) -> None:
 
     sid = editor.open_session()
-    (option,) = editor.frames[-1]["result"]["configOptions"]
+    option, model_option = editor.frames[-1]["result"]["configOptions"]
+    assert model_option["category"] == "model"
     cfg = config.load()
     assert option["currentValue"] == cfg.client.effort
-    assert option["options"] == [{"name": value, "value": value} for value in config.EFFORTS]
+    assert option["options"] == [
+        {"name": value.title(), "value": value} for value in config.EFFORTS
+    ]
     assert option["category"] == "thought_level"
     peer = editor.rpc("session/new", cwd=str(editor.root))["result"]["sessionId"]
     for effort in config.EFFORTS:
         settings = editor.rpc(
             "session/set_config_option", sessionId=sid, configId=option["id"], value=effort
         )
-        assert settings["result"]["configOptions"] == [{**option, "currentValue": effort}]
+        assert settings["result"]["configOptions"] == [
+            {**option, "currentValue": effort},
+            model_option,
+        ]
         editor.prompt(sid)
         body = json.loads(editor.requests[-1].content)
         cli = Limits.of(coding.settings(cfg, effort), cfg.strata.context)
@@ -595,7 +607,7 @@ def test_invalid_notification_never_cancels_or_creates_work(editor: Editor) -> N
             }
         )
     assert not editor.frames
-    assert not editor.requests
+    editor.assert_only_model_lookup()
     assert editor.prompt(sid)["result"] == {"stopReason": "end_turn"}
 
 
@@ -880,7 +892,7 @@ def test_untrusted_session_does_not_gain_file_tools_or_links(editor: Editor) -> 
     trust.trust(editor.root, editor.state)
     link = {"type": "resource_link", "uri": (editor.root / "demo").as_uri(), "name": "demo"}
     assert "error" in editor.rpc("session/prompt", sessionId=sid, prompt=[link])
-    assert not editor.requests
+    editor.assert_only_model_lookup()
 
 
 def test_failed_effort_change_does_not_take_effect(
@@ -963,7 +975,7 @@ def test_forget_also_invalidates_ephemeral_editor_sessions(editor: Editor) -> No
     directory.rename(editor.state / "forgotten")
     directory.mkdir()
     assert editor.prompt(sid)["error"]["code"] == -32002
-    assert not editor.requests
+    editor.assert_only_model_lookup()
 
 
 def test_terminal_reuses_grant_rotated_by_editor(editor: Editor) -> None:
@@ -1094,9 +1106,11 @@ def test_editor_bridge_offer_is_inert_during_open_and_restore(
         assert "result" in editor.rpc(method, sessionId=sid, **params)
         assert data not in str(editor.frames)
     launch.assert_not_called()
-    payload = json.loads(editor.requests[-1].content)
-    assert "bridge-command" not in str(payload)
-    assert data not in str(payload)
+    assert any(r.url.path.endswith("/chat/completions") for r in editor.requests)
+    for request in editor.requests:
+        payload = (str(request.url), str(request.headers), request.content.decode())
+        assert "bridge-command" not in str(payload)
+        assert data not in str(payload)
     for path in editor.state.rglob("*.json*"):
         assert data.encode() not in path.read_bytes()
 
@@ -1122,3 +1136,67 @@ def test_editor_commands_do_not_inherit_bridge_environment(
         if f.get("method") == "session/update" and f["params"]["update"].get("toolCallId") == key
     ]
     assert updates[-1]["status"] == "completed"
+
+
+def test_editor_shows_the_served_model_and_keeps_gateway_id(editor: Editor) -> None:
+    requests = []
+
+    def gateway(req: httpx.Request) -> httpx.Response:
+        requests.append(req)
+        assert req.method == "GET"
+        assert req.url.path == "/gateway/v1/models"
+        return httpx.Response(200, json={"data": [{"id": "jarvis", "display_name": "Example 4"}]})
+
+    editor.server.transport = httpx.MockTransport(gateway)
+    sid = editor.open_session()
+    answer = editor.frames[-1]["result"]
+    options = {item["category"]: item for item in answer["configOptions"]}
+    assert options["model"]["currentValue"] == "jarvis"
+    assert options["model"]["options"] == [{"value": "jarvis", "name": "Example 4"}]
+    model = answer["models"]["availableModels"][0]
+    assert model["name"] == "Example 4"
+    assert model["modelId"] == answer["models"]["currentModelId"] == "jarvis"
+    assert [e["label"] for e in model["_meta"]["reasoningEfforts"]] == [
+        "None",
+        "Low",
+        "Medium",
+        "High",
+    ]
+    assert (
+        editor.rpc("session/set_config_option", sessionId=sid, configId="model", value="jarvis")[
+            "result"
+        ]["configOptions"]
+        == answer["configOptions"]
+    )
+    assert "error" in editor.rpc(
+        "session/set_config_option", sessionId=sid, configId="model", value="unknown"
+    )
+    assert editor.rpc("session/set_model", sessionId=sid, modelId="jarvis")["result"] == {}
+    assert "error" in editor.rpc("session/set_model", sessionId=sid, modelId="unknown")
+    assert len(requests) == 1
+
+
+def test_unavailable_model_metadata_recovers_after_first_answer(editor: Editor) -> None:
+    attempts = []
+
+    def gateway(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/models"):
+            attempts.append(req.method)
+            if len(attempts) == 1:
+                return httpx.Response(503)
+            return httpx.Response(
+                200, json={"data": [{"id": "jarvis", "display_name": "Example 4"}]}
+            )
+        return editor.gateway(req)
+
+    editor.server.transport = httpx.MockTransport(gateway)
+    sid = editor.open_session()
+    assert editor.frames[-1]["result"]["models"]["availableModels"][0]["name"] == "Jarvis"
+    assert editor.prompt(sid)["result"]["stopReason"] == "end_turn"
+    updates = [
+        frame["params"]["update"]
+        for frame in editor.frames
+        if frame.get("method") == "session/update"
+    ]
+    refreshed = next(frame for frame in updates if frame["sessionUpdate"] == "config_option_update")
+    assert refreshed["configOptions"][1]["options"][0]["name"] == "Example 4"

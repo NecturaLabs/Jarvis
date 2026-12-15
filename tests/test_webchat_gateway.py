@@ -519,3 +519,23 @@ def test_gateway_can_disable_reddit_tools(tmp_path: Path, monkeypatch: pytest.Mo
         assert client.post("/gateway/v1/reddit/read", json={"post_id": "abc"}).status_code == 403
         post = {"url": "https://old.reddit.com/r/Coffee/comments/abc123/post/"}
         assert client.post("/gateway/v1/web/read", json=post).status_code == 403
+
+
+def test_model_list_shares_only_short_family_and_version(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def listing(_self: Strata, req: httpx.Request) -> httpx.Response:
+        assert req.url.path.endswith("/models")
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "example4-teacher-v3-30B-Q4_K_M", "path": "/home/owner/weights.gguf"}
+                ]
+            },
+        )
+
+    monkeypatch.setattr(Strata, "__call__", listing)
+    with served.cli() as cli:
+        (entry,) = cli.get(MODELS).json()["data"]
+    assert entry == {"id": "owner-model", "object": "model", "display_name": "Example 4"}

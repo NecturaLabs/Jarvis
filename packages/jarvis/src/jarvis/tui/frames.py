@@ -7,11 +7,13 @@ import re
 import sys
 from bisect import bisect_left
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 
 from prompt_toolkit.application import create_app_session, get_app_or_none, get_app_session
+from prompt_toolkit.input.vt100_parser import Vt100Parser
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.mouse_events import MouseEventType
+from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.utils import get_cwidth
 
@@ -22,6 +24,7 @@ if TYPE_CHECKING:
     from typing import TextIO
 
     from prompt_toolkit.application import Application
+    from prompt_toolkit.input.vt100 import Vt100Input
     from prompt_toolkit.key_binding import KeyBindings
     from prompt_toolkit.key_binding.key_processor import KeyPressEvent
     from prompt_toolkit.mouse_events import MouseEvent
@@ -34,8 +37,53 @@ SYNC_BEGIN = "\x1b[?2026h"
 SYNC_END = "\x1b[?2026l"
 
 
+_KEY_REPORT = re.compile(r"\x1b\[([0-9]{1,7})(?:;([0-9]{1,3}))?([uABCDHF~])")
+_LOCK_FLAGS = 64 | 128
+_CTRL_MODIFIER = 5
+
+
+def _kitty_key(code: int, modifier: int) -> Keys:
+    if modifier == _CTRL_MODIFIER and ord("a") <= code <= ord("z"):
+        return Keys(f"c-{chr(code)}")
+    return {
+        (27, 1): Keys.Escape,
+        (27, 2): Keys.Escape,
+        (9, 1): Keys.ControlI,
+        (9, 2): Keys.BackTab,
+        (127, 1): Keys.ControlH,
+        (127, 5): Keys.ControlW,
+        (13, 1): Keys.ControlM,
+        (13, 2): Keys.ControlM,
+        (13, 3): Keys.ControlM,
+        (13, 5): Keys.ControlM,
+    }.get((code, modifier), Keys.Ignore)
+
+
+class _TerminalParser(Vt100Parser):
+    """Decode Kitty reports as one event, leaving bracketed paste to prompt_toolkit."""
+
+    @override
+    def _get_match(self, prefix: str) -> Keys | tuple[Keys, ...] | None:
+        if not (match := _KEY_REPORT.fullmatch(prefix)):
+            return super()._get_match(prefix)
+        code, raw, suffix = match.groups()
+        # Kitty adds one to the bit mask. Caps and Num Lock don't change a shortcut.
+        mod = ((int(raw or "1") - 1) & ~_LOCK_FLAGS) + 1
+        if suffix == "u":
+            return _kitty_key(int(code), mod)
+        if raw is None:
+            return super()._get_match(prefix)
+        base = (code if suffix == "~" else "") if mod == 1 else f"{code};{mod}"
+        return super()._get_match(f"\x1b[{base}{suffix}") or Keys.Ignore
+
+
 def configure_escape[T](app: Application[T]) -> None:
     """Allow split VT sequences, keeping the longer input timeout over SSH."""
+    source = app.input
+    # Share one parser across editor handoffs, including a partially received report.
+    if hasattr(source, "vt100_parser") and type(source.vt100_parser) is Vt100Parser:
+        terminal_input = cast("Vt100Input", source)
+        terminal_input.vt100_parser = _TerminalParser(terminal_input.vt100_parser.feed_key_callback)
     if not os.environ.get("SSH_TTY"):
         app.ttimeoutlen = 0.075
 
@@ -106,6 +154,14 @@ class FrameOutput(Vt100_Output):
     input_rows: list[tuple[int, bool]]
     wrap_width = 0
     wrapped_count = 0
+
+    @override
+    def get_default_color_depth(self) -> ColorDepth:
+        if self.default_color_depth is None and (
+            self.term == "xterm-kitty" or os.environ.get("COLORTERM") in {"truecolor", "24bit"}
+        ):
+            return ColorDepth.TRUE_COLOR
+        return super().get_default_color_depth()
 
     def start_chat(self, status: StatusInfo) -> None:
         """Keep the current conversation in the live viewport until exit."""

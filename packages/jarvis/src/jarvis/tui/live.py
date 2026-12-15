@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from jarvis.agent import Agent
     from jarvis.pictures import Picture
     from jarvis.tui.footer import StatusInfo
+    from jarvis.tui.media import PastedMessage
 
 __all__ = ["SUMMARY_WIDTH", "TurnResult", "TurnRunner", "format_tool_block", "tool_badge"]
 
@@ -139,7 +140,7 @@ class TurnRunner:
         self._active: _LiveState | None = None
         self.checkpoint: Callable[[dict[str, object]], None] | None = None
 
-    def next_message(self) -> str | None:
+    def next_message(self) -> str | PastedMessage | None:
         """Return the next submitted follow-up, never a command or unfinished draft."""
         return self.followups.queued.popleft() if self.followups.queued else None
 

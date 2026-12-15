@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import config, paths
 from jarvis.client import coding, creds, project
+from jarvis.efforts import effort_label
 from jarvis.secretfile import private_folder, read_private, write_private
 from jarvis.statefile import StateFile
 from jarvis.tui.sessions import SessionStore
@@ -74,6 +75,9 @@ class Session:
     lease: int | None = None
     closing: bool = False
     generation: str = ""
+    model_id: str = "jarvis"
+    model_label: str = "Jarvis"
+    model_known: bool = False
 
     @property
     def folder(self) -> Path:
@@ -185,8 +189,16 @@ class Session:
         self.runtime.agent.set_thinking(coding.settings(self.cfg, value))
         self.effort = value
 
+    def identify_model(self) -> bool:
+        """Read the public name, retaining a fallback when the gateway is unavailable."""
+        if identity := self.runtime.session.editor_model():
+            self.model_id, self.model_label = identity
+            self.model_known = True
+        return self.model_known
+
     def options(self) -> dict[str, Any]:
-        """Offer only the reasoning levels the shared runtime supports."""
+        """Advertise the same gateway model and efforts to both ACP pickers."""
+        efforts = [{"value": v, "name": effort_label(v)} for v in config.EFFORTS]
         return {
             "configOptions": [
                 {
@@ -195,9 +207,32 @@ class Session:
                     "category": "thought_level",
                     "type": "select",
                     "currentValue": self.effort,
-                    "options": [{"value": v, "name": v} for v in config.EFFORTS],
-                }
-            ]
+                    "options": efforts,
+                },
+                {
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "currentValue": self.model_id,
+                    "options": [{"value": self.model_id, "name": self.model_label}],
+                },
+            ],
+            "models": {
+                "currentModelId": self.model_id,
+                "availableModels": [
+                    {
+                        "modelId": self.model_id,
+                        "name": self.model_label,
+                        "_meta": {
+                            "reasoningEffort": self.effort,
+                            "reasoningEfforts": [
+                                {"value": v["value"], "label": v["name"]} for v in efforts
+                            ],
+                        },
+                    }
+                ],
+            },
         }
 
     def save_options(self, effort: config.Effort) -> None:

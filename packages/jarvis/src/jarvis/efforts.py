@@ -36,6 +36,12 @@ TEMPLATE_FILE = "chat_template.jinja"
 TOKENIZER_CONFIG = "tokenizer_config.json"
 
 
+def effort_label(level: str) -> str:
+    """Format the editor label independently of the gateway value."""
+    words = level.replace("_", " ").replace("-", " ")
+    return "Extra High" if words == "xhigh" else words.title()
+
+
 @dataclass(frozen=True, slots=True)
 class Routing:
     """The model's thinking efforts, least first, and which one each of Jarvis's is sent as."""

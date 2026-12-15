@@ -5,6 +5,10 @@ Keep secrets out of them. To name an untitled session, the CLI sends the same ga
 up to three recent requests and replies, at most 800 characters each. The title request
 omits tool calls and results. The CLI saves reply timings locally with the session name.
 
+When an editor opens or resumes an ACP session, the CLI asks the gateway for the
+model name. The lookup sends no project paths or conversation text. The gateway
+can return the model family and version alongside its public ID.
+
 The gateway receives search terms, subreddit names, Reddit post IDs and page URLs. Its search provider
 receives the query and websites see the host’s request. If a Reddit listing or post cannot
 be read, the CLI can send a site search with the public community name and post ID.

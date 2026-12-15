@@ -40,6 +40,7 @@ from jarvis.model import (
     ModelError,
     ModelStatus,
     Thinking,
+    short_model_name,
     unbroken_json,
 )
 from jarvis.operations import (
@@ -531,6 +532,33 @@ class TokenSession:
                 previous, state_dir=self._state_dir, clock=self._clock, transport=transport
             )
         return self._creds
+
+    def editor_model(self) -> tuple[str, str] | None:
+        """Get display metadata without refreshing a grant on the editor input thread."""
+        try:
+            models = self._editor_models()
+        except GatewayError, httpx.HTTPError, OSError, RecursionError:
+            return None
+        if not isinstance(models, list) or not models or not isinstance(models[0], dict):
+            return None
+        entry = models[0]
+        name = entry.get("id")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+            return None
+        label = short_model_name(entry.get("display_name")) or short_model_name(name)
+        return name, label or name[0].upper() + name[1:]
+
+    def _editor_models(self) -> object:
+        with self._lock:
+            self._check_login()
+            cred = self._creds
+            if cred.expires_at <= self._clock():
+                return None
+        with _http_client(
+            cred.server, timeout=2.0, bearer=cred.access_token, transport=self.transport
+        ) as client:
+            response = client.get("/gateway/v1/models")
+        return None if response.is_error else _json_object(response).get("data")
 
     def current(self) -> creds_mod.Credentials:
         """Return valid credentials, refreshing proactively when close to expiry."""

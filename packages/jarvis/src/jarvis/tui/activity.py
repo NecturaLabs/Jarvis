@@ -166,12 +166,12 @@ class Activity:
     def _paste(self, event: KeyPressEvent) -> None:
         if self.buffer is not None:
             text = sanitize_terminal(event.data.replace("\r\n", "\n").replace("\r", "\n"))
-            if self.status:
-                self.status.media.paste(
+            if status := self.status:
+                status.media.paste(
                     self.buffer,
-                    self.status,
+                    status,
                     None if event.key_sequence[-1].key == Keys.ControlV else text,
-                    sanitize_terminal,
+                    lambda value: status.media.pastes.collapse(sanitize_terminal(value)),
                 )
             else:
                 self.buffer.insert_text(text)
@@ -197,7 +197,11 @@ class Activity:
         @keys.add("backspace", filter=Condition(lambda: self.buffer is None))
         def pressed(event: KeyPressEvent) -> None:
             controls = {Keys.Escape: "\x1b", Keys.ControlC: "\x03", Keys.ControlO: "\x0f"}
-            self.key(controls.get(event.key_sequence[-1].key, event.data))
+            key = event.key_sequence[-1].key
+            # Alt+arrow is reported as Escape followed by the arrow. Only
+            # the actual Escape key should interrupt the active turn.
+            if key != Keys.Escape or event.data == "\x1b" or event.data.startswith("\x1b[27"):
+                self.key(controls.get(key, event.data))
 
         @keys.add(
             "c-v", filter=Condition(lambda: self.buffer is not None and self.status is not None)

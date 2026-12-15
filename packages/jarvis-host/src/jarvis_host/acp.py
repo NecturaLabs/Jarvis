@@ -60,7 +60,9 @@ from typing import TYPE_CHECKING, Any, Protocol, TextIO, runtime_checkable
 
 from jarvis.agent import Hooks, Progress
 from jarvis.config import EFFORTS
+from jarvis.efforts import effort_label
 from jarvis.jsonutil import obj, objs
+from jarvis.model import short_model_name
 from jarvis.pictures import MAX_FILE_BYTES, Picture, PictureError, prepare
 from jarvis.statefile import StateFile
 from jarvis_host.acpstore import SESSION_ID, forget_session, forgotten_at, locked, prune
@@ -198,6 +200,12 @@ class ModelChoice:
     name: str
     description: str
     effort: str
+
+    def __post_init__(self) -> None:
+        """Keep the mode ID and description separate from the short model name."""
+        label = short_model_name(self.name.rpartition(" · ")[2])
+        if label:
+            object.__setattr__(self, "name", label)
 
 
 class Feed(Protocol):
@@ -805,7 +813,7 @@ class AcpServer:
 
     def _offered(self, session: _Session) -> dict[str, Any]:
         """Return the session's options and its model list, as the app shows them."""
-        efforts = [{"value": level, "name": level.capitalize()} for level in EFFORTS]
+        efforts = [{"value": level, "name": effort_label(level)} for level in EFFORTS]
         listed = [
             {"value": choice.id, "name": choice.name, "description": choice.description}
             for choice in self._models
@@ -839,7 +847,7 @@ class AcpServer:
                         "description": choice.description,
                         "_meta": {
                             "reasoningEfforts": [
-                                {"value": level, "label": level.capitalize()} for level in EFFORTS
+                                {"value": level, "label": effort_label(level)} for level in EFFORTS
                             ],
                             "reasoningEffort": choice.effort,
                         },

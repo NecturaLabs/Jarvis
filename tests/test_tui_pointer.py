@@ -106,14 +106,17 @@ def test_drag_over_link_copies_visible_text_and_shows_count(
     view.mouse(MouseEventType.MOUSE_DOWN, 2, y)
     view.mouse(MouseEventType.MOUSE_MOVE, 3, y + 1)
     view.paint()
-    assert "reverse" in view.screen.data_buffer[y][2].style
+    assert "class:selected" in view.screen.data_buffer[y][2].style
     view.mouse(MouseEventType.MOUSE_UP, 3, y + 1)
     visit.assert_not_called()
     copy.assert_called_once_with("Guide notes\nnext")
     rows = view.paint()
     assert "Copied 16 chars to clipboard" in rows[-5]
     assert "Notes" in rows[-4]
-    assert "reverse" not in view.screen.data_buffer[y][2].style
+    assert "class:selected" in view.screen.data_buffer[y][2].style
+    view.click(0, y)
+    view.paint()
+    assert "class:selected" not in view.screen.data_buffer[y][2].style
 
 
 def test_reverse_drag_and_notice_expiry(view: View, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -224,3 +227,17 @@ def test_long_url_retains_its_target_across_rich_wrapping(
 def test_hidden_link_shows_actual_destination(view: View, label: str, target: str) -> None:
     view.console.print(reply_turn(f"[{label}]({target})", "", links=True, clock=""))
     assert target in "\n".join(view.paint())
+
+
+def test_copy_notice_preserves_a_full_short_page(
+    view: View, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate, "copy_selection", Mock(return_value=True))
+    view.size = Size(rows=8, columns=60)
+    view.console.commit("line\n" * 15)
+    rows = view.paint()
+    y = max(i for i, row in enumerate(rows) if "line" in row)
+    view.mouse(MouseEventType.MOUSE_DOWN, 0, y)
+    view.mouse(MouseEventType.MOUSE_UP, 2, y)
+    view.paint()
+    assert "class:selected" in view.screen.data_buffer[y][1].style

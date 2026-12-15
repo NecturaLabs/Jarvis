@@ -16,8 +16,11 @@ with the current and new builds, such as `(b1400 > b1401)`.
 Use the mouse wheel or Page Up and Page Down to scroll the conversation between the banner and prompt.
 On Linux and macOS, scrolling up through a long answer pins the first line of its
 question above it. On these platforms, click an HTTP or HTTPS link to open it in your browser.
-Drag over text to copy it. With at least six terminal rows, the character count appears
-above the session name for three seconds. Hold Shift in Kitty to use the terminal’s own selection.
+Drag across a reply or your draft to copy the selection. The highlight stays
+after you release the mouse. In a draft, type or paste to replace the selection,
+or press Backspace or Delete to remove it. With at least six terminal rows, the
+character count appears above the session name for three seconds.
+Hold Shift in Kitty to use the terminal’s own selection.
 On Linux, clipboard support uses `wl-clipboard` on Wayland or `xclip` on X11.
 
 The input stays between two lines at the bottom of the terminal, even while a reply
@@ -55,6 +58,13 @@ Use `jarvis --effort high -p "question"` to choose effort for one request. The c
 uses the gateway’s reported context window and the local `[chat]` settings for history,
 tool results, call counts and time limits. The default idle timeout is zero, so leaving
 the terminal open between requests preserves the conversation.
+
+## Paste text
+
+Pastes longer than five lines or 500 characters appear as one marker, such as
+`[Pasted text #1 +54 lines]`. Backspace after the marker removes the whole paste.
+This works while Jarvis replies, too. Esc keeps the unsent draft. When you send
+or steer, Jarvis receives the full text.
 
 ## Paste an image or video
 

@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Drag in a CLI draft to copy text, then type or paste to replace it. The purple
+  highlight stays after copying. Backspace and Delete remove the selection.
+  Large pastes take one line while Jarvis works. Esc keeps your draft without
+  leaving key codes in it when Num Lock or Caps Lock is on.
+- ACP editors show a short model name and capitalize effort labels. The model
+  and effort IDs stay the same.
+
 - In the CLI, Enter now steers a running request. Choose **Enter while working**
   in `/config` to queue instead. Ctrl+Enter or Ctrl+X then Ctrl+S interrupts and
   sends pending messages with your draft. Interrupted commands show as cancelled.

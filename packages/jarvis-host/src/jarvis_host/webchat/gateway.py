@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from jarvis.client.research import ROUTES as WEB_ROUTES
-from jarvis.model import ModelError, RelayError
+from jarvis.model import ModelError, RelayError, short_model_name
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
@@ -254,10 +254,12 @@ class Gateway:
         data = []
         if isinstance(listed, list) and listed and isinstance(listed[0], dict):
             first = listed[0]
+            label = short_model_name(first.get("id"))
             data = [
                 {
                     "id": model.config.model,
                     "object": "model",
+                    **({"display_name": label} if label else {}),
                     **{key: first[key] for key in _MODEL_KEYS if key in first},
                 }
             ]

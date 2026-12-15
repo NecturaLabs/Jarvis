@@ -9,7 +9,7 @@ from itertools import groupby
 from operator import itemgetter
 from typing import TYPE_CHECKING, override
 
-from prompt_toolkit.application import get_app
+from prompt_toolkit.application import get_app, get_app_session
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.filters import Always, Condition, is_done
 from prompt_toolkit.formatted_text import ANSI, FormattedText, to_formatted_text
@@ -24,6 +24,7 @@ from prompt_toolkit.layout import (
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.menus import CompletionsMenu, MultiColumnCompletionsMenu
 from prompt_toolkit.layout.screen import Char, WritePosition
+from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 
@@ -68,7 +69,13 @@ _INPUT_STYLE = Style.from_dict(
         "prompt": "ansimagenta bold",
         "suggestion": "ansicyan bold noreverse",
         "mark": "ansicyan",
+        "selected": "bg:#5f5f87 #ffffff nodim noreverse",
     }
+)
+
+
+_TRUE_COLOR_STYLE = Style(
+    [*_INPUT_STYLE.style_rules, ("selected", "bg:#383354 #eeeaff nodim noreverse")]
 )
 
 
@@ -84,6 +91,8 @@ def input_style() -> Style:
     """Share the same footer palette across the editor and command panels."""
     if no_color_enabled():
         return Style.from_dict({"bottom-toolbar": "noreverse"})
+    if get_app_session().output.get_default_color_depth() == ColorDepth.TRUE_COLOR:
+        return _TRUE_COLOR_STYLE
     return _INPUT_STYLE
 
 
@@ -162,7 +171,7 @@ def _gap(rows: int) -> bool:
     output = get_app().output
     if not isinstance(output, FrameOutput) or not output.status:
         return False
-    return rows >= PROMPT_ROWS + 5 or (rows >= RULE_HEIGHT and bool(output.pointer.notice()))
+    return rows >= RULE_HEIGHT
 
 
 def _banner_rule(*, panel: bool = False) -> FormattedText:
@@ -402,13 +411,7 @@ class InlineRows(HSplit):
             output.pointer.draw(
                 screen, pos.width, top, output.opening if offset and output.opening else ""
             )
-            mouse_handlers.set_mouse_handler_for_range(
-                0,
-                pos.width,
-                0,
-                height if output.pointer.start else max(0, height - PROMPT_ROWS),
-                output.mouse,
-            )
+            output.pointer.bind(screen, mouse_handlers, height, output.mouse)
         if os.environ.get("TERM") == "xterm-kitty":
             _anchor_prompt(screen, pos)
 
@@ -423,11 +426,11 @@ def _anchor_prompt(screen: Screen, pos: WritePosition) -> None:
     # cursor at the prompt boundary and draw the caret in the editor cell.
     for window, cursor in screen.cursor_positions.items():
         if cursor.y > pos.ypos:
-            if screen.show_cursor:
+            if screen.show_cursor and not get_app().current_buffer.selection_state:
                 cells = screen.data_buffer[cursor.y]
                 cell = cells[cursor.x]
                 cells[cursor.x] = Char(cell.char, cell.style + " reverse")
-                screen.show_cursor = False
+            screen.show_cursor = False
             screen.set_cursor_position(window, Point(x=pos.xpos, y=pos.ypos))
 
 

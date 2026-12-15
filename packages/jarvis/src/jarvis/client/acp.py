@@ -244,6 +244,7 @@ class GatewayAcpServer:
             "session/close",
             "session/cancel",
             "session/set_config_option",
+            "session/set_model",
         }:
             self._error(key, -32601, "Method not found")
             return
@@ -279,8 +280,8 @@ class GatewayAcpServer:
                     self._error(key, *AUTH)
                 else:
                     self._missing(key, sid)
-            elif method == "session/set_config_option":
-                self._configure(key, params, session)
+            elif method in {"session/set_model", "session/set_config_option"}:
+                self._configure(key, params, session, legacy=method == "session/set_model")
             else:
                 self._prompt(key, session, params, background=background)
 
@@ -304,8 +305,17 @@ class GatewayAcpServer:
         self._workers.append(worker)
         worker.start()
 
-    def _configure(self, key: object, params: Frame, session: Session) -> None:
+    def _configure(self, key: object, params: Frame, session: Session, *, legacy: bool) -> None:
+        if legacy:
+            if params.get("modelId") == session.model_id:
+                self._reply(key, {})
+            else:
+                self._error(key, *_INVALID)
+            return
         value = params.get("value")
+        if params.get("configId") == "model" and value == session.model_id:
+            self._reply(key, session.options())
+            return
         if params.get("configId") != "effort" or value not in config.EFFORTS:
             self._error(key, *_INVALID)
             return
@@ -373,6 +383,7 @@ class GatewayAcpServer:
                 self._missing(key, sid)
                 return
             raise
+        session.identify_model()
         self._sessions[session.sid] = session
         if replay:
             self._replay(session)
@@ -432,6 +443,13 @@ class GatewayAcpServer:
             tools.stop()
         elif outcomes != ["completed"]:
             tools.failure = generation_failure
+        elif not session.model_known and not tools.cancel.is_set() and session.identify_model():
+            tools.update(
+                {
+                    "sessionUpdate": "config_option_update",
+                    "configOptions": session.options()["configOptions"],
+                }
+            )
         return reply
 
     def _respond(self, key: object, tools: Tools, prompt: Prompt) -> None:

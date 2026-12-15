@@ -162,7 +162,10 @@ in that exact folder, trust it and start a new thread. Losing trust stops access
   to the model. Normal file tools read the contents. A missing file, an outside
   link, an image, audio or embedded context rejects the whole prompt. Jarvis
   ignores the editor’s stdio bridge and loads no MCP servers.
-- Choose `none`, `low`, `medium` or `high` in the editor, or start with
+- The editor lists the model by family and version when available. Opening or
+  resuming a thread checks the gateway’s model list. If that fails, the picker
+  shows Jarvis and tries again after a successful reply.
+- Choose None, Low, Medium or High in the editor, or start with
   `jarvis acp --effort low`. New threads otherwise use the CLI preference.
   Changes stay in that thread. The gateway translates the selected level into the
   [served model’s effort](models.md#thinking).

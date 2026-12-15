@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
-from prompt_toolkit.filters import Condition
+from prompt_toolkit.filters import Condition, has_selection
 
 from jarvis import pictures
 from jarvis.client import gate, project
@@ -26,6 +27,66 @@ if TYPE_CHECKING:
 _VIDEO = frozenset({".mp4", ".mov", ".m4v", ".webm", ".mkv"})
 _LIMIT = 12 * 1024 * 1024
 _MAX_IMAGES = 6
+_PASTE_LINES = 5
+_PASTE_CHARS = 500
+PASTE_TOKEN = re.compile(r"\[Pasted text #\d+ \+\d+ lines?\]")
+
+
+@dataclass(frozen=True, slots=True)
+class PastedMessage:
+    """One submitted message owns its text even if another mentions its label."""
+
+    display: str
+    body: str = field(repr=False)
+
+    @override
+    def __str__(self) -> str:
+        """Show only the compact version in the terminal."""
+        return self.display
+
+
+@dataclass
+class PasteStore:
+    """Keep collapsed text in memory across live and idle editor handoffs."""
+
+    items: dict[str, str] = field(default_factory=dict, repr=False)
+    serial: int = 0
+
+    @staticmethod
+    def large(text: str) -> bool:
+        """Whether to display a single marker in place of a paste."""
+        return len(text) > _PASTE_CHARS or len(text.splitlines()) > _PASTE_LINES
+
+    def collapse(self, text: str) -> str:
+        """Create one marker for a large block, leaving short pastes inline."""
+        if not self.large(text):
+            return text
+        self.serial += 1
+        count = len(text.splitlines())
+        marker = f"[Pasted text #{self.serial} +{count} {'line' if count == 1 else 'lines'}]"
+        self.items[marker] = text
+        return marker
+
+    def expand(self, text: str) -> str:
+        """Resolve only intact markers, once. A pasted block can itself mention a marker."""
+        if not self.items:
+            return text
+        return PASTE_TOKEN.sub(lambda match: self.items.get(match[0], match[0]), text)
+
+    def submit(self, text: str) -> str | PastedMessage:
+        """Freeze only the markers present in this submission."""
+        expanded = self.expand(text)
+        self.clear()
+        return PastedMessage(text, expanded) if expanded != text else text
+
+    @staticmethod
+    def deliver(text: str | PastedMessage) -> str:
+        """Read the original submission without interpreting marker-shaped content."""
+        return text.body if isinstance(text, PastedMessage) else text
+
+    def clear(self) -> None:
+        """Forget submitted text without reusing old marker numbers."""
+        self.items.clear()
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +152,7 @@ def _read(path: Path) -> bytes:
 class MediaDraft:
     """A marker is useful only while its original bytes belong to this draft."""
 
+    pastes: PasteStore = field(default_factory=PasteStore)
     items: list[Attachment] = field(default_factory=list)
     submitted: tuple[pictures.Picture, ...] = field(default=(), repr=False)
     loading: bool = False
@@ -107,6 +169,10 @@ class MediaDraft:
         """Discard bytes as soon as their last intact marker leaves the editor."""
         if self.items:
             self.items = self.selected(buf.text)
+        if self.pastes.items:
+            self.pastes.items = {
+                label: body for label, body in self.pastes.items.items() if label in buf.text
+            }
 
     def _add(self, buf: Buffer, data: bytes, *, video: bool) -> None:
         self.items = self.selected(buf.text)
@@ -123,6 +189,8 @@ class MediaDraft:
             raise ValueError("Image exceeds 20 MiB.")
         if sum(len(m.data) for m in self.items) + len(data) > gate.CLIP_LIMIT:
             raise ValueError("Attachments exceed 64 MiB.")
+        if buf.selection_state:
+            buf.cut_selection()
         self.items.append(item)
         buf.insert_text(label)
 
@@ -152,17 +220,22 @@ class MediaDraft:
         if path:
             self._add(buf, _read(path), video=path.suffix.lower() in _VIDEO)
         elif text:
+            if buf.selection_state:
+                buf.cut_selection()
             buf.insert_text(collapse(text))
 
     def bind_backspace(self, keys: KeyBindings) -> None:
         """Remove an attachment marker as one editable unit in either editor."""
 
-        @keys.add("backspace", filter=Condition(lambda: bool(self.items)))
+        @keys.add(
+            "backspace",
+            filter=~has_selection & Condition(lambda: bool(self.items or self.pastes.items)),
+        )
         def remove(event: KeyPressEvent) -> None:
             buf = event.current_buffer
-            for item in self.items:
-                if buf.document.text_before_cursor.endswith(item.label):
-                    buf.delete_before_cursor(len(item.label))
+            for label in (*self.pastes.items, *(item.label for item in self.items)):
+                if buf.document.text_before_cursor.endswith(label):
+                    buf.delete_before_cursor(len(label))
                     return
             buf.delete_before_cursor()
 

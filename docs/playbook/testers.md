@@ -18,7 +18,11 @@ disabled. Check both the terminal writes and the live screen. A screen snapshot 
 can miss a second banner pushed into scrollback. In a private tmux session with
 isolated state, resize a tall terminal down by five rows and back, then type `/` at
 80 columns by 12 rows. Check the suggestions, draft and permission row together.
-Repeat in Kitty with native scrollback. A multiplexer can hide resize behavior.
+Repeat in Kitty with native scrollback. With Num Lock on, interrupt a turn while
+a large paste is still in the draft. Check that the marker survives, no key
+report appears, and sending expands the paste once. Drag backwards across a
+wrapped draft, wait for the copy count to fade and replace the selected text.
+A multiplexer can hide resize behavior.
 Compare the full history before and after resizing with a draft, a completion and a panel
 open in turn. Each completed answer must appear once. Check that a draft stays editable
 at the bottom and blank rows do not accumulate between submitted turns. Kitty clears

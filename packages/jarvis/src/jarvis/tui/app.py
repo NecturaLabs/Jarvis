@@ -526,9 +526,11 @@ class _Interactive:
         prefill = ""
         while True:
             if followup := self.runner.next_message():
-                print_prompt(self.console, followup)
+                print_prompt(self.console, str(followup))
                 self.console.print()
-                prefill = self._turn(followup, spoken=False, draft=prefill)
+                prefill = self._turn(
+                    self.status.media.pastes.deliver(followup), spoken=False, draft=prefill
+                )
                 continue
             spoken = ""
             with contextlib.suppress(queue.Empty):
