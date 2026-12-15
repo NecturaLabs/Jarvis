@@ -192,7 +192,7 @@ a signed-out device and a changed account have separate messages.
 `tui/tool_output.py` formats a supplied tool call, its result and any before and after
 text. It never runs a tool or reads files. The local writer supplies the original and committed text.
 The turn runner in `tui/live.py` decides when to print each result. By default, writes
-show line counts. Successful commands and guides keep their output in `/steps`.
+show line counts. Successful commands, guides and previews keep their output in `/steps`.
 Only links in user messages and replies open on click. Ctrl+O during a turn toggles
 detailed output for subsequent calls. `/steps` shows up to 64 of the last turn’s
 tool results. Choose one for numbered detail, limited to 8,192 characters with

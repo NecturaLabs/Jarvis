@@ -11,6 +11,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The terminal shows line counts for writes and keeps command output and diffs
   in `/steps`. Wrapped errors stay indented. Clicking a shortened command no
   longer opens a browser. A gateway error leaves the partial reply visible.
+- Completed writes clear stale progress text. Preview details stay in `/steps`
+  and errors wrap at word boundaries.
 - The CLI distinguishes a sign-out from a changed or unreadable login. It can
   preview a build from its `index.html` and edit a file it just created when
   the file mentions itself. It rejects bulk process stops by name.

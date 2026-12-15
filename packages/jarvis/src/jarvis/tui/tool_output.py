@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final
 
-from rich.cells import chop_cells
+from rich.console import Console
 from rich.text import Text
 
 from jarvis import calc
@@ -34,6 +34,8 @@ def tool_badge(call: CallShown) -> tuple[str, str]:
         "list_dir": ("List", "path", "."),
         "search_files": ("Search", "query", ""),
         "run_command": ("Bash", "command", ""),
+        "preview_open": ("Preview", "path", ""),
+        "read_guide": ("Guide", "id", ""),
         "reddit_search": ("Reddit search", "query", ""),
         "reddit_read": ("Reddit read", "post_id", ""),
         "web_read": ("Web read", "url", ""),
@@ -113,7 +115,11 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
         return out
 
     if not body or (
-        call.ok and not expanded and call.op in {"use_tools", "run_command", "read_guide"}
+        call.ok
+        and not expanded
+        and (
+            call.op in {"use_tools", "run_command", "read_guide"} or call.op.startswith("preview_")
+        )
     ):
         return out
     lines = body.splitlines()
@@ -125,7 +131,8 @@ def format_tool_block(  # ruff: ignore[too-many-parameters] - one result serves 
             prefix = "  └ " if index == 0 else "    "
             clean = line if expanded or not call.ok else fit(line, min(_COMPACT_CHARS, width - 5))
             if not call.ok:
-                clean = "\n    ".join(chop_cells(clean, max(1, width - 5)))
+                wrapped = Text(clean).wrap(Console(), max(1, width - 5))
+                clean = "\n    ".join(row.plain.rstrip() for row in wrapped)
             out.append(f"\n{prefix}{clean}", style="jarvis.muted")
         if len(lines) > limit:
             out.append(f"\n    … +{len(lines) - limit} lines", style="jarvis.muted")

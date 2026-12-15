@@ -352,6 +352,10 @@ class TurnRunner:
                 state.phase = activity_label(call)
                 state.preview = ""
         else:
+            # Client writes can arrive as completion-only events.
+            with state.lock:
+                state.preview = ""
+                state.phase = "Thinking"
             before = state.snapshots.pop(call.digest, None)
             after = self._snapshot(call) if before is not None else None
             if call.change is not None:

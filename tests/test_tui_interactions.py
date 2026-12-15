@@ -691,3 +691,52 @@ def test_wrapped_diff_masks_before_splitting_for_display() -> None:
     for output in (shown.plain, details[0].plain):
         assert "q" * 9 not in output
         assert "redact" in output
+
+
+def test_completed_write_retires_the_preceding_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready = threading.Event()
+    late = threading.Event()
+    finished = threading.Event()
+    status = StatusInfo("project")
+    agent = Mock()
+    seen = []
+
+    def run(_text: str, hooks: Hooks) -> str:
+        assert hooks.preview
+        assert hooks.call_shown
+        hooks.preview("Starting work")
+        hooks.call_shown(CallShown("write_file", {"path": "file"}, "id", "done"))
+        ready.set()
+        assert late.wait(3)
+        finished.set()
+        return "Finished."
+
+    def display(panel: activity.Activity, *_args: object) -> None:
+        assert ready.wait(3)
+        if status.steps:
+            seen.append(panel.frame()[0])
+            late.set()
+            assert finished.wait(3)
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(activity.Activity, "display", display)
+    agent.handle.side_effect = run
+    runner = TurnRunner(
+        TuiConsole(file=io.StringIO(), force_terminal=True), tmp_path, status=status
+    )
+    result = runner.run(agent, "build")
+    assert not result.error
+    assert seen
+    assert not any(seen)
+
+
+def test_compact_preview_and_wrapped_error() -> None:
+    opened = CallShown("preview_open", {"path": "."}, "id", "raw metrics")
+    assert "raw metrics" not in format_tool_block(opened).plain
+    assert "raw metrics" in format_tool_block(opened, expanded=True).plain
+    failure = CallShown(
+        "preview_open", {}, "id", "Choose a build directory containing index.html.", ok=False
+    )
+    assert "directory" in format_tool_block(failure, width=24).plain
