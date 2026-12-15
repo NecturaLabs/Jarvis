@@ -1682,8 +1682,9 @@ def test_jump_while_all_rows_fit_clears_resize_anchor() -> None:
 
 @pytest.mark.parametrize("finish_width", [54, 132])
 @pytest.mark.parametrize("during", [False, True])
+@pytest.mark.parametrize("paragraph_scroll", [0, 51, 52])
 def test_resize_at_stream_completion_preserves_exact_rows(
-    tmp_path: Path, finish_width: int, *, during: bool
+    tmp_path: Path, finish_width: int, *, during: bool, paragraph_scroll: int
 ) -> None:
     width = 90
     status = StatusInfo("work")
@@ -1694,13 +1695,15 @@ def test_resize_at_stream_completion_preserves_exact_rows(
     words = " ".join(
         f"Passage {i:04} about the annual report for the accounting department." for i in range(150)
     )
+    if paragraph_scroll:
+        words = "\n\n".join(f"Paragraph {i:04}" for i in range(100))
     print_prompt(console, "Summarize this")
     console.print()
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
         composer = Composer(tmp_path, status, on_cycle_mode=lambda: status.mode, console=console)
         output.stream_rows = [line + "\n" for line in preview_lines(words, width, "")]
         output.show_history(14)
-        output.scroll(52)
+        output.scroll(paragraph_scroll or 52)
         output.show_history(14)
         original = output.opening
         width = finish_width

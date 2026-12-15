@@ -158,8 +158,8 @@ def _wrap_line(line: str, width: int) -> Generator[str]:
 
 
 def _letters(line: str) -> int:
-    """Count the same text across line breaks, ignoring styles and hanging indents."""
-    return len("".join(_STYLE.sub("", line).split()))
+    """Count text without styles or indents, reserving one position per blank row."""
+    return max(1, len("".join(_STYLE.sub("", line).split())))
 
 
 def _row_for_text(lines: list[str], start: int, letters: int) -> int:

@@ -10,6 +10,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Scroll through a live reply without losing your place. Press Ctrl+End to
   follow it again. Long previews keep streaming past 4,000 characters.
+  Paragraph breaks stay in place when the reply finishes.
   Replies wrap to the available width and your messages
   have a subtle background.
 - Progress messages stay visible. Click an operation summary to see its
