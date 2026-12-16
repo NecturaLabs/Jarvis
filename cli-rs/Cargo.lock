@@ -1343,6 +1343,7 @@ dependencies = [
  "clipboard-win",
  "crossterm",
  "ignore",
+ "jarvis-windows-counters",
  "jiff 0.2.46",
  "open",
  "pulldown-cmark",
@@ -1364,6 +1365,13 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
+]
+
+[[package]]
+name = "jarvis-windows-counters"
+version = "0.1.0"
+dependencies = [
+ "windows",
 ]
 
 [[package]]

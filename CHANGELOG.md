@@ -22,6 +22,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The Rust terminal shows CPU and memory use on Windows, plus graphics
+  readings when available. On WSL it labels guest readings separately.
 - The Rust terminal keeps the project name visible in narrow windows and
   labels the settings shortcuts when space permits.
 - The Rust preview refreshes the context estimate after `/compact` and counts

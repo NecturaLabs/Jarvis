@@ -1,0 +1,9 @@
+[package]
+name = "jarvis-windows-counters"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Win32_Graphics_Dxgi", "Win32_System_Performance", "Win32_System_SystemInformation", "Win32_System_Threading"] }

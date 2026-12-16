@@ -1737,3 +1737,22 @@ fn settings_keep_key_actions_readable_at_thirty_two_columns() {
         "{keys}"
     );
 }
+
+#[test]
+fn wsl_counters_never_look_like_host_metrics_even_in_a_narrow_footer() {
+    let data = json!({"mode":"ask","context_pct":30,"resources":{"scope":"WSL","cpu":14,"ram":75,"gpu":22,"vram":13}});
+    let full = status::footer(&data, 150, false, None).text();
+    for label in ["WSL CPU 14%", "WSL RAM 75%", "WSL GPU 22%", "WSL VRAM 13%"] {
+        assert!(full.contains(label), "{full}");
+    }
+    assert!(full.contains("CTX 30%") && !full.contains("WSL CTX"));
+    for width in 1..150 {
+        let line = status::footer(&data, width, false, None).text();
+        assert!(cells(&line) <= width);
+        for label in ["CPU", "RAM", "GPU", "VRAM"] {
+            if line.split_whitespace().any(|word| word == label) {
+                assert!(line.contains(&format!("WSL {label}")), "{line}");
+            }
+        }
+    }
+}

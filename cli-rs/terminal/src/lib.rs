@@ -7,7 +7,7 @@ mod draft;
 mod history;
 mod input;
 mod menu;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod monitor;
 mod plain;
 mod platform;
@@ -93,7 +93,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             || env::var("COLORTERM").is_ok_and(|x| x == "truecolor" || x == "24bit"),
     };
     let mut app = App::new(initial, tx);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let mut resources = (app.data["resources"].is_null() && app.data["monitor_resources"] != false)
         .then(monitor::watch);
     let mut out = io::stdout().lock();
@@ -109,7 +109,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
         for _ in 0..256 {
             match rx.try_recv() {
                 Ok(message) => {
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", windows))]
                     if message["resources"].is_object() || message["monitor_resources"] == false {
                         resources = None;
                     }
@@ -136,7 +136,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             app.local(ready);
             redraw = true;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(samples) = &resources
             && let Ok(values) = samples.try_recv()
             && app.data["resources"] != values

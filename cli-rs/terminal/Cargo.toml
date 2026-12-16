@@ -17,6 +17,7 @@ unicode-width = "0.2"
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
+jarvis-windows-counters = { path = "windows" }
 clipboard-win = "5"
 open = "5"
 

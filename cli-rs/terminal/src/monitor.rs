@@ -1,10 +1,13 @@
-//! Read Linux counters away from the input loop. No project process or network
+//! Read local counters away from the input loop. No project process or network
 //! lookup is launched for a status update.
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
 use std::{
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
+};
+use std::{
     sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
@@ -13,6 +16,9 @@ use std::{
 pub(crate) fn watch() -> Receiver<Value> {
     let (tx, rx) = mpsc::sync_channel(1);
     thread::spawn(move || {
+        #[cfg(windows)]
+        let mut sampler = Sampler::default();
+        #[cfg(target_os = "linux")]
         let mut sampler = Sampler::new(Path::new("/proc"), Path::new("/sys/class/drm"));
         while tx.send(sampler.read()).is_ok() {
             thread::sleep(Duration::from_secs(2));
@@ -40,15 +46,33 @@ fn memory(used: u64, total: u64) -> Option<Value> {
     Some(json!({"percent":percent,"used_gb":shown,"total_gb":total}))
 }
 
+#[cfg(windows)]
+#[derive(Default)]
+struct Sampler(jarvis_windows_counters::Counters);
+
+#[cfg(windows)]
+impl Sampler {
+    fn read(&mut self) -> Value {
+        let sample = self.0.read();
+        let usage = |(used, total)| memory(used, total);
+        json!({"cpu":sample.cpu,"ram":sample.ram.and_then(usage),
+            "gpu":sample.gpu,"vram":sample.vram.and_then(usage)})
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn number(path: PathBuf) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
+#[cfg(target_os = "linux")]
 struct Sampler {
     proc: PathBuf,
+    wsl: bool,
     previous: Option<(u64, u64)>,
     gpu: Option<(u64, PathBuf)>,
 }
+#[cfg(target_os = "linux")]
 impl Sampler {
     fn new(proc: &Path, drm: &Path) -> Self {
         let gpu = fs::read_dir(drm)
@@ -69,6 +93,8 @@ impl Sampler {
             .max_by_key(|(total, _)| *total);
         Self {
             proc: proc.to_owned(),
+            wsl: fs::read_to_string(proc.join("sys/kernel/osrelease"))
+                .is_ok_and(|release| release.to_ascii_lowercase().contains("microsoft")),
             previous: None,
             gpu,
         }
@@ -110,6 +136,9 @@ impl Sampler {
 
     fn read(&mut self) -> Value {
         let mut stats = json!({"cpu":self.cpu(),"ram":self.ram()});
+        if self.wsl {
+            stats["scope"] = json!("WSL");
+        }
         if let Some((total, path)) = &self.gpu {
             if let Some(pct) = number(path.join("gpu_busy_percent")).filter(|&n| n <= 100) {
                 stats["gpu"] = json!(pct);
@@ -124,9 +153,31 @@ impl Sampler {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    #[test]
+    fn linux_release_identifies_guest_counters_without_a_shell() {
+        let dir = std::env::temp_dir().join(format!("jarvis-guest-{}", std::process::id()));
+        fs::create_dir_all(dir.join("sys/kernel")).unwrap();
+        fs::write(
+            dir.join("meminfo"),
+            "MemTotal: 8388608 kB\nMemAvailable: 7801405 kB\n",
+        )
+        .unwrap();
+        let release = dir.join("sys/kernel/osrelease");
+        fs::write(&release, "6.6.87.2-microsoft-standard-WSL2\n").unwrap();
+        let guest = Sampler::new(&dir, &dir).read();
+        fs::write(&release, "6.12.1-generic\n").unwrap();
+        let host = Sampler::new(&dir, &dir).read();
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(guest["scope"], "WSL");
+        assert!(host["scope"].is_null());
+        let data = json!({"resources":guest,"mode":"ask"});
+        let line = crate::status::footer(&data, 80, false, None).text();
+        assert!(line.ends_with("WSL RAM 0.6/8 GB (7%)"), "{line}");
+    }
+
     #[test]
     fn samples_deltas_available_memory_and_largest_card() {
         let dir =

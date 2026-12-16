@@ -149,6 +149,11 @@ fn metrics(data: &Value, space: usize) -> Row {
         if !(0.0..=100.).contains(&pct) {
             continue;
         }
+        let label = if key != "context_pct" && data["resources"]["scope"] == "WSL" {
+            format!("WSL {label}")
+        } else {
+            label.to_owned()
+        };
         let compact = format!("{pct:.0}%");
         let size = label.len() + 1 + compact.len() + usize::from(!parts.is_empty());
         if size > room {
@@ -173,7 +178,7 @@ fn metrics(data: &Value, space: usize) -> Row {
         if row.width > 0 {
             row.push(" ", Ink::Plain);
         }
-        row.push(label, Ink::Plain);
+        row.push(&label, Ink::Plain);
         row.push(" ", Ink::Plain);
         if let Some(full) = full
             && full.len() <= room + compact.len()
