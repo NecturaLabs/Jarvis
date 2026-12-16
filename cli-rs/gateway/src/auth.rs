@@ -228,6 +228,22 @@ impl Session {
         }
     }
 
+    // Editor labels are optional. Opening a thread must never refresh a
+    // grant, queue retries or occupy the editor transport past its deadline.
+    pub(super) fn editor_model(&self, cancel: &AtomicBool) -> Result<Option<Value>> {
+        let budget = Budget::new(cancel, Duration::from_secs(2));
+        let (grant, _) = self.active()?;
+        if grant.expires <= store::unix_seconds() {
+            return Ok(None);
+        }
+        let request = self
+            .http
+            .get(format!("{}/gateway/v1/models", self.server))
+            .bearer_auth(grant.access);
+        let body = http::object(http::send(request, budget)?, budget)?;
+        Ok(body["data"].get(0).filter(|row| row.is_object()).cloned())
+    }
+
     pub fn json(
         &self,
         method: &str,

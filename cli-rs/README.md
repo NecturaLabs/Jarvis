@@ -79,3 +79,12 @@ The conversation keeps a note about the pictures without their bytes.
 Linux previews run a second copy of the signed executable inside bubblewrap.
 A preview needs Chromium and agent-browser. Local static hosting uses Bun.
 None of these programs is needed to install or start a text chat.
+
+The editor spends up to two seconds fetching a model name. It can process
+cancellation requests during that lookup and uses a fallback name if the
+gateway is unavailable. Opening an editor thread does not renew a login.
+
+A tool can replace or clear its task list. Items on that list grant no
+additional permissions. After a command ends the turn, the client stops
+the remaining actions in that batch. The [comparison index](parity/COVERAGE.md)
+tracks the tests and the remaining checks for these behaviors.

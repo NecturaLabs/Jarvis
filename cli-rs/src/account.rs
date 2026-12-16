@@ -175,10 +175,6 @@ pub fn query(p: &Profile, which: &str, action: &str, cancel: &AtomicBool) -> Res
         g.request("GET", route, &Value::Null, cancel)
             .map_err(anyhow::Error::msg)
     };
-    let post = |route| {
-        g.request("POST", route, &json!({}), cancel)
-            .map_err(anyhow::Error::msg)
-    };
     let (value, line) = match (which, action) {
         ("model", _) => {
             let available = models(&g, cancel)?;
@@ -188,47 +184,7 @@ pub fn query(p: &Profile, which: &str, action: &str, cancel: &AtomicBool) -> Res
                 format!("ok   remote model {} (gateway)", text(&m["id"])),
             )
         }
-        ("spotify", "login") => {
-            let data = post("/gateway/v1/spotify/connect")?;
-            let url = data["url"]
-                .as_str()
-                .context("Missing Spotify connection URL")?;
-            ensure!(
-                url.starts_with("https://") && !url.chars().any(char::is_control),
-                "Invalid connection URL"
-            );
-            let expires = data["expires_in"].as_u64().unwrap_or(600);
-            (
-                json!({"url":url,"expires_in":expires}),
-                format!(
-                    "Open this link to connect Spotify (valid for {} min):\n  {url}",
-                    expires / 60
-                ),
-            )
-        }
-        ("spotify", "logout") => {
-            post("/gateway/v1/spotify/disconnect")?;
-            (
-                json!({"disconnected":true,"linked":false}),
-                "ok   Spotify disconnected".into(),
-            )
-        }
-        ("spotify", _) => {
-            let data = get("/gateway/v1/spotify/status")?;
-            let configured = data["configured"] == true;
-            let linked = data["linked"] == true;
-            (
-                json!({"configured":configured,"linked":linked}),
-                if !configured {
-                    "note Spotify is not configured on this server."
-                } else if linked {
-                    "ok   Spotify connected (shared with Jarvis Web)"
-                } else {
-                    "FAIL Spotify not connected  -> run `jarvis spotify login`"
-                }
-                .into(),
-            )
-        }
+        ("spotify", _) => return spotify(&g, action, cancel),
         ("usage", _) => {
             let mut d = get("/gateway/v1/usage")?;
             ensure!(d.is_object(), "Invalid usage report");
@@ -284,13 +240,71 @@ pub fn query(p: &Profile, which: &str, action: &str, cancel: &AtomicBool) -> Res
         }
         _ => anyhow::bail!("Unknown command"),
     };
-    Ok(Reply::fields(
-        0,
-        if action == "login" {
-            line
-        } else {
-            storage::redacted(&line)
-        },
-        value,
-    ))
+    Ok(Reply::fields(0, storage::redacted(&line), value))
 }
+
+fn spotify(g: &Gateway, action: &str, cancel: &AtomicBool) -> Result<Reply> {
+    let (method, route, body) = match action {
+        "login" => ("POST", "/gateway/v1/spotify/connect", json!({})),
+        "logout" => ("POST", "/gateway/v1/spotify/disconnect", json!({})),
+        _ => ("GET", "/gateway/v1/spotify/status", Value::Null),
+    };
+    let data = match g.request(method, route, &body, cancel) {
+        Ok(data) => data,
+        Err(message) => {
+            // A gateway error can echo a one-time browser ticket. Only display it on login success.
+            let message = if message.to_ascii_lowercase().contains("ticket=") {
+                "Spotify request failed.".into()
+            } else {
+                storage::redacted(&message)
+            };
+            return Ok(Reply::fields(
+                1,
+                format!("FAIL {message}"),
+                json!({"error":message}),
+            ));
+        }
+    };
+    let (value, line) = match action {
+        "login" => {
+            let url = data["url"]
+                .as_str()
+                .context("Missing Spotify connection URL")?;
+            ensure!(
+                url.starts_with("https://") && !url.chars().any(char::is_control),
+                "Invalid connection URL"
+            );
+            let expires = data["expires_in"].as_u64().unwrap_or(600);
+            (
+                json!({"url":url,"expires_in":expires}),
+                format!(
+                    "Open this link to connect Spotify (valid for {} min):\n  {url}",
+                    expires / 60
+                ),
+            )
+        }
+        "logout" => (
+            json!({"disconnected":true,"linked":false}),
+            "ok   Spotify disconnected".into(),
+        ),
+        _ => {
+            let configured = data["configured"] == true;
+            let linked = data["linked"] == true;
+            (
+                json!({"configured":configured,"linked":linked}),
+                if !configured {
+                    "note Spotify is not configured on this server."
+                } else if linked {
+                    "ok   Spotify connected (shared with Jarvis Web)"
+                } else {
+                    "FAIL Spotify not connected  -> run `jarvis spotify login`"
+                }
+                .into(),
+            )
+        }
+    };
+    Ok(Reply::fields(0, line, value))
+}
+
+#[cfg(test)]
+mod parity_tests;

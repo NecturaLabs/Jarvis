@@ -105,6 +105,11 @@ impl Gateway {
         self.request("GET", "/gateway/v1/usage", &Value::Null, cancel)
     }
 
+    /// Best-effort display metadata for an editor without rotating the device grant.
+    pub fn editor_model(&self, cancel: &AtomicBool) -> Option<Value> {
+        self.session.editor_model(cancel).ok().flatten()
+    }
+
     /// Public model metadata in gateway order, excluding duplicate and invalid IDs.
     pub fn models(&self, cancel: &AtomicBool) -> Result<Vec<Value>, String> {
         let response = self.request("GET", "/gateway/v1/models", &Value::Null, cancel)?;

@@ -20,11 +20,6 @@ pub struct Profile {
     pub cache: PathBuf,
     pub settings: DocumentMut,
 }
-fn absolute(key: &str) -> Option<PathBuf> {
-    env::var_os(key)
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-}
 pub fn private_dir(path: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -53,14 +48,25 @@ pub use jarvis_gateway::normalize_server_url as normalize;
 impl Profile {
     pub fn open() -> Result<Self, String> {
         let home = env::home_dir().ok_or("No home directory")?;
-        let (config, state, cache) = if cfg!(windows) {
+        Self::open_with(&home, env::consts::OS, |key| {
+            env::var_os(key).map(PathBuf::from)
+        })
+    }
+
+    fn open_with(
+        home: &Path,
+        os: &str,
+        lookup: impl Fn(&str) -> Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let absolute = |key| lookup(key).filter(|p| p.is_absolute());
+        let (config, state, cache) = if os == "windows" {
             let local = absolute("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData/Local"));
             (
                 absolute("APPDATA").unwrap_or_else(|| home.join("AppData/Roaming")),
                 local.clone(),
                 local,
             )
-        } else if cfg!(target_os = "macos") {
+        } else if os == "macos" {
             let support = home.join("Library/Application Support");
             (support.clone(), support, home.join("Library/Caches"))
         } else {
@@ -75,7 +81,7 @@ impl Profile {
         let cache = absolute("XDG_CACHE_HOME")
             .map(|d| d.join("jarvis"))
             .unwrap_or_else(|| {
-                if cfg!(windows) {
+                if os == "windows" {
                     state.join("Cache")
                 } else {
                     cache.join("jarvis")
@@ -461,3 +467,6 @@ fn validate_keys(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod parity_tests;

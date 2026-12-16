@@ -14,7 +14,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   It can reopen editor sessions saved by the Python CLI. The terminal has
   a line-based mode for screen readers and limited consoles. It shows a full
   edit before approval and accepts corrections while a tool call is being
-  generated. Use `/wake` to check listening status and `/wake on` to start.
+  generated. The editor can still process cancellation requests while it
+  waits for a model name. Failed Spotify requests keep private connection
+  links out of error messages. Use `/wake` to check listening status and `/wake on` to start.
 - Signed test builds install alongside the Python CLI. You can try a newer
   build, roll back and remove the native binaries without clearing your profile.
 

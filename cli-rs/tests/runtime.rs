@@ -495,3 +495,59 @@ fn failed_check_cannot_be_reported_as_a_verified_success() {
     assert_eq!(server.join().unwrap().len(), 3);
     assert_eq!(reply["tool_outcomes"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn slow_editor_metadata_keeps_the_control_channel_available() {
+    use std::time::{Duration, Instant};
+    let (_tmp, mut command, listener) = fixture();
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let mut child = command.arg("acp").spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            tx.send(serde_json::from_str::<Value>(&line.unwrap()).unwrap())
+                .unwrap();
+        }
+    });
+    let send = |input: &mut std::process::ChildStdin, id: u8, method: &str, params: Value| {
+        writeln!(
+            input,
+            "{}",
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+        )
+        .unwrap();
+    };
+    send(&mut stdin, 1, "initialize", json!({}));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap()["id"], 1);
+    send(&mut stdin, 2, "session/new", json!({"cwd":cwd}));
+    listener.set_nonblocking(true).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    let peer = loop {
+        if let Ok((s, _)) = listener.accept() {
+            break s;
+        }
+        assert!(Instant::now() < end, "no metadata request");
+        thread::park_timeout(Duration::from_millis(5));
+    };
+    send(
+        &mut stdin,
+        3,
+        "session/cancel",
+        json!({"sessionId":"not-open"}),
+    );
+    let control = rx.recv_timeout(Duration::from_secs(3));
+    drop(peer);
+    drop(listener);
+    let opened = rx.recv_timeout(Duration::from_secs(5));
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    reader.join().unwrap();
+    let control = control.expect("model lookup blocked the editor reader");
+    assert_eq!(control["id"], 3);
+    assert_eq!(control["error"]["code"], -32002);
+    let opened = opened.unwrap();
+    assert_eq!(opened["id"], 2);
+    assert!(opened["result"]["sessionId"].is_string());
+}

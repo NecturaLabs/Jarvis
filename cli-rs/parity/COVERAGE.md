@@ -36,13 +36,13 @@ processes for competing writers and disposable native profiles for path checks.
 | gap.auth.logout | Component | `cli-rs/gateway/tests/offline.rs#browser_grant_existing_login_and_logout` | Successful revoke and local removal | Offline revoke and unrelated files |
 | gap.gateway.probe | Component | `cli-rs/gateway/tests/offline.rs#probe_uses_only_public_metadata_and_quota_windows_are_local` | Models GET, context and vision | Signed-in diagnostics, Spotify and outage |
 | gap.gateway.usage | Component | `cli-rs/gateway/tests/offline.rs#probe_uses_only_public_metadata_and_quota_windows_are_local` | Quota formatting and raw reset | Both clocks, pause, download and 429 |
-| gap.gateway.spotify | Missing | — | Linking endpoints | Configured, linked, denied and private URL handling |
+| gap.gateway.spotify | Component | `cli-rs/src/account/parity_tests.rs#spotify_linking_distinguishes_availability_from_linkage` `cli-rs/src/account/parity_tests.rs#spotify_denial_is_a_failed_check_without_a_private_link` | Linking and error output | Compare process output, exit codes and logs |
 | gap.cli.print | Process | `cli-rs/tests/runtime.rs#pipe_and_prompt_combine_and_check_the_model_request` | Combined prompt, effort and answer | Receipt fields and failure cleanup |
 | gap.gateway.failure | Process | `cli-rs/tests/runtime.rs#agent_limit_keeps_the_public_failed_outcome` `cli-rs/tests/runtime.rs#read_only_blocks_unadvertised_write_and_retains_a_receipt` | Limit exit and blocked write receipt | Partial success, uncertain delivery and warning |
 | gap.gateway.stream | Component | `cli-rs/gateway/tests/offline.rs#streaming_preserves_fragmented_tools_and_deduplicates_warning` `cli-rs/gateway/tests/offline.rs#broken_draft_or_stream_error_is_final` | Fragmented calls and fatal stream errors | Side effects after malformed final bytes |
 | gap.gateway.retry | Component | `cli-rs/gateway/tests/offline.rs#refusal_retry_requires_known_non_delivery` | Retry decisions after refusal | Deadline and request counts across disconnects |
 | gap.gateway.budgets | Component | `cli-rs/gateway/tests/offline.rs#deadline_includes_waiting_for_headers` `cli-rs/gateway/tests/offline.rs#stalled_headers_and_partial_lines_can_be_cancelled` | Header deadline and stalled stream cancellation | Configured budgets and partial tool credit |
-| gap.privacy.paths | Missing | — | Native fallback selection | Unset, relative and absolute XDG roots and host separation |
+| gap.privacy.paths | Component | `cli-rs/src/profile/parity_tests.rs#native_fallbacks_ignore_relative_roots_and_host_settings` `cli-rs/src/profile/parity_tests.rs#absolute_xdg_roots_take_precedence_independently` | XDG selection with simulated home folders | Run native path checks on all target platforms |
 | gap.privacy.memory | Process | `cli-rs/tests/memory.rs#listing_search_and_unused_follow_the_existing_index` `cli-rs/tests/memory.rs#edits_validate_before_mutation_and_audit_only_ids` `cli-rs/tests/memory.rs#changed_while_prompting_is_kept_even_with_the_same_revision` | Search, unused, edit audit and stale confirmation | Ranking and newest 20 with identical timestamps |
 | gap.privacy.erase | Process | `cli-rs/tests/cli.rs#archive_excludes_sign_in_and_private_editor_and_recovery_data` `cli-rs/src/sessions.rs#forget_invalidates_unsaved_and_ephemeral_sessions` | Unsaved and ephemeral invalidation, account and memory retention | Replay through a live editor after forget |
 
@@ -54,9 +54,9 @@ preview worker and loopback sites. Stub all online services and record requests.
 
 | Case | Evidence | Rust test | Behavior in scope | Still compare |
 |---|---|---|---|---|
-| gap.tool.answer | Missing | — | Explicit no_action call | Reply and absence of external effects |
+| gap.tool.answer | Component | `cli-rs/src/agent/plan_tests.rs#explicit_answer_is_contained_and_only_final_when_alone` `cli-rs/src/agent/plan_tests.rs#answer_can_repeat_after_reminder_without_using_tool_budget` | Explicit no_action answer and reminders | Compare complete replies and absence of side effects |
 | gap.tool.groups | Process | `cli-rs/tests/runtime.rs#document_tools_are_core_and_never_accept_implicit_consent` | Core document advertisement | Deferred groups before and after loading |
-| gap.tool.plan | Missing | — | Task replacement | Limits, reminders, clear and permission scope |
+| gap.tool.plan | Component | `cli-rs/src/agent/plan_tests.rs#plan_replaces_normalized_tasks_and_clears_without_granting_access` `cli-rs/src/agent/plan_tests.rs#invalid_plan_preserves_previous_tasks` `cli-rs/src/agent/plan_tests.rs#unfinished_work_reminds_once_for_plain_and_explicit_answers` `cli-rs/src/agent/plan_tests.rs#only_new_successful_work_replenishes_five_reminders` `cli-rs/src/agent/plan_tests.rs#plan_cannot_override_a_terminal_stop` `cli-rs/src/agent/plan_tests.rs#skipped_check_only_allows_inspection_with_work_left` | Task replacement, reminders, limits and stop conditions | Compare tool batches, visible plans and permission scope |
 | gap.tool.guide | Component | `cli-rs/local/tests/local.rs#arithmetic_and_embedded_guides` | Frontend sections and invalid ID | Remaining guide routes and budget |
 | gap.tool.math | Component | `cli-rs/local/tests/local.rs#arithmetic_and_embedded_guides` | Integer result formatting | Localized invalid input |
 | gap.tool.list | Component | `cli-rs/local/tests/local.rs#files_are_paged_by_characters_and_discovery_is_scoped` | Root listing hides guidance | Nested listing across pages |
@@ -167,7 +167,7 @@ where the matrix requires them. Replay rows name the exercised steps below.
 | gap.rpc.configure | Process + Replay | `cli-rs/tests/runtime.rs#editor_cancellation_metadata_and_idempotent_close_match_python` | Replay config and load retain low effort | Legacy model selection and failed save |
 | gap.rpc.cancel | Process + Replay | `cli-rs/tests/runtime.rs#editor_cancellation_metadata_and_idempotent_close_match_python` | Replay idle cancel and repeated close | Blocked generation, permission wait and EOF during rotation |
 | gap.editor.errors | Process + Replay | `cli-rs/tests/runtime.rs#editor_distinguishes_gateway_limits_and_busy_without_leaking_details` | Limit and busy codes, Replay bad and missing errors | Remaining error codes and recovery |
-| gap.editor.concurrent | Missing | — | Concurrent ACP sessions | Slow open, overlapping prompt and blocked output |
+| gap.editor.concurrent | Process | `cli-rs/tests/runtime.rs#slow_editor_metadata_keeps_the_control_channel_available` | Control request during a stalled metadata lookup | Overlapping prompts, active cancellation and blocked output |
 
 ## Voice and distribution
 

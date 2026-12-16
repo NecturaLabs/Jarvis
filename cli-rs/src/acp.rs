@@ -1,9 +1,9 @@
 //! ACP v1. Protocol output has a single writer. Keep reading cancellation
 //! and permission responses while an outstanding request waits for the gateway.
 use crate::{
-    Profile, account,
+    Profile,
     agent::{Interaction, Runtime, inert},
-    sessions::{Conversation, digest, id},
+    sessions::{Conversation, id},
     storage,
 };
 use anyhow::{Context, Result, ensure};
@@ -376,6 +376,54 @@ impl Session {
         }
     }
 }
+fn open_response(
+    rt: &mut Runtime,
+    out: &Writer,
+    sid: &str,
+    replay: bool,
+    cancel: &AtomicBool,
+) -> Option<Value> {
+    if let Some(model) = rt.gateway.editor_model(cancel) {
+        let key = model["id"].as_str().unwrap_or_default();
+        if key.len() <= 128
+            && key.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+        {
+            rt.model = key.into();
+            rt.model_label = Some(model_label(
+                key,
+                model["display_name"].as_str().unwrap_or_default(),
+            ));
+        }
+    }
+
+    if cancel.load(Ordering::Acquire) || !rt.active() {
+        return None;
+    }
+    if replay {
+        for row in rt.conv.history() {
+            if cancel.load(Ordering::Acquire) {
+                return None;
+            }
+            let kind = if row["role"] == "user" {
+                "user_message_chunk"
+            } else {
+                "agent_message_chunk"
+            };
+            update(
+                out,
+                sid,
+                json!({"sessionUpdate":kind,"content":{"type":"text","text":row["content"]}}),
+            );
+        }
+    }
+    let mut answer = options(rt);
+    answer["sessionId"] = json!(sid);
+    Some(answer)
+}
+
 struct Server {
     sessions: HashMap<String, Session>,
     out: Writer,
@@ -427,7 +475,7 @@ impl Server {
             );
             return Ok(());
         };
-        let owner = digest(&format!("{}\0{}", g.server(), g.scope()));
+        let owner = g.account();
         let trusted = storage::trusted(&p)?.contains(folder.to_string_lossy().as_ref());
         let effort = self.effort.as_deref().unwrap_or(p.effort());
         let Ok(conv) = Conversation::editor(&p, &folder, effort, sid, &owner, trusted) else {
@@ -436,55 +484,36 @@ impl Server {
         };
         let sid = conv.sid.clone();
         let effort = conv.meta["effort"].as_str().unwrap_or(effort).to_owned();
-        let mut rt = Runtime::open(p, folder, "editor", &self.mode, &effort, conv)?;
-        let cancel = Arc::new(AtomicBool::new(false));
-        if let Ok(models) = account::models(&g, &cancel)
-            && let Some(model) = models.first()
-        {
-            let key = model["id"].as_str().unwrap_or_default();
-            if key.len() <= 128
-                && key.starts_with(|c: char| c.is_ascii_alphanumeric())
-                && key
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
-            {
-                rt.model = key.into();
-                rt.model_label = Some(model_label(
-                    key,
-                    model["display_name"].as_str().unwrap_or_default(),
-                ));
-            }
-        }
+        let rt = Runtime::open(p, folder, "editor", &self.mode, &effort, conv)?;
         if !rt.active() {
             missing(&self.out, key, &sid);
             return Ok(());
         }
-        if method == "session/load" {
-            for row in rt.conv.history() {
-                let kind = if row["role"] == "user" {
-                    "user_message_chunk"
-                } else {
-                    "agent_message_chunk"
-                };
-                update(
-                    &self.out,
-                    &sid,
-                    json!({"sessionUpdate":kind,"content":{"type":"text","text":row["content"]}}),
-                );
-            }
-        }
-        let mut answer = options(&rt);
-        answer["sessionId"] = json!(sid);
-        self.sessions.insert(
-            sid,
-            Session {
-                rt: Arc::new(Mutex::new(rt)),
-                cancel,
-                busy: Arc::new(AtomicBool::new(false)),
-                task: None,
-            },
+        let mut session = Session {
+            rt: Arc::new(Mutex::new(rt)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            busy: Arc::new(AtomicBool::new(true)),
+            task: None,
+        };
+        let (shared, cancel, busy) = (
+            session.rt.clone(),
+            session.cancel.clone(),
+            session.busy.clone(),
         );
-        result(&self.out, key, answer);
+        let (out, request, id) = (self.out.clone(), key.clone(), sid.clone());
+        let replay = method == "session/load";
+        session.task = Some(thread::spawn(move || {
+            let mut rt = shared.lock().unwrap();
+            let answer = open_response(&mut rt, &out, &id, replay, &cancel);
+            drop(rt);
+            busy.store(false, Ordering::Release);
+            if let Some(answer) = answer {
+                result(&out, &request, answer);
+            } else {
+                missing(&out, &request, &id);
+            }
+        }));
+        self.sessions.insert(sid, session);
         Ok(())
     }
     fn handle(&mut self, v: Value) {
