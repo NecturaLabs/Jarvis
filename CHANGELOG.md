@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis Web offers a separate Cargo install command for the experimental Rust CLI.
+
 - The Rust client preview supports gateway selection, trust management, local memory,
   tool discovery, conversation export and removal. It adds interactive chat,
   one-shot requests, ACP, optional voice, document copies and media attachments.

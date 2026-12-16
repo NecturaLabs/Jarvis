@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { Check, CodeXml, Copy, SquareTerminal } from "lucide-react";
 import { useReplyCopy } from "@/components/ReplyActions";
+import { API } from "@/lib/api";
+
+const RUST_INSTALL = "cargo install --locked --git https://github.com/NecturaLabs/Jarvis.git --rev 43d3484d13718722032462997b7eaae02aadd850 jarvis-rs";
 
 const SITE = typeof document === "undefined" ? "" :
   document.querySelector<HTMLMetaElement>('meta[name="jarvis-install"]')?.content ?? "";
@@ -14,7 +17,7 @@ export function installCommand(origin: string, windows: boolean) {
 
 export const hasInstaller = Boolean(installCommand(SITE, false));
 
-export function InstallClient({ origin = SITE }: { origin?: string }) {
+export function InstallClient({ origin = SITE, gateway = API }: { origin?: string; gateway?: string }) {
   const [windows, setWindows] = useState(() =>
     typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)
   );
@@ -73,18 +76,32 @@ export function InstallClient({ origin = SITE }: { origin?: string }) {
             <dd><span className="font-mono text-[0.8125rem]">jarvis acp</span></dd>
           </div>
         </dl>
+        {installCommand(gateway, false) && (
+          <div className="mt-4 border-t border-border pt-6">
+            <h3 className="text-sm font-semibold">Experimental Rust CLI</h3>
+            <p className="mt-2 text-[0.8125rem] leading-5 text-muted-foreground">
+              Build <code>jarvis-rs</code> alongside <code>jarvis</code> with Rust 1.95 or newer,
+              Cargo and a native compiler. Both clients share settings and sign-in.
+            </p>
+            <InstallLine command={RUST_INSTALL} label="Rust install command" />
+            <p className="mt-3 text-[0.8125rem] leading-5 text-muted-foreground [overflow-wrap:anywhere]">
+              If you’re signed out, run <code>jarvis-rs login --server {gateway}</code>.
+              Start with <code>jarvis-rs</code> or <code>jarvis-rs acp</code>.
+            </p>
+          </div>
+        )}
       </div>
     </section>
   );
 }
 
-function InstallLine({ command }: { command: string }) {
-  const { copied, copy, notice } = useReplyCopy(command, "Install command");
+function InstallLine({ command, label = "install command" }: { command: string; label?: string }) {
+  const { copied, copy, notice } = useReplyCopy(command, label);
   return (
     <>
       <button
         type="button"
-        aria-label="Copy install command"
+        aria-label={`Copy ${label}`}
         onClick={copy}
         className="group mt-3 flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border border-border bg-code-bg px-4 py-3 text-left transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-active"
       >
