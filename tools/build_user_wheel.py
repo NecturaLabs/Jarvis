@@ -183,7 +183,7 @@ def build_wheel(
     if update_source and not re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]+)?", update_source):
         raise ValueError("Expected an HTTPS installer origin.")
     if build_number is None:
-        build_number = release_number()
+        build_number = release_number() if update_source else 0
     files = _collect_sources(_render_build_info(server_url, update_source, build_number))
     files.append(("jarvis/voice_client/packages.json", voice))
     if update_source:
@@ -248,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
         help="optional default backend HTTPS URL baked into jarvis/client/build_info.py",
     )
     args = parser.parse_args(argv)
-    wheel = build_wheel(args.out, server_url=args.server_url)
+    wheel = build_wheel(args.out, server_url=args.server_url, build_number=release_number())
     print(f"Built user wheel: {wheel}")
     return 0
 
