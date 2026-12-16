@@ -465,6 +465,33 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_wake_burst_leaves_pending_audio_unsent() {
+        for disconnect in [false, true] {
+            let mut wake = wake();
+            let mut socket = Script::default();
+            let cancel = AtomicBool::new(false);
+            let (tx, rx) = mpsc::channel();
+            wake.frame(&[120; 1024], &mut socket, &cancel).unwrap();
+            tx.send([121; 1024]).unwrap();
+            if !disconnect {
+                socket.replies.push_back(json!("cancel"));
+            }
+            let result = wake.listen(&mut socket, &rx, &cancel, &mut |_| {
+                panic!("unexpected turn")
+            });
+            if disconnect {
+                assert_eq!(result.unwrap_err(), "disconnected");
+            } else {
+                result.unwrap();
+                assert!(set(&cancel));
+            }
+            assert_eq!(socket.commands, [("burst_start", 0)]);
+            assert_eq!(socket.frames, [120]);
+            assert_eq!(rx.try_recv().unwrap(), [121; 1024]);
+        }
+    }
+
+    #[test]
     fn wake_callback_cancellation_stops_before_the_next_upload() {
         let mut wake = wake();
         let mut socket = Script::default();
