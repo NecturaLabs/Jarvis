@@ -101,3 +101,22 @@ client creates a private lock file when writing trust, makes exports
 owner-only on Unix and gives instructions for removing the installed client.
 It keeps the shared login during removal. Agents must confirm memory
 deletion with `--yes` even when only the `--agent` flag selects JSON.
+
+## Additional loopback comparisons
+
+Run these from `cli-rs` with the same paths and isolated environment as the
+editor check. The document check uses the project's installed Python PDF reader.
+
+```sh
+python -B -m parity.decisions --python "$PYTHON_JARVIS" --rust "$RUST_JARVIS"
+python -B -m parity.probes --python "$PYTHON_JARVIS" --rust "$RUST_JARVIS"
+"$(dirname "$PYTHON_JARVIS")/python" -B -m parity.documents --python "$PYTHON_JARVIS" --rust "$RUST_JARVIS"
+```
+
+The first check compares file creation and whole-file review on acceptance,
+cancellation, disconnect, expiry, conflicting edits and ambiguous replies.
+The second compares human and JSON output, request routes and the previous
+VAD cache. It substitutes fixture home paths and measured latency in reports.
+The last creates and edits DOCX, XLSX and PDF files in both migration directions,
+checks failed batches and verifies email removal in Office copies.
+All scripts exit nonzero on a failed check. They use no real account or audio.

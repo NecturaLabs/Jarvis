@@ -391,6 +391,17 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
         }
     }
     validate_keys(settings.as_table(), "", "config_fields")?;
+    if let Some(value) = settings
+        .get("chat")
+        .and_then(|chat| chat.get("ask_timeout_s"))
+    {
+        let seconds = value
+            .as_float()
+            .or_else(|| value.as_integer().map(|n| n as f64));
+        if !seconds.is_some_and(|n| (0.0..=86400.0).contains(&n)) {
+            return Err("chat.ask_timeout_s must be a number between 0 and 86400".into());
+        }
+    }
     if let Some(boundaries) = settings.get("boundaries") {
         let boundaries = boundaries
             .as_table_like()

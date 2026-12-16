@@ -361,6 +361,7 @@ pub(crate) fn panel(data: &Value, tab: usize, w: usize) -> Vec<Row> {
             ("Revision", "revision"),
             ("Test declarations", "declarations"),
             ("Tests", "tests"),
+            ("Media", "media_dir"),
             ("Config", "config_file"),
             ("Audit", "audit_file"),
         ] {

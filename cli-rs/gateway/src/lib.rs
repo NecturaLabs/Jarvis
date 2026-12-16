@@ -113,7 +113,7 @@ impl Gateway {
     /// Public model metadata in gateway order, excluding duplicate and invalid IDs.
     pub fn models(&self, cancel: &AtomicBool) -> Result<Vec<Value>, String> {
         let response = self.request("GET", "/gateway/v1/models", &Value::Null, cancel)?;
-        let list = response["data"].as_array().ok_or("Invalid model list.")?;
+        let list = response["data"].as_array().ok_or("Invalid model list")?;
         let mut seen = HashSet::new();
         let mut models = Vec::new();
         for entry in list {
@@ -126,7 +126,7 @@ impl Gateway {
             }
         }
         if models.is_empty() && !list.is_empty() {
-            return Err("No valid model names.".into());
+            return Err("No valid model names".into());
         }
         Ok(models)
     }

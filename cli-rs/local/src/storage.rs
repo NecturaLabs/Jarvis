@@ -360,8 +360,10 @@ impl Dir {
                     }
                 }
             }
+            // A run of continuation bytes cannot be UTF-8 text. Binary
+            // attachments need no character boundary between writes.
             if end == 0 {
-                return Err(invalid());
+                end = remaining.len().min(3000);
             }
             file.write_all(&remaining[..end])?;
             remaining = &remaining[end..];

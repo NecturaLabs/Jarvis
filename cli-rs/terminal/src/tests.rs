@@ -1756,3 +1756,106 @@ fn wsl_counters_never_look_like_host_metrics_even_in_a_narrow_footer() {
         }
     }
 }
+
+#[test]
+fn muted_settings_show_wake_state_without_an_action() {
+    let (mut app, rx) = start();
+    app.receive(json!({"type":"status","no_voice":true}));
+    enter(&mut app, "/config");
+    for width in [32, 80, 144] {
+        let rows = screen(&mut app, width, 24);
+        let row = rows
+            .iter()
+            .find(|line| line.contains("Wake listening"))
+            .unwrap();
+        assert!(row.contains("off") && !row.contains('›'));
+    }
+    for c in "/wake".chars() {
+        key(&mut app, K::Char(c));
+    }
+    key(&mut app, K::Enter);
+    assert!(
+        screen(&mut app, 80, 24)
+            .iter()
+            .any(|row| row.contains("Wake listening") && row.contains("off"))
+    );
+    assert!(rx.try_iter().all(|e| e["type"] != "submit"));
+    let mut menu = menu::Config::new(1);
+    let data = json!({"no_voice":true});
+    assert!(menu.plain(&data)[1].contains("Wake listening"));
+    assert!(matches!(menu.number(2, &data), menu::Action::Stay));
+    assert!(menu.plain(&data)[1].contains("off"));
+}
+
+#[test]
+fn resizing_a_live_session_preserves_edit_position_scroll_and_menu_focus() {
+    let (mut app, rx) = start();
+    let sizes = [
+        (112, 32),
+        (168, 32),
+        (168, 48),
+        (80, 48),
+        (80, 14),
+        (38, 14),
+        (38, 28),
+        (96, 28),
+        (112, 32),
+    ];
+    let draft = "First line of the draft with Café and 東京.\nSecond line near the cursor end.";
+    app.paste(draft);
+    for _ in 0..4 {
+        key(&mut app, K::Left);
+    }
+    for (w, h) in sizes {
+        let rows = screen(&mut app, w, h);
+        let (y, x) = app.frame(w, h).cursor.unwrap();
+        assert_eq!(rows[y].chars().skip(x).collect::<String>(), "end.");
+        assert!(rows[y].ends_with("cursor end."));
+        assert_eq!(app.draft.text, draft);
+    }
+    app.paste("test ");
+    key(&mut app, K::Enter);
+    assert_eq!(
+        rx.recv().unwrap()["text"],
+        draft.replace("cursor end.", "cursor test end.")
+    );
+    let body = (1..=60)
+        .map(|i| format!("Row {i:02} holds its position.\n\n"))
+        .collect::<String>();
+    app.receive(json!({"type":"delta","text":body}));
+    let page = app.frame(112, 32);
+    app.key(KeyEvent::new(K::PageUp, M::NONE), 112, page.history.len());
+    let first = |rows: Vec<String>| rows.into_iter().find(|s| s.contains("Row ")).unwrap();
+    let anchor = first(screen(&mut app, 112, 32));
+    app.receive(json!({"type":"answer","text":body}));
+    for (w, h) in sizes {
+        assert_eq!(first(screen(&mut app, w, h)), anchor);
+    }
+    modified(&mut app, K::End, M::CONTROL);
+    assert!(
+        screen(&mut app, 112, 32)
+            .iter()
+            .any(|s| s.contains("Row 60"))
+    );
+    enter(&mut app, "/config");
+    screen(&mut app, 112, 32);
+    for _ in 0..4 {
+        key(&mut app, K::Down);
+    }
+    for (w, h) in sizes {
+        let rows = screen(&mut app, w, h);
+        assert!(rows.iter().any(|s| s.contains("❯ Time format")));
+    }
+    key(&mut app, K::Right);
+    assert!(
+        screen(&mut app, 112, 32)
+            .iter()
+            .any(|s| s.contains("12-hour"))
+    );
+    key(&mut app, K::Esc);
+    assert!(
+        screen(&mut app, 112, 32)
+            .iter()
+            .any(|s| s.contains("❯ Time format"))
+    );
+}

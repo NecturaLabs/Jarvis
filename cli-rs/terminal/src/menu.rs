@@ -353,10 +353,9 @@ impl Config {
         }
     }
 
-    fn matches(&self, data: &Value) -> Vec<usize> {
+    fn matches(&self) -> Vec<usize> {
         let q = self.query.to_lowercase();
         (0..SETTINGS.len())
-            .filter(|&i| SETTINGS[i].1 != "voice" || data["no_voice"] != true)
             .filter(|&i| SETTINGS[i].0.to_lowercase().contains(&q))
             .collect()
     }
@@ -364,10 +363,13 @@ impl Config {
     fn options(&self, data: &Value) -> Vec<(String, String, String)> {
         let Some((i, _)) = self.editing else {
             return self
-                .matches(data)
+                .matches()
                 .into_iter()
                 .map(|i| {
                     let (name, key, command) = SETTINGS[i];
+                    if key == "voice" && data["no_voice"] == true {
+                        return (name.into(), "off".into(), String::new());
+                    }
                     let hint = if key == "spotify" {
                         if data["spotify_linked"] == true {
                             "linked"
@@ -394,6 +396,7 @@ impl Config {
                 ("medium", "medium"),
                 ("high", "high"),
             ],
+            "voice" if data["no_voice"] == true => vec![],
             "voice" => vec![("off", "Off"), ("on", "On")],
             "time_format" => vec![("12h", "12-hour"), ("24h", "24-hour")],
             "while_working" => vec![
@@ -460,10 +463,11 @@ impl Config {
         }
         if let Some((_, _, cmd)) = self.options(data).get(self.selected) {
             match cmd.as_str() {
+                "" => return Action::Stay,
                 "/usage" => return self.open(2, false),
                 "/status" => return self.open(0, false),
                 "/effort" | "/time-format" | "/wake" | "/followups" | "/spotify" => {
-                    self.editing = Some((self.matches(data)[self.selected], self.selected));
+                    self.editing = Some((self.matches()[self.selected], self.selected));
                     self.selected = self
                         .options(data)
                         .iter()
@@ -621,8 +625,12 @@ impl Config {
             self.last = entries.len().saturating_sub(1);
             self.selected = self.selected.min(self.last);
             let start = (self.selected + 1).saturating_sub(self.room);
-            for (i, (label, hint, _)) in entries.iter().enumerate().skip(start).take(self.room) {
-                self.hit.push((rows.len(), i));
+            for (i, (label, hint, command)) in
+                entries.iter().enumerate().skip(start).take(self.room)
+            {
+                if !command.is_empty() {
+                    self.hit.push((rows.len(), i));
+                }
                 let size = if self.editing.is_none() && w >= 44 {
                     (30 + cells(hint)).min(w)
                 } else {

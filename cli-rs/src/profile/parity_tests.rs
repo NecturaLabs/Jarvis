@@ -77,3 +77,15 @@ fn absolute_xdg_roots_take_precedence_independently() {
         assert_eq!(p.cache, p.state.join("Cache"));
     }
 }
+
+#[test]
+fn invalid_editor_deadlines_cannot_disable_the_timeout() {
+    for value in ["-1", "86400.5", "nan", "inf", "true"] {
+        let settings = format!("[chat]\nask_timeout_s={value}").parse().unwrap();
+        assert!(validate(&settings).is_err(), "{value}");
+    }
+    for value in ["0", "0.1", "86400"] {
+        let settings = format!("[chat]\nask_timeout_s={value}").parse().unwrap();
+        assert!(validate(&settings).is_ok(), "{value}");
+    }
+}

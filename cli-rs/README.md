@@ -92,7 +92,14 @@ a profile between people. The editor keeps up to 200 closed conversations
 and applies the configured privacy retention period.
 
 The [media tools](media/README.md) prepare attachments for a vision model.
-The conversation keeps a note about the pictures without their bytes.
+For each saved turn the terminal copies the original images and videos into
+`sessions/<session-id>/media/` under the client state directory. This includes
+clipboard attachments and the original video, even though the model receives
+only stills. The transcript lists each type and relative path. Use `/status`
+to find the directory and paste a saved path to attach it again. Later prompts
+do not send the bytes automatically. Originals can contain private metadata.
+Clearing the screen keeps earlier sessions. Forgetting all sessions or purging
+session state deletes the copies. Conversation ZIP exports omit the binaries.
 Linux previews run a second copy of the signed executable inside bubblewrap.
 A preview needs Chromium and agent-browser. Local static hosting uses Bun.
 None of these programs is needed to install or start a text chat.

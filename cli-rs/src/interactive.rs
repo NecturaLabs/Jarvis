@@ -81,7 +81,7 @@ impl Terminal {
         let mut data = json!({"type":"status","model":rt.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.conv.sid,
             "title":rt.conv.meta["title"],"context_pct":(rt.conv.token_estimate()*100/rt.context.max(1)).min(100),
             "time_format":rt.p.text("chat","time_format","12h"),"while_working":rt.p.text("chat","while_working","steer"),
-            "trusted":rt.local.allowed(),"shell_allowed":rt.local.commands_approved(),"vision":rt.vision});
+            "media_dir":rt.conv.media_dir(),"trusted":rt.local.allowed(),"shell_allowed":rt.local.commands_approved(),"vision":rt.vision});
         if load {
             data["history"] = json!(rt.conv.history());
         }
@@ -432,8 +432,8 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         rt.report_tests(&payload, ui);
         storage::redacted(field(&payload, "text"))
     } else {
-        let pictures = jarvis_media::prepare(files).map_err(anyhow::Error::msg)?;
-        rt.turn_parts(text, text, &[], &pictures, &cancel, ui)?
+        let submission = jarvis_media::submission(files).map_err(anyhow::Error::msg)?;
+        rt.turn_parts(text, text, &[], submission, &cancel, ui)?
     };
     let elapsed = start.elapsed();
     let mut event = json!({"type":"answer","text":reply,"elapsed":elapsed.as_secs_f64()});
@@ -452,6 +452,11 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         rt.conv.save(&rt.p)?;
     }
     ui.emit(event);
+    if !files.is_empty()
+        && let Some(note) = rt.conv.turns().last().and_then(|t| t["media"].as_str())
+    {
+        ui.notice(note);
+    }
     ui.status(rt, false);
     #[cfg(feature = "voice")]
     if let Err(e) = ui.voice.speak(rt, spoken, &reply, &cancel) {
@@ -502,7 +507,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 .probe(rt.selected.as_deref(), &cancel)
                 .unwrap_or_default();
             ui.emit(json!({"type":"status","session_id":rt.conv.sid,"title":rt.conv.meta["title"],"model":model["name"].as_str().unwrap_or("unreachable"),
-                "gateway":rt.gateway.server(),"config_file":rt.p.config.join("config.toml"),"audit_file":rt.p.state.join("audit.jsonl")}));
+                "gateway":rt.gateway.server(),"media_dir":rt.conv.media_dir(),"config_file":rt.p.config.join("config.toml"),"audit_file":rt.p.state.join("audit.jsonl")}));
         }
         "/usage" => match rt.gateway.usage(&cancel) {
             Ok(v) => ui.emit(json!({"type":"status","usage":v})),

@@ -34,7 +34,9 @@ server is replaced.
 attachment. PNG, JPEG and BMP decode in Rust. GIF and WebP use local FFmpeg
 for the first frame. Video needs FFprobe and FFmpeg with the seekable `fd`
 protocol. The model receives four stills per clip. All frames are re-encoded
-without source metadata.
+without source metadata. The terminal uses `submission` to keep the original
+bytes from that same read for local storage. Only the derived frames travel to
+the model. [Session storage](../README.md) describes retention and removal.
 
 Run `cargo test -p jarvis-media` for fixture tests. They exercise the worker
 protocol and loopback handler without opening a browser or using real media

@@ -1184,3 +1184,58 @@ fn complete_decoded_preview_can_have_a_different_on_disk_size() {
     );
     worker.join().unwrap();
 }
+
+#[cfg(feature = "voice")]
+#[test]
+fn wake_connection_recovers_after_rejection_and_interrupted_burst() {
+    use tokio_tungstenite::tungstenite::{Message, accept};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_state, gateway) = fixture(&format!("http://{}", listener.local_addr().unwrap()), FRESH);
+    let peer = thread::spawn(move || {
+        let connect = || {
+            let (socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(WAIT)).unwrap();
+            socket
+        };
+        let rejected = connect();
+        assert_eq!(receive(&rejected).route, "/gateway/v1/wake-listen");
+        respond(rejected, 503, "", "unavailable");
+        for sample in [1, 2] {
+            let mut ws = accept(connect()).unwrap();
+            assert_eq!(
+                ws.read().unwrap(),
+                Message::text(r#"{"type":"burst_start"}"#)
+            );
+            assert_eq!(ws.read().unwrap(), Message::binary(vec![sample; 1024]));
+            if sample == 2 {
+                assert_eq!(ws.read().unwrap(), Message::text(r#"{"type":"burst_end"}"#));
+                ws.send(Message::text(r#"{"type":"wake","phrase":"hello"}"#))
+                    .unwrap();
+                ws.send(Message::text(r#"{"type":"final","text":"fresh"}"#))
+                    .unwrap();
+            }
+        }
+    });
+    let open = || gateway.voice_socket("/gateway/v1/wake-listen", &RUN);
+    assert!(open().is_err());
+    for sample in [1, 2] {
+        let mut socket = open().unwrap();
+        socket
+            .send_json(&json!({"type":"burst_start"}), &RUN)
+            .unwrap();
+        socket.send_bytes(&[sample; 1024], &RUN).unwrap();
+        if sample == 1 {
+            assert!(socket.receive(WAIT, &RUN).is_err());
+        } else {
+            socket
+                .send_json(&json!({"type":"burst_end"}), &RUN)
+                .unwrap();
+            assert_eq!(socket.receive(WAIT, &RUN).unwrap().unwrap()["type"], "wake");
+            assert_eq!(
+                socket.receive(WAIT, &RUN).unwrap().unwrap()["text"],
+                "fresh"
+            );
+        }
+    }
+    peer.join().unwrap();
+}

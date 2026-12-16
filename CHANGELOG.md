@@ -22,6 +22,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The Rust terminal saves submitted images and videos with their conversation.
+  Each turn lists the file types and relative paths. See `/status` for the directory.
+- Rust shows the latest streamed text even when the server pauses. Settings
+  show wake listening as off during a text-only session.
+- Editor approvals expire after the configured wait and reject ambiguous replies.
+  An idle gateway with no loaded model now reports its state correctly.
+- Explicit YOLO modes apply to local document copies. Tool receipts keep
+  audit-only fields private. Purging native sessions lists the removed directories.
+
 - The native Windows installer selects the launcher for the host CPU even
   when run from an emulated shell.
 - On macOS, simultaneous first saves of terminal history now share a single

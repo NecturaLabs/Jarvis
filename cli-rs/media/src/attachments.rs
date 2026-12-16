@@ -148,8 +148,66 @@ fn attachment(item: &Value, remaining: usize, slots: usize) -> Result<(Vec<u8>, 
     Ok((data, video))
 }
 
+/// Bytes from the same bounded read used to prepare the model input.
+pub struct Original {
+    bytes: Vec<u8>,
+    extension: &'static str,
+    video: bool,
+}
+
+impl Original {
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+    pub fn extension(&self) -> &'static str {
+        self.extension
+    }
+    pub fn kind(&self) -> &'static str {
+        if self.video { "Video" } else { "Image" }
+    }
+}
+
+#[derive(Default)]
+pub struct Submission {
+    pub pictures: Vec<String>,
+    pub originals: Vec<Original>,
+}
+
+fn extension(item: &Value, data: &[u8], video: bool) -> Result<&'static str> {
+    if video {
+        let suffix = item["path"]
+            .as_str()
+            .and_then(|s| Path::new(s).extension()?.to_str())
+            .or_else(|| item["mime"].as_str())
+            .ok_or(SOURCE)?
+            .to_ascii_lowercase();
+        return match suffix.as_str() {
+            "mp4" | "video/mp4" => Ok("mp4"),
+            "m4v" | "video/x-m4v" => Ok("m4v"),
+            "mov" | "video/quicktime" => Ok("mov"),
+            "webm" | "video/webm" => Ok("webm"),
+            "mkv" | "video/x-matroska" => Ok("mkv"),
+            _ => Err(SOURCE),
+        };
+    }
+    match image::guess_format(data) {
+        Ok(ImageFormat::Png) => Ok("png"),
+        Ok(ImageFormat::Jpeg) => Ok("jpg"),
+        Ok(ImageFormat::Gif) => Ok("gif"),
+        Ok(ImageFormat::WebP) => Ok("webp"),
+        Ok(ImageFormat::Bmp) => Ok("bmp"),
+        _ => Err(PICTURE),
+    }
+}
+
 /// Convert the current submission to fresh data URLs in marker order.
 pub fn prepare(attachments: &[Value]) -> std::result::Result<Vec<String>, String> {
+    Ok(submission(attachments)?.pictures)
+}
+
+/// Retain one original per attachment, including videos sampled into several frames.
+pub fn submission(attachments: &[Value]) -> std::result::Result<Submission, String> {
+    let mut originals = Vec::new();
     if attachments.len() > 6 {
         return Err(COUNT.into());
     }
@@ -159,6 +217,7 @@ pub fn prepare(attachments: &[Value]) -> std::result::Result<Vec<String>, String
     for item in attachments {
         let (data, video) = attachment(item, remaining, 6 - photos.len())?;
         remaining -= data.len();
+        let extension = extension(item, &data, video)?;
         let frames = if video {
             frames(&data, &tool("ffprobe")?, &tool("ffmpeg")?)?
         } else if matches!(
@@ -169,18 +228,31 @@ pub fn prepare(attachments: &[Value]) -> std::result::Result<Vec<String>, String
                 tool("ffmpeg").map_err(|_| "Install FFmpeg to paste GIF or WebP images.")?;
             vec![still(&data, &ffmpeg)?]
         } else {
-            vec![data]
+            Vec::new()
         };
-        for frame in frames {
-            let photo = picture(&frame, false)?;
+        let inputs = if frames.is_empty() {
+            std::slice::from_ref(&data)
+        } else {
+            &frames
+        };
+        for frame in inputs {
+            let photo = picture(frame, false)?;
             encoded += photo.data.len();
             if encoded > 12 * MIB {
                 return Err("Images exceed 12 MiB. Remove an attachment.".into());
             }
             photos.push(photo.url());
         }
+        originals.push(Original {
+            bytes: data,
+            extension,
+            video,
+        });
     }
-    Ok(photos)
+    Ok(Submission {
+        pictures: photos,
+        originals,
+    })
 }
 
 fn tool(name: &str) -> Result<PathBuf> {

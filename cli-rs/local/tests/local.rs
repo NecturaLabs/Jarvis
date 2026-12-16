@@ -1156,3 +1156,15 @@ fn editor_exact_edit_needs_a_delivered_read_even_for_a_new_file() {
     call(&mut l, "read_file", json!({"path":"code"}));
     assert_eq!(approved(&mut l, "write_file", edit())["ok"], true);
 }
+
+#[test]
+fn private_snapshots_accept_non_text_data_at_chunk_boundaries() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = jarvis_local::ProfileDir::open(root.path(), false).unwrap();
+    let bytes = vec![0x80; 6001];
+    dir.stage(&bytes, 0o600, || Ok(()))
+        .unwrap()
+        .publish("attachment", false)
+        .unwrap();
+    assert_eq!(dir.read("attachment", bytes.len()).unwrap().0, bytes);
+}

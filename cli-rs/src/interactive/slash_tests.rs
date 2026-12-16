@@ -361,3 +361,129 @@ fn compact_without_older_turns_keeps_the_current_exchange() -> Result<()> {
     assert_eq!(chat.rt.conv.data, before);
     Ok(())
 }
+
+#[test]
+fn a_paused_stream_displays_the_last_complete_burst() -> Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", listener.local_addr()?))?;
+    let (release, resume) = mpsc::channel();
+    let expected = "A small burst before the pause.";
+    thread::scope(|scope| -> Result<()> {
+        let server = scope.spawn(move || -> Result<()> {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let mut reader = BufReader::new(&socket);
+            let mut size = 0;
+            for line in (&mut reader).lines() {
+                let line = line?;
+                if line.is_empty() { break; }
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    size = n.trim().parse()?;
+                }
+            }
+            reader.read_exact(&mut vec![0;size])?;
+            let mut burst = String::from("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+            for text in ["A small ", "burst ", "before the ", "pause."] {
+                let row = json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":null}]});
+                burst.push_str(&format!("data: {row}\n\n"));
+            }
+            socket.write_all(burst.as_bytes())?;
+            resume.recv_timeout(Duration::from_secs(5))?;
+            socket.write_all(b"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")?;
+            Ok(())
+        });
+        let client = scope.spawn(|| {
+            chat.rt
+                .turn("Show the draft", &AtomicBool::new(false), &mut chat.ui)
+        });
+        let mut visible = String::new();
+        while let Ok(event) = chat.events.recv_timeout(Duration::from_secs(2)) {
+            if event["type"] == "delta" {
+                visible.push_str(event["text"].as_str().unwrap());
+                if visible == expected {
+                    break;
+                }
+            }
+        }
+        release.send(())?;
+        server.join().unwrap()?;
+        assert_eq!(client.join().unwrap()?, expected);
+        assert_eq!(visible, expected);
+        Ok(())
+    })
+}
+
+#[test]
+fn submitted_media_is_private_reusable_and_referenced_after_resume() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    chat.rt.vision = true;
+    let source = chat.rt.folder.join("sensitive original.png");
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let mut bytes = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 4,
+        0, 0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99, 100, 248, 15, 0, 1, 5,
+        1, 1, 39, 24, 227, 102, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    let clipboard = bytes.clone();
+    bytes.extend_from_slice(b"private trailer");
+    fs::write(&source, &bytes)?;
+    chat.rt.conv.meta["title"] = json!("Pictures");
+    let server = gateway::serve(
+        socket,
+        vec![json!({"role":"assistant","content":"Received."})],
+    );
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"submit","text":"Compare","attachments":[{"path":source},{"mime":"image/png","base64":png}]}),
+    )?;
+    let requests = server.join().unwrap();
+    assert_eq!(
+        requests[0]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    fs::remove_file(&source)?;
+    let sid = chat.rt.conv.sid.clone();
+    let saved = Conversation::terminal(&chat.rt.p, &chat.rt.folder, "low", Some(&sid))?;
+    let message = saved.history()[0]["content"].as_str().unwrap().to_owned();
+    let uid = saved.turns()[0]["uid"].as_str().unwrap();
+    for (n, expected) in [(1, &bytes), (2, &clipboard)] {
+        let path = format!("sessions/{sid}/media/{uid}-{n}.png");
+        assert!(message.contains(&format!("Image {n}: {path}")), "{message}");
+        let file = chat.rt.p.state.join(&path);
+        assert_eq!(fs::read(&file)?, *expected);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                fs::metadata(file.parent().unwrap())?.permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        assert_eq!(
+            jarvis_media::prepare(&[json!({"path":file})])
+                .map_err(anyhow::Error::msg)?
+                .len(),
+            1
+        );
+    }
+    let future = json!(saved.messages(100000)).to_string();
+    for forbidden in ["data:image/", "private trailer", "sensitive original", png] {
+        assert!(!future.contains(forbidden));
+        assert!(!saved.data.to_string().contains(forbidden));
+    }
+    assert!(chat.events.try_iter().any(|e| {
+        e["text"]
+            .as_str()
+            .is_some_and(|s| s.contains(&format!("sessions/{sid}/media/")))
+    }));
+    storage::forget(&chat.rt.p, true)?;
+    assert!(!chat.rt.p.state.join("sessions").exists());
+    Ok(())
+}

@@ -331,14 +331,14 @@ impl Runtime {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
-        self.turn_parts(input, input, &[], &[], cancel, ui)
+        self.turn_parts(input, input, &[], Default::default(), cancel, ui)
     }
     pub fn turn_parts(
         &mut self,
         input: &str,
         typed: &str,
         references: &[String],
-        pictures: &[String],
+        submission: jarvis_media::Submission,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
@@ -348,7 +348,7 @@ impl Runtime {
         self.outcome = "failed".into();
         self.local.begin_turn();
         self.local.user_words(typed);
-        let result = self.generate(input, references, pictures, cancel, ui);
+        let result = self.generate(input, references, submission, cancel, ui);
         if self.conv.retained() && !self.receipts.is_empty() {
             self.local
                 .finish_turn(result.is_err())
@@ -360,13 +360,14 @@ impl Runtime {
         &mut self,
         input: &str,
         references: &[String],
-        pictures: &[String],
+        submission: jarvis_media::Submission,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         let started = Instant::now();
         let deadline = started + self.p.seconds("chat", "max_seconds", 600., 10., 3600.);
         let mut state = Turn {
+            media: submission.originals,
             outside: references.to_vec(),
             ..Turn::default()
         };
@@ -374,18 +375,14 @@ impl Runtime {
         let memory = self.memory_budget();
         messages.extend(self.conv.messages(memory * 3));
         let mut request = input.to_owned();
-        if pictures.is_empty() {
+        if submission.pictures.is_empty() {
             messages.push(json!({"role":"user","content":input}));
         } else {
             ensure!(
                 self.vision && self.channel == "interactive" && self.active(),
                 "Select a vision model before sending pictures."
             );
-            messages.push(picture_message(input, pictures));
-            request.push_str(&format!(
-                " (with {} picture(s), media not retained)",
-                pictures.len()
-            ));
+            messages.push(picture_message(input, &submission.pictures));
         }
         let begin = messages.len();
         let count = self.p.number("chat", "max_steps", 30).clamp(1, 100);
@@ -421,37 +418,17 @@ impl Runtime {
             let stream = matches!(self.channel, "editor" | "interactive");
             let body = self.request(&messages, &schemas, stream);
 
-            let mut draft = String::new();
-            let mut shown = String::new();
-            let mut last_preview = None::<Instant>;
-            let response = self.gateway.complete(
-                body,
-                cancel,
-                &mut |delta| {
-                    if self.channel == "interactive"
-                        && let Some(text) = delta["content"].as_str()
-                    {
-                        draft.push_str(&clean(text));
-                        if last_preview.is_some_and(|at| at.elapsed() < Duration::from_millis(25)) {
-                            return;
-                        }
-                        last_preview = Some(Instant::now());
-                        if let Some(visible) = guard.preview(&draft)
-                            && let Some(tail) = visible.strip_prefix(&shown)
-                            && !tail.is_empty()
-                        {
-                            ui.emit(json!({"type":"delta","text":tail}));
-                            shown = visible;
-                        }
-                    }
-                },
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(
-                        self.p
-                            .seconds("coding", "request_timeout_s", 600., 1., 86400.),
-                    ),
-            )?;
+            let timeout = deadline
+                .saturating_duration_since(Instant::now())
+                .min(
+                    self.p
+                        .seconds("coding", "request_timeout_s", 600., 1., 86400.),
+                );
+            let response = if self.channel == "interactive" {
+                preview_completion(&self.gateway, body, cancel, timeout, &guard, ui)?
+            } else {
+                self.gateway.complete(body, cancel, &mut |_| {}, timeout)?
+            };
             if let Some(warning) = response["usage_warning"].as_str() {
                 ui.emit(json!({"type":"notice","text":clean(warning)}));
             }
@@ -653,46 +630,19 @@ impl Runtime {
                     }
                     content = format!("<data origin=\"{origin}\">{}</data>", inert(&content));
                 }
-                let mut receipt = json!({"event":"tool_outcome","version":1,"attempt":id(),"op":name,"mode":self.mode,"outcome":if ok{"ok"}else{"failed"},"reason":result["reason"],"environment":if is_local(name){"local"}else{"gateway"}});
-                if stopped && name == "run_command" {
-                    receipt["mode"] = json!(match args["mode"].as_str() {
-                        Some("check") => "check",
-                        _ if args.is_object() => "shell",
-                        _ => "",
-                    });
-                }
-                receipt["elapsed_ms"] = json!(tool_started.elapsed().as_millis());
-                receipt["source"] = result["origin"].clone();
-                receipt["started"] = json!(result["dispatched"] == true);
-                receipt["certain"] = json!(result["uncertain"] != true);
-                for field in [
-                    "phase",
-                    "source",
-                    "changes",
-                    "incomplete",
-                    "started",
-                    "exit_code",
-                    "certain",
-                    "elapsed_ms",
-                    "truncated",
-                ] {
-                    if let Some(v) = result.get(field) {
-                        receipt[field] = v.clone();
-                    }
-                }
-                if result["tool_outcome"].is_object() {
-                    receipt = result["tool_outcome"].clone();
+                let receipt = if result["tool_outcome"].is_object() {
                     if result["audit_saved"] == false {
                         ui.emit(
                             json!({"type":"notice","text":"Could not record the tool outcome."}),
                         );
                     }
+                    result["tool_outcome"].clone()
                 } else {
+                    let receipt = tool_receipt(name, &args, &result, tool_started.elapsed());
                     storage::audit(&self.p, &receipt)?;
-                }
-                receipt.as_object_mut().unwrap().remove("event");
-                receipt.as_object_mut().unwrap().remove("version");
-                self.receipts.push(receipt);
+                    receipt
+                };
+                self.receipts.push(public_receipt(&receipt));
                 if let Some(checks) = result["checks"].as_array() {
                     self.checks = checks.clone();
                 }
@@ -744,7 +694,7 @@ impl Runtime {
             &state.actions.join(", "),
         );
         self.conv.meta["effort"] = json!(self.effort);
-        self.conv.save(&self.p)?;
+        self.conv.save_turn(&self.p, &state.media)?;
         ensure!(state.stop.is_none() && !state.inspection_only, "{reply}");
         self.outcome = "completed".into();
         Ok(reply.into())
@@ -821,12 +771,19 @@ impl Runtime {
             }
             let root = self.folder.clone();
             let mut started = false;
+            let automatic = matches!(self.mode.as_str(), "yolo" | "yolofr");
             let result = jarvis_documents::execute_checked(
                 &root,
                 name,
                 args,
                 cancel,
-                &mut |q| ui.approve(q),
+                &mut |q| {
+                    if automatic {
+                        "once".into()
+                    } else {
+                        ui.approve(q)
+                    }
+                },
                 &mut || {
                     if started || !self.active() || !self.local.document_allowed(args, &t.outside) {
                         return false;
@@ -899,6 +856,142 @@ impl Runtime {
         Ok(self.gateway.execute(name, args, cancel))
     }
 }
+// The last delta in a burst may be followed by a long pause. Schedule
+// its preview independently of the next socket read, bounded to 40 Hz.
+fn preview_completion(
+    gateway: &Gateway,
+    body: Value,
+    cancel: &AtomicBool,
+    timeout: Duration,
+    guard: &crate::claims::Guard,
+    ui: &mut dyn Interaction,
+) -> Result<Value> {
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    std::thread::scope(|scope| {
+        let (tx, rx) = mpsc::sync_channel(32);
+        let reader = std::thread::Builder::new()
+            .name("jarvis-stream".into())
+            .spawn_scoped(scope, move || {
+                gateway.complete(
+                    body,
+                    cancel,
+                    &mut |mut delta| {
+                        if let Value::String(text) = delta["content"].take()
+                            && !text.is_empty()
+                        {
+                            let _ = tx.send(text);
+                        }
+                    },
+                    timeout,
+                )
+            })?;
+        let mut draft = String::new();
+        let mut shown = String::new();
+        let mut next = Instant::now();
+        let mut pending = false;
+        loop {
+            if !pending {
+                let Ok(text) = rx.recv() else { break };
+                draft.push_str(&clean(&text));
+            } else if let Some(wait) = next.checked_duration_since(Instant::now()) {
+                match rx.recv_timeout(wait) {
+                    Ok(text) => draft.push_str(&clean(&text)),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            pending = Instant::now() < next;
+            if !pending && !cancel.load(Ordering::Acquire) {
+                if let Some(visible) = guard.preview(&draft)
+                    && let Some(tail) = visible.strip_prefix(&shown)
+                    && !tail.is_empty()
+                {
+                    ui.emit(json!({"type":"delta","text":tail}));
+                    shown = visible;
+                }
+                next = Instant::now() + Duration::from_millis(25);
+            }
+        }
+        Ok(reader
+            .join()
+            .map_err(|_| anyhow::anyhow!("Stream reader stopped"))??)
+    })
+}
+
+fn tool_receipt(name: &str, args: &Value, result: &Value, elapsed: Duration) -> Value {
+    let ok = result["ok"] == true;
+    let started = result["started"]
+        .as_bool()
+        .unwrap_or(ok || result["dispatched"] == true);
+    let certain = result["uncertain"] != true;
+    let reason = result["reason"].as_str().filter(|s| !s.is_empty());
+    let outcome = if !certain {
+        "uncertain"
+    } else if ok {
+        "ok"
+    } else if started {
+        "failed"
+    } else {
+        match reason {
+            Some(category @ ("cancelled" | "invalid" | "blocked" | "stale")) => category,
+            Some("duplicate") => "repeated",
+            _ => "denied",
+        }
+    };
+    let remote = ["workspace_", "artifact_", "spotify_", "web_", "reddit_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix));
+    let mode = match (name, args["mode"].as_str()) {
+        ("run_command", Some("check")) => "check",
+        ("run_command", _) if args.is_object() => "shell",
+        _ => "",
+    };
+    json!({
+        "event":"tool_outcome","version":1,"attempt":id(),
+        "op":if tools::lookup(name).is_some() {name} else {"other"},
+        "environment":if remote {"remote"} else {"local"},
+        "phase":if started {"run"} else {"gate"},
+        "source":result["source"].as_str().or(result["origin"].as_str()).unwrap_or("tool_status"),
+        "outcome":outcome,"reason":reason.unwrap_or(outcome),"mode":mode,
+        "changes":result["changes"],"incomplete":result["incomplete"],"started":started,
+        "exit_code":result["exit_code"],"certain":certain,"elapsed_ms":elapsed.as_millis(),
+        "truncated":result["truncated"] == true,
+    })
+}
+
+// Match the public fields selected by Python's cmd_print. Keep audit-only
+// metadata local, even when a tool adds fields to its private record.
+fn public_receipt(receipt: &Value) -> Value {
+    let mut fields = json!({});
+    for key in [
+        "attempt",
+        "op",
+        "environment",
+        "phase",
+        "source",
+        "outcome",
+        "reason",
+        "mode",
+        "changes",
+        "incomplete",
+        "started",
+        "exit_code",
+        "certain",
+        "elapsed_ms",
+        "truncated",
+    ] {
+        fields[key] = receipt[key].clone();
+    }
+    if fields["source"] == "tool" {
+        fields["source"] = json!("tool_status");
+    }
+    if fields["op"] != "run_command" {
+        fields["changes"] = Value::Null;
+        fields["incomplete"] = Value::Null;
+    }
+    fields
+}
+
 fn denial(reason: &str) -> Value {
     json!({"ok":false,"reason":reason,"text":format!("Action refused: {reason}"),"started":false})
 }
@@ -918,6 +1011,7 @@ fn is_local(op: &str) -> bool {
 }
 #[derive(Default)]
 struct Turn {
+    media: Vec<jarvis_media::Original>,
     actions: Vec<String>,
     loaded: Vec<String>,
     outside: Vec<String>,

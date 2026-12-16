@@ -18,7 +18,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 type Decisions = Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>;
 type Writer = mpsc::Sender<Option<Value>>;
@@ -178,6 +178,7 @@ struct Editor {
     out: Writer,
     sid: String,
     form: bool,
+    ask_timeout: Duration,
     cancel: Arc<AtomicBool>,
     decisions: Decisions,
 }
@@ -256,11 +257,19 @@ impl Editor {
         let key = id();
         let (tx, rx) = mpsc::channel();
         params["sessionId"] = json!(self.sid);
+        let deadline = (!self.ask_timeout.is_zero()).then(|| Instant::now() + self.ask_timeout);
         self.decisions.lock().unwrap().insert(key.clone(), tx);
         send(&self.out, json!({"method":method,"id":key,"params":params}));
         while !self.cancel.load(Ordering::Acquire) {
-            match rx.recv_timeout(Duration::from_millis(50)) {
-                Ok(v) => return v,
+            let mut wait = Duration::from_millis(50);
+            if let Some(end) = deadline {
+                let Some(left) = end.checked_duration_since(Instant::now()) else {
+                    break;
+                };
+                wait = wait.min(left);
+            }
+            match rx.recv_timeout(wait) {
+                Ok(v) if deadline.is_none_or(|end| Instant::now() < end) => return v,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 _ => break,
             }
@@ -550,7 +559,10 @@ impl Server {
                 && let Some(id) = key.as_str()
                 && let Some(tx) = self.decisions.lock().unwrap().remove(id)
             {
-                let _ = tx.send(if v.get("error").is_none() {
+                // Only an unambiguous JSON-RPC result can authorize an action.
+                let valid = v.as_object().is_some_and(|fields| fields.len() == 3)
+                    && v["result"].is_object();
+                let _ = tx.send(if valid {
                     v["result"].clone()
                 } else {
                     Value::Null
@@ -705,6 +717,7 @@ impl Server {
                         "Use text and available file links inside the trusted project.",
                     );
                 };
+                let ask_timeout = rt.p.seconds("chat", "ask_timeout_s", 300.0, 0.0, 86400.0);
                 let root = rt.folder.clone();
                 drop(rt);
                 if let Some(t) = session.task.take() {
@@ -721,6 +734,7 @@ impl Server {
                     sid: sid.into(),
                     out: self.out.clone(),
                     form: self.form,
+                    ask_timeout,
                     cancel: session.cancel.clone(),
                     decisions: self.decisions.clone(),
                 };
@@ -733,7 +747,7 @@ impl Server {
                         &prompt.text,
                         &prompt.typed,
                         &prompt.references,
-                        &[],
+                        Default::default(),
                         &cancel,
                         &mut io,
                     );

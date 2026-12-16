@@ -274,7 +274,15 @@ fn editor_turn(client: Command) -> Vec<Value> {
     editor_with_review(client, None)
 }
 
-fn editor_with_review(mut client: Command, review: Option<bool>) -> Vec<Value> {
+fn editor_with_review(client: Command, review: Option<bool>) -> Vec<Value> {
+    editor_decisions(client, review, Some)
+}
+
+fn editor_decisions(
+    mut client: Command,
+    review: Option<bool>,
+    respond: impl Fn(Value) -> Option<Value>,
+) -> Vec<Value> {
     let capabilities = if review.is_some() {
         json!({"elicitation":{"form":{}}})
     } else {
@@ -310,14 +318,12 @@ fn editor_with_review(mut client: Command, review: Option<bool>) -> Vec<Value> {
         let event = read();
         if event["method"] == "elicitation/create" {
             let reviewed = review.expect("unexpected review form");
-            writeln!(
-                tx,
-                "{}",
-                json!({"jsonrpc":"2.0","id":event["id"],"result":{
-                    "action":"accept","content":{"reviewed":reviewed}
-                }})
-            )
-            .unwrap();
+            let frame = json!({"jsonrpc":"2.0","id":event["id"],"result":{
+                "action":"accept","content":{"reviewed":reviewed}
+            }});
+            if let Some(answer) = respond(frame) {
+                writeln!(tx, "{answer}").unwrap();
+            }
         }
         if event["method"] == "session/request_permission" {
             let option = event["params"]["options"]
@@ -666,4 +672,153 @@ fn editor_failed_effort_change_keeps_the_previous_choice() {
     for reply in [current, restored] {
         assert_eq!(reply["result"]["configOptions"][0]["currentValue"], "low");
     }
+}
+
+#[test]
+fn editor_rejects_ambiguous_or_expired_review() {
+    use std::time::Duration;
+    for expired in [true, false] {
+        let (tmp, client, socket) = fixture();
+        let settings = tmp.path().join("config/jarvis");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(settings.join("config.toml"), "[chat]\nask_timeout_s=0.05\n").unwrap();
+        let file = tmp.path().join("project/demo");
+        fs::write(&file, "old text").unwrap();
+        let peer = serve(
+            socket,
+            vec![
+                call("read_file", json!({"path":"demo"})),
+                call(
+                    "write_file",
+                    json!({"path":"demo","mode":"write","content":"new text","reason":"Replace the whole draft"}),
+                ),
+                json!({"role":"assistant","content":"Done."}),
+            ],
+        );
+        let events = editor_decisions(client, Some(true), |mut reply| {
+            if expired {
+                thread::sleep(Duration::from_millis(200));
+            } else {
+                reply["params"] = json!({});
+            }
+            Some(reply)
+        });
+        assert_eq!(peer.join().unwrap().len(), 3);
+        assert!(events.iter().any(|v| v["method"] == "elicitation/create"));
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            "old text",
+            "expired={expired}"
+        );
+    }
+}
+
+#[test]
+fn explicit_local_approval_modes_create_document_copies_only() {
+    for flag in ["--yolo", "--yolofr", "--read-only"] {
+        let (tmp, mut client, socket) = fixture();
+        let peer = serve(
+            socket,
+            vec![
+                call(
+                    "create_document",
+                    json!({"output":"form.docx","title":"Form","fields":[{"name":"Code","value":"Original"}]}),
+                ),
+                json!({"role":"assistant","content":"Done."}),
+            ],
+        );
+        let output = client
+            .args(["--agent", flag, "-p", "Create a form"])
+            .output()
+            .unwrap();
+        let requests = peer.join().unwrap();
+        let allowed = flag != "--read-only";
+        let document = tmp.path().join("project/form.docx");
+        assert_eq!(document.is_file(), allowed, "{flag}");
+        assert_eq!(
+            requests[0]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["function"]["name"] == "create_document"),
+            allowed
+        );
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["tool_outcomes"][0]["started"], allowed);
+        assert!(!reply.to_string().contains("Original"));
+    }
+}
+
+#[test]
+fn public_receipts_separate_tool_status_from_audit_details() {
+    for (name, args, source) in [
+        ("calculate", json!({"expression":"6*7"}), "tool_status"),
+        ("use_tools", json!({"groups":["guides"]}), "tool_status"),
+        ("list_files", json!({}), "file"),
+    ] {
+        let (_tmp, mut command, socket) = fixture();
+        let peer = serve(
+            socket,
+            vec![
+                call(name, args),
+                json!({"role":"assistant","content":"Done."}),
+            ],
+        );
+        let output = command
+            .args(["--agent", "-p", "Check the project"])
+            .output()
+            .unwrap();
+        assert_eq!(peer.join().unwrap().len(), 2);
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let mut receipt = reply["tool_outcomes"][0].clone();
+        assert!(receipt["attempt"].as_str().is_some_and(|id| id.len() == 32));
+        assert!(receipt["elapsed_ms"].is_u64());
+        for key in ["attempt", "elapsed_ms"] {
+            receipt.as_object_mut().unwrap().remove(key);
+        }
+        assert_eq!(
+            receipt,
+            json!({"op":name,"environment":"local","phase":"run","source":source,
+        "outcome":"ok","reason":"ok","mode":"","changes":null,"incomplete":null,"started":true,
+        "exit_code":null,"certain":true,"truncated":false})
+        );
+    }
+}
+
+#[test]
+fn native_purge_reports_only_removed_directories_and_keeps_shared_state() {
+    let (tmp, client, _socket) = fixture();
+    let state = tmp.path().join("state/jarvis");
+    let sessions = state.join("sessions");
+    let vad = tmp.path().join("cache/jarvis/vad");
+    let auth = state.join("tester-auth.json");
+    let before = fs::read(&auth).unwrap();
+    for folder in [&sessions, &vad] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("fixture"), b"data").unwrap();
+    }
+    let history = state.join("tui-history");
+    fs::write(&history, b"keep").unwrap();
+    let mut client = client;
+    let output = client
+        .args(["uninstall", "--yes", "--purge-state"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report = String::from_utf8(output.stdout).unwrap();
+    for folder in [&sessions, &vad] {
+        assert!(!folder.exists());
+        assert!(
+            report.contains(&folder.display().to_string()),
+            "missing removal"
+        );
+        fs::write(folder, b"unrelated").unwrap();
+    }
+    let again = client.output().unwrap();
+    assert!(again.status.success());
+    for file in [&sessions, &vad] {
+        assert_eq!(fs::read(file).unwrap(), b"unrelated");
+    }
+    assert_eq!(fs::read(auth).unwrap(), before);
+    assert_eq!(fs::read(history).unwrap(), b"keep");
 }

@@ -172,16 +172,18 @@ pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
         json!({"path":out,"files":included}),
     ))
 }
-fn erase(path: &Path, removed: &mut Vec<String>) -> Result<()> {
+fn erase(path: &Path, directory: bool, removed: &mut Vec<String>) -> Result<()> {
     if !path.try_exists()? {
         return Ok(());
     }
     let meta = path.symlink_metadata()?;
     ensure!(!meta.is_symlink(), "Refusing to remove a linked state path");
-    if meta.is_dir() {
+    if directory && meta.is_dir() {
         fs::remove_dir_all(path)?;
-    } else {
+    } else if !directory && meta.is_file() {
         fs::remove_file(path)?;
+    } else {
+        return Ok(());
     }
     removed.push(path.display().to_string());
     Ok(())
@@ -201,7 +203,7 @@ pub fn forget(p: &Profile, everything: bool) -> Result<Reply> {
         "tui-history",
         "sessions",
     ] {
-        erase(&p.state.join(name), &mut removed)?;
+        erase(&p.state.join(name), name == "sessions", &mut removed)?;
     }
     Ok(Reply::fields(
         0,
@@ -219,12 +221,17 @@ pub fn uninstall(p: &Profile, yes: bool, purge: bool, instruction: &str) -> Resu
     let mut purged = vec![];
     if purge {
         let _guard = lock(&p.state.join("sessions.lock"))?;
-        erase(&p.state.join("sessions"), &mut purged)?;
-        erase(&p.cache.join("vad"), &mut purged)?;
+        erase(&p.state.join("sessions"), true, &mut purged)?;
+        erase(&p.cache.join("vad"), true, &mut purged)?;
     }
+    let mut report: Vec<_> = purged
+        .iter()
+        .map(|path| format!("ok   removed {}", redacted(path)))
+        .collect();
+    report.push(format!("note Remove the CLI with: {instruction}"));
     Ok(Reply::fields(
         0,
-        format!("note Remove the CLI with: {instruction}"),
+        report.join("\n"),
         json!({"instruction":instruction,"purged":purged}),
     ))
 }

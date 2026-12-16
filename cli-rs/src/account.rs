@@ -77,13 +77,17 @@ pub fn status(p: &Profile, as_json: bool, doctor: bool, cancel: &AtomicBool) -> 
     let (server, source) = p.server();
     let active = signed.as_ref().map(Gateway::server).or(server);
     let mut model = None;
+    let mut issue = String::new();
     let mut linked = Value::Null;
     if let Some(ref g) = signed {
         std::thread::scope(|scope| {
             let spotify = (!doctor).then(|| {
                 scope.spawn(|| g.request("GET", "/gateway/v1/spotify/status", &Value::Null, cancel))
             });
-            model = models(g, cancel).ok().and_then(|v| v.into_iter().next());
+            match g.probe(None, cancel) {
+                Ok(report) => model = Some(report),
+                Err(error) => issue = storage::redacted(&error),
+            }
             if let Some(Ok(Ok(value))) = spotify.map(|h| h.join()) {
                 linked = value["linked"].clone();
             }
@@ -104,7 +108,11 @@ pub fn status(p: &Profile, as_json: bool, doctor: bool, cancel: &AtomicBool) -> 
             checks.push(check(
                 format!("gateway reachable ({})", g.server()),
                 model.is_some(),
-                "check server",
+                if issue.is_empty() {
+                    "check server"
+                } else {
+                    &issue
+                },
             ));
         }
         checks.push(check(
@@ -129,7 +137,7 @@ pub fn status(p: &Profile, as_json: bool, doctor: bool, cancel: &AtomicBool) -> 
             json!({"checks":checks}),
         ));
     }
-    let name = model.as_ref().and_then(|v| v["id"].as_str());
+    let name = model.as_ref().and_then(|v| v["name"].as_str());
     let payload = json!({"version":env!("CARGO_PKG_VERSION"),"signed_in":signed.is_some(),"server":active,"server_source":source,"model":name,"model_reachable":model.is_some(),"spotify_linked":linked,"vad_cached":cached.is_file()});
     let mut result = format!(
         "Jarvis {}\nServer:  {} ({source})\nAccount: {}",
@@ -142,7 +150,14 @@ pub fn status(p: &Profile, as_json: bool, doctor: bool, cancel: &AtomicBool) -> 
         }
     );
     if signed.is_some() {
-        result.push_str(&format!("\nModel:   {}", name.unwrap_or("unreachable")));
+        result.push_str(&format!(
+            "\nModel:   {}",
+            name.unwrap_or(if model.is_some() {
+                "reachable"
+            } else {
+                "unreachable"
+            })
+        ));
     }
     if let Some(on) = linked.as_bool() {
         result.push_str(if on {
@@ -176,14 +191,7 @@ pub fn query(p: &Profile, which: &str, action: &str, cancel: &AtomicBool) -> Res
             .map_err(anyhow::Error::msg)
     };
     let (value, line) = match (which, action) {
-        ("model", _) => {
-            let available = models(&g, cancel)?;
-            let m = available.first().context("No model available")?;
-            (
-                json!({"server":g.server(),"reachable":true,"name":m["id"],"state":m["status"]["value"],"context":m["context_length"],"pictures":m["vision"],"read_only":true}),
-                format!("ok   remote model {} (gateway)", text(&m["id"])),
-            )
-        }
+        ("model", _) => return Ok(model_report(&g, cancel)),
         ("spotify", _) => return spotify(&g, action, cancel),
         ("usage", _) => {
             let mut d = get("/gateway/v1/usage")?;
@@ -196,23 +204,16 @@ pub fn query(p: &Profile, which: &str, action: &str, cancel: &AtomicBool) -> Res
             (d, lines.join("\n"))
         }
         ("wake", _) => {
-            let mut info = get("/gateway/v1/wake")?;
+            let mut info = match get("/gateway/v1/wake") {
+                Ok(info) if info.is_object() => info,
+                Ok(_) => return Ok(wake_error("Invalid wake metadata.")),
+                Err(error) => return Ok(wake_error(&error.to_string())),
+            };
             if action == "test" {
-                use sha2::{Digest, Sha256};
-                const HASH: &str =
-                    "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3";
-                let verified = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == HASH;
-                let path = p.vad_path();
-                if !std::fs::read(&path).is_ok_and(|bytes| verified(&bytes)) {
-                    let bytes = g
-                        .request_bytes("GET", "/gateway/v1/vad/model", &Value::Null, cancel)
-                        .map_err(anyhow::Error::msg)?;
-                    ensure!(
-                        verified(&bytes),
-                        "Silero VAD model failed SHA-256 verification"
-                    );
-                    super::profile::atomic(&path, &bytes)?;
+                if let Err(error) = verify_vad(p, &g, cancel) {
+                    return Ok(wake_error(&error.to_string()));
                 }
+                let path = p.vad_path();
                 info["vad_path"] = json!(path);
                 info["vad_verified"] = json!(true);
                 return Ok(Reply::fields(
@@ -232,6 +233,11 @@ pub fn query(p: &Profile, which: &str, action: &str, cancel: &AtomicBool) -> Res
             (
                 info,
                 if available {
+                    let phrases = if phrases.is_empty() {
+                        "hey jarvis"
+                    } else {
+                        &phrases
+                    };
                     format!("ok   server-side wake available ({phrases})")
                 } else {
                     "note Server-side wake-word listening is not enabled on this server.".into()
@@ -241,6 +247,69 @@ pub fn query(p: &Profile, which: &str, action: &str, cancel: &AtomicBool) -> Res
         _ => anyhow::bail!("Unknown command"),
     };
     Ok(Reply::fields(0, storage::redacted(&line), value))
+}
+
+fn model_report(g: &Gateway, cancel: &AtomicBool) -> Reply {
+    let start = std::time::Instant::now();
+    let (model, summary) = match g.probe(None, cancel) {
+        Ok(model) => {
+            let name = model["name"].as_str().unwrap_or("remote model");
+            let state = model["state"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("state unknown");
+            let latency = &model["latency_ms"];
+            let summary = format!("reachable, {name} ({state}, {latency} ms)");
+            (model, summary)
+        }
+        Err(issue) => (
+            Value::Null,
+            format!("{issue} ({} ms)", start.elapsed().as_millis()),
+        ),
+    };
+    let reachable = model["reachable"] == true;
+    Reply::fields(
+        u8::from(!reachable),
+        format!(
+            "gateway {}\nnote Model switching runs on the host machine (`jarvisctl model`).",
+            storage::redacted(&summary)
+        ),
+        json!({"server":g.server(),"reachable":reachable,"name":model["name"],"state":model["state"],
+            "context":model["context"],"pictures":model["pictures"],"read_only":true}),
+    )
+}
+
+fn wake_error(message: &str) -> Reply {
+    let error = storage::redacted(message);
+    Reply::fields(
+        1,
+        format!("FAIL {error}"),
+        json!({"available":false,"error":error}),
+    )
+}
+
+fn verify_vad(p: &Profile, g: &Gateway, cancel: &AtomicBool) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    const HASH: &str = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3";
+    let verified = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == HASH;
+    let path = p.vad_path();
+    if path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
+        && std::fs::read(&path).is_ok_and(|bytes| verified(&bytes))
+    {
+        return Ok(());
+    }
+    let bytes = g
+        .request_bytes("GET", "/gateway/v1/vad/model", &Value::Null, cancel)
+        .map_err(|error| anyhow::anyhow!("Could not download Silero VAD model: {error}"))?;
+    ensure!(
+        verified(&bytes),
+        "Silero VAD model failed SHA-256 verification."
+    );
+    ensure!(!cancel.load(Ordering::Acquire), "Request cancelled.");
+    super::profile::atomic(&path, &bytes)?;
+    Ok(())
 }
 
 fn spotify(g: &Gateway, action: &str, cancel: &AtomicBool) -> Result<Reply> {

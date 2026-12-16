@@ -548,6 +548,85 @@ impl Conversation {
                 .symlink_metadata()
                 .is_ok_and(|m| m.is_file())
     }
+    pub fn media_dir(&self) -> Option<PathBuf> {
+        let path = self.root.as_ref()?.join(&self.sid).join("media");
+        if self.editor || !scoped_id(&self.sid) {
+            return None;
+        }
+        ProfileDir::open(&path, false).ok().map(|_| path)
+    }
+
+    pub fn save_turn(&mut self, p: &Profile, media: &[jarvis_media::Original]) -> Result<()> {
+        if media.is_empty() {
+            return self.save(p);
+        }
+        let old = self.old.clone();
+        let result = self.save_attachments(p, media);
+        if result.is_err() && self.old == old {
+            // Do not let a later save resurrect an unpublished attachment reference.
+            self.data["turns"].as_array_mut().unwrap().pop();
+        }
+        result.context("Could not save the attached media with this conversation")
+    }
+
+    fn save_attachments(&mut self, p: &Profile, media: &[jarvis_media::Original]) -> Result<()> {
+        let _guard = session_lock(p)?;
+        ensure!(
+            !self.editor && scoped_id(&self.sid) && self.current_owner(p) && self.retained(),
+            "Session unavailable"
+        );
+        let root = self.root.as_ref().context("Missing session directory")?;
+        let path = root.join(&self.sid).join("media");
+        let directory = ProfileDir::open(&path, true)?;
+        directory.restrict()?;
+        let turn = self.data["turns"]
+            .as_array_mut()
+            .and_then(|t| t.last_mut())
+            .context("Missing turn")?;
+        let uid = turn["uid"]
+            .as_str()
+            .filter(|s| s.len() == 16 && scoped_id(s))
+            .context("Invalid turn")?;
+        let mut staged = Vec::new();
+        let mut lines = Vec::new();
+        for (index, original) in media.iter().enumerate() {
+            let number = index + 1;
+            let name = format!("{uid}-{number}.{}", original.extension());
+            lines.push(format!(
+                "{} {number}: sessions/{}/media/{name}",
+                original.kind(),
+                self.sid
+            ));
+            staged.push((name, directory.stage(original.bytes(), 0o600, || Ok(()))?));
+        }
+        let note = lines.join("\n");
+        turn["request"] =
+            json!(format!("{}\n{note}", turn["request"].as_str().unwrap_or("")).trim_start());
+        turn["media"] = json!(note);
+        let mut published = Vec::new();
+        let old = self.old.clone();
+        let saved = (|| -> Result<()> {
+            for (name, file) in staged {
+                file.publish(&name, false)?;
+                let identity = directory.metadata(&name)?.id;
+                published.push((name, identity));
+            }
+            directory.sync()?;
+            self.persist(p)
+        })();
+        if saved.is_err() && self.old == old {
+            for (name, identity) in published {
+                if directory
+                    .metadata(&name)
+                    .is_ok_and(|info| info.id == identity)
+                {
+                    directory.remove(&name)?;
+                }
+            }
+        }
+        saved
+    }
+
     pub fn save(&mut self, p: &Profile) -> Result<()> {
         if self.root.is_none() {
             return Ok(());

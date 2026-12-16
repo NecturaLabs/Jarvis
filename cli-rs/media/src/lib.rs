@@ -9,7 +9,7 @@ mod preview;
 #[cfg(target_os = "linux")]
 mod worker;
 
-pub use attachments::prepare;
+pub use attachments::{Original, Submission, prepare, submission};
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub use worker::run as run_preview_worker;
