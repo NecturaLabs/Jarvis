@@ -111,6 +111,34 @@ fn listing_search_and_unused_follow_the_existing_index() {
 }
 
 #[test]
+fn memory_uses_the_requested_calendar_day_but_keeps_wire_times_in_utc() {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(tmp.path());
+    for (zone, day) in [("Etc/GMT+8", "1969-12-31"), ("Etc/GMT-8", "1970-01-01")] {
+        let output = memory(tmp.path()).env("TZ", zone).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let lines = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            lines
+                .lines()
+                .any(|line| line.starts_with(&format!("[1] {day}  "))),
+            "{lines}"
+        );
+        let output = memory(tmp.path())
+            .env("TZ", zone)
+            .arg("--agent")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let first = &value["memories"][1];
+        assert_eq!(first["id"], 1);
+        assert_eq!(first["changed"], "1970-01-01T00:00:00+00:00");
+        assert_eq!(first["used"], "1970-01-04T00:00:00+00:00");
+    }
+}
+
+#[test]
 fn edits_validate_before_mutation_and_audit_only_ids() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

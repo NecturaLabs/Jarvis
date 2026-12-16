@@ -1,8 +1,11 @@
 //! Exercise actual processes against a deterministic loopback gateway.
+#[path = "support/gateway.rs"]
+mod gateway;
+use gateway::serve;
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Write},
     net::TcpListener,
     process::{Command, Stdio},
     thread,
@@ -46,81 +49,6 @@ fn fixture() -> (tempfile::TempDir, Command, TcpListener) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     (tmp, child, socket)
-}
-fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle<Vec<Value>> {
-    thread::spawn(move || {
-        let mut calls = vec![];
-        socket.set_nonblocking(true).unwrap();
-        let limit = std::time::Instant::now() + std::time::Duration::from_secs(12);
-        while !answers.is_empty() && std::time::Instant::now() < limit {
-            let Ok((mut client, _)) = socket.accept() else {
-                thread::park_timeout(std::time::Duration::from_millis(5));
-                continue;
-            };
-            client.set_nonblocking(false).unwrap();
-            client
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut reader = BufReader::new(&client);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            let path = line.split_whitespace().nth(1).unwrap().to_string();
-            let mut len = 0;
-            loop {
-                line.clear();
-                reader.read_line(&mut line).unwrap();
-                if line.trim().is_empty() {
-                    break;
-                }
-                if let Some(size) = line.to_lowercase().strip_prefix("content-length:") {
-                    len = size.trim().parse::<usize>().unwrap();
-                }
-            }
-            let mut bytes = vec![0; len];
-            reader.read_exact(&mut bytes).unwrap();
-            let (mime, data) = match path.as_str() {
-                "/gateway/v1/models" => (
-                    "application/json",
-                    json!({"data":[{"id":"sample","context_length":49152}]}).to_string(),
-                ),
-                "/gateway/v1/chat/completions" => {
-                    let request: Value = serde_json::from_slice(&bytes).unwrap();
-                    let msg = answers.remove(0);
-                    if let Some(status) = msg["http_status"].as_u64() {
-                        let data =
-                            json!({"error":{"code":msg["code"],"message":"private server detail"}})
-                                .to_string();
-                        write!(client,"HTTP/1.1 {status} Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();
-                        calls.push(request);
-                        continue;
-                    }
-                    let finish = if msg["tool_calls"].is_array() {
-                        "tool_calls"
-                    } else {
-                        "stop"
-                    };
-                    let stream = request["stream"] == true;
-                    calls.push(request);
-                    if stream {
-                        let row =
-                            json!({"choices":[{"index":0,"delta":msg,"finish_reason":finish}]});
-                        (
-                            "text/event-stream",
-                            format!("data: {row}\n\ndata: [DONE]\n\n"),
-                        )
-                    } else {
-                        (
-                            "application/json",
-                            json!({"choices":[{"message":msg,"finish_reason":finish}]}).to_string(),
-                        )
-                    }
-                }
-                other => panic!("Unexpected route {other}"),
-            };
-            write!(client,"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();
-        }
-        calls
-    })
 }
 fn call(name: &str, args: Value) -> Value {
     json!({"role":"assistant","content":"","tool_calls":[{"id":"t1","type":"function","function":{"name":name,"arguments":args.to_string()}}]})
@@ -342,7 +270,16 @@ fn standalone_removal_preserves_the_shared_device() {
     assert_eq!(fs::read(auth).unwrap(), before);
 }
 
-fn editor_turn(mut client: Command) -> Vec<Value> {
+fn editor_turn(client: Command) -> Vec<Value> {
+    editor_with_review(client, None)
+}
+
+fn editor_with_review(mut client: Command, review: Option<bool>) -> Vec<Value> {
+    let capabilities = if review.is_some() {
+        json!({"elicitation":{"form":{}}})
+    } else {
+        json!({})
+    };
     let cwd = client.get_current_dir().unwrap().to_owned();
     let mut proc = client.arg("acp").spawn().unwrap();
     let mut tx = proc.stdin.take().unwrap();
@@ -355,7 +292,7 @@ fn editor_turn(mut client: Command) -> Vec<Value> {
     writeln!(
         tx,
         "{}",
-        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientCapabilities":capabilities}})
     )
     .unwrap();
     assert_eq!(read()["result"]["protocolVersion"], 1);
@@ -371,6 +308,17 @@ fn editor_turn(mut client: Command) -> Vec<Value> {
     let mut events = vec![];
     loop {
         let event = read();
+        if event["method"] == "elicitation/create" {
+            let reviewed = review.expect("unexpected review form");
+            writeln!(
+                tx,
+                "{}",
+                json!({"jsonrpc":"2.0","id":event["id"],"result":{
+                    "action":"accept","content":{"reviewed":reviewed}
+                }})
+            )
+            .unwrap();
+        }
         if event["method"] == "session/request_permission" {
             let option = event["params"]["options"]
                 .as_array()
@@ -550,4 +498,97 @@ fn slow_editor_metadata_keeps_the_control_channel_available() {
     let opened = opened.unwrap();
     assert_eq!(opened["id"], 2);
     assert!(opened["result"]["sessionId"].is_string());
+}
+
+#[test]
+fn editor_replacements_require_an_explicit_review_of_both_versions() {
+    let oversized = "x".repeat(32769);
+    for (review, replacement, expect_form) in [
+        (Some(true), "new text", true),
+        (Some(false), "new text", true),
+        (None, "new text", false),
+        (Some(true), "hidden\u{1b}[2J", false),
+        (Some(true), oversized.as_str(), false),
+    ] {
+        let (tmp, client, socket) = fixture();
+        let file = tmp.path().join("project/demo");
+        fs::write(&file, "old text").unwrap();
+        let peer = serve(
+            socket,
+            vec![
+                call("read_file", json!({"path":"demo"})),
+                call(
+                    "write_file",
+                    json!({"path":"demo","mode":"write","content":replacement,"reason":"Replace the whole draft"}),
+                ),
+                json!({"role":"assistant","content":"Finished reviewing."}),
+            ],
+        );
+        let events = editor_with_review(client, review);
+        assert_eq!(peer.join().unwrap().len(), 3);
+        assert!(
+            !events
+                .iter()
+                .any(|e| e["method"] == "session/request_permission")
+        );
+        let forms: Vec<_> = events
+            .iter()
+            .filter(|e| e["method"] == "elicitation/create")
+            .collect();
+        assert_eq!(forms.len(), usize::from(expect_form), "{events:?}");
+        if expect_form {
+            let form = &forms[0]["params"];
+            assert_eq!(form["mode"], "form");
+            assert_eq!(form["requestedSchema"]["required"], json!(["reviewed"]));
+            assert_eq!(
+                form["requestedSchema"]["properties"]["reviewed"]["default"],
+                false
+            );
+            let (_, body) = form["message"].as_str().unwrap().split_once('\n').unwrap();
+            let diff: Value = serde_json::from_str(body).unwrap();
+            assert_eq!(diff["oldText"], "old text");
+            assert_eq!(diff["newText"], replacement);
+            let update = events
+                .iter()
+                .map(|e| &e["params"]["update"])
+                .find(|u| {
+                    u["sessionUpdate"] == "tool_call" && u["toolCallId"] == form["toolCallId"]
+                })
+                .unwrap();
+            assert_eq!(update["content"][0], diff);
+        } else if review.is_some() {
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| e["params"]["update"]["content"][0]["newText"] == replacement)
+            );
+        }
+        let approved = expect_form && review == Some(true);
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            if approved { replacement } else { "old text" }
+        );
+    }
+}
+
+#[cfg(feature = "voice")]
+#[test]
+fn standalone_listener_checks_login_and_discloses_capture_before_starting() {
+    let (tmp, mut client, _peer) = fixture();
+    client.args(["listen", "--no-speak"]);
+    let muted = client.output().unwrap();
+    assert_eq!(muted.status.code(), Some(1), "{muted:?}");
+    assert_eq!(String::from_utf8(muted.stderr).unwrap().lines().count(), 1);
+    let disclosure = String::from_utf8(muted.stdout).unwrap();
+    assert!(disclosure.contains("Speech bursts") && disclosure.contains("server"));
+    fs::remove_file(tmp.path().join("state/jarvis/tester-auth.json")).unwrap();
+    let signed_out = client.output().unwrap();
+    assert_eq!(signed_out.status.code(), Some(2));
+    assert!(signed_out.stdout.is_empty());
+    assert!(
+        String::from_utf8(signed_out.stderr)
+            .unwrap()
+            .contains("login")
+    );
+    assert!(!tmp.path().join("cache/jarvis/vad").exists());
 }

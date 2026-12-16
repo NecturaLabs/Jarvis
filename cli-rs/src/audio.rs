@@ -169,26 +169,17 @@ pub fn listen(p: Profile, args: &Args, no_speak: bool, cancel: &AtomicBool) -> R
                 cancel.store(true, Ordering::Release);
                 break;
             }
-            if event["type"] == "wake" {
-                println!(
-                    "[wake: {}] Listening…",
-                    storage::redacted(event["phrase"].as_str().unwrap_or_default())
-                );
-            } else if event["type"] == "final"
-                && let Some(words) = event["text"].as_str().filter(|s| !s.trim().is_empty())
-            {
-                println!("\nYou: {}", storage::redacted(words));
-                match rt.turn(words, cancel, &mut Console { agent: false }) {
-                    Ok(reply) => {
-                        println!("Jarvis: {}", storage::redacted(&reply));
-                        if !no_speak
-                            && let Err(err) = jarvis_voice::speak(&rt.gateway, &reply, cancel)
-                        {
-                            eprintln!("jarvis: {}", storage::redacted(&err));
-                        }
+            let reply = listener_event(&event, no_speak, |words| {
+                rt.turn(words, cancel, &mut Console { agent: false })
+            });
+            match reply {
+                Ok(Some(text)) => {
+                    if let Err(err) = jarvis_voice::speak(&rt.gateway, &text, cancel) {
+                        eprintln!("jarvis: {}", storage::redacted(&err));
                     }
-                    Err(e) => eprintln!("jarvis: {}", storage::redacted(&e.to_string())),
                 }
+                Ok(None) => {}
+                Err(err) => eprintln!("jarvis: {}", storage::redacted(&err.to_string())),
             }
         }
         receiver
@@ -199,4 +190,67 @@ pub fn listen(p: Profile, args: &Args, no_speak: bool, cancel: &AtomicBool) -> R
         Ok(()) => Reply::message(0, ""),
         Err(e) => Reply::error(1, storage::redacted(&e)),
     })
+}
+
+fn listener_event(
+    event: &Value,
+    no_speak: bool,
+    turn: impl FnOnce(&str) -> Result<String>,
+) -> Result<Option<String>> {
+    // The worker returns fatal errors after joining. A failed individual
+    // transcription can leave the listener running for the next wake.
+    if event["type"] == "error" && event["fatal"] != true {
+        anyhow::bail!(
+            "{}",
+            event["error"].as_str().unwrap_or("Transcription failed.")
+        );
+    }
+    if event["type"] == "wake" {
+        println!(
+            "[wake: {}] Listening…",
+            storage::redacted(event["phrase"].as_str().unwrap_or_default())
+        );
+    } else if event["type"] == "final"
+        && let Some(words) = event["text"].as_str().filter(|s| !s.trim().is_empty())
+    {
+        println!("\nYou: {}", storage::redacted(words));
+        let reply = turn(words)?;
+        println!("Jarvis: {}", storage::redacted(&reply));
+        if !no_speak {
+            return Ok(Some(reply));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listener_reports_recoverable_errors_and_only_speaks_final_turns() -> Result<()> {
+        let never = |_: &str| -> Result<String> { panic!("unexpected turn") };
+        let error = json!({"type":"error","error":"service unavailable"});
+        assert!(listener_event(&error, false, never).is_err());
+        for event in [
+            json!({"type":"wake","phrase":"hello"}),
+            json!({"type":"final","text":"   "}),
+            json!({"type":"cancelled"}),
+            json!({"type":"error","error":"input unavailable","fatal":true}),
+        ] {
+            assert!(listener_event(&event, false, never)?.is_none());
+        }
+        let event = json!({"type":"final","text":"question"});
+        for no_speak in [true, false] {
+            let mut answered = false;
+            let speech = listener_event(&event, no_speak, |words| {
+                assert_eq!(words, "question");
+                answered = true;
+                Ok("reply".into())
+            })?;
+            assert!(answered);
+            assert_eq!(speech.as_deref(), (!no_speak).then_some("reply"));
+        }
+        Ok(())
+    }
 }

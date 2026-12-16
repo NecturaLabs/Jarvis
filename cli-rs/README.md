@@ -49,9 +49,17 @@ Voice is optional. Build with `--no-default-features` for a text client
 or run with `--no-voice` to suppress microphone use and spoken replies.
 On Linux the voice client uses PipeWire or PulseAudio command-line tools.
 Windows and macOS use their system audio APIs. Wake listening runs Silero
-locally and sends speech bursts to the signed-in gateway.
+locally and sends speech bursts to the signed-in gateway. The first use
+downloads the VAD model. A cancelled download leaves the existing cache
+intact. `listen --no-speak` prints replies without playing them. If a
+transcription fails, the listener reports the error and can hear the next wake.
 
 ## Check the workspace
+
+On macOS the temporary directory often starts with the `/var` symlink.
+Run `export TMPDIR="$(cd -P -- "$TMPDIR" && pwd -P)"` before running the
+tests directly. The [verification script](verify.sh) does this for CI.
+Private profile directories must have no symlinks in their paths.
 
 Run `cargo test --locked --workspace --all-features -- --test-threads=1`
 with audio disabled. Tests use local fixtures, including a loopback gateway
@@ -66,6 +74,14 @@ checks still needed before changing the default. The [offline runner](parity/REA
 compares the two processes with the same input, including state and permissions.
 From the repository root, check for help changes with
 `uv run python cli-rs/contracts/export_help.py | cmp - cli-rs/contracts/help.json`.
+
+Memory listings use the local calendar date. The JSON fields `saved`,
+`changed` and `used` stay in UTC. The client and gateway use Jiff 1.1.1
+under the MIT license for these time conversions.
+
+`/compact` summarizes earlier turns and keeps the latest exchange intact.
+The context estimate includes the summary. If another terminal saves first,
+the CLI reports the conflict and leaves the newer conversation on disk.
 
 Only the current sign-in can reopen a native conversation. A Python terminal
 conversation without an account binding stays readable in its original

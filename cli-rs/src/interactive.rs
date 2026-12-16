@@ -517,8 +517,12 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.notice(format!("Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Commands and checks are blocked in this session. Inspect the results independently.",j["pending"],j["uncertain"],field(&j,"summary")));
             }
         }
+        "/compact" if rt.conv.turns().len() <= 1 => {
+            ui.notice("Nothing to compact. The latest exchange stays intact.");
+        }
         "/compact" => {
             rt.compact(&cancel)?;
+            ui.status(rt, false);
             ui.notice("Earlier turns summarized.");
         }
         "/sources" => {

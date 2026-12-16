@@ -22,6 +22,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The Rust preview refreshes the context estimate after `/compact` and counts
+  the summary. Memory listings respect the selected time zone on Windows.
+  The standalone listener reports failed transcriptions while it keeps listening.
+
 - The CLI installs voice packages on first use. Text chat, ACP and document
   tools now work on systems without ONNX Runtime. The installer checks
   saved sign-ins and prints the command path and how to recover from a failed login.

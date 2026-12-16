@@ -252,7 +252,11 @@ pub fn audit(p: &Profile, event: &Value) -> Result<()> {
     }
     let mut stream = options.append(true).create(true).open(target)?;
     let mut record = event.clone();
-    record["at"] = json!(chrono::Utc::now().to_rfc3339());
+    record["at"] = json!(
+        jiff::Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%S%.f%:z")
+            .to_string()
+    );
     let mut bytes = serde_json::to_vec(&record)?;
     bytes.push(b'\n');
     stream.write_all(&bytes)?;

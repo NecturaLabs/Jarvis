@@ -1,8 +1,8 @@
 //! Inspect and edit the client's existing private long-term memory store.
 use crate::{Profile, Reply, storage};
 use anyhow::{Result, ensure};
-use chrono::{DateTime, Local, NaiveDate, SecondsFormat, Utc};
 use clap::Args;
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
@@ -52,16 +52,19 @@ struct Row {
     revision: i64,
 }
 
-fn time(seconds: f64) -> DateTime<Utc> {
-    DateTime::from_timestamp_micros((seconds * 1e6).round() as i64).unwrap_or_default()
+fn time(seconds: f64) -> Timestamp {
+    Timestamp::from_microsecond((seconds * 1e6).round() as i64).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
 fn stamp(seconds: f64) -> String {
-    time(seconds).to_rfc3339_opts(SecondsFormat::Secs, false)
+    time(seconds).strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
 fn day(seconds: f64) -> String {
-    time(seconds).with_timezone(&Local).date_naive().to_string()
+    time(seconds)
+        .to_zoned_datetime(TimeZone::system())
+        .date()
+        .to_string()
 }
 
 impl Row {
@@ -100,10 +103,10 @@ impl Row {
         self.recalled
             .split_whitespace()
             .next_back()
-            .and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
-            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .and_then(|s| Date::strptime("%Y-%m-%d", s).ok())
+            .and_then(|d| d.to_zoned_datetime(TimeZone::UTC).ok())
             .map_or(self.changed, |d| {
-                self.changed.max(d.and_utc().timestamp() as f64)
+                self.changed.max(d.timestamp().as_second() as f64)
             })
     }
 
@@ -323,7 +326,7 @@ impl Memory {
                 .collect::<Result<Vec<_>, _>>()?
         };
         let head = if let Some(days) = self.unused {
-            let before = Utc::now().timestamp_micros() as f64 / 1e6 - days as f64 * 86400.;
+            let before = Timestamp::now().as_microsecond() as f64 / 1e6 - days as f64 * 86400.;
             rows.retain(|r| r.used() < before);
             rows.sort_by_cached_key(|r| (time(r.used()), r.id));
             format!(
@@ -564,7 +567,7 @@ impl Memory {
             return Ok(changed(row.id));
         }
         let key = same(&text);
-        let now = Utc::now();
+        let now = Timestamp::now();
         if let Some(known) = tx
             .query_row(
                 &format!("{SELECT} WHERE same=?1 AND id!=?2"),
@@ -578,7 +581,7 @@ impl Memory {
                 .split_whitespace()
                 .map(str::to_owned)
                 .collect();
-            days.push(now.date_naive().to_string());
+            days.push(now.strftime("%Y-%m-%d").to_string());
             days.sort();
             days.dedup();
             tx.execute(
@@ -603,7 +606,7 @@ impl Memory {
         row.outside &= key == same(&row.text) || topics.lines().any(|t| old.contains(&same(t)));
         row.text = text;
         row.topics = topics;
-        row.changed = now.timestamp_micros() as f64 / 1e6;
+        row.changed = now.as_microsecond() as f64 / 1e6;
         tx.execute("UPDATE memories SET text=?1,topics=?2,same=?3,changed=?4,outside=?5,revision=revision+1 WHERE id=?6",
             params![row.text,row.topics,key,row.changed,row.outside,row.id])?;
         tx.commit()?;

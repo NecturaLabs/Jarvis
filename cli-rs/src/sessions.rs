@@ -16,7 +16,7 @@ pub fn digest(input: &str) -> String {
     format!("{:x}", Sha256::digest(input.as_bytes()))
 }
 pub fn now() -> f64 {
-    chrono::Utc::now().timestamp_millis() as f64 / 1000.
+    jiff::Timestamp::now().as_millisecond() as f64 / 1000.
 }
 pub fn id() -> String {
     Uuid::new_v4().simple().to_string()
@@ -635,7 +635,8 @@ impl Conversation {
         self.data["turns"].as_array().map_or(&[], Vec::as_slice)
     }
     pub fn token_estimate(&self) -> usize {
-        self.data["turns"].to_string().chars().count().div_ceil(4)
+        let summary = self.data["summary"].as_str().unwrap_or_default();
+        (summary.chars().count() + self.data["turns"].to_string().chars().count()).div_ceil(4)
     }
     pub fn transcript(&self) -> Vec<Value> {
         self.replay(false)

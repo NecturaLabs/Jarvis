@@ -1,3 +1,5 @@
+#[path = "../../tests/support/gateway.rs"]
+mod gateway;
 use super::*;
 use std::{fs, time::Duration};
 
@@ -10,6 +12,10 @@ struct Chat {
 
 impl Chat {
     fn new() -> Result<Self> {
+        Self::with_server("http://127.0.0.1:1")
+    }
+
+    fn with_server(server: &str) -> Result<Self> {
         let tmp = tempfile::tempdir()?;
         let folder = tmp.path().join("project");
         fs::create_dir(&folder)?;
@@ -23,7 +29,7 @@ impl Chat {
         crate::profile::atomic(
             &p.state.join("tester-auth.json"),
             json!({
-                "server":"http://127.0.0.1:1","access_token":"fixture","refresh_token":"test",
+                "server":server,"access_token":"fixture","refresh_token":"test",
                 "expires_at":9000000000.0,"login_id":"fixed"
             })
             .to_string()
@@ -280,5 +286,78 @@ fn spotify_explains_invalid_actions_before_sign_in() -> Result<()> {
     for action in ["/spotify", "status", "login", "logout"] {
         assert!(usage.contains(action), "{usage}");
     }
+    Ok(())
+}
+
+#[test]
+fn compact_keeps_the_latest_exchange_and_refreshes_saved_context() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let summary = "summary ".repeat(100);
+    let server = gateway::serve(socket, vec![json!({"role":"assistant","content":summary})]);
+    let rt = &mut chat.rt;
+    rt.context = 1024;
+    rt.conv.data["summary"] = json!("Previous decision");
+    rt.conv.append("Old question", "Old answer", vec![], "", "");
+    rt.conv
+        .append("Latest question", "Latest answer", vec![], "", "");
+    let latest = rt.conv.turns()[1].clone();
+    rt.conv.save(&rt.p)?;
+    slash(rt, &mut chat.ui, "/compact")?;
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 1);
+    let input = requests[0]["messages"][1]["content"].as_str().unwrap();
+    assert!(input.contains("Previous decision") && input.contains("Old answer"));
+    assert!(!input.contains("Latest question") && !input.contains("Latest answer"));
+    let saved = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+    assert_eq!(saved.turns(), &[latest]);
+    assert_eq!(saved.data["summary"], summary);
+    let used = saved.meta["context_tokens"].as_u64().unwrap() as usize;
+    assert!(
+        used >= summary.len().div_ceil(4),
+        "summary missing from {used} tokens"
+    );
+    let status = chat
+        .events
+        .try_iter()
+        .find(|e| e.get("context_pct").is_some())
+        .expect("missing context update after compaction");
+    assert_eq!(status["context_pct"], used * 100 / rt.context);
+    Ok(())
+}
+
+#[test]
+fn compact_preserves_history_on_empty_summary_or_concurrent_save() -> Result<()> {
+    for conflict in [false, true] {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+        let rt = &mut chat.rt;
+        rt.conv.append("First", "One", vec![], "", "");
+        rt.conv.append("Second", "Two", vec![], "", "");
+        rt.conv.save(&rt.p)?;
+        let original = rt.conv.data.clone();
+        let mut saved = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+        if conflict {
+            saved.append("Third", "From another terminal", vec![], "", "");
+            saved.save(&rt.p)?;
+        }
+        let summary = if conflict { "Stale summary" } else { " " };
+        let server = gateway::serve(socket, vec![json!({"role":"assistant","content":summary})]);
+        assert!(slash(rt, &mut chat.ui, "/compact").is_err());
+        assert_eq!(server.join().unwrap().len(), 1);
+        assert_eq!(rt.conv.data, original);
+        let reopened = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+        assert_eq!(reopened.history(), saved.history());
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_without_older_turns_keeps_the_current_exchange() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.conv.append("Latest", "Answer", vec![], "", "");
+    let before = chat.rt.conv.data.clone();
+    assert_eq!(chat.command("/compact")?["type"], "notice");
+    assert_eq!(chat.rt.conv.data, before);
     Ok(())
 }

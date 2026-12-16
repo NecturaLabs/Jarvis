@@ -102,7 +102,7 @@ pub fn dictate(g: &Gateway, stop: &AtomicBool, cancel: &AtomicBool) -> Result<St
 
 /// Listen until cancelled. `vad` is the full cache file path, typically
 /// `vad/silero_vad.onnx`. Events are `wake` (phrase), `final` (nonempty text),
-/// and `error` (error). Fatal errors are also returned to the caller.
+/// and `error` (error). Errors marked `fatal` are also returned to the caller.
 /// Forward events promptly. The callback runs on the audio processing thread.
 pub fn listen(
     g: &Gateway,
@@ -131,7 +131,7 @@ pub fn listen(
         })
     });
     if let Err(error) = &result {
-        notify(json!({"type":"error","error":error}));
+        notify(json!({"type":"error","error":error,"fatal":true}));
     }
     result
 }
