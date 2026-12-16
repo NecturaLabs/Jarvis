@@ -29,6 +29,12 @@ use std::{
     time::Duration,
 };
 
+/// Read only the account binding, without constructing a network client.
+pub fn saved_account(state: &std::path::Path) -> Result<String, String> {
+    let (grant, _) = store::load(state)?;
+    Ok(store::digest(&format!("{}\0{}", grant.server, grant.scope)))
+}
+
 /// A gateway pinned to the saved server and device grant across token rotations.
 pub struct Gateway {
     session: auth::Session,

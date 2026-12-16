@@ -138,6 +138,18 @@ impl Picker {
         }
     }
 
+    fn visible_label(&self, index: usize) -> String {
+        let label = self.label(index);
+        if self.approval && cells(&label) + 3 > self.size.0 {
+            match label.as_str() {
+                "[Y] Allow once" => return "[Y] Once".into(),
+                "[A] Allow for this session" => return "[A] Session".into(),
+                _ => {}
+            }
+        }
+        label
+    }
+
     fn answer(&self, index: Option<usize>) -> Action {
         if let Some(id) = &self.id {
             let choice = index.and_then(|i| self.choices.get(i));
@@ -195,7 +207,7 @@ impl Picker {
             .min(count.saturating_sub(visible));
         for i in start..(start + visible).min(self.choices.len()) {
             self.hit.push((rows.len(), i));
-            rows.push(item(&self.label(i), "", w, i == self.selected));
+            rows.push(item(&self.visible_label(i), "", w, i == self.selected));
         }
         if self.choices.is_empty() && visible > 0 {
             rows.push(Row::new(&fit("  ESC to cancel", w), Ink::Warn));
@@ -236,6 +248,14 @@ impl Picker {
             }
             K::Home if !self.approval => self.selected = 0,
             K::End if !self.approval => self.selected = n - 1,
+            K::PageUp | K::PageDown if !self.approval && self.room == self.wrapped.len() => {
+                let step = self.hit.len().saturating_sub(1).max(1);
+                self.selected = if key.code == K::PageUp {
+                    self.selected.saturating_sub(step)
+                } else {
+                    (self.selected + step).min(n - 1)
+                };
+            }
             K::PageUp => self.offset = self.offset.saturating_sub(self.room),
             K::PageDown => {
                 self.offset = (self.offset + self.room).min(self.wrapped.len() - self.room)
@@ -249,6 +269,7 @@ impl Picker {
                     || (self.room > 0
                         && self.offset + self.room >= self.wrapped.len()
                         && !self.title.trim().is_empty()
+                        && self.size.0 >= cells(&self.visible_label(self.selected)) + 3
                         && self.hit.iter().any(|&(_, i)| i == self.selected))
                 {
                     return self.answer(Some(self.selected));
@@ -332,9 +353,10 @@ impl Config {
         }
     }
 
-    fn matches(&self) -> Vec<usize> {
+    fn matches(&self, data: &Value) -> Vec<usize> {
         let q = self.query.to_lowercase();
         (0..SETTINGS.len())
+            .filter(|&i| SETTINGS[i].1 != "voice" || data["no_voice"] != true)
             .filter(|&i| SETTINGS[i].0.to_lowercase().contains(&q))
             .collect()
     }
@@ -342,12 +364,16 @@ impl Config {
     fn options(&self, data: &Value) -> Vec<(String, String, String)> {
         let Some((i, _)) = self.editing else {
             return self
-                .matches()
+                .matches(data)
                 .into_iter()
                 .map(|i| {
                     let (name, key, command) = SETTINGS[i];
-                    let hint = if key == "spotify" && data["spotify_linked"] == true {
-                        "linked"
+                    let hint = if key == "spotify" {
+                        if data["spotify_linked"] == true {
+                            "linked"
+                        } else {
+                            "status"
+                        }
                     } else {
                         field(data, key)
                     };
@@ -391,7 +417,11 @@ impl Config {
                 };
                 (
                     label,
-                    if field(data, key) == value {
+                    if field(data, key) == value
+                        || (key == "voice"
+                            && value == "on"
+                            && !matches!(field(data, key), "" | "disabled" | "off"))
+                    {
                         "Current".into()
                     } else {
                         String::new()
@@ -433,7 +463,7 @@ impl Config {
                 "/usage" => return self.open(2, false),
                 "/status" => return self.open(0, false),
                 "/effort" | "/time-format" | "/wake" | "/followups" | "/spotify" => {
-                    self.editing = Some((self.matches()[self.selected], self.selected));
+                    self.editing = Some((self.matches(data)[self.selected], self.selected));
                     self.selected = self
                         .options(data)
                         .iter()
@@ -536,7 +566,11 @@ impl Config {
                 if i == self.tab {
                     header.push(
                         &format!("{focus}{name}"),
-                        if self.heading { Ink::Active } else { Ink::Cyan },
+                        if self.heading {
+                            Ink::Active
+                        } else {
+                            Ink::Selected
+                        },
                     );
                 } else {
                     header.push(name, Ink::Muted);
@@ -606,21 +640,38 @@ impl Config {
             rows.extend(body.into_iter().skip(self.selected).take(self.room));
         }
         if h >= 2 {
-            let keys = if self.tab != 1 {
-                "R refresh  ESC close  ←→ section  ↑↓ scroll"
+            let (keys, short) = if self.tab != 1 {
+                ("R refresh  ESC close  ←→ section  ↑↓ scroll", "←→ ↑↓ R ESC")
             } else if self.editing.is_some() {
-                "↑↓ move  ENTER select  ← back"
+                ("↑↓ move  ENTER select  ← back", "↑↓ ENTER ←")
             } else if self.heading {
-                "←→ section  ↓ items  / search  ESC close"
+                ("←→ section  ↓ items  / search  ESC close", "←→ ↓ / ESC")
             } else if self.searching {
-                "ESC clear  ↑↓ move  ENTER select"
+                ("ESC clear  ↑↓ move  ENTER select", "↑↓ ENTER ESC")
             } else {
-                "↑↓ move  → open  / search  ESC close"
+                ("↑↓ move  → open  / search  ESC close", "↑↓ → / ESC")
+            };
+            let mut range = String::new();
+            if self.tab != 1 && self.last > 0 {
+                range = format!(
+                    "  {}-{}/{}",
+                    self.selected + 1,
+                    self.selected + self.room,
+                    self.last + self.room
+                );
+                if cells(short) + range.len() > w {
+                    range.clear();
+                }
+            }
+            let keys = if cells(keys) + range.len() <= w {
+                keys
+            } else {
+                short
             };
             if h >= 18 && rows.len() + 2 < h {
                 rows.push(Row::default());
             }
-            rows.push(hints(keys, w));
+            rows.push(hints(&format!("{keys}{range}"), w));
             if h >= 18 && rows.len() < h {
                 rows.push(Row::default());
             }

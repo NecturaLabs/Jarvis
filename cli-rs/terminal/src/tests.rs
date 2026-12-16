@@ -924,3 +924,786 @@ fn desktop_turn_spacing_and_settings_match_the_inline_client() {
     let f = rows.iter().find(|s| s.contains("Thinking effort")).unwrap();
     assert!(f.contains("high") && f.find("high").unwrap() < 45);
 }
+
+fn with_recall(entries: Value) -> (App, Receiver<Value>) {
+    let (tx, rx) = channel();
+    (
+        App::new(
+            json!({"input_history":entries,"history":[{"role":"user","content":"transcript only"}]}),
+            tx,
+        ),
+        rx,
+    )
+}
+
+#[test]
+fn persisted_recall_is_independent_of_conversation_and_restores_the_draft() {
+    let (mut app, rx) = with_recall(json!([
+        "older",
+        "/help",
+        "sudo -S test",
+        "[Image #1]",
+        "[Pasted text #5 +8 lines]",
+        "x".repeat(501),
+        "bad\u{1b}[2J"
+    ]));
+    app.paste("my draft");
+    key(&mut app, K::Left);
+    key(&mut app, K::Up);
+    assert_eq!(app.draft.text, "/help");
+    key(&mut app, K::Up);
+    assert_eq!(app.draft.text, "older");
+    key(&mut app, K::Down);
+    key(&mut app, K::Down);
+    assert_eq!(app.draft.text, "my draft");
+    assert_eq!(app.draft.cursor, 7);
+    assert!(rx.try_recv().is_err());
+    let (mut app, _rx) = with_recall(json!([]));
+    key(&mut app, K::Up);
+    assert!(app.draft.text.is_empty());
+}
+
+#[test]
+fn persist_only_accepted_input_and_never_bodies_or_generated_commands() {
+    let (mut app, rx) = with_recall(json!([]));
+    app.paste("draft");
+    ctrl(&mut app, 'c');
+    assert!(rx.try_recv().is_err());
+    enter(&mut app, "start");
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"submit","text":"start"})
+    );
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"input_history","text":"start"})
+    );
+    enter(&mut app, "wait");
+    assert_eq!(rx.try_recv().unwrap()["type"], "steer");
+    assert!(rx.try_recv().is_err());
+    key(&mut app, K::Up);
+    assert_eq!(rx.try_recv().unwrap()["type"], "recall");
+    ctrl(&mut app, 'u');
+    assert!(app.draft.text.is_empty() && rx.try_recv().is_err());
+    enter(&mut app, "accepted");
+    assert_eq!(rx.try_recv().unwrap()["type"], "steer");
+    app.receive(json!({"type":"accepted","text":"accepted"}));
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"input_history","text":"accepted"})
+    );
+    app.receive(json!({"type":"accepted","text":"accepted"}));
+    assert!(rx.try_recv().is_err());
+    app.receive(json!({"type":"answer","text":"done"}));
+    key(&mut app, K::Up);
+    assert_eq!(app.draft.text, "accepted");
+    ctrl(&mut app, 'c');
+    for line in [
+        "sudo -S test".to_owned(),
+        "x".repeat(501),
+        "a\n".repeat(6),
+        "[Video #1]".to_owned(),
+        "[Pasted text #2 +10 lines]".to_owned(),
+    ] {
+        enter(&mut app, &line);
+        assert_eq!(rx.try_recv().unwrap()["type"], "submit");
+        app.receive(json!({"type":"answer","text":"ok"}));
+        assert!(rx.try_recv().is_err());
+    }
+    app.act(menu::Action::Submit("/effort high".into()));
+    assert_eq!(rx.try_recv().unwrap()["type"], "submit");
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn queued_paste_remains_compact_across_answer_and_acceptance() {
+    let (mut app, rx) = with_recall(json!([]));
+    enter(&mut app, "hello");
+    rx.try_iter().for_each(drop);
+    let body = "sample".repeat(90);
+    app.paste(&body);
+    let marker = app.draft.text.clone();
+    ctrl(&mut app, 'q');
+    assert_eq!(rx.try_recv().unwrap()["text"], body);
+    app.receive(json!({"type":"answer","text":"done"}));
+    app.receive(json!({"type":"accepted","text":body}));
+    assert!(rx.try_recv().is_err());
+    key(&mut app, K::Up);
+    assert_eq!(app.draft.text, marker);
+    assert_eq!(app.draft.expand(), body);
+    assert!(!screen(&mut app, 80, 40).join("").contains("samplesample"));
+}
+
+#[test]
+fn send_now_is_one_history_entry_only_after_acceptance() {
+    let (mut app, rx) = with_recall(json!([]));
+    enter(&mut app, "start");
+    rx.try_iter().for_each(drop);
+    enter(&mut app, "a");
+    app.paste("b");
+    modified(&mut app, K::Enter, M::CONTROL);
+    assert_eq!(rx.try_recv().unwrap()["type"], "steer");
+    assert_eq!(rx.try_recv().unwrap()["type"], "interrupt");
+    assert!(rx.try_recv().is_err());
+    app.receive(json!({"type":"answer","cancelled":true}));
+    app.receive(json!({"type":"accepted","text":"a\nb"}));
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"input_history","text":"a\nb"})
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn bare_rename_prompts_inline_and_can_be_cancelled_without_submitting() {
+    let (mut app, rx) = start();
+    enter(&mut app, "/rename");
+    assert!(rx.try_recv().is_err());
+    assert!(app.frame(40, 12).cursor.is_some());
+    app.paste("/exit");
+    assert!(app.suggestions.is_empty());
+    key(&mut app, K::Esc);
+    assert!(app.draft.text.is_empty() && rx.try_recv().is_err());
+    enter(&mut app, "/rename");
+    enter(&mut app, " # New    name\n/exit");
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"submit","text":"/rename New name"})
+    );
+    assert!(rx.try_recv().is_err());
+    enter(&mut app, "/rename");
+    key(&mut app, K::Enter);
+    assert!(rx.try_recv().is_err());
+    enter(&mut app, "/rename Notes");
+    assert_eq!(rx.try_recv().unwrap()["text"], "/rename Notes");
+}
+
+#[test]
+fn plain_rename_prompts_and_normalizes_the_session_name() {
+    let (tx, output) = channel();
+    let (input, rx) = channel();
+    input
+        .send(json!({"type":"status","title":"New name"}))
+        .unwrap();
+    drop(input);
+    let mut out = vec![];
+    plain::run(
+        json!({}),
+        tx,
+        rx,
+        &b"/rename\n # New  name \n/exit\n"[..],
+        &mut out,
+        true,
+    )
+    .unwrap();
+    assert_eq!(output.try_recv().unwrap()["text"], "/rename New name");
+    assert_eq!(output.try_recv().unwrap()["type"], "exit");
+}
+
+#[test]
+fn function_key_dictation_uses_exact_modifiers_including_help_and_recording_hint() {
+    let (mut app, rx) = start();
+    for (name, mods, code, label) in [
+        ("F4", M::NONE, K::F(4), "F4"),
+        ("c-f12", M::CONTROL, K::F(12), "CTRL+F12"),
+        ("s-f5", M::SHIFT, K::F(5), "SHIFT+F5"),
+        ("c-space", M::CONTROL, K::Char(' '), "CTRL+SPACE"),
+    ] {
+        app.receive(json!({"type":"status","ptt_key":name,"ptt_recording":true}));
+        ctrl(&mut app, 'g');
+        modified(&mut app, code, mods | M::ALT);
+        assert!(rx.try_recv().is_err());
+        modified(&mut app, code, mods);
+        assert_eq!(rx.try_recv().unwrap(), json!({"type":"ptt"}));
+        assert!(app::help(&app.data).contains(label));
+        assert!(screen(&mut app, 80, 12).last().unwrap().contains(label));
+    }
+}
+
+#[test]
+fn exact_width_newline_does_not_leave_a_phantom_editor_row() {
+    let mut d = Draft::default();
+    d.insert("界ab\nnext");
+    let e = d.layout(6);
+    assert_eq!(e.cursor, (2, 2));
+    assert_eq!(e.rows[1].text(), "  next");
+}
+
+#[test]
+fn approval_and_settings_have_a_visible_choice_even_on_two_rows() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "/config");
+    let rows = screen(&mut app, 32, 2);
+    assert!(!rows[0].starts_with('❯'));
+    key(&mut app, K::Esc);
+    app.receive(json!({"type":"approval","text":"fixture","choices":["once","deny"],"id":7}));
+    assert!(screen(&mut app, 32, 2).join("").contains("[N]"));
+}
+
+#[test]
+fn monochrome_selection_remains_visible_without_color_sequences() {
+    let mut buf = vec![];
+    draw(
+        &mut buf,
+        &Row::new("selection", Ink::Selected),
+        false,
+        false,
+        true,
+    )
+    .unwrap();
+    assert_eq!(buf, b"\x1b[7mselection\x1b[27m");
+}
+
+#[test]
+fn resizing_invalidates_unchanged_rows_and_erases_only_the_live_grid() {
+    let (mut app, _rx) = start();
+    let screen = Screen {
+        enhanced: false,
+        color: false,
+        truecolor: false,
+        anchor: false,
+        kitty: false,
+    };
+    let large = app.frame(80, 24);
+    let small = app.frame(40, 12);
+    let mut bytes = vec![];
+    screen.paint(&mut bytes, Some(&large), &small).unwrap();
+    let moves = String::from_utf8(bytes).unwrap();
+    assert!(moves.contains("\x1b[1;1H\x1b[J"));
+    assert!(!moves.contains("\x1b[3J"));
+    assert!(moves.contains("b1446"));
+}
+
+#[test]
+fn narrow_help_keeps_command_and_description_separate_after_reflow() {
+    let (mut app, _rx) = start();
+    app.receive(
+        json!({"type":"status","slash_commands":[["/demo","fixture detail"]],"ptt_key":"f4"}),
+    );
+    enter(&mut app, "/help");
+    for w in [80, 26, 100, 24] {
+        let rows = app.history.permanent(w, "12h").cloned().collect::<Vec<_>>();
+        let command = rows
+            .iter()
+            .position(|row| row.text().contains("/demo"))
+            .unwrap();
+        assert!(
+            rows[command]
+                .spans
+                .iter()
+                .any(|span| span.ink == Ink::Cyan && span.text == "/demo")
+        );
+        assert!(
+            rows[command + usize::from(w < 40)]
+                .text()
+                .contains("fixture detail")
+        );
+        assert!(rows.iter().any(|row| row.text().contains("F4")));
+    }
+}
+
+#[test]
+fn plain_mode_speaks_turns_without_terminal_art_or_inapplicable_shortcuts() {
+    let (tx, output) = channel();
+    let (input, rx) = channel();
+    input
+        .send(json!({"type":"answer","text":"reply-one"}))
+        .unwrap();
+    drop(input);
+    let mut out = vec![];
+    plain::run(
+        json!({"input_history":[],"history":[{"role":"assistant","content":"old-reply"}]}),
+        tx,
+        rx,
+        &b"/help\nquestion\n/exit\n"[..],
+        &mut out,
+        true,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains(['█', '▐', '❯', '●', '\x1b']));
+    assert!(!text.contains("CTRL+ENTER"));
+    assert!(text.contains("old-reply") && text.contains("reply-one") && text.contains("/rename"));
+    let saved = output
+        .try_iter()
+        .filter(|v| v["type"] == "input_history")
+        .collect::<Vec<_>>();
+    assert_eq!(saved.last().unwrap()["text"], "question");
+}
+
+#[test]
+fn plain_mode_keeps_late_status_events_out_of_the_next_reply() {
+    let (tx, _output) = channel();
+    let (input, rx) = channel();
+    for msg in [
+        json!({"type":"notice","text":"ok"}),
+        json!({"type":"status","busy":false}),
+        json!({"type":"status","model":"demo"}),
+        json!({"type":"status","usage":{"tier":"T3","week":{"used":8,"limit":10}}}),
+        json!({"type":"status","busy":false}),
+        json!({"type":"delta","text":"partial"}),
+        json!({"type":"answer","text":"actual-answer"}),
+    ] {
+        input.send(msg).unwrap();
+    }
+    drop(input);
+    let mut out = vec![];
+    plain::run(
+        json!({}),
+        tx,
+        rx,
+        &b"/trust\n/usage\nquestion\n/exit\n"[..],
+        &mut out,
+        false,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("80% used"));
+    assert_eq!(text.matches("actual-answer").count(), 1);
+}
+
+#[test]
+fn config_model_cancel_returns_to_the_filtered_menu_and_current_model() {
+    let (mut app, rx) = start();
+    enter(&mut app, "/config");
+    for c in "/mod".chars() {
+        key(&mut app, K::Char(c));
+    }
+    screen(&mut app, 60, 20);
+    key(&mut app, K::Enter);
+    assert_eq!(rx.try_recv().unwrap()["text"], "/model");
+    app.receive(json!({"type":"picker","id":"models","text":"Model","choices":["other","jarvis"]}));
+    screen(&mut app, 60, 20);
+    assert!(matches!(&app.panel,Some(app::Panel::Choice(p)) if p.selected==1));
+    key(&mut app, K::Esc);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"choice","id":"models","choice":null})
+    );
+    assert!(matches!(app.panel, Some(app::Panel::Settings(_))));
+    assert!(screen(&mut app, 60, 20).join("").contains("/ mod"));
+    key(&mut app, K::Enter);
+    assert_eq!(rx.try_recv().unwrap()["text"], "/model");
+}
+
+#[test]
+fn status_and_usage_explicit_refresh_do_not_present_stale_data() {
+    let (mut app, rx) = start();
+    enter(&mut app, "/usage");
+    rx.try_recv().unwrap();
+    app.receive(json!({"type":"status","usage_text":"before-refresh"}));
+    assert!(screen(&mut app, 80, 20).join("").contains("before-refresh"));
+    key(&mut app, K::Char('r'));
+    assert_eq!(rx.try_recv().unwrap()["text"], "/usage");
+    assert!(!screen(&mut app, 80, 20).join("").contains("before-refresh"));
+    app.receive(json!({"type":"status","usage_text":"after-refresh"}));
+    assert!(screen(&mut app, 80, 20).join("").contains("after-refresh"));
+    key(&mut app, K::Left);
+    key(&mut app, K::Left);
+    assert_eq!(rx.try_recv().unwrap()["text"], "/status");
+    app.receive(json!({"type":"status","status_text":"old-session"}));
+    key(&mut app, K::Char('R'));
+    assert!(!screen(&mut app, 80, 20).join("").contains("old-session"));
+}
+
+#[test]
+fn short_settings_keep_action_keys_and_scroll_range_visible() {
+    let mut config = menu::Config::new(1);
+    let data = json!({"status_text":"a\nb\nc\nd\ne\nf"});
+    let menu = config.draw(&data, 23, 5);
+    let keys = menu.last().unwrap().text();
+    assert!(keys.contains("ESC") && keys.contains('/') && keys.contains('↓'));
+    config.key(KeyEvent::new(K::Left, M::NONE), &data);
+    let page = config.draw(&data, 23, 5);
+    assert!(page.last().unwrap().text().contains("1-3/6"));
+    config.key(KeyEvent::new(K::End, M::NONE), &data);
+    assert!(
+        config
+            .draw(&data, 23, 5)
+            .last()
+            .unwrap()
+            .text()
+            .contains("4-6/6")
+    );
+}
+
+#[test]
+fn busy_recall_prefers_steers_and_the_footer_shows_the_next_queue_item() {
+    let (mut app, rx) = start();
+    enter(&mut app, "first");
+    enter(&mut app, "change-this");
+    for value in ["oldest", "newest"] {
+        app.paste(value);
+        ctrl(&mut app, 'q');
+    }
+    assert!(app.follow_label().contains("change-this"));
+    key(&mut app, K::Up);
+    assert_eq!(app.draft.text, "change-this");
+    assert_eq!(rx.try_iter().last().unwrap()["kind"], "steer");
+    assert!(app.follow_label().contains("oldest"));
+}
+
+#[test]
+fn picker_pages_move_the_selection_without_shortcutting_approvals() {
+    let mut p = menu::Picker::steps((0..20).map(|i| i.to_string()).collect());
+    p.draw(28, 6);
+    p.key(KeyEvent::new(K::PageDown, M::NONE));
+    assert_eq!(p.selected, 3);
+    p.key(KeyEvent::new(K::PageUp, M::NONE));
+    assert_eq!(p.selected, 0);
+}
+
+#[test]
+fn oversized_and_narrow_name_choices_survive_layout() {
+    let (mut app, _rx) = start();
+    app.receive(json!({"type":"picker","id":2,"text":"fixture","choices":["choice 1","choice 2"]}));
+    for h in [1, 2, 3, 4, 5, 6, 7, 8, 12, 18] {
+        let page = screen(&mut app, 30, h);
+        assert!(page.iter().any(|line| line.contains("choice 1")));
+    }
+}
+
+#[test]
+fn spoken_acceptance_is_visible_without_entering_keyboard_history() {
+    let (mut app, rx) = with_recall(json!([]));
+    app.receive(json!({"type":"accepted","text":"spoken input"}));
+    assert!(screen(&mut app, 80, 20).join("").contains("spoken input"));
+    key(&mut app, K::Up);
+    assert!(app.draft.text.is_empty() && rx.try_recv().is_err());
+}
+
+#[test]
+fn rename_never_echoes_a_masked_title() {
+    let (mut app, rx) = with_recall(json!([]));
+    let hidden = format!("ghp_{}", "x".repeat(30));
+    enter(&mut app, &format!("/rename {hidden}"));
+    assert!(!screen(&mut app, 100, 20).join("").contains(&hidden));
+    assert_eq!(rx.try_recv().unwrap()["text"], "/rename [redacted]");
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn quoted_local_path_paste_and_file_uris_do_not_allow_controls() {
+    let path = if cfg!(windows) {
+        r"C:\demo\test image.png"
+    } else {
+        "/demo/test image.png"
+    };
+    let quoted = format!("\"{path}\"");
+    assert_eq!(draft::media_path(&quoted).unwrap().0["path"], path);
+    for invalid in [
+        "file:///tmp/a%0A.png",
+        "file:///tmp/a%00.png",
+        "file:///tmp/a%1B.png",
+    ] {
+        assert!(draft::media_path(invalid).is_none());
+    }
+}
+
+#[test]
+fn expired_file_results_cannot_complete_a_different_project() {
+    let (mut app, _rx) = start();
+    app.tasks.files.push("test.rs".into());
+    app.paste("@tes");
+    assert!(!app.suggestions.is_empty());
+    app.receive(json!({"type":"status","trusted":false,"folder":"new"}));
+    assert!(app.suggestions.is_empty());
+    key(&mut app, K::Tab);
+    assert_eq!(app.draft.text, "@tes");
+}
+
+#[test]
+fn input_edits_during_a_drag_invalidate_old_utf8_offsets() {
+    let (mut app, _rx) = start();
+    app.paste("abcde");
+    let frame = app.frame(80, 20);
+    let down = MouseEvent {
+        kind: Mouse::Down(MouseButton::Left),
+        row: frame.cursor.unwrap().0 as u16,
+        column: 6,
+        modifiers: M::NONE,
+    };
+    app.mouse(down, &frame);
+    ctrl(&mut app, 'c');
+    app.paste("界");
+    let next = app.frame(80, 20);
+    app.mouse(
+        MouseEvent {
+            kind: Mouse::Drag(MouseButton::Left),
+            column: 2,
+            ..down
+        },
+        &next,
+    );
+    assert!(app.draft.range().is_empty());
+}
+
+#[test]
+fn disabled_attachments_keep_pasted_file_names_as_editable_text() {
+    let (mut app, rx) = start();
+    app.receive(json!({"type":"status","attachments":false}));
+    let path = if cfg!(windows) {
+        r"C:\demo\picture.png"
+    } else {
+        "/demo/picture.png"
+    };
+    app.paste(path);
+    assert_eq!(app.draft.text, path);
+    assert!(!app.draft.has_media());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn repeated_ptt_keys_do_not_retoggle_and_escape_cancels_recording() {
+    let (mut app, rx) = start();
+    app.receive(json!({"type":"status","ptt_key":"f4","ptt_recording":true}));
+    app.key(
+        KeyEvent::new_with_kind(K::F(4), M::NONE, crossterm::event::KeyEventKind::Repeat),
+        80,
+        20,
+    );
+    assert!(rx.try_recv().is_err());
+    key(&mut app, K::Esc);
+    assert_eq!(rx.try_recv().unwrap(), json!({"type":"cancel"}));
+}
+
+#[test]
+fn interrupted_pending_message_cannot_be_recalled_mid_cancellation() {
+    let (mut app, rx) = start();
+    enter(&mut app, "task");
+    app.paste("next");
+    modified(&mut app, K::Enter, M::CONTROL);
+    assert_eq!(rx.try_iter().last().unwrap()["type"], "interrupt");
+    key(&mut app, K::Up);
+    assert!(app.draft.text.is_empty());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn short_panels_retain_room_for_review_and_visible_action() {
+    let (mut app, rx) = start();
+    app.receive(json!({"type":"approval","id":2,"text":"x","choices":["allow","deny"]}));
+    let page = screen(&mut app, 30, 3);
+    assert!(page.join("").contains("x"));
+    key(&mut app, K::Char('y'));
+    screen(&mut app, 2, 3);
+    key(&mut app, K::Enter);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn initial_anchor_and_smaller_frames_never_scroll_a_second_screenful() {
+    let (mut app, _rx) = start();
+    let s = Screen {
+        anchor: true,
+        enhanced: true,
+        truecolor: false,
+        color: false,
+        kitty: true,
+    };
+    let large = app.frame(80, 24);
+    let small = app.frame(40, 8);
+    for (previous, current) in [(None, &large), (Some(&large), &small)] {
+        let mut out = vec![];
+        s.paint(&mut out, previous, current).unwrap();
+        assert!(!out.contains(&b'\n'));
+    }
+}
+
+#[test]
+fn monochrome_settings_mark_the_active_tab_while_scrolling() {
+    let mut config = menu::Config::new(0);
+    let data = json!({"status_text":"one\ntwo\nthree\nfour"});
+    config.key(KeyEvent::new(K::Down, M::NONE), &data);
+    let rows = config.draw(&data, 60, 5);
+    let mut bytes = Vec::new();
+    draw(&mut bytes, &rows[0], false, false, true).unwrap();
+    assert!(bytes.windows(4).any(|s| s == b"\x1b[7m"));
+}
+
+#[test]
+fn configured_named_key_works_even_when_it_normally_paginates() {
+    let (mut app, rx) = start();
+    app.receive(json!({"type":"status","ptt_key":"c-pageup"}));
+    modified(&mut app, K::PageUp, M::CONTROL);
+    assert_eq!(rx.try_recv().unwrap()["type"], "ptt");
+}
+
+#[test]
+fn draft_selection_is_not_overwritten_by_a_second_simulated_caret() {
+    let (mut app, _rx) = start();
+    app.paste("界");
+    modified(&mut app, K::Left, M::SHIFT);
+    let frame = app.frame(40, 12);
+    assert!(frame.cursor.is_none());
+}
+
+#[test]
+fn slash_help_and_setting_keys_reject_disabled_voice_actions() {
+    let (mut app, _rx) = start();
+    app.receive(json!({"type":"status","no_voice":true}));
+    app.paste("/wa");
+    assert!(app.suggestions.is_empty());
+    ctrl(&mut app, 'c');
+    enter(&mut app, "/config");
+    for c in "/wake".chars() {
+        key(&mut app, K::Char(c));
+    }
+    screen(&mut app, 80, 22);
+    let Some(app::Panel::Settings(c)) = &app.panel else {
+        panic!()
+    };
+    assert!(c.hit.is_empty());
+}
+
+#[test]
+fn limited_terminals_and_explicit_accessibility_requests_use_the_line_reader() {
+    for name in ["dumb", "DUMB", "unknown", "vt100", "emacs"] {
+        assert!(!inline_terminal(&json!({}), name, true));
+    }
+    assert!(!inline_terminal(&json!({}), "xterm", false));
+    assert!(!inline_terminal(
+        &json!({"screen_reader":true}),
+        "xterm",
+        true
+    ));
+    assert!(!inline_terminal(&json!({"plain":true}), "xterm", true));
+    assert!(inline_terminal(&json!({}), "xterm-kitty", true));
+    assert!(inline_terminal(&json!({}), "xterm-256color", true));
+}
+
+#[test]
+fn plain_trust_review_precedes_any_chat_input_and_redirects_fail_closed() {
+    for interactive in [true, false] {
+        let (tx, output) = channel();
+        let (input, rx) = channel();
+        input.send(json!({"type":"approval","id":"a","text":"Trust project?","choices":["once","deny"]})).unwrap();
+        if interactive {
+            input.send(json!({"type":"status","trusted":true})).unwrap();
+            input.send(json!({"type":"answer","text":"reply"})).unwrap();
+        }
+        drop(input);
+        let mut out = vec![];
+        plain::run(
+            json!({"trusted":false}),
+            tx,
+            rx,
+            &b"1\nfirst turn\n/exit\n"[..],
+            &mut out,
+            interactive,
+        )
+        .unwrap();
+        let first = output.try_recv().unwrap();
+        assert_eq!(first["type"], "approval");
+        if interactive {
+            assert_eq!(first["choice"], "once");
+            assert_eq!(output.try_recv().unwrap()["text"], "first turn");
+        } else {
+            assert_eq!(first["choice"], "deny");
+            assert!(!output.try_iter().any(|e| e["type"] == "submit"));
+        }
+    }
+}
+
+#[test]
+fn plain_resume_prints_the_loaded_conversation_before_the_next_prompt() {
+    let (tx, _output) = channel();
+    let (input, rx) = channel();
+    input.send(json!({"type":"status","history":[{"role":"user","content":"original question"},{"role":"assistant","content":"saved reply"}]})).unwrap();
+    drop(input);
+    let mut out = vec![];
+    plain::run(
+        json!({}),
+        tx,
+        rx,
+        &b"/resume s\n/exit\n"[..],
+        &mut out,
+        true,
+    )
+    .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("original question") && out.contains("saved reply"));
+}
+
+#[test]
+fn plain_terminal_can_end_a_silent_turn_with_idle_status() {
+    let (tx, output) = channel();
+    let (input, rx) = channel();
+    input.send(json!({"type":"status","busy":false})).unwrap();
+    drop(input);
+    let mut out = vec![];
+    plain::run(json!({}), tx, rx, &b"first\n/exit\n"[..], &mut out, true).unwrap();
+    assert_eq!(output.try_recv().unwrap()["text"], "first");
+    assert_eq!(output.try_recv().unwrap()["type"], "exit");
+}
+
+#[test]
+fn long_prompted_name_paste_is_never_sent_to_persistent_history() {
+    let (mut app, rx) = with_recall(json!([]));
+    enter(&mut app, "/rename");
+    enter(&mut app, &"x".repeat(510));
+    let name = rx.try_recv().unwrap();
+    assert_eq!(name["type"], "submit");
+    assert!(cells(name["text"].as_str().unwrap()) <= 48);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn compact_permission_menu_can_confirm_an_identifiable_action() {
+    let (mut app, rx) = start();
+    app.receive(
+        json!({"type":"approval","id":"q","text":"test","choices":["once","session","deny"]}),
+    );
+    key(&mut app, K::Char('a'));
+    let page = screen(&mut app, 20, 10);
+    assert!(page.join("").contains("[A]"));
+    key(&mut app, K::Enter);
+    assert_eq!(rx.try_recv().unwrap()["choice"], "session");
+}
+
+#[test]
+fn basic_vt_paint_and_exit_do_not_require_enhanced_terminal_support() {
+    let (mut app, _rx) = start();
+    let s = Screen {
+        anchor: false,
+        enhanced: false,
+        truecolor: false,
+        color: false,
+        kitty: false,
+    };
+    let frame = app.frame(40, 10);
+    let mut out = vec![];
+    s.paint(&mut out, None, &frame).unwrap();
+    s.finish(&mut out, &mut app, 40, 10).unwrap();
+    let output = String::from_utf8(out).unwrap();
+    assert!(output.contains("\x1b[1;1H\x1b[J"));
+    assert!(!output.contains("?2026") && !output.contains("133;"));
+}
+
+#[test]
+fn pasted_paths_from_clipboard_remain_editable_when_media_is_disabled() {
+    let (mut app, _rx) = start();
+    app.receive(json!({"type":"status","attachments":false}));
+    let path = if cfg!(windows) {
+        r"C:\demo\picture.png"
+    } else {
+        "/demo/picture.png"
+    };
+    app.local(platform::Local::Media(json!({"path":path}), false, 0));
+    assert_eq!(app.draft.text, path);
+    assert!(!app.draft.has_media());
+}
+
+#[test]
+fn busy_footer_keeps_the_capture_indicator_visible() {
+    for width in [15, 40, 110] {
+        for (data, tag) in [
+            (json!({"voice":"listening"}), "MIC"),
+            (json!({"ptt_recording":true}), "REC"),
+        ] {
+            let row = crate::status::footer(&data, width, false, Some("Working"));
+            assert!(row.text().contains(tag), "{width} {tag}");
+            assert!(row.width <= width);
+        }
+    }
+}

@@ -4,6 +4,7 @@ mod acp;
 mod agent;
 #[cfg(feature = "voice")]
 mod audio;
+mod help;
 mod interactive;
 mod sessions;
 use std::io::{self, IsTerminal, Read};
@@ -12,7 +13,7 @@ mod profile;
 mod storage;
 mod tools;
 use anyhow::Result;
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use profile::Profile;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -27,15 +28,11 @@ use std::{env, process::ExitCode};
     bin_name = "jarvis",
     version,
     disable_help_subcommand = true,
-    about = "Jarvis cross-platform CLI and inline terminal UI.",
-    after_help = "Managed installations also support migrate and rollback. Use uninstall --yes to remove the native install and keep your profile."
+    args_override_self = true
 )]
 struct Args {
-    /// Emit one JSON line for scripts.
-    #[arg(long, global = true)]
-    agent: bool,
     /// Inspect files without making changes or running commands.
-    #[arg(long, global = true)]
+    #[arg(long)]
     read_only: bool,
     /// Run a single request, optionally followed by piped text.
     #[arg(short='p',long="print",num_args=0..=1,default_missing_value="",value_name="TEXT")]
@@ -44,22 +41,22 @@ struct Args {
     #[arg(short='r',long,num_args=0..=1,default_missing_value="",value_name="ID")]
     resume: Option<String>,
     /// Continue the latest conversation in this folder.
-    #[arg(short = 'c', long = "continue", conflicts_with = "resume")]
+    #[arg(short = 'c', long = "continue")]
     latest: bool,
     /// Choose thinking effort for this session.
-    #[arg(long,global=true,value_parser=["none","low","medium","high"])]
+    #[arg(long,value_parser=["none","low","medium","high"])]
     effort: Option<String>,
     /// Skip local permission prompts for this session.
-    #[arg(long, global = true, conflicts_with = "read_only")]
+    #[arg(long)]
     yolo: bool,
     /// Also permit repeated local commands and edits, even from outside sources.
-    #[arg(long,conflicts_with_all=["read_only","yolo"])]
+    #[arg(long)]
     yolofr: bool,
     /// Disable microphone input and spoken replies.
     #[arg(long)]
     no_voice: bool,
     /// Start with hands-free listening enabled.
-    #[arg(long, conflicts_with = "no_voice")]
+    #[arg(long)]
     listen: bool,
     /// Set the project directory.
     #[arg(long)]
@@ -73,6 +70,12 @@ enum Action {
     Acp {
         #[arg(long)]
         coding: bool,
+        #[arg(long)]
+        read_only: bool,
+        #[arg(long)]
+        yolo: bool,
+        #[arg(long,value_parser=["none","low","medium","high"])]
+        effort: Option<String>,
     },
     /// Start a hands-free conversation.
     Listen {
@@ -188,6 +191,46 @@ impl Reply {
     }
 }
 impl Args {
+    fn invalid_options(&mut self) -> Option<String> {
+        let command = self.name();
+        let problem = if self.yolofr
+            && (self.read_only || self.yolo || !matches!(command, "jarvis" | "listen" | "print"))
+        {
+            "use --yolofr alone for a local CLI session, listen or -p"
+        } else if self.print.is_some() && self.action.is_some() {
+            "use -p on its own, without a subcommand"
+        } else if command == "acp"
+            && (self.resume.is_some() || self.latest || self.folder.is_some())
+        {
+            "the editor selects the ACP session and project folder"
+        } else if command == "acp" && (self.listen || self.no_voice) {
+            "voice options do not apply to ACP"
+        } else if command == "acp" && self.read_only && self.yolo {
+            "choose either --read-only or --yolo"
+        } else if self.no_voice && (self.listen || command == "listen") {
+            "listening requires voice input. Remove --no-voice to listen."
+        } else {
+            if let Some(path) = self.folder.take().filter(|p| !p.as_os_str().is_empty()) {
+                let folder = path
+                    .strip_prefix("~")
+                    .ok()
+                    .and_then(|tail| env::home_dir().map(|home| home.join(tail)))
+                    .unwrap_or_else(|| path.clone());
+                if !folder.is_dir() {
+                    return Some(format!(
+                        "not a project folder: {}",
+                        storage::redacted(&path.to_string_lossy())
+                    ));
+                }
+                self.folder = Some(folder);
+            }
+            if self.resume.is_none() || !self.latest {
+                return None;
+            }
+            "choose either --resume or --continue"
+        };
+        Some(problem.to_owned())
+    }
     fn mode(&self) -> &'static str {
         if self.read_only {
             "read_only"
@@ -238,7 +281,10 @@ impl agent::Interaction for Console {
         if self.agent || !io::stdin().is_terminal() {
             return "deny".into();
         }
-        let text = q["text"].as_str().unwrap_or("");
+        let Some(details) = storage::approval_text(&q) else {
+            return "deny".into();
+        };
+        let text = details.as_str();
         if text.is_empty() || storage::redacted(text) != text {
             return "deny".into();
         }
@@ -273,12 +319,29 @@ fn one_shot(
         ));
     }
     let mode = args.mode();
-    if !matches!(mode, "yolo" | "yolofr") && !jarvis_local::is_trusted(&folder, &p.state) {
-        if agent || !storage::confirm(&format!("Trust folder {}?", folder.display())) {
+    let warning = matches!(mode, "yolo" | "yolofr").then(|| help::warning(mode));
+    if let Some(message) = &warning {
+        if !agent {
+            eprintln!("{message}");
+        }
+    } else if !jarvis_local::is_trusted(&folder, &p.state) {
+        let label = jarvis_local::display_folder(&folder.to_string_lossy());
+        let question = format!("Trust folder {label}? Jarvis may read and edit files here");
+        if agent || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+            let prompt = format!("{question} [y/N]: ");
+            if !agent {
+                print!("{prompt}");
+            }
+            return Ok(Reply::fields(2, "", json!({"output":prompt.trim()})));
+        }
+        if label != folder.to_string_lossy() || label.chars().any(char::is_control) {
             return Ok(Reply::error(
                 2,
-                "This project must be trusted in the terminal first.",
+                "Cannot display the full folder path safely.",
             ));
+        }
+        if !storage::confirm(&format!("{question}. Trust persists across sessions.")) {
+            return Ok(Reply::error(2, "Folder not trusted; exiting."));
         }
         jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
     }
@@ -286,7 +349,12 @@ fn one_shot(
     let conv = sessions::Conversation::new(&folder, &effort);
     let mut runtime = match agent::Runtime::open(p, folder, "one-shot", mode, &effort, conv) {
         Ok(rt) => rt,
-        Err(e) => return Ok(Reply::error(2, format!("jarvis: {e}"))),
+        Err(e) => {
+            let prefix = warning
+                .filter(|_| agent)
+                .map_or_else(String::new, |message| format!("{message}\n"));
+            return Ok(Reply::error(2, format!("{prefix}jarvis: {e}")));
+        }
     };
     let result = runtime.turn(&words, cancel, &mut Console { agent });
     let code = u8::from(result.is_err());
@@ -294,6 +362,8 @@ fn one_shot(
     let mut payload = json!({"reply":reply,"server":runtime.gateway.server(),"outcome":runtime.outcome,"tool_outcomes":runtime.receipts,"checks":runtime.checks});
     if code != 0 {
         payload["error"] = json!(reply);
+    } else if let Some(message) = warning {
+        payload["warning"] = json!(message);
     }
     let mut answer = Reply::fields(code, reply, payload);
     answer.err = code != 0;
@@ -307,30 +377,26 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
             format!("`{name}` is interactive and does not support --agent."),
         ));
     }
-    if args.print.is_some() && args.action.is_some() {
-        return Ok(Reply::error(2, "use -p on its own, without a subcommand"));
+    if let Some(Action::Acp {
+        read_only,
+        yolo,
+        effort,
+        ..
+    }) = &mut args.action
+    {
+        args.read_only |= *read_only;
+        args.yolo |= *yolo;
+        if effort.is_some() {
+            args.effort = effort.take();
+        }
     }
-    if args.yolofr && args.action.is_some() && name != "listen" {
-        return Ok(Reply::error(
-            2,
-            "use --yolofr alone for a local CLI session, listen or -p",
-        ));
+    if let Some(error) = args.invalid_options() {
+        return Ok(Reply::error(2, format!("jarvis: {error}")));
     }
-    if name == "listen" && args.no_voice {
-        return Ok(Reply::error(2, "Voice is disabled (--no-voice)."));
+    if name == "help" {
+        return Ok(Reply::message(0, help::text("")));
     }
     if name == "acp" {
-        if args.folder.is_some()
-            || args.resume.is_some()
-            || args.latest
-            || args.no_voice
-            || args.listen
-        {
-            return Ok(Reply::error(
-                2,
-                "The editor selects the session and folder. Voice options do not apply to ACP.",
-            ));
-        }
         acp::run(args.mode(), args.effort)?;
         return Ok(Reply::message(0, ""));
     }
@@ -343,14 +409,6 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
     {
         let signal = cancel.clone();
         ctrlc::set_handler(move || signal.store(true, Ordering::Release))?;
-    }
-    if let Some(path) = &args.folder
-        && !path.is_dir()
-    {
-        return Ok(Reply::error(
-            2,
-            format!("not a project folder: {}", path.display()),
-        ));
     }
     let Some(action) = args.action.take() else {
         let folder = storage::canonical(&args.folder.clone().unwrap_or(env::current_dir()?))?;
@@ -371,7 +429,7 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
         return Ok(reply);
     };
     match action {
-        Action::Acp { .. } => unreachable!(),
+        Action::Acp { .. } | Action::Help => unreachable!(),
         Action::Update if jarvis_distribution::managed() => {
             let update = jarvis_distribution::manual_update()?;
             Ok(Reply::fields(
@@ -402,7 +460,6 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
         Action::Model => account::query(&p, "model", "status", &cancel),
         Action::Spotify { action } => account::query(&p, "spotify", &action, &cancel),
         Action::Wake { action } => account::query(&p, "wake", &action, &cancel),
-        Action::Help => Ok(Reply::message(0, Args::command().render_help().to_string())),
         Action::Server { url, reset } => p
             .server_command(url.as_deref(), reset)
             .map_err(anyhow::Error::msg),
@@ -420,6 +477,17 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
     }
 }
 fn main() -> ExitCode {
+    // The sandbox mounts this same signed executable at a private fixed path.
+    #[cfg(target_os = "linux")]
+    if env::args_os().next().is_some_and(|arg| arg == "/worker")
+        && env::current_exe().is_ok_and(|p| p == std::path::Path::new("/worker"))
+    {
+        return if jarvis_media::run_preview_worker().is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     if jarvis_distribution::handle_probe(env!("CARGO_PKG_VERSION")) {
         return ExitCode::SUCCESS;
     }
@@ -434,20 +502,11 @@ fn main() -> ExitCode {
     raw.retain(|v| v != "--agent");
     let head = raw.first().and_then(|s| s.to_str()).unwrap_or("jarvis");
     if !agent && matches!(head, "chat" | "ask") {
-        return Reply::error(2,"Tip: just run jarvis to open the interactive terminal, or jarvis -p for a one-shot request.").emit(head,false);
+        return Reply::error(2, help::migration()).emit(head, false);
     }
-    let args = match Args::try_parse_from(
-        std::iter::once(std::ffi::OsStr::new("jarvis")).chain(raw.iter().map(|x| x.as_os_str())),
-    ) {
+    let args = match help::parse(&raw) {
         Ok(args) => args,
-        Err(e) => {
-            return if e.exit_code() == 0 {
-                Reply::message(0, e.to_string())
-            } else {
-                Reply::error(2, e.to_string())
-            }
-            .emit(head, agent);
-        }
+        Err(reply) => return reply.emit(head, agent),
     };
     let name = args.name();
     dispatch(args, agent)

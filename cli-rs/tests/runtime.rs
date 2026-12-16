@@ -263,3 +263,72 @@ fn document_tools_are_core_and_never_accept_implicit_consent() {
     assert_eq!(reply["tool_outcomes"][0]["reason"], "denied");
     assert!(!tmp.path().join("project/draft.docx").exists());
 }
+
+#[test]
+fn editor_cancellation_metadata_and_idempotent_close_match_python() {
+    let (_tmp, mut command, socket) = fixture();
+    drop(socket);
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let mut proc = command.arg("acp").spawn().unwrap();
+    let mut stdin = proc.stdin.take().unwrap();
+    let mut stdout = BufReader::new(proc.stdout.take().unwrap());
+    let mut rpc = |method: &str, params: Value| {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","method":method,"params":params,"id":11})
+        )
+        .unwrap();
+        let mut line = String::new();
+        assert!(stdout.read_line(&mut line).unwrap() > 0);
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    rpc("initialize", json!({}));
+    let opened = rpc("session/new", json!({"cwd":cwd}));
+    let sid = &opened["result"]["sessionId"];
+    assert!(sid.is_string());
+    assert_eq!(
+        rpc("session/cancel", json!({"sessionId":sid}))["result"],
+        json!({"cancelled":false})
+    );
+    let config = rpc(
+        "session/set_config_option",
+        json!({"sessionId":sid,"configId":"effort","value":"low"}),
+    );
+    assert_eq!(
+        config["result"]["models"]["availableModels"][0]["_meta"]["reasoningEffort"],
+        "low"
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            rpc("session/close", json!({"sessionId":sid}))["result"],
+            json!({})
+        );
+    }
+    let unavailable = rpc("session/prompt", json!({"sessionId":sid,"prompt":"Hello"}));
+    assert_eq!(unavailable["error"]["data"]["sessionId"], *sid);
+    let restored = rpc("session/resume", json!({"sessionId":sid,"cwd":cwd}));
+    assert_eq!(restored["result"]["sessionId"], *sid);
+    assert_eq!(
+        restored["result"]["configOptions"][0]["currentValue"],
+        "low"
+    );
+    drop(stdin);
+    assert!(proc.wait().unwrap().success());
+}
+
+#[test]
+fn standalone_removal_preserves_the_shared_device() {
+    let (tmp, mut client, _socket) = fixture();
+    let auth = tmp.path().join("state/jarvis/tester-auth.json");
+    let before = fs::read(&auth).unwrap();
+    assert!(
+        client
+            .args(["uninstall", "--yes"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(auth).unwrap(), before);
+}

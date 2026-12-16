@@ -62,7 +62,7 @@ pub(crate) fn banner(data: &Value, w: usize) -> Vec<Row> {
         c.to_uppercase().collect::<String>() + chars.as_str()
     });
     let model = format!("{} ({effort} Effort)", field(data, "model"));
-    let show = w >= 38 && (target.is_empty() || cells(&version) + 18 <= w);
+    let show = data["plain"] != true && w >= 38 && (target.is_empty() || cells(&version) + 18 <= w);
     let folder = std::path::Path::new(field(data, "folder"));
     let display = std::env::home_dir()
         .and_then(|home| {
@@ -179,7 +179,14 @@ pub(crate) fn footer(data: &Value, w: usize, exit: bool, busy: Option<&str>) -> 
     let mut end = Row::default();
     if let Some(detail) = busy {
         let label = if w >= 26 { "ESC to interrupt" } else { "ESC" };
-        row = hints(label, w);
+        let mic = if data["ptt_recording"] == true {
+            "REC · "
+        } else if !matches!(field(data, "voice"), "" | "off" | "disabled" | "false") {
+            "MIC · "
+        } else {
+            ""
+        };
+        row = hints(&format!("{mic}{label}"), w);
         end = metrics(data, w.saturating_sub(row.width + 2).min(8));
         let room = w.saturating_sub(row.width + end.width + 3);
         if !detail.is_empty() && room > 0 {
@@ -197,10 +204,7 @@ pub(crate) fn footer(data: &Value, w: usize, exit: bool, busy: Option<&str>) -> 
         if mic {
             let tag = match (recording, compact) {
                 (true, true) => "REC".into(),
-                (true, false) => format!(
-                    "● REC (CTRL+{} stop)",
-                    crate::app::ptt_key(data).to_ascii_uppercase()
-                ),
+                (true, false) => format!("● REC ({} stop)", crate::input::ptt_key(data).label),
                 (false, true) => "MIC".into(),
                 (false, false) => format!("● MIC:{voice}"),
             };
@@ -380,7 +384,11 @@ pub(crate) fn panel(data: &Value, tab: usize, w: usize) -> Vec<Row> {
                 add("Unlimited", Ink::Muted);
                 continue;
             }
-            let size = w.saturating_sub(15).min(40);
+            let size = if data["plain"] == true {
+                0
+            } else {
+                w.saturating_sub(15).min(40)
+            };
             let filled = ((pct.min(100.) * size as f64 / 100.).round() as usize)
                 .max(usize::from(used > 0))
                 .min(size);

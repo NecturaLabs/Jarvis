@@ -5,12 +5,18 @@
 mod app;
 mod draft;
 mod history;
+mod input;
 mod menu;
 #[cfg(target_os = "linux")]
 mod monitor;
 mod plain;
 mod platform;
 mod status;
+
+/// Format a completion once for the live view and subsequent replays.
+pub fn reply_timing(event: &serde_json::Value, elapsed: std::time::Duration) -> String {
+    history::timing(event, elapsed, None)
+}
 #[cfg(test)]
 mod tests;
 mod text;
@@ -18,13 +24,13 @@ mod view;
 
 use app::App;
 use crossterm::{
-    cursor::{Hide, MoveTo, Show},
+    cursor::{Hide, Show},
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
         Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     queue,
-    terminal::{self, Clear, ClearType, DisableLineWrap, EnableLineWrap},
+    terminal::{self, DisableLineWrap, EnableLineWrap},
 };
 use serde_json::Value;
 use std::{
@@ -40,6 +46,16 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
+fn inline_terminal(initial: &Value, term: &str, vt: bool) -> bool {
+    vt && initial["plain"] != true
+        && initial["screen_reader"] != true
+        && !(cfg!(unix) && term.is_empty())
+        && !matches!(
+            term.to_ascii_lowercase().as_str(),
+            "dumb" | "unknown" | "emacs" | "cons25" | "vt52" | "vt100"
+        )
+}
+
 /// Run one chat until either side exits. Owns stdin/stdout for the duration.
 /// Never opens an alternate screen or clears the terminal scrollback.
 ///
@@ -52,11 +68,11 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
     let vt = tty && crossterm::ansi_support::supports_ansi();
     #[cfg(not(windows))]
     let vt = tty;
-    if !vt
-        || term.eq_ignore_ascii_case("dumb")
-        || initial["plain"] == true
-        || terminal::enable_raw_mode().is_err()
-    {
+    let size = inline_terminal(&initial, &term, vt)
+        .then(dimensions)
+        .and_then(Result::ok)
+        .filter(|_| terminal::enable_raw_mode().is_ok());
+    let Some((mut w, mut h)) = size else {
         return plain::run(
             initial,
             tx,
@@ -65,15 +81,14 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             io::stdout().lock(),
             tty,
         );
-    }
-    let _guard = RestoreMode {
-        enhanced: cfg!(unix),
     };
+    let enhanced = cfg!(unix) && term != "linux" && !term.starts_with("vt");
+    let _guard = RestoreMode { enhanced };
     let mut screen = Screen {
         anchor: cfg!(unix) && (term == "xterm-kitty" || env::var_os("TMUX").is_some()),
         kitty: term == "xterm-kitty",
         color: env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
-        enhanced: cfg!(unix),
+        enhanced,
         truecolor: term == "xterm-kitty"
             || env::var("COLORTERM").is_ok_and(|x| x == "truecolor" || x == "24bit"),
     };
@@ -81,7 +96,6 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
     #[cfg(target_os = "linux")]
     let mut resources = (app.data["resources"].is_null() && app.data["monitor_resources"] != false)
         .then(monitor::watch);
-    let (mut w, mut h) = dimensions()?;
     let mut out = io::stdout().lock();
     screen.start(&mut out, h)?;
     let mut current = app.frame(w, h);
@@ -89,6 +103,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
     let mut redraw = false;
     let mut resized = false;
     let mut last = Instant::now();
+    let mut measured = last;
     while !app.done {
         for _ in 0..256 {
             match rx.try_recv() {
@@ -136,8 +151,16 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             }
             app.fresh = false;
         }
+        // Some consoles coalesce or miss resize events, especially while
+        // minimized. Ignore transient zero sizes and retry on the next sample.
+        if resized || measured.elapsed() >= Duration::from_millis(250) {
+            measured = Instant::now();
+            if let Ok(size) = dimensions() {
+                resized |= size != (w, h);
+                (w, h) = size;
+            }
+        }
         if resized {
-            (w, h) = dimensions()?;
             app.pointer = Default::default();
             redraw = true;
         }
@@ -148,7 +171,8 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
         };
         if redraw || (app.busy.is_some() || app.panel.is_some()) && last.elapsed() >= tick {
             let next = app.frame(w, h);
-            screen.paint(&mut out, (!resized).then_some(&current), &next)?;
+            let invalidate = resized && (current.width, current.rows.len()) == (w, h);
+            screen.paint(&mut out, (!invalidate).then_some(&current), &next)?;
             current = next;
             resized = false;
             redraw = false;
@@ -169,11 +193,15 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
     if app.busy.is_some() {
         app.history.interrupt();
     }
+    let (w, h) = dimensions().unwrap_or((w, h));
     screen.finish(&mut out, &mut app, w, h)
 }
 
 fn dimensions() -> io::Result<(usize, usize)> {
     let (cols, rows) = terminal::size()?;
+    if cols == 0 || rows == 0 {
+        return Err(io::Error::other("Terminal size unavailable"));
+    }
     let margin = usize::from(
         (cfg!(windows) || env::var_os("WT_SESSION").is_some())
             && env::var("TERM").as_deref() != Ok("xterm-kitty"),
@@ -195,6 +223,10 @@ struct Screen {
     enhanced: bool,
     truecolor: bool,
 }
+
+// Painting only runs on VT terminals. Emit bytes to the supplied writer even
+// on Windows, where queuing a command can instead modify the process console.
+const CLEAR_VIEW: &[u8] = b"\x1b[1;1H\x1b[J";
 
 impl Screen {
     fn start(&mut self, out: &mut impl Write, h: usize) -> io::Result<()> {
@@ -224,11 +256,15 @@ impl Screen {
         current: &Frame,
     ) -> io::Result<()> {
         let mut buffer = Vec::new();
-        if cfg!(unix) {
+        let grew = previous
+            .is_some_and(|last| last.width < current.width || last.rows.len() < current.rows.len());
+        let previous = previous
+            .filter(|last| last.width == current.width && last.rows.len() == current.rows.len());
+        if self.enhanced {
             buffer.extend_from_slice(b"\x1b[?2026h");
         }
-        queue!(buffer, Hide)?;
-        if previous.is_none() && self.anchor {
+        buffer.extend_from_slice(b"\x1b[?25l");
+        if grew && self.anchor {
             // A growing terminal may have restored old shell lines above the
             // anchor. Scroll exactly those rows back into history before repaint.
             write!(
@@ -236,6 +272,11 @@ impl Screen {
                 "{}\x1b[H",
                 "\r\n".repeat(current.rows.len().saturating_sub(1))
             )?;
+        }
+        if previous.is_none() {
+            // Reflow can leave fragments of wrapped lines even where the logical
+            // row didn't change. Erase from home without touching scrollback.
+            buffer.extend_from_slice(CLEAR_VIEW);
         }
         for (y, row) in current.rows.iter().enumerate() {
             if previous.is_some_and(|last| {
@@ -246,7 +287,10 @@ impl Screen {
             }) {
                 continue;
             }
-            queue!(buffer, MoveTo(0, y as u16), Clear(ClearType::CurrentLine))?;
+            write!(buffer, "\x1b[{};1H", y + 1)?;
+            if previous.is_some() {
+                buffer.extend_from_slice(b"\x1b[2K");
+            }
             if self.kitty && y == 0 {
                 buffer.extend_from_slice(b"\x1b]133;A\x1b\\");
             }
@@ -266,25 +310,23 @@ impl Screen {
                         column > x
                     })
                     .unwrap_or(" ");
-                queue!(buffer, MoveTo(x as u16, y as u16))?;
+                write!(buffer, "\x1b[{};{}H", y + 1, x + 1)?;
                 write!(buffer, "\x1b[7m{}\x1b[27m", clean(caret))?;
             }
-            queue!(buffer, MoveTo(0, 0))?;
+            buffer.extend_from_slice(b"\x1b[1;1H");
         } else if let Some((y, x)) = current.cursor {
-            queue!(buffer, MoveTo(x as u16, y as u16), Show)?;
+            write!(buffer, "\x1b[{};{}H\x1b[?25h", y + 1, x + 1)?;
         }
-        if cfg!(unix) {
+        if self.enhanced {
             buffer.extend_from_slice(b"\x1b[?2026l");
         }
         out.write_all(&buffer)?;
         out.flush()
     }
 
-    fn finish(&self, out: &mut impl Write, app: &mut App, w: usize, h: usize) -> io::Result<()> {
-        for y in 0..h {
-            queue!(out, MoveTo(0, y as u16), Clear(ClearType::CurrentLine))?;
-        }
-        queue!(out, MoveTo(0, 0), EnableLineWrap)?;
+    fn finish(&self, out: &mut impl Write, app: &mut App, w: usize, _h: usize) -> io::Result<()> {
+        out.write_all(CLEAR_VIEW)?;
+        out.write_all(b"\x1b[?7h")?;
         for row in app.history.permanent(w, field(&app.data, "time_format")) {
             draw(out, row, self.color, self.truecolor, false)?;
             out.write_all(b"\r\n")?;
@@ -298,8 +340,9 @@ impl Drop for RestoreMode {
         let mut out = io::stdout().lock();
         if self.enhanced {
             let _ = queue!(out, PopKeyboardEnhancementFlags);
+            let _ = out.write_all(b"\x1b[?2026l");
         }
-        let _ = out.write_all(b"\x1b[?2026l\x1b[0m");
+        let _ = out.write_all(b"\x1b[0m");
         let _ = queue!(
             out,
             EnableLineWrap,
@@ -330,6 +373,10 @@ fn draw(
         write!(out, "{band}\x1b[2K")?;
     }
     for (index, span) in row.spans.iter().enumerate() {
+        let reverse = !color && live && span.ink == Ink::Selected;
+        if reverse {
+            out.write_all(b"\x1b[7m")?;
+        }
         if color {
             let style = match span.ink {
                 Ink::Plain => "0",
@@ -361,6 +408,9 @@ fn draw(
         let safe = clean(text);
         for part in safe.split(['\n', '\t']) {
             out.write_all(part.as_bytes())?;
+        }
+        if reverse {
+            out.write_all(b"\x1b[27m")?;
         }
     }
     if color {

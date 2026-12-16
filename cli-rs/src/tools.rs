@@ -19,6 +19,9 @@ pub fn denied(p: &Profile, op: &str) -> bool {
         .and_then(|v| v.as_str())
         == Some("deny")
 }
+pub fn media(name: &str) -> bool {
+    name.starts_with("preview_") || name == "serve_site"
+}
 pub fn document(name: &str) -> bool {
     name.starts_with("redact_") || name.ends_with("_document")
 }
@@ -29,6 +32,9 @@ fn documents_allowed(p: &Profile) -> bool {
 }
 pub fn listing(p: &Profile, read_only: bool) -> Reply {
     let documents = documents_allowed(p);
+    let browser = std::env::current_dir()
+        .ok()
+        .is_some_and(|root| jarvis_media::Media::new(root).available("preview_open"));
     let mut names: Vec<_> = ORDER
         .split_whitespace()
         .filter(|name| {
@@ -44,7 +50,7 @@ pub fn listing(p: &Profile, read_only: bool) -> Reply {
             if document(name) && (!documents || !jarvis_documents::available(name)) {
                 return false;
             }
-            if name.starts_with("preview_") {
+            if name.starts_with("preview_") && (!browser || denied(p, "preview_open")) {
                 return false;
             }
             true
@@ -110,9 +116,12 @@ pub fn schemas(
     p: &Profile,
     mode: &str,
     access: bool,
-    editor: bool,
+    channel: &str,
+    helpers: &jarvis_media::Media,
     loaded: &[String],
 ) -> Vec<Value> {
+    let editor = channel == "editor";
+    let preview = access && !matches!(mode, "plan" | "read_only") && !denied(p, "preview_open");
     let mut active = Vec::new();
     let mut groups = Vec::new();
     let mut deferred = Vec::new();
@@ -138,13 +147,15 @@ pub fn schemas(
         {
             continue;
         }
-        if name.starts_with("preview_")
+        if media(name)
+            && (!preview
+                || !helpers.available(name)
+                || name == "serve_site" && (channel != "interactive" || denied(p, "run_command")))
             || document(name)
                 && (editor
                     || !access
                     || !documents_allowed(p)
                     || !jarvis_documents::available(name))
-            || name == "serve_site"
         {
             continue;
         }

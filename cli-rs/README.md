@@ -58,3 +58,24 @@ with audio disabled. Tests use local fixtures, including a loopback gateway
 for streaming, editor requests and permissions. Run `cargo fmt --all --check`
 and `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
 before submitting changes.
+
+## Compatibility
+
+The [parity matrix](parity/MATRIX.md) names each comparison and tracks the
+checks still needed before changing the default. The [offline runner](parity/README.md)
+compares the two processes with the same input, including state and permissions.
+From the repository root, check for help changes with
+`uv run python cli-rs/contracts/export_help.py | cmp - cli-rs/contracts/help.json`.
+
+Only the current sign-in can reopen a native conversation. A Python terminal
+conversation without an account binding stays readable in its original
+project and binds to the current sign-in on its first native save. Python
+can read the new draft history and ignores its account markers. Avoid sharing
+a profile between people. The editor keeps up to 200 closed conversations
+and applies the configured privacy retention period.
+
+The [media tools](media/README.md) prepare attachments for a vision model.
+The conversation keeps a note about the pictures without their bytes.
+Linux previews run a second copy of the signed executable inside bubblewrap.
+A preview needs Chromium and agent-browser. Local static hosting uses Bun.
+None of these programs is needed to install or start a text chat.

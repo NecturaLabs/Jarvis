@@ -190,7 +190,7 @@ pub(crate) fn snapshot(state: &Path) -> Result<Option<Vec<u8>>> {
 
 pub(crate) fn load(state: &Path) -> Result<(Grant, Vec<u8>)> {
     let bytes = snapshot(state)?
-        .ok_or_else(|| Failure::new("invalid_token", "Not signed in. Run jarvis login first."))?;
+        .ok_or_else(|| Failure::new("invalid_token", "Not signed in. Run `jarvis login` first."))?;
     Ok((Grant::parse(&bytes)?, bytes))
 }
 

@@ -1,0 +1,26 @@
+[package]
+name = "jarvis-media"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+base64 = "=0.22.1"
+image = { version = "=0.25.10", default-features = false, features = ["bmp", "jpeg", "png"] }
+serde_json = "=1.0.157"
+sha2 = "=0.10.9"
+tempfile = "=3.27.0"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["fs", "process"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+getrandom = "=0.4.4"
+mime_guess = "=2.0.5"
+percent-encoding = "=2.3.2"
+tiny_http = "=0.12.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }

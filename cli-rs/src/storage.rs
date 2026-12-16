@@ -19,14 +19,6 @@ pub fn redacted(text: &str) -> String {
         .filter(|&c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect()
 }
-pub fn read_json(path: &Path) -> Result<Value> {
-    let meta = path.symlink_metadata()?;
-    ensure!(
-        meta.is_file() && meta.len() <= 32 * 1024 * 1024,
-        "Invalid state file"
-    );
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
-}
 pub fn canonical(folder: &Path) -> Result<PathBuf> {
     let path = folder.canonicalize()?;
     #[cfg(windows)]
@@ -79,14 +71,19 @@ pub fn trust(p: &Profile, remove: Option<&Path>) -> Result<Reply> {
     } else {
         None
     };
-    let folders: Vec<_> = trusted(p)?
+    let folders: Vec<_> = trusted(p)
+        .unwrap_or_default()
         .into_iter()
         .map(|s| jarvis_local::display_folder(&s))
         .collect();
     let text = if let Some(ref name) = removed {
         format!("ok   removed {name}")
-    } else if remove.is_some() {
-        "FAIL Folder was not in the trusted list".to_string()
+    } else if let Some(folder) = remove {
+        let path = canonical(folder).or_else(|_| std::path::absolute(folder))?;
+        format!(
+            "FAIL {} was not in the trusted list",
+            jarvis_local::display_folder(&path.to_string_lossy())
+        )
     } else if folders.is_empty() {
         "note No trusted folders yet.".to_string()
     } else {
@@ -100,8 +97,22 @@ pub fn trust(p: &Profile, remove: Option<&Path>) -> Result<Reply> {
 }
 pub fn archive(p: &Profile, dest: &Path) -> Result<Reply> {
     let out = std::path::absolute(dest)?;
-    ensure!(!out.try_exists()?, "Archive already exists");
     let dir = out.parent().context("Archive needs a parent folder")?;
+    if dir.is_file() {
+        return Ok(Reply::error(
+            1,
+            format!("FAIL [Errno 17] File exists: '{}'", dir.display()),
+        ));
+    }
+    if out.try_exists()? {
+        return Ok(Reply::message(
+            1,
+            format!(
+                "FAIL {} already exists; refusing to overwrite",
+                out.display()
+            ),
+        ));
+    }
     fs::create_dir_all(dir)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     let mut paths: Vec<_> = ["audit.jsonl", "chat-conversation.json", "tui-history"]
@@ -206,14 +217,6 @@ pub fn uninstall(p: &Profile, yes: bool, purge: bool, instruction: &str) -> Resu
         ));
     }
     let mut purged = vec![];
-    if yes {
-        let _guard = lock(&p.state.join("tester-auth.lock"))?;
-        let path = p.state.join("tester-auth.json");
-        if path.try_exists()? {
-            fs::remove_file(path)?;
-            purged.push("credentials".into());
-        }
-    }
     if purge {
         let _guard = lock(&p.state.join("sessions.lock"))?;
         erase(&p.state.join("sessions"), &mut purged)?;
@@ -254,4 +257,56 @@ pub fn audit(p: &Profile, event: &Value) -> Result<()> {
     bytes.push(b'\n');
     stream.write_all(&bytes)?;
     Ok(())
+}
+
+/// Only offer approval when the user can inspect the whole, unmasked action.
+pub fn approval_text(q: &Value) -> Option<String> {
+    let mut text = q["text"].as_str()?.to_owned();
+    if text.trim().is_empty() {
+        return None;
+    }
+    if q["kind"] == "edit" {
+        let new = q["new"].as_str()?;
+        for (mark, data) in [("-", q["old"].as_str()), ("+", Some(new))] {
+            if let Some(body) = data {
+                if body.len() > 131072 {
+                    return None;
+                }
+                for line in body.split('\n') {
+                    text.push('\n');
+                    text.push_str(mark);
+                    text.push(' ');
+                    text.push_str(line);
+                }
+            }
+        }
+    }
+    if text.chars().count() > 32768
+        || text
+            .chars()
+            .any(|c| matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        || redacted(&text) != text
+    {
+        return None;
+    }
+    Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn approving_an_edit_requires_the_complete_review() {
+        let mut action =
+            json!({"kind":"edit","text":"Edit file","old":"first\nsecond","new":"first\nthird"});
+        let prompt = approval_text(&action).unwrap();
+        assert!(
+            prompt.contains("- second") && prompt.contains("+ third"),
+            "{prompt}"
+        );
+        action["new"] = json!("hidden\u{1b}[2J");
+        assert!(approval_text(&action).is_none());
+        action["new"] = json!("x".repeat(32769));
+        assert!(approval_text(&action).is_none());
+    }
 }

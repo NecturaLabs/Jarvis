@@ -1,5 +1,7 @@
 //! Use the client profile only. Never look in the host or coding agents' folders.
+use jarvis_local::ProfileDir;
 use serde_json::json;
+use std::time::{Duration, Instant};
 use std::{
     env, fs,
     io::{self, Write},
@@ -7,7 +9,10 @@ use std::{
 };
 use toml_edit::{DocumentMut, Item, Table, value};
 
-use crate::Reply;
+use crate::{Reply, help::CONTRACT, storage::redacted};
+
+const SCHEMA: i64 = 4;
+const CONFIG: &str = "config.toml";
 #[derive(Clone)]
 pub struct Profile {
     pub config: PathBuf,
@@ -76,33 +81,18 @@ impl Profile {
                     cache.join("jarvis")
                 }
             });
-        let file = config.join("config.toml");
-        if file.is_symlink() {
-            return Err("Refusing a linked configuration file".into());
-        }
-        let settings = match fs::read_to_string(file) {
-            Ok(raw) => raw
-                .parse::<DocumentMut>()
-                .map_err(|_| "Invalid Jarvis configuration")?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => DocumentMut::new(),
-            Err(e) => return Err(e.to_string()),
+        let result = match ProfileDir::open(&config, false) {
+            Ok(dir) => read_config(&dir),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((DocumentMut::new(), None)),
+            Err(error) => Err(error.to_string()),
         };
-        if settings
-            .get("schema_version")
-            .is_some_and(|v| !matches!(v.as_integer(), Some(1..=4)))
-        {
-            return Err("Unsupported Jarvis configuration version".into());
-        }
-        let profile = Self {
+        let (settings, configured) = result.map_err(|error| config_error(&config, &error))?;
+        Ok(Self {
             config,
             state,
             cache,
-            settings,
-        };
-        if let Some(raw) = profile.configured() {
-            normalize(raw)?;
-        }
-        Ok(profile)
+            settings: runtime_settings(settings, configured),
+        })
     }
     pub fn setting(&self, section: &str, key: &str) -> Option<&Item> {
         self.settings.get(section)?.get(key)
@@ -125,21 +115,60 @@ impl Profile {
         }
     }
     pub fn set_text(&mut self, section: &str, key: &str, text: &str) -> Result<(), String> {
-        if !self.settings.contains_key(section) {
-            self.settings[section] = Item::Table(Table::new());
+        self.save_text(section, key, text)
+            .map_err(|error| config_error(&self.config, &error))
+    }
+
+    fn save_text(&mut self, section: &str, key: &str, text: &str) -> Result<(), String> {
+        let dir = ProfileDir::open(&self.config, true).map_err(|e| e.to_string())?;
+        dir.restrict().map_err(|e| e.to_string())?;
+        let _guard = config_lock(&dir)?;
+        // Read again while holding Python's lock. Other sessions may have edited the file.
+        let (mut settings, _) = read_config(&dir)?;
+        add_schema(&mut settings);
+        let default = match (section, key) {
+            ("client", "server_url") => "",
+            ("client", "effort") => "high",
+            ("chat", "time_format") => "12h",
+            ("chat", "while_working") => "steer",
+            _ => return Err("Unknown client setting".into()),
+        };
+        if !settings.contains_key(section) && text != default {
+            settings[section] = Item::Table(Table::new());
         }
-        let field = self.settings[section]
-            .as_table_like_mut()
-            .ok_or("Invalid configuration section")?;
-        field.insert(key, value(text));
-        atomic(
-            &self.config.join("config.toml"),
-            self.settings.to_string().as_bytes(),
-        )
-        .map_err(|e| e.to_string())
+        if let Some(item) = settings.get_mut(section) {
+            let table = item
+                .as_table_like_mut()
+                .ok_or("Invalid configuration section")?;
+            if table.get(key).and_then(Item::as_str) != Some(text) {
+                if text == default {
+                    table.remove(key);
+                } else if let Some(old) = table.get_mut(key).and_then(Item::as_value_mut) {
+                    let decor = old.decor().clone();
+                    *old = match old {
+                        toml_edit::Value::String(s)
+                            if s.display_repr().starts_with('\'') && !text.contains('\'') =>
+                        {
+                            format!("'{text}'")
+                                .parse()
+                                .map_err(|_| "Invalid setting value")?
+                        }
+                        _ => text.into(),
+                    };
+                    *old.decor_mut() = decor;
+                } else {
+                    table.insert(key, value(text));
+                }
+            }
+        }
+        let configured = validate(&settings)?;
+        dir.private(CONFIG, settings.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
+        self.settings = runtime_settings(settings, configured);
+        Ok(())
     }
     pub fn server_command(&mut self, url: Option<&str>, reset: bool) -> Result<Reply, String> {
-        let message = match (url, reset) {
+        let message = match (url.filter(|s| !s.is_empty()), reset) {
             (Some(_), true) => {
                 return Ok(Reply::message(
                     2,
@@ -199,4 +228,228 @@ impl Profile {
     pub fn vad_path(&self) -> PathBuf {
         self.cache.join("vad/silero_vad.onnx")
     }
+}
+
+// Normalize in memory only. A save edits a fresh document with the original formatting.
+fn runtime_settings(mut settings: DocumentMut, configured: Option<String>) -> DocumentMut {
+    if settings
+        .get("client")
+        .and_then(|client| client.get("server_url"))
+        .is_some()
+    {
+        settings["client"]["server_url"] = value(configured.unwrap_or_default());
+    }
+    settings
+}
+
+fn config_error(folder: &Path, message: &str) -> String {
+    let path = redacted(&folder.join(CONFIG).to_string_lossy());
+    format!("FAIL {path}: {message}")
+}
+
+fn config_lock(dir: &ProfileDir) -> Result<fs::File, String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match dir.lock_file(".config.toml.lock") {
+            Ok(file) => return Ok(file),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err("Configuration stayed locked for 5.0 s".into());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+fn read_config(dir: &ProfileDir) -> Result<(DocumentMut, Option<String>), String> {
+    let bytes = match dir.read(CONFIG, 32 * 1024 * 1024) {
+        Ok((data, _)) => data,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((DocumentMut::new(), None));
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let text = std::str::from_utf8(&bytes).map_err(|_| "Invalid UTF-8 in configuration")?;
+    let settings = text
+        .parse::<DocumentMut>()
+        .map_err(|err| toml_diagnostic(text, &err))?;
+    let configured = validate(&settings)?;
+    Ok((settings, configured))
+}
+
+fn first_header(table: &mut Table) -> Option<&mut Table> {
+    table.iter_mut().find_map(|(_, item)| match item {
+        Item::Table(child) => {
+            if child.is_implicit() || child.is_dotted() {
+                first_header(child)
+            } else {
+                Some(child)
+            }
+        }
+        Item::ArrayOfTables(tables) => tables.get_mut(0),
+        _ => None,
+    })
+}
+
+// Keep the file's opening comments ahead of the new root field, as tomlkit does.
+fn add_schema(settings: &mut DocumentMut) {
+    if settings.contains_key("schema_version") {
+        return;
+    }
+    let prefix = if let Some(table) = first_header(settings.as_table_mut()) {
+        let prefix = table.decor().prefix().cloned().unwrap_or_default();
+        table.decor_mut().set_prefix("\n");
+        prefix
+    } else {
+        let mut prefix = settings.trailing().as_str().unwrap_or_default().to_owned();
+        if !prefix.is_empty() && !prefix.ends_with('\n') {
+            prefix.push('\n');
+        }
+        settings.set_trailing("");
+        prefix.into()
+    };
+    settings["schema_version"] = value(SCHEMA);
+    settings
+        .key_mut("schema_version")
+        .unwrap()
+        .leaf_decor_mut()
+        .set_prefix(prefix);
+}
+
+fn toml_diagnostic(text: &str, error: &toml_edit::TomlError) -> String {
+    // The default toml_edit Display includes a source line, which may contain private data.
+    let kind = error.message().split(',').next().unwrap_or_default();
+    let start = error.span().map_or(text.len(), |s| s.start);
+    let reason = match kind {
+        "unclosed table" => "Expected ']' at the end of a table declaration",
+        "unclosed array table" => "Expected ']]' at the end of an array declaration",
+        "key with no value" | "missing value for key" => {
+            "Expected '=' after a key in a key/value pair"
+        }
+        "invalid key" | "invalid table" => "Invalid initial character for a key part",
+        "unclosed array" => "Unclosed array",
+        "invalid basic string" | "invalid literal string"
+            if text.as_bytes().get(start) == Some(&b'\n') =>
+        {
+            r"Illegal character '\n'"
+        }
+        "invalid basic string" | "invalid literal string" if start == text.len() => {
+            "Unterminated string"
+        }
+        _ => "Invalid value",
+    };
+    if start >= text.len() {
+        return format!("{reason} (at end of document)");
+    }
+    let before = &text[..text.floor_char_boundary(start)];
+    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count()
+        + 1;
+    format!("{reason} (at line {line}, column {column})")
+}
+
+fn validation(field: &str, kind: &str, message: &str) -> String {
+    let url = CONTRACT["validation_url"].as_str().unwrap();
+    let field = redacted(field);
+    format!(
+        "1 validation error for Config\n{field}\n  {message} [type={kind}]\n    For further information visit {url}{kind}"
+    )
+}
+
+fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
+    if let Some(item) = settings.get("schema_version") {
+        match item.as_integer() {
+            Some(1..=SCHEMA) => {}
+            Some(n) if n > SCHEMA => {
+                return Err(format!(
+                    "schema_version {n} was written by a newer Jarvis (this one reads up to {SCHEMA}); update Jarvis or restore the backup kept beside the file"
+                ));
+            }
+            Some(n) => return Err(format!("schema_version {n} is not a version number")),
+            None => return Err("schema_version is not a version number".into()),
+        }
+    }
+    validate_keys(settings.as_table(), "", "config_fields")?;
+    if let Some(boundaries) = settings.get("boundaries") {
+        let boundaries = boundaries
+            .as_table_like()
+            .ok_or("Invalid boundaries table")?;
+        if let Some(classes) = boundaries.get("classes") {
+            let classes = classes.as_table_like().ok_or_else(|| {
+                validation(
+                    "boundaries.classes",
+                    "dict_type",
+                    "Input should be a valid dictionary",
+                )
+            })?;
+            for (name, class) in classes.iter() {
+                if !matches!(class.as_str(), Some("safe" | "deny")) {
+                    return Err(validation(
+                        &format!("boundaries.classes.{name}"),
+                        "literal_error",
+                        "Input should be 'safe' or 'deny'",
+                    ));
+                }
+            }
+        }
+    }
+    let Some(client) = settings.get("client") else {
+        return Ok(None);
+    };
+    let client = client.as_table_like().ok_or("Invalid client table")?;
+    validate_keys(client, "client.", "client_fields")?;
+    if let Some(effort) = client.get("effort")
+        && !matches!(effort.as_str(), Some("none" | "low" | "medium" | "high"))
+    {
+        return Err(validation(
+            "client.effort",
+            "literal_error",
+            "Input should be 'none', 'low', 'medium' or 'high'",
+        ));
+    }
+    let Some(raw) = client.get("server_url") else {
+        return Ok(None);
+    };
+    let raw = raw.as_str().ok_or_else(|| {
+        validation(
+            "client.server_url",
+            "string_type",
+            "Input should be a valid string",
+        )
+    })?;
+    if raw.trim().trim_end_matches('/').is_empty() {
+        return Ok(None);
+    }
+    normalize(raw).map(Some).map_err(|error| {
+        validation(
+            "client.server_url",
+            "value_error",
+            &format!("Value error, {error}"),
+        )
+    })
+}
+
+fn validate_keys(
+    table: &dyn toml_edit::TableLike,
+    prefix: &str,
+    allowed: &str,
+) -> Result<(), String> {
+    let fields = CONTRACT[allowed].as_array().unwrap();
+    for (key, _) in table.iter() {
+        if !fields.iter().any(|field| field == key) {
+            return Err(validation(
+                &format!("{prefix}{key}"),
+                "extra_forbidden",
+                "Extra inputs are not permitted",
+            ));
+        }
+    }
+    Ok(())
 }

@@ -23,6 +23,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+pub use storage::Dir as ProfileDir;
 use storage::{Dir, Identity};
 
 const LIMIT: usize = 256 * 1024;

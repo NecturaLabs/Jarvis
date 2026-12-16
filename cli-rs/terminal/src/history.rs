@@ -1,6 +1,6 @@
 use crate::{
     field,
-    text::{Ink, Row, clean, diff_ink, markdown, masked},
+    text::{Ink, Row, cells, clean, diff_ink, markdown, masked},
 };
 use serde_json::Value;
 use std::{collections::VecDeque, time::Duration};
@@ -80,6 +80,7 @@ pub(crate) enum Role {
     Error,
     Tool,
     Info,
+    Help,
     Progress,
 }
 
@@ -121,6 +122,22 @@ impl Block {
                 Ink::Error,
             ),
             Role::Info => (Row::new(&self.text, Ink::Plain), "", Ink::Plain),
+            Role::Help => {
+                let mut row = Row::default();
+                if self.detail.is_empty() {
+                    row.push(&self.text, Ink::Bold);
+                } else {
+                    row.push(&self.text, Ink::Cyan);
+                    let column = if self.text.starts_with('/') { 16 } else { 20 };
+                    if width < 40 || cells(&self.text) + 2 > column {
+                        row.push("\n", Ink::Plain);
+                    } else {
+                        row.push(&" ".repeat(column - cells(&self.text)), Ink::Plain);
+                    }
+                    row.push(&self.detail, Ink::Muted);
+                }
+                (row, "", Ink::Plain)
+            }
             Role::Tool => {
                 let mut row = Row::new(&self.text, Ink::Bold);
                 if self.expanded {
@@ -163,6 +180,21 @@ pub(crate) struct Page {
 }
 
 impl History {
+    pub fn plain(&self, mode: &str) -> impl Iterator<Item = String> {
+        self.blocks.iter().map(move |b| {
+            let speaker = match b.role {
+                Role::Question | Role::Command => "You",
+                Role::Reply => "Jarvis",
+                _ => "Summary",
+            };
+            let mut line = format!("{speaker} > {}", b.text);
+            if !b.timing.is_empty() {
+                line.push('\n');
+                line.push_str(&retime(&b.timing, mode));
+            }
+            line
+        })
+    }
     pub fn load(&mut self, messages: &Value) {
         *self = Self::default();
         for entry in messages.as_array().into_iter().flatten() {
@@ -190,6 +222,11 @@ impl History {
     }
     pub fn push(&mut self, role: Role, text: &str) {
         self.blocks.push(Block::new(role, clean(text)));
+    }
+    pub fn help(&mut self, key: String, detail: String) {
+        let mut block = Block::new(Role::Help, key);
+        block.detail = detail;
+        self.blocks.push(block);
     }
     pub fn toggle(&mut self, index: Option<usize>) {
         if index.is_none() {

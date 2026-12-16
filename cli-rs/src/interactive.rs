@@ -79,7 +79,7 @@ impl Terminal {
         let mut data = json!({"type":"status","model":rt.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.conv.sid,
             "title":rt.conv.meta["title"],"context_pct":(rt.conv.token_estimate()*100/rt.context.max(1)).min(100),
             "time_format":rt.p.text("chat","time_format","12h"),"while_working":rt.p.text("chat","while_working","steer"),
-            "trusted":rt.local.allowed(),"shell_allowed":rt.local.commands_approved()});
+            "trusted":rt.local.allowed(),"shell_allowed":rt.local.commands_approved(),"vision":rt.vision});
         if load {
             data["history"] = json!(rt.conv.history());
         }
@@ -100,16 +100,14 @@ impl Interaction for Terminal {
             .flatten()
             .filter_map(|s| s.as_str().map(str::to_owned))
             .collect();
-        let msg = field(&q, "text");
-        if msg.is_empty()
-            || msg
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
-            || self.cancel.load(Ordering::Acquire)
-        {
+        let Some(msg) = storage::approval_text(&q) else {
+            self.notice("Cannot show the full action safely. Permission denied.");
+            return "deny".into();
+        };
+        if self.cancel.load(Ordering::Acquire) {
             return "deny".into();
         }
-        self.choose(true, msg, &choices)
+        self.choose(true, &msg, &choices)
             .unwrap_or_else(|| "deny".into())
     }
     fn steer(&mut self) -> Vec<String> {
@@ -168,7 +166,11 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         (Value::Null, Value::Null)
     };
     let model_name = model["name"].as_str().unwrap_or("Jarvis");
-    let initial = json!({"version":env!("CARGO_PKG_VERSION"),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"],"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":false});
+    ensure!(
+        conv.retained() && conv.current_owner(&p) && gateway.active(),
+        "Sign-in or session changed"
+    );
+    let initial = json!({"version":env!("CARGO_PKG_VERSION"),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"],"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true});
     let (events, input) = mpsc::channel::<Value>();
     let (relay, rx) = mpsc::channel();
     let (tx, display) = mpsc::channel();
@@ -199,13 +201,19 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
             voice,
         };
         if !trusted && !forced {
-            let choice=ui.choose(true,&format!("Trust folder {}?\nOnly trust a project whose local files and instructions you recognize.",folder.display()),&["once".into(),"deny".into()]);
-            if choice.as_deref() != Some("once") {
+            let choice=ui.choose(true,&format!("Trust folder {}?\nTrust is saved for future sessions until revoked. Only trust files and instructions you recognize.",folder.display()),&["Trust this folder".into(),"deny".into()]);
+            if choice.as_deref() != Some("Trust this folder") {
                 return Ok(());
             }
             jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
         }
         let mut rt = Runtime::open(p, folder, "interactive", mode, &effort, conv)?;
+        let model = if !trusted && !forced {
+            rt.gateway.probe(None, &ui.cancel).unwrap_or_default()
+        } else {
+            model
+        };
+        rt.vision = model["pictures"] == true;
         rt.model = model["name"].as_str().unwrap_or("Jarvis").to_owned();
         rt.context = model["context"]
             .as_u64()
@@ -267,6 +275,14 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     let spoken = kind == "spoken";
     let cancel = ui.cancel.clone();
     match kind {
+        "input_history" => {
+            if rt.active()
+                && let Err(err) = sessions::save_input(&rt.p, field(&event, "text"))
+            {
+                ui.notice(format!("Input history unavailable: {err}"));
+            }
+            return Ok(());
+        }
         "exit" => {
             ui.stopping = true;
             return Ok(());
@@ -296,12 +312,20 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         _ => return Ok(()),
     }
     let text = field(&event, "text");
+    let files = event["attachments"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    ensure!(
+        files.is_empty()
+            || (rt.active() && rt.vision && kind == "submit" && !text.starts_with(['/', '!'])),
+        "Only attach media to a new message with a vision model."
+    );
     if !spoken && text.starts_with('/') {
         slash(rt, ui, text)?;
         ui.emit(json!({"type":"status","busy":false}));
         return Ok(());
     }
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && files.is_empty() {
         return Ok(());
     }
     if matches!(kind, "spoken" | "queue" | "steer" | "interrupt") {
@@ -328,10 +352,26 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             .map_err(anyhow::Error::msg)?;
         storage::redacted(field(&payload, "text"))
     } else {
-        rt.turn(text, &cancel, ui)?
+        let pictures = jarvis_media::prepare(files).map_err(anyhow::Error::msg)?;
+        rt.turn_parts(text, text, &[], &pictures, &cancel, ui)?
     };
-    let elapsed = start.elapsed().as_secs_f64();
-    ui.emit(json!({"type":"answer","text":reply,"elapsed":elapsed}));
+    let elapsed = start.elapsed();
+    let mut event = json!({"type":"answer","text":reply,"elapsed":elapsed.as_secs_f64()});
+    if !text.starts_with('!')
+        && rt.active()
+        && let Some(uid) = rt
+            .conv
+            .turns()
+            .last()
+            .and_then(|t| t["uid"].as_str())
+            .map(String::from)
+    {
+        let timing = jarvis_terminal::reply_timing(&event, elapsed);
+        event["timing"] = json!(timing);
+        rt.conv.meta["timings"][uid] = json!(timing);
+        rt.conv.save(&rt.p)?;
+    }
+    ui.emit(event);
     ui.status(rt, false);
     #[cfg(feature = "voice")]
     if let Err(e) = ui.voice.speak(rt, spoken, &reply, &cancel) {
@@ -398,7 +438,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         "/model"=>{
             let models=account::models(&rt.gateway,&cancel)?;
             let names:Vec<_>=models.iter().map(|m|field(m,"id").to_owned()).collect();
-            if let Some(name)=ui.choose(false,"Model",&names){rt.selected=Some(name.clone());rt.model=name;ui.status(rt,false);}
+            if let Some(name)=ui.choose(false,"Model",&names){rt.vision=models.iter().find(|m|m["id"]==name).is_some_and(|m|m["vision"]==true);rt.selected=Some(name.clone());rt.model=name;ui.status(rt,false);}
         },
         "/effort"|"/time-format"|"/followups"=>{
             let choices=match cmd{"/effort"=>vec!["none","low","medium","high"],"/time-format"=>vec!["12h","24h"],_=>vec!["steer","queue"]};
@@ -420,12 +460,12 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 prefix=choice.split_whitespace().next().context("Unknown session")?.into();
             }
             let next=Conversation::terminal(&rt.p,&rt.folder,&rt.effort,(cmd=="/resume").then_some(prefix.as_str()))?;
-            let model=rt.model.clone();let selected=rt.selected.clone();let context=rt.context;
+            let model=rt.model.clone();let vision=rt.vision;let selected=rt.selected.clone();let context=rt.context;
             #[cfg(feature="voice")]
             {ui.voice.close();ui.emit(ui.voice.status());}
             *rt=Runtime::open(rt.p.clone(),rt.folder.clone(),"interactive",&rt.mode,&rt.effort,next)?;
-            rt.model=model;rt.selected=selected;rt.context=context;
-            ui.status(rt,true);
+            rt.model=model;rt.vision=vision;rt.selected=selected;rt.context=context;
+            ensure!(rt.active(),"Sign-in or session changed");ui.status(rt,true);
         },
         _=>ui.notice("Unknown command. Use /help for commands."),
     }

@@ -33,6 +33,12 @@ fn error(out: &Writer, key: &Value, code: i32, text: &str) {
 fn result(out: &Writer, key: &Value, value: Value) {
     send(out, json!({"id":key,"result":value}));
 }
+fn missing(out: &Writer, key: &Value, sid: &str) {
+    send(
+        out,
+        json!({"id":key,"error":{"code":-32002,"message":"Session unavailable.","data":{"sessionId":sid}}}),
+    );
+}
 fn invalid(out: &Writer, key: &Value) {
     error(out, key, -32602, "Invalid parameters.");
 }
@@ -52,16 +58,19 @@ fn options(rt: &Runtime) -> Value {
     } else {
         &rt.model
     };
-    let name = if rt.model.is_empty() {
-        "Jarvis"
-    } else {
-        &rt.model
-    };
+    let name = rt.model_label.as_deref().unwrap_or("Jarvis");
     json!({"configOptions":[{"id":"effort","name":"Thinking effort","category":"thought_level","type":"select","currentValue":rt.effort,"options":efforts},
         {"id":"model","name":"Model","category":"model","type":"select","currentValue":model,"options":[{"value":model,"name":name}]}],
         "models":{"currentModelId":model,"availableModels":[{"modelId":model,"name":name,"_meta":{"reasoningEffort":rt.effort,"reasoningEfforts":efforts.iter().map(|v|json!({"value":v["value"],"label":v["name"]})).collect::<Vec<_>>()}}]}})
 }
-fn prompt(rt: &Runtime, raw: &Value) -> Result<String> {
+struct Prompt {
+    text: String,
+    typed: String,
+    references: Vec<String>,
+}
+fn prompt(rt: &Runtime, raw: &Value) -> Result<Prompt> {
+    let mut typed = vec![];
+    let mut references = vec![];
     let mut parts = vec![];
     let blocks = if let Some(s) = raw.as_str() {
         vec![json!({"type":"text","text":s})]
@@ -71,7 +80,11 @@ fn prompt(rt: &Runtime, raw: &Value) -> Result<String> {
     ensure!(blocks.len() <= 128, "Too many blocks");
     for part in blocks {
         match part["type"].as_str() {
-            Some("text") => parts.push(part["text"].as_str().context("Invalid text")?.to_owned()),
+            Some("text") => {
+                let words = part["text"].as_str().context("Invalid text")?;
+                typed.push(words.to_string());
+                parts.push(words.to_string());
+            }
             Some("resource_link") => {
                 ensure!(
                     part["name"].as_str().is_some_and(|s| !s.is_empty())
@@ -112,6 +125,8 @@ fn prompt(rt: &Runtime, raw: &Value) -> Result<String> {
                     "Unsafe name"
                 );
                 ensure!(rt.local.valid_reference(&reference), "Invalid text");
+                ensure!(reference.chars().count() <= 512, "Long reference");
+                references.push(reference.clone());
                 parts.push(format!(
                     "<data origin=\"file\">Project reference: {}</data>",
                     inert(&reference)
@@ -125,7 +140,11 @@ fn prompt(rt: &Runtime, raw: &Value) -> Result<String> {
         !text.is_empty() && text.chars().count() <= 128 * 1024 && !text.contains('\0'),
         "Invalid prompt"
     );
-    Ok(text)
+    Ok(Prompt {
+        text,
+        typed: typed.join("\n"),
+        references,
+    })
 }
 struct Editor {
     out: Writer,
@@ -216,6 +235,7 @@ impl Interaction for Editor {
 struct Session {
     rt: Arc<Mutex<Runtime>>,
     cancel: Arc<AtomicBool>,
+    busy: Arc<AtomicBool>,
     task: Option<thread::JoinHandle<()>>,
 }
 impl Session {
@@ -291,7 +311,23 @@ impl Server {
         if let Ok(models) = account::models(&g, &cancel)
             && let Some(model) = models.first()
         {
-            rt.model = model["id"].as_str().unwrap_or_default().into();
+            let key = model["id"].as_str().unwrap_or_default();
+            if key.len() <= 128
+                && key.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && key
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+            {
+                rt.model = key.into();
+                rt.model_label = Some(model_label(
+                    key,
+                    model["display_name"].as_str().unwrap_or_default(),
+                ));
+            }
+        }
+        if !rt.active() {
+            missing(&self.out, key, &sid);
+            return Ok(());
         }
         if method == "session/load" {
             for row in rt.conv.history() {
@@ -308,14 +344,13 @@ impl Server {
             }
         }
         let mut answer = options(&rt);
-        if method == "session/new" {
-            answer["sessionId"] = json!(sid);
-        }
+        answer["sessionId"] = json!(sid);
         self.sessions.insert(
             sid,
             Session {
                 rt: Arc::new(Mutex::new(rt)),
                 cancel,
+                busy: Arc::new(AtomicBool::new(false)),
                 task: None,
             },
         );
@@ -324,7 +359,25 @@ impl Server {
     }
     fn handle(&mut self, v: Value) {
         let key = &v["id"];
-        let params = &v["params"];
+        let empty = json!({});
+        let params = v.get("params").unwrap_or(&empty);
+        if v["jsonrpc"] != "2.0"
+            || (v.get("method").is_none() && v.get("result").is_none() && v.get("error").is_none())
+        {
+            return error(&self.out, &Value::Null, -32600, "Invalid request");
+        }
+        if v.get("method").is_some() && v.get("id").is_none() && v["method"] != "session/cancel" {
+            return;
+        }
+        if v.get("method").is_some()
+            && (v["method"].as_str().is_none_or(str::is_empty)
+                || v.get("id")
+                    .is_some_and(|key| !key.is_string() && !key.is_i64())
+                || v.get("error").is_some()
+                || v.get("result").is_some())
+        {
+            return error(&self.out, &Value::Null, -32600, "Invalid request");
+        }
         let Some(method) = v["method"].as_str() else {
             if v["jsonrpc"] == "2.0"
                 && v.get("method").is_none()
@@ -339,17 +392,10 @@ impl Server {
             }
             return;
         };
-        if v["jsonrpc"] != "2.0" || v.get("result").is_some() || v.get("error").is_some() {
+        if !params.is_object() {
             if !key.is_null() {
-                error(&self.out, key, -32600, "Invalid request");
+                invalid(&self.out, key);
             }
-            return;
-        }
-        if key.is_null() && method != "session/cancel" {
-            return;
-        }
-        if !key.is_null() && !key.is_string() && !key.is_i64() {
-            error(&self.out, &Value::Null, -32600, "Invalid request");
             return;
         }
         if method == "initialize" {
@@ -371,7 +417,25 @@ impl Server {
             return;
         }
         if !self.initialized {
-            return error(&self.out, key, -32600, "Initialize first.");
+            return error(&self.out, key, -32600, "Initialize the connection first.");
+        }
+        if matches!(
+            method,
+            "session/load"
+                | "session/resume"
+                | "session/close"
+                | "session/cancel"
+                | "session/prompt"
+                | "session/set_config_option"
+                | "session/set_model"
+        ) && params["sessionId"]
+            .as_str()
+            .is_none_or(|id| id.is_empty() || id.chars().count() > 128)
+        {
+            if !key.is_null() {
+                invalid(&self.out, key);
+            }
+            return;
         }
         if matches!(method, "session/new" | "session/load" | "session/resume") {
             if self.open(key, params, method).is_err() {
@@ -397,15 +461,22 @@ impl Server {
         };
         let Some(session) = self.sessions.get_mut(sid) else {
             if !key.is_null() {
-                error(&self.out, key, -32002, "Session unavailable.");
+                if method == "session/close" {
+                    result(&self.out, key, json!({}));
+                } else {
+                    missing(&self.out, key, sid);
+                }
             }
             return;
         };
         match method {
             "session/cancel" => {
-                session.cancel.store(true, Ordering::Release);
+                let active = session.busy.load(Ordering::Acquire);
+                if active {
+                    session.cancel.store(true, Ordering::Release);
+                }
                 if !key.is_null() {
-                    result(&self.out, key, json!({}));
+                    result(&self.out, key, json!({"cancelled":active}));
                 }
             }
             "session/close" => {
@@ -414,11 +485,22 @@ impl Server {
                 result(&self.out, key, json!({}));
             }
             _ => {
+                if session.busy.load(Ordering::Acquire) {
+                    return error(&self.out, key, -32003, "This session is busy.");
+                }
                 let Ok(mut rt) = session.rt.try_lock() else {
                     return error(&self.out, key, -32003, "This session is busy.");
                 };
                 if !rt.active() {
-                    return error(&self.out, key, -32002, "Session unavailable.");
+                    if !rt.gateway.active() {
+                        return error(
+                            &self.out,
+                            key,
+                            -32000,
+                            "Run jarvis login in a terminal, then start a new editor thread.",
+                        );
+                    }
+                    return missing(&self.out, key, sid);
                 }
                 if method != "session/prompt" {
                     let legacy = method == "session/set_model";
@@ -441,16 +523,17 @@ impl Server {
                     result(
                         &self.out,
                         key,
-                        if legacy {
-                            json!({})
-                        } else {
-                            json!({"configOptions":options(&rt)["configOptions"]})
-                        },
+                        if legacy { json!({}) } else { options(&rt) },
                     );
                     return;
                 }
-                let Ok(text) = prompt(&rt, &params["prompt"]) else {
-                    return invalid(&self.out, key);
+                let Ok(prompt) = prompt(&rt, &params["prompt"]) else {
+                    return error(
+                        &self.out,
+                        key,
+                        -32602,
+                        "Use text and available file links inside the trusted project.",
+                    );
                 };
                 drop(rt);
                 if let Some(t) = session.task.take() {
@@ -466,9 +549,19 @@ impl Server {
                     cancel: session.cancel.clone(),
                     decisions: self.decisions.clone(),
                 };
+                let busy = session.busy.clone();
+                busy.store(true, Ordering::Release);
                 session.task = Some(thread::spawn(move || {
                     let cancel = io.cancel.clone();
-                    let reply = shared.lock().unwrap().turn(&text, &cancel, &mut io);
+                    let reply = shared.lock().unwrap().turn_parts(
+                        &prompt.text,
+                        &prompt.typed,
+                        &prompt.references,
+                        &[],
+                        &cancel,
+                        &mut io,
+                    );
+                    busy.store(false, Ordering::Release);
                     if cancel.load(Ordering::Acquire) {
                         result(&io.out, &key, json!({"stopReason":"cancelled"}));
                     } else if let Ok(text) = reply {
@@ -529,6 +622,9 @@ pub fn run(mode: &str, effort: Option<String>) -> Result<()> {
             error(&server.out, &Value::Null, -32700, "Invalid request");
             continue;
         }
+        if data.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
         match serde_json::from_slice::<Value>(&data) {
             Ok(v) if v.is_object() => server.handle(v),
             Ok(_) => error(&server.out, &Value::Null, -32600, "Invalid request"),
@@ -543,4 +639,24 @@ pub fn run(mode: &str, effort: Option<String>) -> Result<()> {
         .join()
         .map_err(|_| anyhow::anyhow!("Output closed"))??;
     Ok(())
+}
+
+fn model_label(id: &str, display: &str) -> String {
+    static MODEL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^([A-Za-z]{2,24})[ _-]*[vV]?(\d{1,3}(?:\.\d{1,3}){0,2})(?:$|[ _-])")
+            .unwrap()
+    });
+    for name in [display, id] {
+        if !name.contains(['/', '\\'])
+            && !name.chars().any(char::is_control)
+            && let Some(c) = MODEL.captures(name.trim())
+        {
+            let mut family = c[1].to_owned();
+            family[..1].make_ascii_uppercase();
+            return format!("{family} {}", &c[2]);
+        }
+    }
+    let mut name = id.to_owned();
+    name[..1].make_ascii_uppercase();
+    name
 }

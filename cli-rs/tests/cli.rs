@@ -71,7 +71,10 @@ fn changing_server_keeps_other_settings_and_failed_input_is_inert() {
         "https://example.org"
     );
     let set = std::fs::read_to_string(&path).unwrap();
-    assert!(set.starts_with(before));
+    assert_eq!(
+        set,
+        "# preserved\nschema_version = 4\n\n[chat]\ntime_format = \"24h\"\n\n[client]\nserver_url = \"https://example.org\"\n"
+    );
     for url in [
         "http://outside.example",
         "https://user@example.org",
@@ -159,7 +162,18 @@ fn memory_preserves_account_and_outside_marker() {
     assert!(!state.join("memory.sqlite").exists());
     std::fs::create_dir_all(&state).unwrap();
     let db = rusqlite::Connection::open(state.join("memory.sqlite")).unwrap();
-    db.execute_batch("PRAGMA user_version=1; CREATE TABLE memories(id INTEGER PRIMARY KEY,text TEXT,topics TEXT,same TEXT,saved REAL,changed REAL,outside INTEGER,recalled TEXT,revision INTEGER); INSERT INTO memories VALUES(7,'red mug','kitchen','red mug',2.0,3.0,1,'',1);").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = state.join("memory.sqlite");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    db.execute_batch(include_str!("memory_schema.sql")).unwrap();
+    db.execute_batch(
+        "INSERT INTO memories VALUES(7,'red mug','kitchen','red mug',2.0,3.0,1,'',1);",
+    )
+    .unwrap();
     let item = run(dir, &["memory", "search", "mug"], 0);
     assert_eq!(item["memories"][0]["topics"], json!(["kitchen"]));
     let edited = run(dir, &["memory", "correct", "7", "green mug"], 0);

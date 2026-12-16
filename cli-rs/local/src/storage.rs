@@ -195,6 +195,13 @@ impl Dir {
         })
     }
 
+    /// Restrict a private profile directory through the already checked handle.
+    pub fn restrict(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        at::fchmod(&self.file, Mode::from_raw_mode(0o700))?;
+        Ok(())
+    }
+
     pub fn identity(&self) -> io::Result<Identity> {
         Ok(inspect(&self.file)?.id)
     }

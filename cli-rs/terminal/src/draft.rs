@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 use std::{ops::Range, path::Path, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
+pub(crate) fn large(text: &str) -> bool {
+    text.chars().nth(500).is_some() || text.lines().nth(5).is_some()
+}
+
 #[derive(Clone)]
 enum Body {
     Paste(Arc<str>),
@@ -129,19 +133,39 @@ impl Draft {
     }
     pub fn paste(&mut self, s: &str, serial: &mut usize) {
         let s = clean(&s.replace("\r\n", "\n").replace('\r', "\n"));
-        let count = s.lines().count();
-        if s.chars().count() > 500 || count > 5 {
-            *serial += 1;
-            self.mark(
-                format!(
-                    "[Pasted text #{serial} +{count} line{}]",
-                    if count == 1 { "" } else { "s" }
-                ),
-                Body::Paste(s.into()),
-            );
+        if large(&s) {
+            self.collapse(s, serial);
         } else if !s.is_empty() {
             self.insert(&s);
         }
+    }
+    fn collapse(&mut self, s: String, serial: &mut usize) {
+        let count = s.lines().count();
+        *serial += 1;
+        self.mark(
+            format!(
+                "[Pasted text #{serial} +{count} line{}]",
+                if count == 1 { "" } else { "s" }
+            ),
+            Body::Paste(s.into()),
+        );
+    }
+    pub fn combine<'a>(parts: impl Iterator<Item = &'a Draft>, serial: &mut usize) -> Self {
+        let mut joined = Self::default();
+        let mut collapsed = false;
+        let body = parts
+            .map(|d| {
+                collapsed |= !d.markers.is_empty();
+                d.expand()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if collapsed || large(&body) {
+            joined.collapse(body, serial);
+        } else {
+            joined.insert(&body);
+        }
+        joined
     }
     pub fn attach(
         &mut self,
@@ -255,7 +279,7 @@ impl Draft {
             } else {
                 display
             };
-            if line.width >= width || line.width + cells(display) > width {
+            if g != "\n" && (line.width >= width || line.width + cells(display) > width) {
                 rows.push(line);
                 line = Row::new(&" ".repeat(indent), Ink::Plain);
                 line.start = i;
@@ -315,7 +339,12 @@ impl Editor {
 
 pub(crate) fn media_path(text: &str) -> Option<(Value, bool)> {
     let text = text.trim();
-    if text.contains(['\r', '\n', '\0']) {
+    let text = text
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| text.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(text);
+    if text.chars().any(char::is_control) {
         return None;
     }
     let path = if text.starts_with("file://") {
@@ -330,7 +359,12 @@ pub(crate) fn media_path(text: &str) -> Option<(Value, bool)> {
     } else {
         Path::new(text).to_owned()
     };
-    if !path.is_absolute() || path.to_str()?.starts_with("//") || path.to_str()?.starts_with(r"\\")
+    let local = path.to_str()?;
+    if !path.is_absolute()
+        || local.starts_with("//")
+        || local.starts_with(r"\\")
+        || local.chars().any(char::is_control)
+        || clean(local) != local
     {
         return None;
     }
@@ -340,5 +374,5 @@ pub(crate) fn media_path(text: &str) -> Option<(Value, bool)> {
         "mp4" | "mov" | "m4v" | "webm" | "mkv" => true,
         _ => return None,
     };
-    Some((json!({"path":path.to_str()?}), video))
+    Some((json!({"path":local}), video))
 }

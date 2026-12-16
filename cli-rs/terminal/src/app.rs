@@ -1,7 +1,8 @@
 use crate::{
-    draft::{Draft, media_path},
+    draft::{Draft, large, media_path},
     field,
     history::{History, Role, timing},
+    input::{Recall, ptt_key, session_title},
     menu::{Action, Config, Picker},
     platform::{self, Local, Tasks},
     status::{MODES, mode},
@@ -66,7 +67,7 @@ fn commands(data: &Value) -> Vec<(String, String)> {
         commands.push((name, clean(hint)));
     }
     if commands.is_empty() {
-        return COMMANDS
+        commands = COMMANDS
             .iter()
             .map(|&(a, b)| (a.into(), b.into()))
             .collect();
@@ -77,6 +78,9 @@ fn commands(data: &Value) -> Vec<(String, String)> {
         {
             commands.push((name.into(), desc.into()));
         }
+    }
+    if data["no_voice"] == true {
+        commands.retain(|(name, _)| name != "/wake");
     }
     commands
 }
@@ -89,7 +93,7 @@ pub(crate) fn initial(data: &Value) -> Value {
 
 fn merge(data: &mut Value, event: &Value) {
     for (k, v) in event.as_object().into_iter().flatten() {
-        if matches!(k.as_str(), "type" | "history") {
+        if matches!(k.as_str(), "type" | "history" | "input_history") {
             continue;
         }
         data[k] = match (k.as_str(), v) {
@@ -108,38 +112,86 @@ fn merge(data: &mut Value, event: &Value) {
         data["while_working"] = json!(setting);
     }
 }
-pub(crate) fn ptt_key(data: &Value) -> char {
-    field(data, "ptt_key")
-        .strip_prefix("c-")
-        .filter(|s| s.len() == 1)
-        .and_then(|s| s.chars().next())
-        .filter(char::is_ascii_lowercase)
-        .unwrap_or('g')
+fn help_entries(data: &Value) -> Vec<(String, String)> {
+    let mut lines = vec![("Commands".into(), String::new())];
+    lines.extend(commands(data));
+    lines.push(("Permissions".into(), String::new()));
+    for (_, label, desc) in MODES {
+        lines.push((label.into(), desc.into()));
+    }
+    if data["plain"] == true {
+        lines.push(("Input".into(), String::new()));
+        lines.push((
+            "ENTER".into(),
+            "Send a line. Type a number to choose an item or 0 to cancel.".into(),
+        ));
+        return lines;
+    }
+    lines.push(("Keys".into(), String::new()));
+    lines.push((
+        "ENTER".into(),
+        "Send · ALT+ENTER, SHIFT+ENTER or \\+ENTER for a new line".into(),
+    ));
+    lines.push((
+        "TAB".into(),
+        "Complete a command or @file · ESC dismisses suggestions".into(),
+    ));
+    lines.push((
+        "↑↓".into(),
+        "Recall previous input or move through suggestions".into(),
+    ));
+    if mode(data) != 5 {
+        lines.push(("SHIFT+TAB".into(), "Cycle permissions".into()));
+    }
+    if data["no_voice"] != true {
+        lines.push((ptt_key(data).label, "Start or stop dictation".into()));
+    }
+    let paste = if data["attachments"] == false {
+        "Paste text"
+    } else {
+        "Paste text, an image or a video"
+    };
+    lines.push(("CTRL+V".into(), paste.into()));
+    lines.push(("CTRL+O".into(), "Toggle tool details".into()));
+    lines.push(("!cmd".into(), "Run a shell command".into()));
+    lines.push((
+        "PGUP / PGDN".into(),
+        "Scroll · CTRL+END returns to the latest reply".into(),
+    ));
+    lines.push((
+        "Drag".into(),
+        "Copy a selection · SHIFT+drag uses terminal selection".into(),
+    ));
+    lines.push((
+        "CTRL+C".into(),
+        "Clear the draft or press twice to exit".into(),
+    ));
+    lines.push(("While working".into(), String::new()));
+    lines.push(("ENTER".into(), field(data, "while_working").into()));
+    lines.push((
+        "CTRL+S / CTRL+Q".into(),
+        "Steer or queue · ↑ edits a pending message".into(),
+    ));
+    lines.push((
+        "CTRL+ENTER".into(),
+        "Send now · CTRL+X CTRL+S also works".into(),
+    ));
+    lines.push(("ESC".into(), "Cancel the current turn".into()));
+    lines
 }
 
 pub(crate) fn help(data: &Value) -> String {
-    let mut lines = vec!["Commands".to_string()];
-    lines.extend(
-        commands(data)
-            .into_iter()
-            .map(|(a, b)| format!("{a:14}  {b}")),
-    );
-    lines.push("\nPermissions".into());
-    lines.extend(
-        MODES
-            .iter()
-            .map(|(_, label, desc)| format!("{label:18}  {desc}")),
-    );
-    lines.push(format!(
-        concat!(
-            "\nENTER send · ALT+ENTER, SHIFT+ENTER or \\+ENTER newline · TAB complete · ",
-            "SHIFT+TAB permissions · CTRL+{} dictation · CTRL+V paste · ESC cancel · ",
-            "CTRL+O tool details · !cmd shell\nPGUP/PGDN scroll · CTRL+END jump to bottom · ",
-            "drag to copy · SHIFT+drag terminal selection\nWhile working   ENTER {} · ",
-            "CTRL+S steer · CTRL+Q queue · CTRL+ENTER or CTRL+X CTRL+S send now · ↑ edit pending message"
-        ), ptt_key(data).to_ascii_uppercase(), field(data,"while_working")
-    ));
-    lines.join("\n")
+    help_entries(data)
+        .into_iter()
+        .map(|(key, detail)| {
+            if detail.is_empty() {
+                key
+            } else {
+                format!("{key}  {detail}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub(crate) enum Panel {
@@ -202,6 +254,7 @@ pub(crate) struct App {
     pub draft: Draft,
     pub busy: Option<Busy>,
     pub panel: Option<Panel>,
+    model_config: Option<Config>,
     pub hint: Option<(String, Instant)>,
     pub exiting: Option<Instant>,
     pub done: bool,
@@ -214,8 +267,8 @@ pub(crate) struct App {
     tx: Sender<Value>,
     pastes: usize,
     media: usize,
-    history_input: VecDeque<Draft>,
-    recall: Option<(usize, Draft)>,
+    recall: Recall,
+    pub renaming: bool,
     token: Option<Range<usize>>,
     chord: Option<Instant>,
     commands: Vec<(String, String)>,
@@ -227,27 +280,6 @@ impl App {
         let data = initial(&initial_data);
         let mut history = History::default();
         history.load(&initial_data["history"]);
-        let mut history_input = VecDeque::new();
-        for item in initial_data["history"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice)
-            .iter()
-            .rev()
-            .take(200)
-            .rev()
-        {
-            if field(item, "role") == "user" {
-                let content = field(item, "content");
-                if masked(content) == content
-                    && !content.contains("[Image #")
-                    && !content.contains("[Video #")
-                {
-                    let mut draft = Draft::default();
-                    draft.insert(content);
-                    history_input.push_back(draft);
-                }
-            }
-        }
         Self {
             commands: commands(&data),
             data,
@@ -255,6 +287,7 @@ impl App {
             draft: Draft::default(),
             busy: None,
             panel: None,
+            model_config: None,
             hint: None,
             exiting: None,
             done: false,
@@ -267,8 +300,8 @@ impl App {
             tx,
             pastes: 0,
             media: 0,
-            history_input,
-            recall: None,
+            recall: Recall::new(&initial_data),
+            renaming: false,
             token: None,
             chord: None,
             loading: VecDeque::new(),
@@ -278,6 +311,13 @@ impl App {
     pub fn send(&mut self, event: Value) {
         if self.tx.send(event).is_err() {
             self.done = true;
+        }
+    }
+    pub fn remember(&mut self, draft: Draft) {
+        if !self.done
+            && let Some(event) = self.recall.accept(draft)
+        {
+            self.send(event);
         }
     }
     pub fn quit(&mut self) {
@@ -307,7 +347,6 @@ impl App {
     }
     fn finish(&mut self) {
         self.busy = None;
-        self.pending.clear();
         if self.approval() {
             self.panel = None;
         }
@@ -316,6 +355,9 @@ impl App {
     pub fn receive(&mut self, event: Value) {
         let text = field(&event, "text");
         let kind = field(&event, "type");
+        if matches!(kind, "error" | "notice" | "answer") || event["busy"] == false {
+            self.model_config = None;
+        }
         match kind {
             "exit" => self.done = true,
             "status" => {
@@ -325,6 +367,11 @@ impl App {
                     && event["session_id"] != self.data["session_id"];
                 if replace || new_id {
                     self.history.load(&event["history"]);
+                    self.pending.clear();
+                    if self.renaming {
+                        self.renaming = false;
+                        self.draft = Draft::default();
+                    }
                     self.finish();
                     self.pointer = Default::default();
                     self.panel = None;
@@ -349,13 +396,31 @@ impl App {
                 {
                     self.loading.retain(|s| *s != "/status");
                 }
+                let project_changed = ["trusted", "folder"]
+                    .iter()
+                    .any(|&key| !event[key].is_null() && event[key] != self.data[key]);
                 merge(&mut self.data, &event);
-                if !event["slash_commands"].is_null() {
+                let commands_changed =
+                    !event["slash_commands"].is_null() || !event["no_voice"].is_null();
+                if commands_changed {
                     self.commands = commands(&self.data);
+                }
+                if project_changed || commands_changed {
+                    self.suggest();
                 }
             }
             "approval" | "picker" => {
-                let picker = Picker::request(&event);
+                let mut picker = Picker::request(&event);
+                if kind == "picker"
+                    && self.model_config.is_some()
+                    && event["selected"].is_null()
+                    && let Some(i) = picker
+                        .choices
+                        .iter()
+                        .position(|s| s == field(&self.data, "model"))
+                {
+                    picker.selected = i;
+                }
                 if self.approval() || picker.choices.is_empty() {
                     if let Action::Reply(reply) = picker.decline() {
                         self.send(reply);
@@ -432,10 +497,20 @@ impl App {
             }
             "accepted" => {
                 if let Some(i) = self.pending.iter().position(|(_, d)| d.expand() == text) {
-                    self.pending.remove(i);
+                    let (_, draft) = self.pending.remove(i);
+                    let shown = masked(text);
+                    let label = if shown == text {
+                        draft.text.trim()
+                    } else {
+                        &shown
+                    };
+                    self.history.push(Role::Info, &format!("↳ You · {label}"));
+                    self.remember(draft);
+                } else {
+                    // Voice input has no corresponding editor draft.
+                    self.history
+                        .push(Role::Info, &format!("↳ You · {}", masked(text)));
                 }
-                self.history
-                    .push(Role::Info, &format!("↳ You · {}", masked(text)));
             }
             _ => {}
         }
@@ -456,8 +531,16 @@ impl App {
         }
     }
     fn attach(&mut self, source: Value, video: bool, size: usize) {
+        if self.renaming {
+            self.say("Enter a text name.");
+            return;
+        }
         if self.data["attachments"] == false {
-            self.say("Media attachments are unavailable in this session.");
+            if let Some(path) = source["path"].as_str() {
+                self.paste(path);
+            } else {
+                self.say("Media attachments are unavailable in this session.");
+            }
             return;
         }
         if let Err(msg) = self.draft.attach(source, video, size, &mut self.media) {
@@ -470,7 +553,13 @@ impl App {
         if self.panel.is_some() {
             return;
         }
-        if let Some((path, video)) = media_path(s) {
+        if self.renaming && !large(s) {
+            self.draft.insert(&session_title(s));
+            self.edited();
+        } else if !self.renaming
+            && self.data["attachments"] != false
+            && let Some((path, video)) = media_path(s)
+        {
             self.attach(path, video, 0);
         } else {
             self.draft.paste(s, &mut self.pastes);
@@ -478,16 +567,16 @@ impl App {
         }
     }
     pub fn edited(&mut self) {
-        self.recall = None;
+        self.recall.edited();
         self.exiting = None;
         self.hint = None;
-        self.pointer.clear_history();
+        self.pointer = Default::default();
         self.suggest();
     }
     fn suggest(&mut self) {
         self.suggestions.clear();
         self.selected = 0;
-        if self.busy.is_some() {
+        if self.busy.is_some() || self.renaming {
             return;
         }
         self.token = self.draft.token();
@@ -520,7 +609,9 @@ impl App {
         if let (Some(token), Some((name, _))) =
             (self.token.take(), self.suggestions.get(self.selected))
         {
+            self.recall.edited();
             self.draft.replace(token, name);
+            self.pointer = Default::default();
             if space {
                 self.draft.insert(" ");
             }
@@ -532,6 +623,12 @@ impl App {
         if self.loading.contains(&cmd) {
             return;
         }
+        if cmd == "/usage" {
+            self.data["usage_text"] = Value::Null;
+            self.data["usage"] = Value::Null;
+        } else {
+            self.data["status_text"] = Value::Null;
+        }
         self.loading.push_back(cmd);
         self.send(json!({"type":"submit","text":cmd}));
     }
@@ -542,17 +639,48 @@ impl App {
                 self.fetch(cmd);
                 return;
             }
-            Action::Reply(reply) => self.send(reply),
+            Action::Reply(reply) => {
+                let restore = reply["type"] == "choice" && reply["choice"].is_null();
+                if reply["type"] == "choice"
+                    && let Some(config) = self.model_config.take()
+                    && restore
+                {
+                    self.panel = Some(Panel::Settings(config));
+                    self.pointer = Default::default();
+                    self.send(reply);
+                    return;
+                }
+                self.send(reply);
+            }
             Action::Step(i) => self.history.step(i),
-            Action::Submit(cmd) => self.send(json!({"type":"submit","text":cmd})),
+            Action::Submit(cmd) => {
+                if cmd == "/model"
+                    && let Some(Panel::Settings(config)) = self.panel.take()
+                {
+                    self.model_config = Some(config);
+                }
+                self.send(json!({"type":"submit","text":cmd}));
+            }
             Action::Close => {}
         }
         self.panel = None;
         self.pointer = Default::default();
     }
+    fn rename(&mut self, cancel: bool) {
+        self.renaming = false;
+        if !cancel && !session_title(&self.draft.expand()).is_empty() {
+            // Keep paste ownership so a shortened title cannot accidentally
+            // make a large paste eligible for persistent input history.
+            self.draft.replace(0..0, "/rename ");
+            self.submit();
+        } else {
+            self.draft = Draft::default();
+            self.edited();
+        }
+    }
     fn submit(&mut self) {
         self.complete(false);
-        let text = self.draft.expand();
+        let mut text = self.draft.expand();
         let attached = self.draft.has_media();
         if attached && self.data["vision"] == false {
             self.say("This model cannot read images. Choose another model.");
@@ -565,19 +693,30 @@ impl App {
         if text.is_empty() && !attached {
             return;
         }
+        if text == "/rename" {
+            self.renaming = true;
+            self.draft = Draft::default();
+            self.edited();
+            return;
+        }
+        if let Some(arg) = text
+            .strip_prefix("/rename")
+            .and_then(|arg| arg.strip_prefix(char::is_whitespace))
+        {
+            let title = session_title(arg);
+            if title.is_empty() {
+                self.say("Enter a session name.");
+                return;
+            }
+            text = format!("/rename {title}");
+        }
         let draft = std::mem::take(&mut self.draft);
         let sanitized = masked(&text);
-        let shown = if sanitized == text {
+        let shown = if sanitized == text && !text.starts_with("/rename ") {
             draft.text.trim()
         } else {
             sanitized.as_str()
         };
-        if !attached && sanitized == text {
-            self.history_input.push_back(draft.clone());
-            if self.history_input.len() > 200 {
-                self.history_input.pop_front();
-            }
-        }
         self.edited();
         self.history.follow();
         let slash = text.starts_with('/');
@@ -590,7 +729,11 @@ impl App {
             shown,
         );
         match text.as_str() {
-            "/help" => self.history.push(Role::Info, &help(&self.data)),
+            "/help" => {
+                for (key, detail) in help_entries(&self.data) {
+                    self.history.help(key, detail);
+                }
+            }
             "/config" | "/options" => self.panel = Some(Panel::Settings(Config::new(1))),
             "/status" | "/usage" => {
                 let tab = if text == "/status" { 0 } else { 2 };
@@ -611,9 +754,12 @@ impl App {
                     self.history.steps.clear();
                     self.begin();
                 }
-                self.send(draft.message("submit"));
+                let mut event = draft.message("submit");
+                event["text"] = json!(text);
+                self.send(event);
             }
         }
+        self.remember(draft);
     }
     fn can_follow(&self) -> bool {
         if self.draft.has_media() {
@@ -628,15 +774,19 @@ impl App {
         }
         let include = self.can_follow();
         if kind == "interrupt" {
-            let mut texts: Vec<_> = self.pending.iter().map(|(_, d)| d.expand()).collect();
-            if include {
-                texts.push(self.draft.expand());
-            }
-            if texts.is_empty() {
+            if self.pending.is_empty() && !include {
                 return;
             }
+            let combined = Draft::combine(
+                self.pending
+                    .iter()
+                    .map(|(_, d)| d)
+                    .chain(include.then_some(&self.draft)),
+                &mut self.pastes,
+            );
             self.pending.clear();
-            self.send(json!({"type":"interrupt","text":texts.join("\n"),"includes_pending":true}));
+            self.send(json!({"type":"interrupt","text":combined.expand(),"includes_pending":true}));
+            self.pending.push((kind.into(), combined));
             self.begin().cancelled = true;
         } else if include {
             let front = kind == "steer" && self.history.streaming();
@@ -667,13 +817,11 @@ impl App {
         if self.draft.has_media() {
             return "Attachment draft · send when idle".into();
         }
-        if let Some((kind, d)) = self.pending.last() {
-            let label = if kind == "queue" {
-                format!("Queued {}", self.pending.len())
-            } else {
-                "Steering".into()
-            };
-            return format!("{label} · {}", masked(&d.text));
+        if let Some((_, d)) = self.pending.iter().rfind(|(kind, _)| kind == "steer") {
+            return format!("Steering · {}", masked(&d.text));
+        }
+        if let Some((_, d)) = self.pending.first() {
+            return format!("Queued {} · {}", self.pending.len(), masked(&d.text));
         }
         if self.draft.text.is_empty() {
             return self.busy.as_ref().map(Busy::details).unwrap_or_default();
@@ -693,25 +841,25 @@ impl App {
         format!("ENTER {mode} · CTRL+ENTER send now · {other}")
     }
     fn recall(&mut self, down: bool) {
-        if self.busy.is_some() {
-            if !down
-                && self.draft.text.is_empty()
-                && let Some((kind, draft)) = self.pending.pop()
-            {
-                self.send(json!({"type":"recall","kind":kind,"text":draft.expand()}));
-                self.draft = draft;
-            }
+        if self.renaming || self.busy.as_ref().is_some_and(|b| b.cancelled) {
             return;
         }
-        let count = self.history_input.len();
-        let (i, original) = self
-            .recall
-            .get_or_insert_with(|| (count, self.draft.clone()));
-        *i = i
-            .saturating_add_signed(if down { 1 } else { -1 })
-            .min(count);
-        self.draft = self.history_input.get(*i).unwrap_or(original).clone();
-        self.suggest();
+        self.pointer = Default::default();
+        if !down && self.draft.text.is_empty() && !self.pending.is_empty() {
+            let i = self
+                .pending
+                .iter()
+                .rposition(|(kind, _)| kind == "steer")
+                .unwrap_or(self.pending.len() - 1);
+            let (kind, draft) = self.pending.remove(i);
+            self.send(json!({"type":"recall","kind":kind,"text":draft.expand()}));
+            self.draft = draft;
+            self.edited();
+        } else if self.busy.is_none() {
+            self.recall.browse(&mut self.draft, down);
+            // Keep Up/Down for recall, even when the recalled text is a slash command.
+            self.suggestions.clear();
+        }
     }
     fn cancel(&mut self) {
         if let Some(b) = &mut self.busy
@@ -741,8 +889,32 @@ impl App {
         let chord = self.chord.take().is_some_and(|time| time > Instant::now());
         let busy = self.busy.is_some();
         let code = key.code;
+        if self.renaming {
+            match code {
+                K::Esc | K::Enter | K::Char('c' | 'd')
+                    if code == K::Esc || (code == K::Enter && mods.is_empty()) || ctrl =>
+                {
+                    self.rename(code != K::Enter);
+                    return;
+                }
+                K::Enter | K::BackTab | K::Tab => return,
+                _ => {}
+            }
+        }
+        let shortcut = ptt_key(&self.data);
         let page = height.saturating_sub(1).max(1) as isize;
         match code {
+            _ if code == shortcut.code && mods == shortcut.mods && !self.renaming => {
+                if key.kind != KeyEventKind::Press {
+                    return;
+                }
+                if self.data["no_voice"] == true {
+                    self.say("Voice is disabled for this session.");
+                } else {
+                    self.send(json!({"type":"ptt"}));
+                }
+                return;
+            }
             K::End if ctrl => {
                 self.history.follow();
                 return;
@@ -754,14 +926,6 @@ impl App {
             }
             K::Char('o') if ctrl => {
                 self.history.toggle(None);
-                return;
-            }
-            K::Char(c) if ctrl && c == ptt_key(&self.data) => {
-                if self.data["no_voice"] == true {
-                    self.say("Voice is disabled for this session.");
-                } else {
-                    self.send(json!({"type":"ptt"}));
-                }
                 return;
             }
             K::Char('v') if ctrl => {
@@ -788,6 +952,8 @@ impl App {
             K::Esc => {
                 if busy {
                     self.cancel();
+                } else if self.data["ptt_recording"] == true {
+                    self.send(json!({"type":"cancel"}));
                 } else {
                     self.suggestions.clear();
                 }

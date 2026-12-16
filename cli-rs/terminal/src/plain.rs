@@ -1,7 +1,9 @@
 //! Line-oriented alternative for redirected output and screen readers.
 use crate::{
     app::{App, help},
+    draft::{Draft, large},
     field,
+    input::session_title,
     menu::{Action, Config, Picker},
     status::banner,
     text::{clean, masked},
@@ -40,6 +42,28 @@ fn choose(
         .unwrap_or(0))
 }
 
+fn pick(
+    event: &Value,
+    reader: &mut impl BufRead,
+    out: &mut impl Write,
+    interactive: bool,
+) -> io::Result<Action> {
+    let picker = Picker::request(event);
+    if picker.approval() && (!interactive || picker.title.trim().is_empty()) {
+        writeln!(out, "Approval declined. Interactive review is required.")?;
+        return Ok(picker.decline());
+    }
+    let n = choose(reader, out, picker.plain())?;
+    Ok(picker.number(n))
+}
+
+fn transcript(app: &App, out: &mut impl Write) -> io::Result<()> {
+    for row in app.history.plain(field(&app.data, "time_format")) {
+        writeln!(out, "{row}")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn run(
     initial: Value,
     tx: Sender<Value>,
@@ -49,21 +73,64 @@ pub(crate) fn run(
     interactive: bool,
 ) -> io::Result<()> {
     let mut app = App::new(initial, tx);
+    app.data["plain"] = json!(true);
     for line in banner(&app.data, 160) {
         writeln!(out, "{}", line.text())?;
     }
-    for row in app.history.permanent(100, field(&app.data, "time_format")) {
-        writeln!(out, "{}", row.text())?;
+    // The core cannot start the first turn until it has checked the folder.
+    // Never mistake the number typed for this prompt for a chat submission.
+    while app.data["trusted"] == false {
+        let Ok(event) = rx.recv() else { return Ok(()) };
+        match field(&event, "type") {
+            "approval" => {
+                app.act(pick(&event, &mut reader, &mut out, interactive)?);
+                if !interactive || app.done {
+                    return Ok(());
+                }
+            }
+            "status" => app.receive(event),
+            "notice" => writeln!(out, "{}", clean(field(&event, "text")))?,
+            "error" => {
+                writeln!(out, "Error: {}", clean(field(&event, "text")))?;
+                return Ok(());
+            }
+            "exit" => return Ok(()),
+            _ => {}
+        }
     }
-    while let Some(mut text) = input(&mut reader, &mut out, "❯ ")? {
+    transcript(&app, &mut out)?;
+    let mut trailing_idle = false;
+    while let Some(mut text) = input(&mut reader, &mut out, "You > ")? {
+        let mut persist = interactive;
+        let mut original = Draft::default();
+        original.insert(&text);
         match text.as_str() {
             "" => continue,
             "/exit" => break,
+            "/rename" => {
+                let Some(name) = input(&mut reader, &mut out, "Session name > ")? else {
+                    break;
+                };
+                let title = session_title(&name);
+                if title.is_empty() {
+                    continue;
+                }
+                persist &= !large(&name);
+                text = format!("/rename {title}");
+                original = Draft::default();
+                original.insert(&text);
+            }
             "/help" => {
                 writeln!(out, "{}", help(&app.data))?;
+                if interactive {
+                    app.remember(original);
+                }
                 continue;
             }
             "/steps" => {
+                if interactive {
+                    app.remember(original);
+                }
                 if app.history.steps.is_empty() {
                     writeln!(out, "No tool results in the last turn.")?;
                     continue;
@@ -75,7 +142,7 @@ pub(crate) fn run(
                     let (title, detail) = &app.history.steps[i];
                     writeln!(out, "{title}")?;
                     for (n, line) in detail.lines().enumerate() {
-                        writeln!(out, "{:>4} │ {line}", n + 1)?;
+                        writeln!(out, "{:>4}  {line}", n + 1)?;
                     }
                 }
                 continue;
@@ -108,7 +175,11 @@ pub(crate) fn run(
             app.history.steps.clear();
         }
         app.send(json!({"type":"submit","text":text}));
+        if persist {
+            app.remember(original);
+        }
         let mut partial = String::new();
+        let mut started = false;
         while !app.done {
             let Ok(event) = rx.recv() else {
                 return Ok(());
@@ -118,42 +189,70 @@ pub(crate) fn run(
             match kind {
                 "exit" => return Ok(()),
                 "approval" | "picker" => {
-                    let picker = Picker::request(&event);
-                    let answer = if picker.approval() && !interactive {
-                        writeln!(out, "Approval declined. Interactive input is required.")?;
-                        picker.decline()
-                    } else {
-                        let n = choose(&mut reader, &mut out, picker.plain())?;
-                        picker.number(n)
-                    };
-                    app.act(answer);
+                    app.act(pick(&event, &mut reader, &mut out, interactive)?);
                 }
                 "status" => {
-                    let finished = slash || event["busy"] == false;
+                    started |= event["busy"] == true;
+                    // A previous slash command can leave an idle notification
+                    // in the channel. Never consume it as the next report.
+                    let idle = event["busy"] == false;
+                    let stale = idle && !started && trailing_idle;
+                    let replace = event["history"].is_array();
+                    if idle || started {
+                        trailing_idle = false;
+                    }
+                    let finished = !stale
+                        && match report {
+                            Some(2) => {
+                                event["usage"].is_object() || event["usage_text"].is_string()
+                            }
+                            Some(_) => {
+                                event["status_text"].is_string() || event["session_id"].is_string()
+                            }
+                            None if slash => event["busy"] != true,
+                            None => idle,
+                        };
                     app.receive(event);
-                    if let Some(tab) = report {
+                    if replace {
+                        transcript(&app, &mut out)?;
+                    }
+                    if finished && let Some(tab) = report {
                         for row in crate::status::panel(&app.data, tab, 80) {
                             writeln!(out, "{}", row.text())?;
                         }
                     }
                     if finished {
+                        trailing_idle = slash && !idle;
+                        if !partial.is_empty() {
+                            writeln!(out, "Jarvis > {}", clean(&partial))?;
+                        }
                         break;
                     }
                 }
-                "delta" => partial.push_str(text),
+                "delta" => {
+                    started = true;
+                    partial.push_str(text);
+                }
                 "progress" | "notice" => {
-                    writeln!(out, "· {}", clean(text))?;
+                    started |= kind == "progress";
+                    writeln!(out, "{}", clean(text))?;
                     if slash && kind == "notice" {
+                        trailing_idle = true;
                         break;
                     }
                 }
                 "tool" => {
-                    writeln!(out, "▸ {}", masked(text))?;
+                    started = true;
+                    writeln!(out, "Tool > {}", masked(text))?;
                     app.history.tool(text, field(&event, "detail"));
                 }
                 "error" => {
                     if !partial.is_empty() {
-                        writeln!(out, "● {}\n· Interrupted · partial reply", clean(&partial))?;
+                        writeln!(
+                            out,
+                            "Jarvis > {}\nInterrupted · partial reply",
+                            clean(&partial)
+                        )?;
                     }
                     writeln!(out, "Error: {}", clean(text))?;
                     break;
@@ -161,7 +260,7 @@ pub(crate) fn run(
                 "answer" => {
                     let answer = if text.is_empty() { &partial } else { text };
                     if !answer.is_empty() {
-                        writeln!(out, "● {}", clean(answer))?;
+                        writeln!(out, "Jarvis > {}", clean(answer))?;
                     }
                     break;
                 }

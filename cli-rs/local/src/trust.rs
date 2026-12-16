@@ -80,7 +80,10 @@ fn update(path: &str, state: &Path, add: bool) -> io::Result<bool> {
         set.remove(path)
     };
     if changed {
-        dir.private(TRUST, &serde_json::to_vec(&json!({"folders":set}))?)?;
+        dir.restrict()?;
+        let mut data = serde_json::to_vec_pretty(&json!({"folders":set}))?;
+        data.push(b'\n');
+        dir.private(TRUST, &data)?;
     }
     Ok(changed)
 }

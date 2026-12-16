@@ -171,6 +171,7 @@ fn parse(script: &str, check: bool) -> Result<Vec<Stage>> {
 
 #[derive(Default)]
 struct Inventory {
+    pages: BTreeMap<String, (storage::Identity, u64)>,
     files: BTreeMap<String, String>,
     incomplete: bool,
     cut: bool,
@@ -236,6 +237,10 @@ impl Local {
                         pending.push(path);
                     } else {
                         inv.incomplete |= !i.regular;
+                        if name == "index.html" && i.regular {
+                            inv.pages
+                                .insert(self.label(&path).replace('\\', "/"), (i.id, i.size));
+                        }
                         inv.files.insert(self.label(&path), i.revision);
                     }
                 } else {
@@ -441,6 +446,7 @@ impl Local {
             self.inventory(&AtomicBool::new(false))
         } else {
             Inventory {
+                pages: BTreeMap::new(),
                 incomplete: true,
                 cut: true,
                 ..Default::default()
@@ -494,6 +500,15 @@ impl Local {
         ));
         if gaps {
             note.push_str(" Inventory incomplete.");
+        }
+        if check && status == "ok" && !old.cut && !new.cut {
+            let builds: Vec<_> = new
+                .pages
+                .iter()
+                .filter(|(path, identity)| old.pages.get(*path) != Some(*identity))
+                .filter_map(|(path, _)| path.strip_suffix("/index.html"))
+                .collect();
+            result["builds"] = json!(builds);
         }
         result["note"] = json!(note);
         result["changes"] = json!(changed.len());

@@ -66,12 +66,12 @@ impl App {
         let panel = self.panel.is_some();
         let approval = self.approval();
         let rules = h >= 6 && (!approval || h >= 8);
-        let bottom = usize::from(h >= 2);
+        let bottom = usize::from(h >= 2 && !(panel && h <= 2));
         let extra = bottom + if rules { 3 } else { 0 };
         let top = if h >= 12 { 4 } else { 0 };
         let available = h.saturating_sub(top + extra);
         let count = if panel {
-            1
+            usize::from(available >= 2 && (rules || h >= 5))
         } else {
             editor
                 .rows
@@ -204,7 +204,12 @@ impl App {
         if rules {
             rows.push(Row::new(&"─".repeat(w), Ink::Rule));
         }
-        if bottom == 1 {
+        if bottom == 1 && self.renaming && !panel {
+            rows.push(crate::menu::hints(
+                "Session name  ENTER save  ESC cancel",
+                w,
+            ));
+        } else if bottom == 1 {
             let label = self
                 .busy
                 .as_ref()
@@ -218,7 +223,7 @@ impl App {
             rows.push(footer);
         }
         self.pointer.highlight(&mut rows);
-        let cursor = (!panel).then(|| {
+        let cursor = (!panel && self.draft.range().is_empty()).then(|| {
             (
                 input.start + editor.cursor.0 - first,
                 editor.cursor.1.min(w - 1),
