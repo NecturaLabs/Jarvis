@@ -15,11 +15,30 @@ if [[ ${target} == *-windows-msvc ]]; then
   LOCALAPPDATA=$(cygpath -w "${HOME}")
   export LOCALAPPDATA
   exe="${HOME}/Jarvis-RS/bin/jarvis-rs.exe"
-  powershell.exe -NoProfile -NonInteractive -File "${dist}/1/install.ps1" -Offline "${dist}/1" -NoModifyPath
+  # An emulated shell can report the wrong CPU. The installer must still
+  # find the one native launcher in this signed distribution.
+  other=AMD64
+  if [[ ${target} == x86_64-* ]]; then other=ARM64; fi
+  PROCESSOR_ARCHITECTURE="${other}" PROCESSOR_ARCHITEW6432="${other}" \
+    powershell.exe -NoProfile -NonInteractive -File "${dist}/1/install.ps1" -Offline "${dist}/1" -NoModifyPath
 else
   exe="${HOME}/.jarvis-rs/bin/jarvis-rs"
   sh "${dist}/1/install.sh" --offline "${dist}/1" --no-modify-path
 fi
+# A partial download must leave build 1 selected and build 2 eligible.
+partial="${work}/partial"
+cp -R "${dist}/2" "${partial}"
+archives=("${partial}"/sha256/*/"jarvis-${target}.tar.gz")
+[[ ${#archives[@]} == 1 && -s ${archives[0]} ]]
+head -c 128 "${archives[0]}" >"${work}/prefix"
+mv "${work}/prefix" "${archives[0]}"
+if "${exe}" --agent update --offline "${partial}" >"${work}/failed"; then
+  echo 'Unexpected success with a truncated release.' >&2
+  exit 1
+fi
+grep -F '"ok":false' "${work}/failed"
+"${exe}" --agent update --offline "${dist}/1" | grep -F '"build":1'
+"${exe}" --version
 "${exe}" --agent update --offline "${dist}/2" | grep -F '"updated":true'
 "${exe}" rollback | grep -F 'build 1'
 "${exe}" --agent update --offline "${dist}/2" | grep -F '"updated":false'

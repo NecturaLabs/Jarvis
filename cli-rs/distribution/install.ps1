@@ -3,11 +3,12 @@ param([string]$Offline, [switch]$Migrate, [switch]$NoModifyPath, [switch]$Login)
 & {
     $ErrorActionPreference = 'Stop'
     $sourceUrl = '@SOURCE@'
-    $arch = $env:PROCESSOR_ARCHITECTURE
-    if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
+    # Git Bash and other emulated shells can pass their own architecture.
+    $arch = Get-CimInstance -ClassName Win32_Processor -Property Architecture |
+        Select-Object -First 1 -ExpandProperty Architecture
     switch ($arch) {
-        'AMD64' { $target = 'x86_64-pc-windows-msvc'; $hash = '@x86_64-pc-windows-msvc@' }
-        'ARM64' { $target = 'aarch64-pc-windows-msvc'; $hash = '@aarch64-pc-windows-msvc@' }
+        9  { $target = 'x86_64-pc-windows-msvc'; $hash = '@x86_64-pc-windows-msvc@' }
+        12 { $target = 'aarch64-pc-windows-msvc'; $hash = '@aarch64-pc-windows-msvc@' }
         default { throw 'This Jarvis installer needs Windows on x64 or ARM64.' }
     }
     if ($hash -cnotmatch '^[0-9a-f]{64}$') { throw 'Missing launcher pin for this platform.' }

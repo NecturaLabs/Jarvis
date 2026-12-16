@@ -54,6 +54,10 @@ pull request. To test the distribution crate without the real client, build
 The Windows runner must build the launcher and client with the static MSVC
 runtime. Run `bash check-runtime.sh` from `cli-rs` once per executable, passing its path. The offline
 test disables registry changes. On Unix it edits only its temporary home.
+The Windows installer reads the host CPU architecture from `Win32_Processor`.
+The upgrade check supplies conflicting shell variables to exercise that choice.
+On each platform the check truncates a copy of the second archive, verifies
+that the first build still runs, then installs the intact second build.
 
 ### Check Windows user PATH in a disposable VM
 
