@@ -1,0 +1,82 @@
+use crate::{Error, Local, Result, inert, storage, trust};
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub const SYSTEM: &str = include_str!("../guides/system.md");
+
+fn preferences(folder: &Path) -> std::io::Result<String> {
+    let Some((bytes, _)) = storage::absent(storage::read(&folder.join("AGENTS.md"), 8192))? else {
+        return Ok(String::new());
+    };
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| storage::invalid())?
+        .trim_start_matches('\u{feff}')
+        .trim();
+    if text.contains('\0') {
+        return Err(storage::invalid());
+    }
+    if text.starts_with("<!--") && text.find("-->") == Some(text.len() - 3) {
+        return Ok(String::new());
+    }
+    Ok(inert(text))
+}
+
+impl Local {
+    /// Read only the client's own config and the exact, explicitly trusted project.
+    pub fn preferences(&self) -> Value {
+        let mut warnings = vec![];
+        let mut load = |folder: &Path, kind: &str| {
+            preferences(folder).unwrap_or_else(|_| {
+                warnings.push(format!("Skipped unsafe or unreadable {kind} preferences."));
+                String::new()
+            })
+        };
+        let user = trust::homes()
+            .0
+            .map(|home| load(&home.join("jarvis"), "user"))
+            .unwrap_or_default();
+        let project = if self.trusted() && !self.protected(&self.root) {
+            let text = load(&self.root.join(".jarvis"), "project");
+            if self.trusted() { text } else { String::new() }
+        } else {
+            String::new()
+        };
+        json!({"user":user,"project":project,"warnings":warnings})
+    }
+}
+
+pub fn read(args: &Value, budget: usize) -> Result<Value> {
+    let mut parts = vec![match args["id"].as_str() {
+        Some("project_repair") => include_str!("../guides/project_repair.md"),
+        Some("frontend_design") => include_str!("../guides/frontend_design.md"),
+        Some("linting") => include_str!("../guides/linting.md"),
+        Some("documentation") => include_str!("../guides/documentation.md"),
+        Some("rendered_ui") => include_str!("../guides/rendered_ui.md"),
+        _ => return Err(Error::invalid("Choose a built-in guide.")),
+    }];
+    if args["id"] == "frontend_design" {
+        if matches!(args["target"].as_str(), Some("react" | "react_apple")) {
+            parts.push(include_str!("../guides/react.md"));
+        }
+        if matches!(args["target"].as_str(), Some("apple" | "react_apple")) {
+            parts.push(include_str!("../guides/apple.md"));
+        }
+    }
+    let text = parts.join("\n");
+    let text = text.trim_end();
+    let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+    if offset >= text.chars().count() {
+        return Err(Error::invalid("Guide has no more text."));
+    }
+    let end = offset + budget - 80;
+    let page: String = text.chars().skip(offset).take(end - offset).collect();
+    let more = end < text.chars().count();
+    let note = if more {
+        format!("Continue with offset={end}.")
+    } else {
+        String::new()
+    };
+    Ok(
+        json!({"ok":true,"text":page,"note":note,"truncated":more,"next_offset":offset+page.chars().count()}),
+    )
+}

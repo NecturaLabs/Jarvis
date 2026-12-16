@@ -6,7 +6,47 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ## [Unreleased]
 
+### Added
+
+- Jarvis Web offers a separate Cargo install command for the experimental Rust CLI.
+
+- The Rust client preview supports gateway selection, trust management, local memory,
+  tool discovery, conversation export and removal. It adds interactive chat,
+  one-shot requests, ACP, optional voice, document copies and media attachments.
+  It can reopen editor sessions saved by the Python CLI. The terminal has
+  a line-based mode for screen readers and limited consoles. It shows a full
+  edit before approval and accepts corrections while a tool call is being
+  generated. The editor can still process cancellation requests while it
+  waits for a model name. Failed Spotify requests keep private connection
+  links out of error messages. Use `/wake` to check listening status and `/wake on` to start.
+- Signed test builds install alongside the Python CLI. You can try a newer
+  build, roll back and remove the native binaries without clearing your profile.
+
 ### Changed
+
+- The Rust terminal saves submitted images and videos with their conversation.
+  Each turn lists the file types and relative paths. See `/status` for the directory.
+- Rust shows the latest streamed text even when the server pauses. Settings
+  show wake listening as off during a text-only session.
+- Editor approvals expire after the configured wait and reject ambiguous replies.
+  An idle gateway with no loaded model now reports its state correctly.
+- Explicit YOLO modes apply to local document copies. Tool receipts keep
+  audit-only fields private. Purging native sessions lists the removed directories.
+
+- The native Windows installer selects the launcher for the host CPU even
+  when run from an emulated shell.
+- On macOS, simultaneous first saves of terminal history now share a single
+  lock file.
+- The Rust editor client stops pending replies on disconnect and releases
+  sessions when the sign-in changes. If saving an effort change fails, the
+  previous setting stays in effect.
+- The Rust terminal shows CPU and memory use on Windows, plus graphics
+  readings when available. On WSL it labels guest readings separately.
+- The Rust terminal keeps the project name visible in narrow windows and
+  labels the settings shortcuts when space permits.
+- The Rust preview refreshes the context estimate after `/compact` and counts
+  the summary. Memory listings respect the selected time zone on Windows.
+  The standalone listener reports failed transcriptions while it keeps listening.
 
 - The CLI installs voice packages on first use. Text chat, ACP and document
   tools now work on systems without ONNX Runtime. The installer checks
@@ -766,6 +806,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
+
+- The native Windows test archive links the Visual C++ runtime statically so a clean
+  machine can start it without installing the redistributable.
 
 - A terminal turn can finish while its final redraw is being scheduled. The worker now
   drops that redraw if the terminal event loop has already shut down.

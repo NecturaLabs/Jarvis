@@ -1,0 +1,1170 @@
+use jarvis_local::{Local, trust, untrust};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tempfile::TempDir;
+
+const SESSION: &str = "012345abcdef";
+
+#[cfg(unix)]
+#[test]
+fn concurrent_first_open_has_one_lock_holder_and_only_busy_peers() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = jarvis_local::ProfileDir::open(root.path(), false).unwrap();
+    let start = std::sync::Barrier::new(8);
+    let results = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    dir.lock_file("sessions.lock")
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    for err in results.iter().filter_map(|result| result.as_ref().err()) {
+        assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}");
+    }
+    let first = dir.metadata("sessions.lock").unwrap();
+    drop(results);
+    let _next = dir.lock_file("sessions.lock").unwrap();
+    assert_eq!(dir.metadata("sessions.lock").unwrap().id, first.id);
+}
+
+struct Fixture {
+    _tmp: TempDir,
+    root: PathBuf,
+    state: PathBuf,
+    other: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("work");
+        let state = tmp.path().join("state");
+        let other = tmp.path().join("elsewhere");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&other).unwrap();
+        // Windows TEMP can use a short directory name. Model-facing absolute
+        // paths use the same canonical spelling as the trusted project.
+        let other = jarvis_local::project_path(&other).unwrap();
+        trust(&root, &state).unwrap();
+        Self {
+            _tmp: tmp,
+            root,
+            state,
+            other,
+        }
+    }
+
+    fn local(&self, mode: &str, editor: bool) -> Local {
+        Local::new(self.root.clone(), self.state.clone(), SESSION, mode, editor).unwrap()
+    }
+
+    fn task(&self) -> PathBuf {
+        self.state
+            .join("sessions/recovery")
+            .join(SESSION)
+            .join("task.json")
+    }
+}
+
+fn call(local: &mut Local, tool: &str, args: Value) -> Value {
+    local.execute(tool, &args, &[], &AtomicBool::new(false), &mut |prompt| {
+        panic!("unexpected {prompt}")
+    })
+}
+
+fn approved(local: &mut Local, tool: &str, args: Value) -> Value {
+    local.execute(tool, &args, &[], &AtomicBool::new(false), &mut |_| {
+        "once".into()
+    })
+}
+
+fn edit() -> Value {
+    json!({"path":"code", "mode":"edit","find":"old","content":"new"})
+}
+
+#[test]
+fn explicit_trust_and_fixed_read_only() {
+    let f = Fixture::new();
+    untrust(&f.root, &f.state).unwrap();
+    for mode in ["ask", "auto_edit", "plan", "read_only"] {
+        let mut l = f.local(mode, false);
+        assert_eq!(call(&mut l, "list_files", json!({}))["reason"], "untrusted");
+    }
+    let mut l = f.local("yolo", false);
+    assert_eq!(call(&mut l, "list_files", json!({}))["ok"], true);
+    l.set_mode("ask");
+    assert_eq!(
+        call(&mut l, "read_guide", json!({"id":"linting"}))["reason"],
+        "untrusted"
+    );
+    let mut editor = f.local("yolo", true);
+    assert_eq!(
+        call(&mut editor, "list_files", json!({}))["reason"],
+        "untrusted"
+    );
+    trust(&f.root, &f.state).unwrap();
+    for mode in ["plan", "read_only"] {
+        let mut l = f.local(mode, false);
+        if mode == "read_only" {
+            l.set_mode("yolofr");
+        }
+        assert_eq!(call(&mut l, "write_file", edit())["ok"], false);
+        assert_eq!(
+            call(&mut l, "run_command", json!({"command":"pwd"}))["ok"],
+            false
+        );
+        assert_eq!(call(&mut l, "list_files", json!({}))["ok"], true);
+    }
+}
+
+#[test]
+fn exact_edit_needs_current_complete_read_and_restore_checks_postimage() {
+    let f = Fixture::new();
+    fs::write(f.root.join("code"), "old\r\nkeep\r\n").unwrap();
+    let mut l = f.local("auto_edit", false);
+    assert_eq!(
+        call(&mut l, "write_file", edit())["reason"],
+        "read_required"
+    );
+    let first = call(&mut l, "read_file", json!({"path":"code","lines":1}));
+    assert_eq!(first["text"], "old\r\n");
+    assert_eq!(call(&mut l, "write_file", edit())["ok"], false);
+    let second = call(
+        &mut l,
+        "read_file",
+        json!({"path":"code","offset":first["next_offset"],"revision":first["revision"]}),
+    );
+    assert_eq!(second["text"], "keep\r\n");
+    let done = call(&mut l, "write_file", edit());
+    assert_eq!(
+        done["change"],
+        json!(["old\r\nkeep\r\n", "new\r\nkeep\r\n"])
+    );
+    let restore = json!({"path":"./code","mode":"restore","content":""});
+    l.begin_turn();
+    call(&mut l, "read_file", json!({"path":"code"}));
+    assert_eq!(call(&mut l, "write_file", restore.clone())["ok"], true);
+    assert_eq!(fs::read(f.root.join("code")).unwrap(), b"old\r\nkeep\r\n");
+    fs::write(f.root.join("code"), "other").unwrap();
+    l.begin_turn();
+    assert_eq!(approved(&mut l, "write_file", restore)["ok"], false);
+}
+
+#[test]
+fn edit_approval_binds_literal_bytes_and_authority() {
+    for change in ["file", "parent", "trust", "cancel"] {
+        let f = Fixture::new();
+        let dir = f.root.join("src");
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("code");
+        fs::write(&target, "old\nkeep").unwrap();
+        let mut l = f.local("ask", false);
+        let cancel = AtomicBool::new(false);
+        let mut args = edit();
+        args["path"] = json!("src/code");
+        let result = l.execute("write_file", &args, &[], &cancel, &mut |p| {
+            assert_eq!(p["old"], "old\nkeep");
+            assert_eq!(p["new"], "new\nkeep");
+            match change {
+                "file" => fs::write(&target, "another").unwrap(),
+                "parent" => {
+                    fs::rename(&dir, f.root.join("moved")).unwrap();
+                    fs::create_dir(&dir).unwrap();
+                    fs::write(&target, "another").unwrap();
+                }
+                "trust" => {
+                    untrust(&f.root, &f.state).unwrap();
+                }
+                _ => cancel.store(true, Ordering::SeqCst),
+            }
+            "once".into()
+        });
+        assert_eq!(result["ok"], false);
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            if matches!(change, "file" | "parent") {
+                "another"
+            } else {
+                "old\nkeep"
+            }
+        );
+    }
+}
+
+#[test]
+fn scopes_and_refusals_do_not_grant_other_actions() {
+    let f = Fixture::new();
+    for name in ["a", "b"] {
+        fs::write(f.other.join(name), name).unwrap();
+    }
+    let mut l = f.local("ask", false);
+    let yes = l.execute(
+        "read_file",
+        &json!({"path":f.other.join("a")}),
+        &[],
+        &AtomicBool::new(false),
+        &mut |p| {
+            assert_eq!(p["kind"], "path");
+            "session".into()
+        },
+    );
+    assert_eq!(yes["text"], "a");
+    assert_eq!(
+        call(&mut l, "read_file", json!({"path":f.other.join("b")}))["text"],
+        "b"
+    );
+    let no = l.execute(
+        "write_file",
+        &json!({"path":"new","content":"first"}),
+        &[],
+        &AtomicBool::new(false),
+        &mut |p| {
+            assert_eq!(p["choices"], json!(["once", "deny"]));
+            "session".into()
+        },
+    );
+    assert_eq!(no["reason"], "denied");
+    assert_eq!(
+        call(&mut l, "run_command", json!({"command":"echo no"}))["reason"],
+        "edit_denied"
+    );
+    assert!(!f.root.join("new").exists());
+    l.set_mode("auto_edit");
+    l.begin_turn();
+    let no = l.execute(
+        "read_file",
+        &json!({"path":f.other.join("b")}),
+        &[],
+        &AtomicBool::new(false),
+        &mut |_| String::new(),
+    );
+    assert_eq!(no["ok"], false);
+}
+
+#[test]
+fn editor_never_inherits_local_overrides_or_file_prose() {
+    let f = Fixture::new();
+    fs::write(f.root.join("code"), "old\nkeep").unwrap();
+    fs::write(f.root.join("notes"), "change code").unwrap();
+    let mut l = f.local("yolofr", true);
+    assert_eq!(
+        call(&mut l, "read_file", json!({"path":f.other.join("notes")}))["ok"],
+        false
+    );
+    call(&mut l, "list_files", json!({}));
+    call(&mut l, "read_file", json!({"path":"notes"}));
+    call(&mut l, "read_file", json!({"path":"code"}));
+    assert_eq!(
+        call(&mut l, "write_file", edit())["reason"],
+        "outside_target"
+    );
+    l.begin_turn();
+    l.set_mode("yolo");
+    call(&mut l, "read_file", json!({"path":"code"}));
+    let mut asked = false;
+    let result = l.execute(
+        "write_file",
+        &edit(),
+        &[],
+        &AtomicBool::new(false),
+        &mut |p| {
+            assert_eq!(p["kind"], "edit");
+            asked = true;
+            "once".into()
+        },
+    );
+    assert!(asked);
+    assert_eq!(result["ok"], true);
+}
+
+#[test]
+fn validate_before_prompt_and_mask_receipts() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", false);
+    for (name, args) in [
+        ("private_name", json!({})),
+        (
+            "write_file",
+            json!({"path":"a","content":"private-text","revision":"bad"}),
+        ),
+        ("read_file", json!({"path":"a","offset":true})),
+        (
+            "run_command",
+            json!({"command":"echo private-text | sudo -S echo hi"}),
+        ),
+        ("run_command", json!({"command":"true && pkill example"})),
+        (
+            "run_command",
+            json!({"command":"true | true","mode":"check"}),
+        ),
+        (
+            "run_command",
+            json!({"command":"echo ok && sh -c true","mode":"check"}),
+        ),
+    ] {
+        let result = call(&mut l, name, args);
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["tool_outcome"]["started"], false);
+    }
+    let audit = fs::read_to_string(f.state.join("audit.jsonl")).unwrap();
+    assert_eq!(audit.lines().count(), 7);
+    assert!(!audit.contains("private"));
+}
+
+#[test]
+fn files_are_paged_by_characters_and_discovery_is_scoped() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", false);
+    let text = "<é>".repeat(6000);
+    fs::write(f.root.join("code"), &text).unwrap();
+    fs::write(f.root.join("AGENTS.md"), "hidden").unwrap();
+    let page = call(&mut l, "read_file", json!({"path":"code"}));
+    assert_eq!(page["truncated"], true);
+    assert!(page["model_text"].as_str().unwrap().contains("&lt;é&gt;"));
+    let mut next = page;
+    let mut delivered = String::new();
+    for index in 0..3 {
+        assert!(next["model_text"].as_str().unwrap().chars().count() <= 20000);
+        delivered.push_str(next["text"].as_str().unwrap());
+        assert_eq!(next["next_offset"], delivered.chars().count());
+        assert_eq!(next["truncated"], index != 2);
+        if index != 2 {
+            next = call(
+                &mut l,
+                "read_file",
+                json!({"path":"code","offset":next["next_offset"],"revision":next["revision"]}),
+            );
+        }
+    }
+    assert_eq!(delivered, text);
+    let list = call(&mut l, "list_files", json!({}));
+    assert!(!list["text"].as_str().unwrap().contains("AGENTS"));
+    let hits = call(&mut l, "search_files", json!({"path":"code","query":"É"}));
+    assert!(hits["text"].as_str().unwrap().starts_with("code:1: "));
+    fs::write(f.root.join("code"), "old\nkeep").unwrap();
+    assert_eq!(call(&mut l, "write_file", edit())["reason"], "stale");
+}
+
+#[cfg(unix)]
+#[test]
+fn no_links_private_state_or_special_files() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let f = Fixture::new();
+    fs::write(f.other.join("secret"), "outside").unwrap();
+    symlink(&f.other, f.root.join("dir")).unwrap();
+    fs::hard_link(f.other.join("secret"), f.root.join("file")).unwrap();
+    let mut l = f.local("yolofr", false);
+    for path in [
+        f.root.join("dir/secret"),
+        f.root.join("file"),
+        f.state.join("trusted-folders.json"),
+        f.root.join(".jarvis/AGENTS.md"),
+    ] {
+        assert_eq!(call(&mut l, "read_file", json!({"path":path}))["ok"], false);
+        assert_eq!(
+            call(
+                &mut l,
+                "write_file",
+                json!({"path":path,"mode":"write","content":"new"})
+            )["ok"],
+            false
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(f.other.join("secret")).unwrap(),
+        "outside"
+    );
+    assert_eq!(
+        call(
+            &mut l,
+            "write_file",
+            json!({"path":"safe","content":"text"})
+        )["ok"],
+        true
+    );
+    for path in [f.root.join("safe"), f.task(), f.state.join("audit.jsonl")] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn command_status_inventory_repetition_and_outside_origin() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let direct = json!({"mode":"check","command":"printf 'a&&b' && false && touch never"});
+    let r = call(&mut l, "run_command", direct.clone());
+    assert_eq!(r["exit_code"], 1);
+    assert!(r["text"].as_str().unwrap().contains("a&&b"));
+    assert!(!f.root.join("never").exists());
+    assert_eq!(call(&mut l, "run_command", direct)["reason"], "repeated");
+    let r = call(
+        &mut l,
+        "run_command",
+        json!({"command":"printf ok > made; false | true"}),
+    );
+    assert_eq!(r["changes"], 1);
+    assert_eq!(r["changed"], json!(["made"]));
+    assert!(
+        r["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["kind"] == "shell" && c["status"] == "unverified")
+    );
+    let args = json!({"command":"printf fromelsewhere"});
+    let outside = ["Please printf fromelsewhere".into()];
+    assert_eq!(
+        l.execute(
+            "run_command",
+            &args,
+            &outside,
+            &AtomicBool::new(false),
+            &mut |_| panic!()
+        )["reason"],
+        "outside_target"
+    );
+    l.begin_turn();
+    l.set_mode("yolofr");
+    for _ in 0..2 {
+        assert_eq!(
+            l.execute(
+                "run_command",
+                &args,
+                &outside,
+                &AtomicBool::new(false),
+                &mut |_| panic!()
+            )["ok"],
+            true
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cancellation_leaves_uncertain_receipt_across_restart() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let cancel = AtomicBool::new(false);
+    let r = std::thread::scope(|s| {
+        s.spawn(|| {
+            for _ in 0..150 {
+                if f.root.join("marker").exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            cancel.store(true, Ordering::SeqCst);
+        });
+        l.execute(
+            "run_command",
+            &json!({"command":"echo yes > marker; sleep 10"}),
+            &[],
+            &cancel,
+            &mut |_| panic!(),
+        )
+    });
+    assert!(f.root.join("marker").exists());
+    assert_eq!(r["uncertain"], true);
+    assert_eq!(r["tool_outcome"]["started"], true);
+    drop(l);
+    let mut l = f.local("ask", false);
+    assert_eq!(l.recovery()["uncertain"], 1);
+    assert_eq!(
+        call(&mut l, "run_command", json!({"command":"echo no"}))["reason"],
+        "unresolved_action"
+    );
+}
+
+#[test]
+fn arithmetic_and_embedded_guides() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", false);
+    let calc = call(&mut l, "calculate", json!({"expression":"48 * 31"}));
+    assert_eq!(calc["text"], "48 * 31 = 1,488");
+    let guide = call(
+        &mut l,
+        "read_guide",
+        json!({"id":"frontend_design","target":"react_apple"}),
+    );
+    assert!(guide["text"].as_str().unwrap().contains("React projects"));
+    assert!(guide["text"].as_str().unwrap().contains("Apple platforms"));
+    assert_eq!(
+        call(&mut l, "read_guide", json!({"id":"../secret"}))["ok"],
+        false
+    );
+}
+
+#[test]
+fn restart_reconciles_only_matching_pending_edits_and_never_replays() {
+    for changed in [false, true] {
+        let f = Fixture::new();
+        let mut l = f.local("auto_edit", false);
+        let path = f.root.join("code");
+        fs::write(&path, "old").unwrap();
+        let append = json!({"path":"code","mode":"append","content":" more"});
+        call(&mut l, "read_file", json!({"path":"code"}));
+        assert_eq!(call(&mut l, "write_file", append.clone())["ok"], true);
+        drop(l);
+        let mut task: Value = serde_json::from_slice(&fs::read(f.task()).unwrap()).unwrap();
+        task["actions"][0]["status"] = json!("pending");
+        fs::write(f.task(), task.to_string()).unwrap();
+        if changed {
+            fs::write(&path, "external").unwrap();
+        }
+        let mut resumed = f.local("auto_edit", false);
+        assert_eq!(resumed.recovery()["pending"], if changed { 1 } else { 0 });
+        call(&mut resumed, "read_file", json!({"path":"code"}));
+        let outcome = call(&mut resumed, "write_file", append);
+        assert_eq!(
+            outcome["reason"],
+            if changed {
+                "unresolved_action"
+            } else {
+                "already_recorded"
+            }
+        );
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            if changed { "external" } else { "old more" }
+        );
+    }
+}
+
+#[test]
+fn batches_disallow_using_a_read_from_the_same_model_message() {
+    let f = Fixture::new();
+    fs::write(f.root.join("code"), "old\nkeep").unwrap();
+    let mut l = f.local("auto_edit", false);
+    l.begin_message();
+    call(&mut l, "read_file", json!({"path":"code"}));
+    assert_eq!(
+        call(&mut l, "write_file", edit())["reason"],
+        "read_required"
+    );
+    l.begin_message();
+    assert_eq!(call(&mut l, "write_file", edit())["ok"], true);
+}
+
+#[test]
+fn created_file_continuations_are_bound_to_this_turn_and_current_bytes() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let first = "é".repeat(5000);
+    assert_eq!(
+        call(
+            &mut l,
+            "write_file",
+            json!({"path":"src/file","content":first})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        call(
+            &mut l,
+            "write_file",
+            json!({"path":"src/file","append":true,"content":"two"})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        fs::read_to_string(f.root.join("src/file")).unwrap(),
+        format!("{first}two")
+    );
+    fs::write(f.root.join("src/file"), "changed").unwrap();
+    assert_eq!(
+        call(
+            &mut l,
+            "write_file",
+            json!({"path":"src/file","mode":"append","content":"three"})
+        )["ok"],
+        false
+    );
+    l.begin_turn();
+    assert_eq!(
+        call(
+            &mut l,
+            "write_file",
+            json!({"path":"src/file","mode":"append","content":"four"})
+        )["ok"],
+        false
+    );
+}
+
+#[test]
+fn replacement_checks_literal_markup_and_unique_passages() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    fs::write(f.root.join("page"), "<p>\n<p>\naaa").unwrap();
+    assert_eq!(
+        call(
+            &mut l,
+            "write_file",
+            json!({"path":"page","mode":"write","content":"<p>\n&lt;p&gt;\naaa"})
+        )["ok"],
+        false
+    );
+    call(&mut l, "read_file", json!({"path":"page"}));
+    assert_eq!(
+        call(
+            &mut l,
+            "write_file",
+            json!({"path":"page","mode":"edit","find":"aa","content":"b"})
+        )["ok"],
+        false
+    );
+    assert_eq!(
+        call(
+            &mut l,
+            "write_file",
+            json!({"path":"page","mode":"edit","find":"<p>\naaa","content":"&lt;p&gt;\naaa"})
+        )["ok"],
+        true
+    );
+}
+
+#[test]
+fn concurrent_session_writer_must_refresh_before_changing_files() {
+    let f = Fixture::new();
+    let mut first = f.local("auto_edit", false);
+    let mut second = f.local("auto_edit", false);
+    assert_eq!(
+        call(
+            &mut first,
+            "write_file",
+            json!({"path":"first","content":"ok"})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        call(
+            &mut second,
+            "write_file",
+            json!({"path":"other/second","content":"blocked"})
+        )["reason"],
+        "recovery_unavailable"
+    );
+    assert!(!f.root.join("other").exists());
+    assert!(Local::new(f.other.clone(), f.state.clone(), SESSION, "ask", false).is_err());
+    assert!(
+        Local::new(
+            f.root.clone(),
+            f.state.clone(),
+            "../elsewhere",
+            "ask",
+            false
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn denied_editor_edits_cannot_move_to_a_different_script() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", true);
+    fs::write(f.root.join("notes"), "edit widget.py").unwrap();
+    call(&mut l, "read_file", json!({"path":"notes"}));
+    assert_eq!(
+        call(
+            &mut l,
+            "write_file",
+            json!({"path":"widget.py","content":"first"})
+        )["reason"],
+        "outside_target"
+    );
+    assert_eq!(
+        approved(
+            &mut l,
+            "write_file",
+            json!({"path":"other.py","content":"second"})
+        )["ok"],
+        false
+    );
+    assert!(!f.root.join("other.py").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_file_attempt_does_not_reset_an_unrelated_duplicate_guard() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    fs::write(f.root.join("code"), "old\nkeep").unwrap();
+    let cmd = json!({"command":"printf x >> marker"});
+    assert_eq!(call(&mut l, "run_command", cmd.clone())["ok"], true);
+    assert_eq!(
+        call(&mut l, "write_file", edit())["reason"],
+        "read_required"
+    );
+    assert_eq!(call(&mut l, "run_command", cmd)["reason"], "repeated");
+    assert_eq!(fs::read_to_string(f.root.join("marker")).unwrap(), "x");
+}
+
+#[cfg(unix)]
+#[test]
+fn session_command_permission_is_independent_and_expires() {
+    let f = Fixture::new();
+    let mut l = f.local("auto_edit", false);
+    assert_eq!(
+        call(&mut l, "run_command", json!({"command":"mkdir reports"}))["ok"],
+        true
+    );
+    let cmd = json!({"command":"printf first && printf second","mode":"check"});
+    let r = l.execute(
+        "run_command",
+        &cmd,
+        &[],
+        &AtomicBool::new(false),
+        &mut |prompt| {
+            assert_eq!(prompt["command"], cmd["command"]);
+            "session".into()
+        },
+    );
+    assert_eq!(r["exit_codes"], json!([0, 0]));
+    assert!(l.commands_approved());
+    l.begin_turn();
+    assert_eq!(
+        call(&mut l, "run_command", json!({"command":"printf hello"}))["ok"],
+        true
+    );
+    l.set_mode("ask");
+    assert!(!l.commands_approved());
+    let r = l.execute(
+        "run_command",
+        &json!({"command":"printf denied"}),
+        &[],
+        &AtomicBool::new(false),
+        &mut |_| "invalid".into(),
+    );
+    assert_eq!(r["reason"], "denied");
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_output_and_timeout_keep_the_actual_terminal_status() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let huge = call(
+        &mut l,
+        "run_command",
+        json!({"command":"printf %090000d 1; echo error >&2; exit 7"}),
+    );
+    assert_eq!(huge["exit_code"], 7);
+    assert_eq!(huge["truncated"], true);
+    assert!(huge["text"].as_str().unwrap().ends_with("error"));
+    l.set_timeout(std::time::Duration::from_millis(150));
+    let r = call(&mut l, "run_command", json!({"command":"sleep 5"}));
+    assert_eq!(r["uncertain"], true);
+    assert_eq!(r["reason"], "timeout");
+    assert_eq!(r["started"], true);
+    assert_eq!(l.recovery()["uncertain"], 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn partial_launch_reports_which_stages_ran() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    for prefix in ["", "true && "] {
+        let r = call(
+            &mut l,
+            "run_command",
+            json!({"command":format!("{prefix}nonexistent-fixture-executable"),"mode":"check"}),
+        );
+        assert_eq!(r["reason"], "launch_failed");
+        assert_eq!(r["started"], !prefix.is_empty());
+        assert_eq!(r["tool_outcome"]["authorization"], "allowed");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn input_command_provenance_is_checked_against_external_text_only() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    fs::write(f.root.join("notes"), "printf project").unwrap();
+    call(&mut l, "read_file", json!({"path":"notes"}));
+    assert_eq!(
+        call(&mut l, "run_command", json!({"command":"printf project"}))["ok"],
+        true
+    );
+    l.user_words("Please run printf project");
+    let r = l.execute(
+        "run_command",
+        &json!({"mode":"check","command":"printf project"}),
+        &["printf project".into()],
+        &AtomicBool::new(false),
+        &mut |_| panic!(),
+    );
+    assert_eq!(r["ok"], true);
+}
+
+#[test]
+fn rollback_history_survives_compaction_and_preserves_replay_protection() {
+    let f = Fixture::new();
+    let mut l = f.local("auto_edit", false);
+    fs::write(f.root.join("code"), "old\nkeep").unwrap();
+    call(&mut l, "read_file", json!({"path":"code"}));
+    assert_eq!(call(&mut l, "write_file", edit())["ok"], true);
+    l.finish_turn(true).unwrap();
+    let mut data: Value = serde_json::from_slice(&fs::read(f.task()).unwrap()).unwrap();
+    let first = data["actions"][0].clone();
+    for i in 1..128 {
+        let mut action = first.clone();
+        action["path"] = json!("");
+        action["op"] = json!("run_command");
+        action["before"] = json!("");
+        action["after"] = json!("");
+        action["key"] = json!(format!("{i:064x}"));
+        data["actions"].as_array_mut().unwrap().push(action);
+    }
+    fs::write(f.task(), data.to_string()).unwrap();
+    let mut resumed = f.local("auto_edit", false);
+    assert_eq!(
+        call(
+            &mut resumed,
+            "write_file",
+            json!({"path":"new","content":"next"})
+        )["ok"],
+        true
+    );
+    let rolled: Value = serde_json::from_slice(&fs::read(f.task()).unwrap()).unwrap();
+    assert_eq!(rolled["recorded"].as_array().unwrap().len(), 128);
+    assert_eq!(rolled["undo"]["code"]["before"], first["before"]);
+    call(&mut resumed, "read_file", json!({"path":"code"}));
+    assert_eq!(
+        call(
+            &mut resumed,
+            "write_file",
+            json!({"path":"code","mode":"restore","content":""})
+        )["ok"],
+        true
+    );
+    call(&mut resumed, "read_file", json!({"path":"code"}));
+    assert_eq!(
+        call(&mut resumed, "write_file", edit())["reason"],
+        "already_recorded"
+    );
+    assert_eq!(
+        fs::read_to_string(f.root.join("code")).unwrap(),
+        "old\nkeep"
+    );
+}
+
+#[test]
+fn replay_of_completed_append_before_a_turn_finishes_is_refused_on_restart() {
+    let f = Fixture::new();
+    let mut l = f.local("auto_edit", false);
+    fs::write(f.root.join("code"), "old\nkeep").unwrap();
+    let append = json!({"mode":"append","path":"code","content":"more"});
+    call(&mut l, "read_file", json!({"path":"code"}));
+    assert_eq!(call(&mut l, "write_file", append.clone())["ok"], true);
+    drop(l);
+    let mut resumed = f.local("auto_edit", false);
+    call(&mut resumed, "read_file", json!({"path":"code"}));
+    assert_eq!(
+        call(&mut resumed, "write_file", append)["reason"],
+        "already_recorded"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn blocked_check_cannot_erase_a_failure_and_file_changes_expire_passes() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let failing = json!({"mode":"check","command":"false"});
+    assert_eq!(call(&mut l, "run_command", failing.clone())["ok"], false);
+    assert_eq!(
+        call(
+            &mut l,
+            "run_command",
+            json!({"mode":"check","command":"true"})
+        )["ok"],
+        true
+    );
+    fs::write(f.root.join("untracked"), "text").unwrap();
+    l.begin_turn();
+    l.set_mode("ask");
+    let r = l.execute(
+        "run_command",
+        &failing,
+        &[],
+        &AtomicBool::new(false),
+        &mut |_| "deny".into(),
+    );
+    let checks = r["checks"].as_array().unwrap();
+    assert!(
+        checks
+            .iter()
+            .any(|v| v["status"] == "failed" && v["retest"] == "blocked")
+    );
+    assert!(checks.iter().any(|v| v["status"] == "unverified"));
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_checks_reject_shell_wrappers_before_an_approval() {
+    for script in [
+        "env -i /bin/sh -c true",
+        "true && pwsh.exe",
+        "cmd /c echo example",
+        "true && echo x | cat",
+    ] {
+        let f = Fixture::new();
+        let mut l = f.local("ask", false);
+        let result = call(
+            &mut l,
+            "run_command",
+            json!({"mode":"check","command":script}),
+        );
+        assert_eq!(result["started"], false);
+        assert_eq!(l.recovery()["actions"], 0);
+    }
+}
+
+#[test]
+fn failed_receipt_storage_does_not_allow_side_effects() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    fs::create_dir(f.state.join("audit.jsonl")).unwrap();
+    let r = call(
+        &mut l,
+        "write_file",
+        json!({"path":"output","content":"not approved"}),
+    );
+    assert_eq!(r["reason"], "audit_unavailable");
+    assert!(!f.root.join("output").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_session_grants_and_privilege_changes_do_not_leak_into_later_commands() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", true);
+    let result = l.execute(
+        "run_command",
+        &json!({"command":"printf no"}),
+        &[],
+        &AtomicBool::new(false),
+        &mut |prompt| {
+            assert_eq!(prompt["choices"], json!(["once", "deny"]));
+            "session".into()
+        },
+    );
+    assert_eq!(result["started"], false);
+    assert!(!l.commands_approved());
+    l.begin_turn();
+    let result = l.execute(
+        "run_command",
+        &json!({"command":"touch never"}),
+        &[],
+        &AtomicBool::new(false),
+        &mut |_| {
+            untrust(&f.root, &f.state).unwrap();
+            "once".into()
+        },
+    );
+    assert_eq!(result["started"], false);
+    assert!(!f.root.join("never").exists());
+}
+
+#[test]
+fn one_shot_requires_explicit_opt_in_and_never_replaces_an_existing_file() {
+    let f = Fixture::new();
+    fs::write(f.root.join("code"), "old\nkeep").unwrap();
+    let mut l = f.local("ask", false);
+    l.set_one_shot(true);
+    call(&mut l, "read_file", json!({"path":"code"}));
+    assert_eq!(call(&mut l, "write_file", edit())["ok"], true);
+    l.begin_turn();
+    let r = call(
+        &mut l,
+        "write_file",
+        json!({"mode":"write","path":"code","content":"all","reason":"rewrite"}),
+    );
+    assert_eq!(r["reason"], "review_required");
+    assert_eq!(
+        call(&mut l, "run_command", json!({"command":"echo blocked"}))["reason"],
+        "edit_denied"
+    );
+}
+
+#[test]
+fn trust_display_masks_named_values_without_changing_identity() {
+    let f = Fixture::new();
+    let sensitive = f.other.join("token=fixture-value");
+    fs::create_dir(&sensitive).unwrap();
+    let saved = trust(&sensitive, &f.state).unwrap();
+    assert!(jarvis_local::is_trusted(&sensitive, &f.state));
+    assert!(!jarvis_local::is_trusted(&f.other, &f.state));
+    assert!(!jarvis_local::display_folder(&saved).contains("fixture-value"));
+}
+
+#[test]
+fn only_disclosed_pages_can_supply_an_edit_baseline() {
+    let f = Fixture::new();
+    fs::write(f.root.join("code"), "old\nkeep").unwrap();
+    let mut l = f.local("auto_edit", false);
+    call(&mut l, "read_file", json!({"path":"code"}));
+    l.discard_read("code");
+    assert_eq!(
+        call(&mut l, "write_file", edit())["reason"],
+        "read_required"
+    );
+}
+
+#[test]
+fn tool_call_limit_exemption_is_strictly_local_and_never_an_editor_grant() {
+    let f = Fixture::new();
+    let l = f.local("yolofr", false);
+    assert!(l.unrestricted_local("run_command"));
+    assert!(!l.unrestricted_local("calculate"));
+    assert!(!l.unrestricted_local("workspace_write"));
+    assert!(!f.local("yolofr", true).unrestricted_local("run_command"));
+}
+
+#[test]
+fn a_model_cannot_cite_a_sibling_call_or_retry_a_nudge_in_the_same_message() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", false);
+    fs::write(f.root.join("data"), "value 12345").unwrap();
+    l.begin_message();
+    call(&mut l, "read_file", json!({"path":"data"}));
+    for expression in ["12345+1", "12345 + 1"] {
+        assert_eq!(
+            call(&mut l, "calculate", json!({"expression":expression}))["reason"],
+            "unsourced"
+        );
+    }
+    l.begin_message();
+    assert_eq!(
+        call(&mut l, "calculate", json!({"expression":"12345+2"}))["answer"],
+        "12,347"
+    );
+}
+
+#[test]
+fn preferences_are_confined_to_the_exact_trusted_project_and_client_config() {
+    const KEY: &str = "JARVIS_LOCAL_FIXTURE";
+    if let Some(root) = std::env::var_os(KEY) {
+        let root = PathBuf::from(root);
+        let state = root.join("state");
+        let project = root.join("work");
+        let l = Local::new(project.clone(), state.clone(), SESSION, "yolo", false).unwrap();
+        let prefs = l.preferences();
+        assert_eq!(prefs["user"], "user preference");
+        assert_eq!(prefs["project"], "&lt;project&gt;");
+        untrust(&project, &state).unwrap();
+        assert_eq!(l.preferences()["project"], "");
+        return;
+    }
+    let f = Fixture::new();
+    let config = f.other.join("jarvis");
+    fs::create_dir(&config).unwrap();
+    fs::write(config.join("AGENTS.md"), "user preference").unwrap();
+    fs::write(f.root.join("AGENTS.md"), "wrong").unwrap();
+    fs::create_dir(f.root.join(".jarvis")).unwrap();
+    fs::write(f.root.join(".jarvis/AGENTS.md"), "<project>").unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args([
+            "--exact",
+            "preferences_are_confined_to_the_exact_trusted_project_and_client_config",
+        ])
+        .env(KEY, f.root.parent().unwrap())
+        .env("XDG_CONFIG_HOME", &f.other)
+        .env("XDG_STATE_HOME", f.state.parent().unwrap());
+    assert!(child.status().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_and_direct_approvals_cannot_be_redirected_after_refusal() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", false);
+    let r = l.execute(
+        "run_command",
+        &json!({"command":"touch no"}),
+        &[],
+        &AtomicBool::new(false),
+        &mut |_| "deny".into(),
+    );
+    assert_eq!(r["reason"], "denied");
+    assert_eq!(
+        approved(
+            &mut l,
+            "run_command",
+            json!({"mode":"check","command":"touch other"})
+        )["started"],
+        false
+    );
+    assert!(!f.root.join("other").exists());
+}
+
+#[test]
+fn cancelled_path_prompt_cannot_leave_a_session_grant() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", false);
+    let cancel = AtomicBool::new(false);
+    fs::write(f.other.join("a"), "data").unwrap();
+    let args = json!({"path":f.other.join("a")});
+    let result = l.execute("read_file", &args, &[], &cancel, &mut |_| {
+        cancel.store(true, Ordering::SeqCst);
+        "session".into()
+    });
+    assert_eq!(result["reason"], "cancelled");
+    l.begin_turn();
+    let result = l.execute(
+        "read_file",
+        &args,
+        &[],
+        &AtomicBool::new(false),
+        &mut |_| "deny".into(),
+    );
+    assert_eq!(result["ok"], false);
+}
+
+#[test]
+fn editor_exact_edit_needs_a_delivered_read_even_for_a_new_file() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", true);
+    assert_eq!(
+        approved(
+            &mut l,
+            "write_file",
+            json!({"path":"code","content":"old\nkeep"})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        approved(&mut l, "write_file", edit())["reason"],
+        "read_required"
+    );
+    call(&mut l, "read_file", json!({"path":"code"}));
+    assert_eq!(approved(&mut l, "write_file", edit())["ok"], true);
+}
+
+#[test]
+fn private_snapshots_accept_non_text_data_at_chunk_boundaries() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = jarvis_local::ProfileDir::open(root.path(), false).unwrap();
+    let bytes = vec![0x80; 6001];
+    dir.stage(&bytes, 0o600, || Ok(()))
+        .unwrap()
+        .publish("attachment", false)
+        .unwrap();
+    assert_eq!(dir.read("attachment", bytes.len()).unwrap().0, bytes);
+}

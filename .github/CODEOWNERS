@@ -62,3 +62,5 @@
 /packages/jarvis-host/src/jarvis_host/wakeclips.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/privacy.py             @Nectura
 /deploy/                                       @Nectura
+/cli-rs/                                       @Nectura
+/.github/workflows/native-client.yml           @Nectura

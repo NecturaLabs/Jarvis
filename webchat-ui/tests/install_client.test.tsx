@@ -37,3 +37,17 @@ test("installation is a desktop sidebar view, separate from chat and mobile navi
   expect(await src("components/Sidebar.tsx")).toContain("CLI &amp; ACP");
   expect(await src("App.tsx")).toContain('activeView === "install"');
 });
+
+test("the optional Rust install pins the source and uses the site's gateway", () => {
+  const render = (gateway: string) => renderToStaticMarkup(
+    <InstallClient origin="https://chat.example.org" gateway={gateway} />
+  );
+  const html = render("https://api.example.org");
+  expect(html).toContain("Experimental Rust CLI");
+  expect(html).toContain("Copy Rust install command");
+  expect(html).toMatch(/cargo install --locked --git https:\/\/github\.com\/NecturaLabs\/Jarvis\.git --rev [0-9a-f]{40} jarvis-rs/);
+  expect(html).toContain("jarvis-rs login --server https://api.example.org");
+  expect(html).toContain("https://chat.example.org/install.sh");
+  expect(html).not.toContain("jarvis-rs migrate");
+  expect(render("https://bad.example;echo")).not.toContain("cargo install");
+});

@@ -1,0 +1,617 @@
+//! Local tools for the standalone Jarvis client.
+//!
+//! See the crate README for the turn, permission and result contracts.
+mod args;
+mod calc;
+mod checks;
+mod files;
+mod instructions;
+mod process;
+mod provenance;
+mod recovery;
+mod storage;
+mod trust;
+
+pub use args::TOOLS;
+pub use instructions::SYSTEM;
+pub use trust::{
+    canonical as project_path, display_folder, is_trusted, trust, trusted_paths, untrust,
+};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+pub use storage::Dir as ProfileDir;
+use storage::{Dir, Identity};
+
+const LIMIT: usize = 256 * 1024;
+const SCAN: usize = 16 * 1024 * 1024;
+
+fn digest(data: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(data.as_ref()))
+}
+fn valid_digest(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+fn random_id() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| io::Error::other("Randomness unavailable."))?;
+    Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
+}
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+}
+fn inert(text: &str) -> String {
+    text.replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn action_hash(op: &str, args: &Value) -> String {
+    // Keep Python's sorted, ASCII-escaped identity even when the application uses preserve_order.
+    let mut canonical = json!({"args":args,"op":op});
+    canonical.sort_all_objects();
+    let raw = canonical.to_string();
+    if raw.bytes().all(|b| b < 127) {
+        return digest(raw);
+    }
+    let mut escaped = String::new();
+    for unit in raw.encode_utf16() {
+        if unit < 127 {
+            escaped.push(unit as u8 as char);
+        } else {
+            escaped.push_str(&format!("\\u{unit:04x}"));
+        }
+    }
+    digest(escaped)
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+struct Error {
+    category: &'static str,
+    reason: &'static str,
+    text: String,
+    source: &'static str,
+}
+
+impl Error {
+    fn new(category: &'static str, reason: &'static str, text: impl Into<String>) -> Self {
+        Self {
+            category,
+            reason,
+            text: text.into(),
+            source: "tool",
+        }
+    }
+    fn denied(s: &str) -> Self {
+        Self::new("denied", "denied", s)
+    }
+    fn invalid(s: &str) -> Self {
+        Self::new("invalid", "invalid", s)
+    }
+    fn stale() -> Self {
+        Self::new(
+            "stale",
+            "stale",
+            "File or folder changed. Read it again before editing.",
+        )
+    }
+    fn blocked(reason: &'static str, s: &str) -> Self {
+        Self::new("blocked", reason, s)
+    }
+    fn cancelled() -> Self {
+        Self::new("cancelled", "cancelled", "Action cancelled.")
+    }
+    fn uncertain() -> Self {
+        Self::new(
+            "uncertain",
+            "receipt_failed",
+            "The edit may have been published. Inspect the file before continuing.",
+        )
+    }
+    fn value(self) -> Value {
+        let uncertain = self.category == "uncertain";
+        json!({"ok":false,"text":self.text,"category":self.category,"reason":self.reason,"source":self.source,
+            "uncertain":uncertain,"acted":uncertain,"dispatched":uncertain})
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        match e.kind() {
+            io::ErrorKind::NotFound => Self::invalid("File or folder not found in this project."),
+            io::ErrorKind::PermissionDenied => {
+                Self::invalid("Permission denied for this file or folder.")
+            }
+            io::ErrorKind::Interrupted => Self::cancelled(),
+            io::ErrorKind::AlreadyExists => Self::stale(),
+            _ => Self::invalid(
+                "Choose an accessible, single-link regular file or directory within the size limit.",
+            ),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Mode {
+    Ask,
+    Auto,
+    Plan,
+    ReadOnly,
+    Yolo,
+    Yolofr,
+    Invalid,
+}
+impl Mode {
+    fn parse(mode: &str, editor: bool) -> Self {
+        match mode {
+            "ask" => Self::Ask,
+            "auto_edit" if !editor => Self::Auto,
+            "plan" => Self::Plan,
+            "read_only" => Self::ReadOnly,
+            "yolo" => Self::Yolo,
+            "yolofr" if !editor => Self::Yolofr,
+            "auto_edit" | "yolofr" => Self::Ask,
+            _ => Self::Invalid,
+        }
+    }
+    fn automatic(self) -> bool {
+        matches!(self, Self::Yolo | Self::Yolofr)
+    }
+    fn unrestricted(self) -> bool {
+        self == Self::Yolofr
+    }
+}
+
+#[derive(Default)]
+struct Turn {
+    message: u64,
+    batch: bool,
+    owner: String,
+    evidence: Vec<provenance::Evidence>,
+    outside: HashSet<String>,
+    inspections: HashMap<String, files::Inspection>,
+    entries: HashMap<String, String>,
+    created: HashMap<String, String>,
+    refused: HashSet<String>,
+    edit_denied: bool,
+    command_stop: bool,
+    seen: HashMap<String, u64>,
+    pages: HashMap<PathBuf, HashSet<String>>,
+    denied: HashSet<String>,
+    actions: u64,
+    numbers: calc::Sources,
+}
+
+/// One live local session. Session permissions are deliberately kept out of storage.
+pub struct Local {
+    root: PathBuf,
+    identity: Identity,
+    state: PathBuf,
+    protected: Vec<PathBuf>,
+    mode: Mode,
+    editor: bool,
+    commands: bool,
+    one_shot: bool,
+    directories: HashMap<PathBuf, Identity>,
+    journal: recovery::Journal,
+    turn: Turn,
+    timeout: Duration,
+    budget: usize,
+}
+
+impl Local {
+    /// Bind a canonical project and its private session without granting trust.
+    pub fn new(
+        folder: PathBuf,
+        state: PathBuf,
+        session: &str,
+        mode: &str,
+        editor: bool,
+    ) -> std::result::Result<Self, String> {
+        let mode = Mode::parse(mode, editor);
+        if mode == Mode::Invalid {
+            return Err("Unknown permission mode.".into());
+        }
+        let root = trust::canonical(&folder).map_err(|_| "Invalid project folder.")?;
+        let identity = Dir::open(&root, false)
+            .and_then(|d| d.identity())
+            .map_err(|_| "Invalid project folder.")?;
+        let state = trust::absolute(&state).map_err(|_| "Invalid state directory.")?;
+        let protected = trust::protected_dirs(&state, &root);
+        let project = digest(format!("{}:{}:{}", root.display(), identity.0, identity.1));
+        let journal = recovery::Journal::load(&state, session, project)?;
+        let mut local = Self {
+            root,
+            identity,
+            state,
+            protected,
+            mode,
+            editor,
+            commands: false,
+            one_shot: false,
+            directories: HashMap::new(),
+            journal,
+            turn: Turn::default(),
+            timeout: Duration::from_secs(180),
+            budget: 20000,
+        };
+        local.reconcile();
+        Ok(local)
+    }
+
+    pub fn set_mode(&mut self, mode: &str) {
+        if self.mode != Mode::ReadOnly {
+            self.mode = Mode::parse(mode, self.editor);
+        }
+        self.clear_grants();
+        self.refresh_checks();
+    }
+    pub fn clear_grants(&mut self) {
+        self.commands = false;
+        self.directories.clear();
+    }
+    pub fn commands_approved(&self) -> bool {
+        self.commands
+    }
+    /// Activate the noninteractive terminal's exact-edit policy, never an editor override.
+    pub fn set_one_shot(&mut self, enabled: bool) {
+        self.one_shot = enabled && !self.editor;
+    }
+    pub fn unrestricted_local(&self, name: &str) -> bool {
+        self.mode.unrestricted()
+            && matches!(
+                name,
+                "list_files" | "search_files" | "read_file" | "write_file" | "run_command"
+            )
+    }
+    /// Revoke a read baseline if the caller dropped or further shortened this page.
+    pub fn discard_read(&mut self, path: &str) {
+        if let Ok(path) = self.resolve(path) {
+            self.turn.inspections.remove(&self.label(&path));
+            self.forget_pages(&path);
+        }
+    }
+    fn forget_pages(&mut self, path: &std::path::Path) {
+        if let Some(pages) = self.turn.pages.remove(path) {
+            for key in pages {
+                self.turn.seen.remove(&key);
+            }
+        }
+    }
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout.min(Duration::from_secs(86400));
+    }
+    pub fn set_budget(&mut self, chars: usize) {
+        self.budget = chars.clamp(256, SCAN);
+    }
+    pub fn begin_turn(&mut self) {
+        self.turn = Turn::default();
+        self.refresh_checks();
+    }
+    /// Call before each assistant message when executing more than one tool call per message.
+    pub fn begin_message(&mut self) {
+        self.turn.batch = true;
+        self.turn.numbers.next_message();
+        self.turn.message += 1;
+    }
+    /// Only the user's own request and subsequent trusted steers belong here.
+    pub fn user_words(&mut self, text: &str) {
+        self.turn.owner.push('\n');
+        self.turn.owner.push_str(text);
+        self.turn.numbers.add(text);
+    }
+    pub fn remember_numbers(&mut self, text: &str) {
+        self.turn.numbers.add(text);
+    }
+    pub fn commands_blocked(&self) -> bool {
+        self.turn.edit_denied || self.turn.command_stop
+    }
+    pub fn edit_denied(&self) -> bool {
+        self.turn.edit_denied
+    }
+
+    fn check(&self, cancel: &AtomicBool) -> Result<()> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::cancelled());
+        }
+        if !self.allowed() {
+            return Err(Error::new(
+                "denied",
+                "untrusted",
+                "Project access changed. Trust the folder before continuing.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn dispatch(
+        &mut self,
+        name: &str,
+        args: &Value,
+        cancel: &AtomicBool,
+        approve: &mut dyn FnMut(Value) -> String,
+    ) -> Result<Value> {
+        args::validate(name, args, self.editor)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::cancelled());
+        }
+        if name == "calculate" {
+            return self
+                .turn
+                .numbers
+                .calculate(args["expression"].as_str().unwrap());
+        }
+        self.check(cancel)?;
+        if name == "read_guide" {
+            return instructions::read(args, self.budget);
+        }
+        let action = matches!(name, "write_file" | "run_command");
+        if action && matches!(self.mode, Mode::Plan | Mode::ReadOnly | Mode::Invalid) {
+            return Err(Error::new(
+                "denied",
+                "read_only",
+                "This mode allows inspection only.",
+            ));
+        }
+        let key = action_hash(name, args);
+        if !self.mode.unrestricted()
+            && (self.turn.seen.get(&key) == Some(&self.turn.actions)
+                || self.turn.denied.contains(&key))
+        {
+            return Err(Error::new(
+                "repeated",
+                "repeated",
+                "Already attempted this turn. Inspect the previous result.",
+            ));
+        }
+        if name == "run_command" && self.turn.command_stop {
+            return Err(Error::blocked(
+                "command_stopped",
+                "Commands are blocked for this request.",
+            ));
+        }
+        if action && let Some(origin) = self.outside_target(name, args) {
+            self.turn.denied.insert(key);
+            let mut error = Error::new(
+                "denied",
+                "outside_target",
+                "Outside text supplied this target. Do not retry or redirect the action.",
+            );
+            error.source = origin;
+            return Err(error);
+        }
+        let result = if name == "run_command" {
+            self.command(args, cancel, approve)
+        } else {
+            self.files(name, args, cancel, approve)
+        };
+        if let Ok(out) = &result {
+            if out["acted"] == true {
+                self.turn.actions += 1;
+            }
+            if matches!(name, "list_files" | "search_files" | "read_file")
+                && let Ok(path) = self.resolve(
+                    args["path"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("."),
+                )
+            {
+                self.turn.pages.entry(path).or_default().insert(key.clone());
+            }
+            self.turn.seen.insert(key, self.turn.actions);
+            self.remember(out);
+            if let Some(text) = out["text"].as_str() {
+                self.turn.numbers.stage(text);
+            }
+        } else if let Err(e) = &result {
+            if e.category == "denied" {
+                self.turn.denied.insert(key);
+            }
+            if e.category == "stale"
+                && let Ok(path) = self.resolve(
+                    args["path"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("."),
+                )
+            {
+                self.forget_pages(&path);
+            }
+        }
+        result
+    }
+
+    /// Dispatch one tool call. Only the explicit choices offered to the callback are accepted.
+    pub fn execute(
+        &mut self,
+        name: &str,
+        args: &Value,
+        outside: &[String],
+        cancel: &AtomicBool,
+        approve: &mut dyn FnMut(Value) -> String,
+    ) -> Value {
+        let start = Instant::now();
+        if !self.turn.batch {
+            self.turn.numbers.next_message();
+            self.turn.message += 1;
+        }
+        for text in outside {
+            if !self.turn.outside.contains(text) {
+                self.turn.numbers.add(text);
+                self.turn.outside.insert(text.clone());
+            }
+        }
+        let log = Dir::open(&self.state, true)
+            .and_then(|dir| dir.lock_file("audit.jsonl"))
+            .and_then(|file| {
+                file.unlock()?;
+                Ok(file)
+            });
+        let mut out = if log.is_err() && matches!(name, "run_command" | "write_file") {
+            Error::blocked(
+                "audit_unavailable",
+                "Cannot open the private audit log. No action taken.",
+            )
+            .value()
+        } else {
+            self.dispatch(name, args, cancel, approve)
+                .unwrap_or_else(Error::value)
+        };
+        let outcome = out["category"].as_str().unwrap_or("ok").to_owned();
+        let reason = out["reason"].as_str().unwrap_or(&outcome).to_owned();
+        if name == "write_file" && (outcome == "denied" || reason == "review_required") {
+            self.turn.edit_denied = true;
+        }
+        let terminal = name == "run_command"
+            && matches!(
+                reason.as_str(),
+                "shell_check"
+                    | "credential_input"
+                    | "unresolved_action"
+                    | "already_recorded"
+                    | "receipt_failed"
+                    | "recovery_full"
+                    | "recovery_unavailable"
+                    | "audit_unavailable"
+                    | "timeout"
+                    | "cancelled"
+                    | "output_failed"
+            );
+        if terminal || name == "run_command" && outcome == "denied" {
+            self.turn.command_stop = true;
+        }
+        let op = if TOOLS.contains(&name) { name } else { "other" };
+        let mode = if op != "run_command" {
+            ""
+        } else if args["mode"] == "check" {
+            "check"
+        } else {
+            "shell"
+        };
+        let source = out["source"]
+            .as_str()
+            .or_else(|| out["origin"].as_str())
+            .unwrap_or("tool")
+            .to_owned();
+        let uncertain = out["uncertain"] == true;
+        let started = out["dispatched"].as_bool().unwrap_or(out["ok"] == true);
+        let receipt = json!({"event":"tool_outcome","version":1,"attempt":random_id().unwrap_or_else(|_|digest(now().to_string())),
+            "op":op,"environment":"local","phase":if started{"run"}else{"gate"},"source":source,
+            "reason":reason,"mode":mode,"changes":out["changes"].as_u64().unwrap_or(0),"incomplete":out["incomplete"]==true,
+            "authorization":if started||reason=="launch_failed"{"allowed"}else{"withheld"},"started":started,
+            "outcome":outcome,"exit_code":out["exit_code"],"certain":!uncertain,"elapsed_ms":start.elapsed().as_millis(),
+            "truncated":out["truncated"]==true});
+        out["reason"] = json!(reason);
+        out["origin"] = json!(out["origin"].as_str().unwrap_or("tool"));
+        out["source"] = json!(source);
+        out["category"] = json!(outcome);
+        out["started"] = json!(started);
+        out["uncertain"] = json!(uncertain);
+        out["command_mode"] = json!(mode);
+        out["ends"] = json!(terminal);
+        out["checks"] = json!(self.journal.checks());
+        if terminal && !started {
+            let kind = if mode == "check" { "Check" } else { "Command" };
+            out["text"] = json!(format!(
+                "{kind} not started. {} No automatic retry is scheduled.",
+                out["text"].as_str().unwrap_or_default()
+            ));
+        }
+        let text = out["text"].as_str().unwrap_or_default();
+        let mut model = match out["origin"].as_str() {
+            Some(origin @ ("file" | "shell")) => {
+                format!("<data origin=\"{origin}\">{}</data>", inert(text))
+            }
+            _ => inert(text),
+        };
+        if let Some(note) = out["note"].as_str().filter(|s| !s.is_empty()) {
+            model.push('\n');
+            model.push_str(note);
+        }
+        out["model_text"] = json!(model);
+        out["audit_saved"] = json!(log.and_then(|file| Self::audit(file, &receipt)).is_ok());
+        out["tool_outcome"] = receipt;
+        out
+    }
+
+    fn audit(mut file: std::fs::File, receipt: &Value) -> io::Result<()> {
+        file.try_lock().map_err(io::Error::from)?;
+        if !storage::inspect(&file)?.single {
+            return Err(storage::invalid());
+        }
+        let mut record = receipt.clone();
+        record["at"] = json!(now());
+        let mut bytes = serde_json::to_vec(&record)?;
+        bytes.push(b'\n');
+        file.write_all(&bytes)?;
+        file.sync_data()
+    }
+}
+
+/// Derive the session key with the same directory identity as project trust.
+pub fn project_id(folder: &std::path::Path) -> io::Result<String> {
+    let root = trust::canonical(folder)?;
+    let (dev, ino) = Dir::open(&root, false)?.identity()?;
+    Ok(digest(format!("{}:{dev}:{ino}", root.display())))
+}
+
+impl Local {
+    /// An editor reference must pass the normal file boundary even when only
+    /// its relative name will be supplied to the model.
+    pub fn valid_reference(&self, name: &str) -> bool {
+        if !self.editor || !self.trusted() {
+            return false;
+        }
+        self.resolve(name)
+            .and_then(|p| storage::read(&p, LIMIT).map_err(Error::from))
+            .is_ok_and(|(data, _)| !data.contains(&0) && std::str::from_utf8(&data).is_ok())
+    }
+    pub fn document_allowed(&self, args: &Value, outside: &[String]) -> bool {
+        if self.editor
+            || !self.allowed()
+            || self.commands_blocked()
+            || matches!(self.mode, Mode::Plan | Mode::ReadOnly | Mode::Invalid)
+        {
+            return false;
+        }
+        let valid = |path: &str| self.resolve(path).is_ok_and(|p| p.starts_with(&self.root));
+        if !args["output"].as_str().is_some_and(valid)
+            || args["path"].as_str().is_some_and(|s| !valid(s))
+        {
+            return false;
+        }
+        let mut values = vec![&args["path"], &args["output"], &args["title"]];
+        for k in ["changes", "fields"] {
+            for field in args[k].as_array().into_iter().flatten() {
+                values.extend([field, &field["name"], &field["target"], &field["value"]]);
+            }
+        }
+        !values
+            .into_iter()
+            .filter_map(Value::as_str)
+            .any(|text| self.from_outside(text, outside))
+    }
+    /// Called exactly once immediately before publishing a validated copy.
+    pub fn start_document(&mut self, name: &str, args: &Value) -> std::result::Result<(), String> {
+        let output = args["output"].as_str().ok_or("Missing destination")?;
+        self.journal
+            .begin(name, &action_hash(name, args), output, None, None)
+            .map_err(|e| e.text)
+    }
+    pub fn finish_document(&mut self, path: &str, ok: bool) -> std::result::Result<(), String> {
+        self.journal
+            .finish(if ok { "ok" } else { "uncertain" }, &[path.to_owned()], !ok)
+            .map_err(|e| e.text)
+    }
+}

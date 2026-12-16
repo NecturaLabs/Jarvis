@@ -1,0 +1,118 @@
+# Native Jarvis client
+
+This development build installs alongside the Python CLI. Keep using
+`jarvis` for normal work. The [design decision](../docs/adr/0064-native-client.md)
+explains what needs verification before the switch.
+
+From this directory, run `cargo test --locked` and `cargo build --release --locked`.
+Run `target/release/jarvis-rs --agent server` to inspect the gateway for
+the next login. The Windows executable ends in `.exe`.
+
+The client shares settings with Python. Set absolute `XDG_CONFIG_HOME`,
+`XDG_STATE_HOME` and `XDG_CACHE_HOME` paths to a disposable profile for testing.
+The process tests create their own profiles.
+
+## Contract checks
+
+The native binary embeds the tool descriptions exported from the Python
+registry. The exporter runs only during development. From the repository
+root compare its output with the committed snapshot using
+`uv run python cli-rs/contracts/export.py | cmp - cli-rs/contracts/catalog.json`.
+The snapshot represents all optional services. A running client must also
+check availability, channel, trust and permission mode before dispatch.
+
+The PR workflow builds standalone archives for Linux, macOS and Windows
+on x64 and ARM64. These archives are test artifacts. They do not update
+the public installer.
+
+## Exercise a test build
+
+The [distribution guide](distribution/README.md) covers the per-user launcher,
+installation, migration, update, rollback and removal. CI packages two signed
+offline builds per platform. They share a disposable public key for the
+duration of that job. Each job discards the private key. These test builds
+have no live update site.
+
+Start in a disposable project and profile. Run `jarvis-rs login` to sign in,
+`jarvis-rs` for chat, `jarvis-rs -p "your request"` for a single turn or
+`jarvis-rs acp` from an editor. The client uses the gateway saved by
+the Python CLI. Settings, trust and sessions can be shared with that CLI.
+Do not run both clients against the same conversation at once.
+
+The [terminal](terminal/README.md) supports an inline transcript and a
+line-based fallback. The [local tools](local/README.md) apply the project's
+permissions before reading or changing files. Document tools write a new
+copy. PDF redaction requires sandboxed Poppler on Linux. Some PDF fonts
+and form structures cannot be edited yet.
+
+Voice is optional. Build with `--no-default-features` for a text client
+or run with `--no-voice` to suppress microphone use and spoken replies.
+On Linux the voice client uses PipeWire or PulseAudio command-line tools.
+Windows and macOS use their system audio APIs. Wake listening runs Silero
+locally and sends speech bursts to the signed-in gateway. The first use
+downloads the VAD model. A cancelled download leaves the existing cache
+intact. `listen --no-speak` prints replies without playing them. If a
+transcription fails, the listener reports the error and can hear the next wake.
+
+## Check the workspace
+
+On macOS the temporary directory often starts with the `/var` symlink.
+Run `export TMPDIR="$(cd -P -- "$TMPDIR" && pwd -P)"` before running the
+tests directly. The [verification script](verify.sh) does this for CI.
+Private profile directories must have no symlinks in their paths.
+
+Run `cargo test --locked --workspace --all-features -- --test-threads=1`
+with audio disabled. Tests use local fixtures, including a loopback gateway
+for streaming, editor requests and permissions. Run `cargo fmt --all --check`
+and `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+before submitting changes.
+
+## Compatibility
+
+The [parity matrix](parity/MATRIX.md) names each comparison and tracks the
+checks still needed before changing the default. The [offline runner](parity/README.md)
+compares the two processes with the same input, including state and permissions.
+From the repository root, check for help changes with
+`uv run python cli-rs/contracts/export_help.py | cmp - cli-rs/contracts/help.json`.
+
+Memory listings use the local calendar date. The JSON fields `saved`,
+`changed` and `used` stay in UTC. The client and gateway use Jiff 1.1.1
+under the MIT license for these time conversions.
+
+`/compact` summarizes earlier turns and keeps the latest exchange intact.
+The context estimate includes the summary. If another terminal saves first,
+the CLI reports the conflict and leaves the newer conversation on disk.
+
+Only the current sign-in can reopen a native conversation. A Python terminal
+conversation without an account binding stays readable in its original
+project and binds to the current sign-in on its first native save.
+Simultaneous first saves of terminal history share a single lock file.
+Python can read the new draft history and ignores its account markers. Avoid sharing
+a profile between people. The editor keeps up to 200 closed conversations
+and applies the configured privacy retention period.
+
+The [media tools](media/README.md) prepare attachments for a vision model.
+For each saved turn the terminal copies the original images and videos into
+`sessions/<session-id>/media/` under the client state directory. This includes
+clipboard attachments and the original video, even though the model receives
+only stills. The transcript lists each type and relative path. Use `/status`
+to find the directory and paste a saved path to attach it again. Later prompts
+do not send the bytes automatically. Originals can contain private metadata.
+Clearing the screen keeps earlier sessions. Forgetting all sessions or purging
+session state deletes the copies. Conversation ZIP exports omit the binaries.
+Linux previews run a second copy of the signed executable inside bubblewrap.
+A preview needs Chromium and agent-browser. Local static hosting uses Bun.
+None of these programs is needed to install or start a text chat.
+
+The editor spends up to two seconds fetching a model name. It can process
+cancellation requests during that lookup and uses a fallback name if the
+gateway is unavailable. Opening an editor thread does not renew a login.
+Opening the same session twice reports that it is busy. If the sign-in
+changes, the next prompt releases the old session. A failed effort change
+leaves the previous setting active. Disconnecting cancels pending work and
+releases the session even if the editor stops reading replies.
+
+A tool can replace or clear its task list. Items on that list grant no
+additional permissions. After a command ends the turn, the client stops
+the remaining actions in that batch. The [comparison index](parity/COVERAGE.md)
+tracks the tests and the remaining checks for these behaviors.

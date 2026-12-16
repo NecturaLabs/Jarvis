@@ -1,0 +1,394 @@
+use crate::{
+    app::{App, Panel},
+    draft::{Editor, Point},
+    field,
+    platform::{self, Local},
+    status::{banner, footer, title_rule},
+    text::{Ink, Row, cells, fit},
+};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind as Mouse,
+};
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
+use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Default)]
+pub(crate) struct Pointer {
+    selection: Option<(Point, Point)>,
+    dragging: bool,
+    edit: Option<usize>,
+    last_click: Option<(usize, Instant)>,
+    moved: bool,
+}
+impl Pointer {
+    pub fn clear_history(&mut self) {
+        self.selection = None;
+        self.dragging = false;
+    }
+    fn highlight(&self, rows: &mut [Row]) -> String {
+        let Some((a, b)) = self.selection else {
+            return String::new();
+        };
+        if a == b && !self.moved {
+            return String::new();
+        }
+        let ((y0, x0), (y1, x1)) = (a.min(b), a.max(b));
+        let mut selected = vec![];
+        for (y, row) in rows.iter_mut().enumerate().take(y1 + 1).skip(y0) {
+            let from = if y == y0 { x0 } else { 0 };
+            let to = if y == y1 { x1 + 1 } else { usize::MAX };
+            selected.push(row.select(from..to));
+        }
+        selected.join("\n")
+    }
+}
+
+pub(crate) struct Frame {
+    pub rows: Vec<Row>,
+    pub cursor: Option<Point>,
+    pub history: Range<usize>,
+    pub width: usize,
+    editor: Editor,
+    input: Range<usize>,
+    first: usize,
+    toggles: Vec<Option<usize>>,
+    menu: Range<usize>,
+    start: usize,
+}
+
+impl App {
+    pub fn frame(&mut self, width: usize, height: usize) -> Frame {
+        let (w, h) = (width.max(1), height.max(1));
+        let editor = self.draft.layout(w);
+        let panel = self.panel.is_some();
+        let approval = self.approval();
+        let rules = h >= 6 && (!approval || h >= 8);
+        let bottom = usize::from(h >= 2 && !(panel && h <= 2));
+        let extra = bottom + if rules { 3 } else { 0 };
+        let top = if h >= 12 { 4 } else { 0 };
+        let available = h.saturating_sub(top + extra);
+        let count = if panel {
+            usize::from(available >= 2 && (rules || h >= 5))
+        } else {
+            editor
+                .rows
+                .len()
+                .min(available.saturating_sub(1).clamp(1, 8))
+        };
+        let first = (editor.cursor.0 + 1).saturating_sub(count);
+        let capacity = available.saturating_sub(count);
+        let mut start = 0;
+        let menu_rows = match self.panel.as_mut() {
+            Some(Panel::Choice(p)) => p.draw(w, capacity),
+            Some(Panel::Settings(config)) => config.draw(&self.data, w, capacity),
+            None => {
+                let visible = capacity.min(5).min(self.suggestions.len());
+                start = (self.selected + 1).saturating_sub(visible);
+                self.suggestions
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .take(visible)
+                    .map(|(i, (name, hint))| {
+                        let active = i == self.selected;
+                        let label = format!("{}{}", if active { "❯ " } else { "  " }, name);
+                        let mut row = Row::new(
+                            &fit(&label, w),
+                            if active { Ink::Active } else { Ink::Plain },
+                        );
+                        if !hint.is_empty() && row.width + 12 < w {
+                            let pad = 16usize.saturating_sub(row.width).max(2).min(w - row.width);
+                            row.push(&" ".repeat(pad), Ink::Plain);
+                            row.push(&fit(hint, w - row.width), Ink::Muted);
+                        }
+                        row
+                    })
+                    .collect()
+            }
+        };
+        let room = capacity.saturating_sub(menu_rows.len());
+        let thinking = self.busy.is_some() && !self.history.streaming() && !panel && room > 0;
+        let gap = usize::from(thinking && room > 2 && !self.history.steps.is_empty());
+        let history_height = room - usize::from(thinking) - gap;
+        let mut page = self
+            .history
+            .page(w, history_height, field(&self.data, "time_format"));
+        let mut rows = if top > 0 {
+            banner(&self.data, w)
+        } else {
+            vec![]
+        };
+        if top > 0 {
+            if panel && room == 0 {
+                rows.push(Row::default());
+            } else {
+                rows.push(Row::new(&"▁".repeat(w), Ink::Rule));
+            }
+        }
+        // Keep question blocks separate when every transcript row already fits.
+        // On short screens content and approval choices have priority.
+        if top > 0 && history_height >= 7 && page.rows.len() + 2 <= history_height {
+            let breaks = (0..page.rows.len())
+                .filter(|&i| {
+                    if i == 0 {
+                        page.rows[0].question
+                    } else {
+                        page.rows[i].question != page.rows[i - 1].question
+                    }
+                })
+                .collect::<Vec<_>>();
+            if breaks.len() + page.rows.len() <= history_height {
+                for i in breaks.into_iter().rev() {
+                    page.rows.insert(i, Row::default());
+                    page.toggles.insert(i, None);
+                }
+            }
+        }
+        let history = rows.len()..rows.len() + page.rows.len();
+        rows.extend(page.rows);
+        if gap > 0 {
+            rows.push(Row::default());
+        }
+        if thinking && let Some(b) = &self.busy {
+            let frame = (b.start.elapsed().as_millis() / 100 % 8) as usize;
+            let icon = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"][frame];
+            let phase = if b.cancelled {
+                "Cancelling"
+            } else {
+                "Thinking"
+            };
+            rows.push(Row::new(
+                &fit(&format!("{icon} {phase}  {}", b.details()), w),
+                Ink::Muted,
+            ));
+        }
+        rows.resize(top + room, Row::default());
+        let menu = rows.len()..rows.len() + menu_rows.len();
+        rows.extend(menu_rows);
+        let notice = self.hint.as_ref().map_or("", |v| v.0.as_str());
+        if rules {
+            let reading = self.history.reading() && !panel;
+            let label = if reading {
+                if w < 30 {
+                    "Ctrl+End ↓"
+                } else {
+                    "Jump to bottom (Ctrl+End) ↓"
+                }
+            } else {
+                notice
+            };
+            let label = fit(label, w.saturating_sub(2));
+            let pad = if reading {
+                (w - cells(&label)) / 2
+            } else {
+                w.saturating_sub(cells(&label) + 2)
+            };
+            let mut gap = Row::default();
+            if !label.is_empty() {
+                gap.push(&" ".repeat(pad), Ink::Plain);
+                gap.push(&label, Ink::Active);
+            }
+            rows.push(gap);
+            let title = if reading && !notice.is_empty() {
+                notice
+            } else {
+                field(&self.data, "title")
+            };
+            rows.push(title_rule(title, w));
+        }
+        let input = rows.len()..rows.len() + count;
+        rows.extend(editor.rows.iter().skip(first).take(count).cloned());
+        if rules {
+            rows.push(Row::new(&"─".repeat(w), Ink::Rule));
+        }
+        if bottom == 1 && self.renaming && !panel {
+            rows.push(crate::menu::hints(
+                "Session name  ENTER save  ESC cancel",
+                w,
+            ));
+        } else if bottom == 1 {
+            let label = self
+                .busy
+                .as_ref()
+                .filter(|_| !panel)
+                .map(|_| self.follow_label());
+            let footer = if !rules && !notice.is_empty() && !panel && label.is_none() {
+                Row::new(&fit(notice, w), Ink::Warn)
+            } else {
+                footer(&self.data, w, self.exiting.is_some(), label.as_deref())
+            };
+            rows.push(footer);
+        }
+        self.pointer.highlight(&mut rows);
+        let cursor = (!panel && self.draft.range().is_empty()).then(|| {
+            (
+                input.start + editor.cursor.0 - first,
+                editor.cursor.1.min(w - 1),
+            )
+        });
+        debug_assert_eq!(rows.len(), h);
+        Frame {
+            rows,
+            cursor,
+            history,
+            width: w,
+            editor,
+            input,
+            first,
+            toggles: page.toggles,
+            menu,
+            start,
+        }
+    }
+
+    fn menu_click(&mut self, index: usize) {
+        match self.panel.as_mut() {
+            Some(Panel::Choice(p)) => {
+                if let Some(&(_, i)) = p.hit.iter().find(|(row, _)| *row == index) {
+                    p.selected = i;
+                }
+            }
+            Some(Panel::Settings(p)) => {
+                if let Some(&(_, i)) = p.hit.iter().find(|(row, _)| *row == index) {
+                    p.select(i);
+                }
+            }
+            None => {
+                self.selected = index;
+                self.complete(true);
+            }
+        }
+    }
+    pub fn mouse(&mut self, event: MouseEvent, frame: &Frame) {
+        let point = (event.row as usize, event.column as usize);
+        let (y, x) = point;
+        if matches!(event.kind, Mouse::ScrollUp | Mouse::ScrollDown) {
+            let up = event.kind == Mouse::ScrollUp;
+            if self.panel.is_some() {
+                let code = match (self.approval(), up) {
+                    (true, true) => KeyCode::PageUp,
+                    (true, false) => KeyCode::PageDown,
+                    (false, true) => KeyCode::Up,
+                    (false, false) => KeyCode::Down,
+                };
+                self.key(
+                    KeyEvent::new(code, KeyModifiers::NONE),
+                    frame.width,
+                    frame.history.len(),
+                );
+            } else {
+                self.pointer.clear_history();
+                self.history.scroll(if up { -3 } else { 3 });
+            }
+            return;
+        }
+        let down = event.kind == Mouse::Down(MouseButton::Left);
+        let up = event.kind == Mouse::Up(MouseButton::Left);
+        let drag = event.kind == Mouse::Drag(MouseButton::Left);
+        if !down && !up && !drag {
+            return;
+        }
+        if down {
+            self.pointer.clear_history();
+            self.pointer.edit = None;
+            self.pointer.moved = false;
+            self.hint = None;
+            if frame.menu.contains(&y) {
+                self.menu_click(frame.start + y - frame.menu.start);
+                return;
+            }
+        }
+        if self.panel.is_some() {
+            return;
+        }
+        if down {
+            self.draft.anchor = None;
+            if frame.input.contains(&y) {
+                let index = frame.editor.hit(frame.first + y - frame.input.start, x);
+                self.draft.move_to(index, false);
+                self.pointer.edit = Some(index);
+            } else if frame.history.contains(&y) {
+                self.pointer.dragging = true;
+                self.pointer.selection = Some((point, point));
+            }
+            return;
+        }
+        if let Some(anchor) = self.pointer.edit {
+            let i = if y < frame.input.start {
+                0
+            } else if y >= frame.input.end {
+                self.draft.text.len()
+            } else {
+                frame.editor.hit(frame.first + y - frame.input.start, x)
+            };
+            if i != anchor {
+                let (l, r) = (anchor.min(i), anchor.max(i));
+                let right = r + self.draft.text[r..]
+                    .graphemes(true)
+                    .next()
+                    .map_or(0, str::len);
+                self.draft.anchor = Some(if i > anchor { l } else { right });
+                self.draft.cursor = if i > anchor { right } else { l };
+            } else if up
+                && self
+                    .pointer
+                    .last_click
+                    .is_some_and(|(p, t)| p == i && t.elapsed() < Duration::from_millis(450))
+            {
+                self.draft.word_at(i);
+            }
+            if up {
+                self.pointer.edit = None;
+                self.pointer.last_click = Some((i, Instant::now()));
+                let selected = &self.draft.text[self.draft.range()];
+                if !selected.is_empty() {
+                    let text = selected.to_owned();
+                    self.tasks.add(move || platform::copy(text));
+                }
+            }
+            return;
+        }
+        if self.pointer.dragging
+            && let Some((start, _)) = self.pointer.selection
+        {
+            if frame.history.is_empty() {
+                self.pointer.clear_history();
+                return;
+            }
+            let point = if y >= frame.history.end {
+                (frame.history.end - 1, frame.width - 1)
+            } else if y < frame.history.start {
+                (frame.history.start, 0)
+            } else {
+                point
+            };
+            self.pointer.moved |= drag || start != point;
+            self.pointer.selection = Some((start, point));
+            if up {
+                self.pointer.dragging = false;
+                if self.pointer.moved {
+                    let selected = self.pointer.highlight(&mut frame.rows.clone());
+                    if !selected.trim().is_empty() {
+                        self.tasks.add(move || platform::copy(selected));
+                    }
+                } else {
+                    self.pointer.clear_history();
+                    if let Some(index) = frame.toggles[y - frame.history.start] {
+                        self.history.toggle(Some(index));
+                    } else if let Some(addr) = frame.rows[y].link(x) {
+                        self.tasks.add(move || {
+                            Local::Notice(if platform::launch(&addr) {
+                                String::new()
+                            } else {
+                                "Could not open link".into()
+                            })
+                        });
+                    }
+                }
+            }
+        }
+    }
+}

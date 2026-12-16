@@ -1,0 +1,824 @@
+//! Exercise actual processes against a deterministic loopback gateway.
+#[path = "support/gateway.rs"]
+mod gateway;
+use gateway::serve;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    process::{Command, Stdio},
+    thread,
+};
+
+fn fixture() -> (tempfile::TempDir, Command, TcpListener) {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("project");
+    fs::create_dir_all(&folder).unwrap();
+    let folder = jarvis_local::project_path(&folder).unwrap();
+    let state = tmp.path().join("state/jarvis");
+    fs::create_dir_all(&state).unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", socket.local_addr().unwrap());
+    for (name, data) in [
+        (
+            "tester-auth.json",
+            json!({"server":server,"access_token":"fixture","refresh_token":"test","expires_at":9000000000.0,"login_id":"fixed"}),
+        ),
+        ("trusted-folders.json", json!({"folders":[folder]})),
+    ] {
+        let file = state.join(name);
+        fs::write(&file, data.to_string()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_jarvis-rs"));
+    child
+        .current_dir(&folder)
+        .env("XDG_CONFIG_HOME", tmp.path().join("config"))
+        .env("XDG_STATE_HOME", tmp.path().join("state"))
+        .env("XDG_CACHE_HOME", tmp.path().join("cache"))
+        .env("HOME", tmp.path())
+        .env_remove("JARVIS_AGENT_FORMAT")
+        .env("PULSE_SERVER", "unix:/nonexistent")
+        .env("PIPEWIRE_REMOTE", "/nonexistent")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    (tmp, child, socket)
+}
+fn call(name: &str, args: Value) -> Value {
+    json!({"role":"assistant","content":"","tool_calls":[{"id":"t1","type":"function","function":{"name":name,"arguments":args.to_string()}}]})
+}
+#[test]
+fn pipe_and_prompt_combine_and_check_the_model_request() {
+    let (_tmp, mut command, socket) = fixture();
+    let server = serve(socket, vec![json!({"role":"assistant","content":"answer"})]);
+    let mut child = command
+        .args(["--agent", "--effort", "low", "-p", "part one"])
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"part two").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(reply["command"], "print");
+    assert_eq!(reply["reply"], "answer");
+    let calls = server.join().unwrap();
+    assert_eq!(
+        calls[0]["messages"].as_array().unwrap().last().unwrap()["content"],
+        "part one\n\npart two"
+    );
+    assert_eq!(calls[0]["reasoning_effort"], "low");
+    assert_eq!(calls[0]["max_tokens"], 9216);
+}
+#[test]
+fn read_only_blocks_unadvertised_write_and_retains_a_receipt() {
+    let (tmp, mut command, socket) = fixture();
+    let server = serve(
+        socket,
+        vec![
+            call("write_file", json!({"path":"x","content":"unexpected"})),
+            json!({"role":"assistant","content":"refused"}),
+        ],
+    );
+    let result = command
+        .args(["--agent", "--read-only", "-p", "inspect"])
+        .output()
+        .unwrap();
+    assert!(!tmp.path().join("project/x").exists());
+    assert!(result.status.success(), "{result:?}");
+    let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(reply["tool_outcomes"][0]["started"], false);
+    let calls = server.join().unwrap();
+    assert!(
+        !calls[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["function"]["name"] == "write_file")
+    );
+}
+#[test]
+fn editor_stdio_replays_only_the_checked_reply() {
+    let (_tmp, mut command, socket) = fixture();
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let server = serve(socket, vec![json!({"content":"hello","role":"assistant"})]);
+    let mut proc = command.args(["acp", "--coding"]).spawn().unwrap();
+    let mut stdin = proc.stdin.take().unwrap();
+    let mut stdout = BufReader::new(proc.stdout.take().unwrap());
+    let mut request = |key: i32, method: &str, params: Value| {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":key,"method":method,"params":params})
+        )
+        .unwrap();
+        let mut chunks = vec![];
+        loop {
+            let mut line = String::new();
+            assert!(stdout.read_line(&mut line).unwrap() > 0);
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["jsonrpc"], "2.0");
+            if reply["id"] == key {
+                return (reply, chunks);
+            }
+            if reply["params"]["update"]["sessionUpdate"] == "agent_message_chunk" {
+                chunks.push(reply["params"]["update"]["content"]["text"].clone());
+            }
+        }
+    };
+    assert_eq!(
+        request(1, "initialize", json!({"protocolVersion":1})).0["result"]["protocolVersion"],
+        1
+    );
+    let (opened, _) = request(2, "session/new", json!({"cwd":cwd,"mcpServers":[]}));
+    let sid = &opened["result"]["sessionId"];
+    assert!(sid.is_string(), "{opened}");
+    let (reply, chunks) = request(
+        3,
+        "session/prompt",
+        json!({"sessionId":sid,"prompt":[{"type":"text","text":"test"}]}),
+    );
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    assert_eq!(chunks, [json!("hello")]);
+    request(4, "session/close", json!({"sessionId":sid}));
+    drop(stdin);
+    assert!(proc.wait().unwrap().success());
+    assert_eq!(server.join().unwrap().len(), 1);
+}
+
+#[test]
+fn disabled_voice_precedes_even_an_explicit_listen() {
+    let (_tmp, mut command, _socket) = fixture();
+    let output = command.args(["--no-voice", "listen"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--no-voice"));
+}
+
+#[test]
+fn managed_probe_never_reads_the_user_profile() {
+    let (tmp, mut command, _socket) = fixture();
+    let dir = tmp.path().join("config/jarvis");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("config.toml"), "invalid = [").unwrap();
+    let output = command.arg("--jarvis-distribution-probe").output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn document_tools_are_core_and_never_accept_implicit_consent() {
+    let (tmp, mut command, socket) = fixture();
+    let server = serve(
+        socket,
+        vec![
+            call(
+                "create_document",
+                json!({"output":"draft.docx","title":"Draft","fields":[{"name":"a","value":"b"}]}),
+            ),
+            json!({"role":"assistant","content":"refused"}),
+        ],
+    );
+    let output = command
+        .args(["--agent", "-p", "make a form"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let calls = server.join().unwrap();
+    assert!(
+        calls[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["function"]["name"] == "create_document")
+    );
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["tool_outcomes"][0]["reason"], "denied");
+    assert!(!tmp.path().join("project/draft.docx").exists());
+}
+
+#[test]
+fn editor_cancellation_metadata_and_idempotent_close_match_python() {
+    let (_tmp, mut command, socket) = fixture();
+    drop(socket);
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let mut proc = command.arg("acp").spawn().unwrap();
+    let mut stdin = proc.stdin.take().unwrap();
+    let mut stdout = BufReader::new(proc.stdout.take().unwrap());
+    let mut rpc = |method: &str, params: Value| {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","method":method,"params":params,"id":11})
+        )
+        .unwrap();
+        let mut line = String::new();
+        assert!(stdout.read_line(&mut line).unwrap() > 0);
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    rpc("initialize", json!({}));
+    let opened = rpc("session/new", json!({"cwd":cwd}));
+    let sid = &opened["result"]["sessionId"];
+    assert!(sid.is_string());
+    assert_eq!(
+        rpc("session/cancel", json!({"sessionId":sid}))["result"],
+        json!({"cancelled":false})
+    );
+    let config = rpc(
+        "session/set_config_option",
+        json!({"sessionId":sid,"configId":"effort","value":"low"}),
+    );
+    assert_eq!(
+        config["result"]["models"]["availableModels"][0]["_meta"]["reasoningEffort"],
+        "low"
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            rpc("session/close", json!({"sessionId":sid}))["result"],
+            json!({})
+        );
+    }
+    let unavailable = rpc("session/prompt", json!({"sessionId":sid,"prompt":"Hello"}));
+    assert_eq!(unavailable["error"]["data"]["sessionId"], *sid);
+    let restored = rpc("session/resume", json!({"sessionId":sid,"cwd":cwd}));
+    assert_eq!(restored["result"]["sessionId"], *sid);
+    assert_eq!(
+        restored["result"]["configOptions"][0]["currentValue"],
+        "low"
+    );
+    drop(stdin);
+    assert!(proc.wait().unwrap().success());
+}
+
+#[test]
+fn standalone_removal_preserves_the_shared_device() {
+    let (tmp, mut client, _socket) = fixture();
+    let auth = tmp.path().join("state/jarvis/tester-auth.json");
+    let before = fs::read(&auth).unwrap();
+    assert!(
+        client
+            .args(["uninstall", "--yes"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(auth).unwrap(), before);
+}
+
+fn editor_turn(client: Command) -> Vec<Value> {
+    editor_with_review(client, None)
+}
+
+fn editor_with_review(client: Command, review: Option<bool>) -> Vec<Value> {
+    editor_decisions(client, review, Some)
+}
+
+fn editor_decisions(
+    mut client: Command,
+    review: Option<bool>,
+    respond: impl Fn(Value) -> Option<Value>,
+) -> Vec<Value> {
+    let capabilities = if review.is_some() {
+        json!({"elicitation":{"form":{}}})
+    } else {
+        json!({})
+    };
+    let cwd = client.get_current_dir().unwrap().to_owned();
+    let mut proc = client.arg("acp").spawn().unwrap();
+    let mut tx = proc.stdin.take().unwrap();
+    let mut rx = BufReader::new(proc.stdout.take().unwrap());
+    let mut read = || {
+        let mut line = String::new();
+        assert!(rx.read_line(&mut line).unwrap() > 0);
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    writeln!(
+        tx,
+        "{}",
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientCapabilities":capabilities}})
+    )
+    .unwrap();
+    assert_eq!(read()["result"]["protocolVersion"], 1);
+    writeln!(
+        tx,
+        "{}",
+        json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":cwd}})
+    )
+    .unwrap();
+    let sid = read()["result"]["sessionId"].clone();
+    assert!(sid.is_string());
+    writeln!(tx,"{}",json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":sid,"prompt":"Check the project"}})).unwrap();
+    let mut events = vec![];
+    loop {
+        let event = read();
+        if event["method"] == "elicitation/create" {
+            let reviewed = review.expect("unexpected review form");
+            let frame = json!({"jsonrpc":"2.0","id":event["id"],"result":{
+                "action":"accept","content":{"reviewed":reviewed}
+            }});
+            if let Some(answer) = respond(frame) {
+                writeln!(tx, "{answer}").unwrap();
+            }
+        }
+        if event["method"] == "session/request_permission" {
+            let option = event["params"]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["kind"] == "reject_once")
+                .unwrap();
+            writeln!(tx,"{}",json!({"jsonrpc":"2.0","id":event["id"],"result":{"outcome":{"outcome":"selected","optionId":option["optionId"]}}})).unwrap();
+        }
+        let done = event["id"] == 3;
+        events.push(event);
+        if done {
+            break;
+        }
+    }
+    drop(tx);
+    assert!(proc.wait().unwrap().success());
+    events
+}
+
+#[test]
+fn editor_ids_settle_reads_and_denied_edits_without_printing_file_bodies() {
+    let (tmp, client, socket) = fixture();
+    fs::write(tmp.path().join("project/demo"), "private fixture words").unwrap();
+    let gateway = serve(
+        socket,
+        vec![
+            call("read_file", json!({"path":"demo"})),
+            call(
+                "write_file",
+                json!({"path":"new","mode":"create","content":"hello"}),
+            ),
+            json!({"role":"assistant","content":"Stopped."}),
+        ],
+    );
+    let events = editor_turn(client);
+    assert_eq!(gateway.join().unwrap().len(), 3);
+    assert!(!tmp.path().join("project/new").exists());
+    let calls: Vec<_> = events
+        .iter()
+        .map(|v| &v["params"]["update"])
+        .filter(|v| v["sessionUpdate"] == "tool_call")
+        .collect();
+    assert_eq!(calls.len(), 2, "{events:?}");
+    assert_ne!(calls[0]["toolCallId"], calls[1]["toolCallId"]);
+    for (call, status) in calls.iter().zip(["completed", "failed"]) {
+        assert!(events.iter().any(|frame| {
+            let v = &frame["params"]["update"];
+            v["sessionUpdate"] == "tool_call_update"
+                && v["toolCallId"] == call["toolCallId"]
+                && v["status"] == status
+        }));
+    }
+    let permission = events
+        .iter()
+        .find(|v| v["method"] == "session/request_permission")
+        .unwrap();
+    assert_eq!(
+        permission["params"]["toolCall"]["toolCallId"],
+        calls[1]["toolCallId"]
+    );
+    let file = std::path::PathBuf::from(
+        permission["params"]["toolCall"]["content"][0]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    assert!(file.is_absolute() && file.ends_with("new"));
+    assert!(!json!(events).to_string().contains("private fixture words"));
+}
+
+#[test]
+fn editor_distinguishes_gateway_limits_and_busy_without_leaking_details() {
+    for (status, reason, code) in [
+        (429, "quota", -32004),
+        (503, "busy", -32006),
+        (502, "upstream", -32005),
+    ] {
+        let (_tmp, client, socket) = fixture();
+        let gateway = serve(socket, vec![json!({"http_status":status,"code":reason})]);
+        let events = editor_turn(client);
+        assert_eq!(gateway.join().unwrap().len(), 1);
+        assert_eq!(events.last().unwrap()["error"]["code"], code);
+        assert!(!json!(events).to_string().contains("private server detail"));
+    }
+}
+
+#[test]
+fn agent_limit_keeps_the_public_failed_outcome() {
+    let (tmp, mut command, socket) = fixture();
+    let settings = tmp.path().join("config/jarvis");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(settings.join("config.toml"), "[chat]\nmax_steps=1\n").unwrap();
+    let server = serve(socket, vec![call("list_files", json!({}))]);
+    let output = command
+        .args(["--agent", "-p", "check this directory"])
+        .output()
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(server.join().unwrap().len(), 1);
+    assert_eq!(answer["outcome"], "failed");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn failed_check_cannot_be_reported_as_a_verified_success() {
+    let (_tmp, mut command, socket) = fixture();
+    let claim = json!({"role":"assistant","content":"I verified the interaction."});
+    let server = serve(
+        socket,
+        vec![
+            call("run_command", json!({"mode":"check","command":"false"})),
+            claim.clone(),
+            claim,
+        ],
+    );
+    let result = command
+        .args(["--agent", "--yolo", "-p", "Check this interaction"])
+        .output()
+        .unwrap();
+    let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_ne!(reply["reply"], "I verified the interaction.");
+    assert_eq!(server.join().unwrap().len(), 3);
+    assert_eq!(reply["tool_outcomes"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn slow_editor_metadata_keeps_the_control_channel_available() {
+    use std::time::{Duration, Instant};
+    let (_tmp, mut command, listener) = fixture();
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let mut child = command.arg("acp").spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            tx.send(serde_json::from_str::<Value>(&line.unwrap()).unwrap())
+                .unwrap();
+        }
+    });
+    let send = |input: &mut std::process::ChildStdin, id: u8, method: &str, params: Value| {
+        writeln!(
+            input,
+            "{}",
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+        )
+        .unwrap();
+    };
+    send(&mut stdin, 1, "initialize", json!({}));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap()["id"], 1);
+    send(&mut stdin, 2, "session/new", json!({"cwd":cwd}));
+    listener.set_nonblocking(true).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    let peer = loop {
+        if let Ok((s, _)) = listener.accept() {
+            break s;
+        }
+        assert!(Instant::now() < end, "no metadata request");
+        thread::park_timeout(Duration::from_millis(5));
+    };
+    send(
+        &mut stdin,
+        3,
+        "session/cancel",
+        json!({"sessionId":"not-open"}),
+    );
+    let control = rx.recv_timeout(Duration::from_secs(3));
+    drop(peer);
+    drop(listener);
+    let opened = rx.recv_timeout(Duration::from_secs(5));
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    reader.join().unwrap();
+    let control = control.expect("model lookup blocked the editor reader");
+    assert_eq!(control["id"], 3);
+    assert_eq!(control["error"]["code"], -32002);
+    let opened = opened.unwrap();
+    assert_eq!(opened["id"], 2);
+    assert!(opened["result"]["sessionId"].is_string());
+}
+
+#[test]
+fn editor_replacements_require_an_explicit_review_of_both_versions() {
+    let oversized = "x".repeat(32769);
+    for (review, replacement, expect_form) in [
+        (Some(true), "new text", true),
+        (Some(false), "new text", true),
+        (None, "new text", false),
+        (Some(true), "hidden\u{1b}[2J", false),
+        (Some(true), oversized.as_str(), false),
+    ] {
+        let (tmp, client, socket) = fixture();
+        let file = tmp.path().join("project/demo");
+        fs::write(&file, "old text").unwrap();
+        let peer = serve(
+            socket,
+            vec![
+                call("read_file", json!({"path":"demo"})),
+                call(
+                    "write_file",
+                    json!({"path":"demo","mode":"write","content":replacement,"reason":"Replace the whole draft"}),
+                ),
+                json!({"role":"assistant","content":"Finished reviewing."}),
+            ],
+        );
+        let events = editor_with_review(client, review);
+        assert_eq!(peer.join().unwrap().len(), 3);
+        assert!(
+            !events
+                .iter()
+                .any(|e| e["method"] == "session/request_permission")
+        );
+        let forms: Vec<_> = events
+            .iter()
+            .filter(|e| e["method"] == "elicitation/create")
+            .collect();
+        assert_eq!(forms.len(), usize::from(expect_form), "{events:?}");
+        if expect_form {
+            let form = &forms[0]["params"];
+            assert_eq!(form["mode"], "form");
+            assert_eq!(form["requestedSchema"]["required"], json!(["reviewed"]));
+            assert_eq!(
+                form["requestedSchema"]["properties"]["reviewed"]["default"],
+                false
+            );
+            let (_, body) = form["message"].as_str().unwrap().split_once('\n').unwrap();
+            let diff: Value = serde_json::from_str(body).unwrap();
+            assert_eq!(diff["oldText"], "old text");
+            assert_eq!(diff["newText"], replacement);
+            let update = events
+                .iter()
+                .map(|e| &e["params"]["update"])
+                .find(|u| {
+                    u["sessionUpdate"] == "tool_call" && u["toolCallId"] == form["toolCallId"]
+                })
+                .unwrap();
+            assert_eq!(update["content"][0], diff);
+        } else if review.is_some() {
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| e["params"]["update"]["content"][0]["newText"] == replacement)
+            );
+        }
+        let approved = expect_form && review == Some(true);
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            if approved { replacement } else { "old text" }
+        );
+    }
+}
+
+#[cfg(feature = "voice")]
+#[test]
+fn standalone_listener_checks_login_and_discloses_capture_before_starting() {
+    let (tmp, mut client, _peer) = fixture();
+    client.args(["listen", "--no-speak"]);
+    let muted = client.output().unwrap();
+    assert_eq!(muted.status.code(), Some(1), "{muted:?}");
+    assert_eq!(String::from_utf8(muted.stderr).unwrap().lines().count(), 1);
+    let disclosure = String::from_utf8(muted.stdout).unwrap();
+    assert!(disclosure.contains("Speech bursts") && disclosure.contains("server"));
+    fs::remove_file(tmp.path().join("state/jarvis/tester-auth.json")).unwrap();
+    let signed_out = client.output().unwrap();
+    assert_eq!(signed_out.status.code(), Some(2));
+    assert!(signed_out.stdout.is_empty());
+    assert!(
+        String::from_utf8(signed_out.stderr)
+            .unwrap()
+            .contains("login")
+    );
+    assert!(!tmp.path().join("cache/jarvis/vad").exists());
+}
+
+#[test]
+fn editor_disconnect_does_not_wait_for_a_full_output_pipe() {
+    use std::time::{Duration, Instant};
+    let (_tmp, mut command, _socket) = fixture();
+    let mut child = command.arg("acp").spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    // The response echoes this ID and cannot fit in an unread pipe.
+    let request =
+        json!({"jsonrpc":"2.0","method":"initialize","id":"x".repeat(900_000),"params":{}});
+    writeln!(input, "{request}").unwrap();
+    drop(input);
+    let end = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success());
+            return;
+        }
+        if Instant::now() >= end {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("editor stayed open after its input closed");
+        }
+        thread::park_timeout(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn editor_failed_effort_change_keeps_the_previous_choice() {
+    let (tmp, mut command, socket) = fixture();
+    drop(socket);
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let mut child = command.args(["acp", "--effort", "low"]).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut rpc = |method: &str, params: Value| {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","method":method,"params":params,"id":1})
+        )
+        .unwrap();
+        let mut line = String::new();
+        assert!(stdout.read_line(&mut line).unwrap() > 0);
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    rpc("initialize", json!({}));
+    let session = rpc("session/new", json!({"cwd":cwd}));
+    let sid = session["result"]["sessionId"].as_str().unwrap();
+    let model = &session["result"]["models"]["currentModelId"];
+    let folder = tmp.path().join("state/jarvis/sessions/editor");
+    let path = folder.join(format!(
+        "{}.conv.json",
+        sid.strip_prefix("jarvis-").unwrap()
+    ));
+    let saved = folder.join("preserved");
+    fs::rename(&path, &saved).unwrap();
+    let failed = rpc(
+        "session/set_config_option",
+        json!({"sessionId":sid,"configId":"effort","value":"none"}),
+    );
+    fs::rename(&saved, &path).unwrap();
+    assert_eq!(failed["error"]["code"], -32603);
+    let current = rpc(
+        "session/set_config_option",
+        json!({"sessionId":sid,"configId":"model","value":model}),
+    );
+    rpc("session/close", json!({"sessionId":sid}));
+    let restored = rpc("session/resume", json!({"sessionId":sid,"cwd":cwd}));
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    for reply in [current, restored] {
+        assert_eq!(reply["result"]["configOptions"][0]["currentValue"], "low");
+    }
+}
+
+#[test]
+fn editor_rejects_ambiguous_or_expired_review() {
+    use std::time::Duration;
+    for expired in [true, false] {
+        let (tmp, client, socket) = fixture();
+        let settings = tmp.path().join("config/jarvis");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(settings.join("config.toml"), "[chat]\nask_timeout_s=0.05\n").unwrap();
+        let file = tmp.path().join("project/demo");
+        fs::write(&file, "old text").unwrap();
+        let peer = serve(
+            socket,
+            vec![
+                call("read_file", json!({"path":"demo"})),
+                call(
+                    "write_file",
+                    json!({"path":"demo","mode":"write","content":"new text","reason":"Replace the whole draft"}),
+                ),
+                json!({"role":"assistant","content":"Done."}),
+            ],
+        );
+        let events = editor_decisions(client, Some(true), |mut reply| {
+            if expired {
+                thread::sleep(Duration::from_millis(200));
+            } else {
+                reply["params"] = json!({});
+            }
+            Some(reply)
+        });
+        assert_eq!(peer.join().unwrap().len(), 3);
+        assert!(events.iter().any(|v| v["method"] == "elicitation/create"));
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            "old text",
+            "expired={expired}"
+        );
+    }
+}
+
+#[test]
+fn explicit_local_approval_modes_create_document_copies_only() {
+    for flag in ["--yolo", "--yolofr", "--read-only"] {
+        let (tmp, mut client, socket) = fixture();
+        let peer = serve(
+            socket,
+            vec![
+                call(
+                    "create_document",
+                    json!({"output":"form.docx","title":"Form","fields":[{"name":"Code","value":"Original"}]}),
+                ),
+                json!({"role":"assistant","content":"Done."}),
+            ],
+        );
+        let output = client
+            .args(["--agent", flag, "-p", "Create a form"])
+            .output()
+            .unwrap();
+        let requests = peer.join().unwrap();
+        let allowed = flag != "--read-only";
+        let document = tmp.path().join("project/form.docx");
+        assert_eq!(document.is_file(), allowed, "{flag}");
+        assert_eq!(
+            requests[0]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["function"]["name"] == "create_document"),
+            allowed
+        );
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(reply["tool_outcomes"][0]["started"], allowed);
+        assert!(!reply.to_string().contains("Original"));
+    }
+}
+
+#[test]
+fn public_receipts_separate_tool_status_from_audit_details() {
+    for (name, args, source) in [
+        ("calculate", json!({"expression":"6*7"}), "tool_status"),
+        ("use_tools", json!({"groups":["guides"]}), "tool_status"),
+        ("list_files", json!({}), "file"),
+    ] {
+        let (_tmp, mut command, socket) = fixture();
+        let peer = serve(
+            socket,
+            vec![
+                call(name, args),
+                json!({"role":"assistant","content":"Done."}),
+            ],
+        );
+        let output = command
+            .args(["--agent", "-p", "Check the project"])
+            .output()
+            .unwrap();
+        assert_eq!(peer.join().unwrap().len(), 2);
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let mut receipt = reply["tool_outcomes"][0].clone();
+        assert!(receipt["attempt"].as_str().is_some_and(|id| id.len() == 32));
+        assert!(receipt["elapsed_ms"].is_u64());
+        for key in ["attempt", "elapsed_ms"] {
+            receipt.as_object_mut().unwrap().remove(key);
+        }
+        assert_eq!(
+            receipt,
+            json!({"op":name,"environment":"local","phase":"run","source":source,
+        "outcome":"ok","reason":"ok","mode":"","changes":null,"incomplete":null,"started":true,
+        "exit_code":null,"certain":true,"truncated":false})
+        );
+    }
+}
+
+#[test]
+fn native_purge_reports_only_removed_directories_and_keeps_shared_state() {
+    let (tmp, client, _socket) = fixture();
+    let state = tmp.path().join("state/jarvis");
+    let sessions = state.join("sessions");
+    let vad = tmp.path().join("cache/jarvis/vad");
+    let auth = state.join("tester-auth.json");
+    let before = fs::read(&auth).unwrap();
+    for folder in [&sessions, &vad] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("fixture"), b"data").unwrap();
+    }
+    let history = state.join("tui-history");
+    fs::write(&history, b"keep").unwrap();
+    let mut client = client;
+    let output = client
+        .args(["uninstall", "--yes", "--purge-state"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report = String::from_utf8(output.stdout).unwrap();
+    for folder in [&sessions, &vad] {
+        assert!(!folder.exists());
+        assert!(
+            report.contains(&folder.display().to_string()),
+            "missing removal"
+        );
+        fs::write(folder, b"unrelated").unwrap();
+    }
+    let again = client.output().unwrap();
+    assert!(again.status.success());
+    for file in [&sessions, &vad] {
+        assert_eq!(fs::read(file).unwrap(), b"unrelated");
+    }
+    assert_eq!(fs::read(auth).unwrap(), before);
+    assert_eq!(fs::read(history).unwrap(), b"keep");
+}

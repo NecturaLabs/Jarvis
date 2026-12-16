@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "jarvis-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+publish = false
+
+[features]
+default = ["voice"]
+voice = ["dep:jarvis-voice"]
+
+[dependencies]
+unicode-normalization = "=0.1.26"
+jarvis-media = { path = "media" }
+jarvis-distribution = { path = "distribution" }
+jarvis-documents = { path = "documents" }
+jarvis-voice = { path = "voice", optional = true }
+jarvis-local = { path = "local" }
+jarvis-terminal = { path = "terminal" }
+jarvis-gateway = { path = "gateway" }
+sha2 = "=0.10.9"
+uuid = { version = "=1.29.3", features = ["v4"] }
+ctrlc = "=3.5.4"
+anyhow = "=1.0.105"
+jiff = "=1.1.1"
+regex = "=1.13.2"
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+clap = { version = "=4.6.8", features = ["derive"] }
+serde_json = "=1.0.157"
+tempfile = "=3.27.0"
+toml_edit = "=0.25.20"
+url = "=2.5.9"
+
+[profile.release]
+strip = "symbols"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["process"] }
