@@ -172,3 +172,32 @@ fn memory_preserves_account_and_outside_marker() {
         json!([7])
     );
 }
+
+#[test]
+fn subcommand_parsers_do_not_inherit_unknown_conflicts() {
+    let tmp = tempfile::tempdir().unwrap();
+    for cmd in [
+        "acp",
+        "archive",
+        "doctor",
+        "forget",
+        "help",
+        "login",
+        "logout",
+        "listen",
+        "memory",
+        "model",
+        "server",
+        "spotify",
+        "status",
+        "tools",
+        "trust",
+        "uninstall",
+        "update",
+        "usage",
+        "wake",
+    ] {
+        let result = run(tmp.path(), &[cmd, "--help"], 0);
+        assert!(result["output"].is_string(), "{cmd}");
+    }
+}

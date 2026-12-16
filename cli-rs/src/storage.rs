@@ -1,8 +1,5 @@
 //! Client data. Keep erase, export and uninstall scopes independent.
-use crate::{
-    Profile, Reply,
-    profile::{atomic, private_dir},
-};
+use crate::{Profile, Reply, profile::private_dir};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -68,54 +65,24 @@ pub fn lock(path: &Path) -> Result<File> {
     }
 }
 pub fn trusted(p: &Profile) -> Result<BTreeSet<String>> {
-    let path = p.state.join("trusted-folders.json");
-    if !path.try_exists()? {
-        return Ok(BTreeSet::new());
-    }
-    let record = read_json(&path)?;
-    Ok(record["folders"]
-        .as_array()
-        .context("Invalid trusted folder list")?
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|s| Path::new(s).is_absolute() && !s.contains('\0'))
-        .map(str::to_owned)
+    Ok(jarvis_local::trusted_paths(&p.state)
+        .map_err(anyhow::Error::msg)?
+        .into_iter()
         .collect())
 }
-pub fn trust(p: &Profile, remove: Option<&Path>, add: Option<&Path>) -> Result<Reply> {
-    let path = p.state.join("trusted-folders.json");
-    let _lock = if remove.is_some() || add.is_some() {
-        Some(lock(&path.with_extension("lock"))?)
+pub fn trust(p: &Profile, remove: Option<&Path>) -> Result<Reply> {
+    let removed = if let Some(folder) = remove
+        && jarvis_local::untrust(folder, &p.state).map_err(anyhow::Error::msg)?
+    {
+        let path = canonical(folder).or_else(|_| std::path::absolute(folder))?;
+        Some(jarvis_local::display_folder(&path.to_string_lossy()))
     } else {
         None
     };
-    let mut current = trusted(p)?;
-    let mut removed = None;
-    let mut changed = false;
-    if let Some(folder) = remove {
-        let key = if folder.exists() {
-            canonical(folder)?
-        } else {
-            std::path::absolute(folder)?
-        };
-        let target = key.to_string_lossy();
-        if current.remove(target.as_ref()) {
-            removed = Some(redacted(&target));
-            changed = true;
-        }
-    }
-    if let Some(folder) = add {
-        changed |= current.insert(
-            canonical(folder)?
-                .to_str()
-                .context("Invalid folder name")?
-                .to_owned(),
-        );
-    }
-    if changed {
-        atomic(&path, &serde_json::to_vec(&json!({"folders":current}))?)?;
-    }
-    let folders: Vec<_> = current.iter().map(|s| redacted(s)).collect();
+    let folders: Vec<_> = trusted(p)?
+        .into_iter()
+        .map(|s| jarvis_local::display_folder(&s))
+        .collect();
     let text = if let Some(ref name) = removed {
         format!("ok   removed {name}")
     } else if remove.is_some() {

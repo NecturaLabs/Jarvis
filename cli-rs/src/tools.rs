@@ -1,7 +1,7 @@
 //! One catalog for discovery, model schema selection and dispatch checks.
 use crate::{Profile, Reply};
 use serde_json::{Value, json};
-use std::{path::Path, sync::LazyLock};
+use std::sync::LazyLock;
 
 pub static CATALOG: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../contracts/catalog.json")).expect("checked tool catalog")
@@ -19,16 +19,16 @@ pub fn denied(p: &Profile, op: &str) -> bool {
         .and_then(|v| v.as_str())
         == Some("deny")
 }
-fn pdf_available() -> bool {
-    cfg!(target_os = "linux")
-        && ["pdftotext", "pdftoppm", "pdfimages", "prlimit", "bwrap"]
-            .iter()
-            .all(|s| Path::new("/usr/bin").join(s).is_file())
+pub fn document(name: &str) -> bool {
+    name.starts_with("redact_") || name.ends_with("_document")
+}
+fn documents_allowed(p: &Profile) -> bool {
+    !["read_file", "write_file", "run_command"]
+        .iter()
+        .any(|op| denied(p, op))
 }
 pub fn listing(p: &Profile, read_only: bool) -> Reply {
-    let documents = !["read_file", "write_file", "run_command"]
-        .iter()
-        .any(|op| denied(p, op));
+    let documents = documents_allowed(p);
     let mut names: Vec<_> = ORDER
         .split_whitespace()
         .filter(|name| {
@@ -41,13 +41,13 @@ pub fn listing(p: &Profile, read_only: bool) -> Reply {
             if denied(p, "use_tools") && op["group"] != "core" {
                 return false;
             }
-            if !documents && (name.ends_with("_document") || name.starts_with("redact_")) {
+            if document(name) && (!documents || !jarvis_documents::available(name)) {
                 return false;
             }
             if name.starts_with("preview_") {
                 return false;
             }
-            *name != "redact_pdf" || pdf_available()
+            true
         })
         .collect();
     if names
@@ -61,4 +61,138 @@ pub fn listing(p: &Profile, read_only: bool) -> Reply {
         names.join("\n"),
         json!({"count":names.len(),"tools":names}),
     )
+}
+
+/// Validate the advertised subset of JSON Schema before a call can reach a handler.
+pub fn valid(spec: &Value, value: &Value) -> bool {
+    if let Some(items) = spec["enum"].as_array()
+        && !items.contains(value)
+    {
+        return false;
+    }
+    let size = |n: usize, lo: &str, hi: &str| {
+        n >= spec[lo].as_u64().unwrap_or_default() as usize
+            && n <= spec[hi].as_u64().unwrap_or(u64::MAX) as usize
+    };
+    match spec["type"].as_str() {
+        Some("object") => value.as_object().is_some_and(|map| {
+            spec["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|k| k.as_str().is_some_and(|s| map.contains_key(s)))
+                && map.iter().all(|(k, v)| {
+                    spec["properties"]
+                        .get(k)
+                        .is_some_and(|child| valid(child, v))
+                })
+        }),
+        Some("array") => value.as_array().is_some_and(|items| {
+            size(items.len(), "minItems", "maxItems")
+                && items.iter().all(|item| valid(&spec["items"], item))
+        }),
+        Some("string") => value.as_str().is_some_and(|s| {
+            !s.contains('\0')
+                && size(s.chars().count(), "minLength", "maxLength")
+                && spec["pattern"].as_str().is_none_or(|pat| {
+                    regex::Regex::new(&format!(r"\A(?:{pat})\z")).is_ok_and(|re| re.is_match(s))
+                })
+        }),
+        Some("integer") => value.as_i64().is_some_and(|n| {
+            n >= spec["minimum"].as_i64().unwrap_or(i64::MIN)
+                && n <= spec["maximum"].as_i64().unwrap_or(i64::MAX)
+        }),
+        Some("boolean") => value.is_boolean(),
+        _ => false,
+    }
+}
+pub fn schemas(
+    p: &Profile,
+    mode: &str,
+    access: bool,
+    editor: bool,
+    loaded: &[String],
+) -> Vec<Value> {
+    let mut active = Vec::new();
+    let mut groups = Vec::new();
+    let mut deferred = Vec::new();
+    for tool in CATALOG["tools"].as_array().unwrap() {
+        let name = tool["schema"]["function"]["name"].as_str().unwrap();
+        let group = tool["group"].as_str().unwrap();
+        if name == "use_tools" || denied(p, name) {
+            continue;
+        }
+        if matches!(mode, "plan" | "read_only") && tool["effect"] == true {
+            continue;
+        }
+        if !access
+            && matches!(
+                name,
+                "list_files"
+                    | "read_guide"
+                    | "read_file"
+                    | "write_file"
+                    | "search_files"
+                    | "run_command"
+            )
+        {
+            continue;
+        }
+        if name.starts_with("preview_")
+            || document(name)
+                && (editor
+                    || !access
+                    || !documents_allowed(p)
+                    || !jarvis_documents::available(name))
+            || name == "serve_site"
+        {
+            continue;
+        }
+        if group == "core" {
+            active.push(tool["schema"].clone());
+        } else if !denied(p, "use_tools") {
+            if !groups.contains(&group) {
+                groups.push(group);
+            }
+            if loaded.iter().any(|s| s == group) {
+                deferred.push(tool["schema"].clone());
+            }
+        }
+    }
+    if !groups.is_empty() {
+        let mut loader = lookup("use_tools").unwrap()["schema"].clone();
+        let section = &mut loader["function"]["parameters"]["properties"]["groups"];
+        section["items"]["enum"] = json!(groups);
+        section["maxItems"] = json!(groups.len());
+        loader["function"]["description"] = json!(format!(
+            "Load optional tools before calling them. Available groups: {}.",
+            groups.join(", ")
+        ));
+        active.push(loader);
+    }
+    active.extend(deferred);
+    active
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn schema_rejects_invalid_calls_before_dispatch() {
+        let check = |v: Value| {
+            valid(
+                &lookup("run_command").unwrap()["schema"]["function"]["parameters"],
+                &v,
+            )
+        };
+        assert!(check(json!({"mode":"check","command":"example"})));
+        for value in [
+            json!({}),
+            json!({"command":"x","mode":"other"}),
+            json!({"command":1}),
+            json!({"command":"x","extra":true}),
+        ] {
+            assert!(!check(value));
+        }
+    }
 }

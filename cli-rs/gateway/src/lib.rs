@@ -1,0 +1,156 @@
+//! Synchronous client for a signed-in Jarvis device.
+//!
+//! Bind one gateway to each agent session. Callers own tool schemas, permission
+//! decisions and the distinction between trusted instructions and outside data.
+#![forbid(unsafe_code)]
+
+mod auth;
+mod chat;
+mod http;
+mod research;
+mod store;
+mod tools;
+mod usage;
+#[cfg(feature = "voice")]
+mod voice;
+mod workspace;
+
+pub use auth::{login, logout, normalize_server_url};
+pub use usage::format_usage_lines;
+#[cfg(feature = "voice")]
+pub use voice::VoiceSocket;
+pub use workspace::artifact_path;
+
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{Mutex, atomic::AtomicBool},
+    time::Duration,
+};
+
+/// A gateway pinned to the saved server and device grant across token rotations.
+pub struct Gateway {
+    session: auth::Session,
+    warned: Mutex<HashSet<String>>,
+    observed: HashMap<String, workspace::Revision>,
+    in_chat: AtomicBool,
+    disabled: HashSet<String>,
+    text_budget: usize,
+}
+
+impl Gateway {
+    pub fn new(state: PathBuf) -> Result<Self, String> {
+        let (grant, _) = store::load(&state)?;
+        Ok(Self {
+            session: auth::Session::new(state, grant)?,
+            warned: Mutex::default(),
+            observed: HashMap::new(),
+            in_chat: AtomicBool::default(),
+            disabled: HashSet::new(),
+            text_budget: 20_000,
+        })
+    }
+
+    pub fn active(&self) -> bool {
+        self.session.active().is_ok()
+    }
+    pub fn server(&self) -> &str {
+        &self.session.server
+    }
+
+    /// Stable device grant ID, including for Python sign-ins predating login_id.
+    pub fn scope(&self) -> String {
+        self.session.scope.clone()
+    }
+
+    /// Server-bound account key used for ACP session compatibility.
+    pub fn account(&self) -> String {
+        store::digest(&format!("{}\0{}", self.server(), self.session.scope))
+    }
+
+    /// Issue a trusted, gateway-relative HTTP request. Never expose this primitive
+    /// as a model tool. Tool calls go through `execute` after approval.
+    pub fn request(
+        &self,
+        method: &str,
+        route: &str,
+        body: &Value,
+        cancel: &AtomicBool,
+    ) -> Result<Value, String> {
+        Ok(self.session.json(method, route, body, cancel)?)
+    }
+
+    /// Fetch a bounded binary response, e.g. speech audio or the public VAD model.
+    pub fn request_bytes(
+        &self,
+        method: &str,
+        route: &str,
+        body: &Value,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        let budget = http::Budget::new(cancel, Duration::from_secs(60));
+        let response = self.session.open(method, route, body, budget)?;
+        Ok(http::read(response, budget)?)
+    }
+
+    pub fn usage(&self, cancel: &AtomicBool) -> Result<Value, String> {
+        self.request("GET", "/gateway/v1/usage", &Value::Null, cancel)
+    }
+
+    /// Public model metadata in gateway order, excluding duplicate and invalid IDs.
+    pub fn models(&self, cancel: &AtomicBool) -> Result<Vec<Value>, String> {
+        let response = self.request("GET", "/gateway/v1/models", &Value::Null, cancel)?;
+        let list = response["data"].as_array().ok_or("Invalid model list.")?;
+        let mut seen = HashSet::new();
+        let mut models = Vec::new();
+        for entry in list {
+            if let Some(id) = entry["id"].as_str()
+                && !id.trim().is_empty()
+                && http::clean_line(id) == id
+                && seen.insert(id)
+            {
+                models.push(entry.clone());
+            }
+        }
+        if models.is_empty() && !list.is_empty() {
+            return Err("No valid model names.".into());
+        }
+        Ok(models)
+    }
+
+    /// Check model state without requesting a completion or generating any tokens.
+    pub fn probe(&self, selected: Option<&str>, cancel: &AtomicBool) -> Result<Value, String> {
+        let start = http::now();
+        let models = self.models(cancel)?;
+        let latency = (http::now() - start).as_millis() as u64;
+        let Some(model) = models
+            .iter()
+            .find(|v| v["id"].as_str() == selected)
+            .or_else(|| models.first())
+        else {
+            return Ok(json!({"reachable":true,"latency_ms":latency,"state":"unloaded"}));
+        };
+        Ok(
+            json!({"reachable":true,"latency_ms":latency,"name":model["id"],"display_name":model["display_name"].as_str(),
+            "state":model["status"]["value"].as_str(),"context":model["context_length"].as_u64(),"pictures":model["vision"].as_bool()}),
+        )
+    }
+
+    /// Clear observed revisions when changing project, permission mode or session.
+    pub fn clear_revisions(&mut self) {
+        self.observed.clear()
+    }
+
+    /// Use the same result limit and disabled tools as the calling agent, including
+    /// indirect web and Reddit lookups.
+    pub fn configure_tools(
+        &mut self,
+        text_budget: usize,
+        disabled: impl IntoIterator<Item = impl Into<String>>,
+    ) {
+        self.clear_revisions();
+        self.text_budget = text_budget;
+        self.disabled = disabled.into_iter().map(Into::into).collect();
+    }
+}

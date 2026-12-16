@@ -9,7 +9,20 @@ rust-version = "1.95"
 license = "GPL-3.0-or-later"
 publish = false
 
+[features]
+default = ["voice"]
+voice = ["dep:jarvis-voice"]
+
 [dependencies]
+jarvis-distribution = { path = "distribution" }
+jarvis-documents = { path = "documents" }
+jarvis-voice = { path = "voice", optional = true }
+jarvis-local = { path = "local" }
+jarvis-terminal = { path = "terminal" }
+jarvis-gateway = { path = "gateway" }
+sha2 = "=0.10.9"
+uuid = { version = "=1.29.3", features = ["v4"] }
+ctrlc = "=3.5.4"
 anyhow = "=1.0.105"
 chrono = "=0.4.45"
 regex = "=1.13.2"

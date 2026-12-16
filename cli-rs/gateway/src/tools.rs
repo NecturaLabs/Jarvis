@@ -1,0 +1,132 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde_json::{Value, json};
+
+use crate::{
+    Gateway,
+    http::{Failure, Result},
+};
+
+pub(crate) fn invalid_args() -> Failure {
+    Failure::new("invalid_arguments", "Invalid arguments for this operation.")
+}
+
+pub(crate) fn required<'a>(args: &'a Value, name: &str) -> Result<&'a str> {
+    args[name]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(invalid_args)
+}
+
+pub(crate) fn answer(ok: bool, text: impl Into<String>, origin: &str) -> Value {
+    json!({"ok":ok,"text":text.into(),"origin":origin,"reason":if ok {""} else {"failed"},"dispatched":true})
+}
+
+pub(crate) fn disabled() -> Failure {
+    Failure::new("tool_disabled", "This tool is disabled.")
+}
+
+fn failure(error: Failure, origin: &str, action: bool) -> Value {
+    let uncertain = action && error.dispatched && (error.status == 0 || error.status >= 500);
+    let reason = match (uncertain, error.status, error.code.as_str()) {
+        (true, _, _) => "uncertain",
+        (_, 409, _) => "stale",
+        (_, 429, _) => "usage_limit",
+        (_, _, "stale" | "review_read") => "stale",
+        (
+            _,
+            _,
+            "invalid_arguments" | "tool_disabled" | "cancelled" | "timeout" | "invalid_token"
+            | "network" | "unsupported",
+        ) => &error.code,
+        _ => "blocked",
+    };
+    let text = match reason {
+        "uncertain" => {
+            "The server could not confirm the change. Check its outcome before retrying."
+        }
+        "stale" if error.status == 409 => {
+            "Remote conflict. Read the file again and reconcile changes."
+        }
+        _ => &error.message,
+    };
+    json!({"ok":false,"text":text,"origin":origin,"reason":reason,"category":reason,
+        "dispatched":error.dispatched,"uncertain":uncertain,"acted":false})
+}
+
+impl Gateway {
+    /// Execute one already authorized, schema-validated remote operation.
+    /// Outside content is returned verbatim with its origin for the agent to delimit.
+    pub fn execute(&mut self, name: &str, args: &Value, cancel: &AtomicBool) -> Value {
+        let origin = if name.starts_with("spotify_") {
+            "spotify"
+        } else if name.starts_with("web_") || name.starts_with("reddit_") {
+            "web"
+        } else {
+            "file"
+        };
+        let action = match origin {
+            "spotify" => !matches!(name, "spotify_playlists" | "spotify_now_playing"),
+            "file" => matches!(
+                name,
+                "workspace_write"
+                    | "workspace_delete"
+                    | "artifact_create"
+                    | "artifact_update"
+                    | "artifact_delete"
+            ),
+            _ => false,
+        };
+        let result = if cancel.load(Ordering::Acquire) {
+            Err(Failure::new("cancelled", "Request cancelled."))
+        } else if self.disabled.contains(name) {
+            Err(disabled())
+        } else if !args.is_object() {
+            Err(invalid_args())
+        } else {
+            match name {
+                "web_search" | "web_read" | "reddit_search" | "reddit_read" => {
+                    self.lookup(name, args, cancel)
+                }
+                "workspace_list" | "workspace_read" | "workspace_write" | "workspace_delete"
+                | "artifact_create" | "artifact_update" | "artifact_list" | "artifact_delete" => {
+                    self.workspace(name, args, cancel)
+                }
+                "spotify_play"
+                | "spotify_pause"
+                | "spotify_resume"
+                | "spotify_seek"
+                | "spotify_next"
+                | "spotify_previous"
+                | "spotify_set_volume"
+                | "spotify_change_volume"
+                | "spotify_shuffle"
+                | "spotify_repeat"
+                | "spotify_queue"
+                | "spotify_like"
+                | "spotify_playlists"
+                | "spotify_now_playing" => self.spotify(name, args, cancel),
+                _ => Err(Failure::new("unsupported", "Unknown remote operation.")),
+            }
+        };
+        match result {
+            Ok(mut value) => {
+                value["acted"] = json!(action && value["ok"] == true);
+                value
+            }
+            Err(error) => failure(error, origin, action),
+        }
+    }
+
+    fn spotify(&self, name: &str, args: &Value, cancel: &AtomicBool) -> Result<Value> {
+        let result = self.session.json(
+            "POST",
+            "/gateway/v1/spotify/action",
+            &json!({"op":name,"args":args}),
+            cancel,
+        )?;
+        let text = result["text"].as_str().ok_or_else(Failure::invalid)?;
+        let ok = result["ok"].as_bool().ok_or_else(Failure::invalid)?;
+        Ok(answer(ok, text, "spotify"))
+    }
+}

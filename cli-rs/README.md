@@ -24,3 +24,37 @@ check availability, channel, trust and permission mode before dispatch.
 The PR workflow builds standalone archives for Linux, macOS and Windows
 on x64 and ARM64. These archives are test artifacts. They do not update
 the public installer.
+
+## Exercise a test build
+
+The [distribution guide](distribution/README.md) covers the per-user launcher,
+installation, migration, update, rollback and removal. CI packages two signed
+offline builds per platform. They share a disposable public key for the
+duration of that job. Each job discards the private key. These test builds
+have no live update site.
+
+Start in a disposable project and profile. Run `jarvis-rs login` to sign in,
+`jarvis-rs` for chat, `jarvis-rs -p "your request"` for a single turn or
+`jarvis-rs acp` from an editor. The client uses the gateway saved by
+the Python CLI. Settings, trust and sessions can be shared with that CLI.
+Do not run both clients against the same conversation at once.
+
+The [terminal](terminal/README.md) supports an inline transcript and a
+line-based fallback. The [local tools](local/README.md) apply the project's
+permissions before reading or changing files. Document tools write a new
+copy. PDF redaction requires sandboxed Poppler on Linux. Some PDF fonts
+and form structures cannot be edited yet.
+
+Voice is optional. Build with `--no-default-features` for a text client
+or run with `--no-voice` to suppress microphone use and spoken replies.
+On Linux the voice client uses PipeWire or PulseAudio command-line tools.
+Windows and macOS use their system audio APIs. Wake listening runs Silero
+locally and sends speech bursts to the signed-in gateway.
+
+## Check the workspace
+
+Run `cargo test --locked --workspace --all-features -- --test-threads=1`
+with audio disabled. Tests use local fixtures, including a loopback gateway
+for streaming, editor requests and permissions. Run `cargo fmt --all --check`
+and `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+before submitting changes.

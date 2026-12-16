@@ -1,0 +1,265 @@
+//! Exercise actual processes against a deterministic loopback gateway.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    process::{Command, Stdio},
+    thread,
+};
+
+fn fixture() -> (tempfile::TempDir, Command, TcpListener) {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("project");
+    fs::create_dir_all(&folder).unwrap();
+    let state = tmp.path().join("state/jarvis");
+    fs::create_dir_all(&state).unwrap();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", socket.local_addr().unwrap());
+    for (name, data) in [
+        (
+            "tester-auth.json",
+            json!({"server":server,"access_token":"fixture","refresh_token":"test","expires_at":9000000000.0,"login_id":"fixed"}),
+        ),
+        ("trusted-folders.json", json!({"folders":[folder]})),
+    ] {
+        let file = state.join(name);
+        fs::write(&file, data.to_string()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_jarvis-rs"));
+    child
+        .current_dir(&folder)
+        .env("XDG_CONFIG_HOME", tmp.path().join("config"))
+        .env("XDG_STATE_HOME", tmp.path().join("state"))
+        .env("XDG_CACHE_HOME", tmp.path().join("cache"))
+        .env("HOME", tmp.path())
+        .env_remove("JARVIS_AGENT_FORMAT")
+        .env("PULSE_SERVER", "unix:/nonexistent")
+        .env("PIPEWIRE_REMOTE", "/nonexistent")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    (tmp, child, socket)
+}
+fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle<Vec<Value>> {
+    thread::spawn(move || {
+        let mut calls = vec![];
+        socket.set_nonblocking(true).unwrap();
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        while !answers.is_empty() && std::time::Instant::now() < limit {
+            let Ok((mut client, _)) = socket.accept() else {
+                thread::park_timeout(std::time::Duration::from_millis(5));
+                continue;
+            };
+            client.set_nonblocking(false).unwrap();
+            client
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&client);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap().to_string();
+            let mut len = 0;
+            loop {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(size) = line.to_lowercase().strip_prefix("content-length:") {
+                    len = size.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut bytes = vec![0; len];
+            reader.read_exact(&mut bytes).unwrap();
+            let (mime, data) = match path.as_str() {
+                "/gateway/v1/models" => (
+                    "application/json",
+                    json!({"data":[{"id":"sample","context_length":49152}]}).to_string(),
+                ),
+                "/gateway/v1/chat/completions" => {
+                    let request: Value = serde_json::from_slice(&bytes).unwrap();
+                    let msg = answers.remove(0);
+                    let finish = if msg["tool_calls"].is_array() {
+                        "tool_calls"
+                    } else {
+                        "stop"
+                    };
+                    let stream = request["stream"] == true;
+                    calls.push(request);
+                    if stream {
+                        let row =
+                            json!({"choices":[{"index":0,"delta":msg,"finish_reason":finish}]});
+                        (
+                            "text/event-stream",
+                            format!("data: {row}\n\ndata: [DONE]\n\n"),
+                        )
+                    } else {
+                        (
+                            "application/json",
+                            json!({"choices":[{"message":msg,"finish_reason":finish}]}).to_string(),
+                        )
+                    }
+                }
+                other => panic!("Unexpected route {other}"),
+            };
+            write!(client,"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();
+        }
+        calls
+    })
+}
+fn call(name: &str, args: Value) -> Value {
+    json!({"role":"assistant","content":"","tool_calls":[{"id":"t1","type":"function","function":{"name":name,"arguments":args.to_string()}}]})
+}
+#[test]
+fn pipe_and_prompt_combine_and_check_the_model_request() {
+    let (_tmp, mut command, socket) = fixture();
+    let server = serve(socket, vec![json!({"role":"assistant","content":"answer"})]);
+    let mut child = command
+        .args(["--agent", "--effort", "low", "-p", "part one"])
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"part two").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(reply["command"], "print");
+    assert_eq!(reply["reply"], "answer");
+    let calls = server.join().unwrap();
+    assert_eq!(
+        calls[0]["messages"].as_array().unwrap().last().unwrap()["content"],
+        "part one\n\npart two"
+    );
+    assert_eq!(calls[0]["reasoning_effort"], "low");
+    assert_eq!(calls[0]["max_tokens"], 9216);
+}
+#[test]
+fn read_only_blocks_unadvertised_write_and_retains_a_receipt() {
+    let (tmp, mut command, socket) = fixture();
+    let server = serve(
+        socket,
+        vec![
+            call("write_file", json!({"path":"x","content":"unexpected"})),
+            json!({"role":"assistant","content":"refused"}),
+        ],
+    );
+    let result = command
+        .args(["--agent", "--read-only", "-p", "inspect"])
+        .output()
+        .unwrap();
+    assert!(!tmp.path().join("project/x").exists());
+    assert!(result.status.success(), "{result:?}");
+    let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(reply["tool_outcomes"][0]["started"], false);
+    let calls = server.join().unwrap();
+    assert!(
+        !calls[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["function"]["name"] == "write_file")
+    );
+}
+#[test]
+fn editor_stdio_replays_only_the_checked_reply() {
+    let (_tmp, mut command, socket) = fixture();
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let server = serve(socket, vec![json!({"content":"hello","role":"assistant"})]);
+    let mut proc = command.args(["acp", "--coding"]).spawn().unwrap();
+    let mut stdin = proc.stdin.take().unwrap();
+    let mut stdout = BufReader::new(proc.stdout.take().unwrap());
+    let mut request = |key: i32, method: &str, params: Value| {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":key,"method":method,"params":params})
+        )
+        .unwrap();
+        let mut chunks = vec![];
+        loop {
+            let mut line = String::new();
+            assert!(stdout.read_line(&mut line).unwrap() > 0);
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["jsonrpc"], "2.0");
+            if reply["id"] == key {
+                return (reply, chunks);
+            }
+            if reply["params"]["update"]["sessionUpdate"] == "agent_message_chunk" {
+                chunks.push(reply["params"]["update"]["content"]["text"].clone());
+            }
+        }
+    };
+    assert_eq!(
+        request(1, "initialize", json!({"protocolVersion":1})).0["result"]["protocolVersion"],
+        1
+    );
+    let (opened, _) = request(2, "session/new", json!({"cwd":cwd,"mcpServers":[]}));
+    let sid = &opened["result"]["sessionId"];
+    assert!(sid.is_string(), "{opened}");
+    let (reply, chunks) = request(
+        3,
+        "session/prompt",
+        json!({"sessionId":sid,"prompt":[{"type":"text","text":"test"}]}),
+    );
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    assert_eq!(chunks, [json!("hello")]);
+    request(4, "session/close", json!({"sessionId":sid}));
+    drop(stdin);
+    assert!(proc.wait().unwrap().success());
+    assert_eq!(server.join().unwrap().len(), 1);
+}
+
+#[test]
+fn disabled_voice_precedes_even_an_explicit_listen() {
+    let (_tmp, mut command, _socket) = fixture();
+    let output = command.args(["--no-voice", "listen"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--no-voice"));
+}
+
+#[test]
+fn managed_probe_never_reads_the_user_profile() {
+    let (tmp, mut command, _socket) = fixture();
+    let dir = tmp.path().join("config/jarvis");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("config.toml"), "invalid = [").unwrap();
+    let output = command.arg("--jarvis-distribution-probe").output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn document_tools_are_core_and_never_accept_implicit_consent() {
+    let (tmp, mut command, socket) = fixture();
+    let server = serve(
+        socket,
+        vec![
+            call(
+                "create_document",
+                json!({"output":"draft.docx","title":"Draft","fields":[{"name":"a","value":"b"}]}),
+            ),
+            json!({"role":"assistant","content":"refused"}),
+        ],
+    );
+    let output = command
+        .args(["--agent", "-p", "make a form"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let calls = server.join().unwrap();
+    assert!(
+        calls[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["function"]["name"] == "create_document")
+    );
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["tool_outcomes"][0]["reason"], "denied");
+    assert!(!tmp.path().join("project/draft.docx").exists());
+}

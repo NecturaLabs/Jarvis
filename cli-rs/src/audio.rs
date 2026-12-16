@@ -1,0 +1,182 @@
+//! Exclusive microphone ownership. Only an explicit toggle starts a capture.
+//! A dictation is draft text, and a wake transcript never executes a shortcut.
+use crate::{Args, Console, Profile, Reply, agent::Runtime, sessions::Conversation, storage};
+use anyhow::{Result, ensure};
+use jarvis_gateway::Gateway;
+use serde_json::{Value, json};
+use std::{
+    env,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
+    thread::{self, JoinHandle},
+};
+
+pub const DISCLOSURE: &str = "Wake listening is on. Speech bursts go to your signed-in server to detect the wake word and transcribe requests.";
+
+struct Capture {
+    stop: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+    wake: bool,
+}
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+pub struct Voice {
+    enabled: bool,
+    relay: Sender<Value>,
+    capture: Option<Capture>,
+    generation: u64,
+}
+impl Voice {
+    pub fn new(enabled: bool, relay: Sender<Value>) -> Self {
+        Self {
+            enabled,
+            relay,
+            capture: None,
+            generation: 0,
+        }
+    }
+    pub fn listening(&self) -> bool {
+        self.capture.as_ref().is_some_and(|c| c.wake)
+    }
+    pub fn status(&self) -> Value {
+        json!({"type":"status","voice":if self.listening(){"listening"}else{"off"},
+            "ptt_recording":self.capture.as_ref().is_some_and(|c| !c.wake && !c.stop.load(Ordering::Acquire))})
+    }
+    pub fn close(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.capture = None;
+    }
+    pub fn accepts(&self, event: &Value) -> bool {
+        self.capture.is_some() && event["generation"] == self.generation
+    }
+    pub fn toggle(&mut self, rt: &Runtime, wake: bool) -> Result<()> {
+        ensure!(self.enabled, "Voice is disabled (--no-voice).");
+        if let Some(c) = &self.capture {
+            if wake && c.wake {
+                return Ok(());
+            }
+            if !wake && !c.wake {
+                c.stop.store(true, Ordering::Release);
+                return Ok(());
+            }
+            anyhow::bail!("Stop the current recording before switching microphone modes.");
+        }
+        ensure!(rt.active(), "Sign-in or project changed");
+        let g = Gateway::new(rt.p.state.clone()).map_err(anyhow::Error::msg)?;
+        ensure!(g.account() == rt.gateway.account(), "Sign-in changed");
+        let vad = rt.p.vad_path();
+        let mut capture = Capture {
+            stop: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            worker: None,
+            wake,
+        };
+        let (stop, cancel, tx) = (
+            capture.stop.clone(),
+            capture.cancel.clone(),
+            self.relay.clone(),
+        );
+        let generation = self.generation;
+        capture.worker = Some(thread::Builder::new().name("jarvis-voice".into()).spawn(
+            move || {
+                let send = |event: Value| {
+                    if !cancel.load(Ordering::Acquire)
+                        && tx
+                            .send(json!({"type":"voice","generation":generation,"event":event}))
+                            .is_err()
+                    {
+                        cancel.store(true, Ordering::Release);
+                    }
+                };
+                if wake {
+                    let _ = jarvis_voice::listen(&g, &vad, &cancel, &mut |event| send(event));
+                } else {
+                    match jarvis_voice::dictate(&g, &stop, &cancel) {
+                        Ok(words) if !words.trim().is_empty() => {
+                            send(json!({"type":"dictation","text":words}))
+                        }
+                        Err(error) => send(json!({"type":"error","error":error})),
+                        _ => {}
+                    }
+                }
+                send(json!({"type":"stopped"}));
+            },
+        )?);
+        self.capture = Some(capture);
+        Ok(())
+    }
+    pub fn speak(
+        &self,
+        rt: &Runtime,
+        spoken: bool,
+        reply: &str,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if self.enabled && (spoken || rt.p.enabled("client", "speak_replies")) && rt.active() {
+            jarvis_voice::speak(&rt.gateway, reply, cancel).map_err(anyhow::Error::msg)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn listen(p: Profile, args: &Args, no_speak: bool, cancel: &AtomicBool) -> Result<Reply> {
+    let folder = storage::canonical(&args.folder.clone().unwrap_or(env::current_dir()?))?;
+    if !matches!(args.mode(), "yolo" | "yolofr") && !jarvis_local::is_trusted(&folder, &p.state) {
+        if !storage::confirm(&format!("Trust folder {}?", folder.display())) {
+            return Ok(Reply::error(
+                2,
+                "This project must be trusted in the terminal first.",
+            ));
+        }
+        jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
+    }
+    let effort = args.effort.clone().unwrap_or_else(|| p.effort().into());
+    let conv = Conversation::new(&folder, &effort);
+    let mut rt = match Runtime::open(p, folder, "listen", args.mode(), &effort, conv) {
+        Ok(v) => v,
+        Err(e) => return Ok(Reply::error(2, format!("jarvis: {e}"))),
+    };
+    let g = Gateway::new(rt.p.state.clone()).map_err(anyhow::Error::msg)?;
+    ensure!(g.account() == rt.gateway.account(), "Sign-in changed");
+    println!("{DISCLOSURE}\nPress Ctrl+C to stop listening.");
+    let result = jarvis_voice::listen(&g, &rt.p.vad_path(), cancel, &mut |event| {
+        if cancel.load(Ordering::Acquire) || !rt.active() {
+            cancel.store(true, Ordering::Release);
+            return;
+        }
+        if event["type"] == "wake" {
+            println!(
+                "[wake: {}] Listening…",
+                storage::redacted(event["phrase"].as_str().unwrap_or_default())
+            );
+        } else if event["type"] == "final"
+            && let Some(words) = event["text"].as_str().filter(|s| !s.trim().is_empty())
+        {
+            println!("\nYou: {}", storage::redacted(words));
+            match rt.turn(words, cancel, &mut Console { agent: false }) {
+                Ok(reply) => {
+                    println!("Jarvis: {}", storage::redacted(&reply));
+                    if !no_speak && let Err(err) = jarvis_voice::speak(&rt.gateway, &reply, cancel)
+                    {
+                        eprintln!("jarvis: {}", storage::redacted(&err));
+                    }
+                }
+                Err(e) => eprintln!("jarvis: {}", storage::redacted(&e.to_string())),
+            }
+        }
+    });
+    Ok(match result {
+        Ok(()) => Reply::message(0, ""),
+        Err(e) => Reply::error(1, storage::redacted(&e)),
+    })
+}

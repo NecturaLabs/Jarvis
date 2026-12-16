@@ -9,7 +9,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Added
 
 - The Rust client preview supports gateway selection, trust management, local memory,
-  tool discovery, conversation export and removal. The Python installer stays available.
+  tool discovery, conversation export and removal. It adds interactive chat,
+  one-shot requests, ACP, optional voice and local document copies.
+- Signed test builds install alongside the Python CLI. You can try a newer
+  build, roll back and remove the native binaries without clearing your profile.
 
 ### Changed
 

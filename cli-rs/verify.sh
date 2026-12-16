@@ -12,12 +12,5 @@ fi
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --target "${target}" -- -D warnings
 cargo test --locked --workspace --target "${target}"
-cargo build --release --locked --target "${target}"
-mkdir -p dist/package/bin
-exe=jarvis-rs
-if [[ ${target} == *-windows-* ]]; then exe=jarvis-rs.exe; fi
-cp "target/${target}/release/${exe}" dist/package/bin/
-if [[ ${target} == *-windows-* ]]; then bash check-runtime.sh "dist/package/bin/${exe}"; fi
-cp ../LICENSE README.md dist/package/
-"dist/package/bin/${exe}" --version
-tar -czf "dist/jarvis-${target}.tar.gz" -C dist/package bin LICENSE README.md
+cargo check --locked --target "${target}" -p jarvis-rs --no-default-features
+bash fixture-releases.sh "${target}" dist

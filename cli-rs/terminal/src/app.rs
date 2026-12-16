@@ -1,0 +1,902 @@
+use crate::{
+    draft::{Draft, media_path},
+    field,
+    history::{History, Role, timing},
+    menu::{Action, Config, Picker},
+    platform::{self, Local, Tasks},
+    status::{MODES, mode},
+    text::{clean, credential, masked},
+};
+use crossterm::event::{KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M};
+use serde_json::{Value, json};
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    sync::mpsc::Sender,
+    time::{Duration, Instant},
+};
+
+const COMMANDS: [(&str, &str); 21] = [
+    ("/help", "Commands and keyboard shortcuts"),
+    ("/config", "Open settings"),
+    ("/options", "Open settings"),
+    ("/clear", "Start a fresh conversation"),
+    ("/resume", "Resume a saved session"),
+    ("/rename", "Name this session"),
+    ("/effort", "Set thinking effort (none, low, medium, high)"),
+    ("/model", "Choose a model"),
+    ("/usage", "Account limits and reset times"),
+    ("/spotify", "Check, connect or disconnect Spotify"),
+    ("/wake", "Toggle wake listening (on/off)"),
+    ("/trust", "List trusted folders"),
+    ("/status", "Session and connection details"),
+    ("/recovery", "Show pending and uncertain actions"),
+    ("/sources", "Inspect read snapshots"),
+    ("/steps", "Inspect tool results"),
+    ("/compact", "Summarize earlier turns"),
+    ("/context", "Show context usage"),
+    ("/followups", "Set Enter while working (steer or queue)"),
+    ("/time-format", "Set the clock (12h or 24h)"),
+    ("/exit", "Exit Jarvis"),
+];
+
+fn commands(data: &Value) -> Vec<(String, String)> {
+    let mut commands = vec![];
+    for entry in data["slash_commands"].as_array().into_iter().flatten() {
+        let name = entry
+            .as_str()
+            .or_else(|| entry[0].as_str())
+            .or_else(|| entry["name"].as_str())
+            .or_else(|| entry["command"].as_str())
+            .unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let name = format!("/{}", clean(name).trim_start_matches('/'));
+        let hint = entry[1]
+            .as_str()
+            .or_else(|| entry["description"].as_str())
+            .or_else(|| {
+                COMMANDS
+                    .iter()
+                    .find(|(cmd, _)| *cmd == name)
+                    .map(|(_, hint)| *hint)
+            })
+            .unwrap_or_default();
+        commands.push((name, clean(hint)));
+    }
+    if commands.is_empty() {
+        return COMMANDS
+            .iter()
+            .map(|&(a, b)| (a.into(), b.into()))
+            .collect();
+    }
+    for &(name, desc) in &COMMANDS {
+        if matches!(name, "/help" | "/steps" | "/config" | "/options")
+            && !commands.iter().any(|p| p.0 == name)
+        {
+            commands.push((name.into(), desc.into()));
+        }
+    }
+    commands
+}
+
+pub(crate) fn initial(data: &Value) -> Value {
+    let mut state = json!({"model":"Jarvis","mode":"ask","effort":"high","time_format":"12h","voice":"off","while_working":"steer"});
+    merge(&mut state, data);
+    state
+}
+
+fn merge(data: &mut Value, event: &Value) {
+    for (k, v) in event.as_object().into_iter().flatten() {
+        if matches!(k.as_str(), "type" | "history") {
+            continue;
+        }
+        data[k] = match (k.as_str(), v) {
+            ("voice", Value::Bool(on)) => json!(if *on { "on" } else { "off" }),
+            (_, Value::String(s)) => Value::String(clean(s)),
+            _ => v.clone(),
+        };
+    }
+    if event["monitor_resources"] == false {
+        data["resources"] = Value::Null;
+    }
+    if let Some(setting) = event["followups"]
+        .as_str()
+        .filter(|s| matches!(*s, "steer" | "queue"))
+    {
+        data["while_working"] = json!(setting);
+    }
+}
+pub(crate) fn ptt_key(data: &Value) -> char {
+    field(data, "ptt_key")
+        .strip_prefix("c-")
+        .filter(|s| s.len() == 1)
+        .and_then(|s| s.chars().next())
+        .filter(char::is_ascii_lowercase)
+        .unwrap_or('g')
+}
+
+pub(crate) fn help(data: &Value) -> String {
+    let mut lines = vec!["Commands".to_string()];
+    lines.extend(
+        commands(data)
+            .into_iter()
+            .map(|(a, b)| format!("{a:14}  {b}")),
+    );
+    lines.push("\nPermissions".into());
+    lines.extend(
+        MODES
+            .iter()
+            .map(|(_, label, desc)| format!("{label:18}  {desc}")),
+    );
+    lines.push(format!(
+        concat!(
+            "\nENTER send · ALT+ENTER, SHIFT+ENTER or \\+ENTER newline · TAB complete · ",
+            "SHIFT+TAB permissions · CTRL+{} dictation · CTRL+V paste · ESC cancel · ",
+            "CTRL+O tool details · !cmd shell\nPGUP/PGDN scroll · CTRL+END jump to bottom · ",
+            "drag to copy · SHIFT+drag terminal selection\nWhile working   ENTER {} · ",
+            "CTRL+S steer · CTRL+Q queue · CTRL+ENTER or CTRL+X CTRL+S send now · ↑ edit pending message"
+        ), ptt_key(data).to_ascii_uppercase(), field(data,"while_working")
+    ));
+    lines.join("\n")
+}
+
+pub(crate) enum Panel {
+    Choice(Picker),
+    Settings(Config),
+}
+
+pub(crate) struct Busy {
+    pub start: Instant,
+    pub changed: Instant,
+    pub cancelled: bool,
+    pub chars: usize,
+    pub steps: usize,
+    first: Option<Instant>,
+}
+impl Busy {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            changed: Instant::now(),
+            cancelled: false,
+            chars: 0,
+            steps: 0,
+            first: None,
+        }
+    }
+    pub fn rate(&self) -> Option<f64> {
+        let seconds = self.first?.elapsed().as_secs_f64();
+        (seconds >= 0.2 && self.chars >= 4).then(|| self.chars as f64 / 4. / seconds)
+    }
+    pub fn details(&self) -> String {
+        let seconds = self.start.elapsed().as_secs();
+        let mut parts = vec![if seconds >= 60 {
+            format!("{}m {}s", seconds / 60, seconds % 60)
+        } else {
+            format!("{seconds}s")
+        }];
+        let quiet = self.changed.elapsed().as_secs();
+        if quiet >= 10 {
+            parts.push(format!("no update for {quiet}s"));
+        }
+        if self.steps > 0 {
+            parts.push(format!("step {}", self.steps));
+        }
+        if self.chars > 0 {
+            parts.push(format!("~{} tokens", self.chars.div_ceil(4)));
+        }
+        if quiet < 10
+            && let Some(rate) = self.rate()
+        {
+            parts.push(format!("~{rate:.1} TPS"));
+        }
+        parts.join(" · ")
+    }
+}
+
+pub(crate) struct App {
+    pub data: Value,
+    pub history: History,
+    pub draft: Draft,
+    pub busy: Option<Busy>,
+    pub panel: Option<Panel>,
+    pub hint: Option<(String, Instant)>,
+    pub exiting: Option<Instant>,
+    pub done: bool,
+    pub fresh: bool,
+    pub tasks: Tasks,
+    pub suggestions: Vec<(String, String)>,
+    pub selected: usize,
+    pub pointer: crate::view::Pointer,
+    pending: Vec<(String, Draft)>,
+    tx: Sender<Value>,
+    pastes: usize,
+    media: usize,
+    history_input: VecDeque<Draft>,
+    recall: Option<(usize, Draft)>,
+    token: Option<Range<usize>>,
+    chord: Option<Instant>,
+    commands: Vec<(String, String)>,
+    loading: VecDeque<&'static str>,
+}
+
+impl App {
+    pub fn new(initial_data: Value, tx: Sender<Value>) -> Self {
+        let data = initial(&initial_data);
+        let mut history = History::default();
+        history.load(&initial_data["history"]);
+        let mut history_input = VecDeque::new();
+        for item in initial_data["history"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .rev()
+            .take(200)
+            .rev()
+        {
+            if field(item, "role") == "user" {
+                let content = field(item, "content");
+                if masked(content) == content
+                    && !content.contains("[Image #")
+                    && !content.contains("[Video #")
+                {
+                    let mut draft = Draft::default();
+                    draft.insert(content);
+                    history_input.push_back(draft);
+                }
+            }
+        }
+        Self {
+            commands: commands(&data),
+            data,
+            history,
+            draft: Draft::default(),
+            busy: None,
+            panel: None,
+            hint: None,
+            exiting: None,
+            done: false,
+            fresh: false,
+            tasks: Tasks::default(),
+            suggestions: vec![],
+            selected: 0,
+            pointer: crate::view::Pointer::default(),
+            pending: vec![],
+            tx,
+            pastes: 0,
+            media: 0,
+            history_input,
+            recall: None,
+            token: None,
+            chord: None,
+            loading: VecDeque::new(),
+        }
+    }
+
+    pub fn send(&mut self, event: Value) {
+        if self.tx.send(event).is_err() {
+            self.done = true;
+        }
+    }
+    pub fn quit(&mut self) {
+        self.send(json!({"type":"exit"}));
+        self.done = true;
+    }
+    pub fn say(&mut self, msg: &str) {
+        self.hint = Some((clean(msg), Instant::now() + Duration::from_secs(3)));
+    }
+    pub fn expire(&mut self) -> bool {
+        let now = Instant::now();
+        let hint = self.hint.as_ref().is_some_and(|h| h.1 <= now);
+        if hint {
+            self.hint = None;
+        }
+        let clear = self.exiting.is_some_and(|t| t <= now);
+        if clear {
+            self.exiting = None;
+        }
+        hint || clear
+    }
+    pub fn approval(&self) -> bool {
+        matches!(&self.panel,Some(Panel::Choice(p)) if p.approval())
+    }
+    fn begin(&mut self) -> &mut Busy {
+        self.busy.get_or_insert_with(Busy::new)
+    }
+    fn finish(&mut self) {
+        self.busy = None;
+        self.pending.clear();
+        if self.approval() {
+            self.panel = None;
+        }
+        self.suggest();
+    }
+    pub fn receive(&mut self, event: Value) {
+        let text = field(&event, "text");
+        let kind = field(&event, "type");
+        match kind {
+            "exit" => self.done = true,
+            "status" => {
+                let replace = event["history"].is_array();
+                let new_id = event["session_id"].is_string()
+                    && !field(&self.data, "session_id").is_empty()
+                    && event["session_id"] != self.data["session_id"];
+                if replace || new_id {
+                    self.history.load(&event["history"]);
+                    self.finish();
+                    self.pointer = Default::default();
+                    self.panel = None;
+                }
+                if event["busy"] == true {
+                    self.begin();
+                }
+                if event["busy"] == false && self.busy.is_some() {
+                    if self.busy.as_ref().is_some_and(|b| b.cancelled) {
+                        self.history.interrupt();
+                    } else {
+                        self.history.commit("", String::new());
+                    }
+                    self.finish();
+                }
+                if event["usage"].is_object() || event["usage_text"].is_string() {
+                    self.loading.retain(|s| *s != "/usage");
+                    self.data["usage_text"] = Value::Null;
+                }
+                if event["status_text"].is_string()
+                    || (event["usage"].is_null() && event["usage_text"].is_null())
+                {
+                    self.loading.retain(|s| *s != "/status");
+                }
+                merge(&mut self.data, &event);
+                if !event["slash_commands"].is_null() {
+                    self.commands = commands(&self.data);
+                }
+            }
+            "approval" | "picker" => {
+                let picker = Picker::request(&event);
+                if self.approval() || picker.choices.is_empty() {
+                    if let Action::Reply(reply) = picker.decline() {
+                        self.send(reply);
+                    }
+                } else {
+                    self.fresh = picker.approval();
+                    self.panel = Some(Panel::Choice(picker));
+                    self.pointer = Default::default();
+                }
+            }
+            "delta" => {
+                let b = self.begin();
+                b.changed = Instant::now();
+                b.first.get_or_insert(b.changed);
+                b.chars += text.chars().count();
+                self.history.delta(text);
+            }
+            "progress" => {
+                self.begin().changed = Instant::now();
+                self.history.push(Role::Progress, text);
+            }
+            "tool" => {
+                let b = self.begin();
+                b.changed = Instant::now();
+                b.steps += 1;
+                self.history.tool(text, field(&event, "detail"));
+            }
+            "answer" | "error" | "notice" if self.busy.is_none() && !self.loading.is_empty() => {
+                let cmd = self.loading.pop_front().unwrap();
+                let key = if cmd == "/status" {
+                    "status_text"
+                } else {
+                    "usage_text"
+                };
+                self.data[key] = Value::String(clean(text));
+                if !matches!(self.panel, Some(Panel::Settings(_))) && kind == "error" {
+                    self.history.push(Role::Error, text);
+                }
+            }
+            "answer" => {
+                let stats = if let Some(b) = &self.busy {
+                    if b.cancelled || event["cancelled"] == true {
+                        if !text.is_empty() {
+                            self.history.commit(text, String::new());
+                            self.history
+                                .push(Role::Notice, "Interrupted · partial reply");
+                        } else {
+                            self.history.interrupt();
+                        }
+                        self.finish();
+                        return;
+                    }
+                    timing(&event, b.start.elapsed(), b.rate())
+                } else {
+                    clean(field(&event, "timing"))
+                };
+                self.history.commit(text, stats);
+                self.finish();
+            }
+            "notice" => self.history.push(Role::Notice, text),
+            "error" => {
+                if self.history.streaming() {
+                    self.history.interrupt();
+                }
+                self.history.push(Role::Error, text);
+                self.finish();
+            }
+            "dictation" => {
+                if !self.draft.text.is_empty() && !self.draft.text.ends_with(char::is_whitespace) {
+                    self.draft.insert(" ");
+                }
+                self.draft.insert(&clean(text));
+                self.edited();
+            }
+            "accepted" => {
+                if let Some(i) = self.pending.iter().position(|(_, d)| d.expand() == text) {
+                    self.pending.remove(i);
+                }
+                self.history
+                    .push(Role::Info, &format!("↳ You · {}", masked(text)));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn local(&mut self, event: Local) {
+        match event {
+            Local::Files(dir, items) => {
+                if dir == field(&self.data, "folder") {
+                    self.tasks.files = items;
+                    self.suggest();
+                }
+            }
+            Local::Notice(msg) => self.say(&msg),
+            _ if self.panel.is_some() => {}
+            Local::Text(s) => self.paste(&s),
+            Local::Media(source, video, size) => self.attach(source, video, size),
+        }
+    }
+    fn attach(&mut self, source: Value, video: bool, size: usize) {
+        if self.data["attachments"] == false {
+            self.say("Media attachments are unavailable in this session.");
+            return;
+        }
+        if let Err(msg) = self.draft.attach(source, video, size, &mut self.media) {
+            self.say(msg);
+        } else {
+            self.edited();
+        }
+    }
+    pub fn paste(&mut self, s: &str) {
+        if self.panel.is_some() {
+            return;
+        }
+        if let Some((path, video)) = media_path(s) {
+            self.attach(path, video, 0);
+        } else {
+            self.draft.paste(s, &mut self.pastes);
+            self.edited();
+        }
+    }
+    pub fn edited(&mut self) {
+        self.recall = None;
+        self.exiting = None;
+        self.hint = None;
+        self.pointer.clear_history();
+        self.suggest();
+    }
+    fn suggest(&mut self) {
+        self.suggestions.clear();
+        self.selected = 0;
+        if self.busy.is_some() {
+            return;
+        }
+        self.token = self.draft.token();
+        let Some(token) = &self.token else {
+            return;
+        };
+        let needle = self.draft.text[token.clone()].to_lowercase();
+        if needle.starts_with('/') {
+            self.suggestions = self
+                .commands
+                .iter()
+                .filter(|(name, _)| name.contains(&needle[1..]))
+                .cloned()
+                .collect();
+            self.suggestions
+                .sort_by_key(|(name, _)| !name.starts_with(&needle));
+        } else if self.data["trusted"] != false && !field(&self.data, "folder").is_empty() {
+            self.tasks.complete(field(&self.data, "folder"));
+            self.suggestions = self
+                .tasks
+                .files
+                .iter()
+                .filter(|s| s.to_lowercase().contains(&needle[1..]))
+                .take(25)
+                .map(|s| (format!("@{s}"), String::new()))
+                .collect();
+        }
+    }
+    pub fn complete(&mut self, space: bool) {
+        if let (Some(token), Some((name, _))) =
+            (self.token.take(), self.suggestions.get(self.selected))
+        {
+            self.draft.replace(token, name);
+            if space {
+                self.draft.insert(" ");
+            }
+            self.suggestions.clear();
+            self.selected = 0;
+        }
+    }
+    fn fetch(&mut self, cmd: &'static str) {
+        if self.loading.contains(&cmd) {
+            return;
+        }
+        self.loading.push_back(cmd);
+        self.send(json!({"type":"submit","text":cmd}));
+    }
+    pub fn act(&mut self, action: Action) {
+        match action {
+            Action::Stay => return,
+            Action::Fetch(cmd) => {
+                self.fetch(cmd);
+                return;
+            }
+            Action::Reply(reply) => self.send(reply),
+            Action::Step(i) => self.history.step(i),
+            Action::Submit(cmd) => self.send(json!({"type":"submit","text":cmd})),
+            Action::Close => {}
+        }
+        self.panel = None;
+        self.pointer = Default::default();
+    }
+    fn submit(&mut self) {
+        self.complete(false);
+        let text = self.draft.expand();
+        let attached = self.draft.has_media();
+        if attached && self.data["vision"] == false {
+            self.say("This model cannot read images. Choose another model.");
+            return;
+        }
+        if attached && text.starts_with(['/', '!']) {
+            self.say("Send attachments with a chat message.");
+            return;
+        }
+        if text.is_empty() && !attached {
+            return;
+        }
+        let draft = std::mem::take(&mut self.draft);
+        let sanitized = masked(&text);
+        let shown = if sanitized == text {
+            draft.text.trim()
+        } else {
+            sanitized.as_str()
+        };
+        if !attached && sanitized == text {
+            self.history_input.push_back(draft.clone());
+            if self.history_input.len() > 200 {
+                self.history_input.pop_front();
+            }
+        }
+        self.edited();
+        self.history.follow();
+        let slash = text.starts_with('/');
+        self.history.push(
+            if slash || text.starts_with('!') {
+                Role::Command
+            } else {
+                Role::Question
+            },
+            shown,
+        );
+        match text.as_str() {
+            "/help" => self.history.push(Role::Info, &help(&self.data)),
+            "/config" | "/options" => self.panel = Some(Panel::Settings(Config::new(1))),
+            "/status" | "/usage" => {
+                let tab = if text == "/status" { 0 } else { 2 };
+                self.panel = Some(Panel::Settings(Config::new(tab)));
+                self.fetch(if tab == 0 { "/status" } else { "/usage" });
+            }
+            "/steps" if self.history.steps.is_empty() => self
+                .history
+                .push(Role::Notice, "No tool results in the last turn."),
+            "/steps" => {
+                self.panel = Some(Panel::Choice(Picker::steps(
+                    self.history.steps.iter().map(|(s, _)| s.clone()).collect(),
+                )))
+            }
+            "/exit" => self.quit(),
+            _ => {
+                if !slash {
+                    self.history.steps.clear();
+                    self.begin();
+                }
+                self.send(draft.message("submit"));
+            }
+        }
+    }
+    fn can_follow(&self) -> bool {
+        if self.draft.has_media() {
+            return false;
+        }
+        let text = self.draft.expand();
+        !text.is_empty() && !text.starts_with(['/', '!']) && !credential(&text)
+    }
+    fn followup(&mut self, kind: &str) {
+        if self.busy.as_ref().is_none_or(|b| b.cancelled) {
+            return;
+        }
+        let include = self.can_follow();
+        if kind == "interrupt" {
+            let mut texts: Vec<_> = self.pending.iter().map(|(_, d)| d.expand()).collect();
+            if include {
+                texts.push(self.draft.expand());
+            }
+            if texts.is_empty() {
+                return;
+            }
+            self.pending.clear();
+            self.send(json!({"type":"interrupt","text":texts.join("\n"),"includes_pending":true}));
+            self.begin().cancelled = true;
+        } else if include {
+            let front = kind == "steer" && self.history.streaming();
+            let kind = if front { "queue" } else { kind };
+            let mut event = self.draft.message(kind);
+            if front {
+                event["front"] = json!(true);
+            }
+            self.send(event);
+            let pending = (kind.to_owned(), self.draft.clone());
+            if front {
+                self.pending.insert(0, pending);
+            } else if kind == "steer" {
+                let idx = self.pending.partition_point(|(k, _)| k == "steer");
+                self.pending.insert(idx, pending);
+            } else {
+                self.pending.push(pending);
+            }
+        } else {
+            return;
+        }
+        if include {
+            self.draft = Draft::default();
+            self.edited();
+        }
+    }
+    pub fn follow_label(&self) -> String {
+        if self.draft.has_media() {
+            return "Attachment draft · send when idle".into();
+        }
+        if let Some((kind, d)) = self.pending.last() {
+            let label = if kind == "queue" {
+                format!("Queued {}", self.pending.len())
+            } else {
+                "Steering".into()
+            };
+            return format!("{label} · {}", masked(&d.text));
+        }
+        if self.draft.text.is_empty() {
+            return self.busy.as_ref().map(Busy::details).unwrap_or_default();
+        }
+        if credential(&self.draft.expand()) {
+            return "Keep passwords out of chat".into();
+        }
+        if !self.can_follow() {
+            return "Command draft · send when idle".into();
+        }
+        let mode = field(&self.data, "while_working");
+        let other = if mode == "steer" {
+            "CTRL+Q queue"
+        } else {
+            "CTRL+S steer"
+        };
+        format!("ENTER {mode} · CTRL+ENTER send now · {other}")
+    }
+    fn recall(&mut self, down: bool) {
+        if self.busy.is_some() {
+            if !down
+                && self.draft.text.is_empty()
+                && let Some((kind, draft)) = self.pending.pop()
+            {
+                self.send(json!({"type":"recall","kind":kind,"text":draft.expand()}));
+                self.draft = draft;
+            }
+            return;
+        }
+        let count = self.history_input.len();
+        let (i, original) = self
+            .recall
+            .get_or_insert_with(|| (count, self.draft.clone()));
+        *i = i
+            .saturating_add_signed(if down { 1 } else { -1 })
+            .min(count);
+        self.draft = self.history_input.get(*i).unwrap_or(original).clone();
+        self.suggest();
+    }
+    fn cancel(&mut self) {
+        if let Some(b) = &mut self.busy
+            && !b.cancelled
+        {
+            b.cancelled = true;
+            self.send(json!({"type":"cancel"}));
+        }
+    }
+    pub fn key(&mut self, key: KeyEvent, width: usize, height: usize) {
+        if key.kind == KeyEventKind::Release
+            || (key.code == K::Esc && !key.modifiers.difference(M::SHIFT).is_empty())
+        {
+            return;
+        }
+        if let Some(menu) = &mut self.panel {
+            let action = match menu {
+                Panel::Choice(p) => p.key(key),
+                Panel::Settings(c) => c.key(key, &self.data),
+            };
+            self.act(action);
+            return;
+        }
+        let mods = key.modifiers;
+        let ctrl = mods == M::CONTROL;
+        let shift = mods.contains(M::SHIFT);
+        let chord = self.chord.take().is_some_and(|time| time > Instant::now());
+        let busy = self.busy.is_some();
+        let code = key.code;
+        let page = height.saturating_sub(1).max(1) as isize;
+        match code {
+            K::End if ctrl => {
+                self.history.follow();
+                return;
+            }
+            K::PageUp | K::PageDown => {
+                self.history
+                    .scroll(if code == K::PageUp { -page } else { page });
+                return;
+            }
+            K::Char('o') if ctrl => {
+                self.history.toggle(None);
+                return;
+            }
+            K::Char(c) if ctrl && c == ptt_key(&self.data) => {
+                if self.data["no_voice"] == true {
+                    self.say("Voice is disabled for this session.");
+                } else {
+                    self.send(json!({"type":"ptt"}));
+                }
+                return;
+            }
+            K::Char('v') if ctrl => {
+                self.tasks.add(platform::paste);
+                return;
+            }
+            K::Char('c') if ctrl => {
+                if busy {
+                    self.cancel();
+                } else if !self.draft.text.is_empty() {
+                    self.draft = Draft::default();
+                    self.edited();
+                } else if self.exiting.is_some_and(|t| t > Instant::now()) {
+                    self.quit();
+                } else {
+                    self.exiting = Some(Instant::now() + Duration::from_secs(2));
+                }
+                return;
+            }
+            K::Char('d') if ctrl && self.draft.text.is_empty() => {
+                self.quit();
+                return;
+            }
+            K::Esc => {
+                if busy {
+                    self.cancel();
+                } else {
+                    self.suggestions.clear();
+                }
+                return;
+            }
+            K::BackTab | K::Tab if (code == K::BackTab || shift) && !busy => {
+                let current = mode(&self.data);
+                if current < 5 {
+                    let next = MODES[(current + 1) % 5].0;
+                    self.data["mode"] = json!(next);
+                    self.data["shell_allowed"] = json!(false);
+                    self.send(json!({"type":"mode","mode":next}));
+                }
+                return;
+            }
+            K::Tab if mods.is_empty() => {
+                self.complete(true);
+                return;
+            }
+            K::Char('x') if ctrl && busy => {
+                self.chord = Some(Instant::now() + Duration::from_secs(2));
+                return;
+            }
+            K::Char('q' | 's') if ctrl && busy => {
+                self.followup(if code == K::Char('q') {
+                    "queue"
+                } else if chord {
+                    "interrupt"
+                } else {
+                    "steer"
+                });
+                return;
+            }
+            K::Enter if mods == M::ALT || mods == M::SHIFT => self.draft.insert("\n"),
+            K::Enter if ctrl && busy => {
+                self.followup("interrupt");
+                return;
+            }
+            K::Enter if mods.is_empty() || ctrl => {
+                if !busy && self.draft.text[..self.draft.cursor].ends_with('\\') {
+                    self.draft.delete(true, false);
+                    self.draft.insert("\n");
+                } else {
+                    if busy {
+                        self.followup(if field(&self.data, "while_working") == "queue" {
+                            "queue"
+                        } else {
+                            "steer"
+                        });
+                    } else {
+                        self.submit();
+                    }
+                    return;
+                }
+            }
+            K::Up | K::Down if !self.suggestions.is_empty() => {
+                let len = self.suggestions.len();
+                self.selected = (self.selected + if code == K::Down { 1 } else { len - 1 }) % len;
+                return;
+            }
+            K::Up | K::Down => {
+                let down = code == K::Down;
+                if let Some(pos) = self.draft.layout(width).vertical(down) {
+                    self.draft.move_to(pos, shift);
+                    self.suggest();
+                } else if !shift {
+                    self.recall(down);
+                }
+                return;
+            }
+            K::Left | K::Right | K::Home | K::End => {
+                let word = mods.intersects(M::CONTROL | M::ALT);
+                let at = match code {
+                    K::Left => self.draft.prev(word),
+                    K::Right => self.draft.next(word),
+                    K::Home => self.draft.line_start(),
+                    _ => self.draft.line_end(),
+                };
+                self.draft.move_to(at, shift);
+                self.suggest();
+                return;
+            }
+            K::Char('a' | 'e' | 'b' | 'f') if ctrl => {
+                let at = match code {
+                    K::Char('a') => self.draft.line_start(),
+                    K::Char('e') => self.draft.line_end(),
+                    K::Char('b') => self.draft.prev(false),
+                    _ => self.draft.next(false),
+                };
+                self.draft.move_to(at, false);
+                self.suggest();
+                return;
+            }
+            K::Char('k') if ctrl => self
+                .draft
+                .replace(self.draft.cursor..self.draft.line_end(), ""),
+            K::Char('u') if ctrl => self
+                .draft
+                .replace(self.draft.line_start()..self.draft.cursor, ""),
+            K::Char('w') if ctrl => self.draft.delete(true, true),
+            K::Char('d') if ctrl => self.draft.delete(false, false),
+            K::Backspace | K::Delete => self
+                .draft
+                .delete(code == K::Backspace, mods.intersects(M::CONTROL | M::ALT)),
+            K::Char(c) if mods.difference(M::SHIFT).is_empty() && !c.is_control() => {
+                self.draft.insert(&c.to_string())
+            }
+            _ => return,
+        }
+        self.edited();
+    }
+}

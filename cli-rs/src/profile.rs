@@ -8,6 +8,7 @@ use std::{
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::Reply;
+#[derive(Clone)]
 pub struct Profile {
     pub config: PathBuf,
     pub state: PathBuf,
@@ -43,33 +44,7 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     temp.persist(path)?;
     Ok(())
 }
-pub fn normalize(raw: &str) -> Result<String, String> {
-    let invalid = || "Use the server's https:// address.".to_owned();
-    let raw = raw.trim();
-    let parsed = url::Url::parse(raw).map_err(|_| invalid())?;
-    if raw.contains(['\n', '\r', '\\'])
-        || !raw.contains("://")
-        || raw.split_once("://").is_none_or(|(_, rest)| {
-            rest.split('/')
-                .next()
-                .is_none_or(|h| h.is_empty() || h.contains('@'))
-        })
-        || parsed.fragment().is_some()
-        || parsed.query().is_some()
-        || parsed.host_str().is_none()
-    {
-        return Err(invalid());
-    }
-    if parsed.scheme() != "https"
-        && !(parsed.scheme() == "http"
-            && matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
-    {
-        return Err(
-            "Use an https:// server address (plain http:// is allowed only for localhost).".into(),
-        );
-    }
-    Ok(parsed.as_str().trim_end_matches('/').to_owned())
-}
+pub use jarvis_gateway::normalize_server_url as normalize;
 impl Profile {
     pub fn open() -> Result<Self, String> {
         let home = env::home_dir().ok_or("No home directory")?;
@@ -200,5 +175,28 @@ impl Profile {
             message,
             json!({"server":server,"source":source,"configured":self.configured(),"default":Self::default_server()}),
         ))
+    }
+}
+
+impl Profile {
+    pub fn text<'a>(&'a self, section: &str, key: &str, fallback: &'a str) -> &'a str {
+        self.setting(section, key)
+            .and_then(Item::as_str)
+            .unwrap_or(fallback)
+    }
+    pub fn number(&self, section: &str, key: &str, default: usize) -> usize {
+        self.setting(section, key)
+            .and_then(Item::as_integer)
+            .and_then(|v| v.try_into().ok())
+            .unwrap_or(default)
+    }
+    pub fn enabled(&self, section: &str, key: &str) -> bool {
+        self.setting(section, key).and_then(Item::as_bool) == Some(true)
+    }
+    pub fn effort(&self) -> &str {
+        self.text("client", "effort", "high")
+    }
+    pub fn vad_path(&self) -> PathBuf {
+        self.cache.join("vad/silero_vad.onnx")
     }
 }
