@@ -55,6 +55,28 @@ The Windows runner must build the launcher and client with the static MSVC
 runtime. Run `bash check-runtime.sh` from `cli-rs` once per executable, passing its path. The offline
 test disables registry changes. On Unix it edits only its temporary home.
 
+### Check Windows user PATH in a disposable VM
+
+Use a fresh standard account. A remote command can run under its identity
+without loading its registry profile. In that case the installer can copy
+the executable but cannot update `HKEY_CURRENT_USER\Environment`.
+
+1. Start a process with the account's profile loaded. For example, use
+   PowerShell's `Start-Process` with `-Credential`, `-LoadUserProfile` and a
+   working directory the account owns. Verify the process runs without
+   administrator rights and its SID appears under `HKEY_USERS`.
+2. Record `[Environment]::GetEnvironmentVariable('Path', 'User')`. Install
+   the first signed build with `install.ps1 -Offline` and the build directory.
+   Check that the native bin directory appears in the user PATH exactly once.
+   An existing terminal retains its old environment.
+3. Run `jarvis-rs migrate`, check the alias and open the shared settings.
+   Update to the second offline build, roll back, then roll forward. Run
+   `jarvis-rs uninstall --yes` and compare the entire user PATH with the
+   original. Check that the Python client and its settings still work.
+
+`-NoModifyPath` tests file installation separately. It cannot verify PATH
+registration or restoration.
+
 ## Files and trust
 
 Compile the launcher and client with the same public build settings.
