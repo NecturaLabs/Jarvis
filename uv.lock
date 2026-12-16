@@ -687,41 +687,42 @@ name = "jarvis"
 version = "0.1.0"
 source = { editable = "packages/jarvis" }
 dependencies = [
-    { name = "h2" },
-    { name = "httpcore" },
     { name = "httpx" },
     { name = "lxml" },
-    { name = "numpy" },
-    { name = "onnxruntime" },
     { name = "pillow" },
     { name = "prompt-toolkit" },
     { name = "pydantic" },
     { name = "pypdf" },
     { name = "rich" },
-    { name = "sounddevice" },
     { name = "tomlkit" },
-    { name = "trafilatura" },
     { name = "wsproto" },
+]
+
+[package.optional-dependencies]
+audio = [
+    { name = "sounddevice" },
+]
+wake = [
+    { name = "numpy" },
+    { name = "onnxruntime" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "h2", specifier = "==4.4.1" },
-    { name = "httpcore", specifier = "==1.0.9" },
     { name = "httpx", specifier = "==0.29.0" },
     { name = "lxml", specifier = "==6.1.3" },
-    { name = "numpy", specifier = "==2.5.5" },
-    { name = "onnxruntime", specifier = "==1.32.0" },
+    { name = "numpy", marker = "extra == 'wake'", specifier = "==2.5.5" },
+    { name = "onnxruntime", marker = "extra == 'wake'", specifier = "==1.32.0" },
     { name = "pillow", specifier = "==13.0.0" },
     { name = "prompt-toolkit", specifier = "==3.0.53" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pypdf", specifier = "==7.4.0" },
     { name = "rich", specifier = "==15.0.0" },
-    { name = "sounddevice", specifier = "==0.5.6" },
+    { name = "sounddevice", marker = "extra == 'audio'", specifier = "==0.5.6" },
     { name = "tomlkit", specifier = "==0.15.3" },
-    { name = "trafilatura", specifier = "==2.4.0" },
     { name = "wsproto", specifier = "==1.3.2" },
 ]
+provides-extras = ["audio", "wake"]
 
 [[package]]
 name = "jarvis-host"
@@ -730,22 +731,34 @@ source = { editable = "packages/jarvis-host" }
 dependencies = [
     { name = "aioquic" },
     { name = "cryptography" },
+    { name = "h2" },
+    { name = "httpcore" },
     { name = "jarvis" },
     { name = "livekit-wakeword" },
+    { name = "numpy" },
+    { name = "onnxruntime" },
     { name = "piper-tts" },
     { name = "praat-parselmouth" },
     { name = "pykakasi" },
+    { name = "sounddevice" },
+    { name = "trafilatura" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "aioquic", specifier = "==1.9.3" },
     { name = "cryptography", specifier = "==51.0.1" },
+    { name = "h2", specifier = "==4.4.1" },
+    { name = "httpcore", specifier = "==1.0.9" },
     { name = "jarvis", editable = "packages/jarvis" },
     { name = "livekit-wakeword", specifier = "==2.1.4" },
+    { name = "numpy", specifier = "==2.5.5" },
+    { name = "onnxruntime", specifier = "==1.32.0" },
     { name = "piper-tts", specifier = "==1.9.0" },
     { name = "praat-parselmouth", specifier = "==0.4.7" },
     { name = "pykakasi", specifier = "==2.3.0" },
+    { name = "sounddevice", specifier = "==0.5.6" },
+    { name = "trafilatura", specifier = "==2.4.0" },
 ]
 
 [[package]]

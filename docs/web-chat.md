@@ -342,7 +342,10 @@ reached through a tunnel on its own HTTPS name under the same site (for example 
 chat.example.com and the backend at chat-api.example.com). Then the sign-in cookie keeps
 working across both names. Build the page with
 `python3 tools/webchat_site.py --api <backend origin> --page <page origin> --out <folder>`.
-Netlify supplies the public page origin automatically. Without a page origin the build
+Netlify supplies the public page origin automatically. The client build number defaults
+to UTC seconds at build time. When builds can overlap, set `JARVIS_BUILD_NUMBER`
+to an increasing integer above the last published number and below 10 billion.
+Publish builds in order. Without a page origin the build
 omits the client download and installer. Deploy the folder and start the backend with --origin <backend origin> and
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
 /spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other

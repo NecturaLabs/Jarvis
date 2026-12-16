@@ -28,17 +28,37 @@ On a desktop, sign in to Jarvis Web and open **CLI & ACP** in the sidebar. Copy 
 command for your operating system and run it in a terminal. The installer gets uv if
 needed, verifies the client download and connects to the same gateway as the page.
 Open the link in your terminal, check that the browser shows the same code and select
-**Allow**. Run `jarvis` in your project folder.
+**Allow**. If sign-in fails, the CLI stays installed. Use the retry command it prints.
+Running the installer again checks an existing sign-in before opening a new one.
+
+Run `jarvis` in your project folder. If the terminal cannot find it, add the directory
+printed by the installer to your PATH and restart your terminal and editor. You can also
+set the editor’s command to the full executable path and pass `acp` as a separate argument.
+
+On Linux x64 the initial download is about 20 MB and uses about 60 MiB on disk,
+excluding uv, Python 3.14 and their caches. Text chat, ACP and local document tools
+work without voice packages. The first recording or playback downloads sounddevice.
+On Linux, install your distribution’s PortAudio runtime first. Wake listening also
+downloads NumPy, ONNX Runtime and the voice activity detector. Allow about 130 MiB
+more for voice packages. Wake listening needs Apple Silicon with macOS 14 or newer,
+64-bit Windows on x64 or ARM64, or Linux x64 or ARM64 with glibc 2.28 or newer.
+You can still use push-to-talk and playback without ONNX Runtime.
+
+Keep uv on PATH for voice downloads and updates. The installer retains the verified
+wheel in the Jarvis data directory so uv can find its installation source.
+If you only use ACP, run `jarvis update` to check for updates.
 
 The CLI installed from Jarvis Web checks for a newer build when you open a chat and
-every hour afterward. Run `jarvis update` to install it immediately. Jarvis downloads the
+every hour afterward. Jarvis downloads the
 wheel from Jarvis Web and checks its SHA-256 checksum. When the version line says
 “restart to update” or “restart CLI”, close and reopen Jarvis. Your sign-in and
 conversations stay in place.
 
 Manual and automatic updates install to a separate directory. Jarvis checks the
 candidate in a fresh interpreter before switching the next launch to it. Open
-sessions keep their current build. If interrupted, reopen Jarvis and run
+sessions keep their current build. Later updates remove unused releases that
+track open sessions and reuse dependencies when the locked versions match.
+To enable cleanup on an older installation, rerun the installer after closing all sessions. If interrupted, reopen Jarvis and run
 `jarvis update` to check again. The first upgrade from a client that predates
 this protection still uses that client's installer.
 

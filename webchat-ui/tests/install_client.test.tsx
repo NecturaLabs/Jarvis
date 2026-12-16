@@ -11,9 +11,17 @@ test("one command installs CLI and ACP directly from this service", () => {
   expect(html).toContain(" in your project folder.");
   expect(html).toContain(">jarvis acp</span>");
   expect(html).not.toContain("argument");
-  expect(html).toContain("curl -fsSL https://chat.example.org/install.sh | sh");
-  expect(html).not.toMatch(/github|uv tool|jarvis login|--yolo|install\.ps1/);
-  expect(installCommand(origin, true)).toBe("irm https://chat.example.org/install.ps1 | iex");
+  expect(installCommand(origin, false)).toContain("https://chat.example.org/install.sh");
+  expect(html).not.toMatch(/github|uv tool|--yolo|install\.ps1/);
+  expect(html).toContain("jarvis login");
+  expect(html).toContain("jarvis update");
+  expect(html).toContain("MB");
+  expect(installCommand(origin, true)).toContain("https://chat.example.org/install.ps1");
+  expect(installCommand(origin, true)).toContain("-ErrorAction Stop");
+  const command = installCommand(origin, false);
+  expect(command).not.toContain("| sh");
+  const result = Bun.spawnSync(["/bin/sh", "-c", command.replace("curl ", "false ")]);
+  expect(result.exitCode).not.toBe(0);
 });
 
 test("never offer a missing or unsafe installer", () => {

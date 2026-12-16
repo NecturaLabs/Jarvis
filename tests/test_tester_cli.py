@@ -869,6 +869,14 @@ def test_inline_voice_and_mode_controls(
         if line == "!echo approved":
             controls = composer.call_args.kwargs
             assert controls["on_ptt_toggle"]() is None
+            status = composer.call_args.args[1]
+            assert not status.ptt_recording
+            assert "Preparing" in status.notice
+            assert controls["on_ptt_toggle"]() is None
+            ptt.return_value.cancel.assert_called_once()
+            assert controls["on_ptt_toggle"]() is None
+            ptt.call_args.kwargs["on_recording"]()
+            assert status.ptt_recording
             assert controls["on_ptt_toggle"]() == "dictated"
             for _ in range(3):  # Ask, Auto-accept edits, Plan, then YOLO.
                 composer.call_args.args[1].mode = controls["on_cycle_mode"]()
@@ -2275,3 +2283,74 @@ def test_plan_disables_direct_shell_until_mode_changes(
     assert run_tui(opts) == 0
     launch.assert_called_once()
     assert launch.call_args.args[0] == "echo allowed"
+
+
+@pytest.mark.parametrize("code", ["invalid_grant", "network", "paused"])
+def test_installer_checks_saved_login(
+    signed_client: CliContext, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    saved = creds_mod.load(signed_client.state_dir)
+    assert saved
+    check = Mock(side_effect=GatewayError("check failed", code=code, status=400))
+    start = Mock(side_effect=GatewayError("login cancelled"))
+    monkeypatch.setattr("jarvis.client.cli.get_usage", check)
+    monkeypatch.setattr("jarvis.client.cli.start_device_login", start)
+    args = user_cli.build_parser().parse_args(["login", "--if-needed", "--server", saved.server])
+    assert cmd_login(args, ctx=signed_client) == 1
+    check.assert_called_once()
+    assert start.call_count == int(code == "invalid_grant")
+    assert creds_mod.load(signed_client.state_dir) == saved
+
+
+def test_installer_does_not_replace_login_completed_in_another_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = creds_mod.Credentials("https://example.org", "other", "other", 9e9)
+
+    def finish(*_args: object, **_kwargs: object) -> creds_mod.Credentials:
+        creds_mod.save(other, tmp_path)
+        return creds_mod.Credentials("https://example.com", "new", "new", 9e9)
+
+    monkeypatch.setattr("jarvis.client.cli.poll_device_token", finish)
+    ctx = CliContext(state_dir=tmp_path, transport=FakeGateway().transport())
+    args = user_cli.build_parser().parse_args(
+        ["login", "--if-needed", "--server", "https://example.com"]
+    )
+    assert cmd_login(args, ctx=ctx) == 1
+    assert creds_mod.load(tmp_path) == other
+
+
+def test_unreadable_installer_sign_in_prints_a_working_recovery(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    creds_mod.auth_path(tmp_path).write_text("{")
+    ctx = CliContext(state_dir=tmp_path, transport=FakeGateway().transport())
+    args = user_cli.build_parser().parse_args(
+        ["login", "--if-needed", "--server", "https://example.com"]
+    )
+    assert cmd_login(args, ctx=ctx) == 1
+    assert "jarvis login --server https://example.com" in capsys.readouterr().err
+    assert creds_mod.auth_path(tmp_path).read_text() == "{"
+
+
+def test_installer_check_never_refreshes_replaced_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = creds_mod.Credentials("https://example.com", "old", "old", 0)
+    replacement = creds_mod.Credentials("https://example.org", "other", "other", 9e9)
+    creds_mod.save(replacement, tmp_path)
+    read = creds_mod.read_saved
+    calls = 0
+
+    def replaced(folder: Path | None) -> creds_mod.Credentials | None:
+        nonlocal calls
+        calls += 1
+        return old if calls == 1 else read(folder)
+
+    monkeypatch.setattr(creds_mod, "read_saved", replaced)
+    ctx = CliContext(
+        state_dir=tmp_path, transport=httpx.MockTransport(Mock(side_effect=AssertionError))
+    )
+    args = user_cli.build_parser().parse_args(["login", "--if-needed", "--server", old.server])
+    assert cmd_login(args, ctx=ctx) == 1
+    assert read(tmp_path) == replacement

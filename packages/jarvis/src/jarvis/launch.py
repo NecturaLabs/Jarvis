@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import re
 import sys
+import tempfile
 import tomllib
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import __path__
+from jarvis import __path__, posixutil
 
 if TYPE_CHECKING:
     from jarvis.client.client import CliUpdate
@@ -23,6 +26,14 @@ class Installation:
     root: Path
     active: str
     requirements: tuple[str, ...]
+
+    def pin(self, directory: Path, stack: ExitStack) -> bool:
+        """Keep files alive before any release code loads. Recheck after taking the lease."""
+        marker = stack.enter_context(
+            tempfile.NamedTemporaryFile(dir=directory, prefix="session-")  # ruff: ignore[open-file-without-context-manager] - ExitStack owns it until process exit
+        )
+        posixutil.flock_exclusive(marker.fileno())
+        return self.current() == directory.name
 
     def current(self) -> str:
         """Return the last committed selection, or the original installation."""
@@ -38,20 +49,36 @@ def _candidate(base: Path) -> Installation | None:
     if root.is_symlink() or root.is_junction():
         return None
     original = Installation(root, "", tuple(manifest["requires"]))
-    active = original.current()
-    if not active:
-        return original
-    if not re.fullmatch(r"r-[a-f0-9]{16}", active):
-        return None
-    directory = root / active
+    while active := original.current():
+        if not re.fullmatch(r"r-[a-f0-9]{16}", active):
+            return None
+        if _select_release(original, active):
+            return Installation(root, active, original.requirements)
+        if original.current() == active:
+            return None
+    return original
+
+
+def _select_release(original: Installation, active: str) -> bool:
+    directory = original.root / active
     package = directory / "jarvis"
-    if directory.is_symlink() or directory.is_junction() or not (directory / "ready").is_file():
-        return None
-    if not (package / "client/build_info.py").is_file():
-        return None
+    if (
+        directory.is_symlink()
+        or directory.is_junction()
+        or not (directory / "ready").is_file()
+        or not (package / "client/build_info.py").is_file()
+    ):
+        return False
+    with ExitStack() as stack:
+        try:
+            if not original.pin(directory, stack):
+                return False
+        except FileNotFoundError:
+            return False
+        atexit.register(stack.pop_all().close)
     __path__[:] = [str(package)]
     sys.path.insert(0, str(directory))
-    return Installation(root, active, original.requirements)
+    return True
 
 
 def _select() -> Installation | None:

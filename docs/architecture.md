@@ -25,16 +25,16 @@ Strata hosts inference. Policy gates typed operations.
  └──────────────────────────────────────────┘
 ```
 
-Remote clients run wake, agent, policy, tools, audit and speech. They send a key and full model
-input, including tool results and images, to the owner's Strata, often via SSH. Backend setup uses
-the user's `default.target`. Remote voice runs independently of Strata.
+Remote clients run wake, agent, policy, tools, audit and speech. They send a key,
+inputs, tool results and images to Strata, often via SSH. Backend setup uses
+`default.target`. Voice runs independently.
 See [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md).
 
 ## Modules
 
 Under `packages/jarvis/src/jarvis/` and `packages/jarvis-host/src/jarvis_host/`
 
-- `launch.py` pins each CLI release ([ADR 0063](adr/0063-stage-cli-updates.md)).
+- `launch.py` and `client/releases.py` pin CLI releases ([ADR 0063](adr/0063-stage-cli-updates.md)).
 - Local forms in `document_tools.py`, `documents.py`, `document_create.py`, `forms.py`,
   `pdf.py` and `office.py`.
 - `cli/commands.py` and `client/acp.py` share `coding.py`, `instructions.py`, `research.py`,
@@ -47,7 +47,7 @@ Under `packages/jarvis/src/jarvis/` and `packages/jarvis-host/src/jarvis_host/`
   `diff.py`, `sources.py` and `changes.py`.
   `monitor.py` uses `client/gate.py` and `windows_metrics.py`. `sessions.py` saves chats.
   `modes.py` tracks approvals.
-- `voice_client/errors.py` defines failures. `mic.py`, `vad.py`, `wake.py` and `ptt.py` capture audio.
+- Voice uses `voice_client/errors.py`, `voice_client/packages.py`, `mic.py`, `vad.py`, `wake.py` and `ptt.py`.
   `ws.py` streams it and `tts.py` plays replies.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
   `gateway_voice.py` serve devices. `wake_listen.py` detects wake words ([ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md)).

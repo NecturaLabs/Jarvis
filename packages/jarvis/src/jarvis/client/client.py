@@ -466,12 +466,13 @@ class TokenSession:
         state_dir: Path | None = None,
         clock: Callable[[], float] = time.time,
         transport: httpx.BaseTransport | None = None,
+        persisted: bool = False,
     ) -> None:
         """Create a token session initialized with `creds`."""
         self._creds = creds
         self._state_dir = creds_mod.auth_path(state_dir).parent
         saved = creds_mod.load(self._state_dir)
-        self._persisted = isinstance(transport, EditorTransport) or saved == creds
+        self._persisted = persisted or isinstance(transport, EditorTransport) or saved == creds
         self._clock = clock
         self.transport = transport
         self._lock = threading.Lock()

@@ -206,7 +206,11 @@ def locked(target: Path) -> Generator[None]:
 
 
 def save(
-    creds: Credentials, state_dir: Path | None = None, *, previous: Credentials | None = None
+    creds: Credentials,
+    state_dir: Path | None = None,
+    *,
+    previous: Credentials | None = None,
+    require_empty: bool = False,
 ) -> Path:
     """Save privately unless the device signed out or changed during rotation.
 
@@ -215,7 +219,7 @@ def save(
     """
     target = auth_path(state_dir)
     with locked(target.with_suffix(".lock")):
-        if previous is not None and load(state_dir) != previous:
+        if (require_empty or previous is not None) and read_saved(state_dir) != previous:
             raise ValueError("The sign-in changed.")
         write_private_json(target, creds.to_dict())
     return target

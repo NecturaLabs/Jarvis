@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from jarvis.client.client import GatewayError, TokenSession
 from jarvis.voice_client import VoiceClientError
 from jarvis.voice_client.mic import MicStream
+from jarvis.voice_client.packages import prepare
 from jarvis.voice_client.ws import GatewayWebSocket, build_ws_url
 
 if TYPE_CHECKING:
@@ -24,10 +25,15 @@ class PushToTalkSession:
         session: TokenSession,
         *,
         on_words: Callable[[str], None] | None = None,
+        on_recording: Callable[[], None] | None = None,
+        on_error: Callable[[str], None] | None = None,
     ) -> None:
         """Create a push-to-talk dictation session bound to `session`."""
         self._session = session
         self._on_words = on_words
+        self._on_recording = on_recording
+        self._on_error = on_error
+        self._recording = threading.Event()
         self._audio_q: queue.Queue[bytes] = queue.Queue(maxsize=256)
         self._done = threading.Event()
         self._stop_req = threading.Event()
@@ -45,6 +51,7 @@ class PushToTalkSession:
         """Open the microphone and `WS /gateway/v1/listen` in a background thread."""
         if self.active:
             return
+        self._recording.clear()
         self._done.clear()
         self._stop_req.clear()
         self._cancel_req.clear()
@@ -63,7 +70,8 @@ class PushToTalkSession:
         self._done.wait(timeout=timeout_s)
         if self._thread is not None:
             self._thread.join(timeout=2.0)
-            self._thread = None
+            if not self._thread.is_alive():
+                self._thread = None
         if self._error is not None:
             raise VoiceClientError(self._error)
         return self._result
@@ -72,9 +80,12 @@ class PushToTalkSession:
         """Abort recording and discard audio without waiting for transcription."""
         self._cancel_req.set()
         self._stop_req.set()
+        if not self._recording.is_set():
+            return
         if self._thread is not None:
             self._thread.join(timeout=2.0)
-            self._thread = None
+            if not self._thread.is_alive():
+                self._thread = None
 
     def _enqueue(self, pcm: bytes) -> None:
         with contextlib.suppress(queue.Full):
@@ -82,15 +93,29 @@ class PushToTalkSession:
 
     def _run(self) -> None:
         try:
-            cred = self._session.current()
-            ws_url = build_ws_url(cred.server, "/gateway/v1/listen")
-            with GatewayWebSocket(ws_url, cred.access_token) as ws, MicStream(self._enqueue):
-                self._stream(ws)
+            self._record()
         except (VoiceClientError, GatewayError) as exc:
             if not self._cancel_req.is_set():
                 self._error = str(exc)
+                if self._on_error:
+                    self._on_error(self._error)
         finally:
             self._done.set()
+
+    def _record(self) -> None:
+        prepare("audio")
+        if self._cancel_req.is_set() or self._stop_req.is_set():
+            return
+        cred = self._session.current()
+        ws_url = build_ws_url(cred.server, "/gateway/v1/listen")
+        with GatewayWebSocket(ws_url, cred.access_token) as ws:
+            if self._stop_req.is_set():
+                return
+            with MicStream(self._enqueue):
+                self._recording.set()
+                if self._on_recording and not self._stop_req.is_set():
+                    self._on_recording()
+                self._stream(ws)
 
     def _flush(self, ws: GatewayWebSocket) -> None:
         while True:

@@ -5,9 +5,11 @@ from __future__ import annotations
 import ctypes
 import io
 import json
+import subprocess
 import sys
 import threading
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
@@ -16,12 +18,13 @@ import pytest
 from prompt_toolkit.formatted_text import fragment_list_to_text
 from prompt_toolkit.utils import get_cwidth
 
-from jarvis.client import build_info, client, gate, trust
+from jarvis.client import build_info, client, gate, releases, trust
 from jarvis.launch import Installation
 from jarvis.tui import monitor, windows_metrics
 from jarvis.tui.footer import StatusInfo
 from jarvis.tui.modes import PermissionMode
 from jarvis.tui.viewport import banner_lines
+from jarvis.voice_client import packages
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -501,3 +504,98 @@ def test_windows_gpu_disappears_between_counter_reads(monkeypatch: pytest.Monkey
     counters.close()
     counters.close()
     pdh.PdhCloseQuery.assert_called_once()
+
+
+def test_voice_packages_reused_after_an_interrupted_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub_program: Callable[..., Path]
+) -> None:
+    stub_program("uv")
+    monkeypatch.setattr(build_info, "TESTER_BUILD", True)
+    monkeypatch.setattr("jarvis.paths.cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    runner = Mock(side_effect=[False, False, True])
+    monkeypatch.setattr(gate, "_run_install", runner)
+    monkeypatch.delenv("UV_OFFLINE", raising=False)
+    pins = ["sounddevice==0.5.6"]
+    assert not packages.install_voice_packages(pins)
+    assert packages.install_voice_packages(pins)
+    assert packages.install_voice_packages(pins)
+    assert runner.call_count == 3
+    assert "--no-build" in runner.call_args.args[0]
+    assert pins[0] in runner.call_args.args[0]
+    assert Path(sys.path[0]).is_dir()
+
+
+def test_release_cleanup_respects_live_sessions(tmp_path: Path) -> None:
+
+    previous = tmp_path / "r-1122334455667788"
+    previous.mkdir()
+    (previous / "ready").touch()
+    (previous / "managed").touch()
+    current = tmp_path / "r-2222334455667788"
+    current.mkdir()
+    (current / "managed").touch()
+    (tmp_path / "current").write_text(current.name)
+    site = Installation(tmp_path, current.name, ())
+    with ExitStack() as stack:
+        (tmp_path / "current").write_text(previous.name)
+        assert site.pin(previous, stack)
+        (tmp_path / "current").write_text(current.name)
+        assert not site.pin(previous, stack)
+        releases.prune(site)
+        assert previous.is_dir()
+    releases.prune(site)
+    assert not previous.exists()
+    assert current.is_dir()
+
+
+def test_reuse_only_identical_dependencies(tmp_path: Path) -> None:
+    source = tmp_path / "r-0011223344556677"
+    package = source / "jarvis"
+    package.mkdir(parents=True)
+    (package / "_site.json").write_text('{"requires":["example==2"]}')
+    (source / "example").mkdir()
+    module = source / "example/__init__.py"
+    module.write_text("version = 2")
+    dest = tmp_path / "new"
+    dest.mkdir()
+    site = Installation(tmp_path, source.name, ("example==1",))
+    assert not releases.reuse(site, ["example==3"], dest)
+    assert not list(dest.iterdir())
+    assert releases.reuse(site, ["example==2"], dest)
+    assert (dest / "example/__init__.py").samefile(module)
+    assert not (dest / "jarvis").exists()
+
+
+def test_legacy_launcher_never_prunes_untracked_sessions(tmp_path: Path) -> None:
+    folder = tmp_path / "r-0123456789abcdef"
+    folder.mkdir()
+    (folder / "managed").touch()
+    legacy = Mock(spec=["root", "active", "current"])
+    legacy.root = tmp_path
+    legacy.active = legacy.current.return_value = ""
+    releases.prune(legacy)
+    assert folder.is_dir()
+
+
+def test_launch_reselects_if_update_wins_before_lease(tmp_path: Path) -> None:
+    base = tmp_path / "jarvis"
+    root = base / ".releases-1"
+    for name in ("r-1111111111111111", "r-2222222222222222"):
+        (root / name / "jarvis/client").mkdir(parents=True)
+        (root / name / "ready").touch()
+        (root / name / "jarvis/client/build_info.py").touch()
+    (root / "current").write_text("r-1111111111111111")
+    (base / "_site.json").write_text('{"build":1,"requires":[]}')
+    driver = """
+import sys
+from pathlib import Path
+from jarvis import launch
+original = launch.Installation.pin
+def advance(self, directory, stack):
+    (self.root / "current").write_text("r-2222222222222222")
+    return original(self, directory, stack)
+launch.Installation.pin = advance
+assert launch._candidate(Path(sys.argv[1])).active == "r-2222222222222222"
+"""
+    subprocess.run([sys.executable, "-I", "-c", driver, str(base)], check=True, timeout=10)

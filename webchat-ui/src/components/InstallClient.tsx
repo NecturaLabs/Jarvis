@@ -7,7 +7,9 @@ const SITE = typeof document === "undefined" ? "" :
 
 export function installCommand(origin: string, windows: boolean) {
   if (!/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(origin)) return "";
-  return windows ? "irm " + origin + "/install.ps1 | iex" : "curl -fsSL " + origin + "/install.sh | sh";
+  return windows
+    ? `& ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop -TimeoutSec 120 ${origin}/install.ps1)))`
+    : `sh -c 'script=$(curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 ${origin}/install.sh) && sh -c "$script"'`;
 }
 
 export const hasInstaller = Boolean(installCommand(SITE, false));
@@ -26,7 +28,9 @@ export function InstallClient({ origin = SITE }: { origin?: string }) {
           Install CLI &amp; ACP
         </h2>
         <p className="mt-2 text-[0.9375rem] leading-6 text-muted-foreground">
-          One installation connects your terminal and editor to this Jarvis account.
+          This installs Jarvis for your terminal and editor, plus uv and Python 3.14 if needed.
+          On Linux x64, allow about 20 MB to download and 65 MB on disk, excluding uv, Python and their caches.
+          Voice packages download on first use. Linux voice needs PortAudio.
         </p>
 
         <div className="mt-8 flex items-center justify-between gap-4">
@@ -47,7 +51,9 @@ export function InstallClient({ origin = SITE }: { origin?: string }) {
         </div>
         <InstallLine key={command} command={command} />
         <p className="mt-3 text-[0.8125rem] leading-5 text-muted-foreground">
-          On first sign-in, open the link and approve the code if it matches your terminal.
+          Open the sign-in link and approve the code if it matches your terminal.
+          If sign-in fails, use the <code>jarvis login</code> command the installer prints. Restart your editor after installation.
+          If you only use ACP, run <code>jarvis update</code> to get updates.
         </p>
         <dl className="mt-9 divide-y divide-border border-t border-border text-sm">
           <div className="grid grid-cols-[9rem_1fr] items-center gap-4 py-4">

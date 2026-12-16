@@ -392,12 +392,31 @@ class _Interactive:
             self._notice("Voice is disabled (--no-voice).")
             return None
         if self.ptt_session is None:
-            self.ptt_session = PushToTalkSession(self.runtime.session)
-            self.ptt_session.start()
-            self.status.ptt_recording = True
+
+            def recording() -> None:
+                if self.ptt_session is session:
+                    self.status.ptt_recording = True
+                    self._notice("")
+
+            def failed(message: str) -> None:
+                if self.ptt_session is session:
+                    self.ptt_session = None
+                    self.status.ptt_recording = False
+                    self._notice(f"Dictation error: {message}")
+
+            session = PushToTalkSession(
+                self.runtime.session, on_recording=recording, on_error=failed
+            )
+            self.ptt_session = session
+            self._notice("Preparing microphone… Press the dictation key again to cancel.")
+            session.start()
+            return None
+        active, self.ptt_session = self.ptt_session, None
+        if not self.status.ptt_recording:
+            active.cancel()
+            self._notice("Dictation cancelled.")
             return None
         self.status.ptt_recording = False
-        active, self.ptt_session = self.ptt_session, None
         try:
             return active.finish()
         except VoiceClientError as exc:

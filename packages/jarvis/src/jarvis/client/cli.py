@@ -115,12 +115,24 @@ def cmd_server(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
     return 0
 
 
-def _existing_login(current: str, server: str, out: TextIO) -> int:
-    if current != server:
-        print("Already signed in elsewhere. Run jarvis logout to switch.", file=sys.stderr)
-        return 2
-    print("Already signed in.", file=out)
-    return 0
+def _saved_login(env: CliContext, server: str) -> creds_mod.Credentials | None:
+    try:
+        return creds_mod.read_saved(env.state_dir)
+    except ValueError as exc:
+        msg = f"Saved sign-in is invalid. To replace it, run jarvis login --server {server}"
+        raise ValueError(msg) from exc
+
+
+def _verified_login(env: CliContext, saved: creds_mod.Credentials) -> bool:
+    try:
+        get_usage(
+            TokenSession(saved, state_dir=env.state_dir, transport=env.transport, persisted=True)
+        )
+    except GatewayError as exc:
+        if exc.code in {"invalid_grant", "invalid_token"} and exc.status in {400, 401}:
+            return False
+        raise
+    return True
 
 
 def cmd_login(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int:
@@ -141,13 +153,36 @@ def cmd_login(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         return 2
     try:
         server = creds_mod.normalize_server_url(raw_server)
-        if getattr(args, "if_needed", False) and (saved := creds_mod.load(state_dir=env.state_dir)):
-            return _existing_login(saved.server, server, out)
-        started = start_device_login(server, transport=env.transport)
-    except (ValueError, GatewayError) as exc:
+        previous = _saved_login(env, server) if getattr(args, "if_needed", False) else None
+        return _sign_in(
+            env,
+            server,
+            previous,
+            out,
+            require_empty=previous is None and getattr(args, "if_needed", False),
+        )
+    except (OSError, ValueError, GatewayError) as exc:
         print(f"jarvis: {exc}", file=err)
         return 1
 
+
+def _sign_in(
+    env: CliContext,
+    server: str,
+    previous: creds_mod.Credentials | None,
+    out: TextIO,
+    *,
+    require_empty: bool,
+) -> int:
+    err = sys.stderr
+    if previous:
+        if previous.server != server:
+            print("Already signed in elsewhere. Run jarvis logout to switch.", file=err)
+            return 2
+        if _verified_login(env, previous):
+            print("Already signed in.", file=out)
+            return 0
+    started = start_device_login(server, transport=env.transport)
     print(f"Open: {started.verification_uri_complete or started.verification_uri}", file=out)
     print(f"Code: {started.user_code}", file=out)
     print("Check that the code matches and press Allow in your browser.", file=out)
@@ -165,7 +200,7 @@ def cmd_login(args: argparse.Namespace, *, ctx: CliContext | None = None) -> int
         print("jarvis: sign-in cancelled.", file=err)
         return 130
 
-    creds_mod.save(saved, state_dir=env.state_dir)
+    creds_mod.save(saved, state_dir=env.state_dir, previous=previous, require_empty=require_empty)
     print(f"Signed in to {server}.", file=out)
     return 0
 

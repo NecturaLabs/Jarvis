@@ -15,12 +15,12 @@ import hashlib
 import json
 import os
 import re
-import subprocess
+import time
 import tomllib
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Final, TypedDict
 from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[1]
@@ -58,18 +58,45 @@ def validate_server_url(raw: str) -> str:
     return f"{parts.scheme}://{parts.netloc.lower()}{path}"
 
 
-def _read_project() -> tuple[str, str, list[str]]:
-    data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-    project = data["project"]
-    version = str(project["version"])
-    requires_python = str(project["requires-python"])
-    deps = sorted(str(req) for req in project.get("dependencies", []))
-    return version, requires_python, deps
+class _Package(TypedDict):
+    version: str
+    dependencies: list[dict[str, str]]
+
+
+def _pins(packages: dict[str, _Package], roots: list[dict[str, str]]) -> list[str]:
+    """Traverse only the client part of the lock, carrying conditional dependency edges."""
+    found: dict[str, set[str]] = {}
+
+    def visit(edge: dict[str, str], condition: str = "") -> None:
+        name = edge["name"]
+        if marker := edge.get("marker"):
+            condition = f"({condition}) and ({marker})" if condition else marker
+        conditions = found.setdefault(name, set())
+        if "" in conditions or condition in conditions:
+            return
+        conditions.add(condition)
+        for child in packages[name].get("dependencies", []):
+            visit(child, condition)
+
+    for edge in roots:
+        visit(edge)
+    return [
+        f"{name}=={packages[name]['version']}"
+        + ("" if "" in markers else "; " + " or ".join(sorted(markers)))
+        for name, markers in sorted(found.items())
+    ]
 
 
 def release_number() -> int:
-    """Count commits in the publisher checkout, never in the user's current folder."""
-    return int(subprocess.check_output(["git", "rev-list", "--count", "HEAD"], cwd=REPO))
+    """Use a publisher sequence or UTC build seconds, independent of checkout depth.
+
+    Raises:
+        ValueError: the number is outside the range supported by existing clients.
+    """
+    number = int(os.environ.get("JARVIS_BUILD_NUMBER", str(int(time.time()))))
+    if not 0 < number < 10**10:
+        raise ValueError("JARVIS_BUILD_NUMBER must be a positive integer below 10 billion.")
+    return number
 
 
 def _render_build_info(server_url: str, update_source: str, build_number: int) -> bytes:
@@ -119,6 +146,19 @@ def _metadata(version: str, requires_python: str, deps: list[str]) -> bytes:
     return "\n".join(lines).encode("utf-8")
 
 
+def _read_project() -> tuple[str, str, list[str], bytes]:
+    project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
+    version, requires_python = project["version"], project["requires-python"]
+    lock = tomllib.loads((REPO / "uv.lock").read_text(encoding="utf-8"))
+    packages = {pkg["name"]: pkg for pkg in lock["package"]}
+    client = packages["jarvis"]
+    deps = _pins(packages, client["dependencies"])
+    voice = {
+        group: _pins(packages, roots) for group, roots in client["optional-dependencies"].items()
+    }
+    return version, requires_python, deps, json.dumps(voice).encode()
+
+
 def build_wheel(
     out_dir: Path, *, server_url: str = "", update_source: str = "", build_number: int | None = None
 ) -> Path:
@@ -128,7 +168,7 @@ def build_wheel(
         ValueError: the server or update source is invalid.
     """
     server_url = validate_server_url(server_url)
-    version, requires_python, deps = _read_project()
+    version, requires_python, deps, voice = _read_project()
     out_dir.mkdir(parents=True, exist_ok=True)
     wheel_path = out_dir / f"{DIST_NAME}-{version}-py3-none-any.whl"
     dist_info = f"{DIST_NAME}-{version}.dist-info"
@@ -138,18 +178,24 @@ def build_wheel(
     if build_number is None:
         build_number = release_number() if update_source else 0
     files = _collect_sources(_render_build_info(server_url, update_source, build_number))
+    files.append(("jarvis/voice_client/packages.json", voice))
     if update_source:
         files.append(
             ("jarvis/_site.json", json.dumps({"build": build_number, "requires": deps}).encode())
         )
-    wheel_meta = (
-        b"Wheel-Version: 1.0\n"
-        b"Generator: jarvis-build-user-wheel\n"
-        b"Root-Is-Purelib: true\n"
-        b"Tag: py3-none-any\n"
+    files.append(
+        (
+            f"{dist_info}/WHEEL",
+            (
+                b"Wheel-Version: 1.0\n"
+                b"Generator: jarvis-build-user-wheel\n"
+                b"Root-Is-Purelib: true\n"
+                b"Tag: py3-none-any\n"
+            ),
+        )
     )
     files.append((f"{dist_info}/METADATA", _metadata(version, requires_python, deps)))
-    files.append((f"{dist_info}/WHEEL", wheel_meta))
+
     files.append(
         (f"{dist_info}/entry_points.txt", b"[console_scripts]\njarvis = jarvis.cli:main\n")
     )

@@ -30,7 +30,9 @@ one file named `current`. The original launcher stays in place.
 
 - A terminated installer cannot select a partial installation. An existing session
   keeps the code it started with.
-- Older directories take space. Unchanged requirements reuse the base dependencies.
+- Updates reuse matching dependencies from the base or the running release.
+  Later updates remove releases with no active session lease. Releases from
+  before session tracking stay in place.
   The initial upgrade from an older updater still uses its original behavior.
   The tests simulate process interruption, not storage hardware failure.
 

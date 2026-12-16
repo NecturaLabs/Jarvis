@@ -8,11 +8,12 @@ import wave
 from typing import TYPE_CHECKING, Any, Self
 
 from jarvis.voice_client import VoiceClientError
+from jarvis.voice_client.packages import prepare
 from jarvis.voice_client.vad import RATE, VAD_CHUNK
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from types import TracebackType
+    from types import ModuleType, TracebackType
 
 
 def _audio_muted() -> bool:
@@ -20,6 +21,15 @@ def _audio_muted() -> bool:
         os.environ.get("PIPEWIRE_REMOTE") == "/nonexistent"
         or os.environ.get("PULSE_SERVER") == "unix:/nonexistent"
     )
+
+
+def _driver() -> ModuleType:
+    try:
+        import sounddevice as sd
+    except (ImportError, OSError) as exc:
+        msg = f"Audio unavailable. On Linux install the PortAudio runtime and retry. {exc}"
+        raise VoiceClientError(msg) from exc
+    return sd
 
 
 class MicStream:
@@ -47,11 +57,7 @@ class MicStream:
         if _audio_muted():
             msg = "Audio input is disabled in this environment."
             raise VoiceClientError(msg)
-        try:
-            import sounddevice as sd
-        except (ImportError, OSError) as exc:
-            msg = f"Microphone capture unavailable (sounddevice/PortAudio): {exc}"
-            raise VoiceClientError(msg) from exc
+        sd = _driver()
 
         def _callback(indata: bytes, _frames: int, _time_info: object, _status: object) -> None:
             raw = bytes(indata)
@@ -116,15 +122,11 @@ def play_wav(data: bytes) -> None:
     if width != 2:  # ruff: ignore[magic-value-comparison] - 16-bit PCM
         msg = f"Unsupported WAV sample width: {width}"
         raise VoiceClientError(msg)
-    import numpy as np  # ruff: ignore[import-outside-top-level] - only playback needs arrays
-
-    samples = np.frombuffer(frames, dtype="<i2")
-    if channels > 1:
-        samples = samples.reshape(-1, channels)
+    prepare("audio")
+    sd = _driver()
     try:
-        import sounddevice as sd
-
-        sd.play(samples, samplerate=rate, blocking=True)
+        with sd.RawOutputStream(samplerate=rate, channels=channels, dtype="int16") as stream:
+            stream.write(frames)
     except Exception as exc:
         msg = f"Could not play audio: {exc}"
         raise VoiceClientError(msg) from exc

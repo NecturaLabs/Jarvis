@@ -38,7 +38,7 @@ if __name__ != "__main__":
     from PIL import Image, ImageGrab
 
     from jarvis import __version__, installation, paths
-    from jarvis.client import build_info, checks, project, trust
+    from jarvis.client import build_info, checks, project, releases, trust
     from jarvis.client.creds import lease
     from jarvis.client.instructions import reserved
     from jarvis.client.recovery import Journal
@@ -1143,37 +1143,36 @@ def _locked_install(update: CliUpdate, folder: Path) -> bool:
             return _install_wheel(wheel, folder, update, installation)
 
 
+def run_package_install(args: list[str], cwd: Path, env: dict[str, str]) -> bool:
+    """Run the optional voice installer with the same limits as updates."""
+    try:
+        return _run_install(args, cwd, env)
+    except subprocess.TimeoutExpired:
+        return False
+
+
 def _install_wheel(wheel: Path, folder: Path, update: CliUpdate, site: Installation) -> bool:
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("UV_", "PIP_", "PYTHON"))}
-    binary = shutil.which("uv")
-    if binary and (
-        not Path(binary).is_absolute()
-        or (
-            Path(binary).resolve().is_relative_to(folder)
-            and Path(binary).parent != Path.home() / ".local/bin"
-        )
-    ):
-        binary = None
     with zipfile.ZipFile(wheel) as archive:
         manifest = json.loads(archive.read("jarvis/_site.json"))
     if manifest["build"] != update.build:
         return False
-    command = (
-        [binary, "--no-config", "pip", "install", "--python", sys.executable, "--no-build"]
-        if binary
-        else [sys.executable, "-I", "-m", "pip", "--isolated", "install", "--only-binary=:all:"]
-    )
-    if tuple(manifest["requires"]) == site.requirements:
-        command.append("--no-deps")
+    command, env = releases.package_command(folder)
+    releases.prune(site)
     for offline in (True, False):
         if not offline and os.environ.get("UV_OFFLINE"):
             break
         dest = site.root / ("r-" + secrets.token_hex(8))
         dest.mkdir(mode=0o700)
-        args = [*command, "--target", str(dest), str(wheel)]
-        if offline:
-            args.append("--offline" if binary else "--no-index")
-        if _run_install(args, wheel.parent, env):
+        try:
+            (dest / "managed").touch()
+            args = command.copy()
+            if releases.reuse(site, manifest["requires"], dest):
+                args.append("--no-deps")
+            args.extend(["--target", str(dest), str(wheel)])
+            if offline:
+                args.append("--offline" if command[0] != sys.executable else "--no-index")
+            if not _run_install(args, wheel.parent, env):
+                continue
             if not _run_install(
                 smoke_command(dest, update, build_info.UPDATE_SOURCE), wheel.parent, env
             ):
@@ -1181,7 +1180,9 @@ def _install_wheel(wheel: Path, folder: Path, update: CliUpdate, site: Installat
             write_atomic_bytes(dest / "ready", b"1", 0o600)
             write_atomic_bytes(site.root / "current", dest.name.encode("ascii"), 0o600)
             return True
-        shutil.rmtree(dest)
+        finally:
+            if site.current() != dest.name:
+                shutil.rmtree(dest)
     return False
 
 

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Final
 from jarvis.client.client import GatewayError, TokenSession, _extract_error, _json_object
 from jarvis.voice_client import VoiceClientError
 from jarvis.voice_client.mic import MicStream
+from jarvis.voice_client.packages import prepare
 from jarvis.voice_client.vad import (
     VAD_CHUNK,
     SileroVad,
@@ -94,6 +95,7 @@ class WakeClient:
         """
         if self.running:
             return
+        self._stop.clear()
         info = fetch_wake_info(self._session)
         if not info.get("available"):
             msg = "Server-side wake-word listening is not enabled on this server."
@@ -107,7 +109,8 @@ class WakeClient:
             hangover_s=float(vad_dict.get("hangover_s", 1.0)),
         )
         vad_path = ensure_vad_model(self._session, self._vad_cache_path)
-        self._stop.clear()
+        if self._stop.is_set():
+            return
         self._cancel_flag.clear()
         self._thread = threading.Thread(
             target=self._run,
@@ -126,7 +129,8 @@ class WakeClient:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=3.0)
-            self._thread = None
+            if not self._thread.is_alive():
+                self._thread = None
         self._cb.on_state("off")
 
     def _enqueue_pcm(self, raw: bytes) -> None:
@@ -143,16 +147,21 @@ class WakeClient:
             self._cb.on_state("off")
 
     def _listen(self, vad_path: Path, params: VadParams) -> None:
+        prepare("audio")
+        if self._stop.is_set():
+            return
         vad = SileroVad(vad_path)
+        if self._stop.is_set():
+            return
         gate = VadBurstGate(params)
         cred = self._session.current()
         ws_url = build_ws_url(cred.server, "/gateway/v1/wake-listen")
-        with (
-            GatewayWebSocket(ws_url, cred.access_token) as ws,
-            MicStream(self._enqueue_pcm),
-        ):
-            self._cb.on_state("listening")
-            self._pump(ws, vad, gate)
+        with GatewayWebSocket(ws_url, cred.access_token) as ws:
+            if self._stop.is_set():
+                return
+            with MicStream(self._enqueue_pcm):
+                self._cb.on_state("listening")
+                self._pump(ws, vad, gate)
 
     def _pump(self, ws: GatewayWebSocket, vad: SileroVad, gate: VadBurstGate) -> None:
         pcm_buf = bytearray()

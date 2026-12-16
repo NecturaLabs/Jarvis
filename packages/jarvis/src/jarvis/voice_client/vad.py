@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Final
 from jarvis import files, paths
 from jarvis.client.client import GatewayError, TokenSession, _extract_error
 from jarvis.voice_client import VoiceClientError
+from jarvis.voice_client.packages import prepare
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -78,9 +79,18 @@ class SileroVad:
     """Silero VAD v6 ONNX runner over 512-sample (32 ms) 16 kHz mono chunks."""
 
     def __init__(self, model_path: Path) -> None:
-        """Load the Silero VAD ONNX model on one CPU thread."""
-        import numpy as np  # ruff: ignore[import-outside-top-level] - load the voice stack only for wake listening
-        import onnxruntime as ort  # ruff: ignore[import-outside-top-level] - keep ONNX off the text startup path
+        """Load the Silero VAD ONNX model on one CPU thread.
+
+        Raises:
+            VoiceClientError: the platform cannot run the optional wake packages.
+        """
+        prepare("wake")
+        try:
+            import numpy as np  # ruff: ignore[import-outside-top-level] - optional wake package
+            import onnxruntime as ort  # ruff: ignore[import-outside-top-level] - optional wake package
+        except (ImportError, OSError) as exc:
+            msg = f"Wake detection needs ONNX Runtime on a supported platform. {exc}"
+            raise VoiceClientError(msg) from exc
 
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 1

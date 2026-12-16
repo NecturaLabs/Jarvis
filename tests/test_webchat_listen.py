@@ -888,13 +888,17 @@ def test_wake_match_then_cancel_then_dictate_on_same_connection(
 def test_push_to_talk_returns_the_final_words(
     computer: TokenSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    recording = threading.Event()
+
     def mic(callback: Callable[[bytes], None]) -> contextlib.AbstractContextManager[None]:
         callback(LOUD.tobytes() * 25)
+        recording.set()
         return contextlib.nullcontext()
 
     monkeypatch.setattr(ptt, "MicStream", mic)
     session = ptt.PushToTalkSession(computer)
     session.start()
+    assert recording.wait(3)
     assert session.finish(timeout_s=5) == "play some jazz"
     assert not session.active
 
@@ -1009,7 +1013,7 @@ def test_mic_and_speaker_use_pcm_and_release_the_stream(monkeypatch: pytest.Monk
     with pytest.raises(VoiceClientError, match="disabled"):
         mic.MicStream(frames.append).start()
     mic.play_wav(b"muted")
-    fake.play.assert_not_called()
+    fake.RawOutputStream.assert_not_called()
     # Only the in-memory driver above can receive audio.
     monkeypatch.setattr(mic, "_audio_muted", lambda: False)
     with mic.MicStream(frames.append):
@@ -1022,10 +1026,13 @@ def test_mic_and_speaker_use_pcm_and_release_the_stream(monkeypatch: pytest.Monk
     fake.RawInputStream.return_value.close.assert_called_once()
     with pytest.raises(VoiceClientError, match="Invalid WAV"):
         mic.play_wav(b"invalid")
+    output = MagicMock()
+    fake.RawOutputStream.return_value = output
     mic.play_wav(wav_bytes(LOUD, RATE))
-    np.testing.assert_array_equal(fake.play.call_args.args[0], LOUD)
-    assert fake.play.call_args.kwargs == {"samplerate": RATE, "blocking": True}
-    fake.play.side_effect = OSError("gone")
+    output.__enter__.return_value.write.assert_called_once_with(LOUD.tobytes())
+    output.__exit__.assert_called_once()
+    fake.RawOutputStream.assert_called_once_with(samplerate=RATE, channels=1, dtype="int16")
+    fake.RawOutputStream.side_effect = OSError("gone")
     with pytest.raises(VoiceClientError, match="gone"):
         mic.play_wav(wav_bytes(LOUD, RATE))
     fake.RawInputStream.side_effect = OSError("no device")
@@ -1209,12 +1216,22 @@ def test_push_to_talk_partial_error_and_cancellation(monkeypatch: pytest.MonkeyP
     ]
     monkeypatch.setattr(ptt, "GatewayWebSocket", sock)
     monkeypatch.setattr(ptt, "MicStream", MagicMock())
+    received = threading.Event()
+    stream.receive.side_effect = lambda **_: (received.set(), stream.receive.return_value)[1]
     client.start()
+    assert received.wait(2)
     with pytest.raises(VoiceClientError, match="denied"):
         client.finish(timeout_s=2)
     assert words == ["partial"]
-    sock.side_effect = VoiceClientError("disconnected")
+    connecting = threading.Event()
+
+    def disconnect(*_args: object) -> None:
+        connecting.set()
+        raise VoiceClientError("disconnected")
+
+    sock.side_effect = disconnect
     client.start()
+    assert connecting.wait(2)
     with pytest.raises(VoiceClientError, match="disconnected"):
         client.finish(timeout_s=2)
     sock.side_effect = None
@@ -1307,3 +1324,43 @@ def test_wake_ready_in_handshake_needs_no_second_socket_read(
     monkeypatch.setattr(socket, "create_connection", lambda *_args, **_kwargs: Socket())
     with GatewayWebSocket("ws://localhost/wake-listen", "") as conn:
         assert conn.receive() == [{"type": "ready", "mode": "wake"}]
+
+
+def test_cancel_while_preparing_voice_never_opens_microphone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = ptt.PushToTalkSession(Mock())
+    entered = threading.Event()
+    release = threading.Event()
+
+    def prepare(_group: str) -> None:
+        entered.set()
+        assert release.wait(5)
+
+    stream = MagicMock()
+    monkeypatch.setattr(ptt, "prepare", prepare)
+    monkeypatch.setattr(ptt, "MicStream", stream)
+    client.start()
+    assert entered.wait(2)
+    client.cancel()
+    release.set()
+    client.finish(timeout_s=2)
+    stream.assert_not_called()
+
+
+def test_stop_during_wake_model_download_does_not_start_worker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    session = Mock()
+    session.request.return_value = httpx.Response(200, json={"available": True})
+    client = wake.WakeClient(session)
+
+    def stop(*_args: object) -> Path:
+        client.stop()
+        return tmp_path
+
+    thread = Mock()
+    monkeypatch.setattr(wake, "ensure_vad_model", stop)
+    monkeypatch.setattr(wake.threading, "Thread", thread)
+    client.start()
+    thread.assert_not_called()

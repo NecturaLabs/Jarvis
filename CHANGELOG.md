@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The CLI installs voice packages on first use. Text chat, ACP and document
+  tools now work on systems without ONNX Runtime. The installer checks
+  saved sign-ins and prints the command path and how to recover from a failed login.
+- CLI updates reuse unchanged dependencies and remove unused releases
+  after open sessions close. Builds from shallow checkouts can now update.
+
 - Jarvis distinguishes overall CPU load from the programs using the most
   CPU. The tool benchmark now returns ranked programs for unnamed searches.
 - `jarvisctl status --performance` shows local Strata timings, cache reuse,
