@@ -772,6 +772,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The native Windows test archive links the Visual C++ runtime statically so a clean
+  machine can start it without installing the redistributable.
+
 - A terminal turn can finish while its final redraw is being scheduled. The worker now
   drops that redraw if the terminal event loop has already shut down.
 

@@ -1,0 +1,3 @@
+# Users can install on a clean Windows machine without a Visual C++ redistributable.
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
