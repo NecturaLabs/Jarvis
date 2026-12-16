@@ -29,3 +29,4 @@ for build in 1 2; do
   bash distribution/check-offline.sh "${target}" "${bin}" "${assets}" "${work}/test.der" "${version}"
   "${tool}" sign "${version}" "${build}" "${JARVIS_UPDATE_SOURCE}" "${assets}" "${out}/${build}" "${target}" <"${work}/test.der"
 done
+bash distribution/check-upgrade.sh "${target}" "${out}"

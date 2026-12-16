@@ -12,6 +12,7 @@ fn fixture() -> (tempfile::TempDir, Command, TcpListener) {
     let tmp = tempfile::tempdir().unwrap();
     let folder = tmp.path().join("project");
     fs::create_dir_all(&folder).unwrap();
+    let folder = jarvis_local::project_path(&folder).unwrap();
     let state = tmp.path().join("state/jarvis");
     fs::create_dir_all(&state).unwrap();
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -85,6 +86,14 @@ fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle<Vec
                 "/gateway/v1/chat/completions" => {
                     let request: Value = serde_json::from_slice(&bytes).unwrap();
                     let msg = answers.remove(0);
+                    if let Some(status) = msg["http_status"].as_u64() {
+                        let data =
+                            json!({"error":{"code":msg["code"],"message":"private server detail"}})
+                                .to_string();
+                        write!(client,"HTTP/1.1 {status} Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();
+                        calls.push(request);
+                        continue;
+                    }
                     let finish = if msg["tool_calls"].is_array() {
                         "tool_calls"
                     } else {
@@ -331,4 +340,158 @@ fn standalone_removal_preserves_the_shared_device() {
             .success()
     );
     assert_eq!(fs::read(auth).unwrap(), before);
+}
+
+fn editor_turn(mut client: Command) -> Vec<Value> {
+    let cwd = client.get_current_dir().unwrap().to_owned();
+    let mut proc = client.arg("acp").spawn().unwrap();
+    let mut tx = proc.stdin.take().unwrap();
+    let mut rx = BufReader::new(proc.stdout.take().unwrap());
+    let mut read = || {
+        let mut line = String::new();
+        assert!(rx.read_line(&mut line).unwrap() > 0);
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    writeln!(
+        tx,
+        "{}",
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})
+    )
+    .unwrap();
+    assert_eq!(read()["result"]["protocolVersion"], 1);
+    writeln!(
+        tx,
+        "{}",
+        json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":cwd}})
+    )
+    .unwrap();
+    let sid = read()["result"]["sessionId"].clone();
+    assert!(sid.is_string());
+    writeln!(tx,"{}",json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":sid,"prompt":"Check the project"}})).unwrap();
+    let mut events = vec![];
+    loop {
+        let event = read();
+        if event["method"] == "session/request_permission" {
+            let option = event["params"]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["kind"] == "reject_once")
+                .unwrap();
+            writeln!(tx,"{}",json!({"jsonrpc":"2.0","id":event["id"],"result":{"outcome":{"outcome":"selected","optionId":option["optionId"]}}})).unwrap();
+        }
+        let done = event["id"] == 3;
+        events.push(event);
+        if done {
+            break;
+        }
+    }
+    drop(tx);
+    assert!(proc.wait().unwrap().success());
+    events
+}
+
+#[test]
+fn editor_ids_settle_reads_and_denied_edits_without_printing_file_bodies() {
+    let (tmp, client, socket) = fixture();
+    fs::write(tmp.path().join("project/demo"), "private fixture words").unwrap();
+    let gateway = serve(
+        socket,
+        vec![
+            call("read_file", json!({"path":"demo"})),
+            call(
+                "write_file",
+                json!({"path":"new","mode":"create","content":"hello"}),
+            ),
+            json!({"role":"assistant","content":"Stopped."}),
+        ],
+    );
+    let events = editor_turn(client);
+    assert_eq!(gateway.join().unwrap().len(), 3);
+    assert!(!tmp.path().join("project/new").exists());
+    let calls: Vec<_> = events
+        .iter()
+        .map(|v| &v["params"]["update"])
+        .filter(|v| v["sessionUpdate"] == "tool_call")
+        .collect();
+    assert_eq!(calls.len(), 2, "{events:?}");
+    assert_ne!(calls[0]["toolCallId"], calls[1]["toolCallId"]);
+    for (call, status) in calls.iter().zip(["completed", "failed"]) {
+        assert!(events.iter().any(|frame| {
+            let v = &frame["params"]["update"];
+            v["sessionUpdate"] == "tool_call_update"
+                && v["toolCallId"] == call["toolCallId"]
+                && v["status"] == status
+        }));
+    }
+    let permission = events
+        .iter()
+        .find(|v| v["method"] == "session/request_permission")
+        .unwrap();
+    assert_eq!(
+        permission["params"]["toolCall"]["toolCallId"],
+        calls[1]["toolCallId"]
+    );
+    let file = std::path::PathBuf::from(
+        permission["params"]["toolCall"]["content"][0]["path"]
+            .as_str()
+            .unwrap(),
+    );
+    assert!(file.is_absolute() && file.ends_with("new"));
+    assert!(!json!(events).to_string().contains("private fixture words"));
+}
+
+#[test]
+fn editor_distinguishes_gateway_limits_and_busy_without_leaking_details() {
+    for (status, reason, code) in [
+        (429, "quota", -32004),
+        (503, "busy", -32006),
+        (502, "upstream", -32005),
+    ] {
+        let (_tmp, client, socket) = fixture();
+        let gateway = serve(socket, vec![json!({"http_status":status,"code":reason})]);
+        let events = editor_turn(client);
+        assert_eq!(gateway.join().unwrap().len(), 1);
+        assert_eq!(events.last().unwrap()["error"]["code"], code);
+        assert!(!json!(events).to_string().contains("private server detail"));
+    }
+}
+
+#[test]
+fn agent_limit_keeps_the_public_failed_outcome() {
+    let (tmp, mut command, socket) = fixture();
+    let settings = tmp.path().join("config/jarvis");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(settings.join("config.toml"), "[chat]\nmax_steps=1\n").unwrap();
+    let server = serve(socket, vec![call("list_files", json!({}))]);
+    let output = command
+        .args(["--agent", "-p", "check this directory"])
+        .output()
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(server.join().unwrap().len(), 1);
+    assert_eq!(answer["outcome"], "failed");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn failed_check_cannot_be_reported_as_a_verified_success() {
+    let (_tmp, mut command, socket) = fixture();
+    let claim = json!({"role":"assistant","content":"I verified the interaction."});
+    let server = serve(
+        socket,
+        vec![
+            call("run_command", json!({"mode":"check","command":"false"})),
+            claim.clone(),
+            claim,
+        ],
+    );
+    let result = command
+        .args(["--agent", "--yolo", "-p", "Check this interaction"])
+        .output()
+        .unwrap();
+    let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_ne!(reply["reply"], "I verified the interaction.");
+    assert_eq!(server.join().unwrap().len(), 3);
+    assert_eq!(reply["tool_outcomes"].as_array().unwrap().len(), 1);
 }

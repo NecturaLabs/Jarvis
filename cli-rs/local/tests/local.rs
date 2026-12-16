@@ -22,6 +22,9 @@ impl Fixture {
         let other = tmp.path().join("elsewhere");
         fs::create_dir(&root).unwrap();
         fs::create_dir(&other).unwrap();
+        // Windows TEMP can use a short directory name. Model-facing absolute
+        // paths use the same canonical spelling as the trusted project.
+        let other = jarvis_local::project_path(&other).unwrap();
         trust(&root, &state).unwrap();
         Self {
             _tmp: tmp,

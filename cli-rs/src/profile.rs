@@ -219,6 +219,14 @@ impl Profile {
             .and_then(|v| v.try_into().ok())
             .unwrap_or(default)
     }
+    pub fn seconds(&self, section: &str, key: &str, fallback: f64, min: f64, max: f64) -> Duration {
+        let n = self
+            .setting(section, key)
+            .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|x| x as f64)))
+            .filter(|x| x.is_finite())
+            .unwrap_or(fallback);
+        Duration::from_secs_f64(n.clamp(min, max))
+    }
     pub fn enabled(&self, section: &str, key: &str) -> bool {
         self.setting(section, key).and_then(Item::as_bool) == Some(true)
     }

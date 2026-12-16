@@ -90,6 +90,7 @@ impl Runtime {
         effort: &str,
         conv: Conversation,
     ) -> Result<Self> {
+        let folder = storage::canonical(&folder)?;
         let mut gateway = Gateway::new(p.state.clone()).map_err(anyhow::Error::msg)?;
         let identity = folder_id(&folder)?;
         let access = storage::trusted(&p)?.contains(folder.to_str().context("Invalid folder")?)
@@ -153,6 +154,66 @@ impl Runtime {
             && folder_id(&self.folder).is_ok_and(|v| v == self.identity)
             && (!self.access || self.local.allowed())
             && self.gateway.active()
+    }
+    pub fn report_tests(&self, result: &Value, ui: &mut dyn Interaction) {
+        if self.channel == "interactive"
+            && self
+                .p
+                .setting("chat", "project_line")
+                .and_then(|v| v.as_bool())
+                != Some(false)
+            && let Some(summary) = result["test_tail"]
+                .as_str()
+                .and_then(crate::project::test_summary)
+        {
+            ui.emit(json!({"type":"status","tests":summary,"local_tests":true}));
+        }
+    }
+    pub fn memory_budget(&self) -> usize {
+        self.p
+            .number("chat", "memory_tokens", self.context.saturating_sub(12000))
+            .min(self.context)
+    }
+    pub fn context_report(&self) -> String {
+        let schemas = tools::schemas(
+            &self.p,
+            &self.mode,
+            self.access,
+            self.channel,
+            &self.media,
+            &[],
+        );
+        let fixed = (self.system().chars().count() + json!(schemas).to_string().chars().count())
+            .div_ceil(3)
+            + 8;
+        let budget = self.memory_budget();
+        let memory = self
+            .conv
+            .messages(budget * 3)
+            .iter()
+            .map(|v| {
+                v["content"]
+                    .as_str()
+                    .map_or(0, |s| s.chars().count().div_ceil(3))
+                    + 8
+            })
+            .sum::<usize>();
+        let used = fixed + memory;
+        let percent = ((used as f64 * 100. / self.context.max(1) as f64).round() as usize).min(100);
+        let turns = self.conv.turns().len();
+        let suffix = if turns == 1 { "" } else { "s" };
+        let summary = if self.conv.data["summary"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        {
+            "Summarized"
+        } else {
+            "No summary"
+        };
+        format!(
+            "Context  {used} / {} tokens  ·  {percent}%  ·  {turns} turn{suffix}\nPrompt and tools {fixed}  ·  Memory {memory} / {budget}  ·  {summary}",
+            self.context
+        )
     }
     pub fn change_mode(&mut self, mode: &str) -> Result<()> {
         ensure!(
@@ -304,17 +365,13 @@ impl Runtime {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         let started = Instant::now();
-        let deadline = started
-            + Duration::from_secs(self.p.number("chat", "max_seconds", 600).clamp(10, 3600) as u64);
+        let deadline = started + self.p.seconds("chat", "max_seconds", 600., 10., 3600.);
         let mut state = Turn {
             outside: references.to_vec(),
             ..Turn::default()
         };
         let mut messages = vec![json!({"role":"system","content":self.system()})];
-        let memory = self
-            .p
-            .number("chat", "memory_tokens", self.context.saturating_sub(12000))
-            .min(self.context);
+        let memory = self.memory_budget();
         messages.extend(self.conv.messages(memory * 3));
         let mut request = input.to_owned();
         if pictures.is_empty() {
@@ -334,7 +391,9 @@ impl Runtime {
         let count = self.p.number("chat", "max_steps", 30).clamp(1, 100);
         let max_calls = self.p.number("chat", "max_tool_calls", 40).clamp(1, 200);
         let mut calls = 0;
-        for _ in 0..count {
+        let mut guard = crate::claims::Guard::default();
+        let mut corrected = false;
+        'steps: for _ in 0..count {
             ensure!(
                 self.active(),
                 "Sign-in, trust, project or saved session changed"
@@ -358,26 +417,36 @@ impl Runtime {
             let body = self.request(&messages, &schemas, stream);
 
             let mut draft = String::new();
-            let response = self
-                .gateway
-                .chat_with_timeout(
-                    body,
-                    cancel,
-                    &mut |delta| {
-                        if let Some(text) = delta["content"].as_str() {
-                            draft.push_str(text);
-                            if !draft.contains("<tool_call") && !draft.contains("<think>") {
-                                ui.emit(json!({"type":"delta","text":clean(text)}));
-                            }
+            let mut shown = String::new();
+            let mut last_preview = None::<Instant>;
+            let response = self.gateway.complete(
+                body,
+                cancel,
+                &mut |delta| {
+                    if self.channel == "interactive"
+                        && let Some(text) = delta["content"].as_str()
+                    {
+                        draft.push_str(&clean(text));
+                        if last_preview.is_some_and(|at| at.elapsed() < Duration::from_millis(25)) {
+                            return;
                         }
-                    },
-                    deadline
-                        .saturating_duration_since(Instant::now())
-                        .min(Duration::from_secs(
-                            self.p.number("coding", "request_timeout_s", 600) as u64,
-                        )),
-                )
-                .map_err(anyhow::Error::msg)?;
+                        last_preview = Some(Instant::now());
+                        if let Some(visible) = guard.preview(&draft)
+                            && let Some(tail) = visible.strip_prefix(&shown)
+                            && !tail.is_empty()
+                        {
+                            ui.emit(json!({"type":"delta","text":tail}));
+                            shown = visible;
+                        }
+                    }
+                },
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(
+                        self.p
+                            .seconds("coding", "request_timeout_s", 600., 1., 86400.),
+                    ),
+            )?;
             if let Some(warning) = response["usage_warning"].as_str() {
                 ui.emit(json!({"type":"notice","text":clean(warning)}));
             }
@@ -385,6 +454,16 @@ impl Runtime {
                 !cancel.load(Ordering::Acquire) && self.active(),
                 "Cancelled or session changed"
             );
+            // A steer received during generation supersedes every unstarted call.
+            let steers = ui.steer();
+            if !steers.is_empty() {
+                for steer in steers {
+                    self.local.user_words(&steer);
+                    request.push_str(&format!("\n{steer}"));
+                    messages.push(json!({"role":"user","content":steer}));
+                }
+                continue;
+            }
             let choice = &response["choices"][0];
             ensure!(
                 choice["finish_reason"] != "length",
@@ -405,7 +484,24 @@ impl Runtime {
                     messages.push(json!({"role":"user","content":"Continue the remaining authorized tasks or report a concrete blocker."}));
                     continue;
                 }
-                return self.finish(&request, &text, &messages[begin..], &state);
+                match guard.review(&clean(&text)) {
+                    Ok(answer) => {
+                        return self.finish(&request, &answer, &messages[begin..], &state);
+                    }
+                    Err(correction) if !corrected => {
+                        corrected = true;
+                        messages.push(json!({"role":"user","content":correction}));
+                        continue;
+                    }
+                    Err(_) => {
+                        return self.finish(
+                            &request,
+                            &guard.fallback(),
+                            &messages[begin..],
+                            &state,
+                        );
+                    }
+                }
             }
             ensure!(
                 tools.len() <= max_calls,
@@ -430,7 +526,6 @@ impl Runtime {
                     calls += 1;
                 }
                 if calls > max_calls {
-                    self.outcome = "tool_limit".into();
                     anyhow::bail!("Tool call limit reached");
                 }
                 let args = call["function"]["arguments"]
@@ -454,18 +549,39 @@ impl Runtime {
                         .min(deadline.saturating_duration_since(Instant::now())),
                 );
                 let tool_started = Instant::now();
+                if self.channel == "editor" && name != "no_action" {
+                    ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.access && self.local.allowed()}));
+                }
                 let result = if !allowed {
                     denial("invalid_arguments")
                 } else if !state.seen.insert(key) && !self.local.unrestricted_local(name) {
                     denial("duplicate")
                 } else if name == "no_action" {
                     if let Some(reply) = args["reply"].as_str().filter(|s| !s.is_empty()) {
-                        return self.finish(
-                            &request,
-                            reply,
-                            &messages[begin..messages.len() - 1],
-                            &state,
-                        );
+                        match guard.review(&clean(reply)) {
+                            Ok(answer) => {
+                                return self.finish(
+                                    &request,
+                                    &answer,
+                                    &messages[begin..messages.len() - 1],
+                                    &state,
+                                );
+                            }
+                            Err(correction) if !corrected => {
+                                corrected = true;
+                                messages.pop();
+                                messages.push(json!({"role":"user","content":correction}));
+                                continue 'steps;
+                            }
+                            Err(_) => {
+                                return self.finish(
+                                    &request,
+                                    &guard.fallback(),
+                                    &messages[begin..messages.len() - 1],
+                                    &state,
+                                );
+                            }
+                        }
                     }
                     json!({"ok":true,"text":"Give the final answer now."})
                 } else {
@@ -482,6 +598,10 @@ impl Runtime {
                             .map(str::to_owned),
                     );
                 }
+                if name == "run_command" {
+                    self.report_tests(&result, ui);
+                }
+                guard.observe(name, &args, &result);
                 let ok = result["ok"] == true;
                 if ok && tools::lookup(name).is_some_and(|s| s["effect"] == true) {
                     state.actions.push(name.to_owned());
@@ -559,7 +679,7 @@ impl Runtime {
                 if let Some(checks) = result["checks"].as_array() {
                     self.checks = checks.clone();
                 }
-                ui.emit(json!({"type":"tool","id":uid,"text":format!("{} {name}",if ok{"✓"}else{"×"}),"detail":storage::redacted(&content),"ok":ok}));
+                ui.emit(json!({"type":"tool","id":uid,"name":name,"exit_code":result["exit_code"],"reason":result["reason"],"text":format!("{} {name}",if ok{"✓"}else{"×"}),"detail":storage::redacted(&content),"ok":ok}));
                 if let Some(model) = result["model_text"].as_str() {
                     content = model.to_owned();
                     if name == "read_file" && ok {
@@ -575,7 +695,6 @@ impl Runtime {
                 ));
             }
         }
-        self.outcome = "step_limit".into();
         anyhow::bail!("Step limit reached")
     }
     fn finish(&mut self, input: &str, reply: &str, work: &[Value], state: &Turn) -> Result<String> {
@@ -633,13 +752,34 @@ impl Runtime {
             return Ok(json!({"ok":true,"text":"Loading tools."}));
         }
         if name == "todo_write" {
+            let entries = args["todos"].as_array().context("Missing tasks")?;
+            if entries
+                .iter()
+                .filter(|r| r["status"] == "in_progress")
+                .count()
+                > 1
+                || entries
+                    .iter()
+                    .any(|r| r["content"].as_str().is_none_or(|v| v.trim().is_empty()))
+            {
+                return Ok(denial("invalid_tasks"));
+            }
             t.pending = args["todos"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .any(|v| v["status"] != "completed");
             ui.emit(json!({"type":"plan","entries":args["todos"]}));
-            return Ok(json!({"ok":true,"text":"Task list updated."}));
+            let done = entries
+                .iter()
+                .filter(|r| r["status"] == "completed")
+                .count();
+            let label = if entries.is_empty() {
+                "Plan cleared".to_string()
+            } else {
+                format!("{done}/{} complete", entries.len())
+            };
+            return Ok(json!({"ok":true,"text":label}));
         }
         if tools::media(name) {
             if !self.active()

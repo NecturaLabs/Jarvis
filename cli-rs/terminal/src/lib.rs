@@ -100,6 +100,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
     screen.start(&mut out, h)?;
     let mut current = app.frame(w, h);
     screen.paint(&mut out, None, &current)?;
+    let mut disclosure = None;
     let mut redraw = false;
     let mut resized = false;
     let mut last = Instant::now();
@@ -111,6 +112,9 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
                     #[cfg(target_os = "linux")]
                     if message["resources"].is_object() || message["monitor_resources"] == false {
                         resources = None;
+                    }
+                    if message["type"] == "notice" && message["disclosure"].is_string() {
+                        disclosure = Some(message["disclosure"].clone());
                     }
                     app.receive(message);
                     redraw = true;
@@ -173,6 +177,9 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             let next = app.frame(w, h);
             let invalidate = resized && (current.width, current.rows.len()) == (w, h);
             screen.paint(&mut out, (!invalidate).then_some(&current), &next)?;
+            if let Some(id) = disclosure.take() {
+                app.send(serde_json::json!({"type":"displayed","id":id}));
+            }
             current = next;
             resized = false;
             redraw = false;

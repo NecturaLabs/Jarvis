@@ -52,7 +52,7 @@ pull request. To test the distribution crate without the real client, build
 | Windows | `x86_64-pc-windows-msvc` | `aarch64-pc-windows-msvc` |
 
 The Windows runner must build the launcher and client with the static MSVC
-runtime. Verify both executables with the parent runtime check. The offline
+runtime. Run `bash check-runtime.sh` from `cli-rs` once per executable, passing its path. The offline
 test disables registry changes. On Unix it edits only its temporary home.
 
 ## Files and trust
@@ -112,6 +112,8 @@ the source tree contain placeholders and cannot install anything directly.
   version and build pair arrives or another rollback switches back.
 - Close other sessions and run `jarvis-rs uninstall --yes` to remove the
   managed binaries and PATH edit. This keeps the profile and sign-in.
+  Add `--purge-state` to remove shared conversations and the VAD cache.
+  Both clients see those deletions. Use `logout` separately to sign out.
   Two empty lock files remain so simultaneous installers share one lock.
 
 The launcher pins a release with a shared file lock for the child's

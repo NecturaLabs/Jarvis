@@ -14,7 +14,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-pub const DISCLOSURE: &str = "Wake listening is on. Speech bursts go to your signed-in server to detect the wake word and transcribe requests.";
+pub const DISCLOSURE: &str = "Starting wake listening. Speech bursts go to your signed-in server to detect the wake word and transcribe requests.";
 
 struct Capture {
     stop: Arc<AtomicBool>,
@@ -44,6 +44,9 @@ impl Voice {
             capture: None,
             generation: 0,
         }
+    }
+    pub fn enabled(&self) -> bool {
+        self.enabled
     }
     pub fn listening(&self) -> bool {
         self.capture.as_ref().is_some_and(|c| c.wake)
@@ -149,31 +152,48 @@ pub fn listen(p: Profile, args: &Args, no_speak: bool, cancel: &AtomicBool) -> R
     let g = Gateway::new(rt.p.state.clone()).map_err(anyhow::Error::msg)?;
     ensure!(g.account() == rt.gateway.account(), "Sign-in changed");
     println!("{DISCLOSURE}\nPress Ctrl+C to stop listening.");
-    let result = jarvis_voice::listen(&g, &rt.p.vad_path(), cancel, &mut |event| {
-        if cancel.load(Ordering::Acquire) || !rt.active() {
-            cancel.store(true, Ordering::Release);
-            return;
-        }
-        if event["type"] == "wake" {
-            println!(
-                "[wake: {}] Listening…",
-                storage::redacted(event["phrase"].as_str().unwrap_or_default())
-            );
-        } else if event["type"] == "final"
-            && let Some(words) = event["text"].as_str().filter(|s| !s.trim().is_empty())
-        {
-            println!("\nYou: {}", storage::redacted(words));
-            match rt.turn(words, cancel, &mut Console { agent: false }) {
-                Ok(reply) => {
-                    println!("Jarvis: {}", storage::redacted(&reply));
-                    if !no_speak && let Err(err) = jarvis_voice::speak(&rt.gateway, &reply, cancel)
-                    {
-                        eprintln!("jarvis: {}", storage::redacted(&err));
-                    }
+    let vad = rt.p.vad_path();
+    // The microphone must keep consuming PCM while the response or speech is in flight.
+    // A slow response must not grow an unbounded queue of stale voice requests.
+    let result = thread::scope(|scope| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        let receiver = scope.spawn(move || {
+            jarvis_voice::listen(&g, &vad, cancel, &mut |event| {
+                if tx.try_send(event).is_err() {
+                    cancel.store(true, Ordering::Release);
                 }
-                Err(e) => eprintln!("jarvis: {}", storage::redacted(&e.to_string())),
+            })
+        });
+        for event in rx {
+            if cancel.load(Ordering::Acquire) || !rt.active() {
+                cancel.store(true, Ordering::Release);
+                break;
+            }
+            if event["type"] == "wake" {
+                println!(
+                    "[wake: {}] Listening…",
+                    storage::redacted(event["phrase"].as_str().unwrap_or_default())
+                );
+            } else if event["type"] == "final"
+                && let Some(words) = event["text"].as_str().filter(|s| !s.trim().is_empty())
+            {
+                println!("\nYou: {}", storage::redacted(words));
+                match rt.turn(words, cancel, &mut Console { agent: false }) {
+                    Ok(reply) => {
+                        println!("Jarvis: {}", storage::redacted(&reply));
+                        if !no_speak
+                            && let Err(err) = jarvis_voice::speak(&rt.gateway, &reply, cancel)
+                        {
+                            eprintln!("jarvis: {}", storage::redacted(&err));
+                        }
+                    }
+                    Err(e) => eprintln!("jarvis: {}", storage::redacted(&e.to_string())),
+                }
             }
         }
+        receiver
+            .join()
+            .unwrap_or_else(|_| Err("Voice listener stopped.".into()))
     });
     Ok(match result {
         Ok(()) => Reply::message(0, ""),

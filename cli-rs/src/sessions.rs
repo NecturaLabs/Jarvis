@@ -466,6 +466,8 @@ impl Conversation {
         scope: &str,
         trusted: bool,
     ) -> Result<Self> {
+        let canonical = storage::canonical(folder)?;
+        let folder = canonical.as_path();
         let mut c = Self::new(folder, effort);
         c.editor = true;
         let name = sid
@@ -942,14 +944,16 @@ mod tests {
         let meta = dir.join(format!("{}.json", c.sid));
         let saved = c.path(&dir);
         drop(c);
-        fs::File::options()
-            .write(true)
-            .open(&meta)?
-            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))?;
         for i in 0..199 {
             fs::copy(&meta, dir.join(format!("jarvis-{i:032x}.json")))?;
             fs::copy(&saved, dir.join(format!("{i:032x}.conv.json")))?;
         }
+        // Set the original's timestamp after copying. Windows preserves the
+        // source timestamp and would otherwise make the eviction order random.
+        fs::File::options()
+            .write(true)
+            .open(&meta)?
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(120))?;
         let fresh = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
         assert!(fresh.retained());
         assert!(!meta.exists() && !saved.exists());

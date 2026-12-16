@@ -86,6 +86,7 @@ fn stop(child: &mut Child) {
 struct Pipe<R> {
     reader: R,
     bytes: Vec<u8>,
+    tail: Vec<u8>,
     eof: bool,
 }
 
@@ -100,6 +101,7 @@ impl<R: Read> Pipe<R> {
         Ok(Self {
             reader,
             bytes: Vec::new(),
+            tail: Vec::new(),
             eof: false,
         })
     }
@@ -109,6 +111,7 @@ impl<R: Read> Pipe<R> {
         Ok(Self {
             reader,
             bytes: Vec::new(),
+            tail: Vec::new(),
             eof: false,
         })
     }
@@ -154,6 +157,11 @@ impl<R: Read> Pipe<R> {
                 Ok(false)
             }
             Ok(n) => {
+                const TAIL: usize = 4096;
+                let keep = n.min(TAIL);
+                self.tail
+                    .drain(..(self.tail.len() + keep).saturating_sub(TAIL));
+                self.tail.extend_from_slice(&buf[n - keep..n]);
                 self.bytes
                     .extend_from_slice(&buf[..n.min(STREAM + 1 - self.bytes.len())]);
                 Ok(true)
@@ -177,6 +185,7 @@ use AsFd as PipeHandle;
 use AsRawHandle as PipeHandle;
 
 struct Exit {
+    test_tail: String,
     code: Option<i32>,
     text: String,
     reason: &'static str,
@@ -195,6 +204,7 @@ impl Exit {
         };
         Self {
             code: None,
+            test_tail: String::new(),
             text: if started {
                 format!("{text} Inspect possible changes before proceeding.")
             } else {
@@ -225,6 +235,7 @@ impl Exit {
         }
         Self {
             code: Some(code),
+            test_tail: String::new(),
             text: text.trim_end().to_owned(),
             reason: if status.success() { "ok" } else { "failed" },
             started: true,
@@ -264,7 +275,13 @@ impl Local {
                 && err.eof
                 && let Some(status) = child.try_wait()?
             {
-                return Ok(Exit::done(status, &out.bytes, &err.bytes));
+                let mut result = Exit::done(status, &out.bytes, &err.bytes);
+                result.test_tail = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.tail),
+                    String::from_utf8_lossy(&err.tail)
+                );
+                return Ok(result);
             }
             if !progress {
                 std::thread::sleep(Duration::from_millis(5));
@@ -341,7 +358,7 @@ impl Local {
             }
             output.truncate(output.floor_char_boundary(OUTPUT));
             if !ok || last {
-                return json!({"ok":ok,"text":output.trim_end(),"exit_code":result.code,"exit_codes":codes,
+                return json!({"ok":ok,"test_tail":result.test_tail,"text":output.trim_end(),"exit_code":result.code,"exit_codes":codes,
                     "elapsed":start.elapsed().as_secs_f64(),"reason":result.reason,"origin":"shell",
                     "dispatched":started,"acted":started,"truncated":truncated,"uncertain":result.uncertain,
                     "category":if result.uncertain{"uncertain"}else if result.reason=="launch_failed"{"failed"}else{result.reason}});

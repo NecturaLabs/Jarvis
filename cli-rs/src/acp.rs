@@ -146,7 +146,37 @@ fn prompt(rt: &Runtime, raw: &Value) -> Result<Prompt> {
         references,
     })
 }
+fn generation_failure(e: &anyhow::Error) -> (i32, &'static str) {
+    if let Some(f) = e.downcast_ref::<jarvis_gateway::ChatError>() {
+        if f.status == 401
+            || matches!(
+                f.code.as_str(),
+                "invalid_token" | "invalid_grant" | "expired_token"
+            )
+        {
+            return (
+                -32000,
+                "Run jarvis login in a terminal, then start a new editor thread.",
+            );
+        }
+        if f.status == 429 {
+            return (-32004, "The gateway usage or rate limit was reached.");
+        }
+        if f.code == "busy" {
+            return (-32006, "The gateway is busy.");
+        }
+    }
+    (
+        -32005,
+        "The gateway could not finish the reply. Check any completed actions.",
+    )
+}
+
 struct Editor {
+    root: std::path::PathBuf,
+    current: Option<Value>,
+    announced: bool,
+    check: bool,
     out: Writer,
     sid: String,
     form: bool,
@@ -154,6 +184,76 @@ struct Editor {
     decisions: Decisions,
 }
 impl Editor {
+    fn start(&mut self, e: &Value) {
+        self.settle();
+        let name = e["name"].as_str().unwrap_or_default();
+        let kind = match name {
+            "write_file" | "workspace_write" => "edit",
+            "read_file" => "read",
+            "run_command" => "execute",
+            "search_files" | "list_files" => "search",
+            "workspace_delete" => "delete",
+            _ => "other",
+        };
+        let title = if name.len() <= 64 && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        {
+            name.replace('_', " ")
+        } else {
+            "Tool".into()
+        };
+        let mut call = json!({"toolCallId":id(),"title":title,"kind":kind,"status":"in_progress"});
+        if e["trusted"] == true
+            && matches!(
+                name,
+                "write_file" | "read_file" | "list_files" | "search_files"
+            )
+        {
+            let rel = Path::new(e["path"].as_str().unwrap_or("."));
+            if rel.components().all(|c| {
+                matches!(
+                    c,
+                    std::path::Component::Normal(_) | std::path::Component::CurDir
+                )
+            }) {
+                let path = self.root.join(rel);
+                if let Some(path) = path.to_str()
+                    && path == storage::redacted(path)
+                    && !path.chars().any(char::is_control)
+                {
+                    call["locations"] = json!([{"path":path}]);
+                }
+            }
+        }
+        self.check = e["mode"] == "check";
+        self.current = Some(call);
+        if !matches!(kind, "edit" | "execute" | "delete" | "other") {
+            self.announce();
+        }
+    }
+    fn announce(&mut self) {
+        if !self.announced
+            && let Some(mut call) = self.current.clone()
+        {
+            call["sessionUpdate"] = json!("tool_call");
+            update(&self.out, &self.sid, call);
+            self.announced = true;
+        }
+    }
+    fn finish(&mut self, ok: bool, detail: &str) {
+        self.announce();
+        if let Some(call) = self.current.take() {
+            let mut event = json!({"sessionUpdate":"tool_call_update","toolCallId":call["toolCallId"],"status":if ok{"completed"}else{"failed"}});
+            if !detail.is_empty() {
+                event["content"] =
+                    json!([{"type":"content","content":{"type":"text","text":detail}}]);
+            }
+            update(&self.out, &self.sid, event);
+        }
+        self.announced = false;
+    }
+    fn settle(&mut self) {
+        self.finish(false, "");
+    }
     fn ask(&self, method: &str, mut params: Value) -> Value {
         let key = id();
         let (tx, rx) = mpsc::channel();
@@ -175,8 +275,29 @@ impl Interaction for Editor {
     fn emit(&mut self, e: Value) {
         let v = match e["type"].as_str() {
             Some("plan") => json!({"sessionUpdate":"plan","entries":e["entries"]}),
+            Some("tool_start") => return self.start(&e),
             Some("tool") => {
-                json!({"sessionUpdate":"tool_call_update","toolCallId":e["id"],"status":if e["ok"]==true{"completed"}else{"failed"},"content":[{"type":"content","content":{"type":"text","text":e["detail"]}}]})
+                let ok = e["ok"] == true;
+                let detail = if let Some(code) = e["exit_code"].as_i64() {
+                    format!(
+                        "{} exit {code}.",
+                        if self.check { "Direct check" } else { "Shell" }
+                    )
+                } else if ok {
+                    String::new()
+                } else {
+                    match e["reason"].as_str() {
+                        Some("denied" | "edit_denied" | "refused") => {
+                            "Permission refused. No action taken."
+                        }
+                        Some("stale" | "stale_revision") => {
+                            "The target changed. Inspect its current contents."
+                        }
+                        _ => "Could not complete this action. Check its target and permissions.",
+                    }
+                    .to_owned()
+                };
+                return self.finish(ok, &detail);
             }
             _ => return,
         };
@@ -184,10 +305,20 @@ impl Interaction for Editor {
     }
     fn approve(&mut self, q: Value) -> String {
         let title = q["text"].as_str().unwrap_or("");
-        let mut call = json!({"toolCallId":id(),"title":title,"status":"pending","kind":"other"});
-        let diffs = if let Some(path) = q["path"].as_str().filter(|_| q["new"].is_string()) {
+        let Some(mut call) = self.current.clone() else {
+            return "deny".into();
+        };
+        if self.announced || storage::approval_text(&q).is_none() {
+            return "deny".into();
+        }
+        call["title"] = json!(title);
+        call["status"] = json!("pending");
+        let diffs = if q["new"].is_string() {
+            let Some(path) = call["locations"][0]["path"].as_str() else {
+                return "deny".into();
+            };
             let diff = json!({"type":"diff","path":path,"oldText":q["old"],"newText":q["new"]});
-            call["locations"] = json!([{"path":path}]);
+            call["title"] = json!(format!("Edit {path}"));
             call["content"] = json!([diff]);
             call["kind"] = json!("edit");
             Some(diff)
@@ -207,9 +338,8 @@ impl Interaction for Editor {
         {
             return "deny".into();
         }
-        let mut notice = call.clone();
-        notice["sessionUpdate"] = json!("tool_call");
-        update(&self.out, &self.sid, notice);
+        self.current = Some(call.clone());
+        self.announce();
         let consent = if let Some(diff) = diffs
             && q["old"].is_string()
             && (q["mode"] == "write" || q["kind"] == "replace")
@@ -535,6 +665,7 @@ impl Server {
                         "Use text and available file links inside the trusted project.",
                     );
                 };
+                let root = rt.folder.clone();
                 drop(rt);
                 if let Some(t) = session.task.take() {
                     let _ = t.join();
@@ -543,6 +674,10 @@ impl Server {
                 let key = key.clone();
                 session.cancel = Arc::new(AtomicBool::new(false));
                 let mut io = Editor {
+                    root,
+                    current: None,
+                    announced: false,
+                    check: false,
                     sid: sid.into(),
                     out: self.out.clone(),
                     form: self.form,
@@ -561,6 +696,7 @@ impl Server {
                         &cancel,
                         &mut io,
                     );
+                    io.settle();
                     busy.store(false, Ordering::Release);
                     if cancel.load(Ordering::Acquire) {
                         result(&io.out, &key, json!({"stopReason":"cancelled"}));
@@ -571,13 +707,9 @@ impl Server {
                             json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}),
                         );
                         result(&io.out, &key, json!({"stopReason":"end_turn"}));
-                    } else {
-                        error(
-                            &io.out,
-                            &key,
-                            -32005,
-                            "The gateway could not finish the reply. Check any completed actions.",
-                        );
+                    } else if let Err(e) = reply {
+                        let (code, message) = generation_failure(&e);
+                        error(&io.out, &key, code, message);
                     }
                 }));
             }

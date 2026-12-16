@@ -87,6 +87,5 @@ preimage for 24 hours. No shell operation has an automatic undo.
 
 Run `cargo test --locked -j 2`, `cargo fmt --check` and
 `cargo clippy --locked --all-targets -j 2 -- -D warnings` here. Tests use
-private temporary projects and real local child processes. Keep the standalone
-lockfile when testing this directory independently. A parent Cargo workspace
-resolves dependencies with its own lockfile.
+private temporary projects and real local child processes. Cargo uses the
+workspace lockfile at `cli-rs/Cargo.lock`.

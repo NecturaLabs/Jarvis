@@ -4,12 +4,14 @@ mod acp;
 mod agent;
 #[cfg(feature = "voice")]
 mod audio;
+mod claims;
 mod help;
 mod interactive;
 mod sessions;
 use std::io::{self, IsTerminal, Read};
 mod memory;
 mod profile;
+mod project;
 mod storage;
 mod tools;
 use anyhow::Result;
@@ -417,16 +419,7 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
         {
             return one_shot(p, folder, &args, agent, &cancel);
         }
-        let pending = jarvis_distribution::startup_update();
-        let reply = interactive::run(p, folder, &args)?;
-        if let Some(check) = pending {
-            match check.finish() {
-                Ok(Some(message)) => eprintln!("{message}"),
-                Ok(None) => {}
-                Err(err) => eprintln!("Jarvis update skipped. {err}"),
-            }
-        }
-        return Ok(reply);
+        return interactive::run(p, folder, &args);
     };
     match action {
         Action::Acp { .. } | Action::Help => unreachable!(),

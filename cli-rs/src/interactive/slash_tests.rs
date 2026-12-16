@@ -1,0 +1,284 @@
+use super::*;
+use std::{fs, time::Duration};
+
+struct Chat {
+    rt: Runtime,
+    ui: Terminal,
+    events: Receiver<Value>,
+    tmp: tempfile::TempDir,
+}
+
+impl Chat {
+    fn new() -> Result<Self> {
+        let tmp = tempfile::tempdir()?;
+        let folder = tmp.path().join("project");
+        fs::create_dir(&folder)?;
+        let folder = storage::canonical(&folder)?;
+        let p = Profile {
+            state: tmp.path().join("state"),
+            config: tmp.path().join("config"),
+            cache: tmp.path().join("cache"),
+            settings: Default::default(),
+        };
+        crate::profile::atomic(
+            &p.state.join("tester-auth.json"),
+            json!({
+                "server":"http://127.0.0.1:1","access_token":"fixture","refresh_token":"test",
+                "expires_at":9000000000.0,"login_id":"fixed"
+            })
+            .to_string()
+            .as_bytes(),
+        )?;
+        jarvis_local::trust(&folder, &p.state).unwrap();
+        let conv = Conversation::terminal(&p, &folder, "low", None)?;
+        let rt = Runtime::open(p, folder, "interactive", "ask", "low", conv)?;
+        let (tx, events) = mpsc::channel();
+        let ui = Terminal {
+            tx,
+            rx: mpsc::channel().1,
+            cancel: Arc::new(AtomicBool::new(false)),
+            pending: Default::default(),
+            stopping: false,
+            #[cfg(feature = "voice")]
+            voice: crate::audio::Voice::new(false, mpsc::channel().0),
+        };
+        Ok(Self {
+            rt,
+            ui,
+            events,
+            tmp,
+        })
+    }
+
+    fn command(&mut self, line: &str) -> Result<Value> {
+        slash(&mut self.rt, &mut self.ui, line)?;
+        Ok(self.events.try_recv()?)
+    }
+
+    fn notice(&mut self, line: &str) -> Result<String> {
+        let event = self.command(line)?;
+        assert_eq!(event["type"], "notice");
+        Ok(field(&event, "text").to_owned())
+    }
+
+    fn pick(&mut self, line: &str, choices: &[&str], answer: &str) -> Result<Value> {
+        let (input, rx) = mpsc::channel();
+        self.ui.rx = rx;
+        let events = &mut self.events;
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                let picker = events.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(picker["type"], "picker");
+                assert_eq!(picker["choices"], json!(choices));
+                input
+                    .send(json!({"type":"choice", "id":picker["id"], "choice":answer}))
+                    .unwrap();
+            });
+            slash(&mut self.rt, &mut self.ui, line)
+        })?;
+        Ok(self.events.try_recv()?)
+    }
+
+    fn reload(&self) -> Result<Profile> {
+        let mut p = self.rt.p.clone();
+        p.settings = fs::read_to_string(p.config.join("config.toml"))?.parse()?;
+        Ok(p)
+    }
+}
+
+#[test]
+fn clear_starts_fresh_and_preserves_saved_history() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let rt = &mut chat.rt;
+    rt.conv
+        .append("Earlier question", "Earlier answer", vec![], "", "");
+    rt.conv.data["summary"] = json!("Earlier summary");
+    rt.conv.save(&rt.p)?;
+    let old = rt.conv.sid.clone();
+    let saved = rt.conv.history();
+    assert!(!saved.is_empty());
+    let other = chat.tmp.path().join("other");
+    fs::create_dir(&other)?;
+    let other = storage::canonical(&other)?;
+    let read = |local: &mut jarvis_local::Local, name: &str, answer: &str| {
+        let file = other.join(name);
+        fs::write(&file, name).unwrap();
+        local.execute(
+            "read_file",
+            &json!({"path":file}),
+            &[],
+            &AtomicBool::new(false),
+            &mut |p| {
+                assert_eq!(p["kind"], "path");
+                answer.into()
+            },
+        )
+    };
+    assert_eq!(read(&mut rt.local, "first", "session")["text"], "first");
+    assert_eq!(read(&mut rt.local, "second", "deny")["text"], "second");
+    rt.sources.push("Earlier snapshot".into());
+    slash(rt, &mut chat.ui, "/clear")?;
+    let status = chat
+        .events
+        .try_iter()
+        .find(|e| e["type"] == "status" && e.get("session_id").is_some())
+        .unwrap();
+    assert_ne!(rt.conv.sid, old);
+    assert_eq!(status["session_id"], rt.conv.sid);
+    assert_eq!(status["history"], json!([]));
+    assert_eq!(status["context_pct"], 0);
+    assert_eq!(status["shell_allowed"], false);
+    assert_eq!(read(&mut rt.local, "third", "deny")["ok"], false);
+    assert!(rt.sources.is_empty());
+    assert_eq!(rt.conv.data["summary"], "");
+    let restored = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&old))?;
+    assert_eq!(restored.history(), saved);
+    Ok(())
+}
+
+#[test]
+fn effort_persists_each_choice_and_rejects_unknown_values() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let choices = ["none", "low", "medium", "high"];
+    for value in choices {
+        assert_eq!(chat.pick("/effort", &choices, value)?["effort"], value);
+        assert_eq!(chat.rt.effort, value);
+        assert_eq!(chat.reload()?.effort(), value);
+    }
+    assert_eq!(chat.command("/effort MEDIUM")?["effort"], "medium");
+    assert!(slash(&mut chat.rt, &mut chat.ui, "/effort unsupported").is_err());
+    assert_eq!(chat.rt.effort, "medium");
+    assert_eq!(chat.reload()?.effort(), "medium");
+    Ok(())
+}
+
+#[test]
+fn followups_reports_current_setting_and_persists_valid_choices() -> Result<()> {
+    let mut chat = Chat::new()?;
+    assert!(chat.notice("/followups")?.contains("steer"));
+    for (arg, expected) in [("QUEUE", "queue"), ("steer", "steer"), ("queue", "queue")] {
+        assert_eq!(
+            chat.command(&format!("/followups {arg}"))?["while_working"],
+            expected
+        );
+        assert_eq!(
+            chat.reload()?.text("chat", "while_working", "steer"),
+            expected
+        );
+    }
+    assert!(slash(&mut chat.rt, &mut chat.ui, "/followups unknown").is_err());
+    assert_eq!(
+        chat.reload()?.text("chat", "while_working", "steer"),
+        "queue"
+    );
+    assert!(chat.notice("/followups")?.contains("queue"));
+    Ok(())
+}
+
+#[test]
+fn sources_select_captured_text_and_reject_stale_references() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let file = chat.rt.folder.join("notes.txt");
+    fs::write(&file, "original excerpt")?;
+    chat.rt.sources = vec![fs::read_to_string(&file)?, "second excerpt".into()];
+    fs::write(&file, "replacement text")?;
+    let selected = chat.pick("/sources", &["S1", "S2"], "S2")?;
+    assert_eq!(selected["text"], "second excerpt");
+    for arg in ["S1", "[S1]", "s1"] {
+        assert_eq!(chat.notice(&format!("/sources {arg}"))?, "original excerpt");
+    }
+    let missing = chat.notice("/sources S3")?;
+    assert!(!missing.contains("excerpt"));
+    chat.rt.sources.clear();
+    assert_eq!(chat.notice("/sources S1")?, missing);
+    Ok(())
+}
+
+#[test]
+fn recovery_explains_unresolved_actions_without_replaying_them() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let rt = &mut chat.rt;
+    rt.local.finish_turn(true).unwrap();
+    let journal =
+        rt.p.state
+            .join("sessions/recovery")
+            .join(&rt.conv.sid)
+            .join("task.json");
+    let mut ledger: Value = serde_json::from_slice(&fs::read(&journal)?)?;
+    let receipt = |key: &str, status: &str| {
+        json!({
+            "op":"run_command","key":key,"status":status,"path":"","before":"","after":"","at":1.0
+        })
+    };
+    ledger["actions"] = json!([
+        receipt("first", "pending"),
+        receipt("second", "pending"),
+        receipt("third", "uncertain")
+    ]);
+    crate::profile::atomic(&journal, &serde_json::to_vec(&ledger)?)?;
+    rt.local = jarvis_local::Local::new(
+        rt.folder.clone(),
+        rt.p.state.clone(),
+        &rt.conv.sid,
+        "ask",
+        false,
+    )
+    .unwrap();
+    let before = fs::read(&journal)?;
+    let state = rt.local.recovery();
+    let report = chat.notice("/recovery")?.to_lowercase();
+    assert_eq!(fs::read(journal)?, before);
+    assert_eq!(chat.rt.local.recovery(), state);
+    assert!(
+        report.contains("pending 2") && report.contains("uncertain 1"),
+        "{report}"
+    );
+    assert!(
+        report.contains("may have run") && report.contains("blocked"),
+        "{report}"
+    );
+    Ok(())
+}
+
+#[test]
+fn context_reports_turns_budgets_and_summary_state() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.context = 8192;
+    chat.rt.conv.append("Question", "Answer", vec![], "", "");
+    let first = chat.notice("/context")?.replace(',', "");
+    for label in [
+        "8192",
+        "tokens",
+        "%",
+        "1 turn",
+        "Prompt and tools",
+        "Memory",
+        "No summary",
+    ] {
+        assert!(first.contains(label), "{first}");
+    }
+    chat.rt.conv.data["summary"] = json!("private summary contents");
+    let second = chat.notice("/context")?;
+    assert!(second.contains("Summarized"), "{second}");
+    assert!(!second.contains("private summary contents"));
+    Ok(())
+}
+
+#[test]
+fn spotify_explains_invalid_actions_before_sign_in() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.p.state = chat.tmp.path().join("signed-out");
+    for line in [
+        "/spotify",
+        "/spotify status",
+        "/spotify login",
+        "/spotify logout",
+    ] {
+        assert!(chat.notice(line)?.contains("jarvis login"));
+    }
+    let usage = chat.notice("/spotify unknown")?;
+    for action in ["/spotify", "status", "login", "logout"] {
+        assert!(usage.contains(action), "{usage}");
+    }
+    Ok(())
+}

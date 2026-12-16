@@ -438,6 +438,28 @@ impl App {
                 b.chars += text.chars().count();
                 self.history.delta(text);
             }
+            "project" => {
+                for key in ["branch", "ci", "revision", "declarations", "tests"] {
+                    if key == "tests" && self.data["local_tests"] == true {
+                        continue;
+                    }
+                    self.data[key] = json!(clean(field(&event, key)));
+                }
+            }
+            "plan" => {
+                for entry in event["entries"].as_array().into_iter().flatten() {
+                    let marker = match field(entry, "status") {
+                        "completed" => "✓",
+                        "in_progress" => "›",
+                        _ => "○",
+                    };
+                    let task = masked(field(entry, "content"))
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    self.history.push(Role::Info, &format!("{marker} {task}"));
+                }
+            }
             "progress" => {
                 self.begin().changed = Instant::now();
                 self.history.push(Role::Progress, text);

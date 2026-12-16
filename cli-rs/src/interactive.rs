@@ -1,5 +1,7 @@
 //! Own all non-rendering state on one worker. Route interrupts independently
 //! so a blocked gateway read or local command cannot hold the terminal.
+#[cfg(test)]
+mod slash_tests;
 use crate::{
     Args, Profile, Reply, account,
     agent::{Interaction, Runtime},
@@ -129,6 +131,63 @@ impl Interaction for Terminal {
         words
     }
 }
+/// Sampling has its own lifetime. Cancelling one model answer does not end it.
+struct ProjectMonitor {
+    stop: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+impl ProjectMonitor {
+    fn start(rt: &Runtime, tx: Sender<Value>) -> Option<Self> {
+        if !rt.local.trusted()
+            || rt
+                .p
+                .setting("chat", "project_line")
+                .and_then(|v| v.as_bool())
+                == Some(false)
+        {
+            return None;
+        }
+        let folder = rt.folder.clone();
+        let state = rt.p.state.clone();
+        let identity = sessions::folder_id(&folder).ok()?;
+        let account = rt.gateway.account();
+        let stop = Arc::new(AtomicBool::new(false));
+        let signal = stop.clone();
+        let worker = thread::Builder::new()
+            .name("jarvis-project".into())
+            .spawn(move || {
+                let active = || {
+                    !signal.load(Ordering::Acquire)
+                        && jarvis_local::is_trusted(&folder, &state)
+                        && sessions::folder_id(&folder).is_ok_and(|v| v == identity)
+                        && jarvis_gateway::saved_account(&state).is_ok_and(|v| v == account)
+                };
+                while active() {
+                    let mut report = crate::project::report(&folder, &signal);
+                    report["type"] = json!("project");
+                    if !active() || tx.send(report).is_err() {
+                        break;
+                    }
+                    thread::park_timeout(std::time::Duration::from_secs(60));
+                }
+            })
+            .ok()?;
+        Some(Self {
+            stop,
+            worker: Some(worker),
+        })
+    }
+}
+impl Drop for ProjectMonitor {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.worker.take() {
+            t.thread().unpark();
+            let _ = t.join();
+        }
+    }
+}
+
 pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     let mode = args.mode();
     let effort = args.effort.clone().unwrap_or_else(|| p.effort().into());
@@ -170,13 +229,21 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         conv.retained() && conv.current_owner(&p) && gateway.active(),
         "Sign-in or session changed"
     );
-    let initial = json!({"version":env!("CARGO_PKG_VERSION"),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"],"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true});
+    let wake_at_start = !args.no_voice && (args.listen || p.enabled("client", "wake_enabled"));
+    let monitor = p
+        .setting("chat", "toolbar")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let initial = json!({"version":env!("CARGO_PKG_VERSION"),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"],"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
     let (events, input) = mpsc::channel::<Value>();
     let (relay, rx) = mpsc::channel();
     let (tx, display) = mpsc::channel();
+    let update_relay = relay.clone();
+    let pending = jarvis_distribution::startup_update(move |build| {
+        let _ = update_relay.send(json!({"type":"verified_update","target":format!("b{build}")}));
+    });
     #[cfg(feature = "voice")]
     let voice = crate::audio::Voice::new(!args.no_voice, relay.clone());
-    let wake_at_start = !args.no_voice && (args.listen || p.enabled("client", "wake_enabled"));
     let signal = cancel.clone();
     let router = thread::spawn(move || {
         for message in input {
@@ -208,6 +275,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
             jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
         }
         let mut rt = Runtime::open(p, folder, "interactive", mode, &effort, conv)?;
+        let _monitor = ProjectMonitor::start(&rt, ui.tx.clone());
         let model = if !trusted && !forced {
             rt.gateway.probe(None, &ui.cancel).unwrap_or_default()
         } else {
@@ -229,7 +297,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
             slash(&mut rt, &mut ui, "/resume")?;
         }
         if wake_at_start && let Err(err) = slash(&mut rt, &mut ui, "/wake on") {
-            ui.notice(err.to_string());
+            ui.emit(json!({"type":"error","text":err.to_string()}));
         }
         while !ui.stopping {
             let Some(event) = ui.pending.pop_front().or_else(|| ui.rx.recv().ok()) else {
@@ -249,6 +317,13 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         .join()
         .map_err(|_| anyhow::anyhow!("Client worker stopped"))??;
     result?;
+    if let Some(check) = pending {
+        match check.finish() {
+            Ok(Some(message)) => eprintln!("{message}"),
+            Ok(None) => {}
+            Err(e) => eprintln!("Jarvis update skipped. {e}"),
+        }
+    }
     Ok(Reply::message(0, ""))
 }
 fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
@@ -275,6 +350,10 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     let spoken = kind == "spoken";
     let cancel = ui.cancel.clone();
     match kind {
+        "verified_update" => {
+            ui.emit(json!({"type":"status","update_target":event["target"]}));
+            return Ok(());
+        }
         "input_history" => {
             if rt.active()
                 && let Err(err) = sessions::save_input(&rt.p, field(&event, "text"))
@@ -350,6 +429,7 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         rt.local
             .finish_turn(cancel.load(Ordering::Acquire))
             .map_err(anyhow::Error::msg)?;
+        rt.report_tests(&payload, ui);
         storage::redacted(field(&payload, "text"))
     } else {
         let pictures = jarvis_media::prepare(files).map_err(anyhow::Error::msg)?;
@@ -411,63 +491,277 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         .map(|(k, v)| (k, v.trim()))
         .unwrap_or((text, ""));
     let cancel = ui.cancel.clone();
-    match cmd{
-        "/quit"|"/exit"=>{ui.stopping=true;ui.emit(json!({"type":"exit"}));}
-        "/status"=>ui.emit(json!({"type":"status","status_text":format!("Session  {}\nProject  {}\nModel  {}\nEffort  {}\nPermissions  {}",rt.conv.sid,rt.folder.display(),rt.model,rt.effort,rt.mode)})),
-        "/usage"=>match rt.gateway.usage(&cancel){Ok(v)=>ui.emit(json!({"type":"status","usage":v})),Err(e)=>ui.emit(json!({"type":"status","usage_text":e}))},
-        "/context"=>ui.notice(format!("{} estimated tokens · {} context window",rt.conv.token_estimate(),rt.context)),
-        "/recovery"=>{let j=rt.local.recovery();ui.notice(format!("Pending {} · uncertain {}\n{}",j["pending"],j["uncertain"],field(&j,"summary")));},
-        "/compact"=>{rt.compact(&cancel)?;ui.notice("Earlier turns summarized.");}
-        "/sources"=>{
-            let names:Vec<_>=(1..=rt.sources.len()).map(|n|format!("S{n}")).collect();
-            let value=if arg.is_empty(){ui.choose(false,"Sources",&names).unwrap_or_default()}else{arg.into()};
-            let found=names.iter().position(|s|s==&value).and_then(|i|rt.sources.get(i));
-            ui.notice(found.map_or("No matching source",String::as_str));
+    match cmd {
+        "/quit" | "/exit" => {
+            ui.stopping = true;
+            ui.emit(json!({"type":"exit"}));
+        }
+        "/status" => {
+            let model = rt
+                .gateway
+                .probe(rt.selected.as_deref(), &cancel)
+                .unwrap_or_default();
+            ui.emit(json!({"type":"status","session_id":rt.conv.sid,"title":rt.conv.meta["title"],"model":model["name"].as_str().unwrap_or("unreachable"),
+                "gateway":rt.gateway.server(),"config_file":rt.p.config.join("config.toml"),"audit_file":rt.p.state.join("audit.jsonl")}));
+        }
+        "/usage" => match rt.gateway.usage(&cancel) {
+            Ok(v) => ui.emit(json!({"type":"status","usage":v})),
+            Err(e) => ui.emit(json!({"type":"status","usage_text":e})),
         },
-        "/trust"=>ui.notice(storage::trust(&rt.p,None)?.human),
-        "/spotify"=>ui.notice(account::query(&rt.p,"spotify",arg,&cancel)?.human),
-        #[cfg(feature="voice")]
-        "/wake"=>{
-            let on=match arg{"on"=>true,"off"=>false,""=>!ui.voice.listening(),_=>anyhow::bail!("Use /wake on or /wake off")};
-            if on { ui.notice(crate::audio::DISCLOSURE);ui.voice.toggle(rt,true)?; }
-            else { ui.voice.close();ui.notice("Wake-word listening stopped."); }
-            ui.emit(ui.voice.status());
-        },
-        #[cfg(not(feature="voice"))]
-        "/wake"=>ui.notice("The optional voice component is unavailable."),
-        "/model"=>{
-            let models=account::models(&rt.gateway,&cancel)?;
-            let names:Vec<_>=models.iter().map(|m|field(m,"id").to_owned()).collect();
-            if let Some(name)=ui.choose(false,"Model",&names){rt.vision=models.iter().find(|m|m["id"]==name).is_some_and(|m|m["vision"]==true);rt.selected=Some(name.clone());rt.model=name;ui.status(rt,false);}
-        },
-        "/effort"|"/time-format"|"/followups"=>{
-            let choices=match cmd{"/effort"=>vec!["none","low","medium","high"],"/time-format"=>vec!["12h","24h"],_=>vec!["steer","queue"]};
-            let choice=if arg.is_empty(){let Some(s)=ui.choose(false,cmd,&choices.iter().map(|s|s.to_string()).collect::<Vec<_>>())else{return Ok(());};s}else{arg.into()};
-            ensure!(choices.contains(&choice.as_str()),"Unknown setting");
-            let (section,key)=match cmd{"/effort"=>("client","effort"),"/time-format"=>("chat","time_format"),_=>("chat","while_working")};
-            rt.p.set_text(section,key,&choice).map_err(anyhow::Error::msg)?;
-            if key=="effort"{rt.effort=choice;}
-            ui.status(rt,false);
-        },
-        "/rename"=>{ensure!(!arg.is_empty(),"Use /rename followed by a name");rt.conv.meta["title"]=json!(storage::redacted(arg).chars().take(40).collect::<String>());rt.conv.save(&rt.p)?;ui.status(rt,false);}
-        "/resume"|"/clear"=>{
-            let mut prefix=arg.to_owned();
-            if cmd=="/resume"&&arg.is_empty(){
-                let rows=sessions::list(&rt.p,&rt.folder)?;
-                if rows.is_empty(){ui.notice("No saved sessions here.");return Ok(());}
-                let choices:Vec<_>=rows.iter().map(|r|format!("{}  {}  {} tokens",field(r,"session_id"),if field(r,"title").is_empty(){"Untitled"}else{field(r,"title")},r["context_tokens"])).collect();
-                let Some(choice)=ui.choose(false,"Resume",&choices)else{return Ok(())};
-                prefix=choice.split_whitespace().next().context("Unknown session")?.into();
+        "/context" => ui.notice(rt.context_report()),
+        "/recovery" => {
+            let j = rt.local.recovery();
+            if j["unresolved"] == 0 {
+                ui.notice("No unresolved actions in this session.");
+            } else {
+                ui.notice(format!("Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Commands and checks are blocked in this session. Inspect the results independently.",j["pending"],j["uncertain"],field(&j,"summary")));
             }
-            let next=Conversation::terminal(&rt.p,&rt.folder,&rt.effort,(cmd=="/resume").then_some(prefix.as_str()))?;
-            let model=rt.model.clone();let vision=rt.vision;let selected=rt.selected.clone();let context=rt.context;
-            #[cfg(feature="voice")]
-            {ui.voice.close();ui.emit(ui.voice.status());}
-            *rt=Runtime::open(rt.p.clone(),rt.folder.clone(),"interactive",&rt.mode,&rt.effort,next)?;
-            rt.model=model;rt.vision=vision;rt.selected=selected;rt.context=context;
-            ensure!(rt.active(),"Sign-in or session changed");ui.status(rt,true);
+        }
+        "/compact" => {
+            rt.compact(&cancel)?;
+            ui.notice("Earlier turns summarized.");
+        }
+        "/sources" => {
+            let names: Vec<_> = (1..=rt.sources.len()).map(|n| format!("S{n}")).collect();
+            let value = if arg.is_empty() {
+                if names.is_empty() {
+                    ui.notice("No read snapshots in the last turn.");
+                    return Ok(());
+                }
+                let Some(value) = ui.choose(false, "Read snapshots", &names) else {
+                    return Ok(());
+                };
+                value
+            } else {
+                arg.trim_matches(['[', ']']).to_ascii_uppercase()
+            };
+            let found = names
+                .iter()
+                .position(|s| s == &value)
+                .and_then(|i| rt.sources.get(i));
+            ui.notice(found.map_or("Unavailable reference.", String::as_str));
+        }
+        "/trust" => ui.notice(storage::trust(&rt.p, None)?.human),
+        "/spotify" => {
+            let action = arg
+                .split_whitespace()
+                .next()
+                .unwrap_or("status")
+                .to_ascii_lowercase();
+            if !matches!(action.as_str(), "status" | "login" | "logout") {
+                ui.notice("Usage: /spotify [status | login | logout]");
+                return Ok(());
+            }
+            let response = account::query(&rt.p, "spotify", &action, &cancel)?;
+            ui.notice(response.human);
+            if response.code == 0
+                && let Some(linked) = response.data["linked"].as_bool()
+            {
+                ui.emit(json!({"type":"status","spotify_linked":linked}));
+            }
+        }
+        #[cfg(feature = "voice")]
+        "/wake" => match arg.to_ascii_lowercase().as_str() {
+            "on" | "start" => {
+                ensure!(ui.voice.enabled(), "Voice is disabled (--no-voice).");
+                if ui.voice.listening() {
+                    ui.notice("Wake-word listening is already active.");
+                    return Ok(());
+                }
+                let id = sessions::id();
+                ui.emit(json!({"type":"notice","text":crate::audio::DISCLOSURE,"disclosure":id}));
+                while let Ok(event) = ui.rx.recv() {
+                    if event["type"] == "displayed" && event["id"] == id {
+                        ui.voice.toggle(rt, true)?;
+                        ui.emit(ui.voice.status());
+                        break;
+                    }
+                    if matches!(field(&event, "type"), "exit" | "cancel" | "interrupt") {
+                        ui.defer(event);
+                        break;
+                    }
+                    ui.defer(event);
+                }
+            }
+            "off" | "stop" => {
+                ui.voice.close();
+                ui.notice("Wake-word listening stopped.");
+                ui.emit(ui.voice.status());
+            }
+            _ => ui.notice(format!(
+                "Wake listening: {} (use /wake on or /wake off)",
+                if ui.voice.listening() {
+                    "listening"
+                } else {
+                    "off"
+                }
+            )),
         },
-        _=>ui.notice("Unknown command. Use /help for commands."),
+        #[cfg(not(feature = "voice"))]
+        "/wake" => ui.notice("Wake listening: off (voice component unavailable)"),
+        "/model" => {
+            let models = account::models(&rt.gateway, &cancel)?;
+            let names: Vec<_> = models.iter().map(|m| field(m, "id").to_owned()).collect();
+            if let Some(name) = ui.choose(false, "Model", &names) {
+                rt.vision = models
+                    .iter()
+                    .find(|m| m["id"] == name)
+                    .is_some_and(|m| m["vision"] == true);
+                rt.selected = Some(name.clone());
+                rt.model = name;
+                ui.status(rt, false);
+            }
+        }
+        "/followups" if arg.is_empty() => ui.notice(format!(
+            "Enter while working · {}. Use /followups steer or /followups queue.",
+            rt.p.text("chat", "while_working", "steer")
+        )),
+        "/effort" | "/time-format" | "/followups" => {
+            let choices = match cmd {
+                "/effort" => vec!["none", "low", "medium", "high"],
+                "/time-format" => vec!["12h", "24h"],
+                _ => vec!["steer", "queue"],
+            };
+            let choice = if arg.is_empty() {
+                let Some(s) = ui.choose(
+                    false,
+                    cmd,
+                    &choices.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                ) else {
+                    return Ok(());
+                };
+                s
+            } else {
+                arg.to_ascii_lowercase()
+            };
+            ensure!(choices.contains(&choice.as_str()), "Unknown setting");
+            let (section, key) = match cmd {
+                "/effort" => ("client", "effort"),
+                "/time-format" => ("chat", "time_format"),
+                _ => ("chat", "while_working"),
+            };
+            rt.p.set_text(section, key, &choice)
+                .map_err(anyhow::Error::msg)?;
+            if key == "effort" {
+                rt.effort = choice;
+            }
+            ui.status(rt, false);
+        }
+        "/rename" => {
+            ensure!(!arg.is_empty(), "Use /rename followed by a name");
+            rt.conv.meta["title"] =
+                json!(storage::redacted(arg).chars().take(40).collect::<String>());
+            rt.conv.save(&rt.p)?;
+            ui.status(rt, false);
+        }
+        "/resume" | "/clear" => {
+            let mut prefix = arg.to_owned();
+            if cmd == "/resume" && arg.is_empty() {
+                let rows = sessions::list(&rt.p, &rt.folder)?;
+                if rows.is_empty() {
+                    ui.notice("No saved sessions here.");
+                    return Ok(());
+                }
+                let choices: Vec<_> = rows
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "{}  {}  {} tokens",
+                            field(r, "session_id"),
+                            if field(r, "title").is_empty() {
+                                "Untitled"
+                            } else {
+                                field(r, "title")
+                            },
+                            r["context_tokens"]
+                        )
+                    })
+                    .collect();
+                let Some(choice) = ui.choose(false, "Resume", &choices) else {
+                    return Ok(());
+                };
+                prefix = choice
+                    .split_whitespace()
+                    .next()
+                    .context("Unknown session")?
+                    .into();
+            }
+            let next = Conversation::terminal(
+                &rt.p,
+                &rt.folder,
+                &rt.effort,
+                (cmd == "/resume").then_some(prefix.as_str()),
+            )?;
+            let model = rt.model.clone();
+            let vision = rt.vision;
+            let selected = rt.selected.clone();
+            let context = rt.context;
+            #[cfg(feature = "voice")]
+            {
+                ui.voice.close();
+                ui.emit(ui.voice.status());
+            }
+            *rt = Runtime::open(
+                rt.p.clone(),
+                rt.folder.clone(),
+                "interactive",
+                &rt.mode,
+                &rt.effort,
+                next,
+            )?;
+            rt.model = model;
+            rt.vision = vision;
+            rt.selected = selected;
+            rt.context = context;
+            ensure!(rt.active(), "Sign-in or session changed");
+            ui.status(rt, true);
+        }
+        _ => ui.notice("Unknown command. Use /help for commands."),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wake_without_an_explicit_start_or_stop_is_only_a_status_query() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let folder = tmp.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        let folder = storage::canonical(&folder).unwrap();
+        std::fs::create_dir(&state).unwrap();
+        crate::profile::atomic(&state.join("tester-auth.json"),json!({"server":"http://127.0.0.1:1","access_token":"fixture","refresh_token":"test","expires_at":9000000000.0,"login_id":"fixed"}).to_string().as_bytes()).unwrap();
+        jarvis_local::trust(&folder, &state).unwrap();
+        let p = Profile {
+            state,
+            cache: tmp.path().join("cache"),
+            config: tmp.path().join("config"),
+            settings: Default::default(),
+        };
+        let conv = Conversation::new(&folder, "low");
+        let mut rt = Runtime::open(p, folder, "interactive", "ask", "low", conv).unwrap();
+        let (tx, updates) = mpsc::channel();
+        let (relay, rx) = mpsc::channel();
+        let mut ui = Terminal {
+            tx,
+            rx,
+            cancel: Arc::new(AtomicBool::new(false)),
+            pending: Default::default(),
+            stopping: false,
+            #[cfg(feature = "voice")]
+            voice: crate::audio::Voice::new(false, relay.clone()),
+        };
+        drop(relay);
+        slash(&mut rt, &mut ui, "/wake").unwrap();
+        let event = updates.try_recv().unwrap();
+        assert!(field(&event, "text").starts_with("Wake listening: off"));
+        assert!(!field(&event, "text").contains("Speech bursts"));
+        #[cfg(feature = "voice")]
+        {
+            slash(&mut rt, &mut ui, "/wake stop").unwrap();
+            assert!(slash(&mut rt, &mut ui, "/wake start").is_err());
+        }
+    }
 }

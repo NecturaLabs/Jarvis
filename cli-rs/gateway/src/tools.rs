@@ -127,6 +127,13 @@ impl Gateway {
         )?;
         let text = result["text"].as_str().ok_or_else(Failure::invalid)?;
         let ok = result["ok"].as_bool().ok_or_else(Failure::invalid)?;
-        Ok(answer(ok, text, "spotify"))
+        // Keep the host's status category in receipts. Descriptions from the
+        // service are still enclosed as Spotify data by the client tool loop.
+        let source = if result["origin"] == "tool_status" {
+            "tool_status"
+        } else {
+            "spotify"
+        };
+        Ok(answer(ok, text, source))
     }
 }

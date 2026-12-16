@@ -99,6 +99,32 @@ pub(crate) fn run(
         }
     }
     transcript(&app, &mut out)?;
+    if app.data["starting_wake"] == true {
+        while let Ok(event) = rx.recv() {
+            match field(&event, "type") {
+                "notice" => {
+                    writeln!(out, "{}", clean(field(&event, "text")))?;
+                    if event["disclosure"].is_string() {
+                        out.flush()?;
+                        if interactive {
+                            app.send(json!({"type":"displayed","id":event["disclosure"]}));
+                        } else {
+                            app.send(json!({"type":"cancel"}));
+                        }
+                        break;
+                    }
+                }
+                "error" => {
+                    writeln!(out, "Error: {}", clean(field(&event, "text")))?;
+                    break;
+                }
+                "exit" => return Ok(()),
+                "status" => app.receive(event),
+                "picker" | "approval" => app.act(pick(&event, &mut reader, &mut out, interactive)?),
+                _ => {}
+            }
+        }
+    }
     let mut trailing_idle = false;
     while let Some(mut text) = input(&mut reader, &mut out, "You > ")? {
         let mut persist = interactive;
@@ -236,9 +262,27 @@ pub(crate) fn run(
                 "progress" | "notice" => {
                     started |= kind == "progress";
                     writeln!(out, "{}", clean(text))?;
+                    if event["disclosure"].is_string() {
+                        out.flush()?;
+                        if interactive {
+                            app.send(json!({"type":"displayed","id":event["disclosure"]}));
+                        } else {
+                            app.send(json!({"type":"cancel"}));
+                        }
+                    }
                     if slash && kind == "notice" {
                         trailing_idle = true;
                         break;
+                    }
+                }
+                "plan" => {
+                    for item in event["entries"].as_array().into_iter().flatten() {
+                        writeln!(
+                            out,
+                            "{}  {}",
+                            clean(field(item, "status")),
+                            masked(field(item, "content"))
+                        )?;
                     }
                 }
                 "tool" => {

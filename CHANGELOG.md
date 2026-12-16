@@ -12,7 +12,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   tool discovery, conversation export and removal. It adds interactive chat,
   one-shot requests, ACP, optional voice, document copies and media attachments.
   It can reopen editor sessions saved by the Python CLI. The terminal has
-  a line-based mode for screen readers and limited consoles.
+  a line-based mode for screen readers and limited consoles. It shows a full
+  edit before approval and accepts corrections while a tool call is being
+  generated. Use `/wake` to check listening status and `/wake on` to start.
 - Signed test builds install alongside the Python CLI. You can try a newer
   build, roll back and remove the native binaries without clearing your profile.
 

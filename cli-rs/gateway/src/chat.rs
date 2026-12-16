@@ -203,6 +203,28 @@ fn receive(
     }
 }
 
+/// Keep the status for protocol consumers without adding response bodies to errors.
+#[derive(Debug)]
+pub struct ChatError {
+    pub status: u16,
+    pub code: String,
+    message: String,
+}
+impl std::fmt::Display for ChatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for ChatError {}
+impl From<Failure> for ChatError {
+    fn from(f: Failure) -> Self {
+        Self {
+            status: f.status,
+            code: f.code,
+            message: f.message,
+        }
+    }
+}
 impl Gateway {
     /// Request one completion. Streaming is on by default. Deltas are provisional
     /// until this method returns a complete response.
@@ -218,15 +240,24 @@ impl Gateway {
     /// Include all connection attempts and reads in the caller's remaining time.
     pub fn chat_with_timeout(
         &self,
-        mut body: Value,
+        body: Value,
         cancel: &AtomicBool,
         delta: &mut dyn FnMut(Value),
         timeout: Duration,
     ) -> std::result::Result<Value, String> {
+        self.complete(body, cancel, delta, timeout)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn complete(
+        &self,
+        mut body: Value,
+        cancel: &AtomicBool,
+        delta: &mut dyn FnMut(Value),
+        timeout: Duration,
+    ) -> std::result::Result<Value, ChatError> {
         let budget = Budget::new(cancel, timeout);
-        let fields = body
-            .as_object_mut()
-            .ok_or("Expected a chat request object.")?;
+        let fields = body.as_object_mut().ok_or_else(Failure::invalid)?;
         fields.entry("stream").or_insert(Value::Bool(true));
         let response = self.session.open("POST", ROUTE, &body, budget)?;
         let warning = response

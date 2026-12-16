@@ -83,6 +83,30 @@ fn manage(site: &Install, action: &str, args: &[OsString]) -> Result<(String, se
                 json!({"instruction":"jarvis-rs uninstall --yes","purged":[]}),
             ))
         }
+        ("uninstall", [first, second])
+            if (first == "--yes" && second == "--purge-state")
+                || (first == "--purge-state" && second == "--yes") =>
+        {
+            let mut purged = json!([]);
+            site.remove(Some(|program: &Path| {
+                let output = Command::new(program)
+                    .args(["--agent", "uninstall", "--yes", "--purge-state"])
+                    .stdin(std::process::Stdio::null())
+                    .output()?;
+                ensure!(
+                    output.status.success(),
+                    "could not clear shared sessions and VAD cache, installation kept"
+                );
+                let response: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+                ensure!(
+                    response["ok"] == true && response["purged"].is_array(),
+                    "invalid removal receipt"
+                );
+                purged = response["purged"].clone();
+                Ok(())
+            }))?;
+            Ok(("Removed native Jarvis, shared sessions and VAD cache. Your sign-in and Python installation were kept.".into(),json!({"instruction":"","purged":purged})))
+        }
         ("uninstall", [yes]) if yes == "--yes" => {
             site.uninstall()?;
             let message =
@@ -124,6 +148,14 @@ pub fn launch() -> Result<i32> {
         }
     }
     let action = command.first().and_then(|v| v.to_str()).unwrap_or_default();
+    if matches!(action, "update" | "uninstall")
+        && command[1..].iter().any(|s| s == "--help" || s == "-h")
+    {
+        return run(&site, &args);
+    }
+    if action == "uninstall" && command.len() == 2 && command[1] == "--purge-state" {
+        return run(&site, &args);
+    }
     if matches!(action, "update" | "rollback" | "uninstall" | "migrate") {
         let result = if command.len() == filtered.len() {
             manage(&site, action, &command[1..])

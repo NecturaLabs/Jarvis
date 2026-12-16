@@ -80,3 +80,20 @@ compare the matrix with parser declarations, slash dispatch and completions,
 printed tools, literal operation names and ACP methods. Review changes to dynamic
 factories and aliases by hand. Name coverage alone cannot verify behavior, test
 quality, runtime availability or native platform support.
+
+## Editor and tool coverage
+
+[The test index](COVERAGE.md) maps comparison cases to individual Rust tests.
+Check its references with `python -B -m parity.coverage_map` from `cli-rs`.
+For an isolated editor check, run
+`python -B -m parity.replay --python "$PYTHON_JARVIS" --rust "$RUST_JARVIS"`.
+This starts a temporary HTTP server on loopback, signs both clients into a
+synthetic account and runs each process to completion before the next. It
+checks the Python baseline, Rust alone and both orders of session migration.
+It never contacts a hosted model or a user account.
+
+The strict comparison reports deliberate differences as well. The native
+client creates a private lock file when writing trust, makes exports
+owner-only on Unix and gives instructions for removing the installed client.
+It keeps the shared login during removal. Agents must confirm memory
+deletion with `--yes` even when only the `--agent` flag selects JSON.

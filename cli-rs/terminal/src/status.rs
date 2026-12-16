@@ -259,7 +259,12 @@ pub(crate) fn footer(data: &Value, w: usize, exit: bool, busy: Option<&str>) -> 
                 }
             }
             if !field(data, "tests").is_empty() {
-                let tests = format!("Local {}  ", field(data, "tests"));
+                let label = field(data, "tests");
+                let tests = if label.starts_with('~') {
+                    format!("{label}  ")
+                } else {
+                    format!("Local {label}  ")
+                };
                 if cells(&tests) + end.width <= spare {
                     let mut next = Row::new(&tests, Ink::Muted);
                     next.width += end.width;
@@ -323,6 +328,8 @@ pub(crate) fn panel(data: &Value, tab: usize, w: usize) -> Vec<Row> {
         add(display, Ink::Plain);
     } else if tab == 0 {
         for (label, key) in [
+            ("Jarvis", "version"),
+            ("Gateway", "gateway"),
             ("Session", "session_id"),
             ("Name", "title"),
             ("Project", "folder"),
@@ -333,7 +340,11 @@ pub(crate) fn panel(data: &Value, tab: usize, w: usize) -> Vec<Row> {
             ("Voice", "voice"),
             ("Time format", "time_format"),
             ("CI", "ci"),
-            ("Local tests", "tests"),
+            ("Revision", "revision"),
+            ("Test declarations", "declarations"),
+            ("Tests", "tests"),
+            ("Config", "config_file"),
+            ("Audit", "audit_file"),
         ] {
             if !field(data, key).is_empty() {
                 add(&format!("{label}   {}", field(data, key)), Ink::Plain);

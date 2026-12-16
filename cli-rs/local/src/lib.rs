@@ -14,7 +14,9 @@ mod trust;
 
 pub use args::TOOLS;
 pub use instructions::SYSTEM;
-pub use trust::{display_folder, is_trusted, trust, trusted_paths, untrust};
+pub use trust::{
+    canonical as project_path, display_folder, is_trusted, trust, trusted_paths, untrust,
+};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

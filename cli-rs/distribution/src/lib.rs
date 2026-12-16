@@ -64,14 +64,20 @@ pub struct PendingUpdate {
 
 /// Start only for interactive chat with automatic updates enabled. A source
 /// build, an unmanaged executable or a stale session makes no network request.
-pub fn startup_update() -> Option<PendingUpdate> {
+pub fn startup_update(ready: impl FnOnce(u64) + Send + 'static) -> Option<PendingUpdate> {
     let site = Install::configured().ok()?;
     let caller = site.running().ok()?;
     let copy = site.clone();
     let high = caller.high;
     let worker = thread::Builder::new()
         .name("jarvis-update".into())
-        .spawn(move || copy.origin.download(&copy.root, None, Some(high)))
+        .spawn(move || {
+            let result = copy.origin.download(&copy.root, None, Some(high))?;
+            if let Some(download) = &result {
+                ready(download.manifest.build);
+            }
+            Ok(result)
+        })
         .ok()?;
     Some(PendingUpdate {
         site,
