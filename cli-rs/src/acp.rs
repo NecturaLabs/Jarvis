@@ -13,7 +13,7 @@ use std::{
     io::{self, BufRead, Read, Write},
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -21,11 +21,12 @@ use std::{
     time::Duration,
 };
 type Decisions = Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>;
-type Writer = mpsc::Sender<Value>;
+type Writer = mpsc::Sender<Option<Value>>;
+const LOGIN_REQUIRED: &str = "Run jarvis login in a terminal, then start a new editor thread.";
 const MAX: usize = 1 << 20;
 fn send(out: &Writer, mut frame: Value) {
     frame["jsonrpc"] = json!("2.0");
-    let _ = out.send(frame);
+    let _ = out.send(Some(frame));
 }
 fn error(out: &Writer, key: &Value, code: i32, text: &str) {
     send(out, json!({"id":key,"error":{"code":code,"message":text}}));
@@ -154,10 +155,7 @@ fn generation_failure(e: &anyhow::Error) -> (i32, &'static str) {
                 "invalid_token" | "invalid_grant" | "expired_token"
             )
         {
-            return (
-                -32000,
-                "Run jarvis login in a terminal, then start a new editor thread.",
-            );
+            return (-32000, LOGIN_REQUIRED);
         }
         if f.status == 429 {
             return (-32004, "The gateway usage or rate limit was reached.");
@@ -363,7 +361,8 @@ impl Interaction for Editor {
     }
 }
 struct Session {
-    rt: Arc<Mutex<Runtime>>,
+    // Publish the runtime only after the model lookup and scope recheck.
+    rt: Arc<OnceLock<Mutex<Runtime>>>,
     cancel: Arc<AtomicBool>,
     busy: Arc<AtomicBool>,
     task: Option<thread::JoinHandle<()>>,
@@ -437,10 +436,7 @@ impl Server {
     fn open(&mut self, key: &Value, params: &Value, method: &str) -> Result<()> {
         let folder = Path::new(params["cwd"].as_str().context("Missing folder")?);
         ensure!(
-            folder.is_absolute()
-                && folder.is_dir()
-                && params.get("systemPrompt").is_none()
-                && self.sessions.len() < 32,
+            folder.is_absolute() && folder.is_dir() && params.get("systemPrompt").is_none(),
             "Invalid project"
         );
         if let Some(servers) = params.get("mcpServers") {
@@ -458,39 +454,40 @@ impl Server {
         let sid = if method == "session/new" {
             None
         } else {
-            let s = params["sessionId"].as_str().context("Invalid ID")?;
-            ensure!(!self.sessions.contains_key(s), "Already loaded");
-            Some(s)
+            Some(params["sessionId"].as_str().context("Invalid ID")?)
         };
+        if self.sessions.len() >= 32 || sid.is_some_and(|s| self.sessions.contains_key(s)) {
+            error(&self.out, key, -32003, "This session is busy.");
+            return Ok(());
+        }
         let Ok(p) = Profile::open() else {
             error(&self.out, key, -32603, "Could not load client settings.");
             return Ok(());
         };
         let Ok(g) = jarvis_gateway::Gateway::new(p.state.clone()) else {
-            error(
-                &self.out,
-                key,
-                -32000,
-                "Run jarvis login in a terminal, then start a new editor thread.",
-            );
+            error(&self.out, key, -32000, LOGIN_REQUIRED);
             return Ok(());
         };
         let owner = g.account();
         let trusted = storage::trusted(&p)?.contains(folder.to_string_lossy().as_ref());
         let effort = self.effort.as_deref().unwrap_or(p.effort());
         let Ok(conv) = Conversation::editor(&p, &folder, effort, sid, &owner, trusted) else {
-            error(&self.out, key, -32002, "Session unavailable.");
+            if let Some(id) = sid {
+                missing(&self.out, key, id);
+            } else {
+                error(&self.out, key, -32002, "Session unavailable.");
+            }
             return Ok(());
         };
         let sid = conv.sid.clone();
         let effort = conv.meta["effort"].as_str().unwrap_or(effort).to_owned();
-        let rt = Runtime::open(p, folder, "editor", &self.mode, &effort, conv)?;
+        let mut rt = Runtime::open(p, folder, "editor", &self.mode, &effort, conv)?;
         if !rt.active() {
             missing(&self.out, key, &sid);
             return Ok(());
         }
         let mut session = Session {
-            rt: Arc::new(Mutex::new(rt)),
+            rt: Arc::new(OnceLock::new()),
             cancel: Arc::new(AtomicBool::new(false)),
             busy: Arc::new(AtomicBool::new(true)),
             task: None,
@@ -503,20 +500,30 @@ impl Server {
         let (out, request, id) = (self.out.clone(), key.clone(), sid.clone());
         let replay = method == "session/load";
         session.task = Some(thread::spawn(move || {
-            let mut rt = shared.lock().unwrap();
-            let answer = open_response(&mut rt, &out, &id, replay, &cancel);
-            drop(rt);
-            busy.store(false, Ordering::Release);
-            if let Some(answer) = answer {
+            if let Some(answer) = open_response(&mut rt, &out, &id, replay, &cancel) {
+                shared.get_or_init(|| Mutex::new(rt));
+                busy.store(false, Ordering::Release);
                 result(&out, &request, answer);
             } else {
-                missing(&out, &request, &id);
+                let signed_in = rt.gateway.active();
+                drop(rt);
+                busy.store(false, Ordering::Release);
+                if signed_in {
+                    missing(&out, &request, &id);
+                } else {
+                    error(&out, &request, -32000, LOGIN_REQUIRED);
+                }
             }
         }));
         self.sessions.insert(sid, session);
         Ok(())
     }
     fn handle(&mut self, v: Value) {
+        // Failed opens have already dropped their leases. Reclaim the slot
+        // before checking for a duplicate load or the session limit.
+        self.sessions.retain(|_, session| {
+            session.busy.load(Ordering::Acquire) || session.rt.get().is_some()
+        });
         let key = &v["id"];
         let empty = json!({});
         let params = v.get("params").unwrap_or(&empty);
@@ -647,17 +654,19 @@ impl Server {
                 if session.busy.load(Ordering::Acquire) {
                     return error(&self.out, key, -32003, "This session is busy.");
                 }
-                let Ok(mut rt) = session.rt.try_lock() else {
+                let Some(runtime) = session.rt.get() else {
+                    return missing(&self.out, key, sid);
+                };
+                let Ok(mut rt) = runtime.try_lock() else {
                     return error(&self.out, key, -32003, "This session is busy.");
                 };
                 if !rt.active() {
-                    if !rt.gateway.active() {
-                        return error(
-                            &self.out,
-                            key,
-                            -32000,
-                            "Run jarvis login in a terminal, then start a new editor thread.",
-                        );
+                    let signed_in = rt.gateway.active();
+                    drop(rt);
+                    session.stop();
+                    self.sessions.remove(sid);
+                    if !signed_in {
+                        return error(&self.out, key, -32000, LOGIN_REQUIRED);
                     }
                     return missing(&self.out, key, sid);
                 }
@@ -668,12 +677,14 @@ impl Server {
                         && params["configId"] == "effort"
                         && matches!(value.as_str(), Some("none" | "low" | "medium" | "high"))
                     {
-                        rt.effort = value.as_str().unwrap().into();
+                        let previous = rt.conv.meta["effort"].take();
                         rt.conv.meta["effort"] = value.clone();
                         let p = rt.p.clone();
                         if rt.conv.save(&p).is_err() {
+                            rt.conv.meta["effort"] = previous;
                             return error(&self.out, key, -32603, "Could not save settings.");
                         }
+                        rt.effort = value.as_str().unwrap().into();
                     } else if !(legacy || params["configId"] == "model")
                         || *value != options(&rt)["models"]["currentModelId"]
                     {
@@ -717,7 +728,8 @@ impl Server {
                 busy.store(true, Ordering::Release);
                 session.task = Some(thread::spawn(move || {
                     let cancel = io.cancel.clone();
-                    let reply = shared.lock().unwrap().turn_parts(
+                    let runtime = shared.get().expect("prompt requires an open session");
+                    let reply = runtime.lock().unwrap().turn_parts(
                         &prompt.text,
                         &prompt.typed,
                         &prompt.references,
@@ -745,15 +757,20 @@ impl Server {
         }
     }
 }
+fn write_frames(rx: mpsc::Receiver<Option<Value>>) -> io::Result<()> {
+    let mut sink = io::stdout().lock();
+    while let Ok(Some(frame)) = rx.recv() {
+        writeln!(sink, "{frame}")?;
+        sink.flush()?;
+    }
+    Ok(())
+}
+
 pub fn run(mode: &str, effort: Option<String>) -> Result<()> {
-    let (out, rx) = mpsc::channel::<Value>();
-    let writer = thread::spawn(move || -> io::Result<()> {
-        let mut sink = io::stdout().lock();
-        for frame in rx {
-            writeln!(sink, "{frame}")?;
-            sink.flush()?;
-        }
-        Ok(())
+    let (out, rx) = mpsc::channel();
+    let (done, drained) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = done.send(write_frames(rx));
     });
     let mut server = Server {
         out,
@@ -764,7 +781,27 @@ pub fn run(mode: &str, effort: Option<String>) -> Result<()> {
         mode: mode.to_owned(),
         effort,
     };
-    let mut source = io::stdin().lock();
+    let input = read_frames(&mut server, io::stdin().lock());
+    // Drain replies already queued, but never send new frames in response
+    // to cancelling work for a disconnected editor.
+    let _ = server.out.send(None);
+    for session in server.sessions.values() {
+        session.cancel.store(true, Ordering::Release);
+    }
+    for session in server.sessions.values_mut() {
+        session.stop();
+    }
+    input?;
+    // The peer can close stdin while its unread stdout pipe remains full.
+    // Only the output thread may outlive this wait, never a session worker.
+    match drained.recv_timeout(Duration::from_millis(250)) {
+        Ok(result) => Ok(result?),
+        Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("Output closed"),
+    }
+}
+
+fn read_frames(server: &mut Server, mut source: impl BufRead) -> io::Result<()> {
     let mut data = Vec::new();
     loop {
         data.clear();
@@ -792,13 +829,6 @@ pub fn run(mode: &str, effort: Option<String>) -> Result<()> {
             Err(_) => error(&server.out, &Value::Null, -32700, "Parse error"),
         }
     }
-    for session in server.sessions.values_mut() {
-        session.stop();
-    }
-    drop(server);
-    writer
-        .join()
-        .map_err(|_| anyhow::anyhow!("Output closed"))??;
     Ok(())
 }
 

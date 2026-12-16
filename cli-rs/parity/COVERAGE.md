@@ -12,11 +12,11 @@ executable against a fixture. **Missing** means no direct Rust test identified
 for that behavior. **Conflict** marks a different expectation in a Rust test.
 
 **Replay** adds a partial two-client fixture in [replay.py](replay.py).
-Its `_exercise` uses two successive ACP processes, disposable state, a trusted
+Its `_exercise` uses three successive ACP processes, disposable state, a trusted
 project and a loopback gateway. It compares frames, persisted turns and gateway
 history for Python/Python, Rust/Rust and both migration directions. A Python
 self-check only establishes repeatability. Replay does not exercise live services,
-parallel sessions, tool calls or in-flight cancellation.
+parallel clients, tool calls or audio devices.
 
 Run `python -B -m parity.coverage_map` from `cli-rs` to check case IDs and
 literal Rust test references. The check cannot establish whether a test runs
@@ -159,15 +159,15 @@ where the matrix requires them. Replay rows name the exercised steps below.
 | gap.cli.acp | Process | `cli-rs/tests/runtime.rs#editor_stdio_replays_only_the_checked_reply` | Coding flag opens ACP | Invalid flags and per-thread overrides |
 | gap.rpc.initialize | Process + Replay | `cli-rs/tests/runtime.rs#editor_stdio_replays_only_the_checked_reply` | Replay init and restart, v1 response | Malformed and repeated initialization |
 | gap.rpc.new | Process + Replay | `cli-rs/tests/runtime.rs#editor_stdio_replays_only_the_checked_reply` | Replay new with trusted absolute project | Invalid roots, untrusted access and bridge offers |
-| gap.rpc.restore | Process + Replay | `cli-rs/tests/runtime.rs#editor_cancellation_metadata_and_idempotent_close_match_python` | Resume restores effort, Replay load restores one exchange | Lease, retention and changed scope |
-| gap.rpc.prompt | Process + Replay | `cli-rs/tests/runtime.rs#editor_stdio_replays_only_the_checked_reply` | Replay answer and more accept text, bad rejects audio | Ordered links and mixed invalid media |
+| gap.rpc.restore | Process + Replay | `cli-rs/tests/runtime.rs#editor_cancellation_metadata_and_idempotent_close_match_python` | Silent resume, duplicate load, changed account and recovery after disconnect | Retention, changed root and simultaneous clients |
+| gap.rpc.prompt | Process + Replay | `cli-rs/tests/runtime.rs#editor_stdio_replays_only_the_checked_reply` | Ordered file link and multiline text, missing file, audio and mixed image rejection | Untrusted projects and embedded context |
 | gap.rpc.frames | Process + Replay | `cli-rs/tests/runtime.rs#editor_ids_settle_reads_and_denied_edits_without_printing_file_bodies` | Correlated tool updates, Replay checks text and end_turn | Failure after draft and hidden reasoning |
 | gap.rpc.decide | Process | `cli-rs/tests/runtime.rs#editor_ids_settle_reads_and_denied_edits_without_printing_file_bodies` | Rejection bound to call and path | Stale, ambiguous and separate remote decisions |
 | gap.rpc.form | Process | `cli-rs/tests/runtime.rs#editor_replacements_require_an_explicit_review_of_both_versions` | Both versions, explicit review, unsupported form and unprintable or oversized replacement | Compare cancellation and edits made during review |
-| gap.rpc.configure | Process + Replay | `cli-rs/tests/runtime.rs#editor_cancellation_metadata_and_idempotent_close_match_python` | Replay config and load retain low effort | Legacy model selection and failed save |
-| gap.rpc.cancel | Process + Replay | `cli-rs/tests/runtime.rs#editor_cancellation_metadata_and_idempotent_close_match_python` | Replay idle cancel and repeated close | Blocked generation, permission wait and EOF during rotation |
+| gap.rpc.configure | Process + Replay | `cli-rs/tests/runtime.rs#editor_cancellation_metadata_and_idempotent_close_match_python` `cli-rs/tests/runtime.rs#editor_failed_effort_change_keeps_the_previous_choice` | Saved and rejected effort changes, legacy model selection | Model label fallback across clients |
+| gap.rpc.cancel | Process + Replay | `cli-rs/tests/runtime.rs#editor_cancellation_metadata_and_idempotent_close_match_python` | Idle cancel, repeated close, stalled reply cancellation and EOF | Permission wait and EOF during rotation |
 | gap.editor.errors | Process + Replay | `cli-rs/tests/runtime.rs#editor_distinguishes_gateway_limits_and_busy_without_leaking_details` | Limit and busy codes, Replay bad and missing errors | Remaining error codes and recovery |
-| gap.editor.concurrent | Process | `cli-rs/tests/runtime.rs#slow_editor_metadata_keeps_the_control_channel_available` | Control request during a stalled metadata lookup | Overlapping prompts, active cancellation and blocked output |
+| gap.editor.concurrent | Process + Replay | `cli-rs/tests/runtime.rs#slow_editor_metadata_keeps_the_control_channel_available` `cli-rs/tests/runtime.rs#editor_disconnect_does_not_wait_for_a_full_output_pipe` | Stalled metadata, blocked output and overlapping prompts | Concurrent sessions in different projects |
 
 ## Voice and distribution
 

@@ -90,6 +90,10 @@ For an isolated editor check, run
 This starts a temporary HTTP server on loopback, signs both clients into a
 synthetic account and runs each process to completion before the next. It
 checks the Python baseline, Rust alone and both orders of session migration.
+It checks that a resumed session stays silent, a disconnected or cancelled
+prompt leaves no saved turn, and the next prompt preserves multiline text
+and the position of a project file link. It also replaces the fixture login
+and checks that the new account cannot replay the original conversation.
 It never contacts a hosted model or a user account.
 
 The strict comparison reports deliberate differences as well. The native

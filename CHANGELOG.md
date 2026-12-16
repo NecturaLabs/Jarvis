@@ -26,6 +26,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   when run from an emulated shell.
 - On macOS, simultaneous first saves of terminal history now share a single
   lock file.
+- The Rust editor client stops pending replies on disconnect and releases
+  sessions when the sign-in changes. If saving an effort change fails, the
+  previous setting stays in effect.
 - The Rust terminal shows CPU and memory use on Windows, plus graphics
   readings when available. On WSL it labels guest readings separately.
 - The Rust terminal keeps the project name visible in narrow windows and

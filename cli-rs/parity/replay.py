@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -50,6 +50,8 @@ class _Gateway(ThreadingHTTPServer):
     def __init__(self) -> None:
         self.bearer = secrets.token_hex(16)
         self.history: list[list[tuple[str, str]]] = []
+        self.stalls: dict[str, tuple[threading.Event, threading.Event]] = {}
+        self.cleanup = ExitStack()
         super().__init__(("127.0.0.1", 0), _Handler)
 
 
@@ -79,6 +81,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        if stall := self.gateway.stalls.pop(self.path, None):
+            started, release = stall
+            self.wfile.flush()
+            started.set()
+            release.wait(40)
+            if self.path.endswith("/chat/completions"):
+                return
         self.wfile.write(body)
 
     def do_GET(self) -> None:
@@ -172,11 +181,18 @@ class _Rpc:
         finally:
             self.lines.put("")
 
-    def call(self, name: str, method: str, *, error: int | None = None, **params: object) -> Frame:
+    def send(self, method: str, **params: object) -> int:
         self.counter += 1
         request = {"jsonrpc": "2.0", "id": self.counter, "method": method, "params": params}
         self.writer.write(json.dumps(request) + "\n")
         self.writer.flush()
+        return self.counter
+
+    def call(self, name: str, method: str, *, error: int | None = None, **params: object) -> Frame:
+        ident = self.send(method, **params)
+        return self.receive(name, ident, error)
+
+    def receive(self, name: str, ident: int, error: int | None = None) -> Frame:
         frames = self.trace[name] = []
         deadline = time.monotonic() + 15
         while True:
@@ -188,7 +204,7 @@ class _Rpc:
             if "id" in frame:
                 break
             _require(frame.get("method") == "session/update", name)
-        _require(type(frame["id"]) is int and frame["id"] == self.counter, name)
+        _require(type(frame["id"]) is int and frame["id"] == ident, name)
         if error is not None:
             _require("result" not in frame and frame["error"]["code"] == error, name)
             return {}
@@ -256,6 +272,98 @@ def _check(trace: Trace, sid: str, history: list[list[tuple[str, str]]]) -> None
     _require(history == expected_history, "gateway history")
 
 
+def _stall(gateway: _Gateway, endpoint: str) -> tuple[threading.Event, threading.Event]:
+    started, release = threading.Event(), threading.Event()
+    gateway.cleanup.callback(release.set)
+    gateway.stalls["/gateway/v1/" + endpoint] = (started, release)
+    return started, release
+
+
+def _resume(rpc: _Rpc, name: str, home: Path, sid: str) -> None:
+    result = rpc.call(
+        name, "session/resume", sessionId=sid, cwd=str(home / "project"), mcpServers=[]
+    )
+    _require(len(rpc.trace[name]) == 1 and result["sessionId"] == sid, "silent resume")
+    _require(
+        any(o["id"] == "effort" and o["currentValue"] == "low" for o in result["configOptions"]),
+        name,
+    )
+
+
+def _change_account(rpc: _Rpc, gateway: _Gateway, home: Path, sid: str) -> None:
+    auth = home / "state/jarvis/tester-auth.json"
+    original = auth.read_bytes()
+    grant = json.loads(original)
+    grant["login_id"] = secrets.token_hex(16)
+    auth.write_text(json.dumps(grant), encoding="utf-8")
+    rpc.call("changed", "session/prompt", sessionId=sid, prompt="Wrong scope", error=-32000)
+    rpc.call("released", "session/prompt", sessionId=sid, prompt="Old thread", error=-32002)
+    rpc.call(
+        "foreign",
+        "session/load",
+        sessionId=sid,
+        cwd=str(home / "project"),
+        mcpServers=[],
+        error=-32002,
+    )
+    _require(len(rpc.trace["foreign"]) == 1, "history outside account")
+    auth.write_bytes(original)
+    started, release = _stall(gateway, "models")
+    ident = rpc.send("session/load", sessionId=sid, cwd=str(home / "project"), mcpServers=[])
+    _require(started.wait(5), "pending model lookup")
+    auth.write_text(json.dumps(grant), encoding="utf-8")
+    release.set()
+    rpc.receive("changed_during_load", ident, error=-32000)
+    _require(len(rpc.trace["changed_during_load"]) == 1, "replay during account change")
+    auth.write_bytes(original)
+    _resume(rpc, "original", home, sid)
+
+
+def _recover(home: Path, exe: Path, trace: Trace, gateway: _Gateway, sid: str) -> None:
+    project = home / "project"
+    file = project / "demo sample.txt"
+    file.write_text("fixture contents stay local", encoding="utf-8")
+    link = {"type": "resource_link", "uri": file.as_uri(), "name": file.name}
+    first = {"type": "text", "text": "First line\nCafé 東京"}
+    last = {"type": "text", "text": "Résumé"}
+    with _client(exe, home, trace) as rpc:
+        rpc.call("recover", "initialize", protocolVersion=1)
+        _resume(rpc, "resume_after_eof", home, sid)
+        for label, block in (
+            ("missing_file", {**link, "uri": (project / "missing").as_uri()}),
+            ("unsupported", {"type": "image", "data": "AA==", "mimeType": "image/png"}),
+        ):
+            rpc.call(label, "session/prompt", sessionId=sid, prompt=[first, block], error=-32602)
+        started, release = _stall(gateway, "chat/completions")
+        ident = rpc.send("session/prompt", sessionId=sid, prompt="Interrupted")
+        _require(started.wait(5), "stalled reply")
+        try:
+            rpc.call("overlap", "session/prompt", sessionId=sid, prompt="Overlap", error=-32003)
+            cancel = {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}
+            rpc.writer.write(json.dumps(cancel) + "\n")
+            rpc.writer.flush()
+            _require(rpc.receive("cancelled", ident) == {"stopReason": "cancelled"}, "cancel")
+            _require(len(trace["cancelled"]) == 1, "cancelled output")
+        finally:
+            release.set()
+        result = rpc.call("linked", "session/prompt", sessionId=sid, prompt=[first, link, last])
+        _require(result == {"stopReason": "end_turn"}, "recovery")
+        _change_account(rpc, gateway, home, sid)
+        rpc.call("done", "session/close", sessionId=sid)
+    expected = (
+        'First line\nCafé 東京\n<data origin="file">Project reference: demo sample.txt</data>'
+        "\nRésumé"
+    )
+    _saved(home, sid, ["Hello", "Next", expected])
+    first, reply, second = gateway.history[1]
+    history = [first, reply, second, reply]
+    _require(
+        gateway.history[2:]
+        == [[*history, ("user", text)] for text in ("Disconnected", "Interrupted", expected)],
+        "interrupted history",
+    )
+
+
 def _exercise(home: Path, first: Path, second: Path, gateway: _Gateway) -> dict[str, str]:
     trace: Trace = {}
     project = str(home / "project")
@@ -277,10 +385,31 @@ def _exercise(home: Path, first: Path, second: Path, gateway: _Gateway) -> dict[
         rpc.call("restart", "initialize", protocolVersion=1)
         loaded = rpc.call("load", "session/load", sessionId=sid, cwd=project, mcpServers=[])
         _require(loaded["sessionId"] == sid, "loaded identifier")
+        rpc.call(
+            "unknown",
+            "session/load",
+            sessionId="jarvis-" + "e" * 32,
+            cwd=project,
+            mcpServers=[],
+            error=-32002,
+        )
+        rpc.call(
+            "duplicate", "session/load", sessionId=sid, cwd=project, mcpServers=[], error=-32003
+        )
+        rpc.call("legacy", "session/set_model", sessionId=sid, modelId="sample")
+        rpc.call("wrong_model", "session/set_model", sessionId=sid, modelId="other", error=-32602)
         rpc.call("more", "session/prompt", sessionId=sid, prompt="Next")
         rpc.call("finish", "session/close", sessionId=sid)
+        _saved(home, sid, ["Hello", "Next"])
+        _check(trace, sid, gateway.history)
+        _resume(rpc, "resume", home, sid)
+        started, release = _stall(gateway, "chat/completions")
+        rpc.send("session/prompt", sessionId=sid, prompt="Disconnected")
+        _require(started.wait(5), "disconnect during reply")
+        rpc.writer.close()
+    release.set()
     _saved(home, sid, ["Hello", "Next"])
-    _check(trace, sid, gateway.history)
+    _recover(home, first, trace, gateway, sid)
     return {
         name: json.dumps(frames, sort_keys=True, allow_nan=False).replace(
             f'"sessionId": "{sid}"', '"sessionId": "ID"'
@@ -298,6 +427,7 @@ def _run(first: Path, second: Path) -> dict[str, str]:
         try:
             return _exercise(home, first, second, gateway)
         finally:
+            gateway.cleanup.close()
             gateway.shutdown()
             thread.join()
 

@@ -100,6 +100,10 @@ None of these programs is needed to install or start a text chat.
 The editor spends up to two seconds fetching a model name. It can process
 cancellation requests during that lookup and uses a fallback name if the
 gateway is unavailable. Opening an editor thread does not renew a login.
+Opening the same session twice reports that it is busy. If the sign-in
+changes, the next prompt releases the old session. A failed effort change
+leaves the previous setting active. Disconnecting cancels pending work and
+releases the session even if the editor stops reading replies.
 
 A tool can replace or clear its task list. Items on that list grant no
 additional permissions. After a command ends the turn, the client stops

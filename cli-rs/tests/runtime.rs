@@ -592,3 +592,78 @@ fn standalone_listener_checks_login_and_discloses_capture_before_starting() {
     );
     assert!(!tmp.path().join("cache/jarvis/vad").exists());
 }
+
+#[test]
+fn editor_disconnect_does_not_wait_for_a_full_output_pipe() {
+    use std::time::{Duration, Instant};
+    let (_tmp, mut command, _socket) = fixture();
+    let mut child = command.arg("acp").spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    // The response echoes this ID and cannot fit in an unread pipe.
+    let request =
+        json!({"jsonrpc":"2.0","method":"initialize","id":"x".repeat(900_000),"params":{}});
+    writeln!(input, "{request}").unwrap();
+    drop(input);
+    let end = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success());
+            return;
+        }
+        if Instant::now() >= end {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("editor stayed open after its input closed");
+        }
+        thread::park_timeout(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn editor_failed_effort_change_keeps_the_previous_choice() {
+    let (tmp, mut command, socket) = fixture();
+    drop(socket);
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let mut child = command.args(["acp", "--effort", "low"]).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut rpc = |method: &str, params: Value| {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","method":method,"params":params,"id":1})
+        )
+        .unwrap();
+        let mut line = String::new();
+        assert!(stdout.read_line(&mut line).unwrap() > 0);
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    rpc("initialize", json!({}));
+    let session = rpc("session/new", json!({"cwd":cwd}));
+    let sid = session["result"]["sessionId"].as_str().unwrap();
+    let model = &session["result"]["models"]["currentModelId"];
+    let folder = tmp.path().join("state/jarvis/sessions/editor");
+    let path = folder.join(format!(
+        "{}.conv.json",
+        sid.strip_prefix("jarvis-").unwrap()
+    ));
+    let saved = folder.join("preserved");
+    fs::rename(&path, &saved).unwrap();
+    let failed = rpc(
+        "session/set_config_option",
+        json!({"sessionId":sid,"configId":"effort","value":"none"}),
+    );
+    fs::rename(&saved, &path).unwrap();
+    assert_eq!(failed["error"]["code"], -32603);
+    let current = rpc(
+        "session/set_config_option",
+        json!({"sessionId":sid,"configId":"model","value":model}),
+    );
+    rpc("session/close", json!({"sessionId":sid}));
+    let restored = rpc("session/resume", json!({"sessionId":sid,"cwd":cwd}));
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    for reply in [current, restored] {
+        assert_eq!(reply["result"]["configOptions"][0]["currentValue"], "low");
+    }
+}
