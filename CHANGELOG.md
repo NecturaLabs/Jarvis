@@ -8,8 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- A separate Rust client build can inspect or change the gateway for the next login.
-  The existing Python installer and commands remain available.
+- The Rust client preview supports gateway selection, trust management, local memory,
+  tool discovery, conversation export and removal. The Python installer stays available.
 
 ### Changed
 

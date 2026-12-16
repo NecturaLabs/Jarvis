@@ -85,3 +85,90 @@ fn changing_server_keeps_other_settings_and_failed_input_is_inert() {
         Value::Null
     );
 }
+#[test]
+fn archive_excludes_sign_in_and_private_editor_and_recovery_data() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let state = dir.join("state/jarvis");
+    for name in [
+        "sessions/editor/session.json",
+        "sessions/recovery/receipt.json",
+        "sessions/abc.json",
+        "tui-history",
+        "audit.jsonl",
+        "tester-auth.json",
+        "memory.sqlite",
+    ] {
+        let file = state.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, name).unwrap();
+    }
+    let result = run(dir, &["archive", "archive.zip"], 0);
+    assert_eq!(
+        result["files"],
+        json!(["audit.jsonl", "tui-history", "sessions/abc.json"])
+    );
+    let zip = zip::ZipArchive::new(std::fs::File::open(dir.join("archive.zip")).unwrap()).unwrap();
+    assert_eq!(zip.len(), 3);
+    run(dir, &["archive", "archive.zip"], 1);
+    run(dir, &["forget"], 2);
+    assert!(state.join("sessions/editor").exists());
+    run(dir, &["forget", "--everything"], 0);
+    assert!(!state.join("sessions").exists());
+    assert!(state.join("tester-auth.json").exists());
+    assert!(state.join("memory.sqlite").exists());
+}
+#[test]
+fn read_only_filters_tools_and_denials_are_transitive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let t = run(dir, &["--read-only", "tools"], 0);
+    assert_eq!(t["command"], "tools");
+    assert!(t["tools"].as_array().unwrap().contains(&json!("read_file")));
+    assert!(
+        !t["tools"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("run_command"))
+    );
+    std::fs::create_dir_all(dir.join("config/jarvis")).unwrap();
+    std::fs::write(
+        dir.join("config/jarvis/config.toml"),
+        "[boundaries.classes]\nuse_tools='deny'\nread_file='deny'\n",
+    )
+    .unwrap();
+    let t = run(dir, &["tools"], 0);
+    let list = t["tools"].as_array().unwrap();
+    for name in [
+        "use_tools",
+        "workspace_list",
+        "spotify_play",
+        "read_guide",
+        "read_file",
+        "create_document",
+    ] {
+        assert!(!list.contains(&json!(name)));
+    }
+}
+#[test]
+fn memory_preserves_account_and_outside_marker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let state = dir.join("state/jarvis");
+    assert_eq!(run(dir, &["memory"], 0)["count"], 0);
+    assert!(!state.join("memory.sqlite").exists());
+    std::fs::create_dir_all(&state).unwrap();
+    let db = rusqlite::Connection::open(state.join("memory.sqlite")).unwrap();
+    db.execute_batch("PRAGMA user_version=1; CREATE TABLE memories(id INTEGER PRIMARY KEY,text TEXT,topics TEXT,same TEXT,saved REAL,changed REAL,outside INTEGER,recalled TEXT,revision INTEGER); INSERT INTO memories VALUES(7,'red mug','kitchen','red mug',2.0,3.0,1,'',1);").unwrap();
+    let item = run(dir, &["memory", "search", "mug"], 0);
+    assert_eq!(item["memories"][0]["topics"], json!(["kitchen"]));
+    let edited = run(dir, &["memory", "correct", "7", "green mug"], 0);
+    assert_eq!(edited["corrected"]["outside"], true);
+    run(dir, &["memory", "forget", "7"], 2);
+    run(dir, &["memory", "forget", "7", "99", "--yes"], 1);
+    assert_eq!(run(dir, &["memory"], 0)["count"], 1);
+    assert_eq!(
+        run(dir, &["memory", "forget", "7", "--yes"], 0)["forgotten"],
+        json!([7])
+    );
+}

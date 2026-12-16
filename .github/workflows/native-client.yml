@@ -1,0 +1,147 @@
+name: Native client
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - cli-rs/**
+      - packages/jarvis/**
+      - .github/workflows/native-client.yml
+
+permissions: {}
+
+concurrency:
+  group: native-client-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_BUILD_JOBS: 2
+  RUST_TEST_THREADS: 1
+  PIPEWIRE_REMOTE: /nonexistent
+  PULSE_SERVER: unix:/nonexistent
+  SDL_AUDIODRIVER: dummy
+
+jobs:
+  x86_64_windows:
+    name: x86_64-pc-windows-msvc
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash cli-rs/verify.sh x86_64-pc-windows-msvc
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jarvis-x86_64-pc-windows-msvc
+          path: cli-rs/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  x86_64_ubuntu:
+    name: x86_64-unknown-linux-musl
+    runs-on: ubuntu-24.04
+    needs: x86_64_windows
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash cli-rs/verify.sh x86_64-unknown-linux-musl
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jarvis-x86_64-unknown-linux-musl
+          path: cli-rs/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  aarch64_macos:
+    name: aarch64-apple-darwin
+    runs-on: macos-latest
+    needs: x86_64_ubuntu
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash cli-rs/verify.sh aarch64-apple-darwin
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jarvis-aarch64-apple-darwin
+          path: cli-rs/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  x86_64_macos:
+    name: x86_64-apple-darwin
+    runs-on: macos-15-intel
+    needs: aarch64_macos
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash cli-rs/verify.sh x86_64-apple-darwin
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jarvis-x86_64-apple-darwin
+          path: cli-rs/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  aarch64_ubuntu:
+    name: aarch64-unknown-linux-musl
+    runs-on: ubuntu-24.04-arm
+    needs: x86_64_macos
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash cli-rs/verify.sh aarch64-unknown-linux-musl
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jarvis-aarch64-unknown-linux-musl
+          path: cli-rs/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  aarch64_windows:
+    name: aarch64-pc-windows-msvc
+    runs-on: windows-11-arm
+    needs: aarch64_ubuntu
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash cli-rs/verify.sh aarch64-pc-windows-msvc
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jarvis-aarch64-pc-windows-msvc
+          path: cli-rs/dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7

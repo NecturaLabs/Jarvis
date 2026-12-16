@@ -1,8 +1,13 @@
 //! Native, side-by-side Jarvis client.
-pub mod profile;
+mod memory;
+mod profile;
+mod storage;
+mod tools;
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use profile::Profile;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::{env, process::ExitCode};
 #[derive(Parser)]
 #[command(
@@ -16,11 +21,37 @@ struct Args {
     /// Emit one JSON line for scripts.
     #[arg(long, global = true)]
     agent: bool,
+    /// Inspect files without making changes or running commands.
+    #[arg(long, global = true)]
+    read_only: bool,
     #[command(subcommand)]
     action: Action,
 }
 #[derive(Subcommand)]
 enum Action {
+    /// List tools enabled by this client.
+    Tools,
+    /// Inspect trusted project folders, or revoke trust.
+    Trust {
+        #[arg(long)]
+        remove: Option<PathBuf>,
+    },
+    /// Export local conversations, history and audit records.
+    Archive { output: PathBuf },
+    /// Remove conversations, history and audit records.
+    Forget {
+        #[arg(long)]
+        everything: bool,
+    },
+    /// List, search, correct or remove local memories.
+    Memory(memory::Memory),
+    /// Show removal instructions or clear the local sign-in.
+    Uninstall {
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        purge_state: bool,
+    },
     /// Show, set, or reset the gateway for the next login.
     Server {
         url: Option<String>,
@@ -28,7 +59,7 @@ enum Action {
         reset: bool,
     },
 }
-pub struct Reply {
+struct Reply {
     code: u8,
     human: String,
     data: Value,
@@ -72,6 +103,25 @@ impl Reply {
         ExitCode::from(self.code)
     }
 }
+fn dispatch(args: Args, agent: bool) -> Result<Reply> {
+    let mut p = Profile::open().map_err(anyhow::Error::msg)?;
+    match args.action {
+        Action::Server { url, reset } => p
+            .server_command(url.as_deref(), reset)
+            .map_err(anyhow::Error::msg),
+        Action::Tools => Ok(tools::listing(&p, args.read_only)),
+        Action::Trust { remove } => storage::trust(&p, remove.as_deref(), None),
+        Action::Memory(opts) => opts.run(&p, agent),
+        Action::Archive { output } => storage::archive(&p, &output),
+        Action::Forget { everything } => storage::forget(&p, everything),
+        Action::Uninstall { yes, purge_state } => storage::uninstall(
+            &p,
+            yes,
+            purge_state,
+            "Remove the standalone jarvis-rs executable.",
+        ),
+    }
+}
 fn main() -> ExitCode {
     let mut raw: Vec<_> = env::args_os().skip(1).collect();
     let agent = raw.iter().any(|a| a == "--agent")
@@ -96,10 +146,12 @@ fn main() -> ExitCode {
             .emit(head, agent);
         }
     };
-    let result = Profile::open().and_then(|mut p| match args.action {
-        Action::Server { url, reset } => p.server_command(url.as_deref(), reset),
-    });
-    result
-        .unwrap_or_else(|e| Reply::error(1, e))
-        .emit(head, agent)
+    let name = raw
+        .iter()
+        .filter_map(|arg| arg.to_str())
+        .find(|arg| !arg.starts_with('-'))
+        .unwrap_or(head);
+    dispatch(args, agent)
+        .unwrap_or_else(|e| Reply::error(1, e.to_string()))
+        .emit(name, agent)
 }
