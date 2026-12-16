@@ -7,6 +7,36 @@ use tempfile::TempDir;
 
 const SESSION: &str = "012345abcdef";
 
+#[cfg(unix)]
+#[test]
+fn concurrent_first_open_has_one_lock_holder_and_only_busy_peers() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = jarvis_local::ProfileDir::open(root.path(), false).unwrap();
+    let start = std::sync::Barrier::new(8);
+    let results = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    dir.lock_file("sessions.lock")
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    for err in results.iter().filter_map(|result| result.as_ref().err()) {
+        assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}");
+    }
+    let first = dir.metadata("sessions.lock").unwrap();
+    drop(results);
+    let _next = dir.lock_file("sessions.lock").unwrap();
+    assert_eq!(dir.metadata("sessions.lock").unwrap().id, first.id);
+}
+
 struct Fixture {
     _tmp: TempDir,
     root: PathBuf,

@@ -270,18 +270,27 @@ impl Dir {
 
     pub fn lock_file(&self, name: &str) -> io::Result<File> {
         #[cfg(unix)]
-        let file: File = at::openat(
-            &self.file,
-            name,
-            OFlags::CREATE
-                | OFlags::NOFOLLOW
+        let file: File = {
+            let flags = OFlags::NOFOLLOW
                 | OFlags::NONBLOCK
                 | OFlags::CLOEXEC
                 | OFlags::APPEND
-                | OFlags::RDWR,
-            Mode::from_raw_mode(0o600),
-        )?
-        .into();
+                | OFlags::RDWR;
+            // On Darwin, concurrent openat(O_CREAT) calls on a new name can
+            // return ENOENT. Elect one creator and open its file for peers.
+            match at::openat(
+                &self.file,
+                name,
+                flags | OFlags::CREATE | OFlags::EXCL,
+                Mode::from_raw_mode(0o600),
+            ) {
+                Err(rustix::io::Errno::EXIST) => {
+                    at::openat(&self.file, name, flags, Mode::empty())?
+                }
+                result => result?,
+            }
+            .into()
+        };
         #[cfg(windows)]
         let file = OpenOptions::new()
             .read(true)

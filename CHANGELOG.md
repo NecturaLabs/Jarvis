@@ -24,6 +24,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The native Windows installer selects the launcher for the host CPU even
   when run from an emulated shell.
+- On macOS, simultaneous first saves of terminal history now share a single
+  lock file.
 - The Rust terminal shows CPU and memory use on Windows, plus graphics
   readings when available. On WSL it labels guest readings separately.
 - The Rust terminal keeps the project name visible in narrow windows and

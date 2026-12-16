@@ -85,8 +85,9 @@ the CLI reports the conflict and leaves the newer conversation on disk.
 
 Only the current sign-in can reopen a native conversation. A Python terminal
 conversation without an account binding stays readable in its original
-project and binds to the current sign-in on its first native save. Python
-can read the new draft history and ignores its account markers. Avoid sharing
+project and binds to the current sign-in on its first native save.
+Simultaneous first saves of terminal history share a single lock file.
+Python can read the new draft history and ignores its account markers. Avoid sharing
 a profile between people. The editor keeps up to 200 closed conversations
 and applies the configured privacy retention period.
 
