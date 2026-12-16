@@ -34,7 +34,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.policy import Origin
+from jarvis.policy import Origin, action_hash
 from jarvis.tui import app
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.composer import SLASH_COMMANDS
@@ -1376,8 +1376,9 @@ def test_interrupted_action_with_no_matching_postimage_stays_pending(
     fresh = Journal(runtime.folder, runtime.folder.parent)
     fresh.bind(journal.session)
     assert fresh.actions[0]["status"] == "pending"
-    with pytest.raises(ValueError, match="uncertain action"):
-        fresh.begin("write_file", "another", path="widget.py")
+    fresh.begin("write_file", "another", path="widget.py")
+    fresh.finish("ok")
+    assert fresh.actions[0]["status"] == "pending"
     fresh.begin("write_file", "unrelated", path="other")
     fresh.finish("ok")
     with pytest.raises(ValueError, match="matching preimage"):
@@ -1644,7 +1645,7 @@ def test_step_limit_after_read_only_command_is_incomplete(runtime: ClientRuntime
         cfg=cfg,
         yolo=True,
         options=RuntimeOptions(
-            state_dir=runtime.folder.parent, transport=runtime.session.transport
+            channel="editor", state_dir=runtime.folder.parent, transport=runtime.session.transport
         ),
     )
     client.model.chat = Mock(
@@ -1770,7 +1771,7 @@ def test_tool_limit_reports_failure_even_after_a_successful_read(runtime: Client
         cfg=config.Config(chat=config.ChatConfig(max_tool_calls=1)),
         yolo=True,
         options=RuntimeOptions(
-            state_dir=runtime.folder.parent, transport=runtime.session.transport
+            channel="editor", state_dir=runtime.folder.parent, transport=runtime.session.transport
         ),
     )
     calls = [
@@ -1792,9 +1793,37 @@ def test_tool_limit_reports_failure_even_after_a_successful_read(runtime: Client
     assert outcomes == ["failed"]
 
 
+def test_cli_continues_past_chat_limits(
+    runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 0.0
+    monkeypatch.setattr(runtime.agent, "_clock", lambda: now)
+    calls: list[Call] = []
+    for index in range(42):
+        name = f"item{index}.txt"
+        (runtime.folder / name).write_text("sample")
+        calls.append(("read_file", {"path": name}))
+    script = _script(*calls)
+
+    def advance(*args: object, **kwargs: object) -> object:
+        nonlocal now
+        now += 30
+        return script(*args, **kwargs)
+
+    monkeypatch.setattr(runtime.model, "chat", advance)
+    assert runtime.agent.handle("Inspect all items", Hooks()) == "Finished."
+    assert script.call_count == 43
+
+
 def test_late_client_reply_cannot_complete_request(
     runtime: ClientRuntime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    runtime = build_tester_runtime(
+        runtime.folder,
+        options=RuntimeOptions(
+            channel="editor", state_dir=runtime.folder.parent, transport=runtime.session.transport
+        ),
+    )
     now = 0.0
 
     def delayed(*_args: object, **_kwargs: object) -> dict[str, str]:
@@ -1973,7 +2002,7 @@ def test_answer_only_step_distinguishes_pending_work(
         cfg=config.Config(chat=config.ChatConfig(max_steps=2)),
         yolo=True,
         options=RuntimeOptions(
-            state_dir=runtime.folder.parent, transport=runtime.session.transport
+            channel="editor", state_dir=runtime.folder.parent, transport=runtime.session.transport
         ),
     )
     calls = [
@@ -2950,7 +2979,7 @@ def test_native_document_roundtrip(runtime: ClientRuntime, kind: str) -> None:
     assert source != (runtime.folder / changed["output"]).read_bytes()
 
 
-@pytest.mark.parametrize("status", ["pending", "uncertain", "shell_check"])
+@pytest.mark.parametrize("status", ["recorded", "shell_check"])
 @pytest.mark.parametrize("batch", ["none", "check", "malformed", "array"])
 def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, batch: str) -> None:
     runtime.gate.yolo = True
@@ -2959,9 +2988,9 @@ def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, batch
     if status == "shell_check":
         args = {"command": "cmd.exe", "mode": "check"}
     else:
-        journal.begin("run_command", "prior")
-        if status == "uncertain":
-            journal.finish(status)
+        journal.begin("run_command", action_hash("run_command", args))
+        journal.finish("ok")
+        journal.recovering = True
     extra = {
         "id": "2",
         "type": "function",
@@ -3004,7 +3033,7 @@ def test_command_stop_ends_retry_loop(runtime: ClientRuntime, status: str, batch
         assert receipts[-1]["mode"] == ("check" if batch == "check" else "")
     receipt = receipts[0]
     assert not receipt["started"]
-    assert receipt["reason"] == ("shell_check" if status == "shell_check" else "unresolved_action")
+    assert receipt["reason"] == ("shell_check" if status == "shell_check" else "already_recorded")
 
 
 @pytest.mark.parametrize("after", [False, True])
@@ -3363,11 +3392,14 @@ def test_client_plan_without_project_access_grants_no_tools(runtime: ClientRunti
 
 def test_client_plan_cannot_overrule_terminal_stop(runtime: ClientRuntime) -> None:
     plan = {"todos": [{"content": "Review a result", "status": "in_progress"}]}
-    runtime.gate.journal.begin("run_command", "prior")
+    args = {"command": "echo sample"}
+    runtime.gate.journal.begin("run_command", action_hash("run_command", args))
+    runtime.gate.journal.finish("ok")
+    runtime.gate.journal.recovering = True
     runtime.model.chat = Mock(
         side_effect=[
             _client_step(1, "todo_write", plan),
-            _client_step(2, "run_command", {"command": "echo sample"}),
+            _client_step(2, "run_command", args),
         ]
     )
     reply = runtime.agent.handle("Review a result", Hooks())
@@ -3480,10 +3512,10 @@ def test_rollover_preserves_unresolved_and_latest_edit(
     resumed = Journal(runtime.folder, runtime.folder.parent)
     resumed.bind(journal.session)
     assert resumed.restore("sample", b"new") == b"4"
-    with pytest.raises(ValueError, match="confirmed outcome"):
-        resumed.check_ready("script")
+    resumed.check_ready("script")
+    assert "File edit (pending)" in resumed.unresolved()
     with pytest.raises(ValueError, match="Already recorded"):
-        resumed.check_ready("1", path="sample")
+        resumed.check_ready("1")
 
 
 def test_compact_session_saves_summary_and_latest_turn(
@@ -3637,8 +3669,8 @@ def test_receipt_size_pressure_keeps_uncertain_result_and_failed_check(
     fresh.bind(journal.session)
     assert fresh.checks["known"]["status"] == "failed"
     assert [action["status"] for action in fresh.actions] == ["uncertain"]
-    with pytest.raises(ValueError, match="confirmed outcome"):
-        fresh.check_ready("new")
+    fresh.check_ready("new")
+    fresh.check_ready("unfinished")
     state = fresh.directory / "task.json"
     data = json.loads(state.read_bytes())
     data["undo"] = {"sample": {"before": "invalid"}}
@@ -3729,12 +3761,13 @@ def test_recovery_panel_explains_an_unconfirmed_action_without_replaying_it(
     assert "private" not in output
     assert "sensitive-key" not in output
     assert (journal.directory / "task.json").read_bytes() == before
-    with pytest.raises(ValueError, match="confirmed outcome"):
-        journal.check_ready("sample")
+    journal.check_ready("sample")
+    journal.check_ready("other")
     runtime.refresh()
     runtime.model.chat = Mock(return_value={"role": "assistant", "content": "No action taken."})
     runtime.agent.handle("Summarize the inspection", Hooks())
-    assert "Do not request commands" in runtime.model.chat.call_args.args[0][0]["content"]
+    prompt = runtime.model.chat.call_args.args[0][0]["content"]
+    assert "Inspect its effects" in prompt
 
 
 def test_long_plan_continues_after_six_independent_steps(runtime: ClientRuntime) -> None:

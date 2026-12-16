@@ -7,8 +7,9 @@ The host searches the web and Reddit, reads pages and retrieves archived Reddit 
 It also handles sign-in, usage and remote workspace
 requests. Voice features send microphone audio and reply text for processing. Spotify actions use the signed-in account’s grant. The gateway forwards model calls to Strata and keeps your key on your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
 
-Chat deadlines include time asleep on Linux. On Windows and macOS, chat uses the system monotonic
-clock, which may pause during sleep.
+The terminal and `jarvis -p` have no overall time, step or tool-call limit.
+Esc cancels the current request. On your next turn Jarvis checks the interrupted
+work, cleans up its own partial changes as needed and follows your latest direction.
 
 ## What you do once
 
@@ -138,10 +139,8 @@ may already have run, and a process that detached from its shell may still be ru
 
 ## Reading CLI results
 
-`jarvis --agent -p` reports how the request ended in `outcome`. Running out of
-time, steps or tool calls fails the request even if earlier commands succeeded.
-Each model call uses `coding.request_timeout_s` (600 seconds by default) within
-the remaining request time. The shell has its own timeout.
+`jarvis --agent -p` reports how the request ended in `outcome`. Each model call
+uses `coding.request_timeout_s` (600 seconds by default). The shell has its own timeout.
 
 Each entry in `tool_outcomes` identifies an attempt by ID and operation. Inspect
 `started`, `outcome`, `source` and `reason` to distinguish a refused operation
@@ -194,8 +193,7 @@ Jarvis cannot retry the command during this request.
 
 Use `/recovery` to see counts of pending and uncertain actions in this
 session. A pending action has no final receipt. An uncertain action may have
-run. Both block commands and checks (`unresolved_action`). Inspect the
-earlier results independently. Neither `/compact` nor `/recovery` clears
+run. These records allow retries. Check what changed first to avoid doing work twice. Neither `/compact` nor `/recovery` clears
 these records. For `already_recorded`, check the existing
 result. The CLI makes room for new actions by compacting older receipts automatically.
 It retains unresolved actions, protection against repeated work and the latest

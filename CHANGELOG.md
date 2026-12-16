@@ -12,7 +12,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   tools now work on systems without ONNX Runtime. The installer checks
   saved sign-ins and prints the command path and how to recover from a failed login.
 - CLI updates reuse unchanged dependencies and remove unused releases
-  after open sessions close. Builds from shallow checkouts can now update.
+  after open sessions close. Shallow builds need the full release commit count.
 
 - Jarvis distinguishes overall CPU load from the programs using the most
   CPU. The tool benchmark now returns ranked programs for unnamed searches.
@@ -766,6 +766,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
+
+- The Python CLI can retry interrupted actions. After cancellation, Jarvis
+  checks what changed and follows your latest request.
+- Terminal and one-shot requests no longer stop at a fixed time, step or tool
+  count. The CLI shows the release commit count as its build number.
 
 - A terminal turn can finish while its final redraw is being scheduled. The worker now
   drops that redraw if the terminal event loop has already shut down.

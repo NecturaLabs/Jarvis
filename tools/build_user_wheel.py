@@ -15,7 +15,7 @@ import hashlib
 import json
 import os
 import re
-import time
+import subprocess
 import tomllib
 import zipfile
 from datetime import UTC, datetime
@@ -88,12 +88,19 @@ def _pins(packages: dict[str, _Package], roots: list[dict[str, str]]) -> list[st
 
 
 def release_number() -> int:
-    """Use a publisher sequence or UTC build seconds, independent of checkout depth.
+    """Count commits reachable from the release, accepting a count from a full checkout.
 
     Raises:
         ValueError: the number is outside the range supported by existing clients.
     """
-    number = int(os.environ.get("JARVIS_BUILD_NUMBER", str(int(time.time()))))
+    supplied = os.environ.get("JARVIS_BUILD_NUMBER")
+    if supplied is None:
+        git = ["git", "-C", str(REPO)]
+        shallow = subprocess.check_output([*git, "rev-parse", "--is-shallow-repository"], text=True)
+        if shallow.strip() != "false":
+            raise ValueError("Set JARVIS_BUILD_NUMBER from a full checkout or fetch full history.")
+        supplied = subprocess.check_output([*git, "rev-list", "--count", "HEAD"], text=True)
+    number = int(supplied)
     if not 0 < number < 10**10:
         raise ValueError("JARVIS_BUILD_NUMBER must be a positive integer below 10 billion.")
     return number
@@ -176,7 +183,7 @@ def build_wheel(
     if update_source and not re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]+)?", update_source):
         raise ValueError("Expected an HTTPS installer origin.")
     if build_number is None:
-        build_number = release_number() if update_source else 0
+        build_number = release_number()
     files = _collect_sources(_render_build_info(server_url, update_source, build_number))
     files.append(("jarvis/voice_client/packages.json", voice))
     if update_source:

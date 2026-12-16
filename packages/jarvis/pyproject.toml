@@ -1,6 +1,6 @@
 [project]
 name = "jarvis"
-version = "0.1.0"
+version = "0.1.1"
 description = "Cross-platform Jarvis CLI: inline terminal agent, local workspace tools, gateway Spotify, and VAD-gated voice."
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]

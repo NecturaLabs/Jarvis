@@ -20,7 +20,7 @@ def temperature(cfg: config.Config) -> float | None:
 
 
 def settings(cfg: config.Config, effort: config.Effort) -> config.ChatConfig:
-    """Use coding output and reasoning allowances without raising tool or time limits."""
+    """Use coding output and reasoning allowances for all client channels."""
     coding = cfg.coding.chat
     return cfg.chat.model_copy(
         update={

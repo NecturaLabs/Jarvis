@@ -6,6 +6,7 @@ import argparse
 from typing import Final
 
 from jarvis import __version__, config
+from jarvis.client import build_info
 from jarvis.longterm import cli as memory_cli
 
 REMOVED_CHAT_TIP: Final = (
@@ -14,13 +15,18 @@ REMOVED_CHAT_TIP: Final = (
 )
 
 
+def display_version() -> str:
+    """Show the release commit count for packaged clients."""
+    return f"b{build_info.BUILD_NUMBER}" if build_info.BUILD_NUMBER else __version__
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the `jarvis` user CLI parser (zero host/owner-only commands)."""
     parser = argparse.ArgumentParser(
         prog="jarvis",
         description="Jarvis cross-platform CLI and inline terminal UI.",
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {display_version()}")
     parser.add_argument(
         "--agent",
         action="store_true",
