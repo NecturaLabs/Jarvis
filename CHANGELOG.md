@@ -6,6 +6,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ## [Unreleased]
 
+### Added
+
+- A separate Rust client build can inspect or change the gateway for the next login.
+  The existing Python installer and commands remain available.
+
 ### Changed
 
 - The CLI installs voice packages on first use. Text chat, ACP and document
