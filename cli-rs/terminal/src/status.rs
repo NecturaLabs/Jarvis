@@ -72,12 +72,25 @@ pub(crate) fn banner(data: &Value, w: usize) -> Vec<Row> {
                 .map(|rel| std::path::Path::new("~").join(rel))
         })
         .unwrap_or_else(|| folder.to_path_buf());
-    let display = display.to_string_lossy();
+    // Keep the project visible before spending columns on the label or its parents.
+    let folder_logo = "  ▀█▀█▀  ";
+    let room = w.saturating_sub(if show { cells(folder_logo) } else { 0 });
+    let mut directory = display.to_string_lossy();
+    let mut label = "Working Directory: ";
+    if cells(label) + cells(&directory) > room {
+        label = "Folder: ";
+        if cells(label) + cells(&directory) > room
+            && display.components().count() > 1
+            && let Some(name) = display.file_name()
+        {
+            directory = format!("…{}{}", std::path::MAIN_SEPARATOR, name.to_string_lossy()).into();
+        }
+    }
     let mut rows = vec![];
     for (logo, key, value) in [
         ("  ▄███▄  ", "Version: ", version.as_str()),
         (" ▐█ ▄ █▌ ", "Model: ", model.as_str()),
-        ("  ▀█▀█▀  ", "Working Directory: ", display.as_ref()),
+        (folder_logo, label, directory.as_ref()),
     ] {
         let mut row = Row::new(if show { logo } else { "" }, Ink::Cyan);
         row.push(&fit(key, w.saturating_sub(row.width)), Ink::Plain);

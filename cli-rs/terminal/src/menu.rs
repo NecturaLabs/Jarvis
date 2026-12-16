@@ -640,16 +640,23 @@ impl Config {
             rows.extend(body.into_iter().skip(self.selected).take(self.room));
         }
         if h >= 2 {
+            let compact = |label: &'static str, keys| if cells(label) <= w { label } else { keys };
             let (keys, short) = if self.tab != 1 {
                 ("R refresh  ESC close  ←→ section  ↑↓ scroll", "←→ ↑↓ R ESC")
             } else if self.editing.is_some() {
                 ("↑↓ move  ENTER select  ← back", "↑↓ ENTER ←")
             } else if self.heading {
-                ("←→ section  ↓ items  / search  ESC close", "←→ ↓ / ESC")
+                (
+                    "←→ section  ↓ items  / search  ESC close",
+                    compact("←→ tabs  ↓ items  / search  ESC", "←→ ↓ / ESC"),
+                )
             } else if self.searching {
                 ("ESC clear  ↑↓ move  ENTER select", "↑↓ ENTER ESC")
             } else {
-                ("↑↓ move  → open  / search  ESC close", "↑↓ → / ESC")
+                (
+                    "↑↓ move  → open  / search  ESC close",
+                    compact("↑↓ move  → open  / search  ESC", "↑↓ → / ESC"),
+                )
             };
             let mut range = String::new();
             if self.tab != 1 && self.last > 0 {

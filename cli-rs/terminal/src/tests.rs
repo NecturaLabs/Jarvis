@@ -1707,3 +1707,33 @@ fn busy_footer_keeps_the_capture_indicator_visible() {
         }
     }
 }
+
+#[test]
+fn narrow_banner_keeps_the_project_name_and_wide_banner_shows_the_path() {
+    let data = json!({"folder":"work/long-parent-directory/東京-project","model":"Fixture","effort":"high"});
+    for width in [25, 32, 38, 39, 48, 80] {
+        let line = status::banner(&data, width)[2].text();
+        assert!(line.ends_with("東京-project"), "{width}: {line}");
+        assert!(cells(&line) <= width);
+        if width == 80 {
+            assert!(line.contains("work/long-parent-directory/東京-project"));
+        }
+    }
+}
+
+#[test]
+fn settings_keep_key_actions_readable_at_thirty_two_columns() {
+    let mut config = menu::Config::new(1);
+    let data = json!({"effort":"high"});
+    let keys = config.draw(&data, 32, 8).pop().unwrap().text();
+    assert!(
+        keys.contains("↓ items") && keys.contains("/ search") && keys.contains("ESC"),
+        "{keys}"
+    );
+    config.key(KeyEvent::new(K::Down, M::NONE), &data);
+    let keys = config.draw(&data, 32, 8).pop().unwrap().text();
+    assert!(
+        keys.contains("→ open") && keys.contains("/ search") && keys.contains("ESC"),
+        "{keys}"
+    );
+}

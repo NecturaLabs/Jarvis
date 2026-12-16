@@ -22,6 +22,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The Rust terminal keeps the project name visible in narrow windows and
+  labels the settings shortcuts when space permits.
 - The Rust preview refreshes the context estimate after `/compact` and counts
   the summary. Memory listings respect the selected time zone on Windows.
   The standalone listener reports failed transcriptions while it keeps listening.

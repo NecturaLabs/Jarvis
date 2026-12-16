@@ -2,6 +2,11 @@
 
 Call `jarvis_terminal::run(initial, tx, rx)` on the thread that owns stdin and stdout. Run the core on a separate thread and send terminal events through `rx`. No other writer should print to the terminal during this call. The terminal stays in the normal screen buffer. It releases the current conversation to scrollback on exit. Dropping the core sender ends the interactive loop.
 
+On narrow terminals the header shortens the directory label before hiding
+parent folders. The final folder name stays visible when it fits. Settings
+show the keyboard actions that fit on the last line. Press ↓ to focus the
+list, → to open an item and Esc to return.
+
 ## Initial state and status updates
 
 Pass a JSON object with `version`, `build`, `date`, `model`, `folder`, `effort`, `mode`, `title`, `session_id`, `history`, `slash_commands`, `voice` and `time_format`. A `status` event updates the supplied fields. Omit unchanged fields, especially `history`.
