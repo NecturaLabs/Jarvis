@@ -32,6 +32,8 @@ struct Request {
 }
 
 fn receive(socket: &TcpStream) -> Request {
+    // Winsock can propagate the nonblocking listener mode to accepted connections.
+    socket.set_nonblocking(false).unwrap();
     socket.set_read_timeout(Some(WAIT)).unwrap();
     let mut reader = BufReader::new(socket);
     let mut request = String::new();

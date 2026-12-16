@@ -11,6 +11,6 @@ if [[ ${target} == *-linux-musl ]]; then
 fi
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --target "${target}" -- -D warnings
-cargo test --locked --workspace --target "${target}"
+cargo test --locked --workspace --no-fail-fast --target "${target}" -- --test-threads=1
 cargo check --locked --target "${target}" -p jarvis-rs --no-default-features
 bash fixture-releases.sh "${target}" dist
