@@ -3099,12 +3099,14 @@ def test_chain_runs_direct_steps_with_one_exact_approval(
     assert runtime.gate.journal.actions[-1]["status"] == "failed"
 
 
-@pytest.mark.parametrize("mode", ["shell", "check"])
-def test_credential_input_never_reaches_a_command_or_approval(
-    runtime: ClientRuntime, mode: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("mode", "editor"), [("check", False), ("shell", True)])
+def test_credential_input_stays_blocked_for_checks_and_editors(
+    runtime: ClientRuntime, mode: str, editor: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     confirm = Mock(return_value="y")
     runtime.gate.confirm_command = confirm
+    if editor:
+        runtime.gate.editor_action = confirm
     run = Mock(return_value=Result("unexpected"))
     monkeypatch.setattr("jarvis.client.gate._run_command", run)
     op = runtime.registry.get("run_command")
@@ -3116,6 +3118,64 @@ def test_credential_input_never_reaches_a_command_or_approval(
     assert "private-fixture" not in result.text
     confirm.assert_not_called()
     run.assert_not_called()
+
+
+@pytest.mark.parametrize("approval", ["yes", "no", "yolo"])
+def test_terminal_shell_uses_normal_approval(
+    runtime: ClientRuntime, approval: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = "sudo pacman -Syu"
+    confirm = Mock(return_value=approval)
+    runtime.gate.confirm_command = confirm
+    runtime.gate.yolo = approval == "yolo"
+    run = Mock(return_value=Result("completed", exit_code=0, dispatched=True))
+    monkeypatch.setattr("jarvis.client.gate._run_command", run)
+    op = runtime.registry.get("run_command")
+    assert op
+    result = op.run({"command": command})
+    if approval == "yolo":
+        confirm.assert_not_called()
+    else:
+        confirm.assert_called_once_with(command)
+    if approval == "no":
+        assert not result.ok
+        run.assert_not_called()
+    else:
+        assert result.ok
+        assert result.dispatched
+        run.assert_called_once()
+        assert run.call_args.args[0] == command
+        assert result.text == "completed"
+
+
+@pytest.mark.parametrize("approval", ["ask", "session", "yolo"])
+def test_sensitive_shell_output_is_hidden_without_blind_approval(
+    runtime: ClientRuntime, approval: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = "echo private-fixture | sudo -S true"
+    confirm = Mock(return_value="yes")
+    runtime.gate.confirm_command = confirm
+    runtime.gate.yolo = approval == "yolo"
+    runtime.gate.allow_all = approval == "session"
+    runtime.gate.on_output = Mock()
+    run = Mock(return_value=Result("private-fixture", exit_code=0, dispatched=True))
+    monkeypatch.setattr("jarvis.client.gate._run_command", run)
+    op = runtime.registry.get("run_command")
+    assert op
+    result = op.run({"command": command})
+    confirm.assert_not_called()
+    assert "private-fixture" not in result.text
+    if approval == "ask":
+        assert result.reason == "credential_input"
+        assert not result.dispatched
+        run.assert_not_called()
+    else:
+        assert result.ok
+        assert result.dispatched
+        assert result.exit_code == 0
+        run.assert_called_once()
+        assert run.call_args.args[0] == command
+        assert run.call_args.kwargs["on_output"] is None
 
 
 @pytest.mark.parametrize("name", ["cmd.exe", 'powershell.exe -Command "$example"'])

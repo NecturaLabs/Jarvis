@@ -184,8 +184,11 @@ A skipped call can be a duplicate or a shell submitted as a direct check.
 The CLI labels direct executable checks **Check** and shell commands **Shell**.
 Join direct checks with `&&` to run them in order under one approval. The
 first failed step stops the sequence. Shell pipelines provide a shell exit
-status only. Jarvis blocks password input to sudo in tool calls and `!` commands.
-Keep passwords out of commands and chat.
+status only. In YOLO or an already-approved session, a terminal Shell call
+with possible sudo password input can run. Jarvis hides the command in
+receipts and hides its output. It does not ask you to approve a hidden
+command. Direct checks, editor calls and `!` commands still refuse sudo
+password input. Keep passwords out of commands and chat.
 A shell interpreter submitted as a direct check returns `shell_check` before
 anything starts. The request counts as failed. If tasks remain open, Jarvis can
 inspect files and report what it could not verify. Otherwise the request ends.

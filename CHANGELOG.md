@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Python CLI 0.1.2 no longer mistakes program flags such as `pacman -Syu` for
+  sudo's own flags. Shell calls with possible sudo password input no longer
+  stop in YOLO or an already-approved session. Jarvis hides their output;
+  it still won't ask for approval without showing the command.
+
 - The CLI installs voice packages on first use. Text chat, ACP and document
   tools now work on systems without ONNX Runtime. The installer checks
   saved sign-ins and prints the command path and how to recover from a failed login.
