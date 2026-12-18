@@ -43,6 +43,7 @@ from jarvis_host.webchat.turn_memory import (
     snapshot_turn,
 )
 from jarvis_host.webchat.usage import Spent
+from jarvis_host.webchat.verification import without_echoes
 from jarvis_host.webchat.videos import VideoRelay
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
 
@@ -509,7 +510,7 @@ def build_hooks(  # ruff: ignore[too-many-parameters] - what a request relays to
         _emit_progress_step(info, deliver)
 
     hooks = Hooks(
-        preview=preview,
+        preview=lambda text: preview(without_echoes(text)),
         recorded=_recorded,
         progress=_progress if on_step is not None else None,
         call_shown=(lambda info: _relayed(operations.call(info))) if on_step is not None else None,
@@ -774,10 +775,11 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
     at ("" for the config's, `effort_limits`), and `steers` the words typed while it runs.
     `videos` says the server watches videos for the worker (`watch_video`, `media.watch.RELAY`).
     `mode` is the chat's mode, which the request starts in; the model moves it with
-    `switch_model` (where `[coding.chat] auto` allows), and `on_mode` hears each switch. Only coding
-    mode has the workspace shell (`workspace_shell`). `limits` are the budgets the server sent
-    for `[chat]` and `[coding.chat]` (`apply_limits`); the request runs under them, not under
-    limits of its own. `resume` is the checkpoint of a run a restart cut, which this request goes
+    `switch_model` (where `[coding.chat] auto` allows), and `on_mode` hears each switch. Either
+    mode uses the same sandboxed shell when available (`workspace_shell`). `limits` are the
+    server budgets for `[chat]` and `[coding.chat]` (`apply_limits`); the request runs under
+    them, not under limits of its own. `resume` is the checkpoint of a run a restart cut,
+    which this request goes
     on from. `turns` is the model's turn each model call runs inside, and `report` takes the
     meter, compaction and checkpoint lines (`build_hooks`); the todo list is reported as it
     changes. `window` is the context the model server serves (`served_window`), which the request
@@ -860,6 +862,7 @@ def answer(  # ruff: ignore[too-many-parameters] - one request and profile capab
         ),
         web_checks=proof.guidance,
         web_owner=web_owner,
+        web_workspace_shell=workspace_shell,
         conversation_mode="coding" if mode == "coding" else "normal",
         mode_changed=on_mode or (lambda _mode: None),
     )

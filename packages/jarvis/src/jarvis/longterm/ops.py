@@ -174,13 +174,14 @@ class MemoryOps:
 
     # --- recall -----------------------------------------------------------------------------
 
-    def recall(self, words: str) -> Recalled:
+    def recall(self, words: str, *, include_outside: bool = True) -> Recalled:
         """Return what bears on the owner's `words`, as a note to follow them in the request.
 
-        A store that cannot be read gives nothing and is logged: a request never fails over it.
+        Exclude outside-derived rows before rendering when the caller disables them. A store
+        that cannot be read gives nothing and is logged.
         """
         try:
-            found = self._store.recall(words)
+            found = self._store.recall(words, include_outside=include_outside)
         except StoreError:
             log.warning("long-term memory could not be read for a request", exc_info=True)
             return Recalled()

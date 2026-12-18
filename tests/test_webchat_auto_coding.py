@@ -11,8 +11,9 @@ import httpx
 import pytest
 from test_web_browser import FakeAgentBrowser, FakeProxy, Page, Timers
 
-from jarvis import config, operations
+from jarvis import config, operations, paths
 from jarvis.config import ModelConfig
+from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis.operations import (
     Operation,
@@ -29,7 +30,7 @@ from jarvis_host.media import watch
 from jarvis_host.pc.files import FileOps
 from jarvis_host.web.browser import Browser
 from jarvis_host.web.inspection import Observation
-from jarvis_host.webchat import sandbox, worker
+from jarvis_host.webchat import sandbox, shell, worker
 from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.steps import OperationSteps
@@ -2288,3 +2289,57 @@ def test_normal_change_cannot_regain_write_after_file_prose_by_switching(
     )
     worker.answer(model, [], "Build and update my project.", lambda _: None, workspace_shell=True)
     assert operations_seen == [{"command": "bash build.sh", "read_only": True}]
+
+
+@pytest.mark.parametrize("deliberate", [False, True])
+def test_workspace_shell_skips_only_automatic_outside_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, deliberate: bool
+) -> None:
+    workspace = tmp_path / "workspace"
+    _workspace(monkeypatch, workspace)
+    store = MemoryStore(paths.memory_file())
+    outside = "The user's echo hello task has an external example marker."
+    trusted = "The user prefers echo hello command output in English."
+    words = "Run echo hello."
+    assert store.save(outside, topics=["echo", "hello"], outside=True).status == "saved"
+    assert store.save(trusted, topics=["echo", "hello"], separate=True).status == "saved"
+
+    commands: list[str] = []
+
+    def run(command: str, *_args: object) -> Result:
+        commands.append(command)
+        return Result("Exit status 0.\nhello", Origin.SHELL)
+
+    monkeypatch.setattr(shell, "WORKSPACE", str(workspace))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _path: True)
+    monkeypatch.setattr(shell, "_run_in", run)
+    payloads: list[dict[str, Any]] = []
+    bash: tuple[str, dict[str, object]] = ("run_command", {"command": "echo hello"})
+    actions: list[tuple[str, dict[str, object]]] = (
+        [("memory_search", {"query": "echo hello"}), bash] if deliberate else [bash]
+    )
+    worker.answer(
+        _model(payloads, *actions, decision="COMMAND"),
+        [],
+        words,
+        lambda _: None,
+        workspace_shell=True,
+    )
+    first = str(payloads[0]["messages"])
+    assert trusted in first
+    assert outside not in first
+    shown = "\n".join(str(message.get("content", "")) for message in payloads[-1]["messages"])
+    assert (outside in shown) is deliberate
+    assert commands == ([] if deliberate else ["echo hello"])
+    rows = {row.text: row for row in store.newest()}
+    assert rows[trusted].recalled
+    assert not rows[outside].recalled
+
+
+def test_streamed_echoes_do_not_repeat_verified_step_status() -> None:
+    drafts: list[str] = []
+    preview = worker.build_hooks(drafts.append, None, None).preview
+    assert preview is not None
+    line = "**Verification** A command failed or stopped. See Steps for details."
+    preview(f"{line}\n\n{line} The command exited with status 1.")
+    assert drafts == ["The command exited with status 1."]

@@ -270,6 +270,10 @@ def test_the_tmp_folder_is_not_shown_edited_or_downloaded_as_workspace_files(
     assert archived == ["notes.txt"]
 
 
+def test_command_proxy_uses_a_bounded_dependency_transfer_budget() -> None:
+    assert shell.MAX_EGRESS_BYTES == 128 * 1024 * 1024
+
+
 @pytest.mark.local
 def test_curl_reaches_public_proxy_but_cannot_reach_host_loopback(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

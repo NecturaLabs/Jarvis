@@ -1,6 +1,7 @@
 """CLI workspace CRUD routes and hourly transfer limits (ADR 0061)."""
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -18,8 +19,8 @@ from jarvis.client.client import RemoteWorkspaceClient, TokenSession
 from jarvis.client.creds import Credentials
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
-from jarvis.model import StrataModel
-from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis.model import ModelStatus, StrataModel
+from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
 from jarvis_host.webchat.sandbox import Sandbox
@@ -148,6 +149,7 @@ def _running(tmp_path: Path) -> Generator[WorkspaceServer]:
             site,
             origin=origin,
             auth=DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store),
+            google=GoogleAuth("fixture", "fixture", f"{origin}{GoogleAuth.callback}", store),
         )
         thread = threading.Thread(target=srv.serve_forever, daemon=True)
         thread.start()
@@ -297,6 +299,112 @@ def test_cli_workspace_requires_bearer_and_isolates_accounts(ws_server: Workspac
         deleted = cli_a.post("/gateway/v1/workspace/delete", json={"path": "docs/renamed.txt"})
         assert deleted.status_code == 200
         assert deleted.json() == {"deleted": "docs/renamed.txt"}
+
+
+def _seed_unlinked_workspace(
+    ws_server: WorkspaceServer, path: str
+) -> tuple[Identity, str, str, str]:
+    google = Identity("google:fixture-workspace", "Linked A", email="linked-a@example.com")
+    ws_server.store.allow(google.email, permitted=True)
+    old_cookie = ws_server.store.grant(google)
+    assert old_cookie is not None
+    old_identity = ws_server.store.session(old_cookie)
+    assert old_identity is not None
+    assert old_identity.profile != ws_server.tester_a_profile
+    ws_server.site.terms().accept(old_identity.profile, TERMS_VERSION)
+    old_token = _signed_in(ws_server.site.computers(), old_identity.profile)
+
+    with ws_server.page(old_cookie) as old_page:
+        assert (
+            old_page.post(
+                "/api/files/create", json={"version": 2, "path": path, "content": "separate"}
+            ).status_code
+            == 200
+        )
+    return google, old_identity.profile, old_cookie, old_token
+
+
+def test_browser_chat_files_and_gateway_share_the_linked_accounts_workspace(
+    ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = "shared.txt"
+    renamed = "renamed.txt"
+    worker_profiles: list[str] = []
+
+    def reply(sandbox: Sandbox, profile: Path, *_args: object, **_kwargs: object) -> str:
+        # Stand in for the isolated worker at its boundary, without a model or FUSE.
+        worker_profiles.append(profile.name)
+        folder = sandbox.workspaces.mount(profile.name)
+        if (folder / path).exists():
+            assert (folder / path).read_text() == "from Files"
+            (folder / path).write_text("from worker")
+        else:
+            assert (folder / renamed).read_text() == "from worker"
+        return "Workspace checked."
+
+    monkeypatch.setattr(Sandbox, "reply", reply)
+    monkeypatch.setattr(
+        StrataModel, "probe", lambda _model: ModelStatus(reachable=True, latency_ms=0)
+    )
+    monkeypatch.setattr(StrataModel, "chat", lambda *_args, **_kwargs: {"content": "Fixture chat"})
+    google, old_profile, old_cookie, old_token = _seed_unlinked_workspace(ws_server, path)
+
+    with ws_server.page(ws_server.tester_a_cookie) as page:
+        assert (
+            page.post(
+                "/api/files/create", json={"version": 2, "path": path, "content": "from Files"}
+            ).status_code
+            == 200
+        )
+        reply_stream = page.post("/api/send", json={"message": "Check file", "request": "a" * 32})
+        assert reply_stream.status_code == 200
+        assert any(
+            json.loads(line).get("type") == "done" for line in reply_stream.text.splitlines()
+        )
+        browser_file = page.get("/api/file", params={"path": path})
+        assert browser_file.json()["content"] == "from worker"
+
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        device_file = cli.get("/gateway/v1/workspace/file", params={"path": path})
+        assert device_file.json()["revision"] == browser_file.json()["revision"]
+        moved = cli.post(
+            "/gateway/v1/workspace/rename",
+            json={"path": path, "name": renamed, "revision": device_file.json()["revision"]},
+        )
+        assert moved.json()["path"] == renamed
+
+    # Link the synthetic identity; the OAuth callback has its own tests.
+    key = hashlib.sha256(ws_server.tester_a_cookie.encode()).hexdigest()
+    assert ws_server.store.link(key, google)
+    linked_cookie = ws_server.store.grant(google)
+    assert linked_cookie is not None
+    with ws_server.page(linked_cookie) as linked:
+        assert linked.get("/api/file", params={"path": path}).status_code == 404
+        assert linked.get("/api/file", params={"path": renamed}).json()["content"] == "from worker"
+        # No chat ID starts a fresh chat but must not change the profile or its workspace.
+        reply_stream = linked.post(
+            "/api/send", json={"message": "Check renamed file", "request": "b" * 32}
+        )
+        assert reply_stream.status_code == 200
+        assert any(
+            json.loads(line).get("type") == "done" for line in reply_stream.text.splitlines()
+        )
+    assert worker_profiles == [ws_server.tester_a_profile] * 2
+
+    with ws_server.page(old_cookie) as old_page:
+        assert old_page.get("/api/files").status_code == 401
+    with ws_server.cli(old_token) as old_cli:
+        denied = old_cli.get("/gateway/v1/workspace/files")
+        assert denied.status_code == 401
+        assert denied.json()["error"]["type"] == "invalid_token"
+    with ws_server.cli(ws_server.tester_b_token) as other_cli:
+        assert (
+            other_cli.get("/gateway/v1/workspace/file", params={"path": renamed}).status_code == 404
+        )
+
+    old_folder = ws_server.workspaces.mount(old_profile)
+    assert (old_folder / path).read_text() == "separate"
+    assert not (old_folder / renamed).exists()
 
 
 def test_cli_workspace_checks_standing(ws_server: WorkspaceServer) -> None:

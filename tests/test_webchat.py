@@ -632,3 +632,16 @@ def test_a_discord_email_change_onto_an_approved_email_joins_that_person(tmp_pat
     store.revoke_entry("discord", discord.principal)
     assert store.grant(google) is None
     assert store.list_access() == []
+
+
+def test_saved_chat_shows_one_verification_without_changing_history(tmp_path: Path) -> None:
+    chats = Chats(tmp_path / "profile" / "chat.sqlite3")
+    note = "**Verification** A command failed or stopped. See Steps for details."
+    chats.add("a", "Check", note, f"{note}\n\nCheck exited 1.\n\n{note}", 1)
+    shown = chats.get("a", with_images=True)
+    assert shown is not None
+    assert shown[1][0]["content"] == note
+    assert str(shown[1][1]["content"]).count(note) == 1
+    model = chats.get("a", with_memory=True)
+    assert model is not None
+    assert model[1][1]["content"] == "Check exited 1."

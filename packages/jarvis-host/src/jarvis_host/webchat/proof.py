@@ -33,6 +33,7 @@ from jarvis_host.webchat.edits import (
     scan,
 )
 from jarvis_host.webchat.steps import CATEGORIES
+from jarvis_host.webchat.verification import LABEL, without_echoes
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -798,6 +799,7 @@ class Proof:
 
     def finish(self, reply: str) -> str:
         """Make missing or stale evidence visible even if the answer claims completion."""
+        clean = without_echoes(reply)
         if not (
             self.active
             or self.record.unresolved
@@ -805,12 +807,12 @@ class Proof:
             or self.record.reviews
             or self.record.write_refused
         ):
-            return reply
+            return clean if clean or clean == reply else "There is no new verification result."
         rec = self.record
         if not rec.revision or scan(self.edits.root).stamp != rec.revision:
             self._invalidate()
         self._save()
-        return "**Verification** " + " ".join(self._notes()) + "\n\n" + reply
+        return LABEL + " ".join(self._notes()) + ("\n\n" + clean if clean else "")
 
     def _warnings(self) -> list[str]:
         rec = self.record

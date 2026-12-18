@@ -988,7 +988,12 @@ class MemoryStore:
             return found[offset : offset + limit]
 
     def recall(
-        self, words: str, limit: int = RECALL_ITEMS, chars: int = RECALL_CHARS
+        self,
+        words: str,
+        limit: int = RECALL_ITEMS,
+        chars: int = RECALL_CHARS,
+        *,
+        include_outside: bool = True,
     ) -> list[Memory]:
         """Return the few memories that clearly bear on `words`, and note they were used today.
 
@@ -996,7 +1001,8 @@ class MemoryStore:
         else gets nothing. Among equals, the memory used most lately and most often comes first.
         The work is bounded: the start of `words` is read (`RECALL_READ`) and its longest words
         looked up (`RECALL_WORDS`), and a memory must still share three in ten of all of them.
-        What comes back is what one reading of the file found and ranked.
+        What comes back is what one reading of the file found and ranked. With outside recall
+        disabled, outside-derived rows are neither returned nor marked as used.
         """
         words = words[:RECALL_READ]
         if not words.strip():
@@ -1029,6 +1035,8 @@ class MemoryStore:
                     if weight >= least and shared >= covers
                 ],
             )
+        if not include_outside:
+            found = [memory for memory in found if not memory.outside]
         found.sort(key=lambda memory: (-ranked[memory.id][0], -self._strength(memory), -memory.id))
         given: list[Memory] = []
         for memory in found[:limit]:

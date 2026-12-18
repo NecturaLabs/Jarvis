@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis Web shows one verification summary per reply instead of repeating it in chat.
+- Jarvis Web no longer automatically brings outside-derived memories into isolated workspace
+  requests. Explicit memory search still returns matching memories with their original source.
+
+- Jarvis Web allows up to 128 MiB of proxied transfers per Bash command, so ordinary
+  dependency downloads are less likely to be cut short. Network access is unchanged.
+
 - Jarvis Web can run requested workspace scripts without switching to Coding mode. A script can
   create its normal workspace outputs without authorizing separate file edits, and explicit
   read-only requests cannot write.

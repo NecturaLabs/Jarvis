@@ -17,6 +17,7 @@ from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, s
 from jarvis_host.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 from jarvis_host.webchat.steps import StepRow, read_trace
 from jarvis_host.webchat.turn_memory import clean_summary
+from jarvis_host.webchat.verification import without_echoes
 from jarvis_host.webchat.wire import read_todos
 
 if TYPE_CHECKING:
@@ -314,7 +315,9 @@ class Chats:
             for seq, message, reply in db.execute(
                 "SELECT seq, message, reply FROM turn WHERE chat = ? ORDER BY seq", (key,)
             ):
-                answer = Message(role="assistant", content=str(reply))
+                answer = Message(
+                    role="assistant", content=without_echoes(str(reply), keep_first=not with_memory)
+                )
                 if seq in images:
                     answer["reply_images"] = images[seq]
                 if seq in activity:

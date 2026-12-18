@@ -211,9 +211,12 @@ The intent check interprets the request; it is not exact-command authentication.
 Commands have limits for time (180 seconds by default;
 `--command-seconds` sets it, 1 to 3600), output and memory. A command is refused when the request
 itself read outside text before it (a web page, search results, a picture); what earlier requests of
-the chat read does not count, so asking again in a new message runs it. Proxy-aware commands such
-as curl can use public HTTP and HTTPS through a per-command proxy. The command has its own network namespace
-and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in a browser chat, see only the workspace and the
+the chat read does not count. In isolated workspace chat, automatic recall leaves out memories
+saved while reading outside text. Explicit memory search still returns them as outside text.
+Proxy-aware commands such as curl can use public HTTP and HTTPS through a per-command proxy,
+with a shared 128 MiB transfer limit across its connections. The command has its own network
+namespace and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in
+a browser chat, see only the workspace and the
 programs Web Chat offers (when installed under `/usr`): the shell and common command-line tools,
 Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, language formatters
 and linters, jq, curl and the Poppler PDF readers, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
@@ -308,9 +311,9 @@ mark. Use Download for other formats. The Files tab also supports revision-check
 
 All chats in a profile use the same workspace. A Web agent has to read an existing file
 through the last page before changing it. When the model first proposes a write or
-command, the worker checks the request with the same model, without tools, file contents
-or web results. It uses a temperature of zero for this decision, leaving reply settings
-alone. After you steer the request, the worker checks again before the next proposed
+command, the worker checks the request with the same model. The model returns a scope label only;
+the check cannot use workspace tools and does not see file contents or web results. It uses a
+temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
 action. Each check counts toward usage. An unclear or incomplete answer blocks the action.
 When you ask only to run checks, the command sees a read-only workspace and gets its
 own temporary folder. A file-only request cannot start a command. If a file change

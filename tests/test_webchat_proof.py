@@ -729,3 +729,30 @@ def test_readonly_steer_can_only_narrow_prelude_permission(tmp_path: Path) -> No
         with pytest.raises(OperationRefusedError):
             _invoke(turn, _result("write_file", Result("must not run")), path="notes")
     assert calls == [{"command": "bash build.sh"}, {"command": "bash build.sh", "read_only": True}]
+
+
+def test_reply_uses_only_current_server_verification(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    failure = Result("Exit status 1.", Origin.SHELL, ok=False, acted=True, exit_code=1)
+    with request_scope(foreign=False, words="Run the check."):
+        _invoke(turn, _result("run_command", failure), command="check")
+    stale = "**Verification** A command did not start. See Steps for the reason."
+    reply = turn.finish(f"{stale}\n\nThe check ran and failed.\n\n{stale}")
+    assert reply.count("**Verification**") == 1
+    assert reply.startswith("**Verification** A command failed or stopped.")
+    assert reply.endswith("The check ran and failed.")
+    assert turn.record.checks[0].state == "failed"
+
+
+def test_reply_does_not_echo_verification_on_unrelated_followup(tmp_path: Path) -> None:
+    stale = "**Verification** A command failed or stopped. See Steps for details."
+    reply = f"Example:\n\n````md\n```\n{stale}\n````\n\n{stale}\n\n{stale}"
+    assert _turn(tmp_path).finish(reply) == f"Example:\n\n````md\n```\n{stale}\n````"
+    normal = "**Verification** results for your payment are attached."
+    assert _turn(tmp_path, "b").finish(normal) == normal
+
+
+def test_verification_echo_on_same_line_does_not_remove_the_actual_answer(tmp_path: Path) -> None:
+    echoed = "**Verification** The command exited successfully. Other behavior remains unverified."
+    tail = "Your output is at build/report.json."
+    assert _turn(tmp_path).finish(f"{echoed} {tail}") == tail
