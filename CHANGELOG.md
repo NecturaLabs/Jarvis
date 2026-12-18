@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis Web treats requested builds and commands that produce workspace files as workspace
+  changes. Verification distinguishes commands that failed or stopped from commands that did
+  not start. It keeps earlier failures in the record without reporting them as new.
+
 - Python CLI 0.1.2 no longer mistakes program flags such as `pacman -Syu` for
   sudo's own flags. Shell calls with possible sudo password input no longer
   stop in YOLO or an already-approved session. Jarvis hides their output;

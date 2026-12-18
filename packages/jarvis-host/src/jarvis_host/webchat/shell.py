@@ -329,7 +329,7 @@ def _filter_fd() -> int:
         return seccomp.program_fd()
     except seccomp.UnsupportedError as exc:
         msg = "Commands run only on x86-64 PCs."
-        raise OperationError(msg) from exc
+        raise OperationError(msg, category="blocked") from exc
 
 
 # The outside text that does not refuse a command: its own workspace's output and files, and text
@@ -348,14 +348,14 @@ def _run(args: dict[str, Any]) -> Result:
     )
     if not os.path.ismount(WORKSPACE):
         msg = "This profile's workspace is unavailable."
-        raise OperationError(msg)
+        raise OperationError(msg, category="blocked")
     if args.get("read_only"):
         return _run_in(str(args["command"]), request, None)
     try:
         tmp_fd = open_tmp(Path(WORKSPACE))
     except OSError as exc:
         msg = "This workspace's /tmp folder could not be prepared."
-        raise OperationError(msg) from exc
+        raise OperationError(msg, category="blocked") from exc
     try:
         return _run_in(str(args["command"]), request, tmp_fd)
     finally:

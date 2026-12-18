@@ -971,7 +971,7 @@ def test_measured_failure_survives_a_refused_rebuild_in_the_real_worker(
     assert [e["category"] for e in events if "category" in e] == ["ok", "failed", "denied"]
     assert ["mouse", "wheel", "400", "0"] in fake.commands()
     assert "down" in answer
-    assert "Blocked" in answer
+    assert "A command did not start" in answer
     assert "outside text" in str(calls[-1]["messages"])
     assert origin not in str(events)
     assert session.view is None

@@ -24,7 +24,7 @@ from jarvis.policy import Origin
 from jarvis_host.app import files_boundary
 from jarvis_host.pc.files import FileOps
 from jarvis_host.web.inspection import Observation, commands, compare
-from jarvis_host.webchat import edits, proof
+from jarvis_host.webchat import edits, proof, shell
 from jarvis_host.webchat.proof import Proof
 
 
@@ -439,7 +439,49 @@ def test_scope_blocked_build_is_visible_on_next_eligible_request(tmp_path: Path)
     ):
         _invoke(turn, _result("run_command", Result("unexpected")), command="build")
     assert any(c.kind == "command" and c.state == "blocked" for c in turn.record.checks)
+    assert "Ask for the command or workspace change explicitly" in turn.finish("Not run.")
     assert "build" in _turn(tmp_path, "b").guidance()
+
+
+def test_verification_does_not_repeat_earlier_command_failures(tmp_path: Path) -> None:
+    first = _turn(tmp_path)
+    failure = Result("Exit status 1.\nfailed", Origin.SHELL, ok=False, acted=True, exit_code=1)
+    stopped = Result("Command timed out.", Origin.SHELL, ok=False, acted=True, category="timeout")
+    refusal = Result("Refused", Origin.SHELL, ok=False)
+    with request_scope(foreign=False, words="Check the workspace."):
+        _invoke(first, _result("run_command", failure), command="check-one")
+        _invoke(first, _result("run_command", stopped), command="check-two")
+        _invoke(first, _result("run_command", refusal), command="check-three")
+    summary = first.finish("Done.")
+    assert "failed or stopped" in summary
+    assert "did not start" in summary
+    assert "Rebuild" not in summary
+    assert [c.state for c in first.record.checks] == ["failed", "failed", "blocked"]
+
+    followup = _turn(tmp_path, "b")
+    assert followup.finish("Thanks.") == "Thanks."
+    assert len(followup.record.checks) == 3
+    with request_scope(foreign=False, words="Run the next check."):
+        _invoke(followup, _result("run_command", Result("Exit status 0.\nOK")), command="next")
+    summary = followup.finish("Done.")
+    assert "Earlier unresolved commands" in summary
+    assert "failed or stopped" not in summary
+    assert "did not start" not in summary
+
+
+def test_unavailable_workspace_command_did_not_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn = _turn(tmp_path)
+    monkeypatch.setattr(shell, "WORKSPACE", str(tmp_path / "not-mounted"))
+    with (
+        request_scope(foreign=False, words="Run the workspace check."),
+        pytest.raises(OperationError, match="workspace is unavailable"),
+    ):
+        _invoke(turn, shell.operation(), command="true")
+    assert "A command did not start" in turn.finish("Not run.")
+    (check,) = turn.record.checks
+    assert (check.state, check.actual) == ("blocked", "blocked")
 
 
 def test_incomplete_start_state_cannot_clear_a_failed_action(tmp_path: Path) -> None:

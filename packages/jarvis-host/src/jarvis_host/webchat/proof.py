@@ -478,7 +478,8 @@ class Proof:
         if name in WRITERS and scope in {"FILES", "CHANGE"}:
             return args
         if name == "run_command":
-            self._add(name, args, None, "blocked")
+            check = self._add(name, args, None, "blocked")
+            check.actual = "scope"
             self._save()
         msg = "This action is outside the workspace permission granted. Report what remains."
         raise OperationRefusedError(msg, category="scope")
@@ -513,12 +514,16 @@ class Proof:
             if effect:
                 rec.pending = ""
             if name in CHECKS:
-                self._add(
+                check = self._add(
                     name,
                     args,
                     None,
-                    "blocked" if isinstance(exc, OperationRefusedError) else "failed",
+                    "blocked"
+                    if isinstance(exc, OperationRefusedError) or exc.category == "blocked"
+                    else "failed",
                 )
+                if name == "run_command" and exc.category in CATEGORIES:
+                    check.actual = exc.category
             self._save()
             raise
         except UncertainOutcomeError:
@@ -687,7 +692,12 @@ class Proof:
     def _observe(self, name: str, args: dict[str, Any], result: Result) -> Result:
         check = self._add(name, args, result, "unverified" if result.ok else "failed")
         if not result.ok:
-            if name == "run_command" and not result.text.startswith("Exit status "):
+            if (
+                name == "run_command"
+                and not result.acted
+                and result.exit_code is None
+                and not result.text.startswith("Exit status ")
+            ):
                 check.state = "blocked"
             return result
 
@@ -761,17 +771,15 @@ class Proof:
 
     def _notes(self) -> list[str]:
         rec = self.record
-        failed = {c.expected for c in rec.checks if c.state == "failed"}
-        pending = {c.expected for c in rec.checks if c.state == "blocked"}
+        current = [c for c in rec.checks if c.run == rec.run]
+        failed = {c.expected for c in rec.checks if c.kind != "command" and c.state == "failed"}
+        blocked = {c.expected for c in rec.checks if c.kind != "command" and c.state == "blocked"}
         notes = self._warnings()
         if failed:
             notes.append("Failed checks: " + ", ".join(sorted(failed)) + ".")
-        if pending:
-            notes.append(
-                "Blocked checks: "
-                + ", ".join(sorted(pending))
-                + ". Rebuild and retest when permitted."
-            )
+        if blocked:
+            notes.append("Blocked checks: " + ", ".join(sorted(blocked)) + ".")
+        notes.extend(self._command_notes(current))
         measured = {
             c.expected for c in rec.checks if c.kind == "interaction" and c.state == "verified"
         }
@@ -789,4 +797,23 @@ class Proof:
             notes.append("The result remains unverified.")
         if any(c.kind == "capture" for c in rec.checks):
             notes.append("A screenshot records a capture only.")
+        return notes
+
+    def _command_notes(self, current: list[Check]) -> list[str]:
+        notes: list[str] = []
+        attempted = any(c.kind == "command" and c.state == "failed" for c in current)
+        refused = [c for c in current if c.kind == "command" and c.state == "blocked"]
+        if attempted:
+            notes.append("A command failed or stopped. See Steps for details.")
+        if refused:
+            notes.append("A command did not start. See Steps for the reason.")
+            if any(c.actual == "scope" for c in refused):
+                notes.append(
+                    "Ask for the command or workspace change explicitly if you want it run."
+                )
+        if any(
+            c.kind == "command" and c.run != self.record.run and c.state in {"blocked", "failed"}
+            for c in self.record.checks
+        ):
+            notes.append("Earlier unresolved commands are still recorded.")
         return notes
