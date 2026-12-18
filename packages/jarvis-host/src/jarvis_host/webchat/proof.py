@@ -278,6 +278,7 @@ class Proof:
         self.edits = Edits(root, boundary)
         self.change_check = change_check
         self.strict_shell_sources = strict_shell_sources
+        self._bash_denied_words: str | None = None
         self.file = (
             paths.xdg_state_home() / "jarvis" / "checks" / f"{session}.json"
             if SESSION_ID.fullmatch(session)
@@ -428,6 +429,13 @@ class Proof:
         # A clipped payload must never be followed by an unconditional completeness note.
         return replace(result, text=f"{result.text}\n{status}")
 
+    def _bash_offered(self, op: Operation) -> bool:
+        """Don't offer the same blocked action again before the user's words change."""
+        request = current_request()
+        if request is not None and request.words == self._bash_denied_words:
+            return False
+        return op.offered is None or op.offered()
+
     def _operation(self, op: Operation, *, inventory: bool) -> Operation:
         if op.name == "list_dir":
             return replace(
@@ -495,7 +503,8 @@ class Proof:
                 verbatim=op.verbatim | {"content"},
                 hashed=op.hashed | {"content"},
             )
-        return replace(op, run=partial(self._call, op), concurrent=False)
+        offered = partial(self._bash_offered, op) if op.name == "run_command" else op.offered
+        return replace(op, run=partial(self._call, op), offered=offered, concurrent=False)
 
     def _checked(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Keep independent command and file restrictions for the current request.
@@ -538,7 +547,16 @@ class Proof:
                 if self.record.intent.get("status") in {"cutoff", "timeout", "invalid", "failed"}
                 else "scope"
             )
+            self._bash_denied_words = request.words
             self._save()
+            msg = (
+                "Bash did not start: the current request does not authorize this command. "
+                "Trying a different command cannot change this. Say it did not run; "
+                "do not describe it as a Bash failure or claim it is queued."
+            )
+            if check.actual == "scope_check_incomplete":
+                msg = "Bash did not start: the permission check could not finish. Report that."
+            raise OperationRefusedError(msg, category="scope")
         msg = "This action is outside the workspace permission granted. Report what remains."
         raise OperationRefusedError(msg, category="scope")
 
@@ -872,9 +890,7 @@ class Proof:
             if any(c.actual == "scope_check_incomplete" for c in refused):
                 notes.append("Jarvis could not finish checking the request. Try the request again.")
             elif any(c.actual == "scope" for c in refused):
-                notes.append(
-                    "Ask for the command or workspace change explicitly if you want it run."
-                )
+                notes.append("Name what you want Bash to do in your next message.")
         if any(
             c.kind == "command" and c.run != self.record.run and c.state in {"blocked", "failed"}
             for c in self.record.checks

@@ -315,6 +315,8 @@ command, the worker checks the request with the same model. The model returns a 
 the check cannot use workspace tools and does not see file contents or web results. It uses a
 temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
 action. Each check counts toward usage. An unclear or incomplete answer blocks the action.
+After an intent check refuses a command, Jarvis stops offering Bash until you change the request.
+Bash does not run or queue just because Jarvis suggested an action in an earlier reply.
 When you ask only to run checks, the command sees a read-only workspace and gets its
 own temporary folder. A file-only request cannot start a command. If a file change
 fails or a permission check refuses it, commands see a read-only workspace for the

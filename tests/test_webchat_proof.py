@@ -439,7 +439,7 @@ def test_scope_blocked_build_is_visible_on_next_eligible_request(tmp_path: Path)
     ):
         _invoke(turn, _result("run_command", Result("unexpected")), command="build")
     assert any(c.kind == "command" and c.state == "blocked" for c in turn.record.checks)
-    assert "Ask for the command or workspace change explicitly" in turn.finish("Not run.")
+    assert "Name what you want Bash to do" in turn.finish("Not run.")
     assert "build" in _turn(tmp_path, "b").guidance()
 
 
@@ -756,3 +756,24 @@ def test_verification_echo_on_same_line_does_not_remove_the_actual_answer(tmp_pa
     echoed = "**Verification** The command exited successfully. Other behavior remains unverified."
     tail = "Your output is at build/report.json."
     assert _turn(tmp_path).finish(f"{echoed} {tail}") == tail
+
+
+def test_scope_refusal_hides_bash_until_owner_changes_request(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda request: "READ" if request.words == "Yes." else "COMMAND"
+    bash = _result("run_command", Result("Exit status 0.\nhello", Origin.SHELL))
+    registry = turn.registry(Registry([bash, _result("list_dir", Result("notes.txt"))]))
+
+    def offered() -> set[str]:
+        return {tool["function"]["name"] for tool in registry.tool_schemas()}
+
+    bound = registry.get("run_command")
+    assert bound is not None
+    with request_scope(foreign=False, words="Yes.") as request:
+        assert offered() == {"run_command", "list_dir"}
+        with pytest.raises(OperationRefusedError, match="Bash did not start"):
+            bound.run({"command": "echo hello"})
+        assert offered() == {"list_dir"}
+        request.added("Run echo hello.")
+        assert offered() == {"run_command", "list_dir"}
+        assert bound.run({"command": "echo hello"}).text.startswith("Exit status 0.")

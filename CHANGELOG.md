@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis Web stops offering Bash for the rest of an unchanged request after a scope
+  refusal. The reply distinguishes a command that never started from a Bash failure.
+
 - Jarvis Web shows one verification summary per reply instead of repeating it in chat.
 - Jarvis Web no longer automatically brings outside-derived memories into isolated workspace
   requests. Explicit memory search still returns matching memories with their original source.

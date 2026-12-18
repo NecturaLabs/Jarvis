@@ -2343,3 +2343,17 @@ def test_streamed_echoes_do_not_repeat_verified_step_status() -> None:
     line = "**Verification** A command failed or stopped. See Steps for details."
     preview(f"{line}\n\n{line} The command exited with status 1.")
     assert drafts == ["The command exited with status 1."]
+
+
+def test_scope_refused_bash_is_not_sent_to_model_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    payloads: list[dict[str, Any]] = []
+    model = _model(payloads, ("run_command", {"command": "echo hello"}), decision="READ")
+    result = worker.answer(model, [], "Yes.", lambda _: None, workspace_shell=True)
+    names = [{tool["function"]["name"] for tool in p["tools"]} for p in payloads]
+    assert "run_command" in names[0]
+    assert all("run_command" not in tools for tools in names[1:])
+    assert "A command did not start" in result
+    assert "A command failed or stopped" not in result

@@ -14,6 +14,7 @@ _NOTES = (
     "Earlier checks remain unresolved because their details exceeded the record limit.",
     "Earlier unresolved commands are still recorded.",
     "Jarvis could not finish checking the request. Try the request again.",
+    "Name what you want Bash to do in your next message.",
     "Other behavior remains unverified.",
     "Rendered behavior remains unverified.",
     "Replacement review is pending. Commands have read-only workspace access.",
