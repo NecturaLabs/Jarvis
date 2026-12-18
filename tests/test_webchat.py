@@ -271,7 +271,7 @@ def test_chat_data_and_active_requests_are_bound_to_the_profile(tmp_path: Path) 
             pytest.fail("The same profile got two simultaneous replies.")
 
 
-def test_coding_uses_the_same_model_with_coding_only_shell_and_skill() -> None:
+def test_coding_uses_the_same_model_with_workspace_shell_available_in_both_modes() -> None:
     from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
 
     payloads: list[dict[str, object]] = []
@@ -294,13 +294,13 @@ def test_coding_uses_the_same_model_with_coding_only_shell_and_skill() -> None:
     answer(model, [], "Build a program.", lambda _text: None, workspace_shell=True, mode="coding")
     regular, coding = payloads
     assert regular["model"] == coding["model"] == "alias"
-    assert "run_command" not in str(regular["tools"])
+    assert "run_command" in str(regular["tools"])
     assert "run_command" in str(coding["tools"])
     assert "web_search" in str(coding["tools"])
     assert "coding-workspace" in str(coding["messages"])
-    assert "coding-workspace" not in str(regular["messages"])
+    assert "coding-workspace" in str(regular["messages"])
     assert "  - rea:" in str(coding["messages"])
-    assert "  - rea:" not in str(regular["messages"])
+    assert "  - rea:" in str(regular["messages"])
     assert "pc_power" not in str(coding["tools"])
     # Jarvis switches a chat's mode itself: into coding mode from normal, and back out of it.
     assert '"enum": ["coding"]' in json.dumps(regular["tools"])

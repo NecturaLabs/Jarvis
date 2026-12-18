@@ -503,6 +503,7 @@ def _work_stats(clean: dict[str, object], raw: dict[str, object]) -> None:
             in {
                 "read",
                 "command",
+                "shell",
                 "files",
                 "change",
                 "cutoff",
@@ -512,7 +513,7 @@ def _work_stats(clean: dict[str, object], raw: dict[str, object]) -> None:
                 "failed",
             }
             and isinstance(finish, str)
-            and finish in {"stop", "length", "other", "interrupted"}
+            and finish in {"tool_calls", "stop", "length", "other", "interrupted"}
         ):
             fields = ("calls", "elapsed_ms", "prompt_tokens", "completion_tokens")
             clean["intent"] = {

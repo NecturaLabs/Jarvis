@@ -32,7 +32,7 @@ It cannot estimate how often a model chooses the right calls.
    background lock and scrolling again after closing. Recheck working features.
 6. Keep the short screen of 12 steps and 120 seconds separate from trials using the
    configured Web limits. Record actual limits per mode, total calls across switches,
-   decision calls and their finish reasons (one retry on a truncated label), elapsed time and
+   workspace intent decisions and finish reasons (one retry on a truncated response), elapsed time and
    token usage. A decision
    already included in metered usage counts once. Keep the model, effort, tools and
    worker environment fixed within each comparison.

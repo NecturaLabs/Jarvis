@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis Web can run requested workspace scripts without switching to Coding mode. A script can
+  create its normal workspace outputs without authorizing separate file edits, and explicit
+  read-only requests cannot write.
+
 - Jarvis Web retries a truncated workspace authorization check once instead of refusing every
   Bash command in the turn after a truncated model response.
 

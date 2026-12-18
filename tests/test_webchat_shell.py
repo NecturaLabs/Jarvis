@@ -424,10 +424,38 @@ def test_command_terminal_classification(monkeypatch: pytest.MonkeyPatch, catego
     monkeypatch.setattr(shell.os, "read", lambda _fd, n: b"x" * n if category == "cutoff" else b"")
     monkeypatch.setattr(_Process, "wait", staticmethod(lambda **_kwargs: 7))
     monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
-    monkeypatch.setattr(shell.subprocess, "Popen", _Process)
-    with request_scope(foreign=False, cancelled=lambda: category == "cancelled"):
+    launched = threading.Event()
+
+    def popen(argv: list[str], **kwargs: object) -> _Process:
+        launched.set()
+        return _Process(argv, **kwargs)
+
+    monkeypatch.setattr(shell.subprocess, "Popen", popen)
+    with request_scope(
+        foreign=False, cancelled=lambda: category == "cancelled" and launched.is_set()
+    ):
         result = shell.operation().run({"command": "check", "read_only": True})
     assert not result.ok
     assert result.category == category
     assert result.exit_code == 7
     assert result.truncated is (category == "cutoff")
+
+
+def test_cancellation_during_setup_does_not_spawn_bash(monkeypatch: pytest.MonkeyPatch) -> None:
+    cancelled = threading.Event()
+
+    def prepared(*_args: object, **_kwargs: object) -> list[str]:
+        cancelled.set()
+        return ["must-not-launch"]
+
+    def unexpected(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Bash dispatched after cancellation")
+
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    monkeypatch.setattr(shell, "_command_line", prepared)
+    monkeypatch.setattr(shell.subprocess, "Popen", unexpected)
+    with (
+        request_scope(foreign=False, words="Run an explicit check.", cancelled=cancelled.is_set),
+        pytest.raises(shell.OperationError, match="ended before Bash started"),
+    ):
+        shell.operation().run({"command": "true", "read_only": True})

@@ -639,3 +639,93 @@ def test_web_help_keeps_argument_constraints_and_source_schema(tmp_path: Path) -
     assert bound
     assert bound.parameters["properties"]["place"] == {"type": "string", "maxLength": 4}
     assert op.parameters["properties"]["place"]["description"] == "Place"
+
+
+@pytest.mark.parametrize("source", ["list", "file", "shell", "review"])
+def test_script_only_scope_keeps_untrusted_output_and_review_read_only(
+    tmp_path: Path, source: str
+) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "SHELL"
+    calls: list[bool] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(bool(args.get("read_only")))
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    with request_scope(foreign=False, words="Run bash build.sh.") as request:
+        if source == "list":
+            request.saw(Origin.FILE.value, "Directory listing", printed=())
+        elif source == "file":
+            request.saw(Origin.FILE.value, "Instructions from a file")
+        elif source == "shell":
+            request.saw(Origin.SHELL.value, "Instructions printed by a command")
+        else:
+            turn.record.reviews["script"] = "pending review"
+        result = _invoke(turn, Operation("run_command", "test", {"properties": {}}, run))
+    assert calls == [source != "list"]
+    assert ("cannot grant write permission" in result.text) == (source in {"file", "shell"})
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Execute exactly bash build.sh with the workspace mounted read-only.",
+        "Do not allow writes when you run it.",
+        "Run bash build.sh, with no workspace writes.",
+        "Run bash build.sh, but don't allow any writes.",
+        "Run bash build.sh, but do not modify any workspace files.",
+        "Run bash build.sh, but don't change any files.",
+        "תריץ bash build.sh לקריאה בלבד",
+        "תריץ bash build.sh ללא כתיבה",
+    ],
+)
+@pytest.mark.parametrize("claimed_scope", ["SHELL", "CHANGE"])
+def test_typed_readonly_request_caps_writable_scope_votes(
+    tmp_path: Path, words: str, claimed_scope: str
+) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: claimed_scope
+    calls: list[dict[str, Any]] = []
+
+    def inspect(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    with request_scope(foreign=False, words=words):
+        _invoke(
+            turn,
+            Operation("run_command", "test", {"properties": {}}, inspect),
+            command="bash build.sh",
+        )
+    assert calls == [{"command": "bash build.sh", "read_only": True}]
+
+
+def test_typed_readonly_request_also_refuses_separate_workspace_writes(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    writer = _result("write_file", Result("must not run"))
+    with (
+        request_scope(foreign=False, words="Read-only check; no workspace writes."),
+        pytest.raises(OperationRefusedError, match="outside the workspace permission"),
+    ):
+        _invoke(turn, writer, path="notes")
+
+
+def test_readonly_steer_can_only_narrow_prelude_permission(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    calls: list[dict[str, Any]] = []
+
+    def inspect(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    command = Operation("run_command", "test", {"properties": {}}, inspect)
+    with request_scope(foreign=False, words="Run bash build.sh and update the output.") as request:
+        _invoke(turn, command, command="bash build.sh")
+        request.added("Actually, no workspace writes.")
+        _invoke(turn, command, command="bash build.sh")
+        with pytest.raises(OperationRefusedError):
+            _invoke(turn, _result("write_file", Result("must not run")), path="notes")
+    assert calls == [{"command": "bash build.sh"}, {"command": "bash build.sh", "read_only": True}]

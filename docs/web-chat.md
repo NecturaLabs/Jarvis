@@ -200,15 +200,21 @@ Jarvis moves a chat into coding mode by itself when a request is programming wor
 conversation has moved off it ([ADR 0051](adr/0051-webchat-switches-coding-mode-itself.md)); there is no
 switch to set. A new chat starts in normal mode, and each chat keeps its own: the header shows a **Coding**
 mark while the open chat is in it. `[coding.chat] auto = false` keeps every chat in normal mode. Coding
-mode adds the programming prompt, a workspace skill, Bash and a larger reasoning and
+mode adds the programming prompt and a larger reasoning and
 tool budget, and verifies code with available lint, type, build, test, and preview checks before
-finalizing output. It uses the same loaded model. Commands have limits for time (180 seconds by default;
+finalizing output. It uses the same loaded model. You can ask either mode to run an existing
+script in your isolated workspace. Authorizing the script allows its workspace outputs, not
+separate file edits. For script-only requests and turns that start in normal mode, Bash is read-only after
+reading file contents or command output in the same turn. Directory listings do not trigger this restriction.
+The intent check interprets the request; it is not exact-command authentication. Use
+`read-only` or `no workspace writes` in your request if the command must not write.
+Commands have limits for time (180 seconds by default;
 `--command-seconds` sets it, 1 to 3600), output and memory. A command is refused when the request
 itself read outside text before it (a web page, search results, a picture); what earlier requests of
 the chat read does not count, so asking again in a new message runs it. Proxy-aware commands such
 as curl can use public HTTP and HTTPS through a per-command proxy. The command has its own network namespace
 and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in a browser chat, see only the workspace and the
-programs Coding offers (when installed under `/usr`): the shell and common command-line tools,
+programs Web Chat offers (when installed under `/usr`): the shell and common command-line tools,
 Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, language formatters
 and linters, jq, curl and the Poppler PDF readers, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
 CLI). The rest of what the PC has installed stays out of sight, and commands cannot

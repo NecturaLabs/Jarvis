@@ -363,7 +363,11 @@ def _run(args: dict[str, Any]) -> Result:
 
 
 def _run_in(command: str, request: Request | None, tmp_fd: int | None) -> Result:
-    """Run the command with only the selected profile and scratch mounted."""
+    """Run the command with only the selected profile and scratch mounted.
+
+    Raises:
+        OperationError: the request ended before the process was started.
+    """
     egress_dir = _egress_tempdir()
     sock_path = egress_dir / "p.sock"
     auth_path = egress_dir / "auth"
@@ -378,6 +382,8 @@ def _run_in(command: str, request: Request | None, tmp_fd: int | None) -> Result
         line = _command_line(
             command, sock_path, auth_path, bridge_path, tmp_fd=tmp_fd, filter_fd=filter_fd
         )
+        if request is not None and (request.cancelled() or request.time_left() <= 0):
+            raise OperationError("The request ended before Bash started.", category="blocked")
         with subprocess.Popen(
             line,
             pass_fds=(tmp_fd, filter_fd) if tmp_fd is not None else (filter_fd,),
