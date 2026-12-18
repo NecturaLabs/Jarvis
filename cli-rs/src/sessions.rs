@@ -99,14 +99,14 @@ const OWNER_PREFIX: &str = "# jarvis-owner ";
 fn eligible_input(text: &str) -> bool {
     static SENSITIVE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(concat!(
-        r"(?:^|[|;&\n])\s*!?\s*(?:[^\s|;&]*/)?sudo\b[^\n|;&]*?\s(?:--stdin\b|-[a-zA-Z]*S)",
-        r"|(?i:\b(?:\w*token|api[_-]?key|password|secret)\s*[:=]|\bbearer\s+\S+|data:(?:image|video)/)",
+        r"(?i:\b(?:\w*token|api[_-]?key|password|secret)\s*[:=]|\bbearer\s+\S+|data:(?:image|video)/)",
         r"|\[Image #|\[Video #|\[Pasted text #|\[redacted\]|[\u202a-\u202e\u2066-\u2069]"
     )).unwrap()
     });
     !text.trim().is_empty()
         && text.chars().nth(500).is_none()
         && text.lines().nth(5).is_none()
+        && !jarvis_local::credential_input(text)
         && !SENSITIVE.is_match(text)
         && storage::redacted(text) == text
 }

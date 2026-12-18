@@ -519,7 +519,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             if j["unresolved"] == 0 {
                 ui.notice("No unresolved actions in this session.");
             } else {
-                ui.notice(format!("Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Commands and checks are blocked in this session. Inspect the results independently.",j["pending"],j["uncertain"],field(&j,"summary")));
+                ui.notice(format!("Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Jarvis can inspect the result, clean up partial changes and retry as needed.",j["pending"],j["uncertain"],field(&j,"summary")));
             }
         }
         "/compact" if rt.conv.turns().len() <= 1 => {

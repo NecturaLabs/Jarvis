@@ -31,8 +31,9 @@ else
   sh "${site}/install.sh" --offline "${site}" --migrate
 fi
 launcher="${native}/jarvis-rs${ext}"
-"${launcher}" --version | grep -F -- "${version}"
-"${native}/jarvis${ext}" --version | grep -F -- "${version}"
+expected="b${JARVIS_BUILD_NUMBER}"
+"${launcher}" --version | grep -F -- "${expected}"
+"${native}/jarvis${ext}" --version | grep -F -- "${expected}"
 "${launcher}" --agent update --offline "${site}" | grep -F '"ok":true'
 # A global flag must never route removal to the shared profile's uninstall.
 if "${launcher}" --agent --read-only uninstall --yes >"${work}/rejected.json"; then

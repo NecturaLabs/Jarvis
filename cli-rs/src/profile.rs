@@ -60,19 +60,24 @@ impl Profile {
     ) -> Result<Self, String> {
         let absolute = |key| lookup(key).filter(|p| p.is_absolute());
         let (config, state, cache) = if os == "windows" {
-            let local = absolute("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData/Local"));
+            let local =
+                absolute("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
             (
-                absolute("APPDATA").unwrap_or_else(|| home.join("AppData/Roaming")),
+                absolute("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming")),
                 local.clone(),
                 local,
             )
         } else if os == "macos" {
-            let support = home.join("Library/Application Support");
-            (support.clone(), support, home.join("Library/Caches"))
+            let support = home.join("Library").join("Application Support");
+            (
+                support.clone(),
+                support,
+                home.join("Library").join("Caches"),
+            )
         } else {
             (
                 home.join(".config"),
-                home.join(".local/state"),
+                home.join(".local").join("state"),
                 home.join(".cache"),
             )
         };

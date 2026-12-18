@@ -173,7 +173,7 @@ def _recovery(ctx: SlashContext) -> None:
     ctx.console.print(
         Text(
             "Pending means the final result is missing. An uncertain action may have run. "
-            "Commands and checks are blocked in this session. Inspect the results independently.",
+            "Jarvis can inspect the result, clean up partial changes and retry as needed.",
             style="jarvis.warn",
         )
     )

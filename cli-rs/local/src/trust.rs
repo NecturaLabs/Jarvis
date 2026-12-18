@@ -151,18 +151,18 @@ pub(crate) fn homes() -> (Option<PathBuf>, Option<PathBuf>) {
     let home = std::env::home_dir();
     #[cfg(windows)]
     let (config, state) = (
-        env_path("APPDATA").or_else(|| home.as_ref().map(|p| p.join("AppData/Roaming"))),
-        env_path("LOCALAPPDATA").or_else(|| home.map(|p| p.join("AppData/Local"))),
+        env_path("APPDATA").or_else(|| home.as_ref().map(|p| p.join("AppData").join("Roaming"))),
+        env_path("LOCALAPPDATA").or_else(|| home.map(|p| p.join("AppData").join("Local"))),
     );
     #[cfg(target_os = "macos")]
     let (config, state) = {
-        let base = home.map(|p| p.join("Library/Application Support"));
+        let base = home.map(|p| p.join("Library").join("Application Support"));
         (base.clone(), base)
     };
     #[cfg(not(any(windows, target_os = "macos")))]
     let (config, state) = (
         home.as_ref().map(|p| p.join(".config")),
-        home.map(|p| p.join(".local/state")),
+        home.map(|p| p.join(".local").join("state")),
     );
     (
         env_path("XDG_CONFIG_HOME").or(config),

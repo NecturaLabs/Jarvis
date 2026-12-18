@@ -138,10 +138,10 @@ pub fn status(p: &Profile, as_json: bool, doctor: bool, cancel: &AtomicBool) -> 
         ));
     }
     let name = model.as_ref().and_then(|v| v["name"].as_str());
-    let payload = json!({"version":env!("CARGO_PKG_VERSION"),"signed_in":signed.is_some(),"server":active,"server_source":source,"model":name,"model_reachable":model.is_some(),"spotify_linked":linked,"vad_cached":cached.is_file()});
+    let payload = json!({"version":super::display_version(),"signed_in":signed.is_some(),"server":active,"server_source":source,"model":name,"model_reachable":model.is_some(),"spotify_linked":linked,"vad_cached":cached.is_file()});
     let mut result = format!(
         "Jarvis {}\nServer:  {} ({source})\nAccount: {}",
-        env!("CARGO_PKG_VERSION"),
+        super::display_version(),
         active.unwrap_or("not configured"),
         if signed.is_some() {
             "signed in"

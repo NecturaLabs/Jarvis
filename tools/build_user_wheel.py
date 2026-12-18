@@ -15,7 +15,7 @@ import hashlib
 import json
 import os
 import re
-import time
+import subprocess
 import tomllib
 import zipfile
 from datetime import UTC, datetime
@@ -88,12 +88,19 @@ def _pins(packages: dict[str, _Package], roots: list[dict[str, str]]) -> list[st
 
 
 def release_number() -> int:
-    """Use a publisher sequence or UTC build seconds, independent of checkout depth.
+    """Count commits reachable from the release, accepting a count from a full checkout.
 
     Raises:
         ValueError: the number is outside the range supported by existing clients.
     """
-    number = int(os.environ.get("JARVIS_BUILD_NUMBER", str(int(time.time()))))
+    supplied = os.environ.get("JARVIS_BUILD_NUMBER")
+    if supplied is None:
+        git = ["git", "-C", str(REPO)]
+        shallow = subprocess.check_output([*git, "rev-parse", "--is-shallow-repository"], text=True)
+        if shallow.strip() != "false":
+            raise ValueError("Set JARVIS_BUILD_NUMBER from a full checkout or fetch full history.")
+        supplied = subprocess.check_output([*git, "rev-list", "--count", "HEAD"], text=True)
+    number = int(supplied)
     if not 0 < number < 10**10:
         raise ValueError("JARVIS_BUILD_NUMBER must be a positive integer below 10 billion.")
     return number
@@ -241,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
         help="optional default backend HTTPS URL baked into jarvis/client/build_info.py",
     )
     args = parser.parse_args(argv)
-    wheel = build_wheel(args.out, server_url=args.server_url)
+    wheel = build_wheel(args.out, server_url=args.server_url, build_number=release_number())
     print(f"Built user wheel: {wheel}")
     return 0
 

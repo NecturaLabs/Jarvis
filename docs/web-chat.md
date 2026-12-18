@@ -347,9 +347,9 @@ Rust client. It installs as `jarvis-rs` alongside Python. The page uses its
 configured gateway for the sign-in example. Update the pinned revision in
 `webchat-ui/src/components/InstallClient.tsx` when changing the preview build.
 
-Netlify supplies the public page origin automatically. The client build number defaults
-to UTC seconds at build time. When builds can overlap, set `JARVIS_BUILD_NUMBER`
-to an increasing integer above the last published number and below 10 billion.
+Netlify supplies the public page origin automatically. The client shows `b` followed by the release commit count.
+Use a full checkout or set `JARVIS_BUILD_NUMBER` to the result of
+`git rev-list --count HEAD` from a full checkout of that revision.
 Publish builds in order. Without a page origin the build
 omits the client download and installer. Deploy the folder and start the backend with --origin <backend origin> and
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and

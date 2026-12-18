@@ -370,6 +370,7 @@ def _run_stages(
     check = args.get("mode") == "check"
     command = str(args["command"])
     stages = _stages(command) if check else [command]
+    private = not check and credential_input(command)
     request = current_request()
     deadline = monotonic() + timeout
     output = []
@@ -391,12 +392,16 @@ def _run_stages(
                 stage,
                 root,
                 timeout_s=remaining,
-                on_output=gate.on_output,
+                on_output=None if private else gate.on_output,
                 cancelled=lambda: not gate.allowed() or bool(request and request.cancelled()),
                 check=check,
             )
         if len(stages) == 1:
-            return result
+            return (
+                replace(result, text="Shell output hidden: possible password input.")
+                if private
+                else result
+            )
         line = f"Check {part} · {result.text}"
         truncated |= result.truncated
         if not result.ok or index == len(stages):
@@ -422,8 +427,6 @@ def _run_stages(
 
 
 def _validate(command: str, *, check: bool) -> Result | None:
-    if credential_input(command):
-        return _stop("credential_input", "Keep passwords out of commands.", check=check)
     if _bulk_stop(command):
         return Result(
             "Do not stop processes by name. Use only a PID recorded when you started the process.",
@@ -449,6 +452,9 @@ def _prepare(
             reason="edit_denied",
             command_mode="check" if check else "shell",
         )
+    needs_preview = not (gate.yolo or gate.allow_all)
+    if (check or gate.editor_action is not None or needs_preview) and credential_input(command):
+        return _stop("credential_input", "Keep passwords out of commands.", check=check)
     if invalid := _validate(command, check=check):
         return invalid
 

@@ -220,16 +220,7 @@ impl Journal {
         })
     }
 
-    pub fn ready(&self, key: Option<&str>, path: &str) -> Result<()> {
-        for action in &self.data.actions {
-            let item = &action.item;
-            if item.pending() && (path.is_empty() || item.path.is_empty() || path == item.path) {
-                return Err(Error::blocked(
-                    "unresolved_action",
-                    "An earlier action has no confirmed outcome. Inspect it before continuing.",
-                ));
-            }
-        }
+    pub fn ready(&self, key: Option<&str>, _path: &str) -> Result<()> {
         if let Some(key) = key
             && self.data.recovering
             && (self.data.recorded.contains(&digest(key))
@@ -517,5 +508,33 @@ impl Local {
         }
         json!({"pending":pending,"uncertain":uncertain,"unresolved":pending+uncertain,
             "recovering":data.recovering,"actions":data.actions.len(),"summary":summary.join(", "),"checks":self.journal.checks()})
+    }
+
+    pub fn interrupted_changes(&self) -> String {
+        for action in self.journal.data.actions.iter().rev() {
+            if action.op != "run_command" || !action.item.pending() {
+                continue;
+            }
+            if !action.changed.is_empty() {
+                let current = self.inventory(&std::sync::atomic::AtomicBool::new(false));
+                let present = action
+                    .changed
+                    .iter()
+                    .filter(|path| current.files.contains_key(*path))
+                    .count();
+                let partial = current.incomplete || action.incomplete;
+                let tail = if partial {
+                    "The scan was incomplete."
+                } else {
+                    "Verify the contents before acting."
+                };
+                return format!(
+                    "Interrupted command changed {} observed paths. {present} still appear in the project scan. {tail}",
+                    action.changed.len()
+                );
+            }
+            break;
+        }
+        "Inspect the project for partial changes. The previous result may be incomplete.".into()
     }
 }

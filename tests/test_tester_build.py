@@ -25,6 +25,7 @@ from jarvis.client import creds as creds_mod
 from jarvis.client.gate import CommandGate, file_operations, run_local_command, shell_operation
 from jarvis.client.recovery import Journal
 from jarvis.client.runtime import RuntimeOptions, build_tester_runtime
+from jarvis.policy import action_hash
 from jarvis.tui import monitor
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
@@ -337,8 +338,8 @@ def test_direct_check_refuses_shell_before_approval(tmp_path: Path, name: str) -
 @pytest.mark.parametrize(
     ("state", "reason"),
     [
-        ("pending", "unresolved_action"),
-        ("uncertain", "unresolved_action"),
+        ("pending", ""),
+        ("uncertain", ""),
         ("full", "recovery_full"),
         ("replay", "already_recorded"),
     ],
@@ -357,9 +358,13 @@ def test_blocked_command_explains_recovery_before_approval(
         assert operation.run(args).ok
         journal.recovering = True
     else:
-        journal.begin("run_command", "prior")
+        journal.begin("run_command", action_hash("run_command", args))
         if state == "uncertain":
             journal.finish("uncertain")
+        gate.confirm_command = lambda _: "y"
+        assert operation.run(args).ok
+        assert [item["status"] for item in journal.actions] == [state, "ok"]
+        return
     gate.confirm_command = lambda _: pytest.fail("Must stop before approval")
     previous = list(journal.actions)
     result = operation.run(args)

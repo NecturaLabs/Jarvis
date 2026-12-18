@@ -24,6 +24,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The Rust CLI matches `dev` behavior for long terminal/print runs (no overall
+  step, tool, or time caps outside editor mode), non-blocking interrupted-work
+  recovery guidance, `sudo` credential-input parsing with hidden output in YOLO
+  shell mode, `b<build>` version display on packaged builds, and normalized
+  Windows profile/purge paths.
 - The Rust terminal saves submitted images and videos with their conversation.
   Each turn lists the file types and relative paths. See `/status` for the directory.
 - Rust shows the latest streamed text even when the server pauses. Settings
@@ -48,11 +53,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the summary. Memory listings respect the selected time zone on Windows.
   The standalone listener reports failed transcriptions while it keeps listening.
 
+- Python CLI 0.1.2 no longer mistakes program flags such as `pacman -Syu` for
+  sudo's own flags. Shell calls with possible sudo password input no longer
+  stop in YOLO or an already-approved session. Jarvis hides their output;
+  it still won't ask for approval without showing the command.
+
 - The CLI installs voice packages on first use. Text chat, ACP and document
   tools now work on systems without ONNX Runtime. The installer checks
   saved sign-ins and prints the command path and how to recover from a failed login.
 - CLI updates reuse unchanged dependencies and remove unused releases
-  after open sessions close. Builds from shallow checkouts can now update.
+  after open sessions close. Shallow builds need the full release commit count.
 
 - Jarvis distinguishes overall CPU load from the programs using the most
   CPU. The tool benchmark now returns ranked programs for unnamed searches.
@@ -809,6 +819,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The native Windows test archive links the Visual C++ runtime statically so a clean
   machine can start it without installing the redistributable.
+- The Python CLI can retry interrupted actions. After cancellation, Jarvis
+  checks what changed and follows your latest request.
+- Terminal and one-shot requests no longer stop at a fixed time, step or tool
+  count. The CLI shows the release commit count as its build number.
 
 - A terminal turn can finish while its final redraw is being scheduled. The worker now
   drops that redraw if the terminal event loop has already shut down.

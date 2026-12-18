@@ -176,7 +176,7 @@ class AgentSteps(AgentCalls):
         try:
             for step in itertools.count(turn.steps_used):
                 turn.steps_used = step + 1
-                if step >= self._step_cap(turn):
+                if not self._registry.local_cli and step >= self._step_cap(turn):
                     break
                 if hooks.cancelled():
                     turn.stopped = True
@@ -185,7 +185,7 @@ class AgentSteps(AgentCalls):
                     return out_of_time(turn)
                 self._take_steering(turn, hooks)
                 at_lookup_cap = self._lookups_left(turn) == 0
-                last_step = self._last_step(turn, step)
+                last_step = not self._registry.local_cli and self._last_step(turn, step)
                 stalled = turn.idle >= self._limits.no_progress_calls
                 if not turn.last and (at_lookup_cap or last_step or stalled):
                     # Rather than stop with nothing, the last call answers from what was found.
