@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- Jarvis Web retries a truncated workspace authorization check once instead of refusing every
+  Bash command in the turn after a truncated model response.
+
 - Jarvis Web treats requested builds and commands that produce workspace files as workspace
   changes. Verification distinguishes commands that failed or stopped from commands that did
   not start. It keeps earlier failures in the record without reporting them as new.

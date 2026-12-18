@@ -553,7 +553,13 @@ _SCOPE = (
 )
 
 
-def _scope_label(reply: dict[str, object], request: Request, metrics: dict[str, str | int]) -> str:
+_SCOPE_FIRST_TOKENS = 32
+_SCOPE_RETRY_TOKENS = 96
+
+
+def _scope_label(
+    reply: dict[str, object], request: Request, metrics: dict[str, str | int], deadline: float
+) -> str:
     usage = reply.get("usage")
     if isinstance(usage, dict):
         for key in ("prompt_tokens", "completion_tokens"):
@@ -567,7 +573,7 @@ def _scope_label(reply: dict[str, object], request: Request, metrics: dict[str, 
     label = str(reply.get("content", "")).strip()
     if request.cancelled():
         metrics["status"] = "cancelled"
-    elif request.time_left() <= 0:
+    elif request.time_left() <= 0 or time.monotonic() >= deadline:
         metrics["status"] = "timeout"
     elif finish == "length":
         metrics["status"] = "cutoff"
@@ -583,6 +589,22 @@ def _scope_label(reply: dict[str, object], request: Request, metrics: dict[str, 
     return "READ"
 
 
+def _scope_verdict(
+    request: Request,
+    metrics: dict[str, str | int],
+    classify: Callable[[Request, float, int], dict[str, object]],
+    deadline: float,
+    left: float,
+) -> str:
+    reply = classify(request, left, _SCOPE_FIRST_TOKENS)
+    label = _scope_label(reply, request, metrics, deadline)
+    remaining = min(request.time_left(), deadline - time.monotonic())
+    if metrics["status"] == "cutoff" and remaining > 0:
+        reply = classify(request, remaining, _SCOPE_RETRY_TOKENS)
+        return _scope_label(reply, request, metrics, deadline)
+    return label
+
+
 def _change_check(
     model: StrataModel, turns: ModelTurns | None, metrics: dict[str, str | int]
 ) -> Callable[[Request], str]:
@@ -594,7 +616,7 @@ def _change_check(
             raise ModelCancelledError
         return min(12.0, request.time_left(), model.config.request_timeout_s)
 
-    def classify(request: Request, left: float) -> dict[str, object]:
+    def classify(request: Request, left: float, max_tokens: int) -> dict[str, object]:
         settings = model.config.model_copy(update={"temperature": 0.0})
         metrics["calls"] = int(metrics.get("calls", 0)) + 1
         return model.with_mode_settings(settings).chat(
@@ -607,7 +629,7 @@ def _change_check(
             ],
             [],
             timeout_s=left,
-            max_tokens=12,
+            max_tokens=max_tokens,
             cancelled=request.cancelled,
         )
 
@@ -630,7 +652,7 @@ def _change_check(
                 if left <= 0:
                     return "READ"
                 deadline = time.monotonic() + left
-                reply = classify(request, left)
+                label = _scope_verdict(request, metrics, classify, deadline, left)
         except ModelCancelledError:
             metrics["status"] = "cancelled"
             return "READ"
@@ -641,7 +663,7 @@ def _change_check(
         finally:
             elapsed = round(1000 * (time.monotonic() - began))
             metrics["elapsed_ms"] = int(metrics.get("elapsed_ms", 0)) + max(0, elapsed)
-        decision = (words, _scope_label(reply, request, metrics))
+        decision = (words, label)
         return decision[1]
 
     return requested

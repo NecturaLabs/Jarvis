@@ -60,22 +60,27 @@ def _model(
     *actions: tuple[str, dict[str, object]],
     decision: str = "CHANGE",
     decision_finish: str = "stop",
+    cutoff_then_complete: bool = False,
     decisions: list[dict[str, Any]] | None = None,
 ) -> StrataModel:
     """Return a model that makes `actions` one per reply, then answers "Here is the plan."."""
     calls = list(actions)
+    scope_calls = 0
 
     def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal scope_calls
         if request.url.path.endswith("/models"):
             return httpx.Response(
                 200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
             )
         payload = json.loads(request.content)
-        if not payload.get("tools") and payload.get("max_tokens") == 12:
+        if not payload.get("tools") and payload.get("max_tokens") in {32, 96}:
+            scope_calls += 1
             assert len(payload["messages"]) == 2
             if decisions is not None:
                 decisions.append(payload)
-            choice = {"message": {"content": decision}, "finish_reason": decision_finish}
+            finish = "length" if cutoff_then_complete and scope_calls == 1 else decision_finish
+            choice = {"message": {"content": decision}, "finish_reason": finish}
             return httpx.Response(200, json={"choices": [choice]})
         payloads.append(payload)
         if calls:
@@ -1157,10 +1162,87 @@ def test_web_scope_uses_greedy_decoding_and_requires_a_complete_answer(
     )
     worker.answer(model, [], words, lambda _: None, mode="coding")
     assert (root / "unit.py").exists() is saved
-    (check,) = verdicts
+    assert len(verdicts) == (1 if saved else 2)
+    check = verdicts[0]
     assert check["messages"][-1]["content"] == json.dumps({"request": words})
     assert check["temperature"] == 0
     assert model.config.temperature != 0
+
+
+def test_web_scope_retries_a_cutoff_and_runs_the_authorized_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path / "workspace")
+    decisions: list[dict[str, Any]] = []
+    commands: list[str] = []
+    model = _model(
+        [],
+        ("run_command", {"command": "true"}),
+        decisions=decisions,
+        cutoff_then_complete=True,
+    )
+
+    def run(args: dict[str, object]) -> Result:
+        commands.append(str(args["command"]))
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    monkeypatch.setattr(
+        worker,
+        "operation",
+        lambda: Operation(
+            "run_command", "test", {"properties": {"command": {"type": "string"}}}, run
+        ),
+    )
+    worker.answer(
+        model, [], "Build the project.", lambda _: None, mode="coding", workspace_shell=True
+    )
+    assert commands == ["true"]
+    assert [d["max_tokens"] for d in decisions] == [32, 96]
+    assert decisions[0]["messages"] == decisions[1]["messages"]
+
+
+def test_web_scope_does_not_accept_a_retry_that_arrives_late(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    now = 0.0
+    budgets: list[float] = []
+    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: now))
+    original = StrataModel.chat
+
+    def classify(
+        self: StrataModel,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **options: object,
+    ) -> dict[str, object]:
+        nonlocal now
+        if options.get("max_tokens") not in {32, 96}:
+            return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
+        budget = options["timeout_s"]
+        assert isinstance(budget, float)
+        budgets.append(budget)
+        if len(budgets) == 1:
+            now = 4.0
+            return {"content": "CHANGE", "finish_reason": "length"}
+        now = 13.0
+        return {"content": "CHANGE", "finish_reason": "stop"}
+
+    monkeypatch.setattr(StrataModel, "chat", classify)
+    stats: dict[str, object] = {}
+    worker.answer(
+        _model([], ("write_file", {"path": "report", "content": "no"})),
+        [],
+        "Write a workspace report.",
+        lambda _: None,
+        stats=stats,
+        mode="coding",
+    )
+    assert not (root / "report").exists()
+    assert cast("dict[str, object]", stats["intent"])["status"] == "timeout"
+    assert len(budgets) == 2
+    assert budgets[1] == pytest.approx(budgets[0] - 4.0)
 
 
 def test_web_cannot_switch_to_a_writable_command_after_a_target_refusal(
@@ -1421,12 +1503,13 @@ def test_web_repair_scope_outcomes(
     )
     worker.answer(model, [], "Inspect only.", lambda _: None, stats=stats)
     assert not (root / "new.txt").exists()
-    assert len(verdicts) == 1
+    expected_calls = 2 if finish == "length" else 1
+    assert len(verdicts) == expected_calls
     assert stats["outcomes"] == {"invalid": 1, "scope": 1}
     intent = cast("dict[str, object]", stats["intent"])
     assert intent["status"] == status
     assert intent["finish"] == finish
-    assert intent["calls"] == 1
+    assert intent["calls"] == expected_calls
     assert "elapsed_ms" in intent
     assert "private marker" not in json.dumps(stats)
 
@@ -1819,7 +1902,7 @@ def test_workspace_intent_deadline_is_shorter_than_the_request(
         tools: list[dict[str, Any]],
         **options: object,
     ) -> dict[str, Any]:
-        if options.get("max_tokens") == 12:
+        if options.get("max_tokens") in {32, 96}:
             if status == "cancelled":
                 raise ModelCancelledError
             now[0] += min(12, seconds) + 0.1

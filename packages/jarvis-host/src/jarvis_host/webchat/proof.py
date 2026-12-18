@@ -479,7 +479,11 @@ class Proof:
             return args
         if name == "run_command":
             check = self._add(name, args, None, "blocked")
-            check.actual = "scope"
+            check.actual = (
+                "scope_check_incomplete"
+                if self.record.intent.get("status") in {"cutoff", "timeout", "invalid", "failed"}
+                else "scope"
+            )
             self._save()
         msg = "This action is outside the workspace permission granted. Report what remains."
         raise OperationRefusedError(msg, category="scope")
@@ -807,7 +811,9 @@ class Proof:
             notes.append("A command failed or stopped. See Steps for details.")
         if refused:
             notes.append("A command did not start. See Steps for the reason.")
-            if any(c.actual == "scope" for c in refused):
+            if any(c.actual == "scope_check_incomplete" for c in refused):
+                notes.append("Jarvis could not finish checking the request. Try the request again.")
+            elif any(c.actual == "scope" for c in refused):
                 notes.append(
                     "Ask for the command or workspace change explicitly if you want it run."
                 )
