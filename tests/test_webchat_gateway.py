@@ -1,5 +1,6 @@
 """The gateway a signed-in computer reaches the model through (ADR 0061)."""
 
+import gc
 import json
 import socket
 import threading
@@ -317,8 +318,12 @@ def test_cli_renders_server_usage_resets_and_rate_limit_code(served: Served) -> 
     reset = served.usage().usage(served.profile).five.resets
     assert reset is not None
     assert format_local_reset(reset) in format_usage_lines(data)[1]
-    with pytest.raises(GatewayError) as exc:
-        GatewayModel(session).chat([{"role": "user", "content": "hello"}], [])
+    model = GatewayModel(session)
+    try:
+        with pytest.raises(GatewayError) as exc:
+            model.chat([{"role": "user", "content": "hello"}], [])
+    finally:
+        model.close()
     assert exc.value.code == "usage_limit"
     assert not served.strata.sent
 
@@ -766,6 +771,7 @@ def test_cancelled_next_attempt_retires_its_borrowed_idle_socket(
 
     model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
     messages = [{"role": "user", "content": "Hello"}]
+    gc.collect()
     monkeypatch.setattr(GatewayWebSocket, "abort", track)
     try:
         assert model.chat(messages, [])["content"] == "Hello"

@@ -229,6 +229,16 @@ impl Runtime {
         self.mode = mode.into();
         Ok(())
     }
+    pub fn set_editor_mode(&mut self, mode: &str) {
+        if self.channel != "editor" {
+            return;
+        }
+        self.gateway.clear_revisions();
+        self.media.clear();
+        self.approved_site = false;
+        self.local.set_mode(mode);
+        self.mode = mode.into();
+    }
     #[cfg(test)]
     pub(crate) fn system_prompt_for_test(&self) -> String {
         self.system()

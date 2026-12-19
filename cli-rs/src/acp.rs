@@ -49,6 +49,13 @@ fn update(out: &Writer, sid: &str, data: Value) {
         json!({"method":"session/update","params":{"sessionId":sid,"update":data}}),
     );
 }
+fn acp_mode(rt: &Runtime) -> &'static str {
+    if rt.conv.meta["mode"].as_str() == Some("planning") {
+        "planning"
+    } else {
+        "coding"
+    }
+}
 fn options(rt: &Runtime) -> Value {
     let efforts: Vec<_> = ["none", "low", "medium", "high"]
         .into_iter()
@@ -60,8 +67,11 @@ fn options(rt: &Runtime) -> Value {
         &rt.model
     };
     let name = rt.model_label.as_deref().unwrap_or("Jarvis");
-    json!({"configOptions":[{"id":"effort","name":"Thinking effort","category":"thought_level","type":"select","currentValue":rt.effort,"options":efforts},
-        {"id":"model","name":"Model","category":"model","type":"select","currentValue":model,"options":[{"value":model,"name":name}]}],
+    let mode = acp_mode(rt);
+    json!({"configOptions":[
+        {"id":"effort","name":"Thinking effort","category":"thought_level","type":"select","currentValue":rt.effort,"options":efforts},
+        {"id":"model","name":"Model","category":"model","type":"select","currentValue":model,"options":[{"value":model,"name":name}]},
+        {"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":mode,"options":[{"value":"coding","name":"Coding"},{"value":"planning","name":"Planning"}]}],
         "models":{"currentModelId":model,"availableModels":[{"modelId":model,"name":name,"_meta":{"reasoningEffort":rt.effort,"reasoningEfforts":efforts.iter().map(|v|json!({"value":v["value"],"label":v["name"]})).collect::<Vec<_>>()}}]}})
 }
 struct Prompt {
@@ -490,7 +500,12 @@ impl Server {
         };
         let sid = conv.sid.clone();
         let effort = conv.meta["effort"].as_str().unwrap_or(effort).to_owned();
-        let mut rt = Runtime::open(p, folder, "editor", &self.mode, &effort, conv)?;
+        let rt_mode = if conv.meta["mode"].as_str() == Some("planning") {
+            "plan"
+        } else {
+            self.mode.as_str()
+        };
+        let mut rt = Runtime::open(p, folder, "editor", rt_mode, &effort, conv)?;
         if !rt.active() {
             missing(&self.out, key, &sid);
             return Ok(());
@@ -697,6 +712,23 @@ impl Server {
                             return error(&self.out, key, -32603, "Could not save settings.");
                         }
                         rt.effort = value.as_str().unwrap().into();
+                    } else if !legacy
+                        && params["configId"] == "mode"
+                        && matches!(value.as_str(), Some("coding" | "planning"))
+                    {
+                        let previous = rt.conv.meta["mode"].take();
+                        rt.conv.meta["mode"] = value.clone();
+                        let p = rt.p.clone();
+                        if rt.conv.save(&p).is_err() {
+                            rt.conv.meta["mode"] = previous;
+                            return error(&self.out, key, -32603, "Could not save settings.");
+                        }
+                        let next_mode = if value == "planning" {
+                            "plan"
+                        } else {
+                            self.mode.as_str()
+                        };
+                        rt.set_editor_mode(next_mode);
                     } else if !(legacy || params["configId"] == "model")
                         || *value != options(&rt)["models"]["currentModelId"]
                     {

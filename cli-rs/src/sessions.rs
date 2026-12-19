@@ -310,7 +310,10 @@ fn editor_meta(path: &Path) -> Result<Value> {
             && matches!(
                 meta["effort"].as_str(),
                 Some("low" | "medium" | "none" | "high")
-            ),
+            )
+            && meta
+                .get("mode")
+                .is_none_or(|v| matches!(v.as_str(), Some("coding" | "planning"))),
         "Invalid editor metadata"
     );
     meta["version"] = json!(1);
@@ -476,8 +479,14 @@ impl Conversation {
         ensure!(editor_id(&name).is_some(), "Invalid editor session");
         c.sid = name;
         let project = folder_id(folder)?;
-        c.meta =
-            json!({"version":1,"owner":scope,"project":project,"trusted":trusted,"effort":effort});
+        c.meta = json!({
+            "version": 1,
+            "owner": scope,
+            "project": project,
+            "trusted": trusted,
+            "effort": effort,
+            "mode": "coding",
+        });
         let dir = p.state.join("sessions").join("editor");
         let _lock = session_lock(p)?;
         ensure!(c.current_owner(p), "Editor session scope changed");

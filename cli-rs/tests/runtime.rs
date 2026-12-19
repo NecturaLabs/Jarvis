@@ -885,3 +885,93 @@ fn intra_turn_tool_step_keeps_reasoning_content_for_cache_and_strips_on_save() {
         }
     }
 }
+
+#[test]
+fn editor_mode_option_switches_to_planning_and_persists_across_load() {
+    let (_tmp, mut command, socket) = fixture();
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let server = serve(
+        socket,
+        vec![json!({"role":"assistant","content":"plan ready"})],
+    );
+    let mut proc = command.args(["acp", "--coding"]).spawn().unwrap();
+    let mut stdin = proc.stdin.take().unwrap();
+    let mut stdout = BufReader::new(proc.stdout.take().unwrap());
+    let mut request = |key: i32, method: &str, params: Value| {
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":key,"method":method,"params":params})
+        )
+        .unwrap();
+        loop {
+            let mut line = String::new();
+            stdout.read_line(&mut line).unwrap();
+            let frame: Value = serde_json::from_str(&line).unwrap();
+            if frame["id"] == key {
+                return frame;
+            }
+        }
+    };
+    assert!(request(1, "initialize", json!({"protocolVersion":1}))["result"].is_object());
+    let opened = request(2, "session/new", json!({"cwd":cwd}))["result"].clone();
+    let sid = opened["sessionId"].as_str().unwrap().to_owned();
+    let mode_opt = opened["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "mode")
+        .expect("mode config option");
+    assert_eq!(mode_opt["currentValue"], "coding");
+
+    let bad = request(
+        3,
+        "session/set_config_option",
+        json!({"sessionId":sid,"configId":"mode","value":"yolo"}),
+    );
+    assert!(bad["error"].is_object());
+
+    let switched = request(
+        4,
+        "session/set_config_option",
+        json!({"sessionId":sid,"configId":"mode","value":"planning"}),
+    )["result"]
+        .clone();
+    assert_eq!(
+        switched["configOptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == "mode")
+            .unwrap()["currentValue"],
+        "planning"
+    );
+
+    assert!(request(5, "session/close", json!({"sessionId":sid}))["result"].is_object());
+    let loaded = request(6, "session/load", json!({"sessionId":sid,"cwd":cwd}))["result"].clone();
+    assert_eq!(
+        loaded["configOptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == "mode")
+            .unwrap()["currentValue"],
+        "planning"
+    );
+    let prompted = request(
+        7,
+        "session/prompt",
+        json!({"sessionId":sid,"prompt":"inspect"}),
+    );
+    assert_eq!(prompted["result"]["stopReason"], "end_turn");
+    drop(stdin);
+    assert!(proc.wait().unwrap().success());
+    let calls = server.join().unwrap();
+    assert!(
+        !calls[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["function"]["name"] == "write_file")
+    );
+}
