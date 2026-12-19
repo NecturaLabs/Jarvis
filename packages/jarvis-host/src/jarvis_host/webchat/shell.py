@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from typing import Any
 
 WORKSPACE = "/workspace"
-LIMIT = 180  # seconds one command may run: the default of the server's setting
+LIMIT = 300  # seconds one command may run: the default of the server's setting
 _limit = LIMIT
 MAX_OUTPUT = 8192
 MAX_EGRESS_BYTES = 128 * 1024 * 1024

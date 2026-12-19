@@ -371,7 +371,7 @@ def _webchat_options(webchat: argparse.ArgumentParser) -> None:
     serve.add_argument("--agent-browser", type=Path, help="path to agent-browser binary")
     serve.add_argument("--spotify", action="store_true", help="offer profile-local Spotify linking")
     serve.add_argument("--slots", type=int, default=1)
-    serve.add_argument("--command-seconds", type=int, default=180)
+    serve.add_argument("--command-seconds", type=int, default=300)
     serve.add_argument("--https", action="store_true")
     serve.add_argument("--tls-cert", type=Path)
     serve.add_argument("--tls-key", type=Path)

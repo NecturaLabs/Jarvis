@@ -205,12 +205,12 @@ tool budget, and verifies code with available lint, type, build, test, and previ
 finalizing output. It uses the same loaded model. You can ask either mode to run an existing
 script in your isolated workspace. Authorizing the script allows its workspace outputs, not
 separate file edits. For script-only requests and turns that start in normal mode, Bash runs without
-network access after reading workspace files or command output. An exact command the user already
-gave can still write; other commands are read-only after that content is read. Directory listings
+network access after reading workspace files or command output; commands proposed from that output
+keep write access. Directory listings
 and silent successful commands report only structural metadata, so they do not trigger this limit.
 The intent check interprets the request; it is not exact-command authentication. Use
 `read-only` or `no workspace writes` in your request if the command must not write.
-Commands have limits for time (180 seconds by default;
+Commands have limits for time (300 seconds by default;
 `--command-seconds` sets it, 1 to 3600), output and memory. A command is refused when the request
 itself read outside text before it (a web page, search results, a picture); what earlier requests of
 the chat read does not count. In isolated workspace chat, automatic recall leaves out memories

@@ -2289,7 +2289,7 @@ def test_normal_change_cannot_regain_network_after_file_prose_by_switching(
         decision="CHANGE",
     )
     worker.answer(model, [], "Build and update my project.", lambda _: None, workspace_shell=True)
-    assert operations_seen == [{"command": "bash build.sh", "local_only": True, "read_only": True}]
+    assert operations_seen == [{"command": "bash build.sh", "local_only": True}]
 
 
 @pytest.mark.parametrize("deliberate", [False, True])

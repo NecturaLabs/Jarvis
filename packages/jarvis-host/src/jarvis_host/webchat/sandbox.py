@@ -133,10 +133,10 @@ class Limits:
 
     chat: dict[str, float | int | str | None]
     coding: dict[str, float | int | str | None]
-    shell_s: int = 180
+    shell_s: int = 300
 
     @classmethod
-    def from_config(cls, cfg: config.Config, shell_s: int = 180) -> Limits:
+    def from_config(cls, cfg: config.Config, shell_s: int = 300) -> Limits:
         """Take the budgets from `cfg`."""
         return cls(_budgets(cfg.chat), _budgets(cfg.coding.chat), shell_s)
 
