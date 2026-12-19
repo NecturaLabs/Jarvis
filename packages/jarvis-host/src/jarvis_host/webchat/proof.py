@@ -67,20 +67,6 @@ _NO_SHELL = re.compile(
 )
 
 
-_DIRECT_COMMAND = re.compile(
-    r"(?:^|[.!?;]\s+)(?:(?:then|please|now)\s+){0,3}"
-    r"(?:run|execute)\s+(?:exactly\s+)?`([^`\n]+)`(?!`)",
-    re.IGNORECASE,
-)
-
-
-def _owner_named_command(words: str, command: str) -> bool:
-    """Accept the exact command itself or one directly requested command, not a mention."""
-    return bool(
-        command and (command == words.strip() or _DIRECT_COMMAND.findall(words) == [command])
-    )
-
-
 _NOTE_LEAD = re.compile(r"^\s*(?:please\s+)?remember\s+(?:that\s+)?", re.IGNORECASE)
 _NOTE_TARGET = r"(?:saved |standing )?(?:note|instruction)\s*#?([0-9]{1,3})"
 _REMOVE_NOTE = re.compile(
@@ -625,9 +611,6 @@ class Proof:
             request
         ):
             checked["local_only"] = True
-            # A workspace read may supply data, not a new command to write with.
-            if not _owner_named_command(request.words, str(args.get("command", ""))):
-                checked["read_only"] = True
         return checked
 
     def _call(self, op: Operation, args: dict[str, Any]) -> Result:

@@ -663,7 +663,7 @@ def test_script_scope_keeps_followup_local_and_pending_review_read_only(
         else:
             turn.record.reviews["script"] = "pending review"
         result = _invoke(turn, Operation("run_command", "test", {"properties": {}}, run))
-    assert calls == [(source != "list", source in {"file", "shell"})]
+    assert calls == [(source == "review", source in {"file", "shell"})]
     assert ("without network access" in result.text) == (source in {"file", "shell"})
 
 
@@ -850,7 +850,7 @@ def test_targeted_edit_of_a_noncontiguous_page(tmp_path: Path) -> None:
             use("write_file", mode="edit", find="changed", content="again")
 
 
-def test_only_exact_owner_command_can_write_after_arbitrary_prose(tmp_path: Path) -> None:
+def test_commands_keep_write_access_after_arbitrary_prose(tmp_path: Path) -> None:
     turn = _turn(tmp_path)
     turn.change_check = lambda _: "SHELL"
     calls: list[dict[str, Any]] = []
@@ -874,5 +874,5 @@ def test_only_exact_owner_command_can_write_after_arbitrary_prose(tmp_path: Path
             _invoke(turn, bash, command="cp note.txt alias.txt")
     assert calls == [
         {"command": "cp note.txt copy.txt", "local_only": True},
-        {"command": "cp note.txt copy.txt; echo done", "local_only": True, "read_only": True},
+        {"command": "cp note.txt copy.txt; echo done", "local_only": True},
     ]

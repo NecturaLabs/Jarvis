@@ -8,8 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
-- Web Bash can finish exact user-supplied commands after reading workspace output, with
-  network access disconnected. Command text taken from output does not gain write access.
+- Web Bash commands proposed from file or command output keep workspace write access; only
+  network access stays disconnected. The exact-command-only rule from the previous change is gone.
+
+- Web Bash commands now run for up to 300 seconds by default (was 180); `--command-seconds` still
+  sets the limit.
 
 - Jarvis Web no longer adds a verification banner for routine command success or resurfaces
   old command failures in new replies. Steps keeps the command results.
