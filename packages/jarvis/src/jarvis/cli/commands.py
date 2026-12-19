@@ -10,8 +10,9 @@ import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import __version__, cliout, config, paths
+from jarvis import cliout, config, paths
 from jarvis.agent import Hooks
+from jarvis.cli.parser import display_version
 from jarvis.client import build_info, coding, gate
 from jarvis.client import client as remote_client
 from jarvis.client import creds as creds_mod
@@ -143,7 +144,7 @@ def cmd_status(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
     server_url, server_source = effective_server(cfg)
     saved = creds_mod.load(state_dir=env.state_dir)
     payload: dict[str, object] = {
-        "version": __version__,
+        "version": display_version(),
         "signed_in": saved is not None,
         "server": saved.server if saved else (server_url or None),
         "server_source": server_source,
@@ -162,7 +163,7 @@ def cmd_status(args: argparse.Namespace, *, ctx: CliContext | None = None) -> in
     if getattr(args, "json", False):
         print(json.dumps(payload, indent=2))
         return 0
-    print(f"Jarvis {__version__}")
+    print(f"Jarvis {display_version()}")
     print(f"Server:  {payload['server'] or 'not configured'} ({server_source})")
     print(f"Account: {'signed in' if saved else 'not signed in (run `jarvis login`)'}")
     if saved:

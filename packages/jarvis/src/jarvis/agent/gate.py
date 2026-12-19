@@ -565,7 +565,7 @@ class AgentGate(AgentWords):
         local = self._registry.unrestricted_local(name)
         if not local:
             turn.calls += 1
-        if not local and turn.calls > self._call_cap(turn):
+        if not self._registry.local_cli and not local and turn.calls > self._call_cap(turn):
             turn.failed = turn.failed or turn.client
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
             return Result(

@@ -48,11 +48,61 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the summary. Memory listings respect the selected time zone on Windows.
   The standalone listener reports failed transcriptions while it keeps listening.
 
+- The Python CLI and ACP reuse an authenticated WebSocket for model steps. Older
+  gateways still work over HTTP. Terminal progress distinguishes a new model step
+  from a retry.
+
+- Web Bash commands proposed from file or command output keep workspace write access; only
+  network access stays disconnected. The exact-command-only rule from the previous change is gone.
+
+- Web Bash commands now run for up to 300 seconds by default (was 180); `--command-seconds` still
+  sets the limit.
+
+- Jarvis Web no longer adds a verification banner for routine command success or resurfaces
+  old command failures in new replies. Steps keeps the command results.
+- Short diagnostic follow-ups can run locally without writes or network access.
+- Browser replies change lasting instructions only when the user asks for a standing preference
+  for future chats. Directions for one conversation stay in that conversation. A removal or
+  replacement must be explicitly requested by instruction number.
+- Targeted Web edits need the matching passage of the current file, not unrelated pages.
+
+- Jarvis Web treats direct archive-extraction follow-ups as Bash requests without a second
+  permission prompt or a repeated filename. A silent successful download no longer makes
+  the next command read-only.
+
+- Jarvis Web no longer keeps commands read-only after a file change fails or is refused.
+  Such a change fails on its own; commands keep the write access the request allowed, and
+  only a pending replacement review holds them read-only.
+- Jarvis Web stops offering Bash for the rest of an unchanged request after a scope
+  refusal. The reply distinguishes a command that never started from a Bash failure.
+
+- Jarvis Web shows one verification summary per reply instead of repeating it in chat.
+- Jarvis Web no longer automatically brings outside-derived memories into isolated workspace
+  requests. Explicit memory search still returns matching memories with their original source.
+
+- Jarvis Web allows up to 128 MiB of proxied transfers per Bash command, so ordinary
+  dependency downloads are less likely to be cut short. Network access is unchanged.
+
+- Jarvis Web can run requested workspace scripts without switching to Coding mode. A script can
+  create its normal workspace outputs without authorizing separate file edits, and explicit
+  read-only requests cannot write.
+
+- Jarvis Web retries a truncated workspace authorization check once instead of refusing every
+  Bash command in the turn after a truncated model response.
+
+- Jarvis Web treats requested builds and commands that produce workspace files as workspace
+  changes. Verification distinguishes commands that failed or stopped from commands that did
+  not start. It keeps earlier failures in the record without reporting them as new.
+
+- Python CLI 0.1.2 no longer mistakes program flags such as `pacman -Syu` for
+  sudo's own flags. Shell calls with possible sudo password input no longer
+  stop in YOLO or an already-approved session. Jarvis hides their output;
+  it still won't ask for approval without showing the command.
 - The CLI installs voice packages on first use. Text chat, ACP and document
   tools now work on systems without ONNX Runtime. The installer checks
   saved sign-ins and prints the command path and how to recover from a failed login.
 - CLI updates reuse unchanged dependencies and remove unused releases
-  after open sessions close. Builds from shallow checkouts can now update.
+  after open sessions close. Shallow builds need the full release commit count.
 
 - Jarvis distinguishes overall CPU load from the programs using the most
   CPU. The tool benchmark now returns ranked programs for unnamed searches.
@@ -268,7 +318,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   scrolling, focus and layout in a private preview. It keeps reviews in chat,
   reports blocked checks and refuses stale edits. The check for a requested
   change uses a fixed sampling setting to reduce false refusals.
-  Commands see a read-only workspace after a refused edit or while a replacement awaits review.
+  Commands see a read-only workspace while a replacement awaits review.
   If a restart might repeat an action, Jarvis stops and explains what needs checking.
 
 - Local edits now check the file again before saving. Jarvis can restore its last
@@ -810,6 +860,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The native Windows test archive links the Visual C++ runtime statically so a clean
   machine can start it without installing the redistributable.
 
+- The Python CLI can retry interrupted actions. After cancellation, Jarvis
+  checks what changed and follows your latest request.
+- Terminal and one-shot requests no longer stop at a fixed time, step or tool
+  count. The CLI shows the release commit count as its build number.
 - A terminal turn can finish while its final redraw is being scheduled. The worker now
   drops that redraw if the terminal event loop has already shut down.
 

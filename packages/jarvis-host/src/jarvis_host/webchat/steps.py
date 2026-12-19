@@ -71,7 +71,7 @@ _LABELS = {
     "memory_save": ("memory", "Saving to memory"),
     "memory_search": ("memory", "Searching memory"),
     "memory_forget": ("memory", "Forgetting a memory"),
-    "remember": ("note", "Updating instructions"),
+    "remember": ("note", "Checking standing instructions"),
     "switch_model": ("mode", "Switching mode"),
 }
 # The short name shown for a call, as a coding agent's log names its tools.

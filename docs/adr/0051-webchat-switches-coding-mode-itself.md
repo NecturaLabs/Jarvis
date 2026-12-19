@@ -46,8 +46,10 @@ conversation's mode into an unrelated chat.
   work is over; not for a quick side question in the middle of the work. Where a switch loads a model (the
   desktop), the wording and the idle return stay as they were. The choice follows whether a model loads,
   never the words used.
-- **Tools.** `run_command` exists only in coding mode's tools (`build(coding_only=…)`). Spotify is offered in
-  both modes, so playing something in the middle of a project needs no switch back.
+- **Tools.** The isolated workspace Bash tool is available in both modes. Switching modes
+  still changes the coding prompt and limits, not the authority to run Bash. A directly requested
+  script may produce workspace output without granting independent file edits. Explicitly
+  read-only requests cannot write. Spotify is offered in both.
 - **The page** has no Coding button, no sheet switch and no `/coding`; it removes the old saved choices once.
   While the open chat is in coding mode the header shows a small read-only **Coding** mark, and the phone's
   Chat options sheet a line saying so. An old page that still sends `coding` changes nothing.

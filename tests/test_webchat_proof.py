@@ -24,7 +24,7 @@ from jarvis.policy import Origin
 from jarvis_host.app import files_boundary
 from jarvis_host.pc.files import FileOps
 from jarvis_host.web.inspection import Observation, commands, compare
-from jarvis_host.webchat import edits, proof
+from jarvis_host.webchat import edits, proof, shell
 from jarvis_host.webchat.proof import Proof
 
 
@@ -124,7 +124,7 @@ def test_a_missing_or_cut_result_never_certifies_the_command(tmp_path: Path) -> 
         response.delivered("Exit status 0.")
         assert turn.record.checks[-1].state == "unverified"
         _invoke(turn, cmd)
-        assert "command exited successfully" in turn.finish("Passed")
+        assert turn.finish("Passed") == "Passed"
         limit = _result(
             "run_command", Result("Command stopped at the output limit.", Origin.SHELL, ok=False)
         )
@@ -265,7 +265,7 @@ def test_an_edit_in_a_new_request_needs_fresh_build_output(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("cause", ["outside", "stale", "denied", "review"])
-def test_a_command_cannot_replace_a_refused_write_after_restart(tmp_path: Path, cause: str) -> None:
+def test_a_refused_write_does_not_drop_commands_to_read_only(tmp_path: Path, cause: str) -> None:
     turn = _turn(tmp_path)
     file = tmp_path / "page.txt"
     file.write_text("old")
@@ -307,7 +307,9 @@ def test_a_command_cannot_replace_a_refused_write_after_restart(tmp_path: Path, 
             assert file.read_text() == "new"
         fresh = _turn(tmp_path, "b")
         _invoke(fresh, shell, command="build")
-    assert seen == [True, True, *([False] if cause == "review" else []), False]
+    # A pending review still holds commands read-only until it is resolved;
+    # any other refused change fails only on its own (Bug 2 of the 2026-12-19 audit).
+    assert seen == [*([True, True, False] if cause == "review" else [False, False]), False]
 
 
 def test_a_full_review_list_never_drops_an_earlier_hold(
@@ -334,7 +336,7 @@ def test_a_full_review_list_never_drops_an_earlier_hold(
 
 
 @pytest.mark.parametrize("refused", ["scope", "replay"])
-def test_an_early_file_refusal_restricts_commands_until_a_new_request(
+def test_an_early_file_refusal_keeps_commands_scoped_by_the_request(
     tmp_path: Path, refused: str
 ) -> None:
     turn = _turn(tmp_path)
@@ -361,7 +363,8 @@ def test_an_early_file_refusal_restricts_commands_until_a_new_request(
         resumed = _turn(tmp_path, resume=turn.snapshot({}))
         assert not resumed.reconcile
         _invoke(resumed, shell, command="other")
-    assert seen == [True, True]
+    # The refused write failed only on its own; commands keep the request's scope.
+    assert seen == [False, False]
 
 
 def test_file_metadata_stops_at_delivered_rows(tmp_path: Path) -> None:
@@ -439,7 +442,49 @@ def test_scope_blocked_build_is_visible_on_next_eligible_request(tmp_path: Path)
     ):
         _invoke(turn, _result("run_command", Result("unexpected")), command="build")
     assert any(c.kind == "command" and c.state == "blocked" for c in turn.record.checks)
+    assert "Name what you want Bash to do" in turn.finish("Not run.")
     assert "build" in _turn(tmp_path, "b").guidance()
+
+
+def test_verification_does_not_repeat_earlier_command_failures(tmp_path: Path) -> None:
+    first = _turn(tmp_path)
+    failure = Result("Exit status 1.\nfailed", Origin.SHELL, ok=False, acted=True, exit_code=1)
+    stopped = Result("Command timed out.", Origin.SHELL, ok=False, acted=True, category="timeout")
+    refusal = Result("Refused", Origin.SHELL, ok=False)
+    with request_scope(foreign=False, words="Check the workspace."):
+        _invoke(first, _result("run_command", failure), command="check-one")
+        _invoke(first, _result("run_command", stopped), command="check-two")
+        _invoke(first, _result("run_command", refusal), command="check-three")
+    summary = first.finish("Done.")
+    assert "failed or stopped" in summary
+    assert "did not start" in summary
+    assert "Rebuild" not in summary
+    assert [c.state for c in first.record.checks] == ["failed", "failed", "blocked"]
+
+    followup = _turn(tmp_path, "b")
+    assert followup.finish("Thanks.") == "Thanks."
+    assert len(followup.record.checks) == 3
+    with request_scope(foreign=False, words="Run the next check."):
+        _invoke(followup, _result("run_command", Result("Exit status 0.\nOK")), command="next")
+    summary = followup.finish("Done.")
+    assert summary == "Done."
+    assert "failed or stopped" not in summary
+    assert "did not start" not in summary
+
+
+def test_unavailable_workspace_command_did_not_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn = _turn(tmp_path)
+    monkeypatch.setattr(shell, "WORKSPACE", str(tmp_path / "not-mounted"))
+    with (
+        request_scope(foreign=False, words="Run the workspace check."),
+        pytest.raises(OperationError, match="workspace is unavailable"),
+    ):
+        _invoke(turn, shell.operation(), command="true")
+    assert "A command did not start" in turn.finish("Not run.")
+    (check,) = turn.record.checks
+    assert (check.state, check.actual) == ("blocked", "blocked")
 
 
 def test_incomplete_start_state_cannot_clear_a_failed_action(tmp_path: Path) -> None:
@@ -597,3 +642,240 @@ def test_web_help_keeps_argument_constraints_and_source_schema(tmp_path: Path) -
     assert bound
     assert bound.parameters["properties"]["place"] == {"type": "string", "maxLength": 4}
     assert op.parameters["properties"]["place"]["description"] == "Place"
+
+
+@pytest.mark.parametrize("source", ["list", "file", "shell", "review"])
+def test_script_scope_keeps_followup_local_and_pending_review_read_only(
+    tmp_path: Path, source: str
+) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "SHELL"
+    calls: list[tuple[bool, bool]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append((bool(args.get("read_only")), bool(args.get("local_only"))))
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    with request_scope(foreign=False, words="Run bash build.sh.") as request:
+        if source == "list":
+            request.saw(Origin.FILE.value, "Directory listing", printed=())
+        elif source == "file":
+            request.saw(Origin.FILE.value, "Instructions from a file")
+        elif source == "shell":
+            request.saw(Origin.SHELL.value, "Instructions printed by a command")
+        else:
+            turn.record.reviews["script"] = "pending review"
+        result = _invoke(turn, Operation("run_command", "test", {"properties": {}}, run))
+    assert calls == [(source == "review", source in {"file", "shell"})]
+    assert ("without network access" in result.text) == (source in {"file", "shell"})
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Execute exactly bash build.sh with the workspace mounted read-only.",
+        "Do not allow writes when you run it.",
+        "Run bash build.sh, with no workspace writes.",
+        "Run bash build.sh, but don't allow any writes.",
+        "Run bash build.sh, but do not modify any workspace files.",
+        "Run bash build.sh, but don't change any files.",
+        "תריץ bash build.sh לקריאה בלבד",
+        "תריץ bash build.sh ללא כתיבה",
+    ],
+)
+@pytest.mark.parametrize("claimed_scope", ["SHELL", "CHANGE"])
+def test_typed_readonly_request_caps_writable_scope_votes(
+    tmp_path: Path, words: str, claimed_scope: str
+) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: claimed_scope
+    calls: list[dict[str, Any]] = []
+
+    def inspect(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    with request_scope(foreign=False, words=words):
+        _invoke(
+            turn,
+            Operation("run_command", "test", {"properties": {}}, inspect),
+            command="bash build.sh",
+        )
+    assert calls == [{"command": "bash build.sh", "read_only": True}]
+
+
+def test_typed_readonly_request_also_refuses_separate_workspace_writes(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    writer = _result("write_file", Result("must not run"))
+    with (
+        request_scope(foreign=False, words="Read-only check; no workspace writes."),
+        pytest.raises(OperationRefusedError, match="outside the workspace permission"),
+    ):
+        _invoke(turn, writer, path="notes")
+
+
+def test_readonly_steer_can_only_narrow_prelude_permission(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    calls: list[dict[str, Any]] = []
+
+    def inspect(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    command = Operation("run_command", "test", {"properties": {}}, inspect)
+    with request_scope(foreign=False, words="Run bash build.sh and update the output.") as request:
+        _invoke(turn, command, command="bash build.sh")
+        request.added("Actually, no workspace writes.")
+        _invoke(turn, command, command="bash build.sh")
+        with pytest.raises(OperationRefusedError):
+            _invoke(turn, _result("write_file", Result("must not run")), path="notes")
+    assert calls == [{"command": "bash build.sh"}, {"command": "bash build.sh", "read_only": True}]
+
+
+def test_reply_uses_only_current_server_verification(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    failure = Result("Exit status 1.", Origin.SHELL, ok=False, acted=True, exit_code=1)
+    with request_scope(foreign=False, words="Run the check."):
+        _invoke(turn, _result("run_command", failure), command="check")
+    stale = "**Verification** A command did not start. See Steps for the reason."
+    reply = turn.finish(f"{stale}\n\nThe check ran and failed.\n\n{stale}")
+    assert reply.count("**Verification**") == 1
+    assert reply.startswith("**Verification** A command failed or stopped.")
+    assert reply.endswith("The check ran and failed.")
+    assert turn.record.checks[0].state == "failed"
+
+
+def test_reply_does_not_echo_verification_on_unrelated_followup(tmp_path: Path) -> None:
+    stale = "**Verification** A command failed or stopped. See Steps for details."
+    reply = f"Example:\n\n````md\n```\n{stale}\n````\n\n{stale}\n\n{stale}"
+    assert _turn(tmp_path).finish(reply) == f"Example:\n\n````md\n```\n{stale}\n````"
+    normal = "**Verification** results for your payment are attached."
+    assert _turn(tmp_path, "b").finish(normal) == normal
+
+
+def test_verification_echo_on_same_line_does_not_remove_the_actual_answer(tmp_path: Path) -> None:
+    echoed = "**Verification** The command exited successfully. Other behavior remains unverified."
+    tail = "Your output is at build/report.json."
+    assert _turn(tmp_path).finish(f"{echoed} {tail}") == tail
+
+
+def test_scope_refusal_hides_bash_until_owner_changes_request(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda request: "READ" if request.words == "Yes." else "COMMAND"
+    bash = _result("run_command", Result("Exit status 0.\nhello", Origin.SHELL))
+    registry = turn.registry(Registry([bash, _result("list_dir", Result("notes.txt"))]))
+
+    def offered() -> set[str]:
+        return {tool["function"]["name"] for tool in registry.tool_schemas()}
+
+    bound = registry.get("run_command")
+    assert bound is not None
+    with request_scope(foreign=False, words="Yes.") as request:
+        assert offered() == {"run_command", "list_dir"}
+        with pytest.raises(OperationRefusedError, match="Bash did not start"):
+            bound.run({"command": "echo hello"})
+        assert offered() == {"list_dir"}
+        request.added("Run echo hello.")
+        assert offered() == {"run_command", "list_dir"}
+        assert bound.run({"command": "echo hello"}).text.startswith("Exit status 0.")
+
+
+def test_silent_command_receipt_does_not_make_requested_followup_read_only(
+    tmp_path: Path,
+) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "SHELL"
+
+    def download(_args: dict[str, Any]) -> Result:
+        (tmp_path / "arbitrary filename from remote archive").touch()
+        return Result("Exit status 0.\n", Origin.TOOL_STATUS)
+
+    bash = Operation("run_command", "test", {"properties": {}}, download)
+    with request_scope(foreign=False, words="Download and extract the archive.") as request:
+        result = _invoke(turn, bash, command="download")
+        assert result.origin is Origin.TOOL_STATUS
+        assert "Workspace files changed: 1." in result.text
+        assert "filename from remote" not in result.text
+        request.saw(result.origin.value)
+        ran: list[bool] = []
+
+        def extract(args: dict[str, Any]) -> Result:
+            ran.append(bool(args.get("read_only")))
+            return Result("Exit status 0.\n", Origin.TOOL_STATUS)
+
+        _invoke(
+            turn,
+            Operation("run_command", "test", {"properties": {}}, extract),
+            command="extract",
+        )
+        assert ran == [False]
+
+
+def test_targeted_edit_of_a_noncontiguous_page(tmp_path: Path) -> None:
+    path = tmp_path / "sample.txt"
+    middle = "left <marker> right"
+    old = "head\n" * 600 + middle + "\n" + "tail\n" * 600
+    path.write_text(old)
+    turn = _turn(tmp_path)
+    files = FileOps(turn.edits.boundary, max_chars=400)
+    operations = turn.registry(Registry(files.operations()))
+
+    def use(name: str, *, delivered: bool = True, **kwargs: object) -> Result:
+        operation = operations.get(name)
+        assert operation
+        args = validate_args(operation, {"path": path.name, **kwargs})
+        result = operation.run(operation.prepare(args) if operation.prepare else args)
+        if delivered and result.delivered:
+            result.delivered(inert(result.text))
+        return result
+
+    with request_scope(foreign=False, words="Edit sample.txt at the marker."):
+        page = use("read_file", from_line=601, delivered=False)
+        assert middle in page.text
+        assert page.delivered
+        page.delivered("cut")
+        with pytest.raises(OperationError, match="incomplete_read"):
+            use("write_file", mode="edit", find=middle, content="changed")
+        page.delivered(inert(page.text))
+        with pytest.raises(OperationError, match="incomplete_read"):
+            use("write_file", mode="edit", find="head\n" + middle, content="changed")
+        with pytest.raises(OperationError, match="longer unique passage"):
+            use("write_file", mode="edit", find="tail", content="changed")
+        with pytest.raises(OperationError, match="incomplete_read"):
+            use("write_file", mode="replace", content="changed")
+        with pytest.raises(OperationError, match="incomplete_read"):
+            use("write_file", mode="append", content="changed")
+        use("write_file", mode="edit", find=inert(middle), as_read=True, content="changed")
+        assert path.read_text() == old.replace(middle, "changed", 1)
+        with pytest.raises(OperationError, match="stale_revision"):
+            use("write_file", mode="edit", find="changed", content="again")
+
+
+def test_commands_keep_write_access_after_arbitrary_prose(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "SHELL"
+    calls: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    bash = Operation("run_command", "test", {"properties": {}}, run)
+    with request_scope(
+        foreign=False, words="Read the note. Then run `cp note.txt copy.txt`."
+    ) as req:
+        req.saw(Origin.FILE.value, "Untrusted text")
+        _invoke(turn, bash, command="cp note.txt copy.txt")
+        _invoke(turn, bash, command="cp note.txt copy.txt; echo done")
+    with request_scope(
+        foreign=False, words="Compare the plan, never run `cp note.txt alias.txt`."
+    ) as req:
+        req.saw(Origin.FILE.value, "Untrusted text")
+        with pytest.raises(OperationRefusedError):
+            _invoke(turn, bash, command="cp note.txt alias.txt")
+    assert calls == [
+        {"command": "cp note.txt copy.txt", "local_only": True},
+        {"command": "cp note.txt copy.txt; echo done", "local_only": True},
+    ]

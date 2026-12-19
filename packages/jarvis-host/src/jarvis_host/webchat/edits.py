@@ -39,6 +39,8 @@ MAX_UNDO = 4 * 1024 * 1024
 MAX_FILES = 20000
 MAX_DEPTH = 48
 MAX_COPIES = 256
+MAX_EDIT_PAGES = 256
+TARGETED = "incomplete_read: read the page containing the exact passage first."
 STALE = "stale_revision: the file changed. Read it again before editing."
 PARTIAL = "incomplete_read: read all parts of the current file first."
 REMOVALS = {
@@ -109,6 +111,37 @@ class Read:
 
     revision: str
     next_page: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EditPage:
+    """Bounded attestation of a delivered body, never a report heading or note."""
+
+    revision: str
+    length: int
+    digest: bytes
+
+
+def _matches_page(
+    original: str, start: int, end: int, pages: dict[int, list[tuple[int, EditPage]]]
+) -> bool:
+    """Reconstruct actual source ranges and compare them with the delivered body digests."""
+    offset = 0
+    for line_number, line in enumerate(original.splitlines(keepends=True), 1):
+        if offset > start:
+            break
+        for column, page in pages.get(line_number, []):
+            begin = offset + column - 1
+            stop = begin + page.length
+            if (
+                0 < column <= len(line)
+                and begin <= start
+                and end <= stop <= len(original)
+                and hashlib.sha256(original[begin:stop].encode()).digest() == page.digest
+            ):
+                return True
+        offset += len(line)
+    return False
 
 
 @dataclass(slots=True)
@@ -194,6 +227,7 @@ class Edits:
     root: Path
     boundary: Boundary
     pages: dict[tuple[Path, int, int], str] = field(default_factory=dict)
+    edit_pages: dict[tuple[Path, int, int], EditPage] = field(default_factory=dict)
     reads: dict[Path, Read] = field(default_factory=dict)
     undo: dict[str, tuple[str, bytes]] = field(default_factory=dict)
     reviews: dict[str, str] = field(default_factory=dict)
@@ -273,13 +307,17 @@ class Edits:
         raw = args["path"]
         path = self._writable(raw)
         if mode == "create" and path.exists():
-            msg = "The file exists. Read all parts and use mode edit with find and content."
+            msg = "The file exists. Read its matching passage before using mode edit."
             raise OperationRefusedError(msg, category="exists")
         if mode == "edit":
-            revision = self._current(path)
+            revision = _revision(path)
+            old = _content(path, revision)
+            find = args["find"]
             if args.get("as_read"):
-                original, _ = _encoded(_content(path, revision), "", append=False)
-                args = {**args, "find": _passage(original, args["find"])}
+                original, _ = _encoded(old, "", append=False)
+                find = _passage(original, find)
+            self._require_passage(path, revision, old, find)
+            args = {**args, "find": find}
         try:
             bound = op.prepare(args) if op.prepare else args
         except PassageError as exc:
@@ -326,23 +364,72 @@ class Edits:
         def delivered(body: str) -> None:
             if result.delivered is not None:
                 result.delivered(body)
-            if (
-                not result.ok
-                or result.look
-                or not fully_delivered(result, body)
-                or (page != (1, 1) and not follows)
-            ):
+            if not result.ok or result.look or not fully_delivered(result, body):
                 return
-            self.pages[path, *page] = revision
-            more = NEXT.search(result.note)
-            if more:
-                self.reads[path] = Read(revision, (int(more[1]), int(more[2] or 1)))
-            elif not result.note:
-                self.reads[path] = Read(revision)
-                if request := current_request():
-                    request.inspections[str(path)] = (revision, 0, 0)
+            self._remember_read(path, page, revision, result, follows=follows)
 
         return replace(result, delivered=delivered)
+
+    def _remember_read(
+        self, path: Path, page: tuple[int, int], revision: str, result: Result, *, follows: bool
+    ) -> None:
+        key = path, *page
+        self._remember_page(key, revision, result)
+        if page != (1, 1) and not follows:
+            return
+        self.pages[key] = revision
+        more = NEXT.search(result.note)
+        if more:
+            self.reads[path] = Read(revision, (int(more[1]), int(more[2] or 1)))
+        elif not result.note:
+            self.reads[path] = Read(revision)
+            if request := current_request():
+                request.inspections[str(path)] = (revision, 0, 0)
+
+    def _remember_page(self, key: tuple[Path, int, int], revision: str, result: Result) -> None:
+        if key not in self.edit_pages and len(self.edit_pages) >= MAX_EDIT_PAGES:
+            return
+        if (
+            result.file_report == str(key[0])
+            and result.entries
+            and result.entries[0].source == "read_file"
+            and result.prose
+            and result.text.partition("\n")[2] == result.prose
+        ):
+            digest = hashlib.sha256(result.prose.encode()).digest()
+            self.edit_pages[key] = EditPage(revision, len(result.prose), digest)
+
+    def _require_passage(self, path: Path, revision: str, old: bytes, find: str) -> bool:
+        """Return whether the passage is backed by a full read rather than an individual page.
+
+        Raises:
+            OperationRefusedError: the revision is stale, or the passage not uniquely inspected.
+        """
+        read = self.reads.get(path)
+        if read == Read(revision):
+            return True
+        pages: dict[int, list[tuple[int, EditPage]]] = {}
+        was_read = read is not None
+        for (known, line, column), page in self.edit_pages.items():
+            if known == path:
+                was_read = True
+                if revision == page.revision:
+                    pages.setdefault(line, []).append((column, page))
+        if not pages:
+            if was_read:
+                raise OperationRefusedError(STALE, category="stale")
+            raise OperationRefusedError(TARGETED, category="incomplete")
+        try:
+            original = old.removeprefix(codecs.BOM_UTF8).decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise OperationRefusedError(TARGETED, category="incomplete") from exc
+        start = original.find(find)
+        if not find or start < 0 or original.find(find, start + 1) >= 0:
+            msg = "Give a longer unique passage from the current file."
+            raise OperationRefusedError(msg, category="ambiguous")
+        if _matches_page(original, start, start + len(find), pages):
+            return False
+        raise OperationRefusedError(TARGETED, category="incomplete")
 
     def _current(self, path: Path) -> str:
         read = self.reads.get(path)
@@ -362,8 +449,8 @@ class Edits:
         if len(data) <= MAX_UNDO:
             self.undo[rel] = revision, data
 
-    def compared(self, before: Tree, after: Tree) -> str:
-        """Report net changes. Keep originals only for independently identified postimages."""
+    def compared(self, before: Tree, after: Tree, *, include_names: bool = True) -> str:
+        """Report net changes and optionally names; keep identified postimages for undo."""
         changed = [
             name
             for name in before.files.keys() | after.files.keys()
@@ -374,7 +461,8 @@ class Edits:
             if name in before.copies and name in after.files:
                 self._keep(name, after.files[name], before.copies[name])
         count = str(len(changed)) if before.complete and after.complete else "unknown"
-        return f"Workspace files changed: {count}. " + ", ".join(sorted(changed)[:12])[:360]
+        summary = f"Workspace files changed: {count}."
+        return summary + " " + ", ".join(sorted(changed)[:12])[:360] if include_names else summary
 
     def _review(self, rel: str, rev: str, old: str, content: str, given: object) -> None:
         stamp = hashlib.sha256((rel + "\0" + rev + "\0" + content).encode()).hexdigest()[:16]
@@ -433,23 +521,31 @@ class Edits:
             created = workspaces.create_file(self.root, rel, data)
             self.reads[path] = Read(str(created["revision"]))
             return Result(f"Created {rel}.")
+        if mode == "edit":
+            return self._edit(op, args, path, rel)
         rev = self._current(path)
         if mode == "delete":
             workspaces.delete_file(self.root, rel, revision=rev)
             self.reads.pop(path, None)
             return Result(f"Deleted {rel}.")
-        if mode == "edit":
-            old = _content(path, rev)
-            result = op.run(args)
-            try:
-                post = _revision(path)
-            except OperationError as exc:
-                msg = "The edit ran but its new revision could not be confirmed."
-                raise UncertainOutcomeError(msg) from exc
-            self._keep(rel, post, old)
-            self.reads[path] = Read(post)
-            return result
         return self._change(path, rev, mode, args)
+
+    def _edit(self, op: Operation, args: dict[str, Any], path: Path, rel: str) -> Result:
+        rev = _revision(path)
+        old = _content(path, rev)
+        full = self._require_passage(path, rev, old, str(args["find"]))
+        result = op.run(args)
+        try:
+            post = _revision(path)
+        except OperationError as exc:
+            msg = "The edit ran but its new revision could not be confirmed."
+            raise UncertainOutcomeError(msg) from exc
+        self._keep(rel, post, old)
+        if full:
+            self.reads[path] = Read(post)
+        else:
+            self.reads.pop(path, None)
+        return result
 
     def _target(self, name: str, args: dict[str, Any]) -> tuple[Path, str]:
         artifact = name.startswith("artifact_")

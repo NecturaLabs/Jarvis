@@ -32,7 +32,7 @@ See [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md
 
 ## Modules
 
-Under `packages/jarvis/src/jarvis/` and `packages/jarvis-host/src/jarvis_host/`
+Paths are relative to either Python package.
 
 - `launch.py` and `client/releases.py` pin CLI releases ([ADR 0063](adr/0063-stage-cli-updates.md)).
 - Local forms in `document_tools.py`, `documents.py`, `document_create.py`, `forms.py`,
@@ -40,13 +40,12 @@ Under `packages/jarvis/src/jarvis/` and `packages/jarvis-host/src/jarvis_host/`
 - `cli/commands.py` and `client/acp.py` share `coding.py`, `instructions.py`, `research.py`,
   `spotify.py`, `project.py`, `checks.py` and `recovery.py`. `preview.py` isolates builds in
   `preview_worker.py`. Editors use `acp_io.py`, `acp_session.py` and `acp_tools.py`.
-  `exchange.py` limits model reads to the deadline.
+  `exchange.py` bounds model reads. `gateway_chat_socket.py` and `gateway_socket.py` carry native model traffic.
 - `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `panels.py`,
   `viewport.py`, `media.py`, `pointer.py` and `slash.py`. Turns use `live.py`, `activity.py`
   and `followups.py`. Output uses `frames.py`, `console.py`, `transcript.py`, `tool_output.py`,
   `diff.py`, `sources.py` and `changes.py`.
-  `monitor.py` uses `client/gate.py` and `windows_metrics.py`. `sessions.py` saves chats.
-  `modes.py` tracks approvals.
+  Status: `monitor.py`, `client/gate.py`, `windows_metrics.py`. State: `sessions.py`, `modes.py`.
 - Voice uses `voice_client/errors.py`, `voice_client/packages.py`, `mic.py`, `vad.py`, `wake.py` and `ptt.py`.
   `ws.py` streams it and `tts.py` plays replies.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
@@ -238,7 +237,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 |---|---|---|
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `writes.py`, `auth.py`, `chat.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
+| `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `listen.py`, `dictation.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `coldstore.py` | Speech, images, terms, cold chats | |
 | `webchat/`: `devices.py`, `device_api.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py` | Tester sign-in, gateway, limits, artifacts | [Testers](testers.md) |
 | `client/`: `build_info.py`, `creds.py`, `trust.py`, `client.py`, `gate.py`, `runtime.py`, `cli.py` | Tester CLI and gateway | [Testers](testers.md) |

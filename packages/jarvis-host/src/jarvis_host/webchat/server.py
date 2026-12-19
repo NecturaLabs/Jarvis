@@ -22,6 +22,7 @@ from jarvis_host.webchat import (
     artifact_api,
     gateway,
     gateway_research,
+    gateway_socket,
     gateway_spotify,
     gateway_voice,
     gateway_workspace,
@@ -358,6 +359,8 @@ class Handler(HttpHandler):
             self._login(self._site.google, url.path, url.query)
         elif url.path in {"/spotify/start", "/spotify/callback", gateway_spotify.CLI_START_ROUTE}:
             self._spotify(url.path, url.query)
+        elif url.path == gateway_socket.ROUTE:
+            self._gateway_socket(url.query)
         elif url.path in (
             gateway.GATEWAY_ROUTES
             | gateway_workspace.GET_ROUTES
@@ -878,6 +881,16 @@ class Handler(HttpHandler):
         gateway.Gateway(
             site.computers(), site.usage_store(), site.chat, site.testers, research=site.research
         ).serve(exchange, self.standing)
+
+    def _gateway_socket(self, query: str) -> None:
+        self.close_connection = True
+        site = self._site
+        model = gateway.Gateway(site.computers(), site.usage_store(), site.chat, site.testers)
+        if refused := gateway_socket.serve(
+            self.connection, self.headers, query, model, self.standing
+        ):
+            status, body, extra = refused
+            self._workspace(workspace_api.Answer(status, body=body, extra=extra))
 
     def _gateway_get(self, path: str, query: str) -> None:
         if path in gateway.GATEWAY_ROUTES:

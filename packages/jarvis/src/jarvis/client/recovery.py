@@ -325,7 +325,7 @@ class Journal:
             if action["status"] in {"uncertain", "pending"}
         ]
 
-    def check_ready(self, key: str | None, *, path: str = "") -> None:
+    def check_ready(self, key: str | None) -> None:
         """Check before prompting and again when persisting the intent.
 
         Raises:
@@ -337,14 +337,6 @@ class Journal:
                 "Already recorded. Inspect the current result instead of repeating it.",
             )
         for action in self.actions:
-            if action["status"] in {"pending", "uncertain"} and (
-                action["path"] == path or not path or not action["path"]
-            ):
-                raise RecoveryBlockedError(
-                    "unresolved_action",
-                    "An earlier action has no confirmed outcome. "
-                    "Check the uncertain action before continuing.",
-                )
             if self.recovering and action["key"] == key and action["status"] == "ok":
                 raise RecoveryBlockedError(
                     "already_recorded",
@@ -365,13 +357,13 @@ class Journal:
         before: bytes | None = None,
         after: bytes | None = None,
     ) -> None:
-        """Persist the intent before dispatch. Refuse an unresolved replay.
+        """Persist the intent before dispatch. Protect confirmed work during recovery.
 
         Raises:
             ValueError: an earlier action needs inspection or the recovery budget is full.
             OSError: the intent could not be stored.
         """
-        self.check_ready(key, path=path)
+        self.check_ready(key)
         entry = {
             "op": operation,
             "key": key,

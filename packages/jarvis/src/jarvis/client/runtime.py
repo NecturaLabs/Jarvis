@@ -6,6 +6,7 @@ Conversations and audit logs stay local on the computer and never mix with web c
 
 from __future__ import annotations
 
+import math
 import sys
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
@@ -275,6 +276,25 @@ def _permission_label(gate: CommandGate, opts: RuntimeOptions) -> str:
     return mode
 
 
+def _interrupted_changes(folder: Path, journal: Journal) -> str:
+    """Compare the latest interrupted command with current files without exposing paths."""
+    for action in reversed(journal.actions):
+        if action["op"] != "run_command" or action["status"] not in {"pending", "uncertain"}:
+            continue
+        changed = action.get("changed")
+        if not isinstance(changed, list):
+            break
+        current = checks.inventory(folder)
+        present = sum(isinstance(path, str) and path in current.files for path in changed)
+        partial = current.incomplete or action.get("incomplete")
+        return (
+            f"Interrupted command changed {len(changed)} observed paths. "
+            f"{present} still appear in the project scan. "
+            + ("The scan was incomplete." if partial else "Verify the contents before acting.")
+        )
+    return "Inspect the project for partial changes. The previous result may be incomplete."
+
+
 def _prompt(
     folder: Path, registry: coding.ProjectRegistry, gate: CommandGate, opts: RuntimeOptions
 ) -> str:
@@ -313,12 +333,19 @@ def _prompt(
         )
     if gate.journal.unresolved():
         capabilities.append(
-            "An earlier action has no confirmed outcome. Do not request commands or checks. "
-            "Do not repeat or redirect the action. Report what remains unknown."
+            "An interrupted action may have partially succeeded. Inspect its effects "
+            "before retrying. Retry only what still needs doing."
         )
     if gate.journal.recovering:
-        capabilities.append(
-            "Continuation. Inspect the current files. Do not replay completed or uncertain actions."
+        capabilities.extend(
+            (
+                _interrupted_changes(folder, gate.journal) if local else "",
+                (
+                    "Follow the newest request. Inspect the interrupted work first. "
+                    "Keep completed work. Clean up only your own partial changes as needed, then "
+                    "follow the new direction. Never resume cancelled work on your own."
+                ),
+            )
         )
         if brief := gate.journal.snapshot.get("unfinished"):
             capabilities.append(
@@ -567,6 +594,8 @@ def build_tester_runtime(
         pictures=opts.channel == "interactive",
         limits=replace(
             Limits.of(section, active_cfg.strata.context),
+            max_seconds=math.inf if registry.local_cli else section.max_seconds,
+            max_lookups=0 if registry.local_cli else section.max_lookups,
             require_initial_tool=False,
             tools="routed",
         ),
@@ -618,6 +647,7 @@ def run_tester_ask(
         return 1
     finally:
         runtime.agent.release_operations()
+        runtime.model.close()
     print(reply)
     return 0
 

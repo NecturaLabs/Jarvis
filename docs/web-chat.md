@@ -200,15 +200,26 @@ Jarvis moves a chat into coding mode by itself when a request is programming wor
 conversation has moved off it ([ADR 0051](adr/0051-webchat-switches-coding-mode-itself.md)); there is no
 switch to set. A new chat starts in normal mode, and each chat keeps its own: the header shows a **Coding**
 mark while the open chat is in it. `[coding.chat] auto = false` keeps every chat in normal mode. Coding
-mode adds the programming prompt, a workspace skill, Bash and a larger reasoning and
+mode adds the programming prompt and a larger reasoning and
 tool budget, and verifies code with available lint, type, build, test, and preview checks before
-finalizing output. It uses the same loaded model. Commands have limits for time (180 seconds by default;
+finalizing output. It uses the same loaded model. You can ask either mode to run an existing
+script in your isolated workspace. Authorizing the script allows its workspace outputs, not
+separate file edits. For script-only requests and turns that start in normal mode, Bash runs without
+network access after reading workspace files or command output; commands proposed from that output
+keep write access. Directory listings
+and silent successful commands report only structural metadata, so they do not trigger this limit.
+The intent check interprets the request; it is not exact-command authentication. Use
+`read-only` or `no workspace writes` in your request if the command must not write.
+Commands have limits for time (300 seconds by default;
 `--command-seconds` sets it, 1 to 3600), output and memory. A command is refused when the request
 itself read outside text before it (a web page, search results, a picture); what earlier requests of
-the chat read does not count, so asking again in a new message runs it. Proxy-aware commands such
-as curl can use public HTTP and HTTPS through a per-command proxy. The command has its own network namespace
-and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in a browser chat, see only the workspace and the
-programs Coding offers (when installed under `/usr`): the shell and common command-line tools,
+the chat read does not count. In isolated workspace chat, automatic recall leaves out memories
+saved while reading outside text. Explicit memory search still returns them as outside text.
+Proxy-aware commands such as curl can use public HTTP and HTTPS through a per-command proxy,
+with a shared 128 MiB transfer limit across its connections. The command has its own network
+namespace and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in
+a browser chat, see only the workspace and the
+programs Web Chat offers (when installed under `/usr`): the shell and common command-line tools,
 Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, language formatters
 and linters, jq, curl and the Poppler PDF readers, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
 CLI). The rest of what the PC has installed stays out of sight, and commands cannot
@@ -300,17 +311,22 @@ mark. Use Download for other formats. The Files tab also supports revision-check
 
 ### Conditional changes
 
-All chats in a profile use the same workspace. A Web agent has to read an existing file
-through the last page before changing it. When the model first proposes a write or
-command, the worker checks the request with the same model, without tools, file contents
-or web results. It uses a temperature of zero for this decision, leaving reply settings
-alone. After you steer the request, the worker checks again before the next proposed
-action. Each check counts toward usage. An unclear or incomplete answer blocks the action.
+All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
+in a delivered page of the current file. Appending, replacing or deleting an existing file still
+requires a complete read. When the model first proposes a write or
+command, the worker checks the request with the same model. The model returns a scope label only;
+the check cannot use workspace tools and does not see file contents or web results. It uses a
+temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
+action. Each check counts toward usage. An incomplete intent check blocks the action. A diagnostic follow-up can run without writes
+or network access, unless the request rules out commands.
+After an intent check refuses a command, Jarvis stops offering Bash until you change the request.
+A direct follow-up such as “Extract” can authorize the action without repeating an archive name.
+Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report
+current failures or preview observations, not unrelated earlier checks.
 When you ask only to run checks, the command sees a read-only workspace and gets its
-own temporary folder. A file-only request cannot start a command. If a file change
-fails or a permission check refuses it, commands see a read-only workspace for the
-rest of the request, even after recovery. Commands also see a read-only workspace
-while any replacement awaits review.
+own temporary folder. A file-only request cannot start a command. A refused file change
+fails on its own and leaves commands under the permission your request granted. Commands
+also see a read-only workspace while any replacement awaits review.
 
 Before replacing a whole file, the model receives a summary of removals and must
 return the review code for those exact bytes and revision.
@@ -347,9 +363,9 @@ Rust client. It installs as `jarvis-rs` alongside Python. The page uses its
 configured gateway for the sign-in example. Update the pinned revision in
 `webchat-ui/src/components/InstallClient.tsx` when changing the preview build.
 
-Netlify supplies the public page origin automatically. The client build number defaults
-to UTC seconds at build time. When builds can overlap, set `JARVIS_BUILD_NUMBER`
-to an increasing integer above the last published number and below 10 billion.
+Netlify supplies the public page origin automatically. The client shows `b` followed by the release commit count.
+Use a full checkout or set `JARVIS_BUILD_NUMBER` to the result of
+`git rev-list --count HEAD` from a full checkout of that revision.
 Publish builds in order. Without a page origin the build
 omits the client download and installer. Deploy the folder and start the backend with --origin <backend origin> and
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
@@ -854,10 +870,13 @@ output) was in the request says so. Forget one with its bin, or tick several and
 and the page says so. Forgetting wipes the words from the profile's memory file; the audit
 log records only the numbers forgotten.
 
-Above the memories, **Instructions** lists how the user asked Jarvis to act in every chat (what
-`remember` keeps, such as "always answer briefly"), filtered by the same search. Forget one with
-its bin; it is forgotten only while its number still holds the words the page listed, and the
-audit log records only its number.
+Above the memories, **Instructions** lists saved instructions filtered by the same search.
+Jarvis changes them only when directly asked for a standing instruction for future chats,
+not in response to a correction or a direction for this chat. The saved note uses the user’s
+own words. A chat request to remove or replace one must explicitly name its number;
+a request to replace it must also give the new text. Forget one with its bin;
+it is forgotten only while its number still holds the words the page listed, and the audit
+log records only its number.
 
 ## Delete several chats
 

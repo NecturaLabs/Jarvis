@@ -7,8 +7,9 @@ The host searches the web and Reddit, reads pages and retrieves archived Reddit 
 It also handles sign-in, usage and remote workspace
 requests. Voice features send microphone audio and reply text for processing. Spotify actions use the signed-in account’s grant. The gateway forwards model calls to Strata and keeps your key on your PC. [ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md) records why.
 
-Chat deadlines include time asleep on Linux. On Windows and macOS, chat uses the system monotonic
-clock, which may pause during sleep.
+The terminal and `jarvis -p` have no overall time, step or tool-call limit.
+Esc cancels the current request. On your next turn Jarvis checks the interrupted
+work, cleans up its own partial changes as needed and follows your latest direction.
 
 ## What you do once
 
@@ -138,10 +139,8 @@ may already have run, and a process that detached from its shell may still be ru
 
 ## Reading CLI results
 
-`jarvis --agent -p` reports how the request ended in `outcome`. Running out of
-time, steps or tool calls fails the request even if earlier commands succeeded.
-Each model call uses `coding.request_timeout_s` (600 seconds by default) within
-the remaining request time. The shell has its own timeout.
+`jarvis --agent -p` reports how the request ended in `outcome`. Each model call
+uses `coding.request_timeout_s` (600 seconds by default). The shell has its own timeout.
 
 Each entry in `tool_outcomes` identifies an attempt by ID and operation. Inspect
 `started`, `outcome`, `source` and `reason` to distinguish a refused operation
@@ -150,10 +149,16 @@ shell or direct check, `changes` counts observed paths and `incomplete` flags ga
 A verified `exit` in `checks` confirms only the direct process exit code. Check
 that the intended tests ran and covered the change.
 
-If the CLI cannot connect, it retries up to twice within the request
-deadline. The interactive terminal shows each attempt. The gateway can also signal that a model call never
-started. Jarvis does not retry a broken reply stream, a request with unknown
-delivery or a rate limit.
+The Python terminal and `jarvis acp` send model steps over one authenticated WebSocket
+per active session. Long idle periods, sign-in changes, and dropped connections can
+require a new socket. Older gateways without the WebSocket route still work over HTTP.
+Local tools and ACP messages between the editor and CLI are unchanged.
+
+The interactive terminal shows **Requesting model output** when a model step starts, including
+after a tool runs. This does not mean the previous step failed. **Retrying Jarvis request** means
+a connection attempt failed or the gateway confirmed the model call never started. Jarvis retries
+at most twice within the request deadline. It does not retry a broken reply stream, a request with
+unknown delivery or a rate limit.
 
 Between requests, use `/compact` to summarize earlier turns in the same session.
 Jarvis keeps the latest exchange intact and saves the summary for `/resume`.
@@ -185,8 +190,11 @@ A skipped call can be a duplicate or a shell submitted as a direct check.
 The CLI labels direct executable checks **Check** and shell commands **Shell**.
 Join direct checks with `&&` to run them in order under one approval. The
 first failed step stops the sequence. Shell pipelines provide a shell exit
-status only. Jarvis blocks password input to sudo in tool calls and `!` commands.
-Keep passwords out of commands and chat.
+status only. In YOLO or an already-approved session, a terminal Shell call
+with possible sudo password input can run. Jarvis hides the command in
+receipts and hides its output. It does not ask you to approve a hidden
+command. Direct checks, editor calls and `!` commands still refuse sudo
+password input. Keep passwords out of commands and chat.
 A shell interpreter submitted as a direct check returns `shell_check` before
 anything starts. The request counts as failed. If tasks remain open, Jarvis can
 inspect files and report what it could not verify. Otherwise the request ends.
@@ -194,8 +202,7 @@ Jarvis cannot retry the command during this request.
 
 Use `/recovery` to see counts of pending and uncertain actions in this
 session. A pending action has no final receipt. An uncertain action may have
-run. Both block commands and checks (`unresolved_action`). Inspect the
-earlier results independently. Neither `/compact` nor `/recovery` clears
+run. These records allow retries. Check what changed first to avoid doing work twice. Neither `/compact` nor `/recovery` clears
 these records. For `already_recorded`, check the existing
 result. The CLI makes room for new actions by compacting older receipts automatically.
 It retains unresolved actions, protection against repeated work and the latest

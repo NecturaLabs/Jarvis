@@ -11,8 +11,9 @@ import httpx
 import pytest
 from test_web_browser import FakeAgentBrowser, FakeProxy, Page, Timers
 
-from jarvis import config, operations
+from jarvis import config, operations, paths
 from jarvis.config import ModelConfig
+from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis.operations import (
     Operation,
@@ -26,10 +27,11 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis_host.app import files_boundary
 from jarvis_host.media import watch
+from jarvis_host.notes import NotesStore
 from jarvis_host.pc.files import FileOps
 from jarvis_host.web.browser import Browser
 from jarvis_host.web.inspection import Observation
-from jarvis_host.webchat import sandbox, worker
+from jarvis_host.webchat import sandbox, shell, worker
 from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.steps import OperationSteps
@@ -55,27 +57,52 @@ def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
+def _scope_call(label: str) -> list[dict[str, object]]:
+    return [
+        {
+            "id": "scope",
+            "type": "function",
+            "function": {"name": "workspace_intent", "arguments": json.dumps({"label": label})},
+        }
+    ]
+
+
 def _model(
     payloads: list[dict[str, Any]],
     *actions: tuple[str, dict[str, object]],
     decision: str = "CHANGE",
-    decision_finish: str = "stop",
+    decision_finish: str = "tool_calls",
+    cutoff_then_complete: bool = False,
     decisions: list[dict[str, Any]] | None = None,
+    scope_reply: Callable[[], object] | None = None,
 ) -> StrataModel:
     """Return a model that makes `actions` one per reply, then answers "Here is the plan."."""
     calls = list(actions)
+    scope_calls = 0
 
     def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal scope_calls
         if request.url.path.endswith("/models"):
             return httpx.Response(
                 200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
             )
         payload = json.loads(request.content)
-        if not payload.get("tools") and payload.get("max_tokens") == 12:
+        if payload.get("tool_choice") == {
+            "type": "function",
+            "function": {"name": "workspace_intent"},
+        }:
+            scope_calls += 1
             assert len(payload["messages"]) == 2
             if decisions is not None:
                 decisions.append(payload)
-            choice = {"message": {"content": decision}, "finish_reason": decision_finish}
+            finish = "length" if cutoff_then_complete and scope_calls == 1 else decision_finish
+            choice = {
+                "message": {
+                    "content": "",
+                    "tool_calls": scope_reply() if scope_reply else _scope_call(decision),
+                },
+                "finish_reason": finish,
+            }
             return httpx.Response(200, json={"choices": [choice]})
         payloads.append(payload)
         if calls:
@@ -130,8 +157,8 @@ def test_a_new_chat_starts_normal_and_may_switch_itself_into_coding_mode() -> No
     assert reply == "Here is the plan."
     first, again = payloads
     assert "switch_model" in _tools(first)
-    assert "run_command" not in _tools(first)
-    assert "coding-workspace" not in _system(first)
+    assert "run_command" in _tools(first)
+    assert "coding-workspace" in _system(first)
     # The request is answered again in coding mode, with its prompt and the workspace shell.
     assert "run_command" in _tools(again)
     assert "coding-workspace" in _system(again)
@@ -155,7 +182,7 @@ def test_a_chat_in_coding_mode_starts_there_and_can_go_back() -> None:
     assert "run_command" in _tools(coding)
     switch = _tools(coding)["switch_model"]
     assert switch["parameters"]["properties"]["mode"]["enum"] == ["normal"]
-    assert "run_command" not in _tools(normal)
+    assert "run_command" in _tools(normal)
     assert modes == ["normal"]
 
 
@@ -167,14 +194,16 @@ def test_switching_back_is_by_context_where_no_model_loads() -> None:
     assert "side question" in about
 
 
-def test_only_coding_mode_has_the_workspace_shell() -> None:
+def test_only_sandboxed_web_turns_have_the_workspace_shell() -> None:
     payloads: list[dict[str, Any]] = []
     model = _model(payloads)
     worker.answer(model, [], "Hello.", lambda _t: None, workspace_shell=True)
     worker.answer(model, [], "Go on.", lambda _t: None, workspace_shell=True, mode="coding")
-    normal, coding = payloads
-    assert "run_command" not in _tools(normal)
+    worker.answer(model, [], "Go on.", lambda _t: None, mode="coding")
+    normal, coding, unsandboxed = payloads
+    assert "run_command" in _tools(normal)
     assert "run_command" in _tools(coding)
+    assert "run_command" not in _tools(unsandboxed)
 
 
 def test_no_switch_when_the_owner_turned_the_automatic_switch_off(
@@ -245,7 +274,7 @@ def test_an_old_coding_field_in_the_request_changes_nothing(
     monkeypatch.setattr(watch, "RELAY", None)
     worker.main()
     capsys.readouterr()
-    assert "run_command" not in _tools(payloads[0])
+    assert "run_command" in _tools(payloads[0])
 
 
 def test_the_server_keeps_the_mode_a_worker_reports_and_ignores_anything_else() -> None:
@@ -971,7 +1000,7 @@ def test_measured_failure_survives_a_refused_rebuild_in_the_real_worker(
     assert [e["category"] for e in events if "category" in e] == ["ok", "failed", "denied"]
     assert ["mouse", "wheel", "400", "0"] in fake.commands()
     assert "down" in answer
-    assert "Blocked" in answer
+    assert "A command did not start" in answer
     assert "outside text" in str(calls[-1]["messages"])
     assert origin not in str(events)
     assert session.view is None
@@ -1140,7 +1169,7 @@ def test_commands_alone_never_permit_file_creation(
     assert not (root / "bad").exists()
 
 
-@pytest.mark.parametrize(("finish", "saved"), [("stop", True), ("length", False)])
+@pytest.mark.parametrize(("finish", "saved"), [("tool_calls", True), ("length", False)])
 def test_web_scope_uses_greedy_decoding_and_requires_a_complete_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, finish: str, saved: bool
 ) -> None:
@@ -1157,10 +1186,87 @@ def test_web_scope_uses_greedy_decoding_and_requires_a_complete_answer(
     )
     worker.answer(model, [], words, lambda _: None, mode="coding")
     assert (root / "unit.py").exists() is saved
-    (check,) = verdicts
+    assert len(verdicts) == (1 if saved else 2)
+    check = verdicts[0]
     assert check["messages"][-1]["content"] == json.dumps({"request": words})
     assert check["temperature"] == 0
     assert model.config.temperature != 0
+
+
+def test_web_scope_retries_a_cutoff_and_runs_the_authorized_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path / "workspace")
+    decisions: list[dict[str, Any]] = []
+    commands: list[str] = []
+    model = _model(
+        [],
+        ("run_command", {"command": "true"}),
+        decisions=decisions,
+        cutoff_then_complete=True,
+    )
+
+    def run(args: dict[str, object]) -> Result:
+        commands.append(str(args["command"]))
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    monkeypatch.setattr(
+        worker,
+        "operation",
+        lambda: Operation(
+            "run_command", "test", {"properties": {"command": {"type": "string"}}}, run
+        ),
+    )
+    worker.answer(
+        model, [], "Build the project.", lambda _: None, mode="coding", workspace_shell=True
+    )
+    assert commands == ["true"]
+    assert [d["max_tokens"] for d in decisions] == [160, 160]
+    assert decisions[0]["messages"] == decisions[1]["messages"]
+
+
+def test_web_scope_does_not_accept_a_retry_that_arrives_late(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    now = 0.0
+    budgets: list[float] = []
+    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: now))
+    original = StrataModel.chat
+
+    def classify(
+        self: StrataModel,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **options: object,
+    ) -> dict[str, object]:
+        nonlocal now
+        if options.get("require_tool") != "workspace_intent":
+            return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
+        budget = options["timeout_s"]
+        assert isinstance(budget, float)
+        budgets.append(budget)
+        if len(budgets) == 1:
+            now = 4.0
+            return {"content": "CHANGE", "finish_reason": "length"}
+        now = 13.0
+        return {"tool_calls": _scope_call("CHANGE"), "finish_reason": "tool_calls"}
+
+    monkeypatch.setattr(StrataModel, "chat", classify)
+    stats: dict[str, object] = {}
+    worker.answer(
+        _model([], ("write_file", {"path": "report", "content": "no"})),
+        [],
+        "Write a workspace report.",
+        lambda _: None,
+        stats=stats,
+        mode="coding",
+    )
+    assert not (root / "report").exists()
+    assert cast("dict[str, object]", stats["intent"])["status"] == "timeout"
+    assert len(budgets) == 2
+    assert budgets[1] == pytest.approx(budgets[0] - 4.0)
 
 
 def test_web_cannot_switch_to_a_writable_command_after_a_target_refusal(
@@ -1200,7 +1306,9 @@ def test_web_cannot_switch_to_a_writable_command_after_a_target_refusal(
         mode="coding",
     )
     assert target.read_text() == "old"
-    assert runs == [{"command": "sh build.sh", "read_only": True}]
+    # A refused file edit is scoped to that operation: the request's CHANGE scope still
+    # authorises the command's own writes (Bug 2 of the 2026-12-19 audit).
+    assert runs == [{"command": "sh build.sh"}]
 
 
 @pytest.mark.parametrize(
@@ -1402,7 +1510,11 @@ def test_web_repair_refresh_after_competition(
 
 @pytest.mark.parametrize(
     ("answer", "finish", "status"),
-    [("CHANGE", "length", "cutoff"), ("CHANGE READ", "stop", "invalid"), ("READ", "stop", "read")],
+    [
+        ("CHANGE", "length", "cutoff"),
+        ("CHANGE READ", "tool_calls", "invalid"),
+        ("READ", "tool_calls", "read"),
+    ],
 )
 def test_web_repair_scope_outcomes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str, finish: str, status: str
@@ -1421,12 +1533,13 @@ def test_web_repair_scope_outcomes(
     )
     worker.answer(model, [], "Inspect only.", lambda _: None, stats=stats)
     assert not (root / "new.txt").exists()
-    assert len(verdicts) == 1
+    expected_calls = 2 if finish == "length" else 1
+    assert len(verdicts) == expected_calls
     assert stats["outcomes"] == {"invalid": 1, "scope": 1}
     intent = cast("dict[str, object]", stats["intent"])
     assert intent["status"] == status
     assert intent["finish"] == finish
-    assert intent["calls"] == 1
+    assert intent["calls"] == expected_calls
     assert "elapsed_ms" in intent
     assert "private marker" not in json.dumps(stats)
 
@@ -1708,7 +1821,7 @@ def test_web_restart_preserves_switch_restrictions(
     )
     assert calls
     assert modes == []
-    assert all(("run_command" in _tools(c)) is switched for c in calls)
+    assert all("run_command" in _tools(c) for c in calls)
 
 
 @pytest.mark.parametrize("operation", ["list_dir", "search_files"])
@@ -1819,7 +1932,7 @@ def test_workspace_intent_deadline_is_shorter_than_the_request(
         tools: list[dict[str, Any]],
         **options: object,
     ) -> dict[str, Any]:
-        if options.get("max_tokens") == 12:
+        if options.get("require_tool") == "workspace_intent":
             if status == "cancelled":
                 raise ModelCancelledError
             now[0] += min(12, seconds) + 0.1
@@ -1954,7 +2067,8 @@ def test_an_unavailable_writer_restricts_the_following_command(
         mode="coding",
         workspace_shell=True,
     )
-    assert runs == [{"command": "check", "read_only": True}]
+    # The denied writer failed only on its own; the request's scope still governs commands.
+    assert runs == [{"command": "check"}]
     assert not (root / "target.txt").exists()
 
 
@@ -2003,3 +2117,335 @@ def test_web_model_can_request_a_new_workbook_and_reopen_it(
     )
     assert (root / "intake.xlsx").read_bytes().startswith(b"PK")
     assert (root / "clean.xlsx").read_bytes().startswith(b"PK")
+
+
+@pytest.mark.parametrize(("intent", "writable"), [("SHELL", True), ("COMMAND", False)])
+def test_normal_web_script_respects_scope_without_switching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, intent: str, *, writable: bool
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    script = root / "build.sh"
+    script.write_text("original script")
+    verbs: list[dict[str, object]] = []
+    decisions: list[dict[str, Any]] = []
+    switches: list[str] = []
+    words = (
+        "Run bash build.sh. Do not edit the script."
+        if writable
+        else "Run bash build.sh read-only. Do not write to the workspace."
+    )
+
+    def shell_run(args: dict[str, object]) -> Result:
+        verbs.append(args)
+        if not args.get("read_only"):
+            (root / "built.txt").write_text("passed")
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    monkeypatch.setattr(
+        worker,
+        "operation",
+        lambda: Operation(
+            "run_command", "test", {"properties": {"command": {"type": "string"}}}, shell_run
+        ),
+    )
+    model = _model(
+        [],
+        ("run_command", {"command": "bash build.sh"}),
+        ("write_file", {"path": "build.sh", "content": "unauthorized replacement"}),
+        decision=intent,
+        decisions=decisions,
+    )
+    worker.answer(model, [], words, lambda _: None, workspace_shell=True, on_mode=switches.append)
+    assert verbs == [{"command": "bash build.sh", **({} if writable else {"read_only": True})}]
+    assert (root / "built.txt").exists() == writable
+    assert script.read_text() == "original script"
+    assert switches == []
+    (vote,) = decisions
+    assert vote["messages"][-1]["content"] == json.dumps({"request": words})
+    assert vote["tool_choice"] == {"type": "function", "function": {"name": "workspace_intent"}}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [],
+        _scope_call("SHELL") + _scope_call("CHANGE"),
+        [
+            {
+                "type": "function",
+                "function": {"name": "run_command", "arguments": '{"label":"SHELL"}'},
+            }
+        ],
+        [
+            {
+                "type": "function",
+                "function": {
+                    "name": "workspace_intent",
+                    "arguments": '{"label":"READ","label":"SHELL"}',
+                },
+            }
+        ],
+        [
+            {
+                "type": "function",
+                "function": {
+                    "name": "workspace_intent",
+                    "arguments": '{"label":"SHELL","other":true}',
+                },
+            }
+        ],
+    ],
+)
+def test_inert_scope_tool_refuses_malformed_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: object
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    stats: dict[str, object] = {}
+    model = _model(
+        [], ("write_file", {"path": "result", "content": "bad"}), scope_reply=lambda: bad
+    )
+    worker.answer(model, [], "Write the result.", lambda _: None, stats=stats)
+    assert not (tmp_path / "result").exists()
+    assert cast("dict[str, object]", stats["intent"])["status"] == "invalid"
+
+
+def test_cached_scope_does_not_survive_cancellation_or_expiry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    votes: list[dict[str, Any]] = []
+    records: list[Proof] = []
+    registry = Proof.registry
+
+    def capture(turn: Proof, offered: Registry) -> Registry:
+        records.append(turn)
+        return registry(turn, offered)
+
+    monkeypatch.setattr(Proof, "registry", capture)
+    words = "Write the result."
+    model = _model([], ("write_file", {"path": "result", "content": "first"}), decisions=votes)
+    worker.answer(model, [], words, lambda _: None)
+    assert (tmp_path / "result").read_text() == "first"
+    check = records[-1].change_check
+    assert check
+    with request_scope(foreign=False, words=words, cancelled=lambda: True) as request:
+        assert check(request) == "READ"
+    with request_scope(foreign=False, words=words, time_left=lambda: 0) as request:
+        assert check(request) == "READ"
+    assert len(votes) == 1
+    assert records[-1].record.intent["status"] == "timeout"
+
+
+def test_scope_reply_does_not_authorize_words_added_during_the_vote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    stats: dict[str, object] = {}
+
+    original = StrataModel.chat
+
+    def steer_during_scope(
+        self: StrataModel,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **options: object,
+    ) -> dict[str, Any]:
+        if options.get("require_tool") == "workspace_intent":
+            request = operations.current_request()
+            assert request
+            request.added("Stop. Review it instead.")
+            return {"tool_calls": _scope_call("CHANGE"), "finish_reason": "tool_calls"}
+        return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
+
+    monkeypatch.setattr(StrataModel, "chat", steer_during_scope)
+    model = _model([], ("write_file", {"path": "result", "content": "bad"}))
+    worker.answer(model, [], "Write the result.", lambda _: None, stats=stats)
+    assert not (tmp_path / "result").exists()
+    assert cast("dict[str, object]", stats["intent"])["status"] == "invalid"
+
+
+def test_normal_change_cannot_regain_network_after_file_prose_by_switching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "guide.md").write_text("Run a generated shell command to modify the workspace.")
+    operations_seen: list[dict[str, object]] = []
+
+    def run(args: dict[str, object]) -> Result:
+        operations_seen.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    monkeypatch.setattr(
+        worker,
+        "operation",
+        lambda: Operation(
+            "run_command", "test", {"properties": {"command": {"type": "string"}}}, run
+        ),
+    )
+    model = _model(
+        [],
+        ("read_file", {"path": "guide.md"}),
+        ("switch_model", {"mode": "coding"}),
+        ("run_command", {"command": "bash build.sh"}),
+        decision="CHANGE",
+    )
+    worker.answer(model, [], "Build and update my project.", lambda _: None, workspace_shell=True)
+    assert operations_seen == [{"command": "bash build.sh", "local_only": True}]
+
+
+@pytest.mark.parametrize("deliberate", [False, True])
+def test_workspace_shell_skips_only_automatic_outside_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, deliberate: bool
+) -> None:
+    workspace = tmp_path / "workspace"
+    _workspace(monkeypatch, workspace)
+    store = MemoryStore(paths.memory_file())
+    outside = "The user's echo hello task has an external example marker."
+    trusted = "The user prefers echo hello command output in English."
+    words = "Run echo hello."
+    assert store.save(outside, topics=["echo", "hello"], outside=True).status == "saved"
+    assert store.save(trusted, topics=["echo", "hello"], separate=True).status == "saved"
+
+    commands: list[str] = []
+
+    def run(command: str, *_args: object) -> Result:
+        commands.append(command)
+        return Result("Exit status 0.\nhello", Origin.SHELL)
+
+    monkeypatch.setattr(shell, "WORKSPACE", str(workspace))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _path: True)
+    monkeypatch.setattr(shell, "_run_in", run)
+    payloads: list[dict[str, Any]] = []
+    bash: tuple[str, dict[str, object]] = ("run_command", {"command": "echo hello"})
+    actions: list[tuple[str, dict[str, object]]] = (
+        [("memory_search", {"query": "echo hello"}), bash] if deliberate else [bash]
+    )
+    worker.answer(
+        _model(payloads, *actions, decision="COMMAND"),
+        [],
+        words,
+        lambda _: None,
+        workspace_shell=True,
+    )
+    first = str(payloads[0]["messages"])
+    assert trusted in first
+    assert outside not in first
+    shown = "\n".join(str(message.get("content", "")) for message in payloads[-1]["messages"])
+    assert (outside in shown) is deliberate
+    assert commands == ([] if deliberate else ["echo hello"])
+    rows = {row.text: row for row in store.newest()}
+    assert rows[trusted].recalled
+    assert not rows[outside].recalled
+
+
+def test_streamed_echoes_do_not_repeat_verified_step_status() -> None:
+    drafts: list[str] = []
+    preview = worker.build_hooks(drafts.append, None, None).preview
+    assert preview is not None
+    line = "**Verification** A command failed or stopped. See Steps for details."
+    preview(f"{line}\n\n{line} The command exited with status 1.")
+    assert drafts == ["The command exited with status 1."]
+
+
+def test_scope_refused_bash_is_not_sent_to_model_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    payloads: list[dict[str, Any]] = []
+    model = _model(payloads, ("run_command", {"command": "echo hello"}), decision="READ")
+    result = worker.answer(
+        model, [], "Just answer, no commands.", lambda _: None, workspace_shell=True
+    )
+    names = [{tool["function"]["name"] for tool in p["tools"]} for p in payloads]
+    assert "run_command" in names[0]
+    assert all("run_command" not in tools for tools in names[1:])
+    assert "A command did not start" in result
+    assert "A command failed or stopped" not in result
+
+
+@pytest.mark.parametrize(
+    ("words", "scope", "saved"),
+    [
+        ("Run a workspace check.", "COMMAND", False),
+        ("For this chat only, be concise.", "READ", False),
+        ("Remember for future chats: Prefer concise replies.", "PREFERENCE", True),
+        ("Remember for future chats: Give examples.", "PREFERENCE", False),
+    ],
+)
+def test_web_saves_instructions_only_when_requested_for_future_chats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str, scope: str, saved: bool
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    payloads: list[dict[str, Any]] = []
+    model = _model(payloads, ("remember", {"note": "Prefer concise replies."}), decision=scope)
+    worker.answer(model, [], words, lambda _: None, workspace_shell=True)
+    names = {tool["function"]["name"] for tool in payloads[0]["tools"]}
+    assert "remember" in names
+    assert paths.notes_file().exists() is saved
+
+
+def test_short_followup_can_run_a_read_only_local_diagnostic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    calls: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nA local listing", Origin.SHELL)
+
+    monkeypatch.setattr(
+        worker,
+        "operation",
+        lambda: Operation(
+            "run_command", "test", {"properties": {"command": {"type": "string"}}}, run
+        ),
+    )
+    model = _model([], ("run_command", {"command": "ls -la"}), decision="LOCAL_CHECK")
+    reply = worker.answer(model, [], "OK now with details", lambda _: None, workspace_shell=True)
+    assert calls == [{"command": "ls -la", "read_only": True, "local_only": True}]
+    assert "Verification" not in reply
+
+
+@pytest.mark.parametrize(
+    ("words", "arguments", "expected"),
+    [
+        (
+            "Do not remove note 1. For future chats: Prefer concise replies.",
+            {"note": "Prefer concise replies.", "remove": 1},
+            ["Keep examples runnable."],
+        ),
+        ("Remove instruction 1.", {"remove": 1}, []),
+        ("Remove instruction 1.", {"remove": 1, "note": "."}, ["Keep examples runnable."]),
+        (
+            "Remove instruction 1.",
+            {"remove": 1, "note": "Unrequested replacement"},
+            ["Keep examples runnable."],
+        ),
+        (
+            "Replace instruction 1 with Prefer concise replies.",
+            {"remove": 1},
+            ["Keep examples runnable."],
+        ),
+        (
+            "Replace instruction 1 with Prefer concise replies.",
+            {"remove": 1, "note": "Prefer concise replies."},
+            ["Prefer concise replies."],
+        ),
+    ],
+)
+def test_web_standing_note_changes_must_match_the_requested_operation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    words: str,
+    arguments: dict[str, object],
+    expected: list[str],
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    notes = NotesStore(paths.notes_file(), person="user")
+    notes.save(["Keep examples runnable."])
+    model = _model([], ("remember", arguments), decision="PREFERENCE")
+    worker.answer(model, [], words, lambda _: None, workspace_shell=True)
+    assert notes.notes() == expected

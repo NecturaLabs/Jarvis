@@ -8,6 +8,7 @@ Each mask carries `[redacted]`, so the log shows that something was there.
 """
 
 import re
+import shlex
 from typing import cast
 
 MARK = "[redacted]"
@@ -30,14 +31,67 @@ _BEARER = re.compile(r"(?i)(\bbearer\s+)([A-Za-z0-9._~+/-]{16,}=*)")
 _URL_PASSWORD = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^\s:/@]+:)([^\s/@]+)(@)")
 
 
-_PASSWORD_INPUT = re.compile(
-    r"(?:^|[|;&\n])\s*!?\s*(?:[^\s|;&]*/)?sudo\b[^\n|;&]*?\s(?:--stdin\b|-[a-zA-Z]*S)"
+_SUDO = re.compile(r"(?:^|[|;&\n])\s*!?\s*(?:[^\s|;&]*/)?sudo(?=\s|$)([^\n|;&]*)")
+_PASSWORD_OPTION = re.compile(r"\s(?:--stdin\b|-[a-zA-Z]*S)")
+_SHORT_VALUE = frozenset("aCDghpRrtTUu")
+_LONG_VALUE = frozenset(
+    {
+        "--auth-type",
+        "--chdir",
+        "--chroot",
+        "--close-from",
+        "--command-timeout",
+        "--group",
+        "--host",
+        "--other-user",
+        "--prompt",
+        "--role",
+        "--type",
+        "--user",
+    }
 )
+
+
+def _sudo_option(word: str) -> tuple[bool, bool]:
+    """Return whether the option reads stdin and whether it takes the next word."""
+    if word.startswith("--"):
+        name, separator, _ = word.partition("=")
+        return name == "--stdin", name in _LONG_VALUE and not separator
+    flags = word[1:]
+    for index, flag in enumerate(flags):
+        if flag == "S":
+            return True, False
+        if flag in _SHORT_VALUE:
+            return False, index == len(flags) - 1
+    return False, False
+
+
+def _sudo_stdin(args: str) -> bool:
+    if any(char in args for char in "$`<>()\\"):
+        # Shell expansion and redirections can change which words sudo receives.
+        return bool(_PASSWORD_OPTION.search(args))
+    try:
+        words = iter(shlex.split(args))
+    except ValueError:
+        # A fragment can end inside a quoted argument. Keep the conservative mask.
+        return bool(_PASSWORD_OPTION.search(args))
+    for word in words:
+        if re.match(r"^[A-Za-z_][A-Za-z_0-9]*=", word):
+            continue
+        if not word.startswith("-") or word in {"-", "--"}:
+            # Options belonging to the invoked program are not sudo options.
+            break
+        reads_stdin, takes_value = _sudo_option(word)
+        if reads_stdin:
+            return True
+        if takes_value:
+            next(words, None)
+    return False
 
 
 def credential_input(text: str) -> bool:
     """Detect commands requesting password input through standard input."""
-    return bool(_PASSWORD_INPUT.search(text))
+    return any(_sudo_stdin(match[1]) for match in _SUDO.finditer(text))
 
 
 def _mask(token: str) -> str:

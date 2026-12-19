@@ -267,7 +267,7 @@ def test_keyboard_composer_multiline_dictation_and_exit(
         (["reset-usage", "--all"], ["--reset-all-usage"]),
         (
             ["serve", "--local", "--port", "9050"],
-            ["--port", "9050", "--slots", "1", "--command-seconds", "180", "--local"],
+            ["--port", "9050", "--slots", "1", "--command-seconds", "300", "--local"],
         ),
     ],
 )

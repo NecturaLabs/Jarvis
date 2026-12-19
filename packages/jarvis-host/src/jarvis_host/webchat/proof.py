@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
@@ -12,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from jarvis import paths
 from jarvis.files import write_atomic
 from jarvis.operations import (
+    REMEMBERED_ORIGINS,
     Operation,
     OperationError,
     OperationRefusedError,
@@ -20,7 +22,9 @@ from jarvis.operations import (
     UncertainOutcomeError,
     current_request,
 )
+from jarvis.policy import Origin
 from jarvis.transcript import SESSION_ID
+from jarvis_host.notes import BOUND as NOTE_DROPS
 from jarvis_host.web.inspection import EXPECT, Observation
 from jarvis_host.webchat.edits import (
     DOCUMENTS,
@@ -31,6 +35,7 @@ from jarvis_host.webchat.edits import (
     scan,
 )
 from jarvis_host.webchat.steps import CATEGORIES
+from jarvis_host.webchat.verification import LABEL, without_echoes
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -38,6 +43,79 @@ if TYPE_CHECKING:
 
     from jarvis.operations import Request
     from jarvis_host.pc.files import Boundary
+
+
+_EXPLICIT_READ_ONLY = re.compile(
+    r"\b(?:read[\s\-\u2010\u2011\u2013]+only|"
+    r"(?:no|without)\s+(?:any\s+)?(?:workspace\s+)?writes?|"
+    r"(?:do\s+not|don['\u2019]t|must\s+not|never)\s+(?:allow\s+)?"
+    r"(?:any\s+)?(?:workspace\s+)?writ(?:e|es|ing)|"
+    r"(?:do\s+not|don['\u2019]t)\s+(?:modify|change|edit)\s+"
+    r"any\s+(?:workspace\s+)?files)\b"
+    r"|לקריאה\s+בלבד|ללא\s+כתיבה|בלי\s+כתיבה|אל\s+תכתוב",
+    re.IGNORECASE,
+)
+
+
+_NO_SHELL = re.compile(
+    r"\b(?:review only|plan only|just answer|no (?:shell|commands?)|"
+    r"(?:without|never|do not|don['\u2019]t) (?:run(?:ning)?|execut(?:e|ing)|use|call) "
+    r"(?:any\s+)?(?:anything|this|that|commands?|bash|tools?))\b"
+    r"|\b(?:never|do not|don['\u2019]t)\s+(?:run|execute)\s+`"
+    r"|אל תריץ|בלי פקודות",
+    re.IGNORECASE,
+)
+
+
+_NOTE_LEAD = re.compile(r"^\s*(?:please\s+)?remember\s+(?:that\s+)?", re.IGNORECASE)
+_NOTE_TARGET = r"(?:saved |standing )?(?:note|instruction)\s*#?([0-9]{1,3})"
+_REMOVE_NOTE = re.compile(
+    r"(?:please\s+)?(?:forget|remove|delete) " + _NOTE_TARGET + r"(?:,? please)?[.!]?",
+    re.IGNORECASE,
+)
+_REPLACE_NOTE = re.compile(
+    r"(?:please\s+)?replace " + _NOTE_TARGET + r"\s*(?::|with)\s*(.+)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _note_text(text: str) -> str:
+    return " ".join(text.strip(' \t\r\n."').casefold().split())
+
+
+def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
+    """Persist verbatim user text only; an instruction number must come from the request."""
+    note = _note_text(str(args.get("note", "")))
+    remove = int(args.get("remove", 0))
+    words = words.strip()
+    if matched := _REMOVE_NOTE.fullmatch(words):
+        return not args.get("note") and remove == int(matched[1])
+    if matched := _REPLACE_NOTE.fullmatch(words):
+        return bool(note and _note_text(matched[2]) == note and remove == int(matched[1]))
+    if remove or not note:
+        return False
+    return note in {
+        _note_text(words),
+        _note_text(words.partition(":")[2]),
+        _note_text(_NOTE_LEAD.sub("", words)),
+    }
+
+
+def _script_saw_untrusted_output(request: Request) -> bool:
+    """Keep structural directory metadata separate from arbitrary file or command output."""
+    if Origin.SHELL.value in request.outside:
+        return True
+    file = Origin.FILE.value
+    if file not in request.outside:
+        return False
+    if file in request.lost_sources:
+        return True
+    seen = [heard for heard in request.heard_text if heard.origin == file]
+    return not seen or any(
+        not heard.listing or heard.prose or any(ref.source != "list_dir" for ref in heard.entries)
+        for heard in seen
+    )
+
 
 WRITERS = DOCUMENTS | {"write_file", "artifact_create", "artifact_delete", "artifact_update"}
 CHECKS = {"run_command", "browser_preview", "browser_act", "browser_screenshot"}
@@ -145,6 +223,9 @@ _WEB_HELP = {
     ),
     "browser_screenshot": "Show one screen of the open page. Part 1 is the top.",
     "list_dir": "List workspace names first. Use relative paths and . for root.",
+    "run_command": (
+        "Workspace Bash. Keep exact commands unchanged; finish requested steps. Respect read-only."
+    ),
     "calculate": (
         "Exact arithmetic on supplied or retrieved numbers only. No commas. % means "
         "percent. Use mod for remainder."
@@ -236,10 +317,15 @@ class Proof:
         resume: dict[str, object] | None,
         recovering: bool,
         change_check: Callable[[Request], str] | None = None,
+        strict_shell_sources: bool = False,
     ) -> None:
         """Read only this chat's state, with no preimages or browser handles restored."""
         self.edits = Edits(root, boundary)
         self.change_check = change_check
+        self.strict_shell_sources = strict_shell_sources
+        self._bash_denied_words: str | None = None
+        self._overflow_here = False
+        self._wrote_files = False
         self.file = (
             paths.xdg_state_home() / "jarvis" / "checks" / f"{session}.json"
             if SESSION_ID.fullmatch(session)
@@ -390,6 +476,13 @@ class Proof:
         # A clipped payload must never be followed by an unconditional completeness note.
         return replace(result, text=f"{result.text}\n{status}")
 
+    def _bash_offered(self, op: Operation) -> bool:
+        """Don't offer the same blocked action again before the user's words change."""
+        request = current_request()
+        if request is not None and request.words == self._bash_denied_words:
+            return False
+        return op.offered is None or op.offered()
+
     def _operation(self, op: Operation, *, inventory: bool) -> Operation:
         if op.name == "list_dir":
             return replace(
@@ -433,7 +526,7 @@ class Proof:
                 desc += " Read all parts. Inspect removals and return the review code."
             if op.name == "write_file":
                 desc = (
-                    "New file: create (default). Existing: read every part, then mode edit with "
+                    "New file: create (default). To edit, read the matching passage and supply "
                     "unique literal find and new content. Review removals before replace."
                 )
                 props["as_read"] = {
@@ -457,7 +550,8 @@ class Proof:
                 verbatim=op.verbatim | {"content"},
                 hashed=op.hashed | {"content"},
             )
-        return replace(op, run=partial(self._call, op), concurrent=False)
+        offered = partial(self._bash_offered, op) if op.name == "run_command" else op.offered
+        return replace(op, run=partial(self._call, op), offered=offered, concurrent=False)
 
     def _checked(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Keep independent command and file restrictions for the current request.
@@ -469,21 +563,54 @@ class Proof:
         if request is None:
             raise OperationRefusedError("There is no current request.")
         scope = self.change_check(request) if self.change_check else "CHANGE"
-        if name == "run_command" and scope in {"COMMAND", "CHANGE"}:
-            if scope == "COMMAND" or self.record.write_refused or self.record.reviews:
-                return {**args, "read_only": True}
-            return args
-        if name in DOCUMENTS and (self.record.write_refused or self.record.reviews):
-            raise OperationRefusedError("Resolve the refused or pending edit first.")
-        if name in WRITERS and scope in {"FILES", "CHANGE"}:
-            return args
+        explicit_read_only = _EXPLICIT_READ_ONLY.search(request.words)
         if name == "run_command":
-            self._add(name, args, None, "blocked")
-            self._save()
+            return self._checked_command(request, scope, args)
+        if name in DOCUMENTS and self.record.reviews:
+            raise OperationRefusedError("Resolve the pending replacement first.")
+        if name in WRITERS and not explicit_read_only and scope in {"FILES", "CHANGE"}:
+            return args
         msg = "This action is outside the workspace permission granted. Report what remains."
         raise OperationRefusedError(msg, category="scope")
 
+    def _checked_command(
+        self, request: Request, scope: str, args: dict[str, Any]
+    ) -> dict[str, Any]:
+        if not _NO_SHELL.search(request.words):
+            if scope == "LOCAL_CHECK":
+                return {**args, "read_only": True, "local_only": True}
+            if scope in {"COMMAND", "CHANGE", "SHELL"}:
+                return self._command_mode(request, scope, args)
+        check = self._add("run_command", args, None, "blocked")
+        check.actual = (
+            "scope_check_incomplete"
+            if self.record.intent.get("status") in {"cutoff", "timeout", "invalid", "failed"}
+            else "scope"
+        )
+        self._bash_denied_words = request.words
+        self._save()
+        msg = (
+            "Bash did not start: the current request does not authorize this command. "
+            "Trying a different command cannot change this. Say it did not run; "
+            "do not describe it as a Bash failure or claim it is queued."
+        )
+        if check.actual == "scope_check_incomplete":
+            msg = "Bash did not start: the permission check could not finish. Report that."
+        raise OperationRefusedError(msg, category="scope")
+
+    def _command_mode(self, request: Request, scope: str, args: dict[str, Any]) -> dict[str, Any]:
+        checked = dict(args)
+        if scope == "COMMAND" or _EXPLICIT_READ_ONLY.search(request.words) or self.record.reviews:
+            checked["read_only"] = True
+        if (scope == "SHELL" or self.strict_shell_sources) and _script_saw_untrusted_output(
+            request
+        ):
+            checked["local_only"] = True
+        return checked
+
     def _call(self, op: Operation, args: dict[str, Any]) -> Result:
+        if op.name == "remember":
+            return self._apply_instruction(op, args)
         try:
             return self._attempt(op, args)
         except OperationError as exc:
@@ -513,12 +640,16 @@ class Proof:
             if effect:
                 rec.pending = ""
             if name in CHECKS:
-                self._add(
+                check = self._add(
                     name,
                     args,
                     None,
-                    "blocked" if isinstance(exc, OperationRefusedError) else "failed",
+                    "blocked"
+                    if isinstance(exc, OperationRefusedError) or exc.category == "blocked"
+                    else "failed",
                 )
+                if name == "run_command" and exc.category in CATEGORIES:
+                    check.actual = exc.category
             self._save()
             raise
         except UncertainOutcomeError:
@@ -528,6 +659,32 @@ class Proof:
             result = self._observe(name, args, result)
         self._complete_effect(signature if effect else "")
         return result
+
+    def _apply_instruction(self, op: Operation, args: dict[str, Any]) -> Result:
+        request = current_request()
+        message = (
+            "Instructions were not changed. Keep this direction in this chat unless "
+            "the user asks for a standing preference for future chats."
+        )
+        if (
+            request is None
+            or not request.owner_asked
+            or request.scheduled
+            or request.outside - REMEMBERED_ORIGINS
+        ):
+            raise OperationRefusedError(message)
+        if self.change_check is None or self.change_check(request) != "PREFERENCE":
+            raise OperationRefusedError(message)
+        if not _instruction_is_bound(request.words, args):
+            raise OperationRefusedError(
+                "Use the user's exact standing instruction; do not invent a note or removal."
+            )
+        drops = args.get(NOTE_DROPS)
+        if isinstance(drops, list) and len(drops) > bool(args.get("remove")):
+            raise OperationRefusedError(
+                "Instructions are full. Saving this would remove another note."
+            )
+        return op.run(args)
 
     def _complete_effect(self, signature: str) -> None:
         rec = self.record
@@ -554,19 +711,10 @@ class Proof:
             self._invalidate()
             self.record.revision = scan(root).stamp
             self.active = True
+            self._wrote_files = True
             return result
         if name == "run_command":
-            before = scan(root, copy_for=self.edits.boundary)
-            try:
-                result = op.run(args)
-            finally:
-                after = scan(root)
-                if not before.stamp or before.stamp != after.stamp:
-                    self._invalidate()
-            changes = self.edits.compared(before, after)
-            if args.get("read_only"):
-                changes += " The workspace was read-only for this command."
-            return replace(result, text=f"{result.text}\n{changes}")
+            return self._perform_command(op, args)
         if name == "browser_preview":
             self.preview_stamp = self.preview_build = ""
             stamp = scan(root).stamp
@@ -589,6 +737,25 @@ class Proof:
         if preview and (not self.preview_stamp or self.preview_stamp != scan(root).stamp):
             raise OperationRefusedError("The workspace changed. Reopen the current build.")
         return op.run(args)
+
+    def _perform_command(self, op: Operation, args: dict[str, Any]) -> Result:
+        root = self.edits.root
+        before = scan(root, copy_for=self.edits.boundary)
+        try:
+            result = op.run(dict(args))
+        finally:
+            after = scan(root)
+            if not before.stamp or before.stamp != after.stamp:
+                self._invalidate()
+        # Keep pure runner receipts free of filesystem-controlled names as well.
+        changes = self.edits.compared(
+            before, after, include_names=result.origin is not Origin.TOOL_STATUS
+        )
+        if args.get("read_only"):
+            changes += " The workspace was read-only for this command."
+        if args.get("local_only"):
+            changes += " This command ran without network access."
+        return replace(result, text=f"{result.text}\n{changes}")
 
     def _invalidate(self) -> None:
         saved = self.record
@@ -681,13 +848,19 @@ class Proof:
             displaced = rec.checks.pop(oldest)
             if displaced.state in {"failed", "blocked"}:
                 rec.unresolved = True
+                self._overflow_here |= displaced.run == rec.run
         rec.checks.append(check)
         return check
 
     def _observe(self, name: str, args: dict[str, Any], result: Result) -> Result:
         check = self._add(name, args, result, "unverified" if result.ok else "failed")
         if not result.ok:
-            if name == "run_command" and not result.text.startswith("Exit status "):
+            if (
+                name == "run_command"
+                and not result.acted
+                and result.exit_code is None
+                and not result.text.startswith("Exit status ")
+            ):
                 check.state = "blocked"
             return result
 
@@ -727,53 +900,53 @@ class Proof:
         return replace(result, delivered=delivered)
 
     def finish(self, reply: str) -> str:
-        """Make missing or stale evidence visible even if the answer claims completion."""
-        if not (
-            self.active
-            or self.record.unresolved
-            or self.record.pending
-            or self.record.reviews
-            or self.record.write_refused
-        ):
-            return reply
+        """Show relevant verification issues without repeating old or routine command statuses."""
+        clean = without_echoes(reply)
+        notes = self._notes()
         rec = self.record
-        if not rec.revision or scan(self.edits.root).stamp != rec.revision:
-            self._invalidate()
-        self._save()
-        return "**Verification** " + " ".join(self._notes()) + "\n\n" + reply
+        if self.active or rec.pending or rec.reviews or rec.write_refused:
+            if not rec.revision or scan(self.edits.root).stamp != rec.revision:
+                self._invalidate()
+                notes = self._notes()
+            self._save()
+        if not notes:
+            return clean if clean or clean == reply else "See Steps for command details."
+        return LABEL + " ".join(notes) + ("\n\n" + clean if clean else "")
 
     def _warnings(self) -> list[str]:
         rec = self.record
         notes: list[str] = []
         if rec.pending:
             notes.append("The last action has an uncertain outcome. Inspect it before continuing.")
-        if rec.unresolved:
-            notes.append(
-                "Earlier checks remain unresolved because their details exceeded the record limit."
-            )
+        if self._overflow_here:
+            notes.append("Some checks from this request remain unresolved. See Steps.")
         if rec.write_refused:
-            notes.append("A file change was refused. Commands had read-only access after that.")
+            notes.append("A file change was refused; the operation failed only on its own.")
         if rec.reviews:
             notes.append("Replacement review is pending. Commands have read-only workspace access.")
-        if any(c.kind == "page" for c in rec.checks):
-            notes.append("An output manifest alone cannot verify a build from current sources.")
         return notes
 
     def _notes(self) -> list[str]:
         rec = self.record
-        failed = {c.expected for c in rec.checks if c.state == "failed"}
-        pending = {c.expected for c in rec.checks if c.state == "blocked"}
+        current = [c for c in rec.checks if c.run == rec.run]
         notes = self._warnings()
+        notes.extend(self._command_notes(current))
+        if not any(c.kind != "command" for c in current):
+            if self._wrote_files and not current:
+                notes.append("Changes saved. Behavior remains unverified.")
+            return notes
+
+        # A new preview attempt can still be tied to an unresolved check for the saved build.
+        failed = {c.expected for c in rec.checks if c.kind != "command" and c.state == "failed"}
+        blocked = {c.expected for c in rec.checks if c.kind != "command" and c.state == "blocked"}
         if failed:
             notes.append("Failed checks: " + ", ".join(sorted(failed)) + ".")
-        if pending:
-            notes.append(
-                "Blocked checks: "
-                + ", ".join(sorted(pending))
-                + ". Rebuild and retest when permitted."
-            )
+        if blocked:
+            notes.append("Blocked checks: " + ", ".join(sorted(blocked)) + ".")
+        if any(c.kind == "page" for c in current):
+            notes.append("An output manifest alone cannot verify a build from current sources.")
         measured = {
-            c.expected for c in rec.checks if c.kind == "interaction" and c.state == "verified"
+            c.expected for c in current if c.kind == "interaction" and c.state == "verified"
         }
         if measured:
             notes.append(
@@ -781,12 +954,23 @@ class Proof:
                 + ", ".join(sorted(measured))
                 + ". Other behavior remains unverified."
             )
-        elif any(c.kind != "command" for c in rec.checks):
-            notes.append("Rendered behavior remains unverified.")
-        elif any(c.state == "verified" for c in rec.checks):
-            notes.append("The command exited successfully. Other behavior remains unverified.")
         else:
-            notes.append("The result remains unverified.")
-        if any(c.kind == "capture" for c in rec.checks):
+            notes.append("Rendered behavior remains unverified.")
+        if any(c.kind == "capture" for c in current):
             notes.append("A screenshot records a capture only.")
+        return notes
+
+    @staticmethod
+    def _command_notes(current: list[Check]) -> list[str]:
+        notes: list[str] = []
+        attempted = any(c.kind == "command" and c.state == "failed" for c in current)
+        refused = [c for c in current if c.kind == "command" and c.state == "blocked"]
+        if attempted:
+            notes.append("A command failed or stopped. See Steps for details.")
+        if refused:
+            notes.append("A command did not start. See Steps for the reason.")
+            if any(c.actual == "scope_check_incomplete" for c in refused):
+                notes.append("Jarvis could not finish checking the request. Try the request again.")
+            elif any(c.actual == "scope" for c in refused):
+                notes.append("Name what you want Bash to do in your next message.")
         return notes

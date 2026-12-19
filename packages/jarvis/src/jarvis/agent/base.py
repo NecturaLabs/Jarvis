@@ -487,7 +487,7 @@ class AgentBase:
 
         Any call after it changes what the server holds, so the next wake word reads again.
         """
-        if self._priming.acquire(timeout=max(0.0, wait_s)):
+        if self._priming.acquire(timeout=min(threading.TIMEOUT_MAX, max(0.0, wait_s))):
             self._priming.release()
         self._primed = ""
 

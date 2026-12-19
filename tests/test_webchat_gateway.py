@@ -11,7 +11,9 @@ import httpx
 import pytest
 
 from jarvis import config
+from jarvis.client import creds
 from jarvis.client.client import (
+    EditorTransport,
     GatewayError,
     GatewayModel,
     TokenSession,
@@ -20,20 +22,25 @@ from jarvis.client.client import (
     get_usage,
 )
 from jarvis.client.creds import Credentials
+from jarvis.client.gateway_chat_socket import ROUTE as CHAT_SOCKET
+from jarvis.client.gateway_chat_socket import SocketAttempt
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.efforts import Routing
-from jarvis.model import StrataModel
+from jarvis.model import ModelCancelledError, StrataModel
+from jarvis.operations import request_scope
+from jarvis.voice_client.ws import GatewayWebSocket, UpgradeRefusedError, build_ws_url
 from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import gateway_spotify as music
+from jarvis_host.webchat import listen
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS, MODELS, USAGE, Gateway
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.profile import SpotifyLink, spotify_path
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Handler, Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import Spent, UsageStore
 
@@ -576,3 +583,194 @@ def test_nonstreaming_reply_lost_after_headers_is_not_a_connect_failure(
         answer = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "Example"}]})
     assert answer.status_code == 502
     assert "Jarvis-Dispatch" not in answer.headers
+
+
+@pytest.mark.parametrize("editor", [False, True], ids=["terminal", "acp"])
+def test_native_model_steps_reuse_one_gateway_websocket(
+    served: Served, monkeypatch: pytest.MonkeyPatch, *, editor: bool
+) -> None:
+    upgrades = 0
+    actual = Handler.do_GET
+
+    def count(handler: Handler) -> None:
+        nonlocal upgrades
+        if handler.path == CHAT_SOCKET:
+            upgrades += 1
+        actual(handler)
+
+    monkeypatch.setattr(Handler, "do_GET", count)
+    saved = Credentials(served.origin, served.access, "fixture-refresh", 9e9)
+    creds.save(saved)
+    session = TokenSession(saved, transport=EditorTransport(None) if editor else None)
+    model = GatewayModel(session)
+    messages = [{"role": "user", "content": "Hello"}]
+    try:
+        assert model.chat(messages, [])["content"] == "Hello"
+        assert model.chat(messages, [], on_delta=lambda _delta: None)["content"] == "Hi there"
+        assert model.chat(messages, [], on_delta=lambda _delta: None)["content"] == "Hi there"
+        assert upgrades == 1
+        assert len(served.strata.sent) == 3
+        assert served.usage().usage(served.profile).five.used == 45 + 2 * (10 + 9 + 2)
+    finally:
+        model.close()
+
+
+def _socket_frame(ws: GatewayWebSocket) -> dict[str, Any]:
+    for _ in range(20):
+        data = ws.receive(timeout_s=0.2)
+        if data:
+            (frame,) = data
+            return frame
+    pytest.fail("No WebSocket response.")
+
+
+def test_gateway_websocket_requires_bearer_and_revalidates_each_turn(served: Served) -> None:
+    url = build_ws_url(served.origin, CHAT_SOCKET)
+    with pytest.raises(UpgradeRefusedError) as missing:
+        GatewayWebSocket(url, "")
+    assert missing.value.status == 401
+    with GatewayWebSocket(url, served.access) as ws:
+        assert _socket_frame(ws) == {"type": "ready", "version": 1}
+        served.usage().pause(served.profile, paused=True, actor="fixture")
+        ws.send_json({"type": "generate", "id": 1, "body": {"messages": [{"role": "user"}]}})
+        paused = _socket_frame(ws)
+        assert paused["status"] == 403
+        assert paused["body"]["error"]["type"] == "paused"
+        served.usage().pause(served.profile, paused=False, actor="fixture")
+        assert served.site.computers().revoke(served.device)
+        ws.send_json({"type": "generate", "id": 2, "body": {"messages": [{"role": "user"}]}})
+        assert _socket_frame(ws)["status"] == 401
+    assert not served.strata.sent
+
+
+def test_old_gateway_can_use_http_before_any_generation(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upgrades = 0
+
+    actual = Handler.do_GET
+
+    def missing(handler: Handler) -> None:
+        nonlocal upgrades
+        if handler.path == CHAT_SOCKET:
+            upgrades += 1
+            handler.send_error(404, "No such route")
+        else:
+            actual(handler)
+
+    monkeypatch.setattr(Handler, "do_GET", missing)
+    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
+    messages = [{"role": "user", "content": "Hello"}]
+    try:
+        assert model.chat(messages, [])["content"] == "Hello"
+        assert model.chat(messages, [])["content"] == "Hello"
+        assert upgrades == 1
+        assert len(served.strata.sent) == 2
+    finally:
+        model.close()
+
+
+def test_broken_websocket_generation_is_not_replayed(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(globals(), "SSE", SSE.removesuffix(b"data: [DONE]\n\n"))
+    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
+    messages = [{"role": "user", "content": "Hello"}]
+    try:
+        with pytest.raises(GatewayError, match="may have started"):
+            model.chat(messages, [], on_delta=lambda _delta: None)
+        assert len(served.strata.sent) == 1
+        assert served.usage().usage(served.profile).five.used == 10 + 9 + 2
+        assert model.chat(messages, [])["content"] == "Hello"
+        assert len(served.strata.sent) == 2
+    finally:
+        model.close()
+
+
+def test_gateway_accounts_for_disconnect_before_start_frame(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = listen.Link.send
+
+    def interrupted(link: listen.Link, kind: str, **values: object) -> None:
+        if kind == "start":
+            raise listen.GoneError
+        send(link, kind, **values)
+
+    monkeypatch.setattr(listen.Link, "send", interrupted)
+    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
+    try:
+        with pytest.raises(GatewayError):
+            model.chat([{"role": "user", "content": "Hello"}], [], on_delta=lambda _delta: None)
+        assert len(served.strata.sent) == 1
+        assert served.usage().usage(served.profile).five.used > 0
+    finally:
+        model.close()
+
+
+def test_cancelled_upgrade_cannot_dispatch_a_legacy_post(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped, release, done = threading.Event(), threading.Event(), threading.Event()
+    actual = Handler.do_GET
+    check = SocketAttempt.check
+
+    def late_missing(handler: Handler) -> None:
+        if handler.path != CHAT_SOCKET:
+            actual(handler)
+            return
+        stopped.set()
+        if release.wait(timeout=3):
+            handler.send_error(404, "No such route")
+
+    def checked(attempt: SocketAttempt) -> None:
+        try:
+            check(attempt)
+        except InterruptedError:
+            done.set()
+            raise
+
+    monkeypatch.setattr(Handler, "do_GET", late_missing)
+    monkeypatch.setattr(SocketAttempt, "check", checked)
+    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
+    with request_scope(foreign=False, cancelled=stopped.is_set):
+        try:
+            with pytest.raises(ModelCancelledError):
+                model.chat([{"role": "user", "content": "Hello"}], [])
+        finally:
+            release.set()
+            model.close()
+    assert done.wait(timeout=3)
+    assert not served.strata.sent
+
+
+def test_cancelled_next_attempt_retires_its_borrowed_idle_socket(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed = []
+    abort, check = GatewayWebSocket.abort, SocketAttempt.check
+
+    def track(socket: GatewayWebSocket) -> None:
+        closed.append(socket)
+        abort(socket)
+
+    def stopped(attempt: SocketAttempt) -> None:
+        attempt.abort()
+        check(attempt)
+
+    model = GatewayModel(TokenSession(Credentials(served.origin, served.access, "fixture", 9e9)))
+    messages = [{"role": "user", "content": "Hello"}]
+    monkeypatch.setattr(GatewayWebSocket, "abort", track)
+    try:
+        assert model.chat(messages, [])["content"] == "Hello"
+        with monkeypatch.context() as cancel:
+            cancel.setattr(SocketAttempt, "check", stopped)
+            with pytest.raises(GatewayError, match="Lost connection"):
+                model.chat(messages, [])
+        assert len(closed) == 1
+        assert closed[0].closed
+        assert len(served.strata.sent) == 1
+        assert model.chat(messages, [])["content"] == "Hello"
+        assert len(served.strata.sent) == 2
+    finally:
+        model.close()

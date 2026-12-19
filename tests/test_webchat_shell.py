@@ -61,7 +61,11 @@ class _Process:
 
 
 def _argv(
-    monkeypatch: pytest.MonkeyPatch, outside: tuple[str, ...] = (), *, read_only: bool = False
+    monkeypatch: pytest.MonkeyPatch,
+    outside: tuple[str, ...] = (),
+    *,
+    read_only: bool = False,
+    local_only: bool = False,
 ) -> list[str]:
     """Run `ls` as the owner's request that read `outside` first; return the argv it started."""
     started: list[list[str]] = []
@@ -79,7 +83,7 @@ def _argv(
     with request_scope(foreign=False, words="list my files") as request:
         for origin in outside:
             request.saw(origin)
-        shell.operation().run({"command": "ls", "read_only": read_only})
+        shell.operation().run({"command": "ls", "read_only": read_only, "local_only": local_only})
     return started[0]
 
 
@@ -163,13 +167,13 @@ def test_proxy_credential_never_appears_in_bwrap_argv(monkeypatch: pytest.Monkey
     assert not any("jarvis:" in part for part in argv)
 
 
-def test_shell_uses_180s_limit_512_fds_and_non_interactive_env(
+def test_shell_uses_300s_limit_512_fds_and_non_interactive_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     argv = _argv(monkeypatch)
 
-    assert shell.LIMIT == 180
-    assert "--cpu=180" in argv
+    assert shell.LIMIT == 300
+    assert "--cpu=300" in argv
     assert "--nofile=512" in argv
     pairs = list(zip(argv, argv[1:], argv[2:], strict=False))
     assert ("--setenv", "CI", "1") in pairs
@@ -268,6 +272,10 @@ def test_the_tmp_folder_is_not_shown_edited_or_downloaded_as_workspace_files(
 
     assert names == ["notes.txt"]
     assert archived == ["notes.txt"]
+
+
+def test_command_proxy_uses_a_bounded_dependency_transfer_budget() -> None:
+    assert shell.MAX_EGRESS_BYTES == 128 * 1024 * 1024
 
 
 @pytest.mark.local
@@ -380,7 +388,7 @@ def test_the_shell_limit_is_the_servers_setting_and_the_commands_description_say
         assert "240 seconds" in shell.operation().description
     finally:
         shell.set_limit(shell.LIMIT)
-    assert shell.limit() == 180
+    assert shell.limit() == 300
 
 
 def test_eof_before_exit_still_obeys_stop(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -424,10 +432,65 @@ def test_command_terminal_classification(monkeypatch: pytest.MonkeyPatch, catego
     monkeypatch.setattr(shell.os, "read", lambda _fd, n: b"x" * n if category == "cutoff" else b"")
     monkeypatch.setattr(_Process, "wait", staticmethod(lambda **_kwargs: 7))
     monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
-    monkeypatch.setattr(shell.subprocess, "Popen", _Process)
-    with request_scope(foreign=False, cancelled=lambda: category == "cancelled"):
+    launched = threading.Event()
+
+    def popen(argv: list[str], **kwargs: object) -> _Process:
+        launched.set()
+        return _Process(argv, **kwargs)
+
+    monkeypatch.setattr(shell.subprocess, "Popen", popen)
+    with request_scope(
+        foreign=False, cancelled=lambda: category == "cancelled" and launched.is_set()
+    ):
         result = shell.operation().run({"command": "check", "read_only": True})
     assert not result.ok
     assert result.category == category
     assert result.exit_code == 7
     assert result.truncated is (category == "cutoff")
+
+
+def test_cancellation_during_setup_does_not_spawn_bash(monkeypatch: pytest.MonkeyPatch) -> None:
+    cancelled = threading.Event()
+
+    def prepared(*_args: object, **_kwargs: object) -> list[str]:
+        cancelled.set()
+        return ["must-not-launch"]
+
+    def unexpected(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Bash dispatched after cancellation")
+
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    monkeypatch.setattr(shell, "_command_line", prepared)
+    monkeypatch.setattr(shell.subprocess, "Popen", unexpected)
+    with (
+        request_scope(foreign=False, words="Run an explicit check.", cancelled=cancelled.is_set),
+        pytest.raises(shell.OperationError, match="ended before Bash started"),
+    ):
+        shell.operation().run({"command": "true", "read_only": True})
+
+
+@pytest.mark.parametrize("body", [b"", b" ", b"Exit status 0.\n"])
+def test_only_no_child_output_is_a_trusted_runner_receipt(
+    monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    chunks = iter((body, b""))
+    monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
+    monkeypatch.setattr(shell.os, "read", lambda _fd, _n: next(chunks))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    monkeypatch.setattr(shell.subprocess, "Popen", _Process)
+    with request_scope(foreign=False, words="Run the check."):
+        result = shell.operation().run({"command": "true", "read_only": True})
+    assert result.ok
+    assert result.origin is (Origin.SHELL if body else Origin.TOOL_STATUS)
+
+
+def test_local_only_followup_has_no_host_proxy_or_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    argv = _argv(monkeypatch, local_only=True)
+    assert "--unshare-all" in argv
+    assert "--clearenv" in argv
+    assert "--seccomp" in argv
+    assert not any("egress" in arg for arg in argv)
+    assert argv[argv.index("/workspace") - 1] == "--bind"
+    assert argv[-5:] == ["/usr/bin/bash", "--noprofile", "--norc", "-c", "ls"]

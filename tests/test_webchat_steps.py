@@ -295,7 +295,7 @@ def test_progress_ticks_never_crowd_out_the_steps_of_a_long_request() -> None:
         ("memory_save", "memory", "Memory", "Saving to memory"),
         ("memory_search", "memory", "Memory search", "Searching memory"),
         ("memory_forget", "memory", "Forget", "Forgetting a memory"),
-        ("remember", "note", "Remember", "Updating instructions"),
+        ("remember", "note", "Remember", "Checking standing instructions"),
     ],
 )
 def test_memory_and_instruction_changes_are_named_not_hidden_as_a_tool(

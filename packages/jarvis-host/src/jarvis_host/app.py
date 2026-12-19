@@ -1410,6 +1410,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     web_registry: Callable[[Registry], Registry] | None = None,
     web_checks: Callable[[], str] = str,
     web_owner: bool = False,
+    web_workspace_shell: bool = False,
     coding_only: Sequence[Operation] = (),
     conversation_mode: mode_state.Mode | None = None,
     mode_changed: Callable[[str], None] = lambda _mode: None,
@@ -1596,7 +1597,11 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             Transcript(transcripts_dir(), via or "voice") if config.privacy.transcripts else None
         ),
         earlier=transcripts.index if config.privacy.transcripts else lambda _skip: Index(),
-        recall=memory.recall,
+        recall=(
+            (lambda words: memory.recall(words, include_outside=False))
+            if web_turn and web_workspace_shell
+            else memory.recall
+        ),
     )
     forgetter.attach(agent)
     transcripts.attach(lambda: agent.memory.session)

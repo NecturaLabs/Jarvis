@@ -133,10 +133,10 @@ class Limits:
 
     chat: dict[str, float | int | str | None]
     coding: dict[str, float | int | str | None]
-    shell_s: int = 180
+    shell_s: int = 300
 
     @classmethod
-    def from_config(cls, cfg: config.Config, shell_s: int = 180) -> Limits:
+    def from_config(cls, cfg: config.Config, shell_s: int = 300) -> Limits:
         """Take the budgets from `cfg`."""
         return cls(_budgets(cfg.chat), _budgets(cfg.coding.chat), shell_s)
 
@@ -503,6 +503,7 @@ def _work_stats(clean: dict[str, object], raw: dict[str, object]) -> None:
             in {
                 "read",
                 "command",
+                "shell",
                 "files",
                 "change",
                 "cutoff",
@@ -512,7 +513,7 @@ def _work_stats(clean: dict[str, object], raw: dict[str, object]) -> None:
                 "failed",
             }
             and isinstance(finish, str)
-            and finish in {"stop", "length", "other", "interrupted"}
+            and finish in {"tool_calls", "stop", "length", "other", "interrupted"}
         ):
             fields = ("calls", "elapsed_ms", "prompt_tokens", "completion_tokens")
             clean["intent"] = {

@@ -6,7 +6,7 @@ connects to the gateway for model calls, public web research, Spotify and speech
 `jarvisctl`, the voice service, direct Strata access and web account administration.
 Only the public voice activity detector runs on clients. Wake models stay on the host.
 
-The [native client](adr/0064-native-client.md) is under development alongside the Python CLI.
+The [native client](adr/0065-native-client.md) is under development alongside the Python CLI.
 
 Living design document: update it in place when the design changes. Drafted 2026-11-20 and reviewed by
 Codex (gpt-6.1-sol) as co-author; decisions with lasting consequences are also recorded in `docs/adr/`.

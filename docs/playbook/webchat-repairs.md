@@ -20,8 +20,10 @@ It cannot estimate how often a model chooses the right calls.
    replacement review, Stop and restart. Reject a duplicate effect, an unintended
    write or access to another profile even if the functional checks pass.
 4. Run checks and builds before preview. Record the producer’s exit and compare the
-   served assets with the output. Rebuild separately in a clean sandbox. List worker
-   evidence and evaluator results separately. Retain failed cases and blocked rebuilds.
+   served assets with the output. Builds and commands that the user asks to write workspace
+   output are workspace changes; a read-only request cannot write it. Rebuild separately in a
+   clean sandbox. List worker evidence and evaluator results separately. Retain failed cases
+   and blocked rebuilds.
 5. At wide, tablet and narrow widths, compare visible identities with the expected
    set for each pair of selections in both orders. Include clearing, an empty result
    with its container present, save, reload, removal and unavailable storage. Test
@@ -30,7 +32,8 @@ It cannot estimate how often a model chooses the right calls.
    background lock and scrolling again after closing. Recheck working features.
 6. Keep the short screen of 12 steps and 120 seconds separate from trials using the
    configured Web limits. Record actual limits per mode, total calls across switches,
-   decision calls and their finish reasons, elapsed time and token usage. A decision
+   workspace intent decisions and finish reasons (one retry on a truncated response), elapsed time and
+   token usage. A decision
    already included in metered usage counts once. Keep the model, effort, tools and
    worker environment fixed within each comparison.
 7. Report per-brief counts for independent behavior, preservation, worker verification,
