@@ -19,7 +19,7 @@ from jarvis import __version__, config
 from jarvis.agent import Hooks
 from jarvis.client import project, trust
 from jarvis.client.acp_io import AUTH, BUSY, FAILED, extract, gateway_error
-from jarvis.client.acp_session import SESSION_ID, Session, account
+from jarvis.client.acp_session import MODES, SESSION_ID, Session, account
 from jarvis.client.acp_tools import Frame, Tools
 from jarvis.client.client import EditorTransport, GatewayError, Transport
 from jarvis.client.runtime import RuntimeOptions, TesterNotSignedInError, build_tester_runtime
@@ -312,16 +312,30 @@ class GatewayAcpServer:
             else:
                 self._error(key, *_INVALID)
             return
+        config_id = params.get("configId")
         value = params.get("value")
-        if params.get("configId") == "model" and value == session.model_id:
-            self._reply(key, session.options())
+        if config_id == "model":
+            if value == session.model_id:
+                self._reply(key, session.options())
+            else:
+                self._error(key, *_INVALID)
             return
-        if params.get("configId") != "effort" or value not in config.EFFORTS:
+        if config_id == "effort":
+            if value not in config.EFFORTS:
+                self._error(key, *_INVALID)
+                return
+            effort = config.EFFORTS[config.EFFORTS.index(value)]
+            session.save_options(effort)
+            session.set_effort(effort)
+        elif config_id == "mode":
+            if value not in MODES:
+                self._error(key, *_INVALID)
+                return
+            session.set_mode(value)
+            session.save_options(session.effort)
+        else:
             self._error(key, *_INVALID)
             return
-        effort = config.EFFORTS[config.EFFORTS.index(value)]
-        session.save_options(effort)
-        session.set_effort(effort)
         self._reply(key, session.options())
 
     def _cancel(self, sid: object) -> bool:

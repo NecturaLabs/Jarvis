@@ -502,8 +502,14 @@ def test_bad_config_is_recoverable(editor: Editor) -> None:
 def test_effort_matches_cli_settings_and_gateway_budgets(editor: Editor) -> None:
 
     sid = editor.open_session()
-    option, model_option = editor.frames[-1]["result"]["configOptions"]
+    option, model_option, mode_option = editor.frames[-1]["result"]["configOptions"]
     assert model_option["category"] == "model"
+    assert mode_option["category"] == "mode"
+    assert mode_option["currentValue"] == "coding"
+    assert mode_option["options"] == [
+        {"name": "Coding", "value": "coding"},
+        {"name": "Planning", "value": "planning"},
+    ]
     cfg = config.load()
     assert option["currentValue"] == cfg.client.effort
     assert option["options"] == [
@@ -518,6 +524,7 @@ def test_effort_matches_cli_settings_and_gateway_budgets(editor: Editor) -> None
         assert settings["result"]["configOptions"] == [
             {**option, "currentValue": effort},
             model_option,
+            mode_option,
         ]
         editor.prompt(sid)
         body = json.loads(editor.requests[-1].content)
@@ -534,6 +541,39 @@ def test_effort_matches_cli_settings_and_gateway_budgets(editor: Editor) -> None
         "session/set_config_option", sessionId=sid, configId="effort", value="unknown"
     )
     assert invalid["error"]["code"] == -32602
+
+
+def test_mode_switches_tool_catalog_and_persists(editor: Editor) -> None:
+    def tool_names(body: dict[str, Any]) -> set[str]:
+        return {tool["function"]["name"] for tool in body["tools"]}
+
+    sid = editor.open_session()
+    assert editor.frames[-1]["result"]["configOptions"][2]["currentValue"] == "coding"
+    editor.prompt(sid)
+    assert "write_file" in tool_names(json.loads(editor.requests[-1].content))
+
+    invalid = editor.rpc(
+        "session/set_config_option", sessionId=sid, configId="mode", value="unknown"
+    )
+    assert invalid["error"]["code"] == -32602
+
+    planning = editor.rpc(
+        "session/set_config_option", sessionId=sid, configId="mode", value="planning"
+    )
+    assert planning["result"]["configOptions"][2]["currentValue"] == "planning"
+    editor.prompt(sid)
+    offered = tool_names(json.loads(editor.requests[-1].content))
+    assert "write_file" not in offered
+    assert "run_command" not in offered
+
+    assert editor.rpc("session/close", sessionId=sid)["result"] == {}
+    peer = Editor(editor.state)
+    editor.cleanup.callback(peer.server.close)
+    peer.rpc("initialize")
+    loaded = peer.rpc("session/load", sessionId=sid, cwd=str(peer.root))["result"]
+    assert loaded["configOptions"][2]["currentValue"] == "planning"
+    peer.prompt(sid)
+    assert "write_file" not in tool_names(json.loads(peer.requests[-1].content))
 
 
 def test_sse_error_after_content_cannot_become_a_finished_draft(editor: Editor) -> None:

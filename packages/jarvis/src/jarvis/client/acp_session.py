@@ -27,6 +27,11 @@ if TYPE_CHECKING:
 SESSION_ID = re.compile(r"jarvis-([a-f0-9]{32})")
 _MAX_SAVED = 200
 
+# Session modes for ACP configOptions (category: "mode")
+MODE_CODING = "coding"
+MODE_PLANNING = "planning"
+MODES = [MODE_CODING, MODE_PLANNING]
+
 
 def account(state: Path | None) -> str:
     """Return a private comparison value tied to this server and device sign-in."""
@@ -79,6 +84,7 @@ class Session:
     model_label: str = "Jarvis"
     model_known: bool = False
     opening: bool = False
+    mode: str = MODE_CODING
 
     @property
     def folder(self) -> Path:
@@ -176,8 +182,11 @@ class Session:
             if meta.get("effort") not in config.EFFORTS:
                 raise ValueError
             self.set_effort(meta["effort"])
+            saved_mode = meta.get("mode")
+            if isinstance(saved_mode, str) and saved_mode in MODES:
+                self.set_mode(saved_mode)
         else:
-            self.metadata.write({**self._binding(), "effort": self.effort})
+            self.metadata.write({**self._binding(), "effort": self.effort, "mode": self.mode})
             self.runtime.agent.memory.save(self.conversation)
             _prune(self.folder, self.cfg)
         journal.bind(self.sid[-12:])
@@ -189,6 +198,17 @@ class Session:
         """Use the terminal's coding and reasoning budgets for the next request."""
         self.runtime.agent.set_thinking(coding.settings(self.cfg, value))
         self.effort = value
+
+    def set_mode(self, value: str) -> None:
+        """Switch the editor's catalog between coding and read-only planning.
+
+        Raises:
+            ValueError: a mode outside MODES.
+        """
+        if value not in MODES:
+            raise ValueError("Session unavailable.")
+        self.mode = value
+        self.runtime.registry.planning = value == MODE_PLANNING
 
     def identify_model(self) -> bool:
         """Read the public name, retaining a fallback when the gateway is unavailable."""
@@ -224,6 +244,14 @@ class Session:
                     "currentValue": self.model_id,
                     "options": [{"value": self.model_id, "name": self.model_label}],
                 },
+                {
+                    "id": "mode",
+                    "name": "Mode",
+                    "category": "mode",
+                    "type": "select",
+                    "currentValue": self.mode,
+                    "options": [{"value": m, "name": m.title()} for m in MODES],
+                },
             ],
             "models": {
                 "currentModelId": self.model_id,
@@ -247,7 +275,7 @@ class Session:
         with creds.locked(self.lock):
             self._check()
             if self.lease is not None:
-                self.metadata.write({**self._binding(), "effort": effort})
+                self.metadata.write({**self._binding(), "effort": effort, "mode": self.mode})
 
     def _check(self) -> None:
         if not self.valid():
