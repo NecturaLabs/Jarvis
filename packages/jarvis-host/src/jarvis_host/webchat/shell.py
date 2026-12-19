@@ -26,6 +26,7 @@ from jarvis_host.webchat.usrview import no_hardware
 from jarvis_host.webchat.workspaces import open_tmp
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from typing import Any
 
 WORKSPACE = "/workspace"
@@ -215,15 +216,35 @@ def operation() -> Operation:
     )
 
 
-def _command_line(  # ruff: ignore[too-many-parameters] - each is a separate mount or descriptor
+def _command_line(
     command: str,
-    sock_path: Path,
-    auth_path: Path,
-    bridge_path: Path,
+    egress: tuple[Path, Path, Path] | None,
     *,
     tmp_fd: int | None,
     filter_fd: int,
 ) -> list[str]:
+    egress_mounts: list[str] = []
+    egress_launch: list[str] = []
+    if egress is not None:
+        sock, auth, bridge = egress
+        egress_mounts = [
+            "--bind",
+            str(sock),
+            "/run/egress.sock",
+            "--ro-bind",
+            str(auth),
+            "/run/egress-auth",
+            "--ro-bind",
+            str(bridge),
+            "/run/egress-bridge.py",
+        ]
+        egress_launch = [
+            "/usr/bin/python3",
+            "-I",
+            "/run/egress-bridge.py",
+            "/run/egress.sock",
+            "/run/egress-auth",
+        ]
     return [
         "/usr/bin/prlimit",
         f"--cpu={_limit}",
@@ -250,15 +271,7 @@ def _command_line(  # ruff: ignore[too-many-parameters] - each is a separate mou
         "/tmp",  # ruff: ignore[hardcoded-temp-file] - private scratch for this command
         "--tmpfs",
         "/run",
-        "--bind",
-        str(sock_path),
-        "/run/egress.sock",
-        "--ro-bind",
-        str(auth_path),
-        "/run/egress-auth",
-        "--ro-bind",
-        str(bridge_path),
-        "/run/egress-bridge.py",
+        *egress_mounts,
         "--bind" if tmp_fd is not None else "--ro-bind",
         WORKSPACE,
         WORKSPACE,
@@ -297,11 +310,7 @@ def _command_line(  # ruff: ignore[too-many-parameters] - each is a separate mou
         "--setenv",
         "MSBUILDDISABLENODEREUSE",
         "1",
-        "/usr/bin/python3",
-        "-I",
-        "/run/egress-bridge.py",
-        "/run/egress.sock",
-        "/run/egress-auth",
+        *egress_launch,
         "/usr/bin/bash",
         "--noprofile",
         "--norc",
@@ -350,6 +359,8 @@ def _run(args: dict[str, Any]) -> Result:
         msg = "This profile's workspace is unavailable."
         raise OperationError(msg, category="blocked")
     if args.get("read_only"):
+        if args.get("local_only"):
+            return _run_in(str(args["command"]), request, None, local_only=True)
         return _run_in(str(args["command"]), request, None)
     try:
         tmp_fd = open_tmp(Path(WORKSPACE))
@@ -357,46 +368,54 @@ def _run(args: dict[str, Any]) -> Result:
         msg = "This workspace's /tmp folder could not be prepared."
         raise OperationError(msg, category="blocked") from exc
     try:
+        if args.get("local_only"):
+            return _run_in(str(args["command"]), request, tmp_fd, local_only=True)
         return _run_in(str(args["command"]), request, tmp_fd)
     finally:
         os.close(tmp_fd)
 
 
-def _run_in(command: str, request: Request | None, tmp_fd: int | None) -> Result:
-    """Run the command with only the selected profile and scratch mounted.
-
-    Raises:
-        OperationError: the request ended before the process was started.
-    """
-    egress_dir = _egress_tempdir()
-    sock_path = egress_dir / "p.sock"
-    auth_path = egress_dir / "auth"
-    bridge_path = egress_dir / "bridge.py"
+@contextlib.contextmanager
+def _egress() -> Generator[tuple[Path, Path, Path]]:
+    directory = _egress_tempdir()
+    sock_path, auth_path, bridge_path = (
+        directory / name for name in ("p.sock", "auth", "bridge.py")
+    )
     proxy = _make_proxy(sock_path)
-    filter_fd = -1
     try:
         proxy.start()
         _write_private(auth_path, proxy.credential + "\n", 0o600)
         _write_private(bridge_path, _EGRESS_BRIDGE, 0o500)
-        filter_fd = _filter_fd()
-        line = _command_line(
-            command, sock_path, auth_path, bridge_path, tmp_fd=tmp_fd, filter_fd=filter_fd
-        )
-        if request is not None and (request.cancelled() or request.time_left() <= 0):
-            raise OperationError("The request ended before Bash started.", category="blocked")
-        with subprocess.Popen(
-            line,
-            pass_fds=(tmp_fd, filter_fd) if tmp_fd is not None else (filter_fd,),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        ) as process:
-            return _output(process, request)
+        yield sock_path, auth_path, bridge_path
     finally:
-        if filter_fd >= 0:
-            os.close(filter_fd)
         proxy.stop()
-        shutil.rmtree(egress_dir, ignore_errors=True)
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _run_in(
+    command: str, request: Request | None, tmp_fd: int | None, *, local_only: bool = False
+) -> Result:
+    """Run Bash with the profile mount; local-only calls get no proxy or credentials.
+
+    Raises:
+        OperationError: the request ended before starting Bash.
+    """
+    with contextlib.nullcontext(None) if local_only else _egress() as egress:
+        filter_fd = _filter_fd()
+        try:
+            line = _command_line(command, egress, tmp_fd=tmp_fd, filter_fd=filter_fd)
+            if request is not None and (request.cancelled() or request.time_left() <= 0):
+                raise OperationError("The request ended before Bash started.", category="blocked")
+            with subprocess.Popen(
+                line,
+                pass_fds=(tmp_fd, filter_fd) if tmp_fd is not None else (filter_fd,),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            ) as process:
+                return _output(process, request)
+        finally:
+            os.close(filter_fd)
 
 
 def _exit_category(code: int) -> str:
@@ -442,11 +461,14 @@ def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result
     words = output[:MAX_OUTPUT].decode("utf-8", errors="replace")
     summary = stop or f"Exit status {code}."
     category = category if stop else _exit_category(code)
+    ok = code == 0 and not stop
+    # Only an empty, successful output is a pure runner receipt. Even whitespace from
+    # the child is still child output, not trustworthy wording from the runner.
     return Result(
         f"{summary}\n{words}",
-        ok=code == 0 and not stop,
+        ok=ok,
         acted=True,
-        origin=Origin.SHELL,
+        origin=Origin.TOOL_STATUS if ok and not output else Origin.SHELL,
         exit_code=code,
         category=category,
         truncated=category == "cutoff",

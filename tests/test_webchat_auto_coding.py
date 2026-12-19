@@ -2261,7 +2261,7 @@ def test_scope_reply_does_not_authorize_words_added_during_the_vote(
     assert cast("dict[str, object]", stats["intent"])["status"] == "invalid"
 
 
-def test_normal_change_cannot_regain_write_after_file_prose_by_switching(
+def test_normal_change_cannot_regain_network_after_file_prose_by_switching(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "workspace"
@@ -2288,7 +2288,7 @@ def test_normal_change_cannot_regain_write_after_file_prose_by_switching(
         decision="CHANGE",
     )
     worker.answer(model, [], "Build and update my project.", lambda _: None, workspace_shell=True)
-    assert operations_seen == [{"command": "bash build.sh", "read_only": True}]
+    assert operations_seen == [{"command": "bash build.sh", "local_only": True, "read_only": True}]
 
 
 @pytest.mark.parametrize("deliberate", [False, True])
@@ -2351,9 +2351,55 @@ def test_scope_refused_bash_is_not_sent_to_model_again(
     _workspace(monkeypatch, tmp_path)
     payloads: list[dict[str, Any]] = []
     model = _model(payloads, ("run_command", {"command": "echo hello"}), decision="READ")
-    result = worker.answer(model, [], "Yes.", lambda _: None, workspace_shell=True)
+    result = worker.answer(
+        model, [], "Just answer, no commands.", lambda _: None, workspace_shell=True
+    )
     names = [{tool["function"]["name"] for tool in p["tools"]} for p in payloads]
     assert "run_command" in names[0]
     assert all("run_command" not in tools for tools in names[1:])
     assert "A command did not start" in result
     assert "A command failed or stopped" not in result
+
+
+@pytest.mark.parametrize(
+    ("words", "scope", "saved"),
+    [
+        ("Run a workspace check.", "COMMAND", False),
+        ("For this chat only, be concise.", "READ", False),
+        ("Remember for future chats: Prefer concise replies.", "PREFERENCE", True),
+        ("Remember for future chats: Give examples.", "PREFERENCE", False),
+    ],
+)
+def test_web_saves_instructions_only_when_requested_for_future_chats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str, scope: str, saved: bool
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    payloads: list[dict[str, Any]] = []
+    model = _model(payloads, ("remember", {"note": "Prefer concise replies."}), decision=scope)
+    worker.answer(model, [], words, lambda _: None, workspace_shell=True)
+    names = {tool["function"]["name"] for tool in payloads[0]["tools"]}
+    assert "remember" in names
+    assert paths.notes_file().exists() is saved
+
+
+def test_short_followup_can_run_a_read_only_local_diagnostic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    calls: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nA local listing", Origin.SHELL)
+
+    monkeypatch.setattr(
+        worker,
+        "operation",
+        lambda: Operation(
+            "run_command", "test", {"properties": {"command": {"type": "string"}}}, run
+        ),
+    )
+    model = _model([], ("run_command", {"command": "ls -la"}), decision="LOCAL_CHECK")
+    reply = worker.answer(model, [], "OK now with details", lambda _: None, workspace_shell=True)
+    assert calls == [{"command": "ls -la", "read_only": True, "local_only": True}]
+    assert "Verification" not in reply

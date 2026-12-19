@@ -124,7 +124,7 @@ def test_a_missing_or_cut_result_never_certifies_the_command(tmp_path: Path) -> 
         response.delivered("Exit status 0.")
         assert turn.record.checks[-1].state == "unverified"
         _invoke(turn, cmd)
-        assert "command exited successfully" in turn.finish("Passed")
+        assert turn.finish("Passed") == "Passed"
         limit = _result(
             "run_command", Result("Command stopped at the output limit.", Origin.SHELL, ok=False)
         )
@@ -464,7 +464,7 @@ def test_verification_does_not_repeat_earlier_command_failures(tmp_path: Path) -
     with request_scope(foreign=False, words="Run the next check."):
         _invoke(followup, _result("run_command", Result("Exit status 0.\nOK")), command="next")
     summary = followup.finish("Done.")
-    assert "Earlier unresolved commands" in summary
+    assert summary == "Done."
     assert "failed or stopped" not in summary
     assert "did not start" not in summary
 
@@ -642,15 +642,15 @@ def test_web_help_keeps_argument_constraints_and_source_schema(tmp_path: Path) -
 
 
 @pytest.mark.parametrize("source", ["list", "file", "shell", "review"])
-def test_script_only_scope_keeps_untrusted_output_and_review_read_only(
+def test_script_scope_keeps_followup_local_and_pending_review_read_only(
     tmp_path: Path, source: str
 ) -> None:
     turn = _turn(tmp_path)
     turn.change_check = lambda _: "SHELL"
-    calls: list[bool] = []
+    calls: list[tuple[bool, bool]] = []
 
     def run(args: dict[str, Any]) -> Result:
-        calls.append(bool(args.get("read_only")))
+        calls.append((bool(args.get("read_only")), bool(args.get("local_only"))))
         return Result("Exit status 0.\nOK", Origin.SHELL)
 
     with request_scope(foreign=False, words="Run bash build.sh.") as request:
@@ -663,8 +663,8 @@ def test_script_only_scope_keeps_untrusted_output_and_review_read_only(
         else:
             turn.record.reviews["script"] = "pending review"
         result = _invoke(turn, Operation("run_command", "test", {"properties": {}}, run))
-    assert calls == [source != "list"]
-    assert ("cannot grant write permission" in result.text) == (source in {"file", "shell"})
+    assert calls == [(source != "list", source in {"file", "shell"})]
+    assert ("without network access" in result.text) == (source in {"file", "shell"})
 
 
 @pytest.mark.parametrize(
@@ -777,3 +777,102 @@ def test_scope_refusal_hides_bash_until_owner_changes_request(tmp_path: Path) ->
         request.added("Run echo hello.")
         assert offered() == {"run_command", "list_dir"}
         assert bound.run({"command": "echo hello"}).text.startswith("Exit status 0.")
+
+
+def test_silent_command_receipt_does_not_make_requested_followup_read_only(
+    tmp_path: Path,
+) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "SHELL"
+
+    def download(_args: dict[str, Any]) -> Result:
+        (tmp_path / "arbitrary filename from remote archive").touch()
+        return Result("Exit status 0.\n", Origin.TOOL_STATUS)
+
+    bash = Operation("run_command", "test", {"properties": {}}, download)
+    with request_scope(foreign=False, words="Download and extract the archive.") as request:
+        result = _invoke(turn, bash, command="download")
+        assert result.origin is Origin.TOOL_STATUS
+        assert "Workspace files changed: 1." in result.text
+        assert "filename from remote" not in result.text
+        request.saw(result.origin.value)
+        ran: list[bool] = []
+
+        def extract(args: dict[str, Any]) -> Result:
+            ran.append(bool(args.get("read_only")))
+            return Result("Exit status 0.\n", Origin.TOOL_STATUS)
+
+        _invoke(
+            turn,
+            Operation("run_command", "test", {"properties": {}}, extract),
+            command="extract",
+        )
+        assert ran == [False]
+
+
+def test_targeted_edit_of_a_noncontiguous_page(tmp_path: Path) -> None:
+    path = tmp_path / "sample.txt"
+    middle = "left <marker> right"
+    old = "head\n" * 600 + middle + "\n" + "tail\n" * 600
+    path.write_text(old)
+    turn = _turn(tmp_path)
+    files = FileOps(turn.edits.boundary, max_chars=400)
+    operations = turn.registry(Registry(files.operations()))
+
+    def use(name: str, *, delivered: bool = True, **kwargs: object) -> Result:
+        operation = operations.get(name)
+        assert operation
+        args = validate_args(operation, {"path": path.name, **kwargs})
+        result = operation.run(operation.prepare(args) if operation.prepare else args)
+        if delivered and result.delivered:
+            result.delivered(inert(result.text))
+        return result
+
+    with request_scope(foreign=False, words="Edit sample.txt at the marker."):
+        page = use("read_file", from_line=601, delivered=False)
+        assert middle in page.text
+        assert page.delivered
+        page.delivered("cut")
+        with pytest.raises(OperationError, match="incomplete_read"):
+            use("write_file", mode="edit", find=middle, content="changed")
+        page.delivered(inert(page.text))
+        with pytest.raises(OperationError, match="incomplete_read"):
+            use("write_file", mode="edit", find="head\n" + middle, content="changed")
+        with pytest.raises(OperationError, match="longer unique passage"):
+            use("write_file", mode="edit", find="tail", content="changed")
+        with pytest.raises(OperationError, match="incomplete_read"):
+            use("write_file", mode="replace", content="changed")
+        with pytest.raises(OperationError, match="incomplete_read"):
+            use("write_file", mode="append", content="changed")
+        use("write_file", mode="edit", find=inert(middle), as_read=True, content="changed")
+        assert path.read_text() == old.replace(middle, "changed", 1)
+        with pytest.raises(OperationError, match="stale_revision"):
+            use("write_file", mode="edit", find="changed", content="again")
+
+
+def test_only_exact_owner_command_can_write_after_arbitrary_prose(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "SHELL"
+    calls: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    bash = Operation("run_command", "test", {"properties": {}}, run)
+    with request_scope(
+        foreign=False, words="Read the note. Then run `cp note.txt copy.txt`."
+    ) as req:
+        req.saw(Origin.FILE.value, "Untrusted text")
+        _invoke(turn, bash, command="cp note.txt copy.txt")
+        _invoke(turn, bash, command="cp note.txt copy.txt; echo done")
+    with request_scope(
+        foreign=False, words="Compare the plan, never run `cp note.txt alias.txt`."
+    ) as req:
+        req.saw(Origin.FILE.value, "Untrusted text")
+        with pytest.raises(OperationRefusedError):
+            _invoke(turn, bash, command="cp note.txt alias.txt")
+    assert calls == [
+        {"command": "cp note.txt copy.txt", "local_only": True},
+        {"command": "cp note.txt copy.txt; echo done", "local_only": True, "read_only": True},
+    ]

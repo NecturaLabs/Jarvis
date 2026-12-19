@@ -204,8 +204,10 @@ mode adds the programming prompt and a larger reasoning and
 tool budget, and verifies code with available lint, type, build, test, and preview checks before
 finalizing output. It uses the same loaded model. You can ask either mode to run an existing
 script in your isolated workspace. Authorizing the script allows its workspace outputs, not
-separate file edits. For script-only requests and turns that start in normal mode, Bash is read-only after
-reading file contents or command output in the same turn. Directory listings do not trigger this restriction.
+separate file edits. For script-only requests and turns that start in normal mode, Bash runs without
+network access after reading workspace files or command output. An exact command the user already
+gave can still write; other commands are read-only after that content is read. Directory listings
+and silent successful commands report only structural metadata, so they do not trigger this limit.
 The intent check interprets the request; it is not exact-command authentication. Use
 `read-only` or `no workspace writes` in your request if the command must not write.
 Commands have limits for time (180 seconds by default;
@@ -309,14 +311,18 @@ mark. Use Download for other formats. The Files tab also supports revision-check
 
 ### Conditional changes
 
-All chats in a profile use the same workspace. A Web agent has to read an existing file
-through the last page before changing it. When the model first proposes a write or
+All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
+in a delivered page of the current file. Appending, replacing or deleting an existing file still
+requires a complete read. When the model first proposes a write or
 command, the worker checks the request with the same model. The model returns a scope label only;
 the check cannot use workspace tools and does not see file contents or web results. It uses a
 temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
-action. Each check counts toward usage. An unclear or incomplete answer blocks the action.
+action. Each check counts toward usage. An incomplete intent check blocks the action. A diagnostic follow-up can run without writes
+or network access, unless the request rules out commands.
 After an intent check refuses a command, Jarvis stops offering Bash until you change the request.
-Bash does not run or queue just because Jarvis suggested an action in an earlier reply.
+A direct follow-up such as “Extract” can authorize the action without repeating an archive name.
+Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report
+current failures or preview observations, not unrelated earlier checks.
 When you ask only to run checks, the command sees a read-only workspace and gets its
 own temporary folder. A file-only request cannot start a command. If a file change
 fails or a permission check refuses it, commands see a read-only workspace for the
@@ -860,10 +866,12 @@ output) was in the request says so. Forget one with its bin, or tick several and
 and the page says so. Forgetting wipes the words from the profile's memory file; the audit
 log records only the numbers forgotten.
 
-Above the memories, **Instructions** lists how the user asked Jarvis to act in every chat (what
-`remember` keeps, such as "always answer briefly"), filtered by the same search. Forget one with
-its bin; it is forgotten only while its number still holds the words the page listed, and the
-audit log records only its number.
+Above the memories, **Instructions** lists saved instructions filtered by the same search.
+Jarvis changes them only when directly asked for a standing instruction for future chats,
+not in response to a correction or a direction for this chat. The saved note uses the user’s
+own words; a chat request to remove one names its number. Forget one with its bin;
+it is forgotten only while its number still holds the words the page listed, and the audit
+log records only its number.
 
 ## Delete several chats
 

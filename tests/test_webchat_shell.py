@@ -61,7 +61,11 @@ class _Process:
 
 
 def _argv(
-    monkeypatch: pytest.MonkeyPatch, outside: tuple[str, ...] = (), *, read_only: bool = False
+    monkeypatch: pytest.MonkeyPatch,
+    outside: tuple[str, ...] = (),
+    *,
+    read_only: bool = False,
+    local_only: bool = False,
 ) -> list[str]:
     """Run `ls` as the owner's request that read `outside` first; return the argv it started."""
     started: list[list[str]] = []
@@ -79,7 +83,7 @@ def _argv(
     with request_scope(foreign=False, words="list my files") as request:
         for origin in outside:
             request.saw(origin)
-        shell.operation().run({"command": "ls", "read_only": read_only})
+        shell.operation().run({"command": "ls", "read_only": read_only, "local_only": local_only})
     return started[0]
 
 
@@ -463,3 +467,30 @@ def test_cancellation_during_setup_does_not_spawn_bash(monkeypatch: pytest.Monke
         pytest.raises(shell.OperationError, match="ended before Bash started"),
     ):
         shell.operation().run({"command": "true", "read_only": True})
+
+
+@pytest.mark.parametrize("body", [b"", b" ", b"Exit status 0.\n"])
+def test_only_no_child_output_is_a_trusted_runner_receipt(
+    monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    chunks = iter((body, b""))
+    monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
+    monkeypatch.setattr(shell.os, "read", lambda _fd, _n: next(chunks))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    monkeypatch.setattr(shell.subprocess, "Popen", _Process)
+    with request_scope(foreign=False, words="Run the check."):
+        result = shell.operation().run({"command": "true", "read_only": True})
+    assert result.ok
+    assert result.origin is (Origin.SHELL if body else Origin.TOOL_STATUS)
+
+
+def test_local_only_followup_has_no_host_proxy_or_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    argv = _argv(monkeypatch, local_only=True)
+    assert "--unshare-all" in argv
+    assert "--clearenv" in argv
+    assert "--seccomp" in argv
+    assert not any("egress" in arg for arg in argv)
+    assert argv[argv.index("/workspace") - 1] == "--bind"
+    assert argv[-5:] == ["/usr/bin/bash", "--noprofile", "--norc", "-c", "ls"]
