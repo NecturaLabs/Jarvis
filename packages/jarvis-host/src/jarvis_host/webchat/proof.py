@@ -82,9 +82,14 @@ def _owner_named_command(words: str, command: str) -> bool:
 
 
 _NOTE_LEAD = re.compile(r"^\s*(?:please\s+)?remember\s+(?:that\s+)?", re.IGNORECASE)
-_NOTE_NUMBER = re.compile(
-    r"\b(?:forget|remove|delete|replace) (?:saved |standing )?(?:note|instruction)\s*#?(\d+)\b",
+_NOTE_TARGET = r"(?:saved |standing )?(?:note|instruction)\s*#?([0-9]{1,3})"
+_REMOVE_NOTE = re.compile(
+    r"(?:please\s+)?(?:forget|remove|delete) " + _NOTE_TARGET + r"(?:,? please)?[.!]?",
     re.IGNORECASE,
+)
+_REPLACE_NOTE = re.compile(
+    r"(?:please\s+)?replace " + _NOTE_TARGET + r"\s*(?::|with)\s*(.+)",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
@@ -94,17 +99,20 @@ def _note_text(text: str) -> str:
 
 def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
     """Persist verbatim user text only; an instruction number must come from the request."""
-    note = str(args.get("note", ""))
+    note = _note_text(str(args.get("note", "")))
     remove = int(args.get("remove", 0))
-    full = _note_text(words)
-    tail = _note_text(words.partition(":")[2])
-    remembered = _note_text(_NOTE_LEAD.sub("", words))
-    normalized_note = _note_text(note)
-    if note and (not normalized_note or normalized_note not in {full, tail, remembered}):
+    words = words.strip()
+    if matched := _REMOVE_NOTE.fullmatch(words):
+        return not note and remove == int(matched[1])
+    if matched := _REPLACE_NOTE.fullmatch(words):
+        return bool(note and _note_text(matched[2]) == note and remove == int(matched[1]))
+    if remove or not note:
         return False
-    if remove and _NOTE_NUMBER.findall(words) != [str(remove)]:
-        return False
-    return bool(note or remove)
+    return note in {
+        _note_text(words),
+        _note_text(words.partition(":")[2]),
+        _note_text(_NOTE_LEAD.sub("", words)),
+    }
 
 
 def _script_saw_untrusted_output(request: Request) -> bool:

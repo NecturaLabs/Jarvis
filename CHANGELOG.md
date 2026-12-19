@@ -15,7 +15,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   old command failures in new replies. Steps keeps the command results.
 - Short diagnostic follow-ups can run locally without writes or network access.
 - Browser replies change lasting instructions only when the user asks for a standing preference
-  for future chats. Directions for one conversation stay in that conversation.
+  for future chats. Directions for one conversation stay in that conversation. A removal or
+  replacement must be explicitly requested by instruction number.
 - Targeted Web edits need the matching passage of the current file, not unrelated pages.
 
 - Jarvis Web treats direct archive-extraction follow-ups as Bash requests without a second

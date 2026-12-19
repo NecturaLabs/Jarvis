@@ -27,6 +27,7 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis_host.app import files_boundary
 from jarvis_host.media import watch
+from jarvis_host.notes import NotesStore
 from jarvis_host.pc.files import FileOps
 from jarvis_host.web.browser import Browser
 from jarvis_host.web.inspection import Observation
@@ -2403,3 +2404,44 @@ def test_short_followup_can_run_a_read_only_local_diagnostic(
     reply = worker.answer(model, [], "OK now with details", lambda _: None, workspace_shell=True)
     assert calls == [{"command": "ls -la", "read_only": True, "local_only": True}]
     assert "Verification" not in reply
+
+
+@pytest.mark.parametrize(
+    ("words", "arguments", "expected"),
+    [
+        (
+            "Do not remove note 1. For future chats: Prefer concise replies.",
+            {"note": "Prefer concise replies.", "remove": 1},
+            ["Keep examples runnable."],
+        ),
+        ("Remove instruction 1.", {"remove": 1}, []),
+        (
+            "Remove instruction 1.",
+            {"remove": 1, "note": "Unrequested replacement"},
+            ["Keep examples runnable."],
+        ),
+        (
+            "Replace instruction 1 with Prefer concise replies.",
+            {"remove": 1},
+            ["Keep examples runnable."],
+        ),
+        (
+            "Replace instruction 1 with Prefer concise replies.",
+            {"remove": 1, "note": "Prefer concise replies."},
+            ["Prefer concise replies."],
+        ),
+    ],
+)
+def test_web_standing_note_changes_must_match_the_requested_operation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    words: str,
+    arguments: dict[str, object],
+    expected: list[str],
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    notes = NotesStore(paths.notes_file(), person="user")
+    notes.save(["Keep examples runnable."])
+    model = _model([], ("remember", arguments), decision="PREFERENCE")
+    worker.answer(model, [], words, lambda _: None, workspace_shell=True)
+    assert notes.notes() == expected

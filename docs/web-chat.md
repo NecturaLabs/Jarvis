@@ -869,7 +869,8 @@ log records only the numbers forgotten.
 Above the memories, **Instructions** lists saved instructions filtered by the same search.
 Jarvis changes them only when directly asked for a standing instruction for future chats,
 not in response to a correction or a direction for this chat. The saved note uses the user’s
-own words; a chat request to remove one names its number. Forget one with its bin;
+own words. A chat request to remove or replace one must explicitly name its number;
+a request to replace it must also give the new text. Forget one with its bin;
 it is forgotten only while its number still holds the words the page listed, and the audit
 log records only its number.
 
