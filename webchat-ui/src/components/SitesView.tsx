@@ -247,7 +247,7 @@ export function SitesView({ api }: SitesViewProps) {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
                       <p className="truncate font-mono text-[11px] text-muted-foreground">
-                        {item.path}
+                        {item.title}
                       </p>
                     </div>
                     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -259,7 +259,7 @@ export function SitesView({ api }: SitesViewProps) {
                       <span>{item.visibility === "public" ? "Public" : "Private"}</span>
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {views} · hosted {dateFmt.format(new Date(item.created * 1000))}
+                      {views} · hosted {dateFmt.format(new Date(item.created_at * 1000))}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">

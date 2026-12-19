@@ -37,7 +37,18 @@ export interface RunInfo {
   /** When it began, in Unix seconds. */
   started_at: number;
 }
-export type ActiveView = "chat" | "install" | "files" | "artifacts" | "memory" | "voices";
+export type ActiveView = "chat" | "install" | "files" | "artifacts" | "sites" | "memory" | "voices";
+
+/** One hosted workspace site as returned by `/api/sites`. */
+export interface SiteItem {
+  id: string;
+  title: string;
+  url: string;
+  visibility: SiteVisibility;
+  views_today: number;
+  created_at: number;
+}
+export type SiteVisibility = "public" | "private";
 
 /** How chat times are written: "4:54 PM" or "16:54". */
 export type TimeFormat = "12h" | "24h";
