@@ -71,7 +71,9 @@ def accept_token(headers: Headers) -> str:
 class Link:
     """One WebSocket: messages in, events out."""
 
-    def __init__(self, sock: socket.socket, token: str) -> None:
+    def __init__(
+        self, sock: socket.socket, token: str, *, max_text: int = MAX_TEXT, binary: bool = True
+    ) -> None:
         """Answer the page's handshake on `sock` with `token`.
 
         A page that is gone raises `GoneError`, here as in every method.
@@ -79,7 +81,10 @@ class Link:
         super().__init__()
         self._sock = sock
         self._frames = Connection(ConnectionType.SERVER)
-        self._text = ""
+        self._text: list[str] = []
+        self._size = 0
+        self._max_text = max_text
+        self._binary = binary
         self._write(
             b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
             b"Sec-WebSocket-Accept: " + token.encode() + b"\r\n\r\n"
@@ -108,14 +113,19 @@ class Link:
 
     def _take(self, event: object) -> bytes | str | None:
         if isinstance(event, BytesMessage):
+            if not self._binary:
+                raise GoneError
             return bytes(event.data)
         if isinstance(event, TextMessage):
-            self._text += event.data
-            if len(self._text) > MAX_TEXT:
+            self._size += len(event.data.encode())
+            if self._size > self._max_text:
                 raise GoneError
+            self._text.append(event.data)
             if not event.message_finished:
                 return None
-            text, self._text = self._text, ""
+            text = "".join(self._text)
+            self._text.clear()
+            self._size = 0
             return text
         if isinstance(event, Ping):
             self._write(self._frames.send(event.response()))

@@ -185,6 +185,10 @@ and share artifacts as `private`, `public` (`/a/<id>`), or per-artifact `whiteli
 user IDs). Whitelisted visitors authenticate through an isolated view-only sign-in (`/artifact-auth/…`)
 kept separate from `access.sqlite3` and Jarvis web chat approval.
 
+Each sandboxed account also has a **Sites** view backed by `sites.sqlite3` in the web chat state directory.
+Owners can host a workspace folder as a link, then share it as `public` (`/sites/<id>/`) or private.
+
+
 ## Profiles and tools
 
 Every tester worker has its own filesystem view, processes, and Jarvis state. A profile keeps up
