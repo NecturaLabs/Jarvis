@@ -6,6 +6,7 @@ import contextlib
 import json
 import socket
 import ssl
+import time
 from typing import TYPE_CHECKING, Any, Final, Self
 from urllib.parse import urlsplit
 
@@ -13,6 +14,7 @@ from wsproto import WSConnection
 from wsproto.connection import ConnectionType
 from wsproto.events import (
     AcceptConnection,
+    BytesMessage,
     CloseConnection,
     Message,
     Ping,
@@ -55,15 +57,32 @@ def build_ws_url(server_url: str, path: str) -> str:
     return f"{scheme}://{parts.netloc}{base_path}{rel}"
 
 
+class UpgradeRefusedError(VoiceClientError):
+    """The server answered the upgrade with an HTTP status."""
+
+    def __init__(self, status: int) -> None:
+        """Keep the status, never the access token or response body."""
+        self.status = status
+        super().__init__(f"Gateway rejected WebSocket upgrade (HTTP {status}).")
+
+
 class GatewayWebSocket:
     """Bearer-authenticated client WebSocket built on `wsproto`."""
 
-    def __init__(self, url: str, bearer: str, *, timeout_s: float = _HANDSHAKE_TIMEOUT_S) -> None:
+    def __init__(
+        self,
+        url: str,
+        bearer: str,
+        *,
+        timeout_s: float = _HANDSHAKE_TIMEOUT_S,
+        max_text: int | None = None,
+    ) -> None:
         """Connect to `url` with `Authorization: Bearer <bearer>` and complete the WS handshake.
 
         Raises:
             VoiceClientError: connection, TLS, or WebSocket handshake failed.
         """
+        self._max_text = max_text
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
         host = parts.hostname or ""
@@ -98,7 +117,8 @@ class GatewayWebSocket:
 
     def _handshake(self, host_header: str, target: str, bearer: str, timeout_s: float) -> None:
         self._conn = WSConnection(ConnectionType.CLIENT)
-        self._text_buf = ""
+        self._text_buf: list[str] = []
+        self._text_size = 0
         self._closed = False
         extra_headers: list[tuple[bytes, bytes]] = []
         if bearer:
@@ -108,8 +128,9 @@ class GatewayWebSocket:
         self._await_accept(timeout_s)
 
     def _await_accept(self, timeout_s: float) -> None:
-        self._sock.settimeout(timeout_s)
-        while True:
+        deadline = time.monotonic() + timeout_s
+        while (remaining := deadline - time.monotonic()) > 0:
+            self._sock.settimeout(remaining)
             chunk = self._sock.recv(16_384)
             if not chunk:
                 msg = "Server closed connection during WebSocket handshake."
@@ -119,13 +140,13 @@ class GatewayWebSocket:
                 if isinstance(event, AcceptConnection):
                     return
                 if isinstance(event, RejectConnection):
-                    msg = f"Voice gateway rejected connection (HTTP {event.status_code})."
-                    raise VoiceClientError(msg)
+                    raise UpgradeRefusedError(event.status_code)
+        raise TimeoutError("WebSocket upgrade timed out.")
 
-    def _sendall(self, data: bytes) -> None:
+    def _sendall(self, data: bytes, timeout_s: float = _WRITE_TIMEOUT_S) -> None:
         if self._closed or not data:
             return
-        self._sock.settimeout(_WRITE_TIMEOUT_S)
+        self._sock.settimeout(timeout_s)
         try:
             self._sock.sendall(data)
         except OSError as exc:
@@ -133,11 +154,11 @@ class GatewayWebSocket:
             msg = f"Voice connection lost: {exc}"
             raise VoiceClientError(msg) from exc
 
-    def send_json(self, payload: dict[str, Any]) -> None:
+    def send_json(self, payload: dict[str, Any], *, timeout_s: float = _WRITE_TIMEOUT_S) -> None:
         """Send one JSON text message."""
         if self._closed:
             return
-        self._sendall(self._conn.send(Message(data=json.dumps(payload))))
+        self._sendall(self._conn.send(Message(data=json.dumps(payload))), timeout_s)
 
     def send_bytes(self, data: bytes) -> None:
         """Send one binary PCM message."""
@@ -184,13 +205,10 @@ class GatewayWebSocket:
         out: list[dict[str, Any]] = []
         for event in self._conn.events():
             if isinstance(event, TextMessage):
-                self._text_buf += event.data
-                if event.message_finished:
-                    raw, self._text_buf = self._text_buf, ""
-                    with contextlib.suppress(ValueError):
-                        parsed = json.loads(raw)
-                        if isinstance(parsed, dict):
-                            out.append(parsed)
+                if (message := self._text(event)) is not None:
+                    out.append(message)
+            elif isinstance(event, BytesMessage) and self._max_text is not None:
+                raise VoiceClientError("Gateway WebSocket sent unexpected binary data.")
             elif isinstance(event, Ping):
                 self._sendall(self._conn.send(event.response()))
             elif isinstance(event, CloseConnection):
@@ -201,6 +219,39 @@ class GatewayWebSocket:
                 msg = f"Voice gateway closed ({event.reason or 'normal'})."
                 raise VoiceClientError(msg)
         return out
+
+    def _text(self, event: TextMessage) -> dict[str, Any] | None:
+        self._text_size += len(event.data.encode())
+        if self._max_text is not None and self._text_size > self._max_text:
+            raise VoiceClientError("Gateway WebSocket message is too large.")
+        self._text_buf.append(event.data)
+        if not event.message_finished:
+            return None
+        raw = "".join(self._text_buf)
+        self._text_buf.clear()
+        self._text_size = 0
+        try:
+            parsed = json.loads(raw)
+        except ValueError, RecursionError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return parsed
+        if self._max_text is not None:
+            raise VoiceClientError("Gateway WebSocket sent invalid JSON.")
+        return None
+
+    @property
+    def closed(self) -> bool:
+        """Whether the socket has already reported a close."""
+        return self._closed
+
+    def abort(self) -> None:
+        """Drop the connection and interrupt an in-progress read without waiting for a reply."""
+        self._closed = True
+        with contextlib.suppress(OSError):
+            self._sock.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(OSError):
+            self._sock.close()
 
     def close(self) -> None:
         """Release the socket even after a peer close or a failed read."""

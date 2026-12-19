@@ -647,6 +647,7 @@ def run_tester_ask(
         return 1
     finally:
         runtime.agent.release_operations()
+        runtime.model.close()
     print(reply)
     return 0
 

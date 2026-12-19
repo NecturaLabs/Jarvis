@@ -556,8 +556,26 @@ def test_generation_reconnects_only_before_dispatch(kind: str) -> None:
     assert result["content"] == "Ready."
     assert len(attempts) == 2
     assert attempts[0] == attempts[1]
-    assert any("Reconnecting" in phase for phase in phases)
-    assert phases[-1] == "Waiting for model output"
+    assert phases == [
+        "Requesting model output",
+        "Retrying Jarvis request (1/2)",
+        "Waiting for model output",
+    ]
+
+
+def test_successive_model_steps_do_not_report_retries() -> None:
+    transport = Mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": {"content": "Ready."}}]})
+    )
+    model = GatewayModel(session_for(transport))
+    phases: list[str] = []
+    model.on_phase = phases.append
+
+    for _ in range(2):
+        assert model.chat([], [])["content"] == "Ready."
+
+    assert transport.call_count == 2
+    assert phases == ["Requesting model output", "Waiting for model output"] * 2
 
 
 @pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.WriteError, httpx.RemoteProtocolError])

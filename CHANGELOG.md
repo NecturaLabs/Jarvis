@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The Python CLI and ACP reuse an authenticated WebSocket for model steps. Older
+  gateways still work over HTTP. Terminal progress distinguishes a new model step
+  from a retry.
+
 - Web Bash commands proposed from file or command output keep workspace write access; only
   network access stays disconnected. The exact-command-only rule from the previous change is gone.
 

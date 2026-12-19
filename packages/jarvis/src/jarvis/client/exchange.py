@@ -9,7 +9,10 @@ import threading
 import time
 from concurrent.futures import Future
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Protocol
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Protocol
+
+from jarvis.model import Delta
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -108,11 +111,95 @@ class Reconnect:
         if resume >= self.deadline:
             return False
         self.attempt += 1
-        self.phase(f"Reconnecting to Jarvis ({self.attempt}/{len(pauses)})")
+        self.phase(f"Retrying Jarvis request ({self.attempt}/{len(pauses)})")
         while (left := resume - time.monotonic()) > 0:
             cancel()
             time.sleep(min(left, 0.1))
         return True
+
+
+@dataclass(slots=True)
+class StreamState:
+    """Assemble streaming deltas, keeping callbacks on the caller thread."""
+
+    deadline: float
+    on_delta: Callable[[Delta], None]
+    check: Callable[[], None]
+    content: str = ""
+    thinking: str = ""
+    calls: dict[int, dict[str, Any]] = field(default_factory=dict)
+    finish_reason: str = ""
+    usage: dict[str, Any] = field(default_factory=dict)
+    timings: dict[str, Any] = field(default_factory=dict)
+
+    def deliver(self, delta: Delta) -> None:
+        """Check the deadline before publishing a delta."""
+        self.check()
+        self.on_delta(delta)
+
+    def _feed_tool_calls(self, tcalls: list[object]) -> None:
+        for piece in tcalls:
+            if not isinstance(piece, dict):
+                continue
+            idx = int(piece.get("index", 0))
+            slot = self.calls.setdefault(
+                idx,
+                {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+            )
+            if isinstance(piece.get("id"), str) and piece["id"]:
+                slot["id"] = piece["id"]
+            fn = piece.get("function")
+            if not isinstance(fn, dict):
+                continue
+            name = fn.get("name") if isinstance(fn.get("name"), str) else ""
+            args = fn.get("arguments") if isinstance(fn.get("arguments"), str) else ""
+            if name:
+                slot["function"]["name"] += name
+            if args:
+                slot["function"]["arguments"] += args
+            self.deliver(Delta(call=idx, name=name, arguments=args))
+
+    def feed(self, event: dict[str, Any]) -> None:
+        """Add one upstream model event."""
+        if isinstance(event.get("usage"), dict):
+            self.usage = event["usage"]
+        if isinstance(event.get("timings"), dict):
+            self.timings = event["timings"]
+        choices = event.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return
+        choice = choices[0]
+        if isinstance(choice.get("finish_reason"), str):
+            self.finish_reason = choice["finish_reason"]
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            return
+        thought = delta.get("reasoning_content")
+        if isinstance(thought, str) and thought:
+            self.thinking += thought
+            self.deliver(Delta(thinking=True, thought=len(thought)))
+        text = delta.get("content")
+        if isinstance(text, str) and text:
+            self.content += text
+            self.deliver(Delta(text=text))
+        tcalls = delta.get("tool_calls")
+        if isinstance(tcalls, list):
+            self._feed_tool_calls(tcalls)
+
+    def message(self) -> dict[str, Any]:
+        """Return the message whose deltas have arrived."""
+        out: dict[str, Any] = {"role": "assistant", "content": self.content}
+        if self.thinking:
+            out["reasoning_content"] = self.thinking
+        if self.calls:
+            out["tool_calls"] = [self.calls[i] for i in sorted(self.calls)]
+        if self.finish_reason:
+            out["finish_reason"] = self.finish_reason
+        if self.usage:
+            out["usage"] = self.usage
+        if self.timings:
+            out["timings"] = self.timings
+        return out
 
 
 class Body(Protocol):
@@ -131,11 +218,14 @@ class Exchange[T: Body]:
         open_response: Callable[[], AbstractContextManager[T]],
         remaining: Callable[[], float],
         interrupt: Callable[[T], None],
+        cancel_open: Callable[[], None] | None = None,
     ) -> None:
         """Only the reader can outlive the deadline. Keep its queue bounded."""
         self.open_response = open_response
         self.remaining = remaining
         self.interrupt = interrupt
+        self._cancel_open = cancel_open
+        self._done = threading.Event()
         self.stopped = threading.Event()
         self.items = queue.Queue[T | bytes | Exception | None](maxsize=8)
         self.active: T | None = None
@@ -157,6 +247,7 @@ class Exchange[T: Body]:
             self._send(exc)
         finally:
             _READERS.release()
+            self._done.set()
 
     def _forward(self, response: T) -> None:
         self.active = response
@@ -217,8 +308,14 @@ class Exchange[T: Body]:
         """Stop consuming any remaining data."""
         self.close()
 
+    def finish(self) -> None:
+        """Let a finished socket response release its lease before the next model step."""
+        self._done.wait(min(self.remaining(), 0.05))
+
     def close(self) -> None:
         """Tell the producer to stop and interrupt pending reads."""
         self.stopped.set()
         if self.active is not None:
             self.interrupt(self.active)
+        elif self._cancel_open is not None:
+            self._cancel_open()

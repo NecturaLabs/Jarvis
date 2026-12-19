@@ -16,7 +16,7 @@ import re
 import socket
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final, cast, override
@@ -33,7 +33,20 @@ from jarvis.artifacts import (
 )
 from jarvis.client import build_info
 from jarvis.client import creds as creds_mod
-from jarvis.client.exchange import CLI_ROTATIONS, Exchange, Reconnect, reading_response, wait_for_io
+from jarvis.client.exchange import (
+    CLI_ROTATIONS,
+    Exchange,
+    Reconnect,
+    StreamState,
+    reading_response,
+    wait_for_io,
+)
+from jarvis.client.gateway_chat_socket import (
+    ChatSocket,
+    SocketConnectError,
+    SocketResponse,
+    SocketUnsupportedError,
+)
 from jarvis.client.timestamps import format_clock
 from jarvis.model import (
     DEFAULT_MAX_TOKENS,
@@ -56,10 +69,13 @@ from jarvis.operations import (
     inert,
 )
 from jarvis.policy import Origin
+from jarvis.voice_client.ws import UpgradeRefusedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
+
+    from jarvis.client.gateway_chat_socket import SocketAttempt
 
 DEVICE_GRANT: Final = "urn:ietf:params:oauth:grant-type:device_code"
 REFRESH_GRANT: Final = "refresh_token"
@@ -659,84 +675,6 @@ def _tool_choice(*, require_tool: bool | str) -> str | dict[str, Any]:
     return "required" if require_tool else "auto"
 
 
-@dataclass(slots=True)
-class _StreamState:
-    deadline: float
-    on_delta: Callable[[Delta], None]
-    content: str = ""
-    thinking: str = ""
-    calls: dict[int, dict[str, Any]] = field(default_factory=dict)
-    finish_reason: str = ""
-    usage: dict[str, Any] = field(default_factory=dict)
-    timings: dict[str, Any] = field(default_factory=dict)
-
-    def deliver(self, delta: Delta) -> None:
-        _time_left(self.deadline)
-        self.on_delta(delta)
-
-    def _feed_tool_calls(self, tcalls: list[object]) -> None:
-        for piece in tcalls:
-            if not isinstance(piece, dict):
-                continue
-            idx = int(piece.get("index", 0))
-            slot = self.calls.setdefault(
-                idx,
-                {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
-            )
-            if isinstance(piece.get("id"), str) and piece["id"]:
-                slot["id"] = piece["id"]
-            fn = piece.get("function")
-            if not isinstance(fn, dict):
-                continue
-            name = fn.get("name") if isinstance(fn.get("name"), str) else ""
-            args = fn.get("arguments") if isinstance(fn.get("arguments"), str) else ""
-            if name:
-                slot["function"]["name"] += name
-            if args:
-                slot["function"]["arguments"] += args
-            self.deliver(Delta(call=idx, name=name, arguments=args))
-
-    def feed(self, event: dict[str, Any]) -> None:
-        if isinstance(event.get("usage"), dict):
-            self.usage = event["usage"]
-        if isinstance(event.get("timings"), dict):
-            self.timings = event["timings"]
-        choices = event.get("choices")
-        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            return
-        choice = choices[0]
-        if isinstance(choice.get("finish_reason"), str):
-            self.finish_reason = choice["finish_reason"]
-        delta = choice.get("delta")
-        if not isinstance(delta, dict):
-            return
-        thought = delta.get("reasoning_content")
-        if isinstance(thought, str) and thought:
-            self.thinking += thought
-            self.deliver(Delta(thinking=True, thought=len(thought)))
-        text = delta.get("content")
-        if isinstance(text, str) and text:
-            self.content += text
-            self.deliver(Delta(text=text))
-        tcalls = delta.get("tool_calls")
-        if isinstance(tcalls, list):
-            self._feed_tool_calls(tcalls)
-
-    def message(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"role": "assistant", "content": self.content}
-        if self.thinking:
-            out["reasoning_content"] = self.thinking
-        if self.calls:
-            out["tool_calls"] = [self.calls[i] for i in sorted(self.calls)]
-        if self.finish_reason:
-            out["finish_reason"] = self.finish_reason
-        if self.usage:
-            out["usage"] = self.usage
-        if self.timings:
-            out["timings"] = self.timings
-        return out
-
-
 def _listed_model(name: str, item: dict[str, Any], latency: int) -> ModelStatus:
     status = item.get("status")
     state = status.get("value") if isinstance(status, dict) else None
@@ -777,6 +715,10 @@ def _time_left(deadline: float) -> float:
     return remaining
 
 
+def _cancelled_or_timed_out(deadline: float) -> None:
+    _time_left(deadline)
+
+
 class GatewayModel:
     """`ChatModel` backed by the owner's Jarvis web gateway (`/gateway/v1/`)."""
 
@@ -791,6 +733,8 @@ class GatewayModel:
     ) -> None:
         """Create a gateway-backed model client using `session`."""
         self.session = session
+        self._socket = ChatSocket()
+        self._legacy_until = 0.0
         self.temperature = temperature
         self.request_timeout_s = request_timeout_s
         self.on_phase: Callable[[str], None] = lambda _: None
@@ -801,8 +745,12 @@ class GatewayModel:
         self.on_failure: Callable[[GatewayError], None] | None = None
         self.on_context_window: Callable[[int], None] | None = None
 
-    def _note_warning(self, response: httpx.Response) -> None:
-        raw = (response.headers.get(WARNING_HEADER) or "").strip()
+    def close(self) -> None:
+        """Release the model WebSocket when the client session ends."""
+        self._socket.close()
+
+    def _note_warning(self, response: httpx.Response | SocketResponse) -> None:
+        raw = (httpx.Headers(response.headers).get(WARNING_HEADER) or "").strip()
         if not raw or raw in self._warned:
             return
         self._warned.add(raw)
@@ -935,7 +883,7 @@ class GatewayModel:
     ) -> dict[str, Any]:
         refreshed = False
         retry = Reconnect(deadline, self.on_phase)
-        self.on_phase("Connecting to Jarvis")
+        self.on_phase("Requesting model output")
         while True:
             _time_left(deadline)
             cred = self.session.current(deadline=deadline)
@@ -962,24 +910,37 @@ class GatewayModel:
         deadline: float,
         on_delta: Callable[[Delta], None] | None,
     ) -> dict[str, Any]:
+        socket_attempt = self._socket.attempt()
+
         @contextlib.contextmanager
-        def send() -> Generator[httpx.Response]:
+        def send() -> Generator[httpx.Response | SocketResponse]:
+            with self._socket_response(socket_attempt, cred, payload, deadline) as response:
+                if response is not None:
+                    yield response
+                    return
             left = _time_left(deadline)
             timeout = httpx.Timeout(left, connect=min(4.0, left))
-            with (
-                _http_client(
-                    cred.server,
-                    timeout=timeout,
-                    bearer=cred.access_token,
-                    transport=self.session.transport,
-                ) as client,
-                client.stream("POST", "/gateway/v1/chat/completions", json=payload) as response,
-            ):
-                yield response
+            with _http_client(
+                cred.server,
+                timeout=timeout,
+                bearer=cred.access_token,
+                transport=self.session.transport,
+            ) as client:
+                socket_attempt.check()
+                with client.stream(
+                    "POST", "/gateway/v1/chat/completions", json=payload
+                ) as response:
+                    yield response
 
-        exchange = Exchange(send, lambda: _time_left(deadline), _interrupt)
+        def interrupt(source: httpx.Response | SocketResponse) -> None:
+            if isinstance(source, SocketResponse):
+                source.interrupt()
+            else:
+                _interrupt(source)
+
+        exchange = Exchange(send, lambda: _time_left(deadline), interrupt, socket_attempt.abort)
         with exchange as source, reading_response(_CONNECT_ERRORS):
-            headers = source.headers.copy()
+            headers = httpx.Headers(source.headers)
             headers.pop("content-encoding", None)
             resp = httpx.Response(source.status_code, headers=headers, content=exchange.body())
             if source.is_error:
@@ -990,12 +951,45 @@ class GatewayModel:
                 resp.read()
                 self._note_warning(source)
                 return self._whole(resp)
-            state = _StreamState(deadline, on_delta)
+            state = StreamState(deadline, on_delta, lambda: _cancelled_or_timed_out(deadline))
             self._consume_sse(resp, state)
             if self.on_failure and state.finish_reason not in {"stop", "tool_calls", "length"}:
                 raise GatewayError("Incomplete gateway reply.")
+            if isinstance(source, SocketResponse):
+                exchange.finish()
             self._note_warning(source)
             return state.message()
+
+    @contextlib.contextmanager
+    def _socket_response(
+        self,
+        attempt: SocketAttempt,
+        cred: creds_mod.Credentials,
+        payload: dict[str, Any],
+        deadline: float,
+    ) -> Generator[SocketResponse | None]:
+        transport = self.session.transport
+        native = transport is None or (
+            isinstance(transport, EditorTransport) and transport.transport is None
+        )
+        if not native or time.monotonic() < self._legacy_until:
+            yield None
+            return
+        with contextlib.ExitStack() as connection:
+            try:
+                response = connection.enter_context(attempt.open(cred, payload, deadline))
+            except SocketUnsupportedError:
+                self._legacy_until = time.monotonic() + 30
+                yield None
+            except SocketConnectError as exc:
+                raise httpx.ConnectError(str(exc)) from exc
+            except UpgradeRefusedError as exc:
+                words = "The chat WebSocket was refused."
+                if exc.status == HTTPStatus.UNAUTHORIZED:
+                    words = "Sign in again with jarvis login."
+                yield SocketResponse.refused(exc.status, words)
+            else:
+                yield response
 
     @staticmethod
     def _whole(resp: httpx.Response) -> dict[str, Any]:
@@ -1015,7 +1009,7 @@ class GatewayModel:
         return answer
 
     @staticmethod
-    def _consume_sse(resp: httpx.Response, state: _StreamState) -> None:
+    def _consume_sse(resp: httpx.Response, state: StreamState) -> None:
         for line in resp.iter_lines():
             _time_left(state.deadline)
             if not line.startswith("data:"):

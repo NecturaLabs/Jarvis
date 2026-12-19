@@ -275,6 +275,7 @@ class Session:
         """Release previews and the interprocess lease even if a cleanup callback fails."""
         try:
             self.runtime.agent.release_operations()
+            self.runtime.model.close()
         finally:
             if self.lease is not None:
                 os.close(self.lease)

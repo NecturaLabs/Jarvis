@@ -573,6 +573,7 @@ class _Interactive:
             self.console.flush_warnings()
             self._titles.shutdown()
             self.runtime.agent.release_operations()
+            self.runtime.model.close()
             if monitor:
                 monitor.close()
             if self.wake_client is not None:

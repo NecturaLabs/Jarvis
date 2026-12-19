@@ -208,6 +208,11 @@ def offline_gateway(self,request):
         b'data: {"choices":[{"delta":{"content":"x < 5"},"finish_reason":"stop"}]}\\n\\n'
         b'data: [DONE]\\n\\n'))
 httpx.HTTPTransport.handle_request=offline_gateway
+from jarvis.client import gateway_chat_socket
+from jarvis.voice_client.ws import UpgradeRefusedError
+def old_gateway(*args, **kwargs):
+    raise UpgradeRefusedError(404)
+gateway_chat_socket.GatewayWebSocket=old_gateway
 sys.exit(main(sys.argv[1:]))
 """
     command = [sys.executable, "-I", "-c", script, "acp"]
