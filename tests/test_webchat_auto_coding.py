@@ -2415,6 +2415,7 @@ def test_short_followup_can_run_a_read_only_local_diagnostic(
             ["Keep examples runnable."],
         ),
         ("Remove instruction 1.", {"remove": 1}, []),
+        ("Remove instruction 1.", {"remove": 1, "note": "."}, ["Keep examples runnable."]),
         (
             "Remove instruction 1.",
             {"remove": 1, "note": "Unrequested replacement"},

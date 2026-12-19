@@ -103,7 +103,7 @@ def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
     remove = int(args.get("remove", 0))
     words = words.strip()
     if matched := _REMOVE_NOTE.fullmatch(words):
-        return not note and remove == int(matched[1])
+        return not args.get("note") and remove == int(matched[1])
     if matched := _REPLACE_NOTE.fullmatch(words):
         return bool(note and _note_text(matched[2]) == note and remove == int(matched[1]))
     if remove or not note:
