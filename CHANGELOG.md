@@ -26,6 +26,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   permission prompt or a repeated filename. A silent successful download no longer makes
   the next command read-only.
 
+- Jarvis Web no longer keeps commands read-only after a file change fails or is refused.
+  Such a change fails on its own; commands keep the write access the request allowed, and
+  only a pending replacement review holds them read-only.
 - Jarvis Web stops offering Bash for the rest of an unchanged request after a scope
   refusal. The reply distinguishes a command that never started from a Bash failure.
 
@@ -272,7 +275,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   scrolling, focus and layout in a private preview. It keeps reviews in chat,
   reports blocked checks and refuses stale edits. The check for a requested
   change uses a fixed sampling setting to reduce false refusals.
-  Commands see a read-only workspace after a refused edit or while a replacement awaits review.
+  Commands see a read-only workspace while a replacement awaits review.
   If a restart might repeat an action, Jarvis stops and explains what needs checking.
 
 - Local edits now check the file again before saving. Jarvis can restore its last

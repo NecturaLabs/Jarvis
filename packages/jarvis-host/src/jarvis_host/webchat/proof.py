@@ -566,8 +566,8 @@ class Proof:
         explicit_read_only = _EXPLICIT_READ_ONLY.search(request.words)
         if name == "run_command":
             return self._checked_command(request, scope, args)
-        if name in DOCUMENTS and (self.record.write_refused or self.record.reviews):
-            raise OperationRefusedError("Resolve the refused or pending edit first.")
+        if name in DOCUMENTS and self.record.reviews:
+            raise OperationRefusedError("Resolve the pending replacement first.")
         if name in WRITERS and not explicit_read_only and scope in {"FILES", "CHANGE"}:
             return args
         msg = "This action is outside the workspace permission granted. Report what remains."
@@ -600,12 +600,7 @@ class Proof:
 
     def _command_mode(self, request: Request, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
-        if (
-            scope == "COMMAND"
-            or _EXPLICIT_READ_ONLY.search(request.words)
-            or self.record.write_refused
-            or self.record.reviews
-        ):
+        if scope == "COMMAND" or _EXPLICIT_READ_ONLY.search(request.words) or self.record.reviews:
             checked["read_only"] = True
         if (scope == "SHELL" or self.strict_shell_sources) and _script_saw_untrusted_output(
             request
@@ -926,7 +921,7 @@ class Proof:
         if self._overflow_here:
             notes.append("Some checks from this request remain unresolved. See Steps.")
         if rec.write_refused:
-            notes.append("A file change was refused. Commands had read-only access after that.")
+            notes.append("A file change was refused; the operation failed only on its own.")
         if rec.reviews:
             notes.append("Replacement review is pending. Commands have read-only workspace access.")
         return notes

@@ -265,7 +265,7 @@ def test_an_edit_in_a_new_request_needs_fresh_build_output(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("cause", ["outside", "stale", "denied", "review"])
-def test_a_command_cannot_replace_a_refused_write_after_restart(tmp_path: Path, cause: str) -> None:
+def test_a_refused_write_does_not_drop_commands_to_read_only(tmp_path: Path, cause: str) -> None:
     turn = _turn(tmp_path)
     file = tmp_path / "page.txt"
     file.write_text("old")
@@ -307,7 +307,9 @@ def test_a_command_cannot_replace_a_refused_write_after_restart(tmp_path: Path, 
             assert file.read_text() == "new"
         fresh = _turn(tmp_path, "b")
         _invoke(fresh, shell, command="build")
-    assert seen == [True, True, *([False] if cause == "review" else []), False]
+    # A pending review still holds commands read-only until it is resolved;
+    # any other refused change fails only on its own (Bug 2 of the 2026-12-19 audit).
+    assert seen == [*([True, True, False] if cause == "review" else [False, False]), False]
 
 
 def test_a_full_review_list_never_drops_an_earlier_hold(
@@ -334,7 +336,7 @@ def test_a_full_review_list_never_drops_an_earlier_hold(
 
 
 @pytest.mark.parametrize("refused", ["scope", "replay"])
-def test_an_early_file_refusal_restricts_commands_until_a_new_request(
+def test_an_early_file_refusal_keeps_commands_scoped_by_the_request(
     tmp_path: Path, refused: str
 ) -> None:
     turn = _turn(tmp_path)
@@ -361,7 +363,8 @@ def test_an_early_file_refusal_restricts_commands_until_a_new_request(
         resumed = _turn(tmp_path, resume=turn.snapshot({}))
         assert not resumed.reconcile
         _invoke(resumed, shell, command="other")
-    assert seen == [True, True]
+    # The refused write failed only on its own; commands keep the request's scope.
+    assert seen == [False, False]
 
 
 def test_file_metadata_stops_at_delivered_rows(tmp_path: Path) -> None:

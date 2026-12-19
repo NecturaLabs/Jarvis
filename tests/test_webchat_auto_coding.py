@@ -1306,7 +1306,9 @@ def test_web_cannot_switch_to_a_writable_command_after_a_target_refusal(
         mode="coding",
     )
     assert target.read_text() == "old"
-    assert runs == [{"command": "sh build.sh", "read_only": True}]
+    # A refused file edit is scoped to that operation: the request's CHANGE scope still
+    # authorises the command's own writes (Bug 2 of the 2026-12-19 audit).
+    assert runs == [{"command": "sh build.sh"}]
 
 
 @pytest.mark.parametrize(
@@ -2065,7 +2067,8 @@ def test_an_unavailable_writer_restricts_the_following_command(
         mode="coding",
         workspace_shell=True,
     )
-    assert runs == [{"command": "check", "read_only": True}]
+    # The denied writer failed only on its own; the request's scope still governs commands.
+    assert runs == [{"command": "check"}]
     assert not (root / "target.txt").exists()
 
 

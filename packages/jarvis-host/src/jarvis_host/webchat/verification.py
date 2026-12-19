@@ -7,7 +7,7 @@ _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _NOTES = (
     "A command did not start. See Steps for the reason.",
     "A command failed or stopped. See Steps for details.",
-    "A file change was refused. Commands had read-only access after that.",
+    "A file change was refused; the operation failed only on its own.",
     "A screenshot records a capture only.",
     "An output manifest alone cannot verify a build from current sources.",
     "Ask for the command or workspace change explicitly if you want it run.",

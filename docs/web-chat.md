@@ -324,10 +324,9 @@ A direct follow-up such as “Extract” can authorize the action without repeat
 Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report
 current failures or preview observations, not unrelated earlier checks.
 When you ask only to run checks, the command sees a read-only workspace and gets its
-own temporary folder. A file-only request cannot start a command. If a file change
-fails or a permission check refuses it, commands see a read-only workspace for the
-rest of the request, even after recovery. Commands also see a read-only workspace
-while any replacement awaits review.
+own temporary folder. A file-only request cannot start a command. A refused file change
+fails on its own and leaves commands under the permission your request granted. Commands
+also see a read-only workspace while any replacement awaits review.
 
 Before replacing a whole file, the model receives a summary of removals and must
 return the review code for those exact bytes and revision.
