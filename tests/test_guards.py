@@ -36,7 +36,6 @@ MODULE_LINES_ABOVE: dict[str, int] = {
     "jarvis-host/src/jarvis_host/pc/files.py": 1599,
     "jarvis-host/src/jarvis_host/spotify/ops.py": 1880,
     "jarvis-host/src/jarvis_host/app.py": 1626,
-    "jarvis-host/src/jarvis_host/pluginsync.py": 1548,
     "jarvis-host/src/jarvis_host/webchat/server.py": 1524,
 }
 MODULE_LINES_SLACK = 100  # how far a listed module may shrink before its ceiling must follow
