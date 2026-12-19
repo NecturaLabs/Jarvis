@@ -88,7 +88,7 @@ class ProjectRegistry(Registry):
 
     @planning.setter
     def planning(self, enabled: bool) -> None:
-        if not self.local_cli or enabled == self._planning:
+        if enabled == self._planning:
             return
         active = read_only(self._enabled) if enabled else self._enabled
         self._index(*_catalog(active))

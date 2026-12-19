@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Sandboxed Jarvis Web accounts can host workspace folders as public or private links
+  (`/sites/<id>/`) from the new Sites view, served under a sandboxed CSP and metered against
+  the account's hourly download limit.
+- ACP editor sessions expose a `mode` config option (`coding` and `planning`) that switches
+  between full and read-only project tools and persists across session reloads.
 - Jarvis Web offers a separate Cargo install command for the experimental Rust CLI.
 
 - The Rust client preview supports gateway selection, trust management, local memory,
@@ -21,7 +26,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   links out of error messages. Use `/wake` to check listening status and `/wake on` to start.
 - Signed test builds install alongside the Python CLI. You can try a newer
   build, roll back and remove the native binaries without clearing your profile.
-
 ### Changed
 
 - The Rust CLI (`jarvis-rs`) now streams model steps over the persistent gateway

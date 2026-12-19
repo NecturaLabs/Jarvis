@@ -3,6 +3,7 @@ import {
   Brain,
   FileStack,
   FolderOpen,
+  Globe,
   Menu,
   MessageSquare,
   Plus,
@@ -103,6 +104,12 @@ export function Header({
               <TabsTrigger value="artifacts">
                 <FileStack className="size-3.5" aria-hidden="true" />
                 <span>Artifacts</span>
+              </TabsTrigger>
+            ) : null}
+            {profile.sandbox ? (
+              <TabsTrigger value="sites">
+                <Globe className="size-3.5" aria-hidden="true" />
+                <span>Sites</span>
               </TabsTrigger>
             ) : null}
             <TabsTrigger value="memory">

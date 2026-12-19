@@ -28,6 +28,7 @@ from jarvis_host.webchat import (
     gateway_workspace,
     listen,
     run_control,
+    site_api,
     wake_listen,
     workspace_api,
 )
@@ -73,6 +74,7 @@ from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, UI_BUILD
 from jarvis_host.webchat.profile import SpotifyLink, change, preferences
 from jarvis_host.webchat.run_control import Sender
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING
+from jarvis_host.webchat.site_store import SiteStore
 from jarvis_host.webchat.speech import (
     MAX_AUDIO_BYTES,
     MAX_DICTATIONS,
@@ -126,6 +128,7 @@ class Site:
     devices: DeviceStore | None = None  # computers signed in to the gateway, ADR 0061
     usage: UsageStore | None = None  # each account's use of its tier's limits, ADR 0061
     artifacts: ArtifactStore | None = None  # artifact sharing & view-only sessions, ADR 0061
+    sites: SiteStore | None = None  # hosted workspace sites, ADR 0061
     testers: TestersConfig = field(default_factory=TestersConfig)
 
     research: gateway_research.ResearchGateway = field(
@@ -155,6 +158,10 @@ class Site:
     def artifact_store(self) -> ArtifactStore:
         """Return artifact sharing and view-only sessions beside the site's other state."""
         return self.artifacts or ArtifactStore(self.root / "artifacts.sqlite3")
+
+    def site_store(self) -> SiteStore:
+        """Return the hosted-site metadata beside the site's other state when none was given."""
+        return self.sites or SiteStore(self.root / "sites.sqlite3")
 
 
 def _assistant_name(root: Path) -> str:
@@ -342,6 +349,7 @@ class Handler(HttpHandler):
         }
         | accounts.READS
         | artifact_api.OWNER_READS
+        | site_api.OWNER_READS
     )
 
     def do_GET(self) -> None:  # ruff: ignore[non-lowercase-function-name] - BaseHTTPRequestHandler dispatch
@@ -486,6 +494,12 @@ class Handler(HttpHandler):
                 lambda: self._workspace(
                     artifact_api.owner_read(self._site, self._profile(user), path, query)
                 ),
+            )
+        )
+        simple.update(
+            dict.fromkeys(
+                site_api.OWNER_READS,
+                lambda: self._workspace(site_api.owner_read(self._site, self._profile(user), path)),
             )
         )
         if handler := simple.get(path):
@@ -835,6 +849,10 @@ class Handler(HttpHandler):
         if path in {"/artifact-auth/google/start", "/artifact-auth/discord/start"}:
             self._viewer_login(path, query)
             return True
+        site_reply = site_api.public_get(self._site, path, web_user=self._identity())
+        if site_reply is not None:
+            self._send_public_artifact(site_reply)
+            return True
         reply = artifact_api.public_get(
             self._site,
             path,
@@ -1095,6 +1113,12 @@ class Handler(HttpHandler):
             dict.fromkeys(
                 artifact_api.OWNER_WRITES,
                 lambda: self._workspace(artifact_api.owner_write(site, profile, self.path, body)),
+            )
+        )
+        simple.update(
+            dict.fromkeys(
+                site_api.OWNER_WRITES,
+                lambda: self._workspace(site_api.owner_write(site, profile, self.path, body)),
             )
         )
         if handler := simple.get(self.path):
