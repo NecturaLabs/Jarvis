@@ -24,6 +24,25 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The Rust CLI (`jarvis-rs`) now streams model steps over the persistent gateway
+  WebSocket (`/gateway/v1/chat/ws`) with startup pre-warming, `TCP_NODELAY`,
+  opt-in in-band cancellation (immediately aborting upstream Strata streams even
+  mid-prefill while keeping the WebSocket open), bounded zlib binary framing for
+  large conversation payloads, single-parse delta relay on the host gateway,
+  intra-turn `reasoning_content` preservation for Strata/Qwen4 KV-cache reuse
+  (stripped before saving sessions), and automatic HTTP/SSE fallback for older
+  gateways.
+- The Rust terminal now includes hours in long-running elapsed and completion
+  timers (e.g. `1h 44m 1s`), runs safe non-disruptive slash commands immediately
+  during active turns while queueing disruptive commands (`/clear`, `/resume`,
+  `/compact`, `/model`) for end of turn, passes the active `12h`/`24h` time
+  format to the model prompt, and instructs the model to run one-off scripts
+  inline and clean up temporary artifacts.
+- The Rust CLI matches `dev` behavior for long terminal/print runs (no overall
+  step, tool, or time caps outside editor mode), non-blocking interrupted-work
+  recovery guidance, `sudo` credential-input parsing across shell checks, TUI
+  input, and redaction, `b<build>` version display on packaged builds, macOS
+  system-root symlink handling, and normalized Windows profile paths.
 - The Rust terminal saves submitted images and videos with their conversation.
   Each turn lists the file types and relative paths. See `/status` for the directory.
 - Rust shows the latest streamed text even when the server pauses. Settings

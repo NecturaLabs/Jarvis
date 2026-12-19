@@ -55,7 +55,7 @@ impl Failure {
         Self::new("network", LOST).sent()
     }
 
-    fn refusal(status: u16, headers: &HeaderMap, body: &Value) -> Self {
+    pub(crate) fn refusal(status: u16, headers: &HeaderMap, body: &Value) -> Self {
         let error = &body["error"];
         let code = error["code"]
             .as_str()
@@ -215,6 +215,7 @@ impl<'a> Budget<'a> {
 pub(crate) fn client() -> Result<Client> {
     Client::builder()
         .no_proxy()
+        .tcp_nodelay(true)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .pool_max_idle_per_host(0)

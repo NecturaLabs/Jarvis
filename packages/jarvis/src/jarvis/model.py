@@ -8,6 +8,7 @@ import re
 import ssl
 import threading
 import time
+import weakref
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
@@ -185,6 +186,11 @@ class Relayed:
             yield from self.response.iter_lines()
         except httpx.HTTPError as exc:
             raise RelayError(str(exc)) from exc
+
+    def close(self) -> None:
+        """Abort an in-flight streamed response immediately (e.g. on in-band client cancel)."""
+        with suppress(httpx.HTTPError, OSError, RuntimeError):
+            self.response.close()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -579,6 +585,12 @@ class StrataModel:
     _loads: _Loads = field(default_factory=_Loads, init=False, repr=False, compare=False)
     _probes: _Probes = field(default_factory=_Probes, init=False, repr=False, compare=False)
     _unbiased: _Unbiased = field(default_factory=_Unbiased, init=False, repr=False, compare=False)
+    _relay_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
+    _relay_pool: list[httpx.Client] = field(
+        default_factory=list, init=False, repr=False, compare=False
+    )
 
     def route_effort(self, level: str) -> str:
         """Map a Jarvis effort to the current model for both host and gateway calls."""
@@ -652,6 +664,22 @@ class StrataModel:
             transport=self.transport,
         )
 
+    def _local_relay_client(self) -> httpx.Client:
+        with self._relay_lock:
+            if not self._relay_pool:
+                client = self._client(self.config.request_timeout_s)
+                weakref.finalize(self, client.close)
+                self._relay_pool.append(client)
+            return self._relay_pool[0]
+
+    @contextmanager
+    def _relay_client(self) -> Generator[httpx.Client]:
+        if not self.remote and self.transport is None:
+            yield self._local_relay_client()
+            return
+        with self._client(self.config.request_timeout_s) as client:
+            yield client
+
     @contextmanager
     def relay(
         self, method: str, path: str, body: dict[str, Any] | None = None, *, stream: bool = False
@@ -668,8 +696,10 @@ class StrataModel:
         opened = False
         try:
             with (
-                self._client(self.config.request_timeout_s) as client,
-                client.stream(method, path, json=body) as response,
+                self._relay_client() as client,
+                client.stream(
+                    method, path, json=body, timeout=self.config.request_timeout_s
+                ) as response,
             ):
                 opened = True
                 if not stream:

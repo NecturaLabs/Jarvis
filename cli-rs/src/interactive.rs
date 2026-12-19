@@ -348,6 +348,9 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         } else {
             model
         };
+        if model["reachable"] == true {
+            rt.gateway.warm_chat(&ui.cancel);
+        }
         rt.vision = model["pictures"] == true;
         rt.model = model["name"].as_str().unwrap_or("Jarvis").to_owned();
         rt.context = model["context"]

@@ -465,15 +465,21 @@ class Gateway:
         if not self._passed(exchange, answer):
             return
         tally = _Tally(count, [], [0])
+        watch = getattr(exchange, "watch_cancel", None)
+        guard = watch(answer.close) if callable(watch) else contextlib.nullcontext()
         try:
-            exchange.head(answer.status, extra, kind="text/event-stream")
-            _pass_on(exchange, answer, tally)
-            tally.finish(body)
-            exchange.end()
+            with guard:
+                exchange.head(answer.status, extra, kind="text/event-stream")
+                _pass_on(exchange, answer, tally)
+                tally.finish(body)
+                exchange.end()
         except OSError:  # the computer left: closing the stream stops the reply on Strata's side
             LOG.info("a computer left during its gateway call")
         except RelayError:
-            LOG.warning("the model server's stream broke during a gateway call")
+            if exchange.gone():
+                LOG.info("a computer left during its gateway call")
+            else:
+                LOG.warning("the model server's stream broke during a gateway call")
         tally.finish(body)
 
 
@@ -493,7 +499,30 @@ class _Tally:
 
 
 def _pass_on(exchange: CompletionExchange, answer: Relayed, tally: _Tally) -> None:
-    """Send each line of Strata's stream on, counting its cost before the line that reports it."""
+    """Send each line of Strata's stream on, counting its cost before the line that reports it.
+
+    Raises:
+        OSError: the client left, cancelled, or the upstream model emitted a malformed event.
+    """
+    send_raw = getattr(exchange, "send_delta_raw", None)
+    mark_done = getattr(exchange, "mark_done", None)
+    if callable(send_raw) and callable(mark_done):
+        for line in answer.lines():
+            if not line.startswith("data:"):
+                continue
+            data = line.removeprefix("data:").strip()
+            if data == "[DONE]":
+                mark_done()
+                continue
+            usage, piece, valid = _parse_event(data)
+            if not valid:
+                raise OSError("Invalid model event.")
+            tally.pieces[0] += piece
+            if usage is not None and not tally.noted:
+                tally.count(usage)
+                tally.noted.append(usage)
+            send_raw(data)
+        return
     for line in answer.lines():
         usage, piece = _event(line)
         tally.pieces[0] += piece
@@ -503,6 +532,22 @@ def _pass_on(exchange: CompletionExchange, answer: Relayed, tally: _Tally) -> No
         exchange.chunk(line.encode() + b"\n")
 
 
+def _parse_event(data: str) -> tuple[Spent | None, int, bool]:
+    """Validate one SSE JSON object once and extract its usage and piece count."""
+    try:
+        event = json.loads(data)
+    except ValueError, RecursionError:
+        return None, 0, False
+    if not isinstance(event, dict):
+        return None, 0, False
+    usage = event.get("usage")
+    return (
+        Spent.from_usage(usage) if isinstance(usage, dict) else None,
+        int(bool(event.get("choices"))),
+        True,
+    )
+
+
 def _event(line: str) -> tuple[Spent | None, int]:
     """Read one server-sent line: its usage, if it carries one, and whether it is a piece."""
     if not line.startswith("data:"):
@@ -510,13 +555,5 @@ def _event(line: str) -> tuple[Spent | None, int]:
     data = line.removeprefix("data:").strip()
     if data == "[DONE]":
         return None, 0
-    try:
-        event = json.loads(data)
-    except ValueError:
-        return None, 0
-    if not isinstance(event, dict):
-        return None, 0
-    usage = event.get("usage")
-    return (Spent.from_usage(usage) if isinstance(usage, dict) else None), int(
-        bool(event.get("choices"))
-    )
+    usage, piece, _ = _parse_event(data)
+    return usage, piece

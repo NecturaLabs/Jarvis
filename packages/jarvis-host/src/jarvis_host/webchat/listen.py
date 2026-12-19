@@ -12,6 +12,7 @@ import binascii
 import contextlib
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -72,7 +73,13 @@ class Link:
     """One WebSocket: messages in, events out."""
 
     def __init__(
-        self, sock: socket.socket, token: str, *, max_text: int = MAX_TEXT, binary: bool = True
+        self,
+        sock: socket.socket,
+        token: str,
+        *,
+        max_text: int = MAX_TEXT,
+        binary: bool = True,
+        max_binary: int = 0,
     ) -> None:
         """Answer the page's handshake on `sock` with `token`.
 
@@ -80,26 +87,34 @@ class Link:
         """
         super().__init__()
         self._sock = sock
+        self._lock = threading.Lock()
         self._frames = Connection(ConnectionType.SERVER)
         self._text: list[str] = []
         self._size = 0
+        self._bytes: list[bytes] = []
+        self._bytes_size = 0
         self._max_text = max_text
         self._binary = binary
+        self._max_binary = max_binary
         self._write(
             b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
             b"Sec-WebSocket-Accept: " + token.encode() + b"\r\n\r\n"
         )
 
     def receive(self) -> list[bytes | str]:
-        """Return what arrived within `POLL_S`: pieces of sound, and whole text messages.
+        """Return what arrived within `POLL_S`: pieces of sound, and whole text messages."""
+        return self._read(POLL_S)
 
-        Raises:
-            GoneError: the page is gone.
-        """
-        self._sock.settimeout(POLL_S)
+    def receive_nowait(self) -> list[bytes | str]:
+        """Return any complete frames already buffered on `sock` without waiting."""
+        with self._lock:
+            return self._read(0.0)
+
+    def _read(self, timeout: float) -> list[bytes | str]:
+        self._sock.settimeout(timeout)
         try:
             data = self._sock.recv(65_536)
-        except TimeoutError:
+        except BlockingIOError, TimeoutError:
             return []
         except OSError as exc:
             raise GoneError from exc
@@ -111,11 +126,26 @@ class Link:
         except ProtocolError as exc:
             raise GoneError from exc
 
+    def _take_bytes(self, event: BytesMessage) -> bytes | None:
+        if not self._binary:
+            raise GoneError
+        chunk = bytes(event.data)
+        if not self._max_binary:
+            return chunk
+        self._bytes_size += len(chunk)
+        if self._bytes_size > self._max_binary:
+            raise GoneError
+        self._bytes.append(chunk)
+        if not event.message_finished:
+            return None
+        payload = b"".join(self._bytes)
+        self._bytes.clear()
+        self._bytes_size = 0
+        return payload
+
     def _take(self, event: object) -> bytes | str | None:
         if isinstance(event, BytesMessage):
-            if not self._binary:
-                raise GoneError
-            return bytes(event.data)
+            return self._take_bytes(event)
         if isinstance(event, TextMessage):
             self._size += len(event.data.encode())
             if self._size > self._max_text:
@@ -140,11 +170,17 @@ class Link:
 
         A page that is gone raises `GoneError`.
         """
-        self._write(self._frames.send(Message(data=json.dumps({"type": kind, **values}))))
+        with self._lock:
+            self._write(self._frames.send(Message(data=json.dumps({"type": kind, **values}))))
+
+    def send_raw_text(self, text: str) -> None:
+        """Send an already-serialized JSON text frame without re-encoding."""
+        with self._lock:
+            self._write(self._frames.send(Message(data=text)))
 
     def close(self, why: str = "") -> None:
         """End the conversation, telling the page why."""
-        with contextlib.suppress(GoneError, ProtocolError):
+        with self._lock, contextlib.suppress(GoneError, ProtocolError):
             self._write(self._frames.send(CloseConnection(CloseReason.NORMAL_CLOSURE, why)))
 
     def _write(self, data: bytes) -> None:

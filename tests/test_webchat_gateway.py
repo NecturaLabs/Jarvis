@@ -1,14 +1,20 @@
 """The gateway a signed-in computer reaches the model through (ADR 0061)."""
 
 import json
+import socket
 import threading
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from email.message import Message
 from typing import TYPE_CHECKING, Any, override
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
+from wsproto import WSConnection
+from wsproto.connection import ConnectionType
+from wsproto.events import BytesMessage, CloseConnection, Request, TextMessage
 
 from jarvis import config
 from jarvis.client import creds
@@ -37,7 +43,7 @@ from jarvis_host.webchat import listen
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
-from jarvis_host.webchat.gateway import COMPLETIONS, MODELS, USAGE, Gateway
+from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY, MODELS, USAGE, Gateway
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.profile import SpotifyLink, spotify_path
 from jarvis_host.webchat.server import Handler, Server, Site
@@ -774,3 +780,216 @@ def test_cancelled_next_attempt_retires_its_borrowed_idle_socket(
         assert len(served.strata.sent) == 2
     finally:
         model.close()
+
+
+def _open_cap_ws(origin: str, access: str, caps: str) -> tuple[socket.socket, WSConnection]:
+    """Open a raw wsproto client socket with an explicit X-Jarvis-Capabilities header."""
+    parsed = urlsplit(origin)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 80
+    sock = socket.create_connection((host, port), timeout=5.0)
+    conn = WSConnection(ConnectionType.CLIENT)
+    headers: list[tuple[bytes, bytes]] = [(b"Authorization", f"Bearer {access}".encode())]
+    if caps:
+        headers.append((b"X-Jarvis-Capabilities", caps.encode()))
+    sock.sendall(
+        conn.send(
+            Request(
+                host=f"{host}:{port}",
+                target=CHAT_SOCKET,
+                extra_headers=headers,
+            )
+        )
+    )
+    return sock, conn
+
+
+def _ws_read_json(
+    sock: socket.socket, conn: WSConnection, pending: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    if pending:
+        return pending.pop(0)
+    buf: list[str] = []
+    found: list[dict[str, Any]] = []
+    while not found:
+        chunk = sock.recv(65536)
+        assert chunk, "socket closed unexpectedly"
+        conn.receive_data(chunk)
+        for ev in conn.events():
+            if isinstance(ev, TextMessage):
+                buf.append(ev.data)
+                if ev.message_finished:
+                    found.append(json.loads("".join(buf)))
+                    buf.clear()
+    first = found.pop(0)
+    if pending is not None and found:
+        pending.extend(found)
+    return first
+
+
+def test_chat_socket_negotiates_zlib_and_in_band_cancel(served: Served) -> None:
+    sock, conn = _open_cap_ws(served.origin, served.access, "cancel,zlib")
+    try:
+        ready = _ws_read_json(sock, conn)
+        assert ready == {"type": "ready", "version": 1, "capabilities": ["cancel", "zlib"]}
+
+        # Send a zlib-compressed generate request as a binary frame.
+        payload = json.dumps(
+            {
+                "type": "generate",
+                "id": 1,
+                "body": {"messages": [{"role": "user", "content": "hi " * 600}], "stream": False},
+            }
+        ).encode()
+        compressed = zlib.compress(payload, level=1)
+        assert len(compressed) < len(payload) // 4
+        sock.sendall(conn.send(BytesMessage(data=compressed)))
+        res1 = _ws_read_json(sock, conn)
+        assert res1["type"] == "result"
+        assert res1["id"] == 1
+        assert res1["status"] == 200
+
+        # A late cancel for an already-completed turn is ignored and leaves the socket open.
+        sock.sendall(conn.send(TextMessage(data=json.dumps({"type": "cancel", "id": 1}))))
+        sock.sendall(
+            conn.send(
+                TextMessage(
+                    data=json.dumps(
+                        {
+                            "type": "generate",
+                            "id": 2,
+                            "body": {
+                                "messages": [{"role": "user", "content": "again"}],
+                                "stream": False,
+                            },
+                        }
+                    )
+                )
+            )
+        )
+        res2 = _ws_read_json(sock, conn)
+        assert res2["type"] == "result"
+        assert res2["id"] == 2
+        assert res2["status"] == 200
+    finally:
+        sock.close()
+
+
+def test_chat_socket_rejects_oversized_zlib_payload(served: Served) -> None:
+    sock, conn = _open_cap_ws(served.origin, served.access, "zlib")
+    try:
+        ready = _ws_read_json(sock, conn)
+        assert ready["capabilities"] == ["zlib"]
+        # Small compressed payload that expands well past MAX_CALL_BODY (zip-bomb defense).
+        bomb = zlib.compress(b"a" * (MAX_CALL_BODY + 4096), level=9)
+        sock.sendall(conn.send(BytesMessage(data=bomb)))
+        closed = False
+        for _ in range(10):
+            data = sock.recv(65536)
+            if not data:
+                closed = True
+                break
+            conn.receive_data(data)
+            if any(isinstance(ev, CloseConnection) for ev in conn.events()):
+                closed = True
+                break
+        assert closed
+    finally:
+        sock.close()
+
+
+def test_chat_socket_cancels_upstream_immediately_during_prefill(tmp_path: Path) -> None:
+    """In-band cancel aborts a stalled upstream stream before the first token arrives."""
+    started = threading.Event()
+    aborted = threading.Event()
+    calls = 0
+
+    class StalledStream(httpx.SyncByteStream):
+        @override
+        def __iter__(self) -> Generator[bytes]:
+            started.set()
+            aborted.wait(5.0)
+            if aborted.is_set():
+                raise httpx.ReadError("cancelled")
+            yield from ()
+
+        @override
+        def close(self) -> None:
+            aborted.set()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        if request.url.path.endswith("/models"):
+            listed = {"id": "x", "status": {"value": "loaded"}}
+            return httpx.Response(200, json={"data": [{**listed, "context_length": 65536}]})
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200, stream=StalledStream(), headers={"Content-Type": "text/event-stream"}
+            )
+        return httpx.Response(200, content=SSE, headers={"Content-Type": "text/event-stream"})
+
+    with _served(tmp_path) as s:
+        s.site.chat.model = StrataModel(
+            ModelConfig(base_url="http://127.0.0.1:9/v1", model="owner-model"),
+            OWNER_KEY,
+            transport=httpx.MockTransport(respond),
+        )
+        sock, conn = _open_cap_ws(s.origin, s.access, "cancel,zlib")
+        try:
+            ready = _ws_read_json(sock, conn)
+            assert ready["capabilities"] == ["cancel", "zlib"]
+            sock.sendall(
+                conn.send(
+                    TextMessage(
+                        data=json.dumps(
+                            {
+                                "type": "generate",
+                                "id": 1,
+                                "body": {
+                                    "messages": [{"role": "user", "content": "slow prefill"}],
+                                    "stream": True,
+                                },
+                            }
+                        )
+                    )
+                )
+            )
+            start_frame = _ws_read_json(sock, conn)
+            assert start_frame["type"] == "start"
+            assert started.wait(2.0)
+
+            # Cancel while upstream has emitted ZERO tokens.
+            sock.sendall(conn.send(TextMessage(data=json.dumps({"type": "cancel", "id": 1}))))
+            assert aborted.wait(1.0), "upstream Strata stream was not closed on in-band cancel"
+            end_frame = _ws_read_json(sock, conn)
+            assert end_frame == {"type": "interrupted", "id": 1}
+
+            # Same socket immediately serves the next turn with zero reconnect.
+            sock.sendall(
+                conn.send(
+                    TextMessage(
+                        data=json.dumps(
+                            {
+                                "type": "generate",
+                                "id": 2,
+                                "body": {
+                                    "messages": [{"role": "user", "content": "next"}],
+                                    "stream": True,
+                                },
+                            }
+                        )
+                    )
+                )
+            )
+            frames = []
+            pending: list[dict[str, Any]] = []
+            while True:
+                fr = _ws_read_json(sock, conn, pending)
+                frames.append(fr)
+                if fr["type"] in {"done", "interrupted", "result"}:
+                    break
+            assert frames[0]["type"] == "start"
+            assert frames[-1] == {"type": "done", "id": 2}
+        finally:
+            sock.close()

@@ -74,6 +74,14 @@ pub fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle
                         )
                     }
                 }
+                "/gateway/v1/chat/ws" => {
+                    write!(
+                        client,
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    continue;
+                }
                 other => panic!("Unexpected route {other}"),
             };
             write!(client,"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();

@@ -486,6 +486,7 @@ impl Runtime {
             );
             let msg = &choice["message"];
             let text = msg["content"].as_str().unwrap_or("").to_owned();
+            let thought = msg["reasoning_content"].as_str().filter(|s| !s.is_empty());
             let tools = msg["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
             if tools.is_empty() {
                 ensure!(
@@ -493,6 +494,13 @@ impl Runtime {
                     "The gateway returned an empty answer"
                 );
                 if state.carry_on(&text, None, last_step, &mut messages) {
+                    let idx = messages.len().saturating_sub(2);
+                    if let Some(thought) = thought
+                        && let Some(asst) = messages.get_mut(idx)
+                        && asst["role"] == "assistant"
+                    {
+                        asst["reasoning_content"] = json!(thought);
+                    }
                     continue;
                 }
                 match guard.review(&clean(&text)) {
@@ -518,7 +526,11 @@ impl Runtime {
                 unlimited || tools.len() <= max_calls,
                 "Too many tool calls in one response"
             );
-            messages.push(json!({"role":"assistant","content":text,"tool_calls":tools}));
+            let mut assistant = json!({"role":"assistant","content":text,"tool_calls":tools});
+            if let Some(thought) = thought {
+                assistant["reasoning_content"] = json!(thought);
+            }
+            messages.push(assistant);
             self.local.begin_message();
             let mut screenshots = Vec::new();
             let inspecting = state.inspection_only;
@@ -713,7 +725,13 @@ impl Runtime {
             if keep {
                 work.iter()
                     .filter(|m| !m["content"].is_array())
-                    .cloned()
+                    .map(|m| {
+                        let mut stripped = m.clone();
+                        if let Some(obj) = stripped.as_object_mut() {
+                            obj.remove("reasoning_content");
+                        }
+                        stripped
+                    })
                     .collect()
             } else {
                 vec![]

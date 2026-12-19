@@ -11,6 +11,7 @@ import select
 import socket
 import threading
 import time
+import zlib
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
@@ -18,18 +19,28 @@ from typing import TYPE_CHECKING, Any
 from jarvis_host.webchat import gateway, listen
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from email.message import Message
 
     from jarvis_host.webchat.device_api import Standing
 
 ROUTE = "/gateway/v1/chat/ws"
+_CAPABILITIES = frozenset({"cancel", "zlib"})
+_MAX_CAPS_HEADER = 128
 _IDLE_S = 90
 _LIFETIME_S = 30 * 60
 _SLOTS = threading.BoundedSemaphore(32)
 _MAX_PER_PROFILE = 8
 _OPEN: dict[str, int] = {}
 _OPEN_LOCK = threading.Lock()
+
+
+def _negotiated_caps(headers: Message) -> tuple[str, ...]:
+    raw = headers.get("X-Jarvis-Capabilities", "")
+    if not raw or len(raw) > _MAX_CAPS_HEADER:
+        return ()
+    wanted = {part.strip().lower() for part in raw.split(",") if part.strip()}
+    return tuple(sorted(wanted & _CAPABILITIES))
 
 
 def _admit(profile: str) -> bool:
@@ -49,6 +60,16 @@ def _release(profile: str) -> None:
         else:
             del _OPEN[profile]
         _SLOTS.release()
+
+
+@dataclass(frozen=True, slots=True)
+class _Session:
+    link: listen.Link
+    sock: socket.socket
+    model: gateway.Gateway
+    access: str
+    standing: Callable[[str], Standing]
+    caps: tuple[str, ...] = ()
 
 
 def serve(
@@ -80,23 +101,56 @@ def serve(
             gateway.error("No chat socket is available.", "busy"),
             (),
         )
+    caps = _negotiated_caps(headers)
+    allow_zlib = "zlib" in caps
     try:
+        with contextlib.suppress(OSError):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         with contextlib.suppress(listen.GoneError, OSError):
-            link = listen.Link(sock, token, max_text=gateway.MAX_CALL_BODY + 128, binary=False)
-            _loop(link, sock, model, access, standing)
+            limit = gateway.MAX_CALL_BODY + 128
+            link = listen.Link(
+                sock,
+                token,
+                max_text=limit,
+                binary=allow_zlib,
+                max_binary=limit if allow_zlib else 0,
+            )
+            _loop(_Session(link, sock, model, access, standing, caps))
     finally:
         _release(admitted.profile)
     return None
 
 
-def _loop(
-    link: listen.Link,
-    sock: socket.socket,
-    model: gateway.Gateway,
-    access: str,
-    standing: Callable[[str], Standing],
-) -> None:
-    link.send("ready", version=1)
+def _is_late_cancel(frame: dict[str, Any], previous: int, *, allow_cancel: bool) -> bool:
+    cid = frame.get("id")
+    return (
+        allow_cancel and frame.get("type") == "cancel" and type(cid) is int and 0 < cid <= previous
+    )
+
+
+def _valid_generate(frame: dict[str, Any], previous: int) -> tuple[int, dict[str, Any]] | None:
+    key, body = frame.get("id"), frame.get("body")
+    if (
+        frame.get("type") != "generate"
+        or type(key) is not int
+        or not previous < key <= 2**31 - 1
+        or not isinstance(body, dict)
+    ):
+        return None
+    return key, body
+
+
+def _send_ready(session: _Session) -> None:
+    if session.caps:
+        session.link.send("ready", version=1, capabilities=list(session.caps))
+    else:
+        session.link.send("ready", version=1)
+
+
+def _loop(session: _Session) -> None:
+    _send_ready(session)
+    link = session.link
+    allow_cancel, allow_zlib = "cancel" in session.caps, "zlib" in session.caps
     born = last = time.monotonic()
     previous = 0
     while time.monotonic() < min(last + _IDLE_S, born + _LIFETIME_S):
@@ -104,32 +158,47 @@ def _loop(
             if time.monotonic() >= min(last + _IDLE_S, born + _LIFETIME_S):
                 link.close("expired")
                 return
-            frame = _request(raw)
+            frame = _request(raw, allow_zlib=allow_zlib)
             if frame.get("type") == "ping" and len(frame) == 1:
-                if isinstance(model.authorize(access, standing), tuple):
+                if isinstance(session.model.authorize(session.access, session.standing), tuple):
                     link.close("sign-in changed")
                     return
                 link.send("pong")
                 continue
-            key, body = frame.get("id"), frame.get("body")
-            if (
-                frame.get("type") != "generate"
-                or type(key) is not int
-                or not previous < key <= 2**31 - 1
-                or not isinstance(body, dict)
-            ):
+            if _is_late_cancel(frame, previous, allow_cancel=allow_cancel):
+                continue
+            parsed = _valid_generate(frame, previous)
+            if parsed is None:
                 link.close("invalid request")
                 return
-            previous = key
-            turn = SocketTurn(link, sock, key, body)
-            model.complete_socket(turn, access, standing)
+            previous, body = parsed
+            turn = SocketTurn(link, session.sock, previous, body, allow_cancel=allow_cancel)
+            session.model.complete_socket(turn, session.access, session.standing)
+            if turn.disconnected:
+                return
             if not turn.finished:
                 turn.incomplete()
             last = time.monotonic()
     link.close("idle")
 
 
-def _request(raw: object) -> dict[str, Any]:
+def _request(raw: object, *, allow_zlib: bool = False) -> dict[str, Any]:
+    if isinstance(raw, bytes):
+        if not allow_zlib:
+            raise listen.GoneError
+        limit = gateway.MAX_CALL_BODY + 128
+        decomp = zlib.decompressobj()
+        try:
+            decoded = decomp.decompress(raw, limit + 1)
+            decoded += decomp.flush()
+        except zlib.error as exc:
+            raise listen.GoneError from exc
+        if not decomp.eof or decomp.unconsumed_tail or len(decoded) > limit:
+            raise listen.GoneError
+        try:
+            raw = decoded.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise listen.GoneError from exc
     if not isinstance(raw, str):
         raise listen.GoneError
     try:
@@ -149,18 +218,94 @@ class SocketTurn:
     sock: socket.socket
     key: int
     body: dict[str, Any]
+    allow_cancel: bool = False
     finished: bool = False
     saw_end: bool = False
+    cancelled: bool = False
+    disconnected: bool = False
+    _watching: bool = False
     status: int = HTTPStatus.OK
     extra: tuple[tuple[str, str], ...] = ()
 
+    @contextlib.contextmanager
+    def watch_cancel(self, on_cancel: Callable[[], None]) -> Generator[None]:
+        """Watch the client socket during an upstream stream and abort Strata on in-band cancel."""
+        if not self.allow_cancel:
+            yield
+            return
+        try:
+            wake_r, wake_w = socket.socketpair()
+        except OSError:
+            yield
+            return
+        stop = threading.Event()
+        self._watching = True
+
+        def _watch() -> None:
+            while not stop.is_set():
+                try:
+                    ready, _, _ = select.select([self.sock, wake_r], [], [])
+                except OSError, ValueError:
+                    return
+                if wake_r in ready or stop.is_set():
+                    return
+                if self.sock in ready and self._poll_cancel():
+                    on_cancel()
+                    return
+
+        thread = threading.Thread(target=_watch, daemon=True, name="jarvis-ws-cancel")
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            with contextlib.suppress(OSError):
+                wake_w.send(b"x")
+            thread.join(timeout=1.0)
+            self._watching = False
+            with contextlib.suppress(OSError):
+                wake_r.close()
+            with contextlib.suppress(OSError):
+                wake_w.close()
+
+    def _poll_cancel(self) -> bool:
+        try:
+            pieces = self.link.receive_nowait()
+        except listen.GoneError:
+            self.disconnected = True
+            return True
+        for piece in pieces:
+            try:
+                frame = _request(piece, allow_zlib=False)
+            except listen.GoneError:
+                self.disconnected = True
+                return True
+            if frame.get("type") == "cancel" and frame.get("id") == self.key:
+                self.cancelled = True
+                return True
+        return False
+
     def gone(self) -> bool:
-        """Allow the model queue to drop a departed computer before dispatch."""
+        """Allow the model queue or stream to stop on disconnect or in-band cancel."""
+        if self.cancelled or self.disconnected:
+            return True
+        if self._watching:
+            return False
         try:
             ready, _, _ = select.select([self.sock], [], [], 0)
-            return bool(ready) and not self.sock.recv(1, socket.MSG_PEEK)
         except OSError, ValueError:
+            self.disconnected = True
             return True
+        if not ready:
+            return False
+        if self.allow_cancel:
+            return self._poll_cancel()
+        try:
+            closed = not self.sock.recv(1, socket.MSG_PEEK)
+        except OSError, ValueError:
+            closed = True
+        self.disconnected = closed
+        return closed
 
     def read_json(self) -> dict[str, Any]:
         """This request's already bounded JSON object."""
@@ -201,12 +346,33 @@ class SocketTurn:
             return
         self.answer(self.status, body, self.extra)
 
+    def send_delta_raw(self, raw_json: str) -> None:
+        """Send an already-validated JSON event object without re-parsing or re-encoding.
+
+        Raises:
+            OSError: the client cancelled or closed the chat socket.
+        """
+        if self.allow_cancel and self.gone():
+            raise OSError("Chat request cancelled.")
+        if self.saw_end:
+            return
+        try:
+            self.link.send_raw_text(f'{{"type":"delta","id":{self.key},"event":{raw_json}}}')
+        except listen.GoneError as exc:
+            raise OSError("Chat socket closed.") from exc
+
+    def mark_done(self) -> None:
+        """Record the upstream `[DONE]` marker."""
+        self.saw_end = True
+
     def chunk(self, data: bytes) -> None:
         """Send each model event as JSON and remember the upstream final marker.
 
         Raises:
-            OSError: the remote model produced a malformed event.
+            OSError: the remote model produced a malformed event or the client cancelled.
         """
+        if self.allow_cancel and self.gone():
+            raise OSError("Chat request cancelled.")
         if self.saw_end or not data.startswith(b"data:"):
             return
         raw = data.removeprefix(b"data:").strip()
@@ -214,12 +380,13 @@ class SocketTurn:
             self.saw_end = True
             return
         try:
-            event = json.loads(raw)
-        except (ValueError, RecursionError) as exc:
+            text = raw.decode("utf-8")
+            event = json.loads(text)
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             raise OSError("Invalid model event.") from exc
         if not isinstance(event, dict):
             raise OSError("Invalid model event.")
-        self._send("delta", event=event)
+        self.send_delta_raw(text)
 
     def end(self) -> None:
         """Only announce completion after accounting and the upstream final marker."""

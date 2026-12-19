@@ -19,7 +19,7 @@ struct Call {
 }
 
 #[derive(Default)]
-struct Draft {
+pub(crate) struct Draft {
     content: String,
     thinking: String,
     calls: BTreeMap<u64, Call>,
@@ -35,7 +35,7 @@ fn append(target: &mut String, part: &Value) -> Result<()> {
 }
 
 impl Draft {
-    fn feed(&mut self, event: Value, callback: &mut dyn FnMut(Value)) -> Result<()> {
+    pub(crate) fn feed(&mut self, event: Value, callback: &mut dyn FnMut(Value)) -> Result<()> {
         if event.get("error").is_some() {
             return Err(Failure::new("stream", "Gateway reported a failed stream."));
         }
@@ -103,7 +103,7 @@ impl Draft {
         Ok(())
     }
 
-    fn complete(self) -> Result<Value> {
+    pub(crate) fn complete(self) -> Result<Value> {
         if !matches!(
             self.finish.as_deref(),
             Some("stop" | "tool_calls" | "length")
@@ -132,12 +132,18 @@ impl Draft {
     }
 }
 
-fn whole(bytes: &[u8]) -> Result<Value> {
-    let response = http::parse_object(bytes)?;
-    if response.get("error").is_some() || !response["choices"][0]["message"].is_object() {
+pub(crate) fn whole_value(response: Value) -> Result<Value> {
+    if !response.is_object()
+        || response.get("error").is_some()
+        || !response["choices"][0]["message"].is_object()
+    {
         return Err(Failure::invalid());
     }
     Ok(response)
+}
+
+fn whole(bytes: &[u8]) -> Result<Value> {
+    whole_value(http::parse_object(bytes)?)
 }
 
 fn receive(
@@ -259,13 +265,22 @@ impl Gateway {
         let budget = Budget::new(cancel, timeout);
         let fields = body.as_object_mut().ok_or_else(Failure::invalid)?;
         fields.entry("stream").or_insert(Value::Bool(true));
-        let response = self.session.open("POST", ROUTE, &body, budget)?;
-        let warning = response
-            .headers()
-            .get("X-Jarvis-Usage-Warning")
-            .and_then(|h| h.to_str().ok())
-            .map(http::clean_line);
-        let mut result = receive(response, budget, delta)?;
+        let (mut result, warning) =
+            match self
+                .chat_pool
+                .complete(self.server(), &self.session, &body, budget, delta)?
+            {
+                Some(reply) => (reply.body, reply.warning),
+                None => {
+                    let response = self.session.open("POST", ROUTE, &body, budget)?;
+                    let warning = response
+                        .headers()
+                        .get("X-Jarvis-Usage-Warning")
+                        .and_then(|h| h.to_str().ok())
+                        .map(http::clean_line);
+                    (receive(response, budget, delta)?, warning)
+                }
+            };
         budget.check()?;
         if let Some(warning) = warning.filter(|w| !w.is_empty())
             && self

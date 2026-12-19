@@ -6,6 +6,7 @@
 
 mod auth;
 mod chat;
+mod chat_socket;
 mod http;
 mod research;
 mod store;
@@ -39,6 +40,7 @@ pub fn saved_account(state: &std::path::Path) -> Result<String, String> {
 /// A gateway pinned to the saved server and device grant across token rotations.
 pub struct Gateway {
     session: auth::Session,
+    chat_pool: chat_socket::ChatPool,
     warned: Mutex<HashSet<String>>,
     observed: HashMap<String, workspace::Revision>,
     in_chat: AtomicBool,
@@ -51,12 +53,18 @@ impl Gateway {
         let (grant, _) = store::load(&state)?;
         Ok(Self {
             session: auth::Session::new(state, grant)?,
+            chat_pool: chat_socket::ChatPool::default(),
             warned: Mutex::default(),
             observed: HashMap::new(),
             in_chat: AtomicBool::default(),
             disabled: HashSet::new(),
             text_budget: 20_000,
         })
+    }
+
+    /// Pre-warm the persistent model WebSocket in the background (generates zero tokens).
+    pub fn warm_chat(&self, cancel: &AtomicBool) {
+        self.chat_pool.warm(self.server(), &self.session, cancel);
     }
 
     pub fn active(&self) -> bool {

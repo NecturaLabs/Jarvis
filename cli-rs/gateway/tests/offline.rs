@@ -92,7 +92,8 @@ fn serve(
     let server = format!("http://{}", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
     let worker = thread::spawn(move || {
-        for i in 0..count {
+        let mut i = 0;
+        while i < count {
             let start = Instant::now();
             let socket = loop {
                 match listener.accept() {
@@ -105,7 +106,13 @@ fn serve(
                     Err(e) => panic!("Missing request {i}: {e}"),
                 }
             };
-            handler(i, receive(&socket), socket);
+            let req = receive(&socket);
+            if req.route == "/gateway/v1/chat/ws" {
+                respond(socket, 404, "", "");
+                continue;
+            }
+            handler(i, req, socket);
+            i += 1;
         }
     });
     (server, worker)
@@ -1237,5 +1244,109 @@ fn wake_connection_recovers_after_rejection_and_interrupted_burst() {
             );
         }
     }
+    peer.join().unwrap();
+}
+
+#[test]
+fn chat_websocket_reuses_connection_compresses_large_requests_and_cancels_in_band() {
+    use flate2::read::ZlibDecoder;
+    use std::io::Read as _;
+    use tokio_tungstenite::tungstenite::{
+        Message, accept_hdr,
+        handshake::server::{Request as HsReq, Response as HsRes},
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_state, gateway) = fixture(&format!("http://{}", listener.local_addr().unwrap()), FRESH);
+    let peer = thread::spawn(move || {
+        // Only ONE TCP connection is accepted for all three turns (warm + compressed + cancel + follow-up).
+        let (socket, _) = listener.accept().unwrap();
+        socket.set_read_timeout(Some(WAIT)).unwrap();
+        let mut ws = accept_hdr(socket, |req: &HsReq, res: HsRes| {
+            assert_eq!(req.uri().path(), "/gateway/v1/chat/ws");
+            assert_eq!(req.headers()["authorization"], "Bearer fixture");
+            assert_eq!(req.headers()["x-jarvis-capabilities"], "cancel,zlib");
+            Ok(res)
+        })
+        .unwrap();
+        ws.send(Message::text(
+            r#"{"type":"ready","version":1,"capabilities":["cancel","zlib"]}"#,
+        ))
+        .unwrap();
+
+        // Turn 1: large body arrives as a zlib-compressed binary frame.
+        let msg = ws.read().unwrap();
+        let Message::Binary(bytes) = msg else {
+            panic!("expected compressed binary frame, got {msg:?}");
+        };
+        let mut decoded = String::new();
+        ZlibDecoder::new(&bytes[..])
+            .read_to_string(&mut decoded)
+            .unwrap();
+        let frame: Value = serde_json::from_str(&decoded).unwrap();
+        assert_eq!(frame["type"], "generate");
+        assert_eq!(frame["id"], 1);
+        assert!(bytes.len() < decoded.len() / 2);
+        ws.send(Message::text(
+            r#"{"type":"start","id":1,"status":200,"headers":{}}"#,
+        ))
+        .unwrap();
+        ws.send(Message::text(
+            r#"{"type":"delta","id":1,"event":{"choices":[{"index":0,"delta":{"content":"ok1"},"finish_reason":"stop"}]}}"#,
+        ))
+        .unwrap();
+        ws.send(Message::text(r#"{"type":"done","id":1}"#)).unwrap();
+
+        // Turn 2: cancelled mid-stream with an in-band cancel frame; socket stays open.
+        let _ = ws.read().unwrap();
+        ws.send(Message::text(
+            r#"{"type":"start","id":2,"status":200,"headers":{}}"#,
+        ))
+        .unwrap();
+        ws.send(Message::text(
+            r#"{"type":"delta","id":2,"event":{"choices":[{"index":0,"delta":{"content":"part"}}]}}"#,
+        ))
+        .unwrap();
+        let cancel_msg = ws.read().unwrap();
+        let Message::Text(cancel_text) = cancel_msg else {
+            panic!("expected cancel text frame, got {cancel_msg:?}");
+        };
+        let cancel_frame: Value = serde_json::from_str(&cancel_text).unwrap();
+        assert_eq!(cancel_frame, json!({"type":"cancel","id":2}));
+        ws.send(Message::text(r#"{"type":"interrupted","id":2}"#))
+            .unwrap();
+
+        // Turn 3: immediately reuses the SAME socket after in-band cancel!
+        let msg3 = ws.read().unwrap();
+        let Message::Text(text3) = msg3 else {
+            panic!("expected plain small text frame, got {msg3:?}");
+        };
+        let frame3: Value = serde_json::from_str(&text3).unwrap();
+        assert_eq!(frame3["id"], 3);
+        ws.send(Message::text(
+            r#"{"type":"result","id":3,"status":200,"headers":{},"body":{"choices":[{"index":0,"message":{"role":"assistant","content":"recovered"}}]}}"#,
+        ))
+        .unwrap();
+    });
+
+    // Pre-warm establishes the socket once.
+    gateway.warm_chat(&RUN);
+    // Turn 1: large repetitive payload triggers zlib compression.
+    let large =
+        json!({"messages":[{"role":"user","content":"jarvis native websocket ".repeat(120)}]});
+    let r1 = gateway.chat(large, &RUN, &mut |_| {}).unwrap();
+    assert_eq!(r1["choices"][0]["message"]["content"], "ok1");
+
+    // Turn 2: cancel after first delta; server gets in-band cancel and keeps socket alive.
+    let cancel = AtomicBool::new(false);
+    let r2 = gateway.chat(json!({"messages":[]}), &cancel, &mut |_| {
+        cancel.store(true, Ordering::Release);
+    });
+    assert!(r2.unwrap_err().contains("cancelled"));
+
+    // Turn 3: succeeds on the exact same TCP connection.
+    let r3 = gateway
+        .chat(json!({"messages":[]}), &RUN, &mut |_| {})
+        .unwrap();
+    assert_eq!(r3["choices"][0]["message"]["content"], "recovered");
     peer.join().unwrap();
 }

@@ -840,3 +840,48 @@ fn native_purge_reports_only_removed_directories_and_keeps_shared_state() {
     assert_eq!(fs::read(auth).unwrap(), before);
     assert_eq!(fs::read(history).unwrap(), b"keep");
 }
+
+#[test]
+fn intra_turn_tool_step_keeps_reasoning_content_for_cache_and_strips_on_save() {
+    let (tmp, mut command, socket) = fixture();
+    fs::write(tmp.path().join("project/note.txt"), "cached body").unwrap();
+    let mut step1 = call("read_file", json!({"path":"note.txt"}));
+    step1["reasoning_content"] = json!("I should inspect note.txt first.");
+    let server = serve(
+        socket,
+        vec![
+            step1,
+            json!({"role":"assistant","content":"The file contains cached body."}),
+        ],
+    );
+    let result = command
+        .args(["--agent", "-p", "read note.txt"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let calls = server.join().unwrap();
+    assert_eq!(calls.len(), 2);
+    let step2_messages = calls[1]["messages"].as_array().unwrap();
+    let assistant_step1 = step2_messages
+        .iter()
+        .find(|m| m["role"] == "assistant" && m["tool_calls"].is_array())
+        .expect("assistant tool call message in step 2");
+    assert_eq!(
+        assistant_step1["reasoning_content"],
+        "I should inspect note.txt first."
+    );
+    // Saved session on disk must never retain reasoning_content.
+    let sessions_dir = tmp.path().join("state/jarvis/sessions");
+    if sessions_dir.is_dir() {
+        for entry in fs::read_dir(&sessions_dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                assert!(
+                    !text.contains("I should inspect note.txt first."),
+                    "reasoning_content leaked to disk in {path:?}"
+                );
+            }
+        }
+    }
+}

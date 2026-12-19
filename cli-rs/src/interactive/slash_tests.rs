@@ -372,18 +372,29 @@ fn a_paused_stream_displays_the_last_complete_burst() -> Result<()> {
     let expected = "A small burst before the pause.";
     thread::scope(|scope| -> Result<()> {
         let server = scope.spawn(move || -> Result<()> {
-            let (mut socket, _) = listener.accept()?;
-            socket.set_read_timeout(Some(Duration::from_secs(5)))?;
-            let mut reader = BufReader::new(&socket);
-            let mut size = 0;
-            for line in (&mut reader).lines() {
-                let line = line?;
-                if line.is_empty() { break; }
-                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    size = n.trim().parse()?;
+            let mut socket = loop {
+                let (mut sock, _) = listener.accept()?;
+                sock.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let mut reader = BufReader::new(&sock);
+                let mut first = String::new();
+                reader.read_line(&mut first)?;
+                let mut size = 0;
+                for line in (&mut reader).lines() {
+                    let line = line?;
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        size = n.trim().parse()?;
+                    }
                 }
-            }
-            reader.read_exact(&mut vec![0;size])?;
+                reader.read_exact(&mut vec![0; size])?;
+                if first.contains("/gateway/v1/chat/ws") {
+                    sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+                    continue;
+                }
+                break sock;
+            };
             let mut burst = String::from("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
             for text in ["A small ", "burst ", "before the ", "pause."] {
                 let row = json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":null}]});
