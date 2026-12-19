@@ -54,9 +54,14 @@ pub fn safe_name(name: &str) -> bool {
 
 pub fn protected() -> Vec<PathBuf> {
     let home = std::env::home_dir().unwrap_or_default();
-    let mut dirs = vec![home.join(".config"), home.join(".local/state")];
+    let mut dirs = vec![home.join(".config"), home.join(".local").join("state")];
     #[cfg(target_os = "macos")]
-    dirs.push(home.join("Library/Application Support"));
+    dirs.push(home.join("Library").join("Application Support"));
+    #[cfg(windows)]
+    {
+        dirs.push(home.join("AppData").join("Roaming"));
+        dirs.push(home.join("AppData").join("Local"));
+    }
     for var in [
         "XDG_CONFIG_HOME",
         "XDG_STATE_HOME",

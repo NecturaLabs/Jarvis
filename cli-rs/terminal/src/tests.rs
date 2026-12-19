@@ -1859,3 +1859,15 @@ fn resizing_a_live_session_preserves_edit_position_scroll_and_menu_focus() {
             .any(|s| s.contains("❯ Time format"))
     );
 }
+
+#[test]
+fn sudo_program_flags_stay_visible_while_stdin_password_flags_are_masked() {
+    assert!(!text::credential("sudo pacman -Syu"));
+    assert!(!text::credential("sudo -u root pacman -Syu"));
+    assert!(!text::credential("sudo -- pacman -Syu"));
+    assert_eq!(text::masked("sudo pacman -Syu"), "sudo pacman -Syu");
+    assert!(text::credential("echo pw | sudo -S true"));
+    assert!(text::credential("sudo -S $SECRET"));
+    assert!(text::credential("sudo --stdin < /dev/null"));
+    assert_eq!(text::masked("sudo -S $SECRET"), "[redacted]");
+}

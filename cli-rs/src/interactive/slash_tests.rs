@@ -240,7 +240,7 @@ fn recovery_explains_unresolved_actions_without_replaying_them() -> Result<()> {
         "{report}"
     );
     assert!(
-        report.contains("may have run") && report.contains("blocked"),
+        report.contains("may have run") && report.contains("retry as needed"),
         "{report}"
     );
     Ok(())

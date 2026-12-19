@@ -77,15 +77,11 @@ fn protected(path: &Path) -> bool {
         }
     }
     if let Some(home) = env::home_dir() {
-        for sub in [
-            ".config",
-            ".local/state",
-            "Library/Application Support",
-            "AppData/Roaming",
-            "AppData/Local",
-        ] {
-            bases.push(home.join(sub));
-        }
+        bases.push(home.join(".config"));
+        bases.push(home.join(".local").join("state"));
+        bases.push(home.join("Library").join("Application Support"));
+        bases.push(home.join("AppData").join("Roaming"));
+        bases.push(home.join("AppData").join("Local"));
     }
     bases.iter().any(|base| {
         ["jarvis", "jarvis-host"].iter().any(|app| {

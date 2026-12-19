@@ -85,8 +85,13 @@ mod windows {
     use std::process::{Command, Stdio};
     fn powershell() -> Result<Command> {
         let root = env::var_os("SystemRoot").context("missing SystemRoot")?;
-        let mut cmd =
-            Command::new(Path::new(&root).join("System32/WindowsPowerShell/v1.0/powershell.exe"));
+        let mut cmd = Command::new(
+            Path::new(&root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe"),
+        );
         cmd.args(["-NoProfile", "-NonInteractive", "-Command"])
             .stdin(Stdio::null());
         Ok(cmd)

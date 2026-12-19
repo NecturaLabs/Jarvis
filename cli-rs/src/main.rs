@@ -24,11 +24,19 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::{env, process::ExitCode};
+pub(crate) fn display_version() -> &'static str {
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| {
+        option_env!("JARVIS_BUILD_NUMBER")
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && *n != "0")
+            .map_or_else(|| env!("CARGO_PKG_VERSION").into(), |n| format!("b{n}"))
+    })
+}
 #[derive(Parser)]
 #[command(
     name = "jarvis",
     bin_name = "jarvis",
-    version,
+    version = display_version(),
     disable_help_subcommand = true,
     args_override_self = true
 )]

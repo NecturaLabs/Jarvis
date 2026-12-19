@@ -13,6 +13,7 @@ mod storage;
 mod trust;
 
 pub use args::TOOLS;
+pub use checks::credential_input;
 pub use instructions::SYSTEM;
 pub use trust::{
     canonical as project_path, display_folder, is_trusted, trust, trusted_paths, untrust,

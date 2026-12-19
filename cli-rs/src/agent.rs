@@ -259,6 +259,16 @@ impl Runtime {
         if self.channel == "interactive" {
             out.push_str("\nCite file and page reads with the [S-number] label from this turn.");
         }
+        let recovery = self.local.recovery();
+        if recovery["unresolved"].as_u64().unwrap_or(0) > 0 {
+            out.push_str("\nAn interrupted action may have partially succeeded. Inspect its effects before retrying. Retry only what still needs doing.");
+        }
+        if recovery["recovering"] == true {
+            if self.access {
+                out.push_str(&format!("\n{}", self.local.interrupted_changes()));
+            }
+            out.push_str("\nFollow the newest request. Inspect the interrupted work first. Keep completed work. Clean up only your own partial changes as needed, then follow the new direction. Never resume cancelled work on your own.");
+        }
         let prefs = self.local.preferences();
         if let Some(text) = prefs["user"].as_str().filter(|s| !s.is_empty()) {
             out.push_str(&format!("\n\n<jarvis-user>\n{text}\n</jarvis-user>"));
@@ -364,8 +374,10 @@ impl Runtime {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
+        let unlimited = self.channel != "editor";
         let started = Instant::now();
-        let deadline = started + self.p.seconds("chat", "max_seconds", 600., 10., 3600.);
+        let deadline =
+            (!unlimited).then(|| started + self.p.seconds("chat", "max_seconds", 600., 10., 3600.));
         let mut state = Turn {
             media: submission.originals,
             outside: references.to_vec(),
@@ -390,13 +402,22 @@ impl Runtime {
         let mut calls = 0;
         let mut guard = crate::claims::Guard::default();
         let mut corrected = false;
-        'steps: for step in 0..count {
+        let mut step = 0usize;
+        'steps: loop {
+            if !unlimited && step >= count {
+                break;
+            }
+            let last_step = !unlimited && step + 1 == count;
+            step += 1;
             ensure!(
                 self.active(),
                 "Sign-in, trust, project or saved session changed"
             );
             ensure!(!cancel.load(Ordering::Acquire), "Cancelled");
-            ensure!(Instant::now() < deadline, "Request timed out");
+            ensure!(
+                deadline.is_none_or(|end| Instant::now() < end),
+                "Request timed out"
+            );
             for steer in ui.steer() {
                 self.local.user_words(&steer);
                 request.push_str(&format!("\n{steer}"));
@@ -418,12 +439,13 @@ impl Runtime {
             let stream = matches!(self.channel, "editor" | "interactive");
             let body = self.request(&messages, &schemas, stream);
 
-            let timeout = deadline
-                .saturating_duration_since(Instant::now())
-                .min(
-                    self.p
-                        .seconds("coding", "request_timeout_s", 600., 1., 86400.),
-                );
+            let request_timeout = self
+                .p
+                .seconds("coding", "request_timeout_s", 600., 1., 86400.);
+            let timeout = deadline.map_or(request_timeout, |end| {
+                end.saturating_duration_since(Instant::now())
+                    .min(request_timeout)
+            });
             let response = if self.channel == "interactive" {
                 preview_completion(&self.gateway, body, cancel, timeout, &guard, ui)?
             } else {
@@ -459,7 +481,7 @@ impl Runtime {
                     !text.trim().is_empty(),
                     "The gateway returned an empty answer"
                 );
-                if state.carry_on(&text, None, step + 1 == count, &mut messages) {
+                if state.carry_on(&text, None, last_step, &mut messages) {
                     continue;
                 }
                 match guard.review(&clean(&text)) {
@@ -482,7 +504,7 @@ impl Runtime {
                 }
             }
             ensure!(
-                tools.len() <= max_calls,
+                unlimited || tools.len() <= max_calls,
                 "Too many tool calls in one response"
             );
             messages.push(json!({"role":"assistant","content":text,"tool_calls":tools}));
@@ -506,7 +528,7 @@ impl Runtime {
                 if !stopped && Turn::counts_call(name, self.local.unrestricted_local(name)) {
                     calls += 1;
                 }
-                if calls > max_calls {
+                if !unlimited && calls > max_calls {
                     anyhow::bail!("Tool call limit reached");
                 }
                 let mut args = call["function"]["arguments"]
@@ -522,10 +544,11 @@ impl Runtime {
                     .and_then(|s| s.as_integer())
                     .unwrap_or(180)
                     .clamp(1, 3600);
-                self.local.set_timeout(
-                    Duration::from_secs(timeout as u64)
-                        .min(deadline.saturating_duration_since(Instant::now())),
-                );
+                let shell_timeout = Duration::from_secs(timeout as u64);
+                self.local
+                    .set_timeout(deadline.map_or(shell_timeout, |end| {
+                        shell_timeout.min(end.saturating_duration_since(Instant::now()))
+                    }));
                 let tool_started = Instant::now();
                 if self.channel == "editor" && name != "no_action" {
                     ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.access && self.local.allowed()}));
@@ -538,7 +561,7 @@ impl Runtime {
                     denial("duplicate")
                 } else if name == "no_action" {
                     if let Some(reply) = explicit_answer(&args, tools.len()) {
-                        if state.carry_on(reply, Some(uid), step + 1 == count, &mut messages) {
+                        if state.carry_on(reply, Some(uid), last_step, &mut messages) {
                             continue 'steps;
                         }
                         match guard.review(&clean(reply)) {

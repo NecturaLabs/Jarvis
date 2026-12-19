@@ -20,13 +20,112 @@ pub(crate) fn clean(s: &str) -> String {
 }
 
 pub(crate) fn credential(s: &str) -> bool {
-    static INPUT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?:^|[|;&\n])\s*!?\s*(?:[^\s|;&]*/)?sudo\b[^\n|;&]*?\s(?:--stdin\b|-[a-zA-Z]*S)",
-        )
-        .unwrap()
+    static SUDO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:^|[|;&\n])\s*!?\s*(?:[^\s|;&]*/)?sudo(?:\s|$)([^\n|;&]*)").unwrap()
     });
-    INPUT.is_match(s)
+    static PASSWORD_OPTION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:^|\s)(?:--stdin\b|-[a-zA-Z]*S)").unwrap());
+    static ENV_ASSIGN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z_0-9]*=").unwrap());
+    const SHORT_VALUE: &[u8] = b"aCDghpRrtTUu";
+    const LONG_VALUE: &[&str] = &[
+        "--auth-type",
+        "--chdir",
+        "--chroot",
+        "--close-from",
+        "--command-timeout",
+        "--group",
+        "--host",
+        "--other-user",
+        "--prompt",
+        "--role",
+        "--type",
+        "--user",
+    ];
+    fn split_posix(input: &str) -> Option<Vec<String>> {
+        let mut words = Vec::new();
+        let mut buf = String::new();
+        let mut started = false;
+        let mut quote: Option<char> = None;
+        for ch in input.chars() {
+            if let Some(q) = quote {
+                if ch == q {
+                    quote = None;
+                } else {
+                    buf.push(ch);
+                }
+                continue;
+            }
+            if matches!(ch, '\'' | '"') {
+                quote = Some(ch);
+                started = true;
+                continue;
+            }
+            if ch.is_whitespace() {
+                if started {
+                    words.push(std::mem::take(&mut buf));
+                    started = false;
+                }
+                continue;
+            }
+            started = true;
+            buf.push(ch);
+        }
+        if quote.is_some() {
+            return None;
+        }
+        if started {
+            words.push(buf);
+        }
+        Some(words)
+    }
+    fn sudo_stdin(args: &str) -> bool {
+        if args
+            .chars()
+            .any(|c| matches!(c, '$' | '`' | '<' | '>' | '(' | ')' | '\\'))
+        {
+            return PASSWORD_OPTION.is_match(args);
+        }
+        let Some(words) = split_posix(args) else {
+            return PASSWORD_OPTION.is_match(args);
+        };
+        let mut iter = words.into_iter();
+        while let Some(word) = iter.next() {
+            if ENV_ASSIGN.is_match(&word) {
+                continue;
+            }
+            if !word.starts_with('-') || matches!(word.as_str(), "-" | "--") {
+                break;
+            }
+            if word.starts_with("--") {
+                let (name, has_eq) = match word.split_once('=') {
+                    Some((n, _)) => (n, true),
+                    None => (word.as_str(), false),
+                };
+                if name == "--stdin" {
+                    return true;
+                }
+                if LONG_VALUE.contains(&name) && !has_eq {
+                    let _ = iter.next();
+                }
+                continue;
+            }
+            for (index, &flag) in word.as_bytes()[1..].iter().enumerate() {
+                if flag == b'S' {
+                    return true;
+                }
+                if SHORT_VALUE.contains(&flag) {
+                    if index == word.len() - 2 {
+                        let _ = iter.next();
+                    }
+                    break;
+                }
+            }
+        }
+        false
+    }
+    SUDO.captures_iter(s)
+        .any(|c| c.get(1).is_some_and(|m| sudo_stdin(m.as_str())))
 }
 
 pub(crate) fn masked(s: &str) -> String {

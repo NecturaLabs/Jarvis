@@ -481,12 +481,17 @@ fn cancellation_leaves_uncertain_receipt_across_restart() {
     assert_eq!(r["uncertain"], true);
     assert_eq!(r["tool_outcome"]["started"], true);
     drop(l);
-    let mut l = f.local("ask", false);
+    let mut l = f.local("yolo", false);
     assert_eq!(l.recovery()["uncertain"], 1);
-    assert_eq!(
-        call(&mut l, "run_command", json!({"command":"echo no"}))["reason"],
-        "unresolved_action"
+    assert!(
+        l.interrupted_changes().contains("marker")
+            || l.interrupted_changes().contains("observed paths")
     );
+    assert_eq!(
+        call(&mut l, "run_command", json!({"command":"echo retry"}))["ok"],
+        true
+    );
+    assert_eq!(l.recovery()["uncertain"], 1);
 }
 
 #[test]
@@ -529,18 +534,14 @@ fn restart_reconciles_only_matching_pending_edits_and_never_replays() {
         assert_eq!(resumed.recovery()["pending"], if changed { 1 } else { 0 });
         call(&mut resumed, "read_file", json!({"path":"code"}));
         let outcome = call(&mut resumed, "write_file", append);
-        assert_eq!(
-            outcome["reason"],
-            if changed {
-                "unresolved_action"
-            } else {
-                "already_recorded"
-            }
-        );
-        assert_eq!(
-            fs::read_to_string(path).unwrap(),
-            if changed { "external" } else { "old more" }
-        );
+        if changed {
+            assert_eq!(outcome["ok"], true);
+            assert_eq!(resumed.recovery()["pending"], 1);
+            assert_eq!(fs::read_to_string(path).unwrap(), "external more");
+        } else {
+            assert_eq!(outcome["reason"], "already_recorded");
+            assert_eq!(fs::read_to_string(path).unwrap(), "old more");
+        }
     }
 }
 
@@ -1167,4 +1168,62 @@ fn private_snapshots_accept_non_text_data_at_chunk_boundaries() {
         .publish("attachment", false)
         .unwrap();
     assert_eq!(dir.read("attachment", bytes.len()).unwrap().0, bytes);
+}
+
+#[test]
+fn sudo_credential_input_distinguishes_program_flags_and_yolo_hides_output() {
+    assert!(!jarvis_local::credential_input("sudo pacman -Syu"));
+    assert!(!jarvis_local::credential_input("sudo -u root pacman -Syu"));
+    assert!(!jarvis_local::credential_input(
+        "sudo --user root pacman -Syu"
+    ));
+    assert!(!jarvis_local::credential_input("sudo -- pacman -Syu"));
+    assert!(jarvis_local::credential_input("echo pw | sudo -S id"));
+    assert!(jarvis_local::credential_input("sudo -u root -S id"));
+    assert!(jarvis_local::credential_input("sudo --stdin id"));
+    assert!(jarvis_local::credential_input("sudo -nS id"));
+    assert!(jarvis_local::credential_input("sudo -S $FOO"));
+    assert!(jarvis_local::credential_input("sudo --stdin < /dev/null"));
+    assert!(jarvis_local::credential_input("echo pw | sudo -S $(true)"));
+    assert!(jarvis_local::credential_input("sudo -nS 'unclosed"));
+
+    let f = Fixture::new();
+    let mut ask = f.local("ask", false);
+    assert_eq!(
+        call(
+            &mut ask,
+            "run_command",
+            json!({"command":"echo pw | sudo -S true"})
+        )["reason"],
+        "credential_input"
+    );
+    let mut editor = f.local("yolo", true);
+    assert_eq!(
+        call(
+            &mut editor,
+            "run_command",
+            json!({"command":"echo pw | sudo -S true"})
+        )["reason"],
+        "credential_input"
+    );
+    let mut yolo = f.local("yolo", false);
+    assert_eq!(
+        call(
+            &mut yolo,
+            "run_command",
+            json!({"command":"sudo -S true","mode":"check"})
+        )["reason"],
+        "credential_input"
+    );
+    let mut yolo_shell = f.local("yolo", false);
+    let hidden = call(
+        &mut yolo_shell,
+        "run_command",
+        json!({"command":"true; sudo -S --version"}),
+    );
+    assert_ne!(hidden["reason"], "credential_input");
+    assert_eq!(
+        hidden["text"],
+        "Shell output hidden: possible password input."
+    );
 }

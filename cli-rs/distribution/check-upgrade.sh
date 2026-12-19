@@ -5,6 +5,9 @@ target=${1:?supply the runner target triple}
 dist=${2:?supply the fixture distribution directory}
 work=$(mktemp -d)
 trap 'rm -rf -- "${work}"' EXIT
+if [[ ${target} != *-windows-msvc ]]; then
+  work=$(cd -P -- "${work}" && pwd -P)
+fi
 export HOME="${work}/home"
 export XDG_STATE_HOME="${HOME}/state" XDG_CONFIG_HOME="${HOME}/config" XDG_CACHE_HOME="${HOME}/cache"
 mkdir -p "${XDG_STATE_HOME}/jarvis/sessions" "${XDG_CACHE_HOME}/jarvis/vad"

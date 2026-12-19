@@ -414,18 +414,36 @@ fn editor_distinguishes_gateway_limits_and_busy_without_leaking_details() {
 #[test]
 fn agent_limit_keeps_the_public_failed_outcome() {
     let (tmp, mut command, socket) = fixture();
-    let settings = tmp.path().join("config/jarvis");
+    let settings = tmp.path().join("config").join("jarvis");
     fs::create_dir_all(&settings).unwrap();
     fs::write(settings.join("config.toml"), "[chat]\nmax_steps=1\n").unwrap();
-    let server = serve(socket, vec![call("list_files", json!({}))]);
+    let server = serve(
+        socket,
+        vec![
+            call("list_files", json!({})),
+            json!({"role":"assistant","content":"The directory is empty."}),
+        ],
+    );
     let output = command
         .args(["--agent", "-p", "check this directory"])
         .output()
         .unwrap();
     let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(server.join().unwrap().len(), 2);
+    assert_eq!(answer["outcome"], "completed", "{answer}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn editor_limit_still_stops_at_max_steps() {
+    let (tmp, client, socket) = fixture();
+    let settings = tmp.path().join("config").join("jarvis");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(settings.join("config.toml"), "[chat]\nmax_steps=1\n").unwrap();
+    let server = serve(socket, vec![call("list_files", json!({}))]);
+    let events = editor_turn(client);
     assert_eq!(server.join().unwrap().len(), 1);
-    assert_eq!(answer["outcome"], "failed");
-    assert_eq!(output.status.code(), Some(1));
+    assert!(events.iter().any(|v| v["error"].is_object()));
 }
 
 #[test]
@@ -788,9 +806,9 @@ fn public_receipts_separate_tool_status_from_audit_details() {
 #[test]
 fn native_purge_reports_only_removed_directories_and_keeps_shared_state() {
     let (tmp, client, _socket) = fixture();
-    let state = tmp.path().join("state/jarvis");
+    let state = tmp.path().join("state").join("jarvis");
     let sessions = state.join("sessions");
-    let vad = tmp.path().join("cache/jarvis/vad");
+    let vad = tmp.path().join("cache").join("jarvis").join("vad");
     let auth = state.join("tester-auth.json");
     let before = fs::read(&auth).unwrap();
     for folder in [&sessions, &vad] {

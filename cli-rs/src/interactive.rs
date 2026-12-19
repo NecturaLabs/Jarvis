@@ -234,7 +234,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         .setting("chat", "toolbar")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let initial = json!({"version":env!("CARGO_PKG_VERSION"),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"],"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
+    let initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"],"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
     let (events, input) = mpsc::channel::<Value>();
     let (relay, rx) = mpsc::channel();
     let (tx, display) = mpsc::channel();
@@ -519,7 +519,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             if j["unresolved"] == 0 {
                 ui.notice("No unresolved actions in this session.");
             } else {
-                ui.notice(format!("Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Commands and checks are blocked in this session. Inspect the results independently.",j["pending"],j["uncertain"],field(&j,"summary")));
+                ui.notice(format!("Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Jarvis can inspect the result, clean up partial changes and retry as needed.",j["pending"],j["uncertain"],field(&j,"summary")));
             }
         }
         "/compact" if rt.conv.turns().len() <= 1 => {

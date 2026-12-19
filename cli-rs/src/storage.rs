@@ -14,6 +14,9 @@ pub fn redacted(text: &str) -> String {
     static MASK: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
         Regex::new(r"(?is)-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END[A-Z0-9 ]*PRIVATE KEY-----|$)|\b(?:\w*token|api[_-]?key|password|secret)=[^/\\\s]+|\bbearer +[A-Za-z0-9._~+/-]{16,}=*|(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-)[a-z0-9_-]{10,}|A[KS]IA[0-9A-Z]{16}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|://[^\s:/@]+:[^\s/@]+@").unwrap()
     });
+    if jarvis_local::credential_input(text) {
+        return "[redacted]".into();
+    }
     MASK.replace_all(text, "[redacted]")
         .chars()
         .filter(|&c| !c.is_control() || matches!(c, '\n' | '\t'))
@@ -34,22 +37,25 @@ pub fn canonical(folder: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 pub fn lock(path: &Path) -> Result<File> {
-    private_dir(path.parent().context("Missing lock directory")?)?;
-    ensure!(!path.is_symlink(), "Invalid state lock");
-    let mut options = OpenOptions::new();
-    options.write(true);
+    let parent = path.parent().context("Missing lock directory")?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("Invalid lock filename")?;
+    private_dir(parent)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = options.create(true).mode(0o600).open(path)?;
-        file.try_lock()
-            .context("Another client is updating this profile")?;
-        Ok(file)
+        jarvis_local::ProfileDir::open(parent, true)?
+            .lock_file(name)
+            .context("Another client is updating this profile")
     }
     #[cfg(windows)]
     {
+        let _ = name;
+        ensure!(!path.is_symlink(), "Invalid state lock");
         use std::os::windows::fs::OpenOptionsExt;
-        Ok(options
+        Ok(OpenOptions::new()
+            .write(true)
             .create_new(true)
             .share_mode(0)
             .custom_flags(0x04000000)
@@ -319,5 +325,12 @@ mod tests {
         assert!(approval_text(&action).is_none());
         action["new"] = json!("x".repeat(32769));
         assert!(approval_text(&action).is_none());
+    }
+
+    #[test]
+    fn redacted_masks_sudo_stdin_without_flagging_downstream_program_flags() {
+        assert_eq!(redacted("sudo pacman -Syu"), "sudo pacman -Syu");
+        assert_eq!(redacted("echo pw | sudo -S true"), "[redacted]");
+        assert_eq!(redacted("sudo -S $SECRET"), "[redacted]");
     }
 }

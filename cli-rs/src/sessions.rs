@@ -99,14 +99,14 @@ const OWNER_PREFIX: &str = "# jarvis-owner ";
 fn eligible_input(text: &str) -> bool {
     static SENSITIVE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(concat!(
-        r"(?:^|[|;&\n])\s*!?\s*(?:[^\s|;&]*/)?sudo\b[^\n|;&]*?\s(?:--stdin\b|-[a-zA-Z]*S)",
-        r"|(?i:\b(?:\w*token|api[_-]?key|password|secret)\s*[:=]|\bbearer\s+\S+|data:(?:image|video)/)",
+        r"(?i:\b(?:\w*token|api[_-]?key|password|secret)\s*[:=]|\bbearer\s+\S+|data:(?:image|video)/)",
         r"|\[Image #|\[Video #|\[Pasted text #|\[redacted\]|[\u202a-\u202e\u2066-\u2069]"
     )).unwrap()
     });
     !text.trim().is_empty()
         && text.chars().nth(500).is_none()
         && text.lines().nth(5).is_none()
+        && !jarvis_local::credential_input(text)
         && !SENSITIVE.is_match(text)
         && storage::redacted(text) == text
 }
@@ -478,7 +478,7 @@ impl Conversation {
         let project = folder_id(folder)?;
         c.meta =
             json!({"version":1,"owner":scope,"project":project,"trusted":trusted,"effort":effort});
-        let dir = p.state.join("sessions/editor");
+        let dir = p.state.join("sessions").join("editor");
         let _lock = session_lock(p)?;
         ensure!(c.current_owner(p), "Editor session scope changed");
         ProfileDir::open(&p.state.join("sessions"), true)?.restrict()?;
@@ -919,7 +919,7 @@ mod tests {
         let (root, mut p, owner) = fixture()?;
         let open = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
         let closed = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
-        let dir = p.state.join("sessions/editor");
+        let dir = p.state.join("sessions").join("editor");
         let saved = closed.path(&dir);
         let sid = closed.sid.clone();
         drop(closed);
@@ -939,7 +939,7 @@ mod tests {
     fn editor_expiry_can_be_disabled() -> Result<()> {
         let (root, mut p, owner) = fixture()?;
         let c = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
-        let dir = p.state.join("sessions/editor");
+        let dir = p.state.join("sessions").join("editor");
         let sid = c.sid.clone();
         let saved = c.path(&dir);
         drop(c);
@@ -1019,7 +1019,7 @@ mod tests {
     #[test]
     fn editor_keeps_the_latest_two_hundred() -> Result<()> {
         let (root, p, owner) = fixture()?;
-        let dir = p.state.join("sessions/editor");
+        let dir = p.state.join("sessions").join("editor");
         let c = Conversation::editor(&p, root.path(), "low", None, &owner, false)?;
         let meta = dir.join(format!("{}.json", c.sid));
         let saved = c.path(&dir);

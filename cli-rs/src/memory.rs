@@ -640,13 +640,9 @@ fn same(text: &str) -> String {
 }
 
 fn secret(text: &str) -> Option<&'static str> {
-    static INPUT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:^|[|;&])\s*!?\s*(?:[^\s|;&]*/)?sudo\b[^|;&]*?\s(?:--stdin\b|-[a-zA-Z]*S)")
-            .unwrap()
-    });
     static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_=-]{32,}").unwrap());
     static CARD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d(?:[ -]?\d){12,18}").unwrap());
-    if storage::redacted(text) != text || INPUT.is_match(text) {
+    if storage::redacted(text) != text || jarvis_local::credential_input(text) {
         return Some("it holds a key, a token or a password in an address");
     }
     if CODE.find_iter(text).any(|m| {

@@ -132,11 +132,30 @@ fn windows_open(path: &Path, dir: bool) -> io::Result<File> {
     Ok(file)
 }
 
+/// On macOS, `/var`, `/tmp`, and `/etc` are SIP-protected root links to `/private/*`.
+/// Resolve only those system-owned root prefixes so component-by-component `O_NOFOLLOW`
+/// still rejects every user-writable symlink underneath.
+#[cfg(target_os = "macos")]
+fn system_root(path: &Path) -> PathBuf {
+    for link in ["/var", "/tmp", "/etc"] {
+        if let Ok(rest) = path.strip_prefix(link) {
+            return Path::new("/private")
+                .join(link.trim_start_matches('/'))
+                .join(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
 impl Dir {
     pub fn open(path: &Path, create: bool) -> io::Result<Self> {
         if !path.is_absolute() {
             return Err(invalid());
         }
+        #[cfg(target_os = "macos")]
+        let resolved = system_root(path);
+        #[cfg(target_os = "macos")]
+        let path = resolved.as_path();
         let mut prefix = PathBuf::new();
         let mut file = None;
         #[cfg(windows)]
