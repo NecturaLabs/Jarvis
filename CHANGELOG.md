@@ -6,7 +6,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ## [Unreleased]
 
+### Added
+
+- Sandboxed Jarvis Web accounts can host workspace folders as public or private links
+  (`/sites/<id>/`) from the new Sites view, served under a sandboxed CSP and metered against
+  the account's hourly download limit.
+- ACP editor sessions expose a `mode` config option (`coding` and `planning`) that switches
+  between full and read-only project tools and persists across session reloads.
+
 ### Changed
+
+- The Python CLI and ACP reuse an authenticated WebSocket for model steps. Older
+  gateways still work over HTTP. Terminal progress distinguishes a new model step
+  from a retry.
 
 - Web Bash commands proposed from file or command output keep workspace write access; only
   network access stays disconnected. The exact-command-only rule from the previous change is gone.

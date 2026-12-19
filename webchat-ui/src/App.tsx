@@ -15,6 +15,7 @@ import {
   WhitelistDialog,
 } from "@/components/Dialogs";
 import { ArtifactsView } from "@/components/ArtifactsView";
+import { SitesView } from "@/components/SitesView";
 import { FilesView } from "@/components/FilesView";
 import { GateView, type GateMode } from "@/components/GateView";
 import { Header } from "@/components/Header";
@@ -659,7 +660,9 @@ export function App() {
       ? "Workspace files"
       : activeView === "artifacts"
         ? "Artifacts"
-        : activeView === "memory"
+        : activeView === "sites"
+          ? "Sites"
+          : activeView === "memory"
           ? "Memory"
           : activeView === "voices"
             ? "Voices"
@@ -697,6 +700,8 @@ export function App() {
         : "Workspace files · Jarvis Chat";
     } else if (activeView === "artifacts") {
       baseTitle = "Artifacts · Jarvis Chat";
+    } else if (activeView === "sites") {
+      baseTitle = "Sites · Jarvis Chat";
     } else if (activeView === "memory") {
       baseTitle = "Memory · Jarvis Chat";
     } else if (activeView === "voices") {
@@ -1450,7 +1455,9 @@ export function App() {
   const changeView = React.useCallback(
     (next: ActiveView) => {
       const allowed: ActiveView =
-        (next === "files" || next === "artifacts") && !profile?.sandbox ? "chat" : next;
+        (next === "files" || next === "artifacts" || next === "sites") && !profile?.sandbox
+          ? "chat"
+          : next;
       if (activeView === "voices" && allowed !== "voices") stopAudio();
       setActiveView(allowed);
       if (allowed === "files") void loadWorkspaceDir(filesPath);
@@ -3331,6 +3338,8 @@ export function App() {
         {activeView === "artifacts" ? (
           <ArtifactsView api={api} onExpandVisual={expandVisual} />
         ) : null}
+
+        {activeView === "sites" ? <SitesView api={api} /> : null}
 
         {activeView === "memory" ? (
           <MemoryView

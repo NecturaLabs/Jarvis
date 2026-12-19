@@ -149,10 +149,16 @@ shell or direct check, `changes` counts observed paths and `incomplete` flags ga
 A verified `exit` in `checks` confirms only the direct process exit code. Check
 that the intended tests ran and covered the change.
 
-If the CLI cannot connect, it retries up to twice within the request
-deadline. The interactive terminal shows each attempt. The gateway can also signal that a model call never
-started. Jarvis does not retry a broken reply stream, a request with unknown
-delivery or a rate limit.
+The Python terminal and `jarvis acp` send model steps over one authenticated WebSocket
+per active session. Long idle periods, sign-in changes, and dropped connections can
+require a new socket. Older gateways without the WebSocket route still work over HTTP.
+Local tools and ACP messages between the editor and CLI are unchanged.
+
+The interactive terminal shows **Requesting model output** when a model step starts, including
+after a tool runs. This does not mean the previous step failed. **Retrying Jarvis request** means
+a connection attempt failed or the gateway confirmed the model call never started. Jarvis retries
+at most twice within the request deadline. It does not retry a broken reply stream, a request with
+unknown delivery or a rate limit.
 
 Between requests, use `/compact` to summarize earlier turns in the same session.
 Jarvis keeps the latest exchange intact and saves the summary for `/resume`.

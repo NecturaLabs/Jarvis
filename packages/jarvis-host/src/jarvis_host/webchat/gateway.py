@@ -21,7 +21,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
 from jarvis.client.research import ROUTES as WEB_ROUTES
@@ -68,6 +68,48 @@ STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
     "paused": (HTTPStatus.FORBIDDEN, "paused", PAUSED),
 }
 _MODEL_KEYS = ("status", "context_length", "vision")
+
+
+type Refusal = tuple[int, dict[str, object], tuple[tuple[str, str], ...]]
+
+
+class CompletionExchange(Protocol):
+    """Model input and output shared by HTTP and the native CLI socket."""
+
+    def gone(self) -> bool:
+        """Return whether the client left while waiting."""
+        ...
+
+    def read_json(self) -> dict[str, Any]:
+        """Read a request body."""
+        ...
+
+    def answer(self, status: int, data: object, extra: tuple[tuple[str, str], ...] = ()) -> None:
+        """Send a complete result or refusal."""
+        ...
+
+    def head(
+        self,
+        status: int,
+        extra: tuple[tuple[str, str], ...] = (),
+        *,
+        length: int | None = None,
+        kind: str = "application/json",
+    ) -> None:
+        """Begin a result with response metadata."""
+        ...
+
+    def write(self, data: bytes) -> None:
+        """Send the body of a non-streaming response."""
+        ...
+
+    def chunk(self, data: bytes) -> None:
+        """Send one piece of a streaming result."""
+        ...
+
+    def end(self) -> None:
+        """Finish a streamed result."""
+        ...
 
 
 def bearer(headers: Message) -> str:
@@ -194,20 +236,9 @@ class Gateway:
         if exchange.path not in GATEWAY_ROUTES or wanted != exchange.method:
             exchange.answer(HTTPStatus.NOT_FOUND, error("No such route.", "not_found"))
             return
-        computer = self.devices.check(bearer(exchange.headers))
-        if computer is None:
-            exchange.answer(
-                HTTPStatus.UNAUTHORIZED,
-                error("Sign in again with jarvis login.", "invalid_token"),
-                (("WWW-Authenticate", 'Bearer error="invalid_token"'),),
-            )
-            return
-        state = standing(computer.profile)
-        if state != "ok":
-            if state == "revoked":
-                self.devices.revoke(computer.id)
-            status, kind, words = STANDING_REFUSALS[state]
-            exchange.answer(status, error(words, kind))
+        computer = self.authorize(bearer(exchange.headers), standing)
+        if isinstance(computer, tuple):
+            exchange.answer(*computer)
             return
         used = self.usage.usage(computer.profile)
         if exchange.path == USAGE:
@@ -219,15 +250,44 @@ class Gateway:
         else:
             self._dispatch(exchange, computer, used)
 
+    def authorize(self, access: str, standing: Callable[[str], Standing]) -> Computer | Refusal:
+        """Apply the same device and account gate to each HTTP or socket request."""
+        computer = self.devices.check(access)
+        if computer is None:
+            return (
+                HTTPStatus.UNAUTHORIZED,
+                error("Sign in again with jarvis login.", "invalid_token"),
+                (("WWW-Authenticate", 'Bearer error="invalid_token"'),),
+            )
+        state = standing(computer.profile)
+        if state == "ok":
+            return computer
+        if state == "revoked":
+            self.devices.revoke(computer.id)
+        status, kind, words = STANDING_REFUSALS[state]
+        return status, error(words, kind), ()
+
+    def complete_socket(
+        self, exchange: CompletionExchange, access: str, standing: Callable[[str], Standing]
+    ) -> None:
+        """Revalidate identity and quota before using the ordinary completion path."""
+        computer = self.authorize(access, standing)
+        if isinstance(computer, tuple):
+            exchange.answer(*computer)
+            return
+        used = self.usage.usage(computer.profile)
+        if refused := self._refusal(used):
+            exchange.answer(*refused)
+            return
+        self._complete(exchange, computer, used)
+
     def _dispatch(self, exchange: Exchange, computer: Computer, used: Usage) -> None:
         if exchange.path in WEB_ROUTES:
             self.research.serve(exchange)
         else:
             self._complete(exchange, computer, used)
 
-    def _refusal(
-        self, used: Usage
-    ) -> tuple[int, dict[str, object], tuple[tuple[str, str], ...]] | None:
+    def _refusal(self, used: Usage) -> Refusal | None:
         blocking = used.blocking()
         if blocking is None:
             return None
@@ -291,7 +351,7 @@ class Gateway:
             sent.pop("stream_options", None)
         return sent
 
-    def _complete(self, exchange: Exchange, computer: Computer, used: Usage) -> None:
+    def _complete(self, exchange: CompletionExchange, computer: Computer, used: Usage) -> None:
         try:
             body = self.prepared(exchange.read_json())
         except ValueError, TimeoutError:
@@ -334,7 +394,7 @@ class Gateway:
 
     def _forward(
         self,
-        exchange: Exchange,
+        exchange: CompletionExchange,
         body: dict[str, Any],
         extra: tuple[tuple[str, str], ...],
         count: Callable[[Spent], None],
@@ -372,7 +432,7 @@ class Gateway:
         exchange.write(content)
 
     @staticmethod
-    def _passed(exchange: Exchange, answer: Relayed) -> bool:
+    def _passed(exchange: CompletionExchange, answer: Relayed) -> bool:
         """Answer for Strata when it refused; return whether the answer is a success to relay."""
         if not answer.failed:
             return True
@@ -391,7 +451,7 @@ class Gateway:
 
     def _relay_stream(
         self,
-        exchange: Exchange,
+        exchange: CompletionExchange,
         body: dict[str, Any],
         answer: Relayed,
         extra: tuple[tuple[str, str], ...],
@@ -404,21 +464,17 @@ class Gateway:
         """
         if not self._passed(exchange, answer):
             return
-        exchange.head(answer.status, extra, kind="text/event-stream")
-        noted: list[Spent] = []
-        pieces = [0]
+        tally = _Tally(count, [], [0])
         try:
-            _pass_on(exchange, answer, _Tally(count, noted, pieces))
-            if not noted:
-                count(_counted_guess(body, pieces[0]))
-                noted.append(Spent())
+            exchange.head(answer.status, extra, kind="text/event-stream")
+            _pass_on(exchange, answer, tally)
+            tally.finish(body)
             exchange.end()
         except OSError:  # the computer left: closing the stream stops the reply on Strata's side
             LOG.info("a computer left during its gateway call")
         except RelayError:
             LOG.warning("the model server's stream broke during a gateway call")
-        if not noted:
-            count(_counted_guess(body, pieces[0]))
+        tally.finish(body)
 
 
 @dataclass(frozen=True, slots=True)
@@ -429,8 +485,14 @@ class _Tally:
     noted: list[Spent]
     pieces: list[int]
 
+    def finish(self, body: dict[str, Any]) -> None:
+        """Charge a partial reply once when Strata did not report usage."""
+        if not self.noted:
+            self.count(_counted_guess(body, self.pieces[0]))
+            self.noted.append(Spent())
 
-def _pass_on(exchange: Exchange, answer: Relayed, tally: _Tally) -> None:
+
+def _pass_on(exchange: CompletionExchange, answer: Relayed, tally: _Tally) -> None:
     """Send each line of Strata's stream on, counting its cost before the line that reports it."""
     for line in answer.lines():
         usage, piece = _event(line)
