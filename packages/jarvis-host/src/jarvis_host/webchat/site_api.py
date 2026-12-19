@@ -2,7 +2,9 @@
 
 Owner routes (`/api/sites*`) require an admitted Jarvis web session and act only on folders in the
 account's own workspace. Public routes (`/sites/<site_id>/…`) serve any visitor for public sites
-and only the owner for private ones; each visit is counted for the owner's Sites view.
+and only the owner for private ones, with a sandboxed Content-Security-Policy (no
+`allow-same-origin`) so hosted pages cannot access the Jarvis web origin or cookies. Each served
+response is metered against the owner's download transfer limit and counted for the Sites view.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import html
 import re
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from jarvis_host.webchat import workspace_api
 from jarvis_host.webchat.artifact_api import ViewReply
@@ -24,6 +26,8 @@ from jarvis_host.webchat.workspaces import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from jarvis_host.webchat.auth import Identity
     from jarvis_host.webchat.server import Site as ServerSite
     from jarvis_host.webchat.site_store import SiteStore
@@ -35,6 +39,11 @@ OWNER_WRITES: Final = frozenset({"/api/sites/create", "/api/sites/update", "/api
 _SITE_ID: Final = re.compile(SITE_ID)
 _TITLE_MAX: Final = 200
 _TEXT: Final = "text/plain; charset=utf-8"
+_HTML: Final = "text/html; charset=utf-8"
+_LISTING_CSP: Final = (
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; "
+    "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
 _CONTENT_TYPES: Final[dict[str, str]] = {
     ".html": "text/html; charset=utf-8",
     ".htm": "text/html; charset=utf-8",
@@ -65,6 +74,23 @@ def store_for(site: ServerSite) -> SiteStore:
     return site.site_store()
 
 
+def _site_csp(site: ServerSite, site_id: str) -> str:
+    """Sandboxed CSP for a hosted site: opaque origin, assets scoped to this site only."""
+    origin = (site.origin or "").rstrip("/")
+    source = f"{origin}{PUBLIC_PREFIX}{site_id}/" if origin else "'none'"
+    return (
+        "sandbox allow-scripts allow-popups allow-downloads; "
+        "default-src 'none'; "
+        f"script-src 'unsafe-inline' {source}; "
+        f"style-src 'unsafe-inline' {source}; "
+        f"img-src data: blob: {source}; "
+        f"font-src {source}; "
+        f"media-src blob: {source}; "
+        f"connect-src {source}; "
+        "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
+
+
 def _entry(site: ServerSite, record: Site) -> dict[str, object]:
     """One site record as the web chat's Sites list entry."""
     store = store_for(site)
@@ -75,7 +101,7 @@ def _entry(site: ServerSite, record: Site) -> dict[str, object]:
         "visibility": record.visibility,
         "url": f"{PUBLIC_PREFIX}{record.site_id}/",
         "views_today": store.views_today(record.site_id),
-        "created": record.created,
+        "created_at": record.created,
     }
 
 
@@ -133,18 +159,8 @@ def create_site(site: ServerSite, profile: str, body: dict[str, object]) -> work
     visibility = _visibility(body)
     if isinstance(visibility, workspace_api.Answer):
         return visibility
-    store = store_for(site)
-    existing = next(
-        (row for row in store.list_for(profile) if row.rel == rel),
-        None,
-    )
-    if existing is not None:
-        return workspace_api.Answer(
-            HTTPStatus.OK,
-            {"site": _entry(site, existing)},
-        )
     try:
-        record = store.create(
+        record = store_for(site).create(
             profile=profile,
             rel=rel,
             title=title.strip()[:_TITLE_MAX],
@@ -224,7 +240,7 @@ def public_get(site: ServerSite, path: str, *, web_user: Identity | None) -> Vie
     if not path.startswith(PUBLIC_PREFIX):
         return None
     remainder = path[len(PUBLIC_PREFIX) :]
-    site_id, _, rest = remainder.partition("/")
+    site_id, sep, rest = remainder.partition("/")
     if not _SITE_ID.fullmatch(site_id):
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
     record = store_for(site).get(site_id)
@@ -232,8 +248,12 @@ def public_get(site: ServerSite, path: str, *, web_user: Identity | None) -> Vie
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
     if record.visibility == "private" and (web_user is None or web_user.profile != record.profile):
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
-    store_for(site).note_view(record.site_id)
-    return _serve_file(site, record, site_id, rest)
+    if not sep:
+        return _redirect(f"{PUBLIC_PREFIX}{site_id}/")
+    reply = _serve_file(site, record, site_id, rest)
+    if reply.status == HTTPStatus.OK:
+        store_for(site).note_view(record.site_id)
+    return reply
 
 
 def _view(status: HTTPStatus, message: str) -> ViewReply:
@@ -245,6 +265,46 @@ def _mime_for(name: str) -> str:
     return _CONTENT_TYPES.get(f".{ext}", "application/octet-stream")
 
 
+def _charge(site: ServerSite, profile: str, size: int) -> ViewReply | None:
+    """Charge `size` bytes against the owner's hourly download quota."""
+    refused = workspace_api.Meter(site.usage_store(), source="web").charge(
+        profile, "download", size
+    )
+    if refused is None:
+        return None
+    msg = str((refused.body or {}).get("error", "Site unavailable.")).encode("utf-8")
+    return ViewReply(refused.status, _TEXT, msg, extra=refused.extra)
+
+
+def _serve_bytes(site: ServerSite, profile: str, mime: str, data: bytes, csp: str) -> ViewReply:
+    """Charge `data` against the owner's quota and return it under `csp`."""
+    if refused := _charge(site, profile, len(data)):
+        return refused
+    return ViewReply(HTTPStatus.OK, mime, data, extra=(("Content-Security-Policy", csp),))
+
+
+def _serve_directory(
+    site: ServerSite, record: Site, mount: Path, clean: str, rest: str
+) -> ViewReply:
+    """Serve a hosted directory: redirect without trailing slash, index.html, or a listing."""
+    rel = record.rel.strip("/")
+    target = f"{rel}/{clean}" if clean else rel
+    try:
+        listing = list_dir(mount, target)
+    except ValueError, OSError, WorkspaceError:
+        return _view(HTTPStatus.NOT_FOUND, "Site not found.")
+    if clean and not rest.endswith("/"):
+        return _redirect(f"{PUBLIC_PREFIX}{record.site_id}/{quote(clean, safe='/')}/")
+    try:
+        name, data = download_file(mount, f"{target}/index.html", max_bytes=MAX_SITE_BYTES)
+    except ValueError, OSError, WorkspaceTooLargeError:
+        body = _listing_html(record.title, listing).encode("utf-8")
+        return _serve_bytes(site, record.profile, _HTML, body, _LISTING_CSP)
+    return _serve_bytes(
+        site, record.profile, _mime_for(name), data, _site_csp(site, record.site_id)
+    )
+
+
 def _serve_file(site: ServerSite, record: Site, site_id: str, rest: str) -> ViewReply:
     """Read one file from the hosted folder, falling back to index.html or a listing."""
     if site.chat.sandbox is None:
@@ -254,21 +314,18 @@ def _serve_file(site: ServerSite, record: Site, site_id: str, rest: str) -> View
     except WorkspaceError:
         return _view(HTTPStatus.SERVICE_UNAVAILABLE, workspace_api.NOT_MOUNTED)
     rel = record.rel.strip("/")
-    clean = rest.strip("/")
+    clean = unquote(rest).strip("/")
     target = f"{rel}/{clean}" if clean else rel
-    for candidate in (target, f"{target}/index.html"):
-        try:
-            name, data = download_file(mount, candidate, max_bytes=MAX_SITE_BYTES)
-        except ValueError, OSError, WorkspaceTooLargeError:
-            continue
-        return ViewReply(HTTPStatus.OK, _mime_for(name), data)
-    try:
-        listing = list_dir(mount, target)
-    except ValueError, OSError, WorkspaceError:
-        return _view(HTTPStatus.NOT_FOUND, "Site not found.")
     if clean and not rest.endswith("/"):
-        return _redirect(f"{PUBLIC_PREFIX}{site_id}/{clean}/")
-    return ViewReply(HTTPStatus.OK, _TEXT, _listing_html(record.title, listing).encode())
+        try:
+            name, data = download_file(mount, target, max_bytes=MAX_SITE_BYTES)
+        except ValueError, OSError, WorkspaceTooLargeError:
+            pass
+        else:
+            return _serve_bytes(
+                site, record.profile, _mime_for(name), data, _site_csp(site, site_id)
+            )
+    return _serve_directory(site, record, mount, clean, rest)
 
 
 def _redirect(location: str) -> ViewReply:

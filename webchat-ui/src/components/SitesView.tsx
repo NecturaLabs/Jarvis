@@ -247,7 +247,7 @@ export function SitesView({ api }: SitesViewProps) {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
                       <p className="truncate font-mono text-[11px] text-muted-foreground">
-                        {item.title}
+                        {item.path}
                       </p>
                     </div>
                     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">

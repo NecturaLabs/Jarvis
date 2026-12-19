@@ -331,8 +331,8 @@ class GatewayAcpServer:
             if value not in MODES:
                 self._error(key, *_INVALID)
                 return
+            session.save_options(session.effort, mode=value)
             session.set_mode(value)
-            session.save_options(session.effort)
         else:
             self._error(key, *_INVALID)
             return

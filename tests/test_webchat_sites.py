@@ -222,8 +222,12 @@ def test_owner_crud_and_cross_profile_isolation(tmp_path: Path) -> None:
             body = created.json()["site"]
             site_id = body["id"]
             assert body["visibility"] == "public"
+            assert body["path"] == "demo-site"
             assert body["url"] == f"/sites/{site_id}/"
             assert body["views_today"] == 0
+            assert isinstance(body["created_at"], float)
+            assert body["created_at"] > 0
+            assert (tmp_path / "sites.sqlite3").stat().st_mode & 0o777 == 0o600
             again = owner.post("/api/sites/create", json={"path": "demo-site/"})
             assert again.json()["site"]["id"] == site_id
             listed = owner.get("/api/sites").json()["sites"]
@@ -272,9 +276,7 @@ def test_public_site_serves_files_and_listing(tmp_path: Path) -> None:
     with _running(tmp_path) as srv:
         owner_identity = srv.store.session(srv.owner_cookie)
         assert owner_identity is not None
-        owner_profile = owner_identity.profile
-        root = srv.workspaces.mount(owner_profile)
-        folder = root / "portfolio"
+        folder = srv.workspaces.mount(owner_identity.profile) / "portfolio"
         (folder / "assets").mkdir(parents=True, exist_ok=True)
         (folder / "index.html").write_text("<h1>Welcome</h1>", encoding="utf-8")
         (folder / "style.css").write_text("body{}", encoding="utf-8")
@@ -302,9 +304,67 @@ def test_public_site_serves_files_and_listing(tmp_path: Path) -> None:
             assert redirect.headers["location"] == f"/sites/{site_id}/assets/"
             listing = anon.get(f"/sites/{site_id}/assets/")
             assert listing.status_code == 200
+            assert listing.headers["content-type"].startswith("text/html")
             assert "notes.txt" in listing.text
             assert anon.get("/sites/nope-not-valid/").status_code == 404
-        assert srv.site.site_store().views_today(site_id) >= 4
+        # Only 200 OK responses count as views (4 here), not 301s or 404s.
+        assert srv.site.site_store().views_today(site_id) == 4
+
+
+def test_public_site_csp_redirects_and_escaping(tmp_path: Path) -> None:
+    """Hosted sites sandbox CSP, redirect directory roots, decode spaces, and block traversal."""
+    with _running(tmp_path) as srv:
+        owner_identity = srv.store.session(srv.owner_cookie)
+        assert owner_identity is not None
+        root = srv.workspaces.mount(owner_identity.profile)
+        folder = root / "demo"
+        (folder / "docs").mkdir(parents=True, exist_ok=True)
+        (folder / "index.html").write_text("<h1>Hi</h1>", encoding="utf-8")
+        (folder / "docs" / "index.html").write_text("<h2>Docs</h2>", encoding="utf-8")
+        (folder / "my notes.txt").write_text("spaced notes", encoding="utf-8")
+        (root / "outside.txt").write_text("do not leak", encoding="utf-8")
+        with srv.page(srv.owner_cookie) as owner:
+            site_id = owner.post("/api/sites/create", json={"path": "demo"}).json()["site"]["id"]
+        with srv.page() as anon:
+            root_redir = anon.get(f"/sites/{site_id}", follow_redirects=False)
+            assert root_redir.status_code == 301
+            assert root_redir.headers["location"] == f"/sites/{site_id}/"
+            docs_redir = anon.get(f"/sites/{site_id}/docs", follow_redirects=False)
+            assert docs_redir.status_code == 301
+            assert docs_redir.headers["location"] == f"/sites/{site_id}/docs/"
+            page = anon.get(f"/sites/{site_id}/")
+            csp = page.headers["content-security-policy"]
+            assert csp.startswith("sandbox ")
+            assert "allow-same-origin" not in csp
+            assert f"/sites/{site_id}/" in csp
+            spaced = anon.get(f"/sites/{site_id}/my%20notes.txt")
+            assert spaced.status_code == 200
+            assert spaced.text == "spaced notes"
+            assert anon.get(f"/sites/{site_id}/%2e%2e/outside.txt").status_code == 404
+            (folder / "empty").mkdir()
+            listing = anon.get(f"/sites/{site_id}/empty/")
+            assert listing.status_code == 200
+            assert listing.headers["content-type"].startswith("text/html")
+            listing_csp = listing.headers["content-security-policy"]
+            assert listing_csp.startswith("sandbox;")
+            assert "allow-scripts" not in listing_csp
+
+
+def test_public_site_enforces_download_quota(tmp_path: Path) -> None:
+    """Served site bytes count against a non-owner account's hourly download limit."""
+    with _running(tmp_path) as srv:
+        other_identity = srv.store.session(srv.other_cookie)
+        assert other_identity is not None
+        folder = srv.workspaces.mount(other_identity.profile) / "big"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "index.html").write_text("x" * 600, encoding="utf-8")
+        with srv.page(srv.other_cookie) as other:
+            created = other.post("/api/sites/create", json={"path": "big", "title": "Big"})
+            assert created.status_code == 200
+            site_id = created.json()["site"]["id"]
+        with srv.page() as anon:
+            assert anon.get(f"/sites/{site_id}/").status_code == 429
+        assert srv.site.site_store().views_today(site_id) == 0
 
 
 def test_private_site_requires_owner(tmp_path: Path) -> None:

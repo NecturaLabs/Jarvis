@@ -176,15 +176,7 @@ class Session:
         self.lease = creds.lease(self.metadata.path.with_suffix(".lock"))
         journal = self.runtime.gate.journal
         if restore:
-            meta = self.metadata.read_strict()
-            if not meta or any(meta.get(k) != v for k, v in self._binding().items()):
-                raise ValueError
-            if meta.get("effort") not in config.EFFORTS:
-                raise ValueError
-            self.set_effort(meta["effort"])
-            saved_mode = meta.get("mode")
-            if isinstance(saved_mode, str) and saved_mode in MODES:
-                self.set_mode(saved_mode)
+            self._restore_metadata()
         else:
             self.metadata.write({**self._binding(), "effort": self.effort, "mode": self.mode})
             self.runtime.agent.memory.save(self.conversation)
@@ -193,6 +185,19 @@ class Session:
         if restore:
             self.runtime.agent.memory.read(self.conversation)
             self.runtime.agent.memory.last = time.monotonic()
+
+    def _restore_metadata(self) -> None:
+        meta = self.metadata.read_strict()
+        if not meta or any(meta.get(k) != v for k, v in self._binding().items()):
+            raise ValueError
+        if meta.get("effort") not in config.EFFORTS:
+            raise ValueError
+        self.set_effort(meta["effort"])
+        saved_mode = meta.get("mode")
+        if saved_mode is not None:
+            if not isinstance(saved_mode, str) or saved_mode not in MODES:
+                raise ValueError
+            self.set_mode(saved_mode)
 
     def set_effort(self, value: config.Effort) -> None:
         """Use the terminal's coding and reasoning budgets for the next request."""
@@ -270,12 +275,13 @@ class Session:
             },
         }
 
-    def save_options(self, effort: config.Effort) -> None:
+    def save_options(self, effort: config.Effort, *, mode: str | None = None) -> None:
         """Persist only the binding and selection. Permissions are never restored."""
+        selected_mode = self.mode if mode is None else mode
         with creds.locked(self.lock):
             self._check()
             if self.lease is not None:
-                self.metadata.write({**self._binding(), "effort": effort, "mode": self.mode})
+                self.metadata.write({**self._binding(), "effort": effort, "mode": selected_mode})
 
     def _check(self) -> None:
         if not self.valid():

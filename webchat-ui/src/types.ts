@@ -43,6 +43,7 @@ export type ActiveView = "chat" | "install" | "files" | "artifacts" | "sites" | 
 export interface SiteItem {
   id: string;
   title: string;
+  path: string;
   url: string;
   visibility: SiteVisibility;
   views_today: number;

@@ -81,7 +81,8 @@ class HttpHandler(BaseHTTPRequestHandler):
             self.send_header("Transfer-Encoding", "chunked")
             self.send_header("X-Accel-Buffering", "no")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", CSP)
+        if not any(name.lower() == "content-security-policy" for name, _ in extra):
+            self.send_header("Content-Security-Policy", CSP)
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Permissions-Policy", PERMISSIONS)
         self.send_header("Connection", "close")

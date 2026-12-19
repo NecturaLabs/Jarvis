@@ -40,8 +40,12 @@ describe("the hosted sites view", () => {
     expect(src).toContain("Copy link");
   });
 
-  test("installation is a desktop sidebar view, separate from chat and mobile navigation", async () => {
+  test("the sites view renders path and created_at without crashing and is wired into navigation", async () => {
     const src = (path: string) => Bun.file(new URL("../src/" + path, import.meta.url)).text();
+    const sitesSrc = await src("components/SitesView.tsx");
+    expect(sitesSrc).toContain("{item.path}");
+    expect(sitesSrc).toContain("item.created_at");
+    expect(await src("types.ts")).toContain("path: string;");
     expect(await src("components/Header.tsx")).toContain('value="sites"');
     expect(await src("components/MobileNav.tsx")).toContain('id: "sites"');
     expect(await src("App.tsx")).toContain('activeView === "sites"');

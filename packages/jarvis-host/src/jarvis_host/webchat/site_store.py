@@ -2,8 +2,8 @@
 
 Kept in `sites.sqlite3` beside the other webchat state. Each site is a folder inside one
 account's workspace served at `https://…/sites/<site_id>/`; public sites serve anyone with the
-unguessable link, private sites only the owner (their web session or a view-only session).
-Views are counted per day for the owner's Sites view.
+unguessable link, private sites only the owner. Views are counted per day for the owner's Sites
+view.
 """
 
 from __future__ import annotations
@@ -11,8 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import secrets
 import sqlite3
-import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from time import time
 from typing import TYPE_CHECKING
@@ -26,6 +25,25 @@ SITE_ID = r"[A-Za-z0-9_-]{16,48}"
 VISIBILITY = frozenset({"public", "private"})
 BAD_VISIBILITY = "Visibility must be public or private."
 NOT_FOUND = "Site not found."
+
+_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS site (
+        site_id    TEXT PRIMARY KEY,
+        profile    TEXT NOT NULL,
+        rel        TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        visibility TEXT NOT NULL,
+        created    REAL NOT NULL,
+        UNIQUE(profile, rel)
+    )""",
+    "CREATE INDEX IF NOT EXISTS site_owner ON site(profile)",
+    """CREATE TABLE IF NOT EXISTS site_view (
+        site_id TEXT NOT NULL REFERENCES site(site_id) ON DELETE CASCADE,
+        day     INTEGER NOT NULL,
+        views   INTEGER NOT NULL
+    )""",
+    "CREATE UNIQUE INDEX IF NOT EXISTS site_view_day ON site_view(site_id, day)",
+)
 
 
 class SiteError(ValueError):
@@ -44,49 +62,36 @@ class Site:
     created: float = 0.0
 
 
+@dataclass(frozen=True, slots=True)
 class SiteStore:
-    """Thread-safe site records and per-day view counts (standard-library sqlite)."""
+    """Persistent site records and per-day view counts (standard-library sqlite)."""
 
-    def __init__(self, db_path: Path) -> None:
-        """Open, or create, the site database at `db_path`."""
-        self.db_path = db_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.RLock()
-        with self._open() as db:
-            db.executescript(
-                """CREATE TABLE IF NOT EXISTS site (
-                    site_id   TEXT PRIMARY KEY,
-                    profile   TEXT NOT NULL,
-                    rel       TEXT NOT NULL,
-                    title     TEXT NOT NULL,
-                    visibility TEXT NOT NULL,
-                    created   REAL NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS site_owner
-                    ON site(profile);
-                CREATE TABLE IF NOT EXISTS site_view (
-                    site_id   TEXT NOT NULL,
-                    day       INTEGER NOT NULL,
-                    views     INTEGER NOT NULL
-                );
-                CREATE UNIQUE INDEX IF NOT EXISTS site_view_day
-                    ON site_view(site_id, day);"""
-            )
+    db_path: Path
 
     @contextmanager
     def _open(self) -> Generator[sqlite3.Connection]:
-        with self._lock:
-            db = sqlite3.connect(self.db_path, timeout=5)
-            db.execute("PRAGMA foreign_keys = ON")
-            db.row_factory = sqlite3.Row
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            with suppress(OSError):
+                self.db_path.chmod(0o600)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA foreign_keys=ON")
+            for stmt in _SCHEMA:
+                db.execute(stmt)
+            db.execute("BEGIN IMMEDIATE")
             try:
                 yield db
-                db.commit()
-            finally:
-                db.close()
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+            db.execute("COMMIT")
+        finally:
+            db.close()
 
     def create(self, *, profile: str, rel: str, title: str, visibility: str) -> Site:
-        """Register a workspace folder, refusing a bad visibility mode.
+        """Register a workspace folder, or return the existing site for `(profile, rel)`.
 
         Raises:
             SiteError: `visibility` is not public or private.
@@ -96,6 +101,12 @@ class SiteStore:
         site_id = secrets.token_urlsafe(24)
         created = time()
         with self._open() as db:
+            existing = db.execute(
+                "SELECT * FROM site WHERE profile = ? AND rel = ?",
+                (profile, rel),
+            ).fetchone()
+            if existing is not None:
+                return _row_to_site(existing)
             db.execute(
                 "INSERT INTO site VALUES (?, ?, ?, ?, ?, ?)",
                 (site_id, profile, rel, title, visibility, created),
