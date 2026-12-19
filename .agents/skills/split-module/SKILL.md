@@ -16,9 +16,9 @@ module's line there.
    callers (`grep -rn "from jarvis.old import\|jarvis.old\." src tests tools`). Pick one seam, name the new
    module after what it owns, and write its "owns / must not do" lines (step 5) before moving anything. A seam
    that two other groups call into each other is the wrong cut: pick another.
-2. **Measure before.** `uv run python tools/affected_tests.py src/jarvis/old.py`, run the listed files with
+2. **Measure before.** `uv run python tools/affected_tests.py packages/jarvis/src/jarvis/old.py`, run the listed files with
    `uv run pytest -q -m "not local" <files>`, and record the pass count. `uv run .lint/check.sh` is clean.
-3. **Move, nothing else.** In one commit per seam: cut the group into a new file under `src/jarvis/` unchanged (same names,
+3. **Move, nothing else.** In one commit per seam: cut the group into a new file under `packages/jarvis-host/src/jarvis_host` unchanged (same names,
    bodies, comments and docstrings; give the new file a module docstring and its imports). No renames, no
    signature changes, no tidying, no new behaviour. Keep the public import path: the old module imports the
    names back (`from jarvis.new import Name as Name`) so `from jarvis.old import Name` still works. Check the

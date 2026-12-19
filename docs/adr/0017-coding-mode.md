@@ -1,6 +1,6 @@
 # ADR: A coding mode with its own model, switched by the owner or the model
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0051](0051-webchat-switches-coding-mode-itself.md) (the web chat keeps a mode per chat and leaves it by context) and [ADR 0052](0052-long-runs.md) (coding mode runs by time)
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -114,5 +114,5 @@ list is ruled out by ADR 0013.
 change, the refusal while busy or while another process answers a request, a config that cannot be served, the
 way back when the server stays down,
 idle return), `tests/test_coding_mode.py` (the agent answering again in the new mode, the refusals,
-following a switch made elsewhere, `jarvis model`, the doctor) and `tests/test_chat.py` (`/model`). Not
+following a switch made elsewhere, `jarvis model`, the doctor) and `tests/test_split_clients.py` (`/model`). Not
 measured: the coding model on the reference machine, and how often the model calls the tool when it should.

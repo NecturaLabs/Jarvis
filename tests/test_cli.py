@@ -18,7 +18,7 @@ import types
 import wave
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
@@ -30,49 +30,51 @@ from strata_fixture import engine_run_config, install_engine
 
 from jarvis import (
     __version__,
+    config,
+    paths,
+)
+from jarvis.agent import Hooks, Progress
+from jarvis.audit import AuditLog
+from jarvis.cliout import strip
+from jarvis.memory import Conversation, Turn
+from jarvis.operations import OperationError, request_scope, validate_args
+from jarvis.secretfile import ensure_api_key, write_private, write_private_json
+from jarvis_host import (
     acpstore,
     app,
     cli,
-    config,
+    control,
     models,
     modes,
-    paths,
+    mutes,
+    pluginsync,
     privacy,
     services,
+    update,
     voices,
 )
-from jarvis import audio as audio_module
-from jarvis import voice as voice_module
-from jarvis.agent import Hooks, Progress
-from jarvis.askowner import Questions
-from jarvis.audit import AuditLog
-from jarvis.chat.app import ChatApp
-from jarvis.chat.archive import ChatArchive
-from jarvis.cli import common as cli_common
-from jarvis.cli import data as cli_data
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import entry as cli_entry
-from jarvis.cli import frontends as cli_frontends
-from jarvis.cli import lifecycle as cli_lifecycle
-from jarvis.cli import main
-from jarvis.cli import run as cli_run
-from jarvis.cli import settings as cli_settings
-from jarvis.cli import setup as cli_setup
-from jarvis.cli import shared as cli_shared
-from jarvis.cli import speech as cli_speech
-from jarvis.cli import status as cli_status
-from jarvis.cli import units as cli_units
-from jarvis.cliout import strip
-from jarvis.logview import LogView, format_entry
-from jarvis.memory import Conversation, Turn
-from jarvis.operations import OperationError, request_scope, validate_args
-from jarvis.pc.hearing import Listening, PcAudioAuthority, saved_authority
-from jarvis.secretfile import ensure_api_key, write_private, write_private_json
-from jarvis.services import strata_profile_file
-from jarvis.spotify.auth import SCOPES
-from jarvis.todos import TodoList
-from jarvis.voice import PcListener
-from jarvis.wakeclips import WakeClips
+from jarvis_host import audio as audio_module
+from jarvis_host import paths as host_paths
+from jarvis_host import voice as voice_module
+from jarvis_host.cli import common as cli_common
+from jarvis_host.cli import data as cli_data
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import entry as cli_entry
+from jarvis_host.cli import frontends as cli_frontends
+from jarvis_host.cli import lifecycle as cli_lifecycle
+from jarvis_host.cli import main
+from jarvis_host.cli import run as cli_run
+from jarvis_host.cli import settings as cli_settings
+from jarvis_host.cli import setup as cli_setup
+from jarvis_host.cli import speech as cli_speech
+from jarvis_host.cli import status as cli_status
+from jarvis_host.cli import units as cli_units
+from jarvis_host.logview import LogView, format_entry
+from jarvis_host.pc.hearing import Listening, PcAudioAuthority, saved_authority
+from jarvis_host.services import strata_profile_file
+from jarvis_host.spotify.auth import SCOPES
+from jarvis_host.voice import PcListener
+from jarvis_host.wakeclips import WakeClips
 
 if TYPE_CHECKING:
     import argparse
@@ -80,8 +82,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from jarvis.agent import Agent
-    from jarvis.audio import Converter
+    from jarvis_host.audio import Converter
 
 
 real_systemctl = cli_units.systemctl
@@ -90,6 +91,7 @@ real_systemctl = cli_units.systemctl
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point every XDG folder at `tmp_path` and stand in for systemd."""
+    host_paths.activate()
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -135,8 +137,8 @@ def test_the_service_logs_at_info_and_hides_library_request_traces(
     assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
     assert not logging.getLogger("livekit.wakeword.model").isEnabledFor(logging.INFO)
     assert logging.getLogger("httpx").isEnabledFor(logging.WARNING)
-    assert logging.getLogger("jarvis.voice").isEnabledFor(logging.INFO)
-    assert not logging.getLogger("jarvis.voice").isEnabledFor(logging.DEBUG)
+    assert logging.getLogger("jarvis_host.voice").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("jarvis_host.voice").isEnabledFor(logging.DEBUG)
 
 
 @pytest.mark.usefixtures("logger_levels")
@@ -160,7 +162,7 @@ def test_version_prints_package_version(capsys: pytest.CaptureFixture[str]) -> N
         main(["--version"])
 
     assert exit_info.value.code == 0
-    assert capsys.readouterr().out.strip() == f"jarvis {__version__}"
+    assert capsys.readouterr().out.strip() == f"jarvisctl {__version__}"
 
 
 def test_no_arguments_exits_cleanly(capsys: pytest.CaptureFixture[str]) -> None:
@@ -183,7 +185,7 @@ def test_live_log_formats_both_services_and_hides_successful_probes(
     jarvis = {"__REALTIME_TIMESTAMP": str(timestamp * 1_000_000), "PRIORITY": "6"}
     jarvis["_SYSTEMD_USER_UNIT"] = services.JARVIS_UNIT
     probe = 'INFO httpx: HTTP Request: GET http://localhost/v1/models "HTTP/1.1 '
-    warning = b"WARNING jarvis.voice: \x1b[31mCapture ended\x1b[0m\n  Detail\x00"
+    warning = b"WARNING jarvis_host.voice: \x1b[31mCapture ended\x1b[0m\n  Detail\x00"
     entries = [
         jarvis | {"MESSAGE": probe + '200 OK"'},
         jarvis | {"MESSAGE": probe + '503 Service Unavailable"'},
@@ -252,13 +254,13 @@ def test_a_traceback_split_over_journal_lines_shows_as_an_error_to_its_end() -> 
     lines = [
         view.format(entry(message))
         for message in (
-            "INFO jarvis.voice: listening for the wake word",
+            "INFO jarvis_host.voice: listening for the wake word",
             "Traceback (most recent call last):",
             '  File "jarvis", line 10, in <module>',
             "RuntimeError: the microphone is gone",
             "ERROR jarvis.agent: the model call failed",
             "  detail of that error",
-            "INFO jarvis.voice: resumed: listening for the wake word",
+            "INFO jarvis_host.voice: resumed: listening for the wake word",
             "a line of its own",
         )
     ]
@@ -309,10 +311,16 @@ def test_archive_keeps_chat_and_voice_transcripts_and_both_speakers_recordings(
     audit.record("memory_expired")
     audit.record("request", origin="pc_audio", text="From a call")
     audit.record("reply", text="", stopped=True)
-    archive = ChatArchive(state / "chat-archive", keep=2)
-    archive.record({"event": "request", "text": "A typed request"})
-    archive.record({"event": "reply", "text": "A typed reply"})
-    archive.save(Conversation(1000))
+    write_private_json(
+        state / "chat-archive" / "saved1.json",
+        {
+            "version": 1,
+            "log": [
+                {"event": "request", "text": "A typed request"},
+                {"event": "reply", "text": "A typed reply"},
+            ],
+        },
+    )
     write_private(state / "unrelated.json", "do not include")
     microphone = home / "microphone"
     _archive_wav(microphone / "utterance-100.wav")
@@ -328,7 +336,7 @@ def test_archive_keeps_chat_and_voice_transcripts_and_both_speakers_recordings(
         assert "First voice reply" in saved.read("transcripts/voice-001.txt").decode()
         assert "PC audio: From a call" in saved.read("transcripts/voice-002.txt").decode()
         assert "[stopped]" in saved.read("transcripts/voice-002.txt").decode()
-        assert "A typed reply" in saved.read(f"transcripts/chat-{archive.current}.txt").decode()
+        assert "A typed reply" in saved.read("transcripts/chat-saved1.txt").decode()
         assert (
             saved.read("audio/user/utterance-100.wav")
             == (microphone / "utterance-100.wav").read_bytes()
@@ -346,12 +354,11 @@ def test_archive_holds_no_token_from_a_request_reply_or_chat_log(home: Path) -> 
     audit = AuditLog(paths.audit_file(), tags={"via": "voice"})
     audit.record("request", origin="owner_speech", text=f"my token is {token}")
     audit.record("reply", text=f"Your token is {token}.")
-    chat = AuditLog(None)  # the chat window archives the events it reads back from the log
+    chat = AuditLog(None)
     chat.record("request", text=f"is {token} still valid?")
-    archive = ChatArchive(state / "chat-archive", keep=2)
-    for entry in chat.events:
-        archive.record(entry)
-    archive.save(Conversation(1000))
+    write_private_json(
+        state / "chat-archive" / "saved2.json", {"version": 1, "log": list(chat.events)}
+    )
     destination = home / "archive.zip"
 
     assert main(["archive", str(destination)]) == 0
@@ -460,8 +467,10 @@ def test_archive_keeps_each_new_ask_in_its_own_transcript(
 
     monkeypatch.setattr(cli_frontends, "build", build)
     AuditLog(paths.audit_file()).record("request", via="ask", text="Older request")
-    assert main(["ask", "First request"]) == 0
-    assert main(["ask", "Second request"]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    assert main(["-p", "First request"]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    assert main(["-p", "Second request"]) == 0
     destination = home / "archive.zip"
     assert main(["archive", str(destination)]) == 0
 
@@ -479,7 +488,7 @@ def test_archive_keeps_each_new_ask_in_its_own_transcript(
         assert transcript.count("Owner: ") == 1
 
 
-def test_pc_audio_toggle_saves_the_setting(
+def test_pc_audio_settings_are_saved_without_restarting_the_service(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     restarts: list[bool] = []
@@ -489,13 +498,62 @@ def test_pc_audio_toggle_saves_the_setting(
     assert config.load().audio.listen_to_pc
     assert config.load().audio.pc_audio_apps == ["discord"]
 
-    assert main(["pc-audio", "--apps", "discord,teamspeak"]) == 0
-    assert config.load().audio.pc_audio_apps == ["discord", "teamspeak"]
-
     assert main(["pc-audio", "off"]) == 0
     assert not config.load().audio.listen_to_pc
-    assert len(restarts) == 3
+    assert restarts == []
     assert "off" in capsys.readouterr().out.splitlines()[-1]
+
+
+def test_turning_pc_audio_on_lifts_the_mute_kept_from_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    at_reload: list[mutes.Saved] = []
+
+    def send(command: str, *, timeout: float = 10.0) -> dict[str, object] | None:
+        del timeout
+        if command == control.RELOAD_PC_AUDIO:
+            at_reload.append(mutes.read())
+            return {"ok": True}
+        return None  # no live unmute, so the command lifts the saved mute
+
+    monkeypatch.setattr(control, "send", send)
+    mutes.save(mutes.Saved(mic=True, pc=True))
+
+    assert main(["pc-audio", "on"]) == 0
+
+    assert at_reload == [mutes.Saved(mic=True, pc=False)]
+
+
+def test_a_failed_pc_audio_reload_is_reported_without_restarting(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def send(command: str, *, timeout: float = 10.0) -> dict[str, object]:
+        del timeout
+        return (
+            {"ok": False, "error": "reload failed"}
+            if command == control.RELOAD_PC_AUDIO
+            else {"ok": True}
+        )
+
+    monkeypatch.setattr(control, "send", send)
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
+
+    assert main(["pc-audio", "on"]) == 1
+    assert config.load().audio.listen_to_pc
+    assert "reload failed" in capsys.readouterr().err
+
+
+def test_a_pc_audio_mute_that_cannot_be_lifted_is_said(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def full(_saved: mutes.Saved) -> None:
+        raise OSError(28, "No space left on device")
+
+    mutes.save(mutes.Saved(pc=True))
+    monkeypatch.setattr(mutes, "save", full)
+
+    assert main(["pc-audio", "on"]) == 1
+    assert "could not lift PC audio's mute" in capsys.readouterr().err
 
 
 def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
@@ -520,7 +578,7 @@ def test_pc_audio_authority_is_turned_on_and_off_and_lasts_until_changed(
     assert not saved_authority(config.load().audio, paths.audio_authority_file())
     # Changed on purpose (owner, 2026-12-02: never ask): no yes to last any more.
     assert "callers may change nothing" in capsys.readouterr().out.splitlines()[-1]
-    assert len(restarts) == 3
+    assert len(restarts) == 2
     events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
     granted = [e["granted"] for e in events if e["event"] == "pc_audio_authority"]
     assert granted == [True, False]
@@ -532,7 +590,7 @@ def test_pc_audio_without_arguments_changes_nothing(
     monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
 
     assert main(["pc-audio"]) == 0
-    assert not (home / "config" / "jarvis" / "config.toml").exists()
+    assert not (home / "config" / "jarvis-host" / "config.toml").exists()
 
 
 def test_pc_audio_apps_are_one_comma_separated_value() -> None:
@@ -653,19 +711,44 @@ def test_doctor_lines_up_its_checks_and_ends_with_a_count(
 
 
 @pytest.mark.parametrize(
-    ("mib", "said"),
-    [(0, "Strata's own budget"), (3072, "3072 MiB (strata.conversation_cache_mib)")],
+    ("cache", "said"),
+    [
+        (
+            {},
+            (
+                "16384 MiB (strata.conversation_cache_mib)",
+                "32 slots (strata.conversation_cache_slots)",
+                "prompts of 2048+ tokens (strata.conversation_cache_min_tokens)",
+            ),
+        ),
+        (
+            {
+                "conversation_cache_mib": 0,
+                "conversation_cache_slots": 0,
+                "conversation_cache_min_tokens": 0,
+            },
+            ("Strata's own budget", "Strata's own slots"),
+        ),
+        ({"conversation_cache_mib": 3072}, ("3072 MiB (strata.conversation_cache_mib)",)),
+        (
+            {"conversation_cache_slots": 16, "conversation_cache_min_tokens": 2048},
+            (
+                "16 slots (strata.conversation_cache_slots)",
+                "prompts of 2048+ tokens (strata.conversation_cache_min_tokens)",
+            ),
+        ),
+    ],
 )
-def test_doctor_shows_the_conversation_cache_budget(
-    capsys: pytest.CaptureFixture[str], mib: int, said: str
+def test_doctor_shows_the_conversation_cache_settings(
+    capsys: pytest.CaptureFixture[str], cache: dict[str, int], said: tuple[str, ...]
 ) -> None:
-    config.save(config.Config(strata=config.StrataConfig(conversation_cache_mib=mib)))
+    config.save(config.Config(strata=config.StrataConfig.model_validate(cache)))
     cli.main(["doctor"])
 
-    cache = [line for line in _doctor_output(capsys) if "conversation cache" in line]
-    assert len(cache) == 1
-    assert cache[0].startswith("note ")
-    assert said in cache[0]
+    lines = [line for line in _doctor_output(capsys) if "conversation cache" in line]
+    assert len(lines) == 1
+    assert lines[0].startswith("note ")
+    assert all(part in lines[0] for part in said)
 
 
 def test_doctor_recommends_t3_code_where_missing_and_says_how_to_add_jarvis_where_set_up(
@@ -852,7 +935,7 @@ class _Said:
     def set_thinking(self, section: config.AgentConfig) -> None:
         self.thinking.append((section.thinking, section.thinking_max))
 
-    def handle(self, text: str, hooks: Hooks, *, pictures: object = ()) -> str:  # ruff: ignore[unused-method-argument] - the agent's call
+    def handle(self, text: str, hooks: Hooks, *, pictures: object = ()) -> str:  # ruff: ignore[unused-method-parameter] - the agent's call
         self.asked.append(text)
         return "answer"
 
@@ -983,31 +1066,6 @@ def test_acp_tells_the_modes_apart_before_any_run_config_is_set(
     assert [m.name for m in acp.models] == ["Normal model not ready", "Coding model not ready"]
 
 
-def test_the_chat_model_menu_names_a_broken_run_config_in_a_few_words(tmp_path: Path) -> None:
-    _own_coding_model(tmp_path)
-    (tmp_path / "coder.json").write_bytes(b"[" * 100_000)
-
-    choices = cli_frontends.model_choices()  # what the chat's menu is given
-
-    assert choices["coding"] == ("Coding model not ready", modes.PURPOSE["coding"])
-
-
-@pytest.mark.parametrize(
-    "written", [None, b"\xff", b"= not toml"], ids=["unreadable", "not-utf-8", "not-toml"]
-)
-def test_the_chat_model_menu_offers_the_modes_alone_while_the_config_cannot_be_read(
-    written: bytes | None,
-) -> None:
-    path = paths.config_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if written is None:
-        path.mkdir()  # reading it fails with an OSError
-    else:
-        path.write_bytes(written)
-
-    assert cli_frontends.model_choices() == {}  # what the chat's menu is given
-
-
 def test_acp_coding_lists_coding_mode_first(monkeypatch: pytest.MonkeyPatch) -> None:
     acp = _Acp()
     acp.run(monkeypatch, "--coding")
@@ -1066,18 +1124,6 @@ class _InMode:
 
     def thinking_effort(self, mode: str) -> str | None:
         return self.effort if mode == "normal" else None
-
-
-def test_the_chat_footer_shows_the_agents_effort_or_the_other_modes_from_its_config() -> None:
-    config.save(
-        config.Config(coding=config.CodingConfig(chat=config.CodingChatConfig(thinking="high")))
-    )
-    effort = cli.shown_effort(cast("Agent", _InMode("medium")))
-    chat = config.ChatConfig(thinking="low")
-
-    assert effort("normal", chat) == "medium"  # the agent's own: an /effort there included
-    assert effort("coding", chat) == "high"  # coding mode's own effort wins over the chat's
-    assert cli.shown_effort(None)("normal", chat) == "low"
 
 
 def test_acp_coding_keeps_the_chosen_effort_on_the_agent_made_for_a_new_model(
@@ -1333,6 +1379,44 @@ def test_doctor_names_the_release_of_a_model_file_it_recognises(
     assert out[-1].startswith(f"{total} checks, ")
 
 
+def test_a_quick_doctor_hashes_no_model_and_looks_for_no_update(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The Omarchy plugin runs it every minute: the same checks, without gigabytes read each time.
+    data = home / "models"
+    (data / "wake").mkdir(parents=True)
+    (data / "wake" / "hey_jarvis.onnx").write_bytes(b"wake bytes")
+    _doctor_config(data)
+
+    def slow(*_args: object) -> list[str]:
+        pytest.fail("a quick doctor did slow work")
+
+    cli.main(["doctor"])
+    full = [line for line in _doctor_output(capsys) if line[:5] in {"ok   ", "FAIL "}]
+    monkeypatch.setattr(models, "sha256_file", slow)
+    monkeypatch.setattr(update, "doctor_notes", slow)
+    monkeypatch.setattr(pluginsync, "doctor_notes", slow)
+    cli.main(["doctor", "--quick"])
+    quick = [line for line in _doctor_output(capsys) if line[:5] in {"ok   ", "FAIL "}]
+
+    assert quick == full
+
+
+def test_a_quick_doctor_of_a_backend_looks_for_no_update(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _doctor_config(home / "models")
+    cfg = config.load()
+    backend = cfg.model_copy(update={"strata": cfg.strata.model_copy(update={"mode": "backend"})})
+    monkeypatch.setattr(cli_doctor, "load_config", lambda: backend)
+    monkeypatch.setattr(update, "strata_notes", lambda *_a: ["note an update is out"])
+
+    cli.main(["doctor", "--no-service"])
+    assert any("an update is out" in line for line in _doctor_output(capsys))
+    cli.main(["doctor", "--no-service", "--quick"])
+    assert not any("an update is out" in line for line in _doctor_output(capsys))
+
+
 def test_doctor_notes_an_unknown_digest_without_failing_the_file(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1537,8 +1621,10 @@ def test_doctor_leaves_the_default_microphone_alone(
     assert not any("audio.source" in shown for shown in _doctor_lines(capsys))
 
 
-def test_the_default_speech_model_is_small_en() -> None:
-    assert config.AudioConfig().transcribe_model == "small.en"
+def test_the_default_speech_model_is_whisper_large_v3_turbo() -> None:
+    audio = config.AudioConfig()
+
+    assert (audio.transcribe_engine, audio.transcribe_model) == ("whisper", "large-v3-turbo")
 
 
 def test_doctor_asks_voxtype_whether_the_speech_model_is_installed(
@@ -1557,15 +1643,16 @@ def test_doctor_asks_voxtype_whether_the_speech_model_is_installed(
     cli.main(["doctor"])
 
     assert any(
-        line.startswith("FAIL") and "small.en" in line and "voxtype setup model" in line
+        line.startswith("FAIL") and "large-v3-turbo" in line and "voxtype setup model" in line
         for line in _doctor_lines(capsys)
     )
-    installed = frozenset({"small.en"})
+    installed = frozenset({"large-v3-turbo"})
 
     cli.main(["doctor"])
 
     assert any(
-        line.startswith("ok ") and "speech model small.en (Voxtype reports it installed)" in line
+        line.startswith("ok ")
+        and "speech model large-v3-turbo (Voxtype reports it installed)" in line
         for line in _doctor_lines(capsys)
     )
     assert asked == ["whisper", "whisper"]
@@ -1581,17 +1668,20 @@ def test_doctor_checks_the_whisper_model_is_downloaded(
 
     out = _doctor_lines(capsys)
     assert any(
-        line.startswith("FAIL") and "ggml-small.en.bin" in line and "voxtype setup model" in line
+        line.startswith("FAIL")
+        and "ggml-large-v3-turbo.bin" in line
+        and "voxtype setup model" in line
         for line in out
     )
     models_dir = home / "data" / "voxtype" / "models"
     models_dir.mkdir(parents=True)
-    (models_dir / "ggml-small.en.bin").write_bytes(b"model")
+    (models_dir / "ggml-large-v3-turbo.bin").write_bytes(b"model")
 
     cli.main(["doctor"])
 
     assert any(
-        line.startswith("ok ") and "ggml-small.en.bin" in line for line in _doctor_lines(capsys)
+        line.startswith("ok ") and "ggml-large-v3-turbo.bin" in line
+        for line in _doctor_lines(capsys)
     )
 
 
@@ -1711,8 +1801,8 @@ def test_setup_writes_the_config_profile_and_units_under_the_home(
 
     assert config.load().strata.run_config == run
     assert (home / "config" / "systemd" / "user" / "jarvis.service").is_file()
-    assert (home / "config" / "jarvis" / "strata-profile.json").is_file()
-    assert (home / "state" / "jarvis" / "strata.env").is_file()
+    assert (home / "config" / "jarvis-host" / "strata-profile.json").is_file()
+    assert (home / "state" / "jarvis-host" / "strata.env").is_file()
     assert calls == [["systemctl", "--user", "daemon-reload"]]
     assert "next: jarvis spotify-login" in capsys.readouterr().out
 
@@ -1939,110 +2029,6 @@ def test_doctor_without_a_spotify_login_fails_that_line(
     assert _login_line(capsys).startswith("FAIL")
 
 
-def _opened_chat(monkeypatch: pytest.MonkeyPatch) -> list[ChatApp]:
-    opened: list[ChatApp] = []
-
-    def run(self: ChatApp, *_args: object, **_kwargs: object) -> None:
-        opened.append(self)
-
-    monkeypatch.setattr(ChatApp, "run", run)
-    return opened
-
-
-def test_chat_opens_the_window_with_typing_off_until_setup_is_done(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    opened = _opened_chat(monkeypatch)
-
-    assert main(["chat"]) == 0
-
-    (app,) = opened
-    assert app._session is None  # the chat app's session, held until the first request
-    assert (
-        "jarvis setup" in app._unavailable
-    )  # why the chat app is unavailable, shown in its window
-
-
-def test_a_second_chat_window_is_not_opened_over_the_first(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # Both would save the one conversation file after every request, the last write winning.
-    opened = _opened_chat(monkeypatch)
-    lock = cli.chat_window_lock()
-    assert lock is not None
-
-    try:
-        assert main(["chat"]) == 1
-    finally:
-        os.close(lock)
-
-    assert opened == []
-    assert "already open" in capsys.readouterr().err
-
-
-def test_chat_window_can_reopen_after_the_previous_one_closes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    opened = _opened_chat(monkeypatch)
-
-    assert main(["chat"]) == 0
-    assert main(["chat"]) == 0
-    assert len(opened) == 2
-
-
-def test_chat_sends_typed_requests_to_an_agent_that_marks_its_audit_events(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    opened = _opened_chat(monkeypatch)
-    built: list[tuple[str | None, str]] = []
-    todos, questions = TodoList(), Questions()
-
-    def build(
-        _config: object, *, via: str | None = None, session: str = "", **_kwargs: object
-    ) -> object:
-        built.append((via, session))
-
-        def handle(text: str, _hooks: Hooks) -> str:
-            return f"heard {text}"
-
-        return SimpleNamespace(
-            agent=SimpleNamespace(handle=handle), modes=None, todos=todos, questions=questions
-        )
-
-    monkeypatch.setattr(cli_frontends, "build", build)
-
-    assert main(["chat"]) == 0
-
-    (app,) = opened
-    assert app._services.todos is todos  # what the window was given to show
-    assert app._services.questions is questions  # what the window was given to show
-    ((via, session),) = built
-    assert via == "chat"
-    assert session
-    assert app._session_id == session  # the chat app's session id, which no public name shows
-    agent = app._session  # the chat app's agent, built on the first request
-    assert agent is not None
-    assert agent.handle("pause", Hooks()) == "heard pause"
-
-
-def test_a_chat_that_keeps_no_archive_deletes_the_one_kept_before(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    opened = _opened_chat(monkeypatch)
-    folder = cli.chat_archive_dir()
-    earlier = ChatArchive(folder, keep=50)
-    earlier.record({"event": "request", "text": "hello"})
-    earlier.save(Conversation(budget=1000))
-    assert earlier.listed()
-    config.save(config.Config(chat=config.ChatConfig(archive_keep=0)))
-
-    assert main(["chat"]) == 0
-
-    (app,) = opened
-    assert app._services.archive is None  # what the chat app was given
-    assert not list(folder.iterdir())
-
-
 def test_an_acp_session_hands_its_todo_list_to_the_plan_it_shows() -> None:
     ensure_api_key(paths.strata_key_file())
     session = cli_frontends._NormalSession(config.Config(), "s1")  # what jarvis acp makes
@@ -2072,8 +2058,15 @@ def _transcribed(monkeypatch: pytest.MonkeyPatch, text: str) -> list[tuple[str, 
     heard: list[tuple[str, Path | None]] = []
 
     def transcribe(
-        _samples: object, _engine: str, _model: str, hint: str, *, settings: Path | None = None
+        _samples: object,
+        _engine: str,
+        _model: str,
+        hint: str,
+        *,
+        settings: Path | None = None,
+        hide_card: bool = False,
     ) -> str:
+        del hide_card
         heard.append((hint, settings))
         return text
 
@@ -2099,6 +2092,51 @@ def test_requests_are_transcribed_with_the_hint_and_answers_without(
     assert settings.read_text() == audio_module.voxtype_settings(
         8, short_window=True, languages=["en"]
     )
+
+
+@pytest.mark.parametrize("card", [True, False])
+def test_a_request_is_heard_in_the_full_window_on_the_card_and_the_short_one_off_it(
+    monkeypatch: pytest.MonkeyPatch, card: bool
+) -> None:
+    # 2026-12-09: "What time is it? What time is it?" was heard where it was said once: the window
+    # cut to the clip makes Whisper repeat itself, and saves nothing on the card.
+    asked: list[object] = []
+    used: list[tuple[bool, bool]] = []
+
+    def on_card(*about: object) -> bool:
+        asked.append(about)
+        return card
+
+    def transcribe(*_args: object, settings: Path, hide_card: bool) -> str:
+        whisper = tomllib.loads(settings.read_text(encoding="utf-8"))["whisper"]
+        used.append((whisper["context_window_optimization"], hide_card))
+        return "pause"
+
+    monkeypatch.setattr("jarvis_host.audio.cardroom.on_card", on_card)
+    monkeypatch.setattr(audio_module, "transcribe", transcribe)
+    cfg = config.Config()
+    request, _ = cli_run.transcribers(cfg, lambda: "")
+
+    request(SAMPLES)
+
+    assert asked == [("whisper", cli_common.speech_model_file(cfg.audio))]
+    assert used == [(not card, not card)]
+
+
+def test_another_engine_is_never_kept_from_the_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    hidden: list[object] = []
+
+    def transcribe(*_args: object, **options: object) -> str:
+        hidden.append(options["hide_card"])
+        return "pause"
+
+    monkeypatch.setattr(audio_module, "transcribe", transcribe)
+    audio = config.AudioConfig(transcribe_engine="gguf", transcribe_model="/m/q.gguf")
+    request, _ = cli_run.transcribers(config.Config(audio=audio), lambda: "")
+
+    request(SAMPLES)
+
+    assert hidden == [False]
 
 
 def test_a_transcript_in_a_language_not_configured_is_not_accepted(
@@ -2158,7 +2196,13 @@ def test_with_several_languages_another_latin_language_is_heard_again_in_the_fir
     used: list[Path | None] = []
 
     def transcribe(
-        _samples: object, _engine: str, _model: str, _hint: str, *, settings: Path | None
+        _samples: object,
+        _engine: str,
+        _model: str,
+        _hint: str,
+        *,
+        settings: Path | None,
+        **_: object,
     ) -> str:
         used.append(settings)
         return next(said)
@@ -2181,7 +2225,13 @@ def test_with_several_languages_a_foreign_transcript_is_heard_again_in_the_first
     used: list[Path | None] = []
 
     def transcribe(
-        _samples: object, _engine: str, _model: str, _hint: str, *, settings: Path | None
+        _samples: object,
+        _engine: str,
+        _model: str,
+        _hint: str,
+        *,
+        settings: Path | None,
+        **_: object,
     ) -> str:
         used.append(settings)
         return next(said)
@@ -2277,6 +2327,9 @@ class _Part:
         return self
 
     def stop(self) -> None:
+        graph = self.kwargs.get("graph")
+        if isinstance(graph, _Part):
+            graph.stop()
         self.stopped.set()
 
     @staticmethod
@@ -2313,6 +2366,7 @@ class _Run:
     loops: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     audit: AuditLog = field(default_factory=lambda: AuditLog(None))
     listening: list[Listening | None] = field(default_factory=list[Listening | None])
+    pc_inputs: list[PcListener | None] = field(default_factory=list[PcListener | None])
     vias: list[object] = field(default_factory=list[object])
     voice_controls: list[voices.VoiceControl | None] = field(
         default_factory=list[voices.VoiceControl | None]
@@ -2401,9 +2455,18 @@ def _cmd_run(
     monkeypatch.setattr(cli_run, "build", build)
 
     class Loop:
+        state = "idle"
+
         def __init__(self, *_args: object, **kwargs: object) -> None:
             super().__init__()
             run.loops.append(kwargs)
+
+        @staticmethod
+        def set_pc_listener(pc: PcListener | None) -> None:
+            pc_mute = run.loops[0]["pc_mute"]
+            assert isinstance(pc_mute, mutes.PcMute)
+            pc_mute.enable(enabled=pc is not None)
+            run.pc_inputs.append(pc)
 
         @staticmethod
         def run(should_stop: Callable[[], bool]) -> None:
@@ -2558,7 +2621,7 @@ def test_the_run_hears_pc_audio_for_pc_audio_listen_through_the_pc_watcher_only_
     (listening,) = run.listening
     assert listening is not None
     assert listening.hearing.recall_s == 10
-    pc = run.loops[0]["pc"]
+    pc = run.pc_inputs[0]
     assert isinstance(pc, PcListener)
     assert pc.hearing is listening.hearing
     stopped = threading.Event()
@@ -2572,7 +2635,8 @@ def test_the_run_hears_pc_audio_for_pc_audio_listen_through_the_pc_watcher_only_
     off, code = _cmd_run(monkeypatch, body, config.Config())
 
     assert code == 0
-    assert off.listening == [None]
+    assert off.listening[0] is not None
+    assert all(pc is None for pc in off.pc_inputs)
 
 
 def test_a_stop_signal_only_raises_the_flag_and_the_stopper_ends_everything(
@@ -2596,7 +2660,7 @@ def test_a_stop_signal_only_raises_the_flag_and_the_stopper_ends_everything(
     (mic,), (speaker,), (pc_audio,) = (run.kinds[k] for k in ("Microphone", "Speaker", "AppAudio"))
     assert mic.started
     assert all(part.stopped.is_set() for part in (mic, speaker, pc_audio))
-    assert run.loops[0]["pc"] is not None
+    assert run.pc_inputs[0] is not None
     (graph,) = run.kinds["GraphWatch"]  # one follower of PipeWire's graph, handed to the finder
     assert graph.started
     assert pc_audio.kwargs["graph"] is graph
@@ -2715,6 +2779,28 @@ def test_the_run_reads_the_speech_model_into_memory_at_start_and_on_each_wake(
     assert len(starts) == 2  # as the service starts, and at the wake word
 
 
+def test_with_a_speech_server_the_run_wakes_it_and_reads_no_model_here(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    woken: list[object] = []
+
+    def read_here() -> None:
+        pytest.fail("the speech model was read from the disk here")
+
+    server = SimpleNamespace(wake=woken.append)
+    monkeypatch.setattr("jarvis_host.audio.speechserver.speech_server", lambda _url: server)
+    monkeypatch.setattr(audio_module, "FileWarmer", lambda _path: SimpleNamespace(start=read_here))
+
+    def body(run: _Run, _should_stop: Callable[[], bool]) -> None:
+        prewarm = run.loops[0]["prewarm"]
+        assert callable(prewarm)
+        prewarm()
+
+    _cmd_run(monkeypatch, body)
+
+    assert len(woken) == 2  # as the service starts, and at the wake word
+
+
 def test_the_run_follows_voxtypes_status_off_the_voice_thread_and_stops_it_with_the_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2773,7 +2859,16 @@ def test_the_speaker_is_built_with_the_kokoro_phoneme_map_setting(
     assert isinstance(options, dict)
     kwargs = cast("dict[str, object]", options)
     language = kwargs.pop("language")
-    assert (voice, speed, kwargs) == ("kokoro:af_heart", 1.0, {"phoneme_map": phoneme_map})
+    assert (voice, speed, kwargs) == (
+        "kokoro:af_heart",
+        1.0,
+        {
+            "phoneme_map": phoneme_map,
+            "fallback_voice": "",
+            "bluetts": cfg.audio.bluetts,
+            "pockettts": cfg.audio.pockettts,
+        },
+    )
     assert callable(language)
     assert not language()  # English until set_persona chooses another language
 
@@ -2820,12 +2915,89 @@ def test_after_a_suspend_the_run_loads_a_failed_model_again(
     assert code == 0
 
 
+def test_pc_audio_switch_changes_the_running_services_listener_over_control(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
+
+    def body(run: _Run, should_stop: Callable[[], bool]) -> None:
+        assert "AppAudio" not in run.kinds
+        assert main(["pc-audio", "on"]) == 0
+        (first,) = run.kinds["AppAudio"]
+        (first_graph,) = run.kinds["GraphWatch"]
+        assert first_graph.started
+        report = control.send("status")
+        assert report is not None
+        assert report["hears_pc"]
+        assert not report["pc_muted"]
+
+        assert main(["pc-audio", "off"]) == 0
+        assert first.stopped.is_set()
+        assert first_graph.stopped.is_set()
+        report = control.send("status")
+        assert report is not None
+        assert not report["hears_pc"]
+
+        assert main(["pc-audio", "on"]) == 0
+        _, second = run.kinds["AppAudio"]
+        assert not second.stopped.is_set()
+        (mic,), (speaker,) = run.kinds["Microphone"], run.kinds["Speaker"]
+        assert not mic.stopped.is_set()
+        assert not speaker.stopped.is_set()
+        assert not should_stop()
+        assert len(run.loops) == 1
+
+    _, code = _cmd_run(monkeypatch, body)
+    assert code == 0
+
+
+def test_voice_and_speed_replace_the_running_synthesis_without_restarting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
+    built: list[tuple[str, float]] = []
+    swaps: list[bool] = []
+
+    def load(cfg: config.Config) -> Callable[[str], tuple[bytes, int]]:
+        built.append((cfg.audio.voice, cfg.audio.speech_speed))
+        return lambda _text: (b"", 24000)
+
+    def swap(
+        _synthesize: Callable[[str], tuple[bytes, int]],
+        _converter: Converter | None = None,
+        *,
+        keep_converter: bool = False,
+    ) -> None:
+        swaps.append(keep_converter)
+
+    def body(run: _Run, should_stop: Callable[[], bool]) -> None:
+        (speaker,) = run.kinds["Speaker"]
+        (mic,) = run.kinds["Microphone"]
+        (voice_control,) = run.voice_controls
+        assert voice_control is not None
+        monkeypatch.setattr(speaker, "set_synthesizer", swap, raising=False)
+        monkeypatch.setattr(cli_run, "_speech_synthesizer", load)
+        assert main(["speed", "1.5"]) == 0
+        assert main(["voice", "bf_emma"]) == 0
+        assert voice_control.setting() == "kokoro:bf_emma"
+        assert built == [("kokoro:af_heart", 1.5), ("kokoro:bf_emma", 1.5)]
+        assert swaps == [True, False]
+        assert not mic.stopped.is_set()
+        assert not speaker.stopped.is_set()
+        assert len(run.loops) == 1
+        assert not should_stop()
+
+    _, code = _cmd_run(monkeypatch, body)
+    assert code == 0
+
+
 def test_pc_audio_is_not_followed_unless_it_is_switched_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     run, _ = _cmd_run(monkeypatch, lambda _run, _should_stop: None)
 
-    assert run.loops[0]["pc"] is None
+    assert all(pc is None for pc in run.pc_inputs)
+    assert "AppAudio" not in run.kinds
 
 
 def _record_systemctl(monkeypatch: pytest.MonkeyPatch, *, fails: str = "") -> list[tuple[str, ...]]:
@@ -3131,27 +3303,6 @@ def test_doctor_takes_a_full_path_as_the_speech_model(
     assert any(line.startswith("ok ") and str(model) in line for line in _doctor_lines(capsys))
 
 
-def test_screenshots_are_looked_for_where_omarchy_saves_them_then_in_pictures(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path
-    env = {"OMASNAP_SCREENSHOT_DIR": str(tmp_path / "Shots")}
-
-    assert cli_frontends._screenshot_folders(
-        home, env
-    ) == (  # the helper that finds the screenshot folders
-        tmp_path / "Shots",
-        home / "Pictures" / "Screenshots",
-        home / "Pictures",
-    )
-    assert cli_frontends._screenshot_folders(
-        home, {}
-    ) == (  # the helper that finds the screenshot folders
-        home / "Pictures" / "Screenshots",
-        home / "Pictures",
-    )
-
-
 def test_doctor_says_what_the_next_save_writes_into_an_older_config() -> None:
     path = paths.config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -3248,7 +3399,8 @@ def test_jarvis_ask_on_a_terminal_shows_how_the_answer_is_going(
     monkeypatch.setattr(cli_frontends, "build", build)
     monkeypatch.setattr(cli_entry.sys, "stderr", shown)
 
-    assert main(["ask", "think"]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    assert main(["-p", "think"]) == 0
 
     assert shown.getvalue() == "Thinking · about 120 tokens · 40 tok/s\n"
     assert capsys.readouterr().out == "Done.\n"
@@ -3267,7 +3419,8 @@ def test_jarvis_ask_that_is_piped_shows_no_progress(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(cli_frontends, "build", build)
     monkeypatch.setattr(cli_entry.sys, "stderr", io.StringIO())
 
-    assert main(["ask", "think"]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    assert main(["-p", "think"]) == 0
 
     assert seen[0].progress is None  # nothing to show it on: the model is not asked to stream
 
@@ -3294,7 +3447,7 @@ def test_help_lists_every_command_once_in_groups_within_80_columns(
     shown = _help(capsys)
     lines = shown.splitlines()
 
-    assert lines[0] == "usage: jarvis [<command> [options]]"
+    assert lines[0] == "usage: jarvisctl [-p PROMPT | <command> [options]]"
     assert "{" not in shown  # no list of every command's name in a brace
     assert "positional arguments" not in shown
     for command in cli.COMMANDS:
@@ -3303,10 +3456,10 @@ def test_help_lists_every_command_once_in_groups_within_80_columns(
     assert all(len(line) <= 80 for line in lines)
     for group in ("Everyday", "Running Jarvis", "Settings", "First-time setup"):
         assert f"  {group}" in lines
-    assert "Run `jarvis <command> --help` for a command's options." in shown
+    assert "Run `jarvisctl <command> --help` for a command's options." in shown
 
 
-@pytest.mark.parametrize("command", ["pause", "doctor", "unload", "chat", "logs", "status"])
+@pytest.mark.parametrize("command", ["pause", "doctor", "unload", "acp", "logs", "status"])
 def test_each_command_says_what_it_does_in_its_own_help(
     capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
@@ -3485,62 +3638,6 @@ def test_setup_refuses_an_invalid_persona_and_writes_nothing(
     assert not (home / "config").exists()
 
 
-def test_the_chat_sets_the_persona_as_text_and_audits_it() -> None:
-    config.save(config.Config())
-
-    cli_shared.set_shared("persona.name", "  Friday ")
-    cli_shared.set_shared("persona.traits", "calm; precise ;; warm, but brief")
-    cli_shared.set_shared("persona.address", "")
-
-    persona = config.load().persona
-    assert persona.name == "Friday"
-    assert persona.traits == ("calm", "precise", "warm, but brief")
-    shown = {s.key: s for s in cli_shared.shared_settings()}
-    assert shown["persona.name"].value == "Friday"
-    assert shown["persona.traits"].value == "calm; precise; warm, but brief"
-    assert shown["persona.name"].text
-    assert shown["persona.name"].section == "Persona"
-    assert shown["persona.name"].values == ()
-    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert [(e["event"], e["setting"]) for e in events] == [
-        ("setting_changed", "persona.name"),
-        ("setting_changed", "persona.traits"),
-        ("setting_changed", "persona.address"),
-    ]
-
-
-def test_the_default_traits_survive_a_round_trip_through_the_chats_text_row() -> None:
-    config.save(config.Config())
-    shown = {s.key: s for s in cli_shared.shared_settings()}
-
-    cli_shared.set_shared("persona.traits", str(shown["persona.traits"].value))
-
-    assert config.load().persona.traits == config.PERSONA_TRAITS
-
-
-@pytest.mark.parametrize(
-    ("key", "value", "said"),
-    [
-        ("persona.name", "", "The name must not be empty"),
-        ("persona.personality", "x" * 4001, "The personality must be one line of at most 4000"),
-        ("persona.traits", ";".join(["t"] * 9), "The traits list holds at most 8 traits"),
-        ("persona.traits", "t" * 101, "Each trait must be one line of at most 100"),
-        ("persona.address", "a\x07", "The form of address must be one line of at most 30"),
-    ],
-)
-def test_the_chat_refuses_an_invalid_persona_in_plain_words_and_saves_nothing(
-    key: str, value: str, said: str
-) -> None:
-    config.save(config.Config())
-    before = paths.config_file().read_text(encoding="utf-8")
-
-    with pytest.raises(config.ConfigError, match=f"^{said}"):
-        cli_shared.set_shared(key, value)
-
-    assert paths.config_file().read_text(encoding="utf-8") == before
-    assert not paths.audit_file().exists()
-
-
 def test_doctor_fails_a_run_config_it_cannot_use_and_says_how_to_fix_it(
     home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -3573,6 +3670,7 @@ def test_setup_refuses_an_engine_that_would_fill_the_card_and_says_how_to_fix_it
     _stub_subprocess(monkeypatch)
     run = engine_run_config(home)
     install_engine(home / "data")
+    config.save(config.Config(strata=config.StrataConfig(vram_reserve_mib=0)))  # none set
 
     assert main(["setup", "--run-config", str(run)]) == 2
 
@@ -3584,7 +3682,7 @@ def test_doctor_names_a_missing_model_drive_and_fails_vram_left_for_games(
 ) -> None:
     run = engine_run_config(home)
     (home / "models" / "q4.gguf").unlink()
-    config.save(config.Config(strata=config.StrataConfig(run_config=run)))
+    config.save(config.Config(strata=config.StrataConfig(run_config=run, vram_reserve_mib=0)))
 
     cli.main(["doctor"])
 
@@ -3641,7 +3739,7 @@ def _fake_jarvis(monkeypatch: pytest.MonkeyPatch, heard: str) -> list[config.Con
 def test_a_speech_test_score_reports_and_saves_each_result_privately(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from jarvis import speechtest  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, as the command does
+    from jarvis_host import speechtest  # ruff: ignore[import-outside-top-level] - imports jarvis_host.audio, as the command does
 
     folder = home / "set"
     answers = iter(["", "play glass harbor"])
@@ -3678,6 +3776,22 @@ def test_a_speech_test_score_can_try_another_engine_and_model(
         "base.en",
     )
     assert given[0].audio.vocabulary_hint == config.Config().audio.vocabulary_hint
+
+
+@pytest.mark.parametrize(
+    ("options", "asked"),
+    [([], True), (["--engine", "gguf"], False), (["--model", "base.en"], False)],
+)
+def test_a_speech_test_of_another_engine_or_model_is_not_heard_by_the_speech_server(
+    home: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], asked: bool
+) -> None:
+    given = _fake_jarvis(monkeypatch, "")
+    server = "http://127.0.0.1:8178"
+    config.save(config.Config(audio=config.AudioConfig(speech_server=server)))
+
+    assert main(["speech-test", "score", "--dir", str(home / "none"), *options]) == 0
+
+    assert given[0].audio.speech_server == (server if asked else "")
 
 
 def test_a_speech_test_score_leaves_the_settings_of_a_running_jarvis_alone(
@@ -3743,7 +3857,7 @@ def test_a_speech_test_compare_needs_two_scores(capsys: pytest.CaptureFixture[st
 def test_a_speech_test_records_the_cards_with_music_marked_and_lets_the_mic_go(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from jarvis import speechtest  # ruff: ignore[import-outside-top-level] - imports jarvis.audio, as the command does
+    from jarvis_host import speechtest  # ruff: ignore[import-outside-top-level] - imports jarvis_host.audio, as the command does
 
     _fake_jarvis(monkeypatch, "play glass harbor")
     stopped: list[bool] = []
@@ -4121,6 +4235,7 @@ def test_doctor_warns_when_coding_mode_would_be_sampled_greedily(
                 run_config=_drafting_run_config(home, "normal"),
                 coding_run_config=_drafting_run_config(home, "coder", sampling),
             ),
+            model=config.ModelConfig(thinking_temperature=1.0),
             coding=config.CodingConfig(temperature=temperature),
         )
     )
@@ -4133,10 +4248,20 @@ def test_doctor_warns_when_coding_mode_would_be_sampled_greedily(
         assert "coding.temperature" in notes[0]
 
 
-def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(home: Path) -> None:
+@pytest.mark.parametrize(
+    ("model", "key"),
+    [
+        (config.ModelConfig(temperature=None, thinking_temperature=1.0), "model.temperature"),
+        # #159: a thinking call sends no temperature by default, so it is greedy there too.
+        (config.ModelConfig(), "model.thinking_temperature"),
+    ],
+)
+def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(
+    home: Path, model: config.ModelConfig, key: str
+) -> None:
     cfg = config.Config(
         strata=config.StrataConfig(run_config=_drafting_run_config(home, "normal")),
-        model=config.ModelConfig(temperature=None),
+        model=model,
         coding=config.CodingConfig(temperature=0.6),
     )
 
@@ -4144,7 +4269,7 @@ def test_doctor_warns_of_greedy_sampling_in_the_normal_mode_too(home: Path) -> N
 
     assert len(notes) == 1
     assert notes[0].startswith("warning: the normal mode")
-    assert "model.temperature" in notes[0]
+    assert f"{key} is" in notes[0]
 
 
 def test_doctor_warns_of_greedy_sampling_only_on_a_strata_that_still_decodes_so(
@@ -4153,7 +4278,7 @@ def test_doctor_warns_of_greedy_sampling_only_on_a_strata_that_still_decodes_so(
     # Strata 0.2.22 (Control 0.1.69) samples a request that names no sampling as the card says.
     cfg = config.Config(
         strata=config.StrataConfig(run_config=_drafting_run_config(home, "normal")),
-        model=config.ModelConfig(temperature=None),
+        model=config.ModelConfig(temperature=None, thinking_temperature=1.0),
         coding=config.CodingConfig(temperature=0.6),
     )
     control = services.strata_components(cfg) / "control"
@@ -4237,7 +4362,7 @@ def test_speed_shows_and_sets_how_fast_jarvis_speaks(
     assert main(["speed", "2.5"]) == 0
     assert config.load().audio.speech_speed == pytest.approx(2.5)
     assert capsys.readouterr().out.strip() == "speech speed: 2.5"
-    assert restarts == [True]
+    assert restarts == []
 
 
 @pytest.mark.parametrize("value", ["3.5", "0.2", "fast", "nan"])
@@ -4289,61 +4414,6 @@ def test_a_tool_stepped_back_from_the_chat_goes_the_other_way_round_its_settings
     assert [(e["was"], e["to"]) for e in events] == [("safe", "deny"), ("deny", "safe")]
 
 
-def test_the_chat_sets_jarvis_settings_and_audits_them() -> None:
-    config.save(config.Config())
-
-    cli_shared.set_shared("audio.speech_speed", 1.5)
-
-    loaded = config.load()
-    assert loaded.audio.speech_speed == pytest.approx(1.5)
-    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert [(e["event"], e.get("setting"), e["source"]) for e in events] == [
-        ("setting_changed", "audio.speech_speed", "chat"),
-    ]
-    shown = {s.key: s.value for s in cli_shared.shared_settings()}
-    assert shown["audio.speech_speed"] == pytest.approx(1.5)
-
-
-def test_the_chat_sets_the_voice_browser_and_when_the_browser_closes() -> None:
-    config.save(config.Config())
-
-    cli_shared.set_shared("agent.browser", True)
-    cli_shared.set_shared("browser.idle_close_s", 300.0)
-
-    loaded = config.load()
-    assert loaded.agent.browser is True
-    assert loaded.browser.idle_close_s == pytest.approx(300.0)
-    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert [(e["event"], e.get("setting"), e["source"]) for e in events] == [
-        ("setting_changed", "agent.browser", "chat"),
-        ("setting_changed", "browser.idle_close_s", "chat"),
-    ]
-    shown = {s.key: s for s in cli_shared.shared_settings()}
-    assert shown["agent.browser"].value is True
-    assert shown["agent.browser"].section == "Voice"
-    assert shown["browser.idle_close_s"].value == pytest.approx(300.0)
-    assert shown["browser.idle_close_s"].section == "Chat"
-    for value in shown["browser.idle_close_s"].values:  # each one the config takes
-        config.BrowserConfig(idle_close_s=cast("float", value))
-
-
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [
-        ("audio.voice", "x"),
-        ("audio.speech_speed", 9.0),
-        ("strata.port", 1),
-        ("browser.idle_close_s", 45.0),
-        ("chat.browser", False),  # the chat's own setting, not one of Jarvis's
-    ],
-)
-def test_the_chat_cannot_set_what_it_does_not_offer(key: str, value: object) -> None:
-    config.save(config.Config())
-
-    with pytest.raises(config.ConfigError, match="cannot set"):
-        cli_shared.set_shared(key, value)
-
-
 def test_a_restart_that_fails_says_the_old_settings_still_hold(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -4369,72 +4439,9 @@ def test_a_setting_the_chat_could_not_save_is_not_audited(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(config, "save", broken)
     with pytest.raises(OSError, match="disk full"):
-        cli_shared.set_shared("audio.speech_speed", 1.5)
-    with pytest.raises(OSError, match="disk full"):
         cli_settings.next_tool_setting("write_file")
 
     assert not paths.audit_file().exists() or not paths.audit_file().read_text()
-
-
-def test_a_setting_saved_from_the_chat_is_not_said_to_have_failed_when_its_audit_fails(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config.save(config.Config())
-
-    def broken(_self: AuditLog, _path: Path, _line: str) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(AuditLog, "_append", broken)
-    cli_shared.set_shared("audio.speech_speed", 1.5)
-
-    assert config.load().audio.speech_speed == pytest.approx(1.5)
-
-
-def test_the_chats_own_settings_are_audited_once_saved() -> None:
-    config.save(config.Config())
-
-    chat = config.load().chat.model_copy(update={"thinking": "high", "toolbar": False})
-    cli_frontends._save_chat_settings(chat)  # the chat's hook
-
-    assert config.load().chat.thinking == "high"
-    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert sorted((e["setting"], e["was"], e["to"], e["source"]) for e in events) == [
-        ("chat.thinking", "none", "high", "chat"),
-        ("chat.toolbar", True, False, "chat"),
-    ]
-
-
-def test_the_chat_saves_only_the_settings_the_owner_changed() -> None:
-    config.save(config.Config())
-    opened = config.load().chat
-    config.save(
-        config.load().model_copy(update={"chat": opened.model_copy(update={"toolbar": False})})
-    )  # another command changed one while the window was open
-
-    chat = opened.model_copy(update={"thinking": "high"})
-    cli_frontends._save_chat_settings(chat, None, opened)  # the chat's hook
-
-    saved = config.load().chat
-    assert saved.thinking == "high"
-    assert saved.toolbar is False
-    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert [e["setting"] for e in events] == ["chat.thinking"]
-
-
-def test_a_restart_from_the_chat_that_fails_is_raised_for_the_window_to_show(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def unit_state(_unit: str) -> str:
-        return "active"
-
-    def systemctl(*args: str) -> int:
-        return 1 if args[0] == "restart" else 0
-
-    monkeypatch.setattr(cli_units, "unit_state", unit_state)
-    monkeypatch.setattr(cli_units, "systemctl", systemctl)
-
-    with pytest.raises(cli.RestartError, match="still runs on the old settings"):
-        cli_frontends._apply_from_chat()  # the chat's hook
 
 
 def test_pc_audio_listen_reads_with_the_unhinted_transcriber_and_says_its_failures() -> None:
@@ -4452,7 +4459,10 @@ def test_pc_audio_listen_reads_with_the_unhinted_transcriber_and_says_its_failur
 
     assert listening.transcribe(frames) == "they said hello"
     assert heard == [3 * audio_module.FRAME]
-    assert pc_listening(config.Config(), answer, paused=lambda: False) is None
+    muted = pc_listening(on, answer, paused=lambda: False, muted=lambda: True)
+    assert muted is not None
+    assert muted.muted()
+    assert muted.hearing.listen(3, cancelled=lambda: False) is None  # PC audio muted: ends at once
 
     phantom = pc_listening(on, lambda _s: "Thank you for watching!", paused=lambda: False)
     assert phantom is not None
@@ -4658,6 +4668,7 @@ def test_voice_lists_and_selects_a_configured_rvc_voice(
         "grade": "RVC",
         "about": "a test voice",
         "current": True,
+        "default": False,
     }
 
 
@@ -4667,20 +4678,8 @@ def test_doctor_says_to_move_an_old_tone_into_traits() -> None:
     assert "move it into traits" in note
 
 
-def _speed_saved(c: config.Config) -> bool:
-    return c.audio.speech_speed == pytest.approx(1.5)
-
-
-def _voice_saved(c: config.Config) -> bool:
-    return c.audio.voice == "kokoro:af_heart"
-
-
 def _tool_saved(c: config.Config) -> bool:
     return c.boundaries.classes == {"reddit_search": "deny"}
-
-
-def _pc_audio_saved(c: config.Config) -> bool:
-    return c.audio.listen_to_pc
 
 
 def _wake_saved(c: config.Config) -> bool:
@@ -4690,10 +4689,7 @@ def _wake_saved(c: config.Config) -> bool:
 @pytest.mark.parametrize(
     ("argv", "saved"),
     [
-        (["speed", "1.5"], _speed_saved),
-        (["voice", "af_heart"], _voice_saved),
         (["tools", "reddit_search", "off"], _tool_saved),
-        (["pc-audio", "on"], _pc_audio_saved),
         (["wake", "--words", "hey_jarvis.onnx"], _wake_saved),
     ],
 )
@@ -4910,11 +4906,11 @@ def test_forget_is_refused_while_a_request_is_being_answered(
 
 
 def _locks_are_free() -> bool:
-    chat, voice = cli.chat_window_lock(), cli.voice_service_lock()
-    for fd in (chat, voice):
+    voice = cli.voice_service_lock()
+    for fd in (voice,):
         if fd is not None:
             os.close(fd)
-    return chat is not None and voice is not None
+    return voice is not None
 
 
 @pytest.mark.parametrize(("typed", "code"), [("no", 1), ("forget everything", 0)])
@@ -4937,25 +4933,6 @@ def test_forget_lets_go_of_its_locks_when_it_is_refused(monkeypatch: pytest.Monk
     assert main(["forget", "--everything"]) == 2
 
     assert _locks_are_free()
-
-
-def test_forget_is_refused_while_a_chat_window_is_open(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    conversation, _ = _keep_something()
-    _stopped(monkeypatch)
-    asked = _typed(monkeypatch, "forget everything")
-    lock = cli.chat_window_lock()
-    assert lock is not None
-
-    try:
-        assert main(["forget", "--everything"]) == 2
-    finally:
-        os.close(lock)
-
-    assert "close the chat window" in capsys.readouterr().err
-    assert asked == []
-    assert conversation.exists()
 
 
 def test_forget_says_so_when_nothing_is_kept(
@@ -4989,28 +4966,10 @@ def test_forget_fails_and_says_what_it_could_not_delete(
     assert "FAIL could not delete the chat archive: busy" in out
 
 
-def test_the_chat_archive_drops_a_conversation_older_than_the_days_kept_as_it_saves() -> None:
-    long_ago = datetime.now(UTC) - timedelta(days=40)
-    old = ChatArchive(paths.chat_archive_dir(), 50, clock=lambda: long_ago)
-    old.record({"event": "request", "text": "old talk"})
-    memory = Conversation(budget=1000)
-    memory.add(Turn("old talk", "An answer.", "", "", 1.0))
-    old.save(memory)
-    archive = cli_frontends._chat_archive(50, 30)  # the chat's archive, as the window opens it
-    assert archive is not None
-
-    archive.record({"event": "request", "text": "new talk"})
-    fresh = Conversation(budget=1000)
-    fresh.add(Turn("new talk", "An answer.", "", "", 1.0))
-    archive.save(fresh)
-
-    assert [a.name for a in archive.listed()] == ["new talk"]
-
-
 def test_the_speech_model_is_pinned_only_when_asked_and_known(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from jarvis.audio import warm as audio_warm  # ruff: ignore[import-outside-top-level] - loads numpy
+    from jarvis_host.audio import warm as audio_warm  # ruff: ignore[import-outside-top-level] - loads numpy
 
     pinned: list[Path] = []
 
@@ -5022,7 +4981,7 @@ def test_the_speech_model_is_pinned_only_when_asked_and_known(
     pin = cli_run._pin_speech_model  # the run's own step
 
     assert pin(config.AudioConfig(), model) is None
-    with caplog.at_level(logging.WARNING, logger="jarvis.cli"):
+    with caplog.at_level(logging.WARNING, logger="jarvis_host.cli"):
         assert pin(config.AudioConfig(transcribe_pin=True), None) is None
     pinner = pin(config.AudioConfig(transcribe_pin=True), model)
     assert pinner is not None
@@ -5030,3 +4989,24 @@ def test_the_speech_model_is_pinned_only_when_asked_and_known(
 
     assert pinned == [model]
     assert any("cannot tell" in r.getMessage() for r in caplog.records)
+
+
+def test_human_status_separates_machine_memory_and_request_metrics(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = SimpleNamespace(
+        local_metrics=lambda: {
+            "engine": {"max_context": 65536, "drafting": "mtp"},
+            "hardware": {"ram_used": 2**30},
+            "requests": [{"first_engine_token_s": 0.25, "content": "private answer"}],
+        },
+    )
+    monkeypatch.setattr(cli_status, "strata_client", lambda _: client)
+    monkeypatch.setattr(control, "send", lambda _: {"ok": True, "state": "idle", "model": "loaded"})
+    assert main(["status", "--performance"]) == 0
+    out = capsys.readouterr().out
+    assert "Strata context 65,536 tokens, drafting mtp" in out
+    assert "Machine RAM used 1,024 MiB, VRAM used unknown" in out
+    assert "first token 250 ms" in out
+    assert "drafts accepted unknown" in out
+    assert "private answer" not in out

@@ -35,22 +35,22 @@ case $name:$1 in
   systemctl:--user) ;;
   uv:sync)
     mkdir -p .venv/bin
-    ln -sf "$INSTALL_BIN/jarvis" .venv/bin/jarvis
+    ln -sf "$INSTALL_BIN/jarvisctl" .venv/bin/jarvisctl
     ;;
-  jarvis:setup)
+  jarvisctl:setup)
     if [[ ${2:-} == --has-run-config ]]; then
       [[ -f "$INSTALL_CALLS.configured" ]]
     else
       touch "$INSTALL_CALLS.configured"
-      mkdir -p "$XDG_CONFIG_HOME/jarvis"
-      touch "$XDG_CONFIG_HOME/jarvis/config.toml"
+      mkdir -p "$XDG_CONFIG_HOME/jarvis-host"
+      touch "$XDG_CONFIG_HOME/jarvis-host/config.toml"
     fi
     ;;
   uv:run)
     if [[ $* == *chrome_found* ]]; then [[ -f "$INSTALL_CALLS.chrome" ]]; fi
     ;;
   agent-browser:install) ;;
-  jarvis:doctor|jarvis:update) ;;
+  jarvisctl:doctor|jarvisctl:update) ;;
   sudo:*|pacman:*|curl:*) exit 91 ;;
   *) exit 90 ;;
 esac
@@ -67,7 +67,7 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Install:
     stub = folder / "stub"
     stub.write_text(_STUB, encoding="utf-8")
     stub.chmod(0o755)
-    for name in ("git", "uv", "systemctl", "jarvis", "sudo", "pacman", "curl", "agent-browser"):
+    for name in ("git", "uv", "systemctl", "jarvisctl", "sudo", "pacman", "curl", "agent-browser"):
         (folder / name).symlink_to(stub)
     for name in (
         "python3.14",
@@ -119,9 +119,9 @@ def test_fresh_and_repeat_install_use_one_checkout(tmp_path: Path, install: Inst
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
     assert calls.count("git clone ") == 1
     assert calls.count("uv run --no-sync tools/get_models.py") == 2
-    assert calls.count("jarvis doctor --no-service") == 2
+    assert calls.count("jarvisctl doctor --no-service") == 2
     assert calls.count(f"--run-config {run}") == 1
-    assert "jarvis update --apply" in calls
+    assert "jarvisctl update --apply" in calls
     assert "--enable" not in calls
 
 
@@ -131,9 +131,9 @@ def test_enable_is_explicit_and_download_precedes_it(tmp_path: Path, install: In
     assert done.returncode == 0, done.stderr
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
     assert calls.index("uv run --no-sync tools/get_models.py") < calls.index(
-        "jarvis setup --enable"
+        "jarvisctl setup --enable"
     )
-    assert calls.rstrip().endswith("jarvis doctor --wait --essential")
+    assert calls.rstrip().endswith("jarvisctl doctor --wait --essential")
 
 
 def test_missing_prerequisite_prints_command_and_never_runs_sudo(
@@ -162,7 +162,7 @@ def test_the_browser_gets_its_chrome_when_it_has_none(tmp_path: Path, install: I
     done = install("--non-interactive", "--run-config", str(run))
     assert done.returncode == 0, done.stderr
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
-    assert calls.index("agent-browser install") < calls.index("jarvis doctor")
+    assert calls.index("agent-browser install") < calls.index("jarvisctl doctor")
     assert "--with-deps" not in calls  # that one runs sudo
 
 
@@ -179,7 +179,7 @@ def test_pipe_without_tty_explains_missing_answer(tmp_path: Path, install: Insta
     assert done.returncode != 0
     assert "--run-config" in done.stderr
     assert "git clone " not in (tmp_path / "calls").read_text(encoding="utf-8")
-    assert not (Path(os.environ["XDG_STATE_HOME"]) / "jarvis").exists()
+    assert not (Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host").exists()
 
 
 def test_dry_run_leaves_home_and_tools_untouched(tmp_path: Path, install: Install) -> None:
@@ -192,12 +192,12 @@ def test_dry_run_leaves_home_and_tools_untouched(tmp_path: Path, install: Instal
             "git clone",
             "uv sync",
             "uv run --no-sync tools/get_models.py",
-            "jarvis setup --enable",
-            "jarvis doctor",
+            "jarvisctl setup --enable",
+            "jarvisctl doctor",
         )
     )
     assert not (tmp_path / "calls").exists()
-    assert not (Path(os.environ["XDG_STATE_HOME"]) / "jarvis").exists()
+    assert not (Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host").exists()
 
 
 @pytest.mark.usefixtures("install")
@@ -220,17 +220,19 @@ def test_setup_records_what_the_installer_made_and_the_end_names_the_command(
     tmp_path: Path, install: Install
 ) -> None:
     run = _strata_config()
-    checkout = Path(os.environ["XDG_STATE_HOME"]) / "jarvis" / "checkout"
+    checkout = Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host" / "checkout"
     done = install("--non-interactive", "--run-config", str(run))
     assert done.returncode == 0, done.stderr
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
-    assert f"jarvis setup --update-branch main --from-installer --run-config {run}" in calls
-    assert f"run {checkout}/.venv/bin/jarvis setup --enable" in done.stdout  # no link made
+    assert f"jarvisctl setup --update-branch main --from-installer --run-config {run}" in calls
+    assert f"run {checkout}/.venv/bin/jarvisctl setup --enable" in done.stdout  # no link made
     assert "uninstall (your config, data and models stay)" in done.stdout
 
-    link = Path.home() / ".local" / "bin" / "jarvis"
+    link = Path.home() / ".local" / "bin" / "jarvisctl"
     link.parent.mkdir(parents=True)
-    link.symlink_to(checkout / ".venv" / "bin" / "jarvis")  # as `setup --from-installer` makes it
+    link.symlink_to(
+        checkout / ".venv" / "bin" / "jarvisctl"
+    )  # as `setup --from-installer` makes it
     done = install("--non-interactive")
     assert done.returncode == 0, done.stderr
-    assert "When ready, run jarvis setup --enable, then jarvis doctor." in done.stdout
+    assert "When ready, run jarvisctl setup --enable, then jarvisctl doctor." in done.stdout

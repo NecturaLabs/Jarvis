@@ -1,4 +1,4 @@
-import { AudioLines, Brain, FolderOpen, MessageSquare } from "lucide-react";
+import { AudioLines, Brain, FileStack, FolderOpen, Globe, MessageSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ActiveView } from "@/types";
 
@@ -11,7 +11,13 @@ interface MobileNavProps {
 export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProps) {
   const items: { id: ActiveView; label: string; Icon: typeof MessageSquare }[] = [
     { id: "chat", label: "Chat", Icon: MessageSquare },
-    ...(showFiles ? [{ id: "files" as const, label: "Files", Icon: FolderOpen }] : []),
+    ...(showFiles
+      ? [
+          { id: "files" as const, label: "Files", Icon: FolderOpen },
+          { id: "artifacts" as const, label: "Artifacts", Icon: FileStack },
+          { id: "sites" as const, label: "Sites", Icon: Globe },
+        ]
+      : []),
     { id: "memory", label: "Memory", Icon: Brain },
     { id: "voices", label: "Voices", Icon: AudioLines },
   ];
@@ -30,25 +36,17 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
             aria-current={active ? "page" : undefined}
             onClick={() => onChangeView(id)}
             className={cn(
-              "mobile-nav-btn group flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-0.5 text-[10.5px] leading-none tracking-[-0.005em] transition-colors active:scale-[0.97]",
+              // One fill behind the whole current tab, icon and label, as the desktop header's tabs.
+              "mobile-nav-btn flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] leading-none tracking-[-0.005em] transition-colors active:scale-[0.97]",
               active
-                ? "font-semibold text-foreground"
-                : "font-medium text-muted-foreground hover:text-foreground",
+                ? "bg-active font-semibold text-foreground"
+                : "font-medium text-muted-foreground hover:bg-hover hover:text-foreground",
             )}
           >
-            <span
-              className={cn(
-                "mobile-nav-pill inline-flex h-6 w-11 items-center justify-center rounded-full transition-colors",
-                active
-                  ? "bg-accent-tint text-accent-text"
-                  : "bg-transparent group-hover:bg-hover",
-              )}
-            >
-              <Icon
-                className={cn("size-[17px] transition-transform", active && "stroke-[2.2]")}
-                aria-hidden="true"
-              />
-            </span>
+            <Icon
+              className={cn("mobile-nav-icon size-[19px]", active ? "stroke-[2.3]" : "stroke-[1.8]")}
+              aria-hidden="true"
+            />
             <span className="truncate">{label}</span>
           </button>
         );

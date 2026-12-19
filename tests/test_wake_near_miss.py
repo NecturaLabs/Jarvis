@@ -18,10 +18,11 @@ import pytest
 from test_voice import CFG, SILENCE, SPEECH, WAKE, Agent, Clock, Mic, Speaker, Vad
 from test_wake_clips import Clips
 
-from jarvis import audio, paths, wakeclips
-from jarvis.audio import FRAME, RATE, Detection, FallbackWake, NearMiss, WakeWord
-from jarvis.voice import VoiceLoop
-from jarvis.wakeclips import NEAR_KEPT, WakeClips
+from jarvis import paths
+from jarvis_host import audio, wakeclips
+from jarvis_host.audio import FRAME, RATE, Detection, FallbackWake, NearMiss, WakeWord
+from jarvis_host.voice import VoiceLoop
+from jarvis_host.wakeclips import NEAR_KEPT, WakeClips
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -326,7 +327,7 @@ def test_every_try_is_logged_at_debug_as_numbers_only(
 ) -> None:
     peaks: list[tuple[str, float]] = []
     table = _tries(tried(50, 0.5), tried(120, 0.31, "hey_jarvis"))
-    with caplog.at_level(logging.DEBUG, logger="jarvis.audio.wake"):
+    with caplog.at_level(logging.DEBUG, logger="jarvis_host.audio.wake"):
         _detect(monkeypatch, table, 200, lambda model, score: peaks.append((model, score)))
 
     assert [r.getMessage() for r in caplog.records if "near miss" in r.getMessage()] == [

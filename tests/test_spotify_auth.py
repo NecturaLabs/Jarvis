@@ -20,7 +20,7 @@ import pytest
 from jarvis.operations import OperationError
 from jarvis.policy import Origin
 from jarvis.secretfile import read_private, write_private, write_private_json
-from jarvis.spotify.auth import (
+from jarvis_host.spotify.auth import (
     SpotifyAuthError,
     SpotifyLoginExpired,
     TokenStore,
@@ -28,7 +28,7 @@ from jarvis.spotify.auth import (
     make_pkce,
     scopes,
 )
-from jarvis.spotify.errors import NoDeviceError, SpotifyError
+from jarvis_host.spotify.errors import NoDeviceError, SpotifyError
 
 if TYPE_CHECKING:
     from collections.abc import Callable

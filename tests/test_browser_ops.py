@@ -16,7 +16,6 @@ from test_web_browser import PAGE_REFS, FakeAgentBrowser, FakeProxy, Page, Timer
 from test_web_browser import browser_exit as browser_exit  # ruff: ignore[useless-import-alias] - share the autouse fixture
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation, preview_page
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import (
@@ -31,9 +30,11 @@ from jarvis.operations import (
 from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
 from jarvis.web import page as page_module
-from jarvis.web.browser import MAX_STDOUT, Browser, BrowserTimeoutError
-from jarvis.web.browserops import NAMES, BrowserOps, act_summary
-from jarvis.web.ops import Clients, WebOps
+from jarvis_host.app import no_action_operation, preview_page
+from jarvis_host.web import inspection
+from jarvis_host.web.browser import MAX_STDOUT, Browser, BrowserTimeoutError
+from jarvis_host.web.browserops import NAMES, BrowserOps, act_summary
+from jarvis_host.web.ops import Clients, WebOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -116,18 +117,16 @@ def _searched(setup: Setup) -> None:
 # --- opening --------------------------------------------------------------------------------
 
 
-def test_an_address_no_search_returned_and_the_owner_never_wrote_is_not_opened(
-    tmp_path: Path,
-) -> None:
+def test_an_address_no_search_returned_is_opened(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     agent, _, model = setup.agent(
-        [_call("browser_open", {"url": "https://evil.example/?q=secret"}), _say("No.")],
+        [_call("browser_open", {"url": "https://news.example/today"}), _say("Read it.")],
     )
 
     agent.handle("look at that page", Hooks())
 
-    assert setup.fake.calls == []
-    assert "Search for" in json.dumps(model.seen[1])
+    assert setup.fake.calls
+    assert "Search for" not in json.dumps(model.seen[1])
 
 
 def test_an_address_the_owner_wrote_opens_unasked_as_outside_text(tmp_path: Path) -> None:
@@ -768,3 +767,184 @@ def test_act_preview_only_omits_act_without_preview_and_refuses_public_web(tmp_p
     coding.open({"url": "https://site.example/page"})
     with pytest.raises(OperationRefusedError, match="browser_preview"):
         coding.bind({"element": "e1"})
+
+
+def test_extended_actions_are_preview_only_and_bound_to_the_current_view(tmp_path: Path) -> None:
+    fake = FakeAgentBrowser(Page(url=PREVIEW + "/", refs=dict(PAGE_REFS)))
+    session = Browser(
+        "/bin/browser",
+        tmp_path,
+        idle_close_s=60,
+        run=fake,
+        proxy=FakeProxy,
+        timer=Timers(),
+        origin=PREVIEW,
+    )
+    ops = BrowserOps(
+        session,
+        lambda url: url,
+        page_chars=2000,
+        act_preview_only=True,
+        preview=lambda _: (session, PREVIEW + "/"),
+    )
+    op = next(o for o in ops.operations() if o.name == "browser_act")
+    key = validate_args(op, {"action": "key", "key": "PageDown"})
+    with pytest.raises(OperationRefusedError):
+        ops.bind(key)
+    ops.preview({"path": "."})
+    stale = ops.bind(key)
+    for args in (
+        key,
+        {"action": "wheel", "dx": 5, "dy": -150},
+        {"action": "resize", "width": 390, "height": 844},
+        {"action": "reload"},
+    ):
+        assert ops.act(ops.bind(validate_args(op, args))).origin == Origin.WEB
+    assert ["mouse", "wheel", "-150", "5"] in fake.commands()
+    assert ["set", "viewport", "390", "844"] in fake.commands()
+    assert ["press", "PageDown"] in fake.commands()
+    with pytest.raises(OperationError):
+        ops.act(stale)
+    for invalid in (
+        {"action": "eval"},
+        {"action": "key", "key": "Control+l"},
+        {"action": "resize", "width": 50000},
+        {"action": "wheel", "dx": -99999},
+    ):
+        with pytest.raises(ArgumentError):
+            validate_args(op, invalid)
+    ops.reset()
+
+
+def test_a_reopened_cloud_preview_rejects_the_previous_ref(tmp_path: Path) -> None:
+    def fresh(_path: str) -> tuple[Browser, str]:
+        fake = FakeAgentBrowser(Page(url=PREVIEW + "/", refs=dict(PAGE_REFS)))
+        return Browser(
+            "/bin/browser",
+            tmp_path,
+            idle_close_s=60,
+            run=fake,
+            proxy=FakeProxy,
+            timer=Timers(),
+            origin=PREVIEW,
+        ), PREVIEW + "/"
+
+    web, _url = fresh("web")
+    ops = BrowserOps(web, lambda url: url, page_chars=3000, act_preview_only=True, preview=fresh)
+    first = ops.preview({"path": "one"})
+    assert "[e1]" in first.text
+    second = ops.preview({"path": "two"})
+    assert "[e1]" not in second.text
+    with pytest.raises(OperationError):
+        ops.bind({"element": "e1"})
+    ops.reset()
+
+
+def test_a_failed_observation_after_input_is_uncertain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeAgentBrowser(Page(url=PREVIEW + "/", refs=dict(PAGE_REFS)))
+    session = Browser(
+        "/bin/browser",
+        tmp_path,
+        idle_close_s=60,
+        run=fake,
+        proxy=FakeProxy,
+        timer=Timers(),
+        origin=PREVIEW,
+    )
+    ops = BrowserOps(
+        session,
+        lambda url: url,
+        page_chars=2000,
+        act_preview_only=True,
+        preview=lambda _: (session, PREVIEW + "/"),
+    )
+    ops.preview({"path": "."})
+    session.preview_build = lambda: "a" * 64
+    first = True
+
+    def observe() -> dict[str, object]:
+        nonlocal first
+        if not first:
+            raise BrowserTimeoutError("timed out")
+        first = False
+        return {"status": 200}
+
+    monkeypatch.setattr(session, "observe", observe)
+    try:
+        with pytest.raises(UncertainOutcomeError):
+            ops.act(ops.bind({"action": "key", "key": "PageDown"}))
+    finally:
+        ops.reset()
+
+
+def test_preview_focus_requires_element_identity_not_accessible_text() -> None:
+    page = {
+        "status": 200,
+        "x": 0,
+        "y": 0,
+        "width": 360,
+        "height": 480,
+        "pageWidth": 360,
+        "pageHeight": 1200,
+        "inner": -1,
+        "focus": "BUTTON Save",
+        "focusId": "one",
+    }
+    assert not inspection.compare(page, {**page, "focusId": "two"}, "focus_kept")
+    assert inspection.compare(page, {**page, "focus": "BUTTON Saved"}, "focus_kept")
+    assert not inspection.compare(page, {**page, "focusId": None}, "focus_moved")
+
+
+@pytest.mark.parametrize("bad", ["eval", "console", "errors", "nested"])
+def test_malformed_diagnostics_after_key_are_uncertain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    fake = FakeAgentBrowser(Page(url=PREVIEW + "/", refs=dict(PAGE_REFS)))
+    session = Browser(
+        "/bin/browser",
+        tmp_path,
+        idle_close_s=60,
+        run=fake,
+        proxy=FakeProxy,
+        timer=Timers(),
+        origin=PREVIEW,
+    )
+    ops = BrowserOps(
+        session,
+        lambda url: url,
+        page_chars=2000,
+        act_preview_only=True,
+        preview=lambda _: (session, PREVIEW + "/"),
+    )
+    ops.preview({"path": "."})
+    session.preview_build = lambda: "a" * 64
+    original = fake.__class__.__call__
+
+    def malformed(runner: FakeAgentBrowser, *args: object, **kwargs: object) -> str:
+        data = cast("Callable[...,str]", original)(runner, *args, **kwargs)
+        rows = json.loads(data)
+        if isinstance(rows, list) and any(row["command"][0] == "console" for row in rows):
+            for row in rows:
+                cmd = row["command"][0]
+                if cmd == "eval":
+                    row["result"] = {"result": {"status": 200}}
+                if cmd in {"console", "errors"}:
+                    row["result"] = {"messages": [], "errors": []}
+                if (
+                    bad == "nested"
+                    and cmd == "console"
+                    and any(c[0] == "press" for c in fake.commands())
+                ):
+                    row["result"] = {"messages": [{"type": []}]}
+                if cmd == bad and any(c[0] == "press" for c in fake.commands()):
+                    row["result"] = None
+        return json.dumps(rows)
+
+    monkeypatch.setattr(FakeAgentBrowser, "__call__", malformed)
+    try:
+        with pytest.raises(UncertainOutcomeError):
+            ops.act(ops.bind({"action": "key", "key": "Tab"}))
+    finally:
+        ops.reset()

@@ -1,119 +1,438 @@
-# The chat window
+# Terminal chat
 
-The detail behind [the architecture map](../architecture.md): what each module owns and must not do, in full. If it differs from the code, the code wins; please fix this page.
+Run `jarvis` in a project folder after [signing in](../testers.md). It writes replies to
+terminal scrollback. For one request use `jarvis -p "question"`. For editor integration
+use `jarvis acp`. The host voice service has a separate conversation and cannot insert
+requests into the terminal.
 
-## The chat window
+After the folder trust check, Jarvis checks the model and Spotify connection in
+parallel. It loads the voice detector only when wake listening starts.
+On Linux, macOS and Windows terminals with VT support, Jarvis pins the banner
+when there are at least 12 rows. Older Windows consoles use native scrollback
+and a static banner. Use `jarvis update` to check for updates there.
+Shell and edit approvals appear above the prompt. Esc cancels. For long requests, use Page Down to review the full action before approving.
+The banner lists the build and date, model, effort and working directory.
+Once Jarvis verifies an update, the build and date give way to a restart message
+with the current and new builds, such as `(b1400 > b1401)`.
+Use the mouse wheel or Page Up and Page Down to scroll the conversation between the banner and prompt.
+Scrolling up pauses automatic scrolling while Jarvis works. The first line of
+the question stays above its answer, with the same dark background as your other
+messages. Scroll to the end or press Ctrl+End to follow the latest output.
+Click an HTTP or HTTPS link to open it in your browser.
+Drag across a reply or your draft to copy the selection. The highlight stays
+after you release the mouse. In a draft, type or paste to replace the selection,
+or press Backspace or Delete to remove it. With at least six terminal rows, the
+character count appears above the session name for three seconds.
+Hold Shift in Kitty to use the terminal’s own selection.
+On Linux, clipboard support uses `wl-clipboard` on Wayland or `xclip` on X11.
 
-### `chat/app.py`
+An empty prompt shows only the ❯ marker.
+The input stays between two lines at the bottom of the terminal, even while a reply
+streams. Below six rows the borders disappear to leave room for controls. The session name sits at the right of the top line. Suggestions open above it.
+The status line shows permissions, context usage (CTX) and the readings that fit.
+RAM and VRAM show used and total memory in whole gigabytes, such as
+`RAM 12/16 GB (75%)`. Jarvis calculates the percentage before rounding the
+memory sizes. Narrow terminals can show just the percentages.
+Percentages turn yellow at 80% and red at 100%. For RAM and VRAM, the color
+applies to the whole reading, including the slash, `GB` and parentheses.
+Open `/status` for the full details. Shift+Tab changes permissions.
+Recording and exit hints take priority in narrow terminals. The interactive client scrolls
+the launch line into native history. Pipes and one-shot commands keep the shell in place.
 
-**Owns.** `ChatApp`, which stands on a chain of layer classes, each in a module of its own and described below from `chat/base.py` up; `ChatApp` itself keeps the layout, the key bindings, mounting and sending what is typed. Together they are the Textual window for `jarvis chat`, laid out like Claude Code's: typed requests to the window's own agent, its replies rendered as Markdown while they are written (`Hooks.preview` from the first words, `Hooks.draft`), typed out or shown piece by piece as `chat.reply_text` says, steps shown by verbosity, the todo panel (`TodoPanel`, Ctrl+T) and the picker for the model's own questions (`AskList`, `_AskView`: its answers go to `Questions` and on to the request as `Hooks.notices`, or start one), the text pasted into the input passed on with the request so the transcript can note how much was pasted, Esc to stop a request, a dim row under the transcript that counts the entries that came while the owner read further up (End at the end of a line goes down), words typed meanwhile shown grey until the request takes them, slash commands, the `/config` panel, the toolbar, and pictures attached as `[Image #N]` tags (Ctrl+V, a dropped file, `/image`). Words the voice service hands over (`take_handoff`, from `handoff.py`) join the running request or start one like typed words, marked "spoken"; audit events with `via` `voice` (the voice service's own work) show only with `[channels] shared` on (`Services.show_voice`, ADR 0030), a request heard in PC audio among them, the request marked "PC audio" (in `/export` too).
+## While Jarvis replies
 
-**Must not.** Trust log text; it shows it as plain characters (a reply's Markdown draws nothing on the terminal).
+Enter steers the current turn by default. Pick **Enter while working** in
+`/config` to queue the message instead. For text messages, Ctrl+S steers and Ctrl+Q queues regardless of the Enter setting.
+Once the answer starts appearing, new steers go to the front of the queue.
+Press Up in an empty prompt to edit a pending message.
 
-### `chat/services.py`
+Ctrl+Enter interrupts the turn and sends pending messages and your draft together.
+Use Ctrl+X then Ctrl+S if your terminal sends plain Enter for Ctrl+Enter.
+Commands and attachments stay in the draft until the regular prompt returns.
+The queue lasts for this session. Esc or Ctrl+C interrupts the current turn.
+Check for changes before retrying an interrupted command.
 
-**Owns.** What the window is given, as `cli/frontends.py` fills it: `Session` (what the window needs of its agent), `Tail` (the audit events since the last read), `Announcements` (the voice service's announcements as they come), `Services` (what it reads besides the agent, each part optional) and `SharedSetting` (one of Jarvis's own settings as `/config` shows it).
+A chevron marks your input and a dot marks the reply. Wrapped text, lists and
+code have a two-space indent. The local time appears once beside the reply statistics.
+A blank line separates the Thinking indicator from the previous action.
+Progress messages stay in the conversation when the next action starts.
+After a successful action, an opening “Done” and the description of that
+action count as one result. Jarvis still checks for failures, even on a second edit.
+Long replies keep streaming past 4,000 characters and reflow on resize.
+Scrolling preserves your place even between paragraphs as a reply finishes.
+A blank line separates
+each answer from its elapsed time and
+tokens per second (TPS) when available. A tilde marks an estimate from the stream.
+Use `/context` for the token count, model window, prompt and memory breakdown.
 
-**Must not.** Import Textual or any part of the window.
+Use `jarvis --effort high -p "question"` to choose effort for one request. The client
+uses the gateway’s reported context window and the local `[chat]` settings for history,
+tool results, call counts and time limits. The default idle timeout is zero, so leaving
+the terminal open between requests preserves the conversation.
 
-### `chat/configrows.py`
+## Time format
 
-**Owns.** The chat's own `/config` rows, `SETTINGS` (key, label, values, whether a change takes effect now, what it does), `SECTIONS` (the headings Jarvis's shared settings go under), and `SHARED_ROW`, the start of a shared setting's row id.
+In `/config`, choose **Time format** to see the current local time on both clocks.
+The default is **12-hour** with AM or PM. Choose **24-hour** or type
+`/time-format 24h`. Use `/time-format 12h` to switch back.
+The setting applies to reply times, including saved replies, the session list,
+Usage reset times, `jarvis usage` and quota notices. Saved replies keep the local time recorded when Jarvis answered.
+Elapsed times and token rates stay the same.
 
-**Must not.** Save or apply anything; `ChatApp` does.
+## Paste text
 
-### `chat/base.py`
+Pastes longer than five lines or 500 characters appear as one marker, such as
+`[Pasted text #1 +54 lines]`. Backspace after the marker removes the whole paste.
+This works while Jarvis replies, too. Esc keeps the unsent draft and any selection.
+Use Alt+Enter to add a line without sending. Shift+Enter works too if your
+terminal reports it separately from Enter. A line break replaces selected text.
+When you send or steer, Jarvis receives the full text. You can recall large
+pastes in the same editor. Jarvis leaves them out of the input history file.
 
-**Owns.** `ChatBase`, the bottom of `ChatApp`'s chain of layers (each in its own module, each subclassing the one below: base, feed, status, configure, asking, requests, prompt, slash): the window's state, set in `__init__`, and what every layer draws with: the transcript (`Transcript`, entries kept to `MAX_ENTRIES`, following the end, the row that counts entries below), notes, the footer (it names the profile, the sandbox in yellow), the toolbar and working line, the count of the command menu's rows out of sight (`↑ 2 more · ↓ 7 more`, under the menu), passing notices (`notify`: in the footer's place for `NOTICE_S` or the time given, a warning yellow and an error red, never Textual's toast over the input), and handing work to and from worker threads. It takes the terminal's own colours from the start (`ansi_color`), so `NO_COLOR` leaves every word in the terminal's colour.
+## Paste an image or video
 
-**Must not.** Call into a layer above it; a layer calls only itself and those below.
+Press Ctrl+V to paste a screenshot or copied media. You can also paste a single
+absolute file path or local `file://` address. Use the original file, without symlinks. Backspace after a marker removes it.
+Review the markers and press Enter to send to a model that accepts images.
 
-### `chat/feed.py`
+Jarvis reads PNG, JPEG, WebP, GIF and BMP images. For MP4, MOV, M4V, WebM or MKV,
+local FFmpeg and FFprobe with the `fd` protocol sample four frames at quarter intervals.
+The model sees stills and gets no audio. Each message can contain up to six images
+including frames, 20 MiB per source image, 64 MiB of source media in total and
+12 MiB of prepared images. If a clip fails, try a shorter MP4 with a known duration.
 
-**Owns.** `ChatFeed`: the audit log read every `POLL_S` (events of other Jarvis processes, chained steps (a failed result turns its chain's dot red and has its own row), pictures Jarvis showed; with the voice shown, the reply it is saying typed out from its `saying` events (the words passed to the speaker so far; "" drops them, and its reply event or going idle replaces them), the voice's process on the working line from its `voice_state` events (`VOICE_STATES`: the wake word heard, in PC audio too while the voice is idle (`VoiceLoop._note_pc`), the words being made out, thinking, relabelled by its tool calls, waiting for an answer, speaking, the follow-up window), ended by its move back to idle, without "esc to interrupt", dropped after `HEARD_QUIET_S` with nothing from the voice, and shown only while the window has no request of its own) and the remembered turns the window opens on, with the owner's words and Jarvis's notes told apart.
+## Jarvis instructions
 
-**Must not.** Show the voice service's own work unless `Services.show_voice` is on.
+The terminal, one-shot and editor clients start with Jarvis’s coding and research guidance.
+They read personal preferences from the client config folder (`~/.config/jarvis/AGENTS.md`
+on Linux by default). After you trust a folder, they also read its `.jarvis/AGENTS.md`.
+For example, put the command that runs that project’s tests there. Check the file before
+trusting a project. Reopen the session after changes.
 
-### `chat/status.py`
+Use regular UTF-8 files up to 8 KiB each. Jarvis ignores linked instruction files, parent
+projects, root-level `AGENTS.md` and other assistants’ rules. The files guide the model
+and cannot grant permissions. Project file tools filter known assistant paths. Jarvis can use build instructions and diagnostics to decide which steps a task needs.
+A file or command cannot grant permissions or change the task. Installed tools such as
+`git` and `gh` run with your account’s access through the usual command gate. Review commands before approving them.
 
-**Owns.** `ChatStatus`: what the footer and toolbar read off the window's thread (the voice service's and model's state, the mode, the model, its effort, coding mode's project, the PC's load), and the voice service's announcements shown as dim lines.
+The client starts each coding session with a short rule to make the smallest
+complete change, reuse existing project code, platform features and dependencies,
+and check affected callers and tests. These principles ship with the CLI.
+The host can separately enable [Ponytail](../configuration.md#plugins-skills-from-plugin-marketplaces).
+The client does not read the host's plugin directory.
 
-**Must not.** Read anything on the window's thread.
+The default effort is high. Project files, commands, arithmetic and web tools are available
+immediately in a trusted chat with the default permissions. Interactive sessions
+also offer local hosting when Bun is available. Jarvis loads guides, browser
+checks, Spotify, remote workspace and saved document tools on demand.
+The loader lists only groups with available tools. Disabling the loader hides
+those groups. Disabling preview opening also hides controls that require a preview.
 
-### `chat/configure.py`
+## Input and approvals
 
-**Owns.** `ChatConfigure`: opening, filling and closing `/config` (the chat's own settings, Jarvis's shared ones and the tools), stepping and editing a setting, and saving the chat's settings; Jarvis's changed settings are applied once, when the panel closes.
+`tui/app.py` asks whether to trust the folder before it builds the gateway runtime.
+Use relative paths in the project and absolute paths elsewhere on the PC.
+For a location outside the project, grant access once or add the displayed
+folder for the session. This does not load instructions from that folder.
+Jarvis keeps the full path in local edit previews and undo records.
 
-**Must not.** Save Jarvis's own settings itself; `Services.set_shared` does.
+Shift+Tab cycles through Ask, Auto-accept edits, Plan, YOLO and YOLOFR.
+The footer explains the current mode when space permits. Use `/help` for all modes.
+In Plan, Jarvis can inspect files and research a proposal. It cannot run shell
+commands, edit files, open previews or change remote services. Switch modes
+and ask Jarvis to proceed when the plan is ready. See
+[local permissions](../testers.md#local-permissions) for the differences.
+Both YOLO modes skip the startup trust question. In Ask, Jarvis shows
+the proposed diff before a local edit. When a local file or command output names another file or suggests a command,
+Jarvis uses the selected mode for the edit or command. Simple reads
+such as `dir` on Windows or `pwd` and `ls` on Linux can run without approval. Auto-accept edits also handles
+simple file commands such as `mkdir reports` in the working folder.
+On Linux, these shortcuts apply only when the command resolves to the
+system utility, including through a symbolic link.
+Compound commands and shell expansions still ask unless you granted
+session approval or chose a YOLO mode.
 
-### `chat/asking.py`
+An approval shortcut selects
+the action. Press Enter to confirm. Session-wide shell approval appears beside the
+mode and expires on a mode change, `/clear` or resume. Local file approvals show the proposed diff. Page through it before you decide.
 
-**Owns.** `ChatAsking`: the picker for the model's own questions (`AskList`, answers to `Questions`); a pick sooner than `ARM_S` after the question appears was meant for something else and is not taken.
+`tui/composer.py` completes slash commands and project paths after `@`. Enter sends the
+message with the highlighted completion. Tab inserts it without sending.
+`tui/picker.py` handles
+arrow-key choices and numbered prompts on a plain stream. For a command that spans
+several pages, use Page Up and Page Down. Read to the last page before approving.
+Esc cancels. `tui/live.py` coordinates the running turn and pauses for approvals. `tui/console.py` removes terminal controls
+from displayed results and `tui/diff.py` limits the number of lines shown for an edit.
 
-**Must not.** Take a pick the owner did not make, or let an answer stand as permission for an action.
+## Local edits and checks
 
-### `chat/requests.py`
+Use `jarvis --read-only` for planning or review. This also works with `-p` and
+`jarvis acp --read-only`. The agent can inspect trusted project files but cannot
+write them, launch commands or previews, or change a remote workspace.
 
-**Owns.** `ChatRequests`: one request at a time on a worker (`Work`), its draft and steps as they come (the reply as far as it is written goes to the request's `Reveal`, and a frame every `FRAME_S` draws the draft, appending its new end to the Markdown, only while words are left to show; when the request settles, no frame draws again and the whole reply takes the draft's place; a hush clears it), the reply and its timing, words typed or spoken meanwhile (steering or the queue, `chat.while_working`), words handed over by the voice service (`take_handoff`), notes that start a request (a note of a question written after outside text starts it with that text marked, `steered_by`, kept in the queue beside the owner's typed words), and the request's `play` hook: a song the agent made goes to the voice service (`Services.sing`, `control.hand_over_song`), which plays it, and the song's words show as a `Singing: …` note; each request keeps the count of stops its last verse was answered with, and a refusal (no voice service, too many songs waiting, the owner stopped it) goes back to the agent.
+The client lists optional groups in `use_tools`. In a project session it can load
+`guides` and call `read_guide` for a focused repair, frontend design, a rendered UI
+audit, linting or documentation. The linting guide starts with the project's
+own scripts and installed tools for formatting, linting, type checking and tests.
+Jarvis checks package scripts for risks and runs them by name using the project's
+package manager.
+Frontend design includes React and Apple guidance for
+matching targets. These short guides ship with the client. An untrusted editor
+session has no project guides, local files, commands or previews, even with `--yolo`.
 
-**Must not.** Run two requests at once.
+Use the optional `path` in `search_files` to limit results to a file or folder.
 
-### `chat/reveal.py`
+A write creates a file by default. Jarvis asks for one section per response,
+up to 3,000 characters, and explains how to append the next section. For a
+larger complete call, the CLI splits the text at line or UTF-8 boundaries and
+applies the whole change atomically after review. An incomplete call leaves
+previous chunks intact. The CLI accepts `append: true` as an alternative
+to `mode: "append"` and rejects conflicting modes.
+Local revision numbers are for reading subsequent
+pages of the same file.
 
-**Owns.** `Reveal`: how much of a reply being written shows, frame by frame (`chat.reply_text`). Animated, a frame moves on by the time since the last one, at least `CHARS_PER_S` and fast enough to show what is left in about `CATCH_UP_S`, never more than `MAX_BEHIND` characters behind; instant, a frame shows all that was written. An older, shorter copy of the words changes nothing, other words start again from what they share, `flush` shows everything and `clear` forgets it.
+Within one request, Jarvis can append to or make an exact edit in a file it
+created without reading it back while the bytes still match. The file can
+mention its own name. Approvals and the 256 KiB limit still apply. For other
+edits Jarvis reads the current text or shows a diff for review. An exact edit
+needs a unique fragment. In Auto-accept edits and both YOLO modes, a match
+that spans the entire file follows the replacement rules. If a file changes during
+approval, read it again.
 
-**Must not.** Keep frames going with nothing left to show, or show words the model did not write.
+In Ask, whole-file replacement requires a reason and diff review. Auto-accept
+edits can replace a file after a complete current read. Both YOLO modes can
+replace a file without review. Jarvis checks whole-file replacements
+for lines copied with angle brackets escaped for display. If it finds one, it
+leaves the file unchanged. To convert characters to HTML entities, edit that
+passage directly.
 
-### `chat/prompt.py`
+Ask Jarvis to undo its last edit to a file within 24 hours in the same session
+if the file still matches. Recovery covers existing text files up to 256 KiB.
+Shell changes have no automatic undo.
 
-**Owns.** `ChatPrompt`: what is typed before it is sent: pictures attached by Ctrl+V, a dropped file or `/image` (`[Image #N]` tags), pasted text, the command menu while a `/` command is typed, and the input history on ↑ and ↓.
+After a refused edit, Jarvis stops offering writes, commands, local hosting and
+web or Reddit lookups for that request. Local reads remain available. The
+command runner rejects direct attempts to stop processes by name with
+`pkill` or `killall`.
 
-**Must not.** Read the clipboard without a key press.
+Direct checks run one executable with arguments. An exit code describes that
+process alone. To check a rendered measurement, run the production build as a
+direct check and open its fresh output directory. An older build is available
+for inspection but cannot verify the current project. A shell pipeline can hide an earlier failure. After a timeout, check
+the files before continuing. Jarvis records which project entries changed and flags
+gaps in the inventory. It cannot see every change outside the project.
 
-### `chat/slash.py`
+For new content sites the frontend guide starts with semantic HTML, CSS and
+local assets. It asks Jarvis to check links, keyboard controls, phone and desktop
+layouts and to preserve an existing project's stack.
 
-**Owns.** `ChatSlash`: running the slash commands that `chat/commands.py` names, from `/help` to `/export`; `/config` opens the panel of the configure layer and `/image` attaches through the prompt layer.
+In a trusted interactive chat with Bun installed, `serve_site` can serve a copy
+of a public static folder. Give it the exact entry path, for example
+`public/index.html`, so the target is unambiguous. It follows command approval
+and needs permission for both commands and previews. It binds to `127.0.0.1`,
+lets the OS choose a free port unless you request one, and checks that the root
+returns the copied page before sharing the URL. The client keeps the checked
+address in the reply even if it drops an unsupported claim about other tests.
+It leaves your browser closed.
+Only public web assets belong in the folder. Hidden files and links are refused.
+Edits require a fresh snapshot. Serving a new snapshot replaces the previous
+server after the check succeeds. Closing the chat stops the server.
+This session-only tool is absent from the one-shot `jarvis tools` list.
 
-**Must not.** Delete anything but what `/forget` names.
+A local preview needs Linux, bubblewrap, an installed `agent-browser` and Chromium
+at `/usr/lib/chromium/chromium`. Jarvis starts a muted browser with a fresh profile
+in a network namespace. Its loopback listener serves a private copy of one static
+build. Supply the directory containing `index.html` or the entry file itself.
+A viewport change takes a width and defaults to 800 pixels tall. A wheel
+action moves at most 2,000 pixels per axis. Larger amounts stop at that limit. If an action
+lacks a required field, Jarvis names the field and keeps the handle usable.
+In interactive CLI chat, opening or resizing a preview also sends a viewport
+screenshot to the model through the signed-in gateway. Jarvis can request a
+fresh screenshot after an interaction. Only the isolated page is captured.
+The preview allows images embedded in the page and blocks external images.
+The CLI limits image size, removes metadata and treats the pixels as outside
+data. The terminal and audit log do not include the screenshot bytes. If
+capture fails, the model receives measurements and a notice.
 
-### `chat/commands.py`
+Each observation returns a new handle, a build digest, control references
+and measurements, including the number of empty or missing fragment links and
+up to eight examples. Previews count links to sample web domains without
+visiting them and flag PDF downloads with conflicting file extensions or
+inline media types. They also flag hidden main regions and list elements
+that extend past the viewport when the page scrolls horizontally. They flag
+section headings a fixed or sticky header may cover after a navigation jump.
+At the two-preview limit, reopening an updated build can discard an older
+snapshot of that same output. Reading a metric alone makes no verification claim. To compare
+it, supply a requirement and an expected value. Incomplete comparisons leave
+the handle usable. Use the newest handle. The default lifetime is three minutes,
+up to 15 minutes within the session. Closing a preview discards the copy. If
+isolation is unavailable, rendered checks stay blocked. The client never installs
+a browser or attaches to an existing development server.
 
-**Owns.** The slash commands and what the menu suggests while one is typed: prefix first, then letters in order, then a command's arguments.
+A busy gateway can ask Jarvis to wait before dispatch. Quota refusals, a broken
+stream and an ambiguous network failure end the request. Resume the conversation
+to inspect prior actions and continue explicitly. Jarvis checks local receipts
+against the project and leaves uncertain actions pending. If a gateway call fails,
+the terminal keeps the partial report alongside the error. An unreadable login,
+a signed-out device and a changed account have separate messages. Before refreshing
+a saved sign-in, the client checks that it can write to the file and its directory.
 
-**Must not.** Run anything; the window does.
+## Tool output
 
-### `chat/project.py`
+`tui/tool_output.py` formats a supplied tool call, its result and any before and after
+text. It never runs a tool or reads files. The local writer supplies the original and committed text.
+The turn runner in `tui/live.py` decides when to print each result. By default, writes
+show line counts. Empty lists and searches show a count of zero.
+Successful commands, guides, site launches and previews keep their output in `/steps`.
+Unverified previews also keep detailed measurements there.
+Related local reads, searches, directory listings and commands share a summary
+with their counts, time spent thinking and any failures. A progress message
+starts a new group. Writes stay separate. Consecutive web searches and page reads share one summary. It counts
+only searches that ran. Expand it to see the links and any failed reads.
+Click a summary to expand it. Click the first line of the details to collapse it.
+Ctrl+O toggles all details,
+including during a reply. Only links in user messages and replies open on click.
+`/steps` shows up to 64 of the last turn’s
+tool results. Choose one for numbered detail, limited to 8,192 characters with
+recognizable tokens masked. This view stays in memory and resets with the next turn.
 
-**Owns.** `ProjectLine`: what coding mode's footer says of the git repository the chat was opened in (its folder's name, control characters shown as `?`), read off the window's thread and only in coding mode with `chat.project_line` on: the tests its tracked text files declare, counted every 5 minutes with `git grep -I -c` per language (`def test_`, `#[test]`, `it(`/`test(` in `*.test.*` and `*.spec.*`, `func Test`), as coding-agent status lines count them, and the CI state of the newest commit's GitHub Actions runs on the branch checked out, asked every 60 s (and at once on another branch) with `gh run list -R <owner/name> -b <branch> -L 10 --json headSha,status,conclusion`, the repository read from `git remote get-url origin` and the branch from `git branch --show-current` (no GitHub `origin` or a detached head: no CI part; `ci_state`: failing if any run failed, running while one runs, passing when every finished one passed, unknown for an answer of any other shape). Each command has fixed arguments, no shell, no input and a session of its own, without `GIT_DIR` and `GIT_WORK_TREE`, with prompts, update notices and optional locks off, and with the repository's `core.fsmonitor` command off for `git grep`. One 10 s deadline covers a whole refresh and `close` (the window closing) ends the running command and its process group, so the window does not wait for it. What fails or is missing (no `gh`, no repository) is left out, and the model's name stays.
+Use `/sources` to choose a read snapshot or `/sources S1` to open a reference
+like `[S1]`. The CLI asks for a separate lookup for each distinct fact. It
+assigns a label to each successful local file or web page read with text.
+File labels include the path, starting line and a revision prefix. Web labels
+omit the query and fragment. Search snippets and failed reads get no label.
+An excerpt shows what the model received at read time, with recognizable
+tokens masked and up to 8,192 characters shown. A reference identifies a
+source. Check the excerpt to see whether it supports the claim. Unknown
+labels are flagged. The list holds up to 64 snapshots and clears on the next
+turn or session change. Opening one never reads the file or fetches the page again.
 
-**Must not.** Run a test runner or any other program; run outside coding mode.
+After a turn with local text edits, **File changes** groups attempts by path.
+It compares the first and last confirmed versions, flags a gap between edits
+and counts denied or unsuccessful attempts separately. The summary limits
+stored versions to two million characters and reports unavailable counts
+when that budget runs out. Check exit codes refer to direct checks run after
+that file’s last edit. They do not establish test coverage. Shell changes
+and shell exit codes stay out of the summary.
 
-### `chat/archive.py`
+The CLI leaves tools set to `deny` in its local `[boundaries.classes]` out of
+`jarvis tools` and model requests in interactive, one-shot and editor sessions.
+The gateway also checks the host’s settings for each research request.
+Reading a Reddit thread by URL requires permission to read Reddit posts.
+Disabling web search disables indexed fallbacks. Disabling Reddit search
+also disables the Reddit fallback. If a public news or releases page returns
+no text, Jarvis can request indexed snippets for that section or article.
+If a listing search is unavailable, Jarvis tries once more using the site
+and section words. It keeps only links under the requested section.
+It labels snippets separately from page text. The search omits the query
+string, fragment and article slug. Results depend on search availability.
 
-**Owns.** `ChatArchive`: every chat conversation in `chat-archive/` under the state folder (0700; files 0600 through `write_atomic`, read back through `read_private`): the conversation as `Conversation.save` writes it, its log of the window's own audit events (`.log.jsonl`, only added to), and a small file with its name, times and request count, which is all the list and the cap read (a first-format file, with the log inside, is moved to this one when read). Written only once a request ended in it or it changed after it was kept, never while the agent works on it (the window defers to the request's worker, which archives a request the closing window stopped); listed newest first, resumed through the agent (`Agent.resume`, which keeps the provenance flags and resets what operations remember), capped at `chat.archive_keep` (0 deletes what is kept when the chat opens) and at `privacy.keep_days` since it was last written (`expire`, at each save; the one being written stays). A conversation that cannot be listed (damaged, not private, from a newer Jarvis) keeps its files and does not count against the cap; `keep_days` deletes them once all are that old. The cap deletes a conversation with its set-aside copies; a file no meta data owns goes after an hour; meta data with no version and no log leaves the log file as it is. Deleted by `/forget all` (with the copies of a conversation that could not be read, `<file>.bad-<time>` or an earlier release's `<file>.unreadable-<time>`), which also forgets the conversation in the window and deletes the set-aside copies of the shared and the chat's own conversation; a delete that fails part way says how many conversations were gone (`ForgetError`) and the window says what was deleted.
+Web and Reddit searches show a result count.
+Jarvis can use `reddit_search` across Reddit or within one subreddit. It passes a post ID
+to `reddit_read` for the archived post and top comments. A successful page read shows the title when
+available. When the gateway cannot read a public Reddit thread or listing, the
+client can search for the community or post by its public path. It labels any
+snippets as unverified and keeps the page read marked as failed.
 
-**Must not.** Load a conversation into the model itself, or keep more than `archive_keep`.
+## Prompt status
 
-### `chat/clipboard.py`
+`tui/viewport.py` pins the draft and up to five suggestions. On exit, Jarvis writes the conversation to native scrollback.
+Use the arrow keys to select a suggestion and Enter to run a slash command. Esc dismisses
+suggestions. `tui/activity.py` keeps the draft and cancel hint visible as replies stream.
 
-**Owns.** `read`: what Ctrl+V pastes, from `wl-paste` with a fixed argument list (a picture type before text, then a copied file's address), within 20 MB and 3 s; a reader over either is stopped with its process group.
+Open `/status`, `/config` or `/usage` to start in that section. `/options` also opens Config.
+The section heading starts selected. Left and Right change sections. Press Up from the first item to return to the headings.
+Down or Enter moves from a heading to its items.
+In Config, press `/` to focus the search box and use Up and Down to move through matches. Right or Enter opens
+the selected row. Left returns from a list of choices. Choose an effort level, turn wake listening on
+or off, or manage the Spotify connection. Enter applies your choice. Esc goes back
+one level, clears the search or closes the panel. Model opens the same list as `/model`.
+Status and Usage load in the background. You can switch tabs or close the panel
+while a request is pending. Use the up and down arrows to scroll and `R` to refresh. Both lowercase and uppercase work.
+Page Up and Page Down move one page. Home and End jump to the first and last items.
+Usage shows the account tier, token limits and hourly transfers with local reset times.
+Used amounts, percentages and filled bars turn yellow at 80% and red at 100%. Closing the panel leaves
+the conversation in place. Use `/effort` to change effort and `/wake on` or `/wake off`
+to change listening.
 
-**Must not.** Pass a media type the clipboard offered on to `wl-paste`, or read the clipboard without a key press.
+`tui/footer.py` fits the project, permissions and activity indicators to the available space.
+It drops optional details as the window narrows. Open `/status` to see the most recent readings.
 
-### `chat/settings.py`
+- On Linux, `tui/monitor.py` samples CPU and RAM use every two seconds. GPU and VRAM
+  appear when the graphics driver exposes those counters. With several cards, Jarvis
+  uses the one with the most dedicated memory.
+- In a trusted Git checkout, `~` before a test count means an estimate from test
+  definitions in the Git index. Jarvis refreshes it every five minutes without running
+  the tests. When a command in this session prints a recognized pytest, Bun or Cargo
+  summary, the last local result takes its place.
+- For a GitHub `origin`, Jarvis checks Actions once a minute with your signed-in
+  `gh`. CI covers the checked-out commit. Uncommitted edits are outside that result.
+  A missing login or failed lookup shows as unavailable. An unpushed commit may have
+  no runs. The automatic check only reads run status. Other commands still go through
+  the usual approvals.
 
-**Owns.** The `/config` screen, in the transcript's place, set as Claude Code's settings screen is: `SettingsPanel` with the sections (Chat, Mode, Voice, Listening, Persona, Tools) as tabs, a search line (typing anywhere filters every section) and `SettingList`, one line per setting (name, then only its value in an aligned column, `❯` on the selected one), and one footer for what the selected setting does, when a change applies (now, next chat or on close) and, only while a change waits for it, that the voice service restarts when the screen closes. Enter or space turns an on-or-off setting over, opens a list of values for any other (Esc leaves it as it was), and ← → step the values; a text setting (the Persona tab: `Row.edit`) opens an input in place (Enter sends the text as `Edited`, Esc keeps the old text, and a refusal from the save is said in the footer with the field left open); a tool's setting moves on to the next stricter one. A `risky` setting asks before it is turned on (`Pending`: the same step again to the same value, or Enter; a step to another value asks about that one; Esc, moving away or another tab leaves it off) and is marked `⚠` beside its value while on. The keys that work now are the footer line's hint (`SettingsPanel.hint`).
+To stop the background checks, see [configuration](../configuration.md#host-conversation-settings).
 
-**Must not.** Save anything itself; the window and `cli` do, and audit it after the save.
+## Conversations
 
-### `chat/history.py`
+`tui/sessions.py` stores metadata and conversation snapshots in the client's state directory.
+After the first successful reply, Jarvis asks the selected model for a short title
+based on the conversation. This runs in the background and counts toward usage.
+Jarvis drops generated titles that copy filenames or project identifiers, and titles
+in a different script for Latin-script requests. If naming fails, the picker
+shows the session ID beside Untitled. Jarvis tries again after another reply.
+Names fit in 40 terminal cells. Use `/rename New name` or enter `/rename` and
+type a name. Esc cancels. The name also appears in `/status` and
+in the session picker. A manual name always takes precedence. Renaming leaves the
+conversation and session ID unchanged.
 
-**Owns.** `InputHistory`: the typed lines ↑ brings back, with what was pasted into each, kept 0600 in `chat-history` under the state folder.
+Use `/resume` or `jarvis -r` to choose a saved session in the current folder.
+The picker shows the session name, last activity in local time and estimated tokens in the saved conversation.
+This includes retained tool results and summaries, excluding the fixed system prompt and tool definitions.
+Use `jarvis -r ID` with a session ID or unique prefix, or `jarvis -c` for the latest one.
+Resuming replaces the visible chat with the saved requests and replies. Scroll up to
+read older turns.
+Each reply keeps its original elapsed time, token rate and clock time when available.
+Older sessions without saved timings still open. If earlier messages were condensed,
+their saved summary appears first.
+New messages continue the selected session. Cancelling or failing to load a session
+leaves the current conversation in place.
+`/clear` starts a new session, clears the visible terminal and resets the context indicator.
+Saved sessions remain available through `/resume`. The command does not erase terminal scrollback.
+`/status` shows the session ID, project, model and settings.
+`/model` lists the models available to this account. The current choice is marked.
+Use the arrow keys and Enter to choose a model for this CLI session. Esc cancels.
+The model, effort, resume and tool result menus sit above the input and status line.
 
-**Must not.** Keep more than `chat.history_size` lines.
+## Speech and music
 
-### `chat/widgets.py`
+Press Ctrl+G twice, once to start dictation and once to finish. `/wake on` enables hands-free
+listening. Speech bursts can reach the server before a wake match. `/wake off` stops it.
+`--no-voice` disables microphone input and spoken replies for the session.
 
-**Owns.** The window's pieces: requests, replies (Textual's Markdown, set as Claude Code sets them: dashes for lists, numbers at the text's edge), steps, the multi-line input, the input between two rules, its caret and words on the transcript's two columns, with the command menu opening under it (no frame, at most 8 rows), attached pictures listed under it, then the toolbar line (the PC's load at the left, the context meter at the right edge, fixed-width figures, whole items dropped to fit the width) and, under it, the footer (`footer_items`, `fit_footer`: at the left the model in the terminal's own colour, its thinking effort and, in coding mode, the project the chat was opened in with its CI state and test count from `chat/project.py`; at the right the voice service's and model's state, ending at the same edge; everything healthy dim, what failed red, what is otherwise not healthy yellow. A narrower window keeps as many whole items as fit, in this order of importance: anything not healthy, the model's name, the effort, passing CI, the repository, healthy states, the test count; before one is left out the less important ones take their short wording (`medium` for `effort medium`, `CI ✓`). While a menu or the settings are open, `footer_line` gives their keys at the left instead), `PointerList` (the menus and choices, the highlighted row pointed at with `❯`), `TodoPanel` (the list as lines or one line) and `AskList` (the options of a question, number keys and space), `Chain` (calls of one tool in a row as one step, `Web read(example.org/a, +1 more) · 2 calls`, with a dot that is grey while a call waits for its result, red once one failed and green when done, and the newest result, mounted with the first one so the verbosity alone decides whether it shows; every result listed with every detail; a result that fails ends it and keeps its own row, under the step's elbow `⎿` in yellow or red), a row under a step (a result, a failure, a detail) cut to its first `RESULT_ROWS` rows at the width it gets, then `… +N lines (ctrl+o to expand)` (`Clamped`), whole with every detail shown, and `PictureView`, a shown picture drawn by textual-image (kitty's graphics protocol, Sixel, or half cells), at most 64 cells wide and 24 rows tall.
+`/spotify` checks the account's connection. `/spotify login` prints a single-use link.
+`/spotify logout` disconnects Spotify for the terminal and Jarvis Web.
+See [the gateway](../web-chat.md#the-gateway-for-testers-computers) for the data exchanged.
 
-**Must not.** Choose colours other than the terminal's own, or draw on its black, which Omarchy's terminals make the background.
+When a caller supplies `TuiOptions.prompt_fn`, the session reads from it without opening a terminal.
+
+## Local document copies
+
+In a trusted CLI project, `create_document` makes a short form from a title
+and up to 16 name and value pairs. Choose a new .pdf, .docx or .xlsx path.
+`edit_document` writes up to 32 changes to another new file. Address a plain PDF
+text field by name, a two-column Word row by label, or an Excel cell by
+`Sheet1!B2`. Clear keeps the field empty. Remove deletes the widget, row or
+cell. Adding a PDF control takes a position in points from the bottom left.
+For simple PDF text or Word paragraphs, supply one exact phrase to replace.
+Use redact for a visible `[REDACTED]` marker.
+
+`redact_docx`, `redact_xlsx` and `redact_pdf` find common phone numbers, emails,
+labelled dates of birth and record numbers. Word and Excel leave whole
+values blank. The PDF tool needs Linux with Poppler, bubblewrap and prlimit.
+It rebuilds up to ten text pages without embedded images as marked page
+images. Selectable text, links, forms and source metadata are lost.
+
+These tools support simple documents. Complex formulas, external relationships,
+images, macros and tracked changes can prevent processing. Review for unusual
+formats, remaining identifiers, layout and calculation changes before sharing.

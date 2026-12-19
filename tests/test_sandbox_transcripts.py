@@ -14,12 +14,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import paths, privacy, profiles
+from jarvis import paths, profiles
 from jarvis.agent import Hooks
-from jarvis.app import build, strata_key_file
 from jarvis.config import Config, PrivacyConfig
 from jarvis.longterm.store import MemoryStore
-from jarvis.notes import NotesStore
 from jarvis.operations import request_scope
 from jarvis.policy import Origin
 from jarvis.secretfile import ensure_api_key
@@ -31,6 +29,9 @@ from jarvis.transcript import (
     index_note,
     session_exchanges,
 )
+from jarvis_host import privacy
+from jarvis_host.app import build, strata_key_file
+from jarvis_host.notes import NotesStore
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

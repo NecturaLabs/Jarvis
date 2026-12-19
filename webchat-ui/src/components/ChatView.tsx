@@ -2,20 +2,29 @@ import * as React from "react";
 import {
   ArrowDown,
   ArrowUp,
-  Code2,
+  CornerDownRight,
+  Ear,
   ImagePlus,
   Lightbulb,
   ListChecks,
+  ListPlus,
   Mic,
   PencilLine,
   Plus,
   Square,
-  Volume2,
   X,
 } from "lucide-react";
+import { EffortPicker } from "@/components/EffortPicker";
+import { FollowUpQueue } from "@/components/FollowUpQueue";
+import { NoticeLine } from "@/components/NoticeLine";
+import { composerSend } from "@/lib/noticeWords";
+import { TodoList } from "@/components/TodoList";
+import { replyTodos, runTodos } from "@/lib/todos";
+import { OtherRunNotice } from "@/components/OtherRunNotice";
 import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
 import { ReplyContent } from "@/components/ReplyContent";
 import { ReplyImages } from "@/components/ReplyImages";
+import type { LiveRun } from "@/components/StepLog";
 import { Button } from "@/components/ui/button";
 import { ChatThreadSkeleton } from "@/components/ui/skeleton";
 import {
@@ -24,16 +33,27 @@ import {
   formatTokens,
   numberFormat,
 } from "@/lib/api";
+import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
+import { composerLayout, keepsComposerFocus } from "@/lib/composerFocus";
+import { contextFigure } from "@/lib/runWords";
 import { formatReplyTiming } from "@/lib/replyTiming";
+import { sentTime, TimeFormatContext } from "@/lib/sentTime";
+import { TypedTexts } from "@/lib/typedTexts";
 import { cn, detectTextDir } from "@/lib/utils";
+import { escStopsReply, modalOpen } from "@/lib/escStop";
+import { VoiceLine, type Voice } from "@/components/VoiceLine";
+import { useNow } from "@/lib/useNow";
 import type {
   BusySendMode,
   ChatMessage,
   ContextState,
+  EffortLevel,
   ExpandedVisualPayload,
   LightboxState,
   PendingImage,
   Profile,
+  Notice,
+  QueueView,
   ResponseMode,
   SlashCommand,
 } from "@/types";
@@ -55,8 +75,20 @@ interface ChatViewProps {
   busy: boolean;
   inputValue: string;
   errorText: string;
+  /** A short line that is not an error ("Nothing was running."), with a way back when there is one. */
+  notice: Notice | null;
+  /** The pointer or focus is on the notice (true) or left it: it stays while held. */
+  onNoticeHold: (held: boolean) => void;
+  /** The open chat, for the queue's own announcements. */
+  chatId?: string;
   statusText: string;
   contextState: ContextState | null;
+  /** What the reply on screen waits for and how long its run has gone on; none when nothing runs. */
+  liveRun: LiveRun | null;
+  /** Jarvis works in another chat of the profile: what a message typed here waits for. */
+  otherRun: { chat: string; title: string; startedAt: number } | null;
+  onOpenOtherRun: () => void;
+  onStopOtherRun: () => void;
   pendingImages: PendingImage[];
   recording: boolean;
   micDisabled: boolean;
@@ -65,22 +97,28 @@ interface ChatViewProps {
   slashCommands: SlashCommand[];
   responseMode: ResponseMode;
   busySendMode: BusySendMode;
-  queuedMessage: string | null;
+  /** The open chat's queue, as the server keeps it. */
+  queue: QueueView;
+  effort: EffortLevel;
+  onEffortChange: (level: EffortLevel) => void;
   reduceMotion: boolean;
-  coding: boolean;
-  speakReplies: boolean;
   onInputChange: (val: string) => void;
-  onSubmit: () => void;
+  /** Send; while a reply runs, `action` says whether the words steer it or wait in the queue. */
+  onSubmit: (action?: BusySendMode) => void;
   onStop: () => void;
-  onCancelQueued: () => void;
-  onPromoteQueued: () => void;
+  onSendQueued: (id: string) => void;
+  /** Save a queued message's new words in place; false when they could not be saved. */
+  onSaveQueued: (id: string, text: string) => Promise<boolean>;
+  onRemoveQueued: (id: string) => void;
   onNewChat: () => void;
   onAttachFiles: (files: File[]) => void;
   onRemoveImage: (localId: string) => void;
   onToggleMic: () => void;
-  onToggleCoding: () => void;
-  onToggleSpeak: () => void;
-  onOpenMobileOptions: () => void;
+  voice: Voice;
+  wakePhrases: string[];
+  handsFree: boolean;
+  onToggleHandsFree: () => void;
+  onCancelRequest: () => void;
   onTogglePlayTurn: (turn: number) => void;
   onDismissSystemNote: (id: string) => void;
   onRunSlashCommand: (raw: string) => void;
@@ -125,6 +163,54 @@ const STARTER_PROMPTS = [
   },
 ] as const;
 
+/** Seconds a run has worked since `startedAt` (ms), redrawn as often as its clock needs. */
+function useWorkedSeconds(startedAt: number | undefined): number | undefined {
+  const now = useNow(startedAt);
+  return startedAt === undefined ? undefined : Math.max(0, (now - startedAt) / 1000);
+}
+
+/** The composer's status, announced to screen readers only: the step log shows what Jarvis is doing. */
+export function ComposerStatus({ text }: { text: string }) {
+  return (
+    <span role="status" className="sr-only">
+      {text}
+    </span>
+  );
+}
+
+/** The button that brings a scrolled-up conversation back to its end, over a fade. */
+export function JumpToBottom({ streaming, onJump }: { streaming: boolean; onJump: () => void }) {
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-b from-transparent to-surface"
+      />
+      <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center px-4">
+        <button
+          type="button"
+          onClick={onJump}
+          className="hit-expand-sm animate-popover-enter pointer-events-auto inline-flex min-h-8.5 items-center gap-1.5 rounded-full border border-border-strong bg-elevated/95 px-3.5 text-xs font-semibold text-foreground shadow-float backdrop-blur-md transition-[color,background-color,border-color,transform] duration-150 hover:bg-hover motion-safe:active:scale-[0.98]"
+        >
+          <ArrowDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          <span>{streaming ? "Resume scrolling" : "Jump to bottom"}</span>
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** When a message was sent: the time today, "Yesterday" and the time, else the date too. */
+function SentTime({ at }: { at: number }) {
+  const clock = React.useContext(TimeFormatContext);
+  const { short, full, iso } = sentTime(at, new Date(), undefined, clock);
+  return (
+    <time dateTime={iso} title={full} className="px-1 text-xs tabular-nums text-muted-foreground">
+      {short}
+    </time>
+  );
+}
+
 export const MessageRow = React.memo(function MessageRow({
   msg,
   assistantName,
@@ -137,6 +223,8 @@ export const MessageRow = React.memo(function MessageRow({
   onDismissNote,
   onOpenLightbox,
   onExpandVisual,
+  asked = "",
+  live,
 }: {
   msg: ChatMessage;
   assistantName: string;
@@ -149,8 +237,18 @@ export const MessageRow = React.memo(function MessageRow({
   onDismissNote: (id: string) => void;
   onOpenLightbox: (state: LightboxState) => void;
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
+  /** The request a reply answers: its language stands in until the reply has words of its own. */
+  asked?: string;
+  /** What this reply's run waits for, while it runs. */
+  live?: LiveRun;
 }) {
-  const { notice, copied, copy } = useReplyCopy(msg.content);
+  const copyText = msg.role === "user"
+    ? [msg.content, ...(msg.steers ?? []).filter((steer) => steer.taken).map((steer) => steer.text)]
+      .filter((part) => part.trim()).join("\n\n")
+    : msg.content;
+  const { notice, copied, copy } = useReplyCopy(copyText, msg.role === "user" ? "Message" : "Reply");
+  const langSource = msg.role === "assistant" && msg.content.trim().length < 40 && asked ? asked : msg.content;
+  const lang = React.useMemo(() => detectReplyLanguage(langSource), [langSource]);
   if (msg.role === "system") {
     return (
       <li
@@ -188,49 +286,66 @@ export const MessageRow = React.memo(function MessageRow({
 
   if (msg.role === "user") {
     return (
-      <li className="justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)] rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-3 text-[0.96rem] leading-relaxed text-foreground">
-        <span className="sr-only">You: </span>
-        {msg.thumbs?.length ? (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {msg.thumbs.map((src, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() =>
-                  onOpenLightbox({
-                    items: (msg.thumbs ?? []).map((thumb, idx) => ({
-                      src: thumb,
-                      caption: `Attached image ${idx + 1}`,
-                      alt: "Attached image",
-                      filename: `attached-${idx + 1}.png`,
-                    })),
-                    index: i,
-                  })
-                }
-                aria-label="View attached image full size"
-                className="overflow-hidden rounded-lg border border-border bg-subtle transition-colors hover:border-primary"
-              >
-                <img
-                  src={src}
-                  alt="Attached image"
-                  className="block max-h-36 max-w-44 object-cover"
-                />
-              </button>
-            ))}
+      <li className="flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
+        <div className="min-w-0 rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-3 text-[0.96rem] leading-relaxed text-foreground">
+          <span className="sr-only">You: </span>
+          {msg.thumbs?.length ? (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {msg.thumbs.map((src, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() =>
+                    onOpenLightbox({
+                      items: (msg.thumbs ?? []).map((thumb, idx) => ({
+                        src: thumb,
+                        caption: `Attached image ${idx + 1}`,
+                        alt: "Attached image",
+                        filename: `attached-${idx + 1}.png`,
+                      })),
+                      index: i,
+                    })
+                  }
+                  aria-label="View attached image full size"
+                  className="overflow-hidden rounded-lg border border-border bg-subtle transition-colors hover:border-primary"
+                >
+                  <img
+                    src={src}
+                    alt="Attached image"
+                    className="block max-h-36 max-w-44 object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {msg.content ? (
+            <p dir="auto" className="m-0 whitespace-pre-wrap break-words">
+              {msg.content}
+            </p>
+          ) : null}
+          {msg.steers?.filter((steer) => steer.taken).map((steer, i) => (
+            <p key={i} dir="auto" className="m-0 mt-2 whitespace-pre-wrap break-words">
+              {steer.text}
+            </p>
+          ))}
+        </div>
+        {copyText || msg.sent ? (
+          <div className="mt-1 -me-2.5 flex items-center justify-end gap-1 [@media(pointer:coarse)]:-me-3.5">
+            {msg.sent ? <SentTime at={msg.sent} /> : null}
+            {copyText ? (
+              <ReplyActions label="Message actions" copyLabel="Copy message" copied={copied} onCopy={copy} />
+            ) : null}
           </div>
         ) : null}
-        {msg.content ? (
-          <p dir="auto" className="m-0 whitespace-pre-wrap break-words">
-            {msg.content}
-          </p>
-        ) : null}
+        {copyText ? <span className="sr-only" role="status">{notice}</span> : null}
       </li>
     );
   }
 
   const turn = msg.turn;
   const finished = !msg.streaming && turn !== undefined;
-  const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps) : "";
+  const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
+  const stopped = finished && msg.stopped === true;
   const actions = finished && msg.content.trim() ? {
     copied,
     onCopy: copy,
@@ -241,24 +356,16 @@ export const MessageRow = React.memo(function MessageRow({
 
   return (
     <li className="min-w-0">
-      <div className="mb-2 flex min-h-9 items-center justify-between gap-3 [@media(pointer:coarse)]:min-h-11">
-        <div className="flex min-w-0 items-center gap-2">
-          <img src="/mark.svg" alt="" width={22} height={22} className="block shrink-0 rounded-md" />
-          <strong translate="no" className="break-words text-xs font-semibold tracking-tight text-foreground">
-            {assistantName}
-          </strong>
-        </div>
-        {actions ? <ReplyActions label="Reply header actions" {...actions} /> : null}
-      </div>
-      {actions ? <span className="sr-only" role="status">{notice}</span> : null}
-
+      <span className="sr-only" translate="no">{assistantName}: </span>
       <ReplyContent
         content={msg.content}
         streaming={msg.streaming}
         responseMode={responseMode}
         reduceMotion={reduceMotion}
         steps={msg.steps}
-        progress={msg.progress}
+        todos={replyTodos(msg)}
+        run={live}
+        lang={lang}
         onExpandVisual={onExpandVisual}
       />
 
@@ -266,15 +373,38 @@ export const MessageRow = React.memo(function MessageRow({
         <ReplyImages images={msg.replyImages} onOpen={onOpenLightbox} />
       ) : null}
 
-      {timing ? (
-        <div className="mt-2.5 flex min-h-9 items-center justify-between gap-2">
-          <p className="m-0 text-xs tabular-nums text-muted-foreground">{timing}</p>
-          {actions ? <ReplyActions label="Reply timing actions" {...actions} /> : null}
+      {/* The buttons start the line, under the reply's first letter; the timing follows them. */}
+      {actions || timing || stopped ? (
+        <div className="mt-2 -ms-2.5 flex min-h-9 flex-wrap items-center gap-x-2 [@media(pointer:coarse)]:-ms-3.5">
+          {actions ? <ReplyActions label="Reply actions" {...actions} /> : null}
+          {timing ? (
+            <p lang={lang} dir={languageDir(lang)} className={cn("m-0 text-xs tabular-nums text-muted-foreground", !actions && "ms-2.5")}>
+              {timing}
+            </p>
+          ) : null}
+          {stopped ? <StoppedMark className={cn(!actions && !timing && "ms-2.5")} /> : null}
         </div>
       ) : null}
+      {actions ? <span className="sr-only" role="status">{notice}</span> : null}
     </li>
   );
 });
+
+/** Marks a reply that was stopped before it finished: what it made is kept, nothing more is coming. */
+export function StoppedMark({ className }: { className?: string }) {
+  return (
+    <p className={cn("m-0 inline-flex items-center gap-1.5 text-xs text-muted-foreground", className)}>
+      <Square className="size-2.5 fill-current" aria-hidden="true" />
+      <span>Stopped</span>
+    </p>
+  );
+}
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">{children}</kbd>
+  );
+}
 
 export function ChatView({
   profile,
@@ -285,8 +415,15 @@ export function ChatView({
   busy,
   inputValue,
   errorText,
+  notice,
+  onNoticeHold,
+  chatId,
   statusText,
   contextState,
+  liveRun,
+  otherRun,
+  onOpenOtherRun,
+  onStopOtherRun,
   pendingImages,
   recording,
   micDisabled,
@@ -295,22 +432,25 @@ export function ChatView({
   slashCommands,
   responseMode,
   busySendMode,
-  queuedMessage,
+  queue,
+  effort,
+  onEffortChange,
   reduceMotion,
-  coding,
-  speakReplies,
   onInputChange,
   onSubmit,
   onStop,
-  onCancelQueued,
-  onPromoteQueued,
+  onSendQueued,
+  onSaveQueued,
+  onRemoveQueued,
   onNewChat,
   onAttachFiles,
   onRemoveImage,
   onToggleMic,
-  onToggleCoding,
-  onToggleSpeak,
-  onOpenMobileOptions,
+  voice,
+  wakePhrases,
+  handsFree,
+  onToggleHandsFree,
+  onCancelRequest,
   onTogglePlayTurn,
   onDismissSystemNote,
   onRunSlashCommand,
@@ -332,6 +472,15 @@ export function ChatView({
   const [slashIndex, setSlashIndex] = React.useState(0);
   const [slashDismissed, setSlashDismissed] = React.useState(false);
   const [ctxOpen, setCtxOpen] = React.useState(false);
+  const [effortOpen, setEffortOpen] = React.useState(false);
+  // The queued message being edited in its row.
+  const [editingId, setEditingId] = React.useState<string | null>(null);
+  const send = composerSend(otherRun ? otherRun.title : undefined);
+  const otherSend: BusySendMode = busySendMode === "queue" ? "steer" : "queue";
+  const modKey = React.useMemo(
+    () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl"),
+    [],
+  );
   const [isNarrow, setIsNarrow] = React.useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches,
   );
@@ -382,6 +531,46 @@ export function ChatView({
     };
   }, [ctxOpen, closeCtxPopover]);
 
+  // While a request is being said, Esc drops it, whatever has the focus; a reply goes on.
+  const hearing = voice.kind === "hearing";
+  React.useEffect(() => {
+    if (!hearing) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || modalOpen(document)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onCancelRequest();
+    };
+    window.addEventListener("keydown", onEsc, { capture: true });
+    return () => window.removeEventListener("keydown", onEsc, { capture: true });
+  }, [hearing, onCancelRequest]);
+
+  // Esc stops a running reply from anywhere on the page; text fields, dialogs and menus keep their own.
+  const stopRef = React.useRef(onStop);
+  stopRef.current = onStop;
+  React.useEffect(() => {
+    if (!busy) return;
+    const onEsc = (e: KeyboardEvent) => {
+      const stops = escStopsReply({
+        key: e.key,
+        defaultPrevented: e.defaultPrevented,
+        isComposing: e.isComposing,
+        alt: e.altKey,
+        ctrl: e.ctrlKey,
+        meta: e.metaKey,
+        shift: e.shiftKey,
+        busy,
+        modalOpen: modalOpen(document),
+        target: e.target instanceof HTMLElement ? e.target : null,
+      });
+      if (!stops) return;
+      e.preventDefault();
+      stopRef.current();
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [busy]);
+
   const isEmpty = !chatLoading && messages.length === 0;
   const isStreaming = messages.some((m) => m.streaming);
   const canMic = Boolean(
@@ -390,10 +579,22 @@ export function ChatView({
   const uploadingImages = pendingImages.some((i) => i.uploading);
   const hasReadyImages = pendingImages.some((i) => Boolean(i.id));
   const sendLooksEmpty = (!inputValue.trim() && !hasReadyImages) || uploadingImages;
+  // Steers the running reply has not read yet wait above the box, as queued words do.
+  const liveRequest = busy ? [...messages].reverse().find((m) => m.role === "user") : undefined;
+  const pendingSteers = (liveRequest?.steers ?? []).filter((s) => !s.taken).map((s) => s.text);
   const inputDir = React.useMemo(() => detectTextDir(inputValue), [inputValue]);
+  // For each row, the last request sent before it: a reply's language until it has its own words.
+  const askedBefore = React.useMemo(() => {
+    let last = "";
+    return messages.map((msg) => {
+      const before = last;
+      if (msg.role === "user") last = msg.content;
+      return before;
+    });
+  }, [messages]);
 
   const slashItems = React.useMemo<SlashSuggestion[]>(() => {
-    if (busy || slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
+    if (slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
       return [];
     }
     const space = inputValue.indexOf(" ");
@@ -423,12 +624,28 @@ export function ChatView({
       about: c.about,
       execute: !c.choices,
     }));
-  }, [busy, slashDismissed, inputValue, slashCommands]);
+  }, [slashDismissed, inputValue, slashCommands]);
 
   React.useEffect(() => {
     setSlashIndex(0);
     setSlashDismissed(false);
   }, [inputValue]);
+
+  // The box is uncontrolled (`TypedTexts`): set it only to a draft that was not typed in it.
+  const typedRef = React.useRef(new TypedTexts());
+  React.useLayoutEffect(() => {
+    const box = inputRef.current;
+    if (!box || typedRef.current.rendered(inputValue)) return;
+    if (box.value === inputValue) return;
+    const { selectionStart, selectionEnd, value } = box;
+    box.value = inputValue;
+    // Dictated words are added at the end: a caret inside the text stays where it was.
+    if (document.activeElement === box && selectionEnd < value.length && inputValue.startsWith(value.slice(0, selectionEnd))) {
+      box.setSelectionRange(selectionStart, selectionEnd);
+    } else {
+      box.scrollTop = box.scrollHeight;
+    }
+  }, [inputValue, inputRef]);
 
   React.useEffect(() => {
     if (!slashItems.length) return;
@@ -524,9 +741,21 @@ export function ChatView({
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !busy) {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      onSubmit();
+      // While a reply runs, Enter does the chosen action and Ctrl/⌘+Enter the other one.
+      onSubmit(busy ? (e.ctrlKey || e.metaKey ? otherSend : busySendMode) : undefined);
+      return;
+    }
+    if (e.key === "Escape" && busy && !effortOpen) {
+      e.preventDefault();
+      onStop();
+      return;
+    }
+    if (e.key === "ArrowUp" && !inputValue && queue.items.length) {
+      e.preventDefault();
+      setEditingId(queue.items[queue.items.length - 1]!.id);
     }
   };
 
@@ -542,21 +771,40 @@ export function ChatView({
     }
   };
 
-  const ctxPct =
-    contextState?.window
-      ? Math.min(100, Math.round((contextState.used / contextState.window) * 100))
-      : 0;
+  const { pct: ctxPct, level: ctxLevel } = contextState?.window ? contextFigure(contextState) : { pct: 0, level: "" };
   const ctxRemaining = contextState?.window
     ? Math.max(0, contextState.window - contextState.used)
     : 0;
-  const ctxLevel = ctxPct >= 90 ? "high" : ctxPct >= 75 ? "warn" : "";
+  // The run's own working time, for the queue's line, moving as the run goes on.
+  const workedSeconds = useWorkedSeconds(liveRun?.startedAt);
 
   const isCenteredEmpty = isEmpty && !isMobileLayout;
-  const hasActiveMobileMode =
-    (Boolean(profile.sandbox) && coding) || (Boolean(profile.speech) && speakReplies);
-
+  // The composer is a new element in each tree (`composerLayout`): focus in it goes to the new box.
+  const layout = composerLayout({ isEmpty, isMobileLayout });
+  const layoutRef = React.useRef(layout);
+  const focusInComposerRef = React.useRef(false);
+  React.useLayoutEffect(() => {
+    const before = layoutRef.current;
+    layoutRef.current = layout;
+    const active = document.activeElement;
+    const lost = !active || active === document.body;
+    if (keepsComposerFocus({ before, after: layout, hadFocus: focusInComposerRef.current, lost })) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [layout, inputRef]);
+  // The running reply's todo list sits above the message box until its run ends.
+  const docked = runTodos(messages);
   const composerSection = (
     <div
+      onFocus={() => {
+        focusInComposerRef.current = true;
+      }}
+      onBlur={(event) => {
+        // A removed element can blur as it goes: that is the move this tracks, not focus leaving.
+        if (event.currentTarget.isConnected && !event.currentTarget.contains(event.relatedTarget)) {
+          focusInComposerRef.current = false;
+        }
+      }}
       className={cn(
         "mx-auto w-full max-w-[48rem]",
         isCenteredEmpty ? "pt-1" : "px-3 pt-1.5 pb-2 md:px-6 md:pb-3.5",
@@ -568,57 +816,9 @@ export function ChatView({
         </p>
       ) : null}
 
-      {/* Compact thumb-zone active mode pills on phones (direct 1-tap toggle off or tap label for options) */}
-      {hasActiveMobileMode ? (
-        <div
-          aria-label="Active chat modes"
-          className="mb-1.5 flex flex-wrap items-center gap-1.5 md:hidden"
-        >
-          {profile.sandbox && coding ? (
-            <div className="inline-flex h-7 items-center rounded-full border border-accent-border bg-accent-tint pl-2.5 pr-0.5 text-[11.5px] font-medium text-foreground">
-              <button
-                type="button"
-                onClick={onOpenMobileOptions}
-                className="hit-expand-sm inline-flex items-center gap-1.5 pr-1 text-inherit focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <Code2 className="size-3 text-accent-text" aria-hidden="true" />
-                <span>Coding</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                aria-label="Turn off coding mode"
-                title="Turn off coding mode"
-                onClick={onToggleCoding}
-                className="hit-expand inline-grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-hover hover:text-foreground disabled:opacity-40"
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
-          {profile.speech && speakReplies ? (
-            <div className="inline-flex h-7 items-center rounded-full border border-accent-border bg-accent-tint pl-2.5 pr-0.5 text-[11.5px] font-medium text-foreground">
-              <button
-                type="button"
-                onClick={onOpenMobileOptions}
-                className="hit-expand-sm inline-flex items-center gap-1.5 pr-1 text-inherit focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <Volume2 className="size-3 text-accent-text" aria-hidden="true" />
-                <span>Speak</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Turn off spoken replies"
-                title="Turn off spoken replies"
-                onClick={onToggleSpeak}
-                className="hit-expand inline-grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {/* Always on the page, so a screen reader hears the line when it appears. */}
+      <NoticeLine notice={notice} hidden={Boolean(errorText)} onHold={onNoticeHold} />
+      <VoiceLine voice={voice} phrases={wakePhrases} onCancel={onCancelRequest} />
 
       <div className="relative">
         {slashItems.length > 0 ? (
@@ -664,34 +864,39 @@ export function ChatView({
           </div>
         ) : null}
 
-        {queuedMessage ? (
-          <div className="mb-2 flex items-center gap-2 rounded-xl border border-border bg-subtle px-3 py-1.5 text-xs">
-            <span className="shrink-0 font-semibold text-muted-foreground">Queued</span>
-            <span dir="auto" className="min-w-0 flex-1 truncate text-start text-foreground">
-              {queuedMessage}
-            </span>
-            <button
-              type="button"
-              onClick={onPromoteQueued}
-              className="hit-expand-sm min-h-7 shrink-0 rounded-md px-2 font-semibold text-accent-text transition-colors hover:bg-hover"
-            >
-              Steer now
-            </button>
-            <button
-              type="button"
-              aria-label="Cancel queued message"
-              onClick={onCancelQueued}
-              className="hit-expand inline-grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-            >
-              <X className="size-3.5" aria-hidden="true" />
-            </button>
-          </div>
+        {otherRun ? (
+          <OtherRunNotice
+            chat={otherRun.chat}
+            title={otherRun.title}
+            startedAt={otherRun.startedAt}
+            onOpen={onOpenOtherRun}
+            onStop={onStopOtherRun}
+          />
         ) : null}
+
+        {docked ? <TodoList todos={docked} live docked /> : null}
+
+        <FollowUpQueue
+          queue={queue}
+          chatId={chatId}
+          runningWords={liveRequest?.content}
+          editing={editingId}
+          onEdit={setEditingId}
+          onEditEnd={() => setEditingId(null)}
+          onSave={onSaveQueued}
+          onFocusComposer={() => inputRef.current?.focus()}
+          pendingSteers={pendingSteers}
+          busy={busy}
+          workedSeconds={workedSeconds}
+          elsewhere={otherRun ? otherRun.title : undefined}
+          onSend={onSendQueued}
+          onRemove={onRemoveQueued}
+        />
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            onSubmit();
+            onSubmit(busy ? busySendMode : undefined);
           }}
         >
           <div
@@ -767,18 +972,20 @@ export function ChatView({
                 rows={1}
                 maxLength={MAX_MESSAGE_LEN}
                 autoComplete="off"
-                role="combobox"
+                // A text box with its command list: a textarea may not take the combobox role.
                 aria-autocomplete="list"
                 aria-controls={slashItems.length > 0 ? "slash-menu" : undefined}
-                aria-expanded={slashItems.length > 0}
                 aria-activedescendant={slashItems.length > 0 ? `slash-opt-${slashIndex}` : undefined}
                 placeholder={
                   isNarrow
                     ? `Message ${assistantName}…`
                     : `Message ${assistantName}… (type / for commands)`
                 }
-                value={inputValue}
-                onChange={(e) => onInputChange(e.target.value)}
+                defaultValue={inputValue}
+                onChange={(e) => {
+                  typedRef.current.typed(e.target.value);
+                  onInputChange(e.target.value);
+                }}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 onBlur={() => window.setTimeout(() => setSlashDismissed(true), 120)}
@@ -800,8 +1007,7 @@ export function ChatView({
               />
 
               <div className={cn("flex items-center justify-between gap-1.5 sm:justify-end", isCenteredEmpty ? "sm:gap-2" : "sm:gap-1.5")}>
-                {profile.vision || canMic ? (
-                  <div className={cn("flex items-center", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
+                <div className={cn("flex items-center", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
                     {profile.vision ? (
                       <button
                         type="button"
@@ -809,7 +1015,11 @@ export function ChatView({
                         title="Attach image"
                         aria-label="Attach image"
                         onClick={() => fileInputRef.current?.click()}
-                        className="hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl"
+                        className={cn(
+                          "hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                          // Unusable during a reply: on a phone, its room goes to Steer, Queue and Stop.
+                          busy && "max-sm:hidden",
+                        )}
                       >
                         <ImagePlus className="size-4" aria-hidden="true" />
                       </button>
@@ -818,12 +1028,13 @@ export function ChatView({
                     {canMic ? (
                       <button
                         type="button"
-                        disabled={busy || micDisabled}
+                        disabled={(busy && !recording) || micDisabled}
                         title={recording ? "Finish speaking" : "Speak your message"}
                         aria-label={recording ? "Finish speaking" : "Speak your message"}
                         onClick={onToggleMic}
                         className={cn(
                           "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                          busy && !recording && "max-sm:hidden",
                           recording
                             ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"
                             : "composer-control",
@@ -832,24 +1043,74 @@ export function ChatView({
                         <Mic className="size-4" aria-hidden="true" />
                       </button>
                     ) : null}
-                  </div>
-                ) : null}
 
-                <div className={cn("ms-auto flex items-center sm:ms-0", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
+                    {canMic && profile.hands_free ? (
+                      <button
+                        type="button"
+                        aria-pressed={handsFree}
+                        title={handsFree ? "Stop listening for the wake word" : "Listen for the wake word"}
+                        aria-label="Hands-free listening"
+                        onClick={onToggleHandsFree}
+                        className={cn(
+                          "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                          busy && "max-sm:hidden",
+                          handsFree
+                            ? "border-accent-border bg-primary text-primary-foreground hover:bg-primary-hover"
+                            : "composer-control",
+                        )}
+                      >
+                        <Ear className="size-4" aria-hidden="true" />
+                      </button>
+                    ) : null}
+
+                    <EffortPicker
+                      effort={effort}
+                      onChange={onEffortChange}
+                      iconOnly={isNarrow && busy}
+                      onOpenChange={setEffortOpen}
+                    />
+                  </div>
+
+                <div className={cn("ms-auto flex flex-wrap items-center justify-end sm:ms-0", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
                   {busy ? (
                     <>
                       {!sendLooksEmpty ? (
-                        <button
-                          type="submit"
-                          dir="ltr"
-                          aria-label={busySendMode === "queue" ? "Queue message" : "Steer reply"}
-                          className="hit-expand inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
-                        >
-                          <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
-                          <ArrowUp className="size-3.5 sm:size-4" aria-hidden="true" />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            dir="ltr"
+                            onClick={() => onSubmit(otherSend)}
+                            aria-label={otherSend === "queue" ? "Queue message for after this reply" : "Steer this reply"}
+                            title={otherSend === "queue" ? `Send after this reply (${modKey}+Enter)` : `Add to this reply now (${modKey}+Enter)`}
+                            className="hit-expand composer-control inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 max-[359px]:px-2.5 text-xs font-semibold motion-safe:active:scale-[0.96] sm:min-h-9.5 sm:rounded-xl sm:text-sm"
+                          >
+                            {otherSend === "queue" ? (
+                              <ListPlus className="size-4" aria-hidden="true" />
+                            ) : (
+                              <CornerDownRight className="size-4" aria-hidden="true" />
+                            )}
+                            <span>{otherSend === "queue" ? "Queue" : "Steer"}</span>
+                          </button>
+                          <button
+                            type="submit"
+                            dir="ltr"
+                            aria-label={busySendMode === "queue" ? "Queue message for after this reply" : "Steer this reply"}
+                            title={busySendMode === "queue" ? "Send after this reply (Enter)" : "Add to this reply now (Enter)"}
+                            className="hit-expand inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 max-[359px]:px-2.5 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
+                          >
+                            <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
+                            <ArrowUp className="size-3.5 max-[359px]:hidden sm:size-4" aria-hidden="true" />
+                          </button>
+                        </>
                       ) : null}
-                      <Button variant="destructive" dir="ltr" onClick={onStop} className="hit-expand min-h-9 rounded-full px-3 text-xs sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm">
+                      <Button
+                        variant="destructive"
+                        dir="ltr"
+                        onClick={onStop}
+                        aria-label="Stop reply"
+                        title="Stop reply (Esc)"
+                        className="hit-expand min-h-9 rounded-full px-3 max-[359px]:px-2.5 text-xs sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
+                      >
                         <Square className="size-3 fill-current sm:size-3.5" aria-hidden="true" />
                         <span>Stop</span>
                       </Button>
@@ -859,16 +1120,21 @@ export function ChatView({
                       type="submit"
                       dir="ltr"
                       disabled={sendLooksEmpty}
-                      aria-label="Send message"
+                      aria-label={send.aria}
                       className={cn(
-                        "hit-expand inline-flex size-9 items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:w-auto sm:rounded-xl sm:px-3.5",
+                        "hit-expand inline-flex items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:w-auto sm:rounded-xl sm:px-3.5",
+                        send.queues ? "h-9 px-3" : "size-9",
                         sendLooksEmpty
                           ? "composer-control border"
                           : "bg-primary text-primary-foreground hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.97]",
                       )}
                     >
-                      <span className="hidden sm:inline">Send</span>
-                      <ArrowUp className="size-4" aria-hidden="true" />
+                      <span className={send.queues ? undefined : "hidden sm:inline"}>{send.label}</span>
+                      {send.queues ? (
+                        <ListPlus className="size-4" aria-hidden="true" />
+                      ) : (
+                        <ArrowUp className="size-4" aria-hidden="true" />
+                      )}
                     </button>
                   )}
                 </div>
@@ -884,24 +1150,16 @@ export function ChatView({
           isCenteredEmpty ? "pt-2.5" : "pt-0.5 md:pt-1.5",
         )}
       >
-        <span className="hidden lg:inline">
-          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-            Enter
-          </kbd>{" "}
-          send ·{" "}
-          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-            Shift
-          </kbd>{" "}
-          +{" "}
-          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-            Enter
-          </kbd>{" "}
-          line ·{" "}
-          <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">
-            /
-          </kbd>{" "}
-          commands
-        </span>
+        {busy ? (
+          <span className="hidden lg:inline">
+            <Kbd>Enter</Kbd> {busySendMode === "queue" ? "queue" : "steer"} · <Kbd>{modKey}</Kbd> + <Kbd>Enter</Kbd>{" "}
+            {otherSend === "queue" ? "queue" : "steer"} · <Kbd>Esc</Kbd> stop
+          </span>
+        ) : (
+          <span className="hidden lg:inline">
+            <Kbd>Enter</Kbd> {send.hint} · <Kbd>Shift</Kbd> + <Kbd>Enter</Kbd> line · <Kbd>/</Kbd> commands
+          </span>
+        )}
 
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1">
           {inputValue.length >= 8000 ? (
@@ -915,15 +1173,7 @@ export function ChatView({
             </span>
           ) : null}
 
-          <span
-            role="status"
-            className={cn(
-              "min-w-0 text-right tabular-nums break-words",
-              (!statusText || statusText === "Reply ready.") && "sr-only",
-            )}
-          >
-            {statusText}
-          </span>
+          <ComposerStatus text={statusText} />
 
           {hasMessages && contextState?.window ? (
             <div ref={ctxWrapRef} className="relative hidden shrink-0 md:block">
@@ -959,7 +1209,7 @@ export function ChatView({
                   />
                 </span>
                 <span>
-                  Ctx {contextState.estimated && contextState.used > 0 ? "~" : ""}
+                  Context {contextState.estimated && contextState.used > 0 ? "~" : ""}
                   {formatTokens(contextState.used)} / {formatTokens(contextState.window)}
                   {contextState.used > 0 ? ` (${ctxPct}%)` : ""}
                 </span>
@@ -971,7 +1221,7 @@ export function ChatView({
                   role="dialog"
                   tabIndex={-1}
                   aria-label="Context window usage"
-                  className="animate-popover-enter absolute bottom-[calc(100%+0.5rem)] right-0 z-30 grid w-72 gap-3 rounded-xl border border-border-strong bg-elevated p-3.5 text-left text-foreground shadow-dialog focus:outline-none"
+                  className="animate-popover-enter absolute bottom-[calc(100%+0.5rem)] end-0 z-30 grid w-72 max-w-[calc(100vw-2rem)] gap-3 rounded-xl border border-border-strong bg-elevated p-3.5 text-left text-foreground shadow-dialog focus:outline-none"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <strong className="text-xs font-semibold text-foreground">
@@ -1037,9 +1287,7 @@ export function ChatView({
                   </dl>
 
                   <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                    {contextState.estimated && contextState.used > 0
-                      ? "Rough estimate until your next reply. Start a new chat when this fills up."
-                      : "Measured from this conversation. Start a new chat to reset the window."}
+                    Jarvis compacts a long run by itself. Start a new chat to reset the window.
                   </p>
 
                   <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
@@ -1077,7 +1325,8 @@ export function ChatView({
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
           <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-between gap-5 px-3.5 pt-6 pb-2.5">
-            <div className="my-auto flex flex-col items-center gap-1.5 text-center">
+            {/* Anchored from the top like the desktop one: a notice or queue under it never moves it. */}
+            <div className="mt-[clamp(0rem,6dvh,3rem)] flex flex-col items-center gap-1.5 text-center">
               <img
                 src="/mark.svg"
                 alt=""
@@ -1094,6 +1343,7 @@ export function ChatView({
             </div>
 
             <div
+              role="group"
               aria-label="Starter prompts"
               className="empty-chat-starters grid grid-cols-1 gap-2 min-[360px]:grid-cols-2"
             >
@@ -1131,7 +1381,9 @@ export function ChatView({
   if (isEmpty) {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-center gap-4 px-3 py-6 md:px-6 md:pb-[10dvh]">
+        {/* The heading is anchored from the top, not centred with what is under it: the notice and the
+            queue that appear above the box grow downwards and never move it. */}
+        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-start gap-4 px-3 pb-6 pt-[clamp(1.5rem,22dvh,16rem)] md:px-6 md:pb-[10dvh]">
           <div className="flex max-w-xl flex-col items-center gap-2.5 text-center sm:gap-3.5">
             <img
               src="/mark.svg"
@@ -1151,6 +1403,7 @@ export function ChatView({
           {composerSection}
 
           <div
+            role="group"
             aria-label="Starter prompts"
             className="empty-chat-starters mt-2 flex flex-wrap justify-center gap-2.5 sm:gap-3 md:mt-4"
           >
@@ -1180,6 +1433,7 @@ export function ChatView({
         <div
           ref={scrollRef}
           tabIndex={0}
+          role="region"
           aria-label="Conversation"
           onScroll={handleScroll}
           className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3.5 py-4 md:px-7 md:py-5 focus-visible:-outline-offset-2"
@@ -1192,10 +1446,12 @@ export function ChatView({
               aria-label="Messages"
               className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-7 p-0 pt-2 pb-16"
             >
-              {messages.map((msg) => (
+              {messages.map((msg, i) => (
                 <MessageRow
                   key={msg.id}
                   msg={msg}
+                  asked={msg.role === "assistant" ? askedBefore[i] : undefined}
+                  live={msg.streaming ? (liveRun ?? undefined) : undefined}
                   assistantName={assistantName}
                   speechEnabled={Boolean(profile.speech)}
                   responseMode={responseMode}
@@ -1212,24 +1468,7 @@ export function ChatView({
           )}
         </div>
 
-        {showJump ? (
-          <>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-12 bg-gradient-to-b from-transparent to-surface"
-            />
-            <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center lg:justify-end lg:pr-7">
-              <button
-                type="button"
-                onClick={scrollToBottom}
-                className="hit-expand-sm animate-popover-enter pointer-events-auto inline-flex min-h-8.5 items-center gap-1.5 rounded-full border border-border-strong bg-elevated/95 px-3.5 text-xs font-semibold text-foreground shadow-float backdrop-blur-md transition-[color,background-color,border-color,transform] duration-150 hover:bg-hover motion-safe:active:scale-[0.98]"
-              >
-                <ArrowDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                <span>{isStreaming ? "Resume scrolling" : "Jump to bottom"}</span>
-              </button>
-            </div>
-          </>
-        ) : null}
+        {showJump ? <JumpToBottom streaming={isStreaming} onJump={scrollToBottom} /> : null}
       </div>
 
       <footer>{composerSection}</footer>

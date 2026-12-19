@@ -22,10 +22,10 @@ GOOD: dict[str, str] = {
     "docs/adr/README.md": "# ADRs\n\n| [0001](0001-first.md) | First | accepted |\n",
     "docs/adr/0001-first.md": ADR,
     "docs/architecture.md": "# Architecture\n\n`audit.py` and `spotify/auth.py`.\n",
-    "src/jarvis/__init__.py": "",
-    "src/jarvis/audit.py": "",
-    "src/jarvis/spotify/__init__.py": "",
-    "src/jarvis/spotify/auth.py": "",
+    "packages/jarvis/src/jarvis/__init__.py": "",
+    "packages/jarvis/src/jarvis/audit.py": "",
+    "packages/jarvis/src/jarvis/spotify/__init__.py": "",
+    "packages/jarvis/src/jarvis/spotify/auth.py": "",
     "tools/README.md": "# Tools\n\n`check_docs.py` and the scripts in `hooks/`.\n",
     "tools/check_docs.py": "",
     "tools/hooks/pre-commit": "",
@@ -205,7 +205,12 @@ def test_the_external_file_names_the_playbook_mentions_are_excluded() -> None:
 
 
 @pytest.mark.parametrize(
-    "path", ["src/jarvis/audit.py", "src/jarvis/audit.py:12", "src/jarvis/audit.py:3:9"]
+    "path",
+    [
+        "packages/jarvis/src/jarvis/audit.py",
+        "packages/jarvis/src/jarvis/audit.py:12",
+        "packages/jarvis/src/jarvis/audit.py:3:9",
+    ],
 )
 def test_a_backticked_path_that_exists_passes(tmp_path: Path, path: str) -> None:
     assert findings(tmp_path, {"AGENTS.md": f"`{path}`\n"}) == []
@@ -214,7 +219,7 @@ def test_a_backticked_path_that_exists_passes(tmp_path: Path, path: str) -> None
 @pytest.mark.parametrize(
     "path",
     [
-        "src/jarvis/nope.py",
+        "packages/jarvis/src/jarvis/nope.py",
         "tests/test_nope.py",
         "tools/nope.sh",
         "docs/nope.md",
@@ -233,7 +238,7 @@ def test_a_backticked_path_that_names_nothing_is_reported(tmp_path: Path, path: 
 @pytest.mark.parametrize(
     "text",
     [
-        "src/jarvis/*.py",
+        "packages/jarvis/src/jarvis/*.py",
         "tests/test_<name>.py",
         "docs/{a,b}.md",
         "docs/adr/NNNN title.md",
@@ -244,7 +249,7 @@ def test_a_backticked_path_that_names_nothing_is_reported(tmp_path: Path, path: 
         "uv run pytest",
         "SKILL.md.bak",
         "docs/plan.md#heading",
-        "src/jarvis/",
+        "packages/jarvis/src/jarvis/",
         "AGENTS.md",
     ],
 )
@@ -265,8 +270,10 @@ def test_paths_in_code_fences_are_not_read(tmp_path: Path) -> None:
 
 
 def test_a_module_missing_from_the_architecture_doc_is_reported(tmp_path: Path) -> None:
-    problems = findings(tmp_path, {"src/jarvis/voice.py": ""})
-    assert only(problems) == "src/jarvis/voice.py:1: not named in docs/architecture.md"
+    problems = findings(tmp_path, {"packages/jarvis/src/jarvis/voice.py": ""})
+    assert (
+        only(problems) == "packages/jarvis/src/jarvis/voice.py:1: not named in docs/architecture.md"
+    )
 
 
 def test_a_nested_module_may_be_named_by_its_file_or_its_path(tmp_path: Path) -> None:
@@ -275,7 +282,10 @@ def test_a_nested_module_may_be_named_by_its_file_or_its_path(tmp_path: Path) ->
         findings(tmp_path, {"docs/architecture.md": "`audit.py` `jarvis/spotify/auth.py`\n"}) == []
     )
     problems = findings(tmp_path, {"docs/architecture.md": "`audit.py`\n"})
-    assert only(problems) == "src/jarvis/spotify/auth.py:1: not named in docs/architecture.md"
+    assert (
+        only(problems)
+        == "packages/jarvis/src/jarvis/spotify/auth.py:1: not named in docs/architecture.md"
+    )
 
 
 @pytest.mark.parametrize(
@@ -284,14 +294,18 @@ def test_a_nested_module_may_be_named_by_its_file_or_its_path(tmp_path: Path) ->
 def test_a_top_level_module_is_not_named_by_a_nested_one_or_a_longer_name(
     tmp_path: Path, text: str
 ) -> None:
-    files = {**GOOD, "src/jarvis/spotify/audit.py": "", "docs/architecture.md": text}
+    files = {
+        **GOOD,
+        "packages/jarvis/src/jarvis/spotify/audit.py": "",
+        "docs/architecture.md": text,
+    }
     problems = cd.check(tmp_path, write(tmp_path, files))
-    assert "src/jarvis/audit.py:1: not named in docs/architecture.md" in problems
+    assert "packages/jarvis/src/jarvis/audit.py:1: not named in docs/architecture.md" in problems
 
 
 def test_a_missing_architecture_doc_is_a_finding_not_a_skip(tmp_path: Path) -> None:
     problems = findings(tmp_path, {"docs/architecture.md": None})
-    expected = "docs/architecture.md:1: missing; every module under src/jarvis/ must be named in it"
+    expected = "docs/architecture.md:1: missing; every module under packages/ must be named in it"
     assert expected in problems
 
 

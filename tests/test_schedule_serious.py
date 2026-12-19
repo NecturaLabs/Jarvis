@@ -7,11 +7,11 @@ import pytest
 from test_agent import Counter, ScriptedModel
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Registry, request_scope
 from jarvis.policy import Origin
-from jarvis.schedule import JobStore, ScheduleOps
+from jarvis_host.app import no_action_operation
+from jarvis_host.schedule import JobStore, ScheduleOps
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -1,5 +1,6 @@
 """Run follow-up web requests through fresh browser workers."""
 
+import contextlib
 import io
 import json
 import sys
@@ -12,18 +13,35 @@ from PIL import Image
 from jarvis.config import ModelConfig
 from jarvis.model import ModelError, StrataModel
 from jarvis.pictures import Picture
-from jarvis.web.ops import Found
 from jarvis.web.page import Page, PageReader
-from jarvis.web.searxng import Hit, ImageHit, Searxng
-from jarvis.webchat import sandbox, worker
-from jarvis.webchat.chat import ChatService
-from jarvis.webchat.store import Chats
-from jarvis.webchat.web_state import WebTurn, snapshot_web_state
-from jarvis.webchat.workspaces import WorkspaceError
+from jarvis_host.media import watch
+from jarvis_host.web.ops import Found
+from jarvis_host.web.searxng import Hit, ImageHit, Searched, Searxng
+from jarvis_host.webchat import sandbox, worker
+from jarvis_host.webchat import worker as worker_module
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.web_state import WebTurn, snapshot_web_state
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
+
+
+pytestmark = pytest.mark.usefixtures("model_turns_granted")
+
+
+@pytest.fixture
+def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Grant each model call its turn at once, as the server does with nobody else waiting."""
+
+    @contextlib.contextmanager
+    def granted(_turns: object) -> Generator[None]:
+        yield
+
+    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
+
 
 _PAGE = "https://example.com/source"
 _PASTED = "https://example.com/typed?proof=do-not-store-this"
@@ -86,8 +104,9 @@ def _run_worker(
         "shell": False,
         "web_state": web_turn.previous,
     }
-    monkeypatch.setattr(worker, "StrataModel", lambda *_a: model)
+    monkeypatch.setattr(worker, "StrataModel", lambda *_a, **_k: model)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(stdin)))
+    monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
     worker.main()
     events = sandbox.WorkerEvents(lambda _text: None, None, web_turn)
     assert [events.accept(line.encode()) for line in capsys.readouterr().out.splitlines()][-1]
@@ -102,7 +121,9 @@ def test_a_fresh_worker_can_read_the_previous_turns_search_result_by_number(
         reads.append(url)
         return Page(url, "Fixture", "A real source for this test.")
 
-    monkeypatch.setattr(Searxng, "search", lambda *_a, **_k: [Hit("Fixture", _PAGE, "Summary")])
+    monkeypatch.setattr(
+        Searxng, "find", lambda *_a, **_k: Searched([Hit("Fixture", _PAGE, "Summary")], [])
+    )
     monkeypatch.setattr(PageReader, "read", read)
     first = WebTurn()
     _run_worker(monkeypatch, capsys, first, ("web_search", {"query": "Find the original."}))
@@ -112,7 +133,10 @@ def test_a_fresh_worker_can_read_the_previous_turns_search_result_by_number(
     _run_worker(
         monkeypatch, capsys, WebTurn(first.current), ("web_read", {"url": f"{_PAGE}?invented=1"})
     )
-    assert reads == [_PAGE]
+    # The search reads its first result ahead (#163), in its own worker, which keeps no page for
+    # the next turn's; the read by number reads it again, and each fresh worker reads the two
+    # addresses no search in it returned.
+    assert reads == [_PAGE, _PAGE, _PAGE, f"{_PAGE}?invented=1"]
 
 
 def test_an_exact_link_typed_and_read_by_the_user_is_remembered_without_storing_it(

@@ -16,15 +16,16 @@ import httpx
 import pytest
 from strata_fixture import engine_run_config, install_engine
 
-from jarvis import app, audio, cli, config, modes, paths, services
-from jarvis.cli import common as cli_common
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import lifecycle as cli_lifecycle
-from jarvis.cli import setup as cli_setup
-from jarvis.cli import status as cli_status
-from jarvis.cli import units as cli_units
+from jarvis import config, paths
 from jarvis.model import ModelError, StrataModel
 from jarvis.secretfile import read_api_key, write_private
+from jarvis_host import app, audio, cli, modes, services
+from jarvis_host.cli import common as cli_common
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import lifecycle as cli_lifecycle
+from jarvis_host.cli import setup as cli_setup
+from jarvis_host.cli import status as cli_status
+from jarvis_host.cli import units as cli_units
 
 
 @pytest.fixture
@@ -52,7 +53,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-pytestmark = pytest.mark.usefixtures("home")
+pytestmark = pytest.mark.usefixtures("host_namespace", "home")
 
 
 def _stub_subprocess(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
@@ -107,12 +108,18 @@ DEV_PROFILE = """\
   "int8",
   "--vision",
   "--vram-reserve-mib",
-  "12000"
+  "12000",
+  "--conversation-cache-mib",
+  "16384",
+  "--conversation-cache-slots",
+  "32",
+  "--conversation-cache-min-tokens",
+  "2048"
  ],
  "cwd": "/strata/control/0.1.66",
  "tokenizer": "<home>/packs/q4/tokenizer",
  "model_name": "flash-q4",
- "log": "<home>/state/jarvis/strata.log",
+ "log": "<home>/state/jarvis-host/strata.log",
  "lib_dirs": [],
  "port": 8080,
  "backend": "hip",
@@ -133,20 +140,26 @@ DEV_PROFILE = """\
   "int8",
   "--vision",
   "--vram-reserve-mib",
-  "12000"
+  "12000",
+  "--conversation-cache-mib",
+  "16384",
+  "--conversation-cache-slots",
+  "32",
+  "--conversation-cache-min-tokens",
+  "2048"
  ],
  "host": "127.0.0.1",
  "open_browser": false,
  "parallel": 1,
  "lazy_load": true,
  "idle_unload_s": 86400,
- "reasoning_budget_tokens": 512,
+ "reasoning_budget_tokens": 4096,
  "vision": {
   "exe": "<home>/data/strata/components/engine/0.1.0/strata-vision",
   "mmproj": "<home>/models/mmproj.gguf",
   "model": "<home>/models/q4.gguf",
   "gpu": false,
-  "max_tokens": 300,
+  "max_tokens": 4096,
   "threads": 8,
   "elastic": true,
   "elastic_idle_s": 120
@@ -168,20 +181,20 @@ Environment=STRATA_DATA_DIR=<home>/data/strata
 Environment=XDG_DATA_HOME=<home>/data
 Environment=PIPEWIRE_REMOTE=/nonexistent
 Environment=PULSE_SERVER=unix:/nonexistent
-EnvironmentFile=<home>/state/jarvis/strata.env
+EnvironmentFile=<home>/state/jarvis-host/strata.env
 ExecCondition=/bin/sh -c "\\"$$@\\"; [ $$? -eq 75 ] && exit 75; exit 0" sh <bin>/python -I -m \
-jarvis.ramguard --config <home>/config/jarvis/config.toml \
---profile <home>/config/jarvis/strata-profile.json
-ExecStartPre=-/bin/rm -f -- <home>/state/jarvis/strata-ready.json
+jarvis_host.ramguard --config <home>/config/jarvis-host/config.toml \
+--profile <home>/config/jarvis-host/strata-profile.json
+ExecStartPre=-/bin/rm -f -- <home>/state/jarvis-host/strata-ready.json
 ExecStart=<home>/data/strata/terminal/current/bin/strata serve --profile \
-<home>/config/jarvis/strata-profile.json \\
-  --ready-file <home>/state/jarvis/strata-ready.json
+<home>/config/jarvis-host/strata-profile.json \\
+  --ready-file <home>/state/jarvis-host/strata-ready.json
 Restart=on-failure
 RestartSec=5
 RestartSteps=5
 RestartMaxDelaySec=120
-MemoryHigh=40G
-MemoryMax=44G
+MemoryHigh=44G
+MemoryMax=51969104282
 LimitMEMLOCK=infinity
 MemorySwapMax=0
 CPUWeight=50
@@ -209,7 +222,7 @@ Type=exec
 Environment=XDG_CONFIG_HOME=<home>/config
 Environment=XDG_DATA_HOME=<home>/data
 Environment=XDG_STATE_HOME=<home>/state
-ExecStart=<bin>/jarvis run
+ExecStart=<bin>/jarvisctl run
 Restart=on-failure
 RestartPreventExitStatus=2
 RestartSec=5
@@ -247,8 +260,8 @@ def test_a_default_setup_writes_what_dev_wrote(home: Path, monkeypatch: pytest.M
         return text.replace(str(Path(sys.executable).parent), "<bin>").replace(str(home), "<home>")
 
     units = home / "config" / "systemd" / "user"
-    assert read(home / "config" / "jarvis" / "config.toml") == DEV_CONFIG
-    assert read(home / "config" / "jarvis" / "strata-profile.json") == DEV_PROFILE
+    assert read(home / "config" / "jarvis-host" / "config.toml") == DEV_CONFIG
+    assert read(home / "config" / "jarvis-host" / "strata-profile.json") == DEV_PROFILE
     assert read(units / "jarvis-strata.service") == DEV_STRATA_UNIT
     assert read(units / "jarvis.service") == DEV_VOICE_UNIT
     assert sorted(p.name for p in units.iterdir()) == ["jarvis-strata.service", "jarvis.service"]
@@ -676,7 +689,8 @@ def test_an_unreachable_remote_model_prints_what_failed(
         raise httpx.ConnectError("offline", request=request)
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
-    assert cli.main(["ask", "hello"]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    assert cli.main(["-p", "hello"]) == 0
     assert "remote model server" in capsys.readouterr().out
 
 
@@ -723,7 +737,7 @@ def test_setup_rejects_an_unusable_tls_ca(
     assert not paths.remote_strata_key_file().exists()
 
 
-_DOCTOR_ARGS = argparse.Namespace(essential=False, wait=False, no_service=False)
+_DOCTOR_ARGS = argparse.Namespace(essential=False, quick=False, wait=False, no_service=False)
 
 
 def _no_models(_engine: str) -> None:

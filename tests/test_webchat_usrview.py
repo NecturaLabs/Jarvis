@@ -1,13 +1,11 @@
 """What a browser chat's sandboxes show of the PC's programs: only the allowed ones."""
 
-from typing import TYPE_CHECKING
+import subprocess
+from pathlib import Path
 
-from jarvis.webchat import sandbox, usrview
+import pytest
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import pytest
+from jarvis_host.webchat import sandbox, usrview
 
 
 def _usr(tmp_path: Path) -> tuple[Path, Path]:
@@ -142,6 +140,43 @@ def test_usrview_includes_chromium_and_fonts_while_hiding_other_apps(tmp_path: P
     assert str(usr / "bin/steam") not in shown
 
 
+def test_the_libraries_chromium_opens_while_it_runs_are_shown(tmp_path: Path) -> None:
+    # Every page the browser chat opened failed: Chromium stopped at start inside the sandbox,
+    # because NSS opens its own modules by name, which no program's list of needs names.
+    usr, records = _usr(tmp_path)
+    (usr / "lib" / "pkcs11").mkdir()
+    (usr / "lib" / "pkcs11" / "p11-kit-trust.so").write_text("library")
+    for name in ("libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so"):
+        (usr / "lib" / name).write_text("library")
+    (usr / "lib" / "libnssckbi.so").symlink_to("pkcs11/p11-kit-trust.so")
+
+    shown = _shown(usrview.build(usr, records))
+
+    assert {
+        str(usr / "lib" / name)
+        for name in ("libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so", "libnssckbi.so")
+    } <= shown
+
+
+@pytest.mark.local
+def test_chromium_starts_in_a_browser_chats_sandbox(tmp_path: Path) -> None:
+    if not all(Path(path).is_file() for path in ("/usr/bin/bwrap", "/usr/bin/chromium")):
+        pytest.skip("bwrap or chromium not installed")
+    profile, workspace = tmp_path / "profile", tmp_path / "workspace"
+    (profile / "home").mkdir(parents=True)
+    workspace.mkdir()
+    command = sandbox.worker_command(profile, workspace)
+    start = command.index("/jarvis/venv/bin/python")
+    page = "data:text/html,<title>shown-in-the-sandbox</title>"
+    chromium = ["/usr/bin/chromium", "--headless=new", "--dump-dom", page]
+
+    done = subprocess.run(
+        [*command[:start], *chromium], capture_output=True, text=True, timeout=60, check=False
+    )
+
+    assert "shown-in-the-sandbox" in done.stdout, done.stderr[-2000:]
+
+
 def test_find_agent_browser_resolves_mise_shim_and_explicit_path(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -236,3 +271,81 @@ def test_usrview_trims_disallowed_tools_and_includes_supported_toolchains(tmp_pa
         "lib/ruby",
     ):
         assert str(usr / trimmed) not in shown
+
+
+def test_worker_loads_both_packages_without_importing_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sandbox, "view", tuple)
+    cmd = sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace")
+    paths = cmd[cmd.index("PYTHONPATH") + 1].split(":")
+    for package in ("jarvis", "jarvis_host"):
+        assert any(
+            cmd[cmd.index(path) - 2] == "--ro-bind"
+            and (Path(cmd[cmd.index(path) - 1]) / package / "__init__.py").is_file()
+            for path in paths
+        )
+    assert "-P" in cmd[cmd.index("/jarvis/venv/bin/python") :]
+
+
+def test_rea_exposes_only_the_installed_package_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usr, records = _usr(tmp_path)
+    package = tmp_path / "node_modules" / "rea-agents"
+    monkeypatch.setattr(usrview, "REA_PACKAGE", package)
+    assert str(usr / "bin/rea") not in _shown(usrview.build(usr, records))
+    (package / "scripts").mkdir(parents=True)
+    (package / "scripts/rea.mjs").write_text("fixture")
+    view = usrview.build(usr, records)
+    dest = str(usr / "lib/jarvis-rea")
+    at = view.index(dest)
+    assert view[at - 2 : at] == ("--ro-bind-try", str(package))
+    link = view.index(str(usr / "bin/rea"))
+    assert view[link - 2 : link] == ("--symlink", f"{dest}/scripts/rea.mjs")
+    assert link < view.index("--remount-ro")
+    assert str(package.parent) not in view
+    package.rename(tmp_path / "elsewhere")
+    package.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    assert str(usr / "bin/rea") not in _shown(usrview.build(usr, records))
+
+
+@pytest.mark.local
+def test_rea_reads_a_workspace_file_inside_the_nested_web_shell(tmp_path: Path) -> None:
+    profile, workspace = tmp_path / "profile", tmp_path / "workspace"
+    (profile / "home").mkdir(parents=True)
+    workspace.mkdir()
+    (workspace / "sample build").write_bytes(Path("/usr/bin/true").read_bytes())
+    command = sandbox.worker_command(profile, workspace)
+    script = """
+from jarvis.operations import request_scope
+from jarvis_host.webchat.shell import operation
+
+with request_scope(foreign=False, words="inspect the sample"):
+    result = operation().run({"command": '''
+        test ! -w /usr/lib/jarvis-rea/package.json &&
+        test ! -e /profile &&
+        rea inspect-artifact "$PWD/sample build" --json --filter-output subject.identity,operation
+    '''})
+    print(result.text)
+    assert result.ok
+"""
+    done = subprocess.run(
+        [*command[: command.index("-m")], "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert '"format":"elf"' in done.stdout
+
+
+def test_profile_includes_pdf_readers_but_excludes_unrelated_programs(tmp_path: Path) -> None:
+    usr, records = _usr(tmp_path)
+    programs = {"pdftoppm", "pdftotext", "pdfimages"}
+    for name in programs | {"pdfunite"}:
+        (usr / "bin" / name).write_text("reader")
+    shown = _shown(usrview.build(usr, records))
+    assert {str(usr / "bin" / name) for name in programs} <= shown
+    assert str(usr / "bin/pdfunite") not in shown

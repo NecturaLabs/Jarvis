@@ -87,3 +87,31 @@ def test_a_token_used_as_a_key_is_masked_too() -> None:
     token = "ghp_" + "a1B2c3D4e5" * 4
 
     assert token not in str(redact_value({token: {"inner": [token]}}))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo private-fixture | sudo -nS true",
+        "echo private-fixture | /usr/bin/sudo -u root --stdin true",
+        "echo private-fixture | sudo --prompt='prompt text' '-S' true",
+        "sudo FOO=bar -S true",
+        "echo private-fixture | sudo 2>/dev/null -S true",
+    ],
+)
+def test_sudo_stdin_input_remains_masked(command: str) -> None:
+    assert redact(command) == MARK
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sudo pacman -Syu",
+        "sudo -u root pacman -Syu",
+        "sudo --user=root -- pacman -Syu",
+        "sudo -p 'prompt -S' pacman -Syu",
+        "sudo USER_TEST=1 tee --stdin",
+    ],
+)
+def test_program_options_are_not_treated_as_sudo_password_input(command: str) -> None:
+    assert redact(command) == command

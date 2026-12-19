@@ -13,10 +13,13 @@ origin), so it can be served apart from the PC. The output folder holds the page
 import argparse
 import hashlib
 import json
+import os
+import re
+import runpy
 from pathlib import Path
 from urllib.parse import urlsplit
 
-UI = Path(__file__).resolve().parents[1] / "src" / "jarvis" / "webchat" / "ui"
+UI = Path(__file__).resolve().parents[1] / "packages/jarvis-host/src/jarvis_host" / "webchat" / "ui"
 FONT_ASSETS = (
     "schibsted-grotesk-latin.woff2",
     "schibsted-grotesk-latin-ext.woff2",
@@ -27,8 +30,13 @@ FONT_ASSETS = (
     "ibm-plex-mono-400-latin.woff2",
     "ibm-plex-mono-500-latin.woff2",
 )
+# Math typesetting: KaTeX's fonts, and its script, which loads only when a reply holds math.
+KATEX_ASSETS = (*sorted(font.name for font in UI.glob("KaTeX_*.woff2")), "chat-katex.js")
 LEAF_ASSETS = (
     *FONT_ASSETS,
+    *KATEX_ASSETS,
+    "chat-wake.js",
+    "wake-engine.wasm.gz",
     "theme.js",
     "recorder.js",
     "mark.svg",
@@ -69,6 +77,7 @@ def _rewrite(text: str, mapping: dict[str, str]) -> str:
         text = text.replace(f'"/{original}"', f'"/{hashed}"')
         text = text.replace(f"'/{original}'", f"'/{hashed}'")
         text = text.replace(f"url(/{original})", f"url(/{hashed})")
+        text = text.replace(f'import("./{original}")', f'import("./{hashed}")')
     return text
 
 
@@ -93,13 +102,41 @@ def _copy_voice_demos(out: Path) -> str:
     return digest.hexdigest()[:8]
 
 
-def build(api: str, out: Path) -> None:
+def _installers(api: str, page: str, out: Path, build_number: int | None) -> str:
+    """Publish the same client and gateway as the page. Only interpolate HTTPS origins.
+
+    Raises:
+        ValueError: an origin is unsafe in a command or an HTML attribute.
+    """
+    for value in (api, page):
+        if not re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]+)?", value):
+            raise ValueError("Expected a plain HTTPS origin for the client installer.")
+    tools = Path(__file__).resolve().parent
+    builder = runpy.run_path(str(tools / "build_user_wheel.py"))
+    wheel: Path = builder["build_wheel"](
+        out / "cli", server_url=api, update_source=page, build_number=build_number
+    )
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    release = wheel.parent / digest[:16]
+    release.mkdir(exist_ok=True)
+    for asset in (wheel, wheel.with_suffix(".whl.sha256")):
+        asset.replace(release / asset.name)
+    url = f"{page}/cli/{release.name}/{wheel.name}#sha256={digest}"
+    for ext in ("sh", "ps1"):
+        script = (tools.parent / "scripts" / f"install-client.{ext}").read_text(encoding="utf-8")
+        body = script.replace("@WHEEL@", url).replace("@GATEWAY@", api)
+        (out / f"install.{ext}").write_text(body, encoding="utf-8", newline="\n")
+    return f'<meta name="jarvis-install" content="{page}">'
+
+
+def build(api: str, out: Path, *, page: str = "", build_number: int | None = None) -> None:
     """Write the page, pointed at `api`, with content-hashed assets and host settings into `out`.
 
     Raises:
         SystemExit: the page has no place to name the backend.
     """
     out.mkdir(parents=True, exist_ok=True)
+    client = _installers(api, page, out, build_number) if page else ""
     hashed: dict[str, str] = {}
     for name in LEAF_ASSETS:
         data = (UI / name).read_bytes()
@@ -129,7 +166,7 @@ def build(api: str, out: Path) -> None:
                 raise SystemExit(msg)
             html = html.replace(
                 marker,
-                f'<meta name="jarvis-api" content="{api}">\n'
+                f'<meta name="jarvis-api" content="{api}">\n  {client}\n'
                 f'  <link rel="preconnect" href="{api}" crossorigin>',
             )
             build_id = hashlib.sha256(
@@ -143,7 +180,9 @@ def build(api: str, out: Path) -> None:
     (out / "version.json").write_text(json.dumps({"build": build_id}) + "\n", encoding="utf-8")
 
     csp = (
-        f"default-src 'self'; connect-src 'self' {api}; img-src 'self' blob: {AVATARS}; "
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
+        f"connect-src 'self' {api} {api.replace('https:', 'wss:')}; "
+        f"img-src 'self' blob: {AVATARS}; "
         "media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
         "form-action 'self'"
     )
@@ -164,7 +203,7 @@ def build(api: str, out: Path) -> None:
         "  Cache-Control: public, max-age=86400\n",
         "utf-8",
     )
-    (out / "_redirects").write_text("/terms /terms.html 200\n", "utf-8")
+    (out / "_redirects").write_text("/terms /terms.html 200\n/device /index.html 200\n", "utf-8")
 
 
 def main() -> None:
@@ -172,8 +211,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build the browser chat page as a static site.")
     parser.add_argument("--api", type=origin, required=True, help="the backend's HTTPS origin")
     parser.add_argument("--out", type=Path, required=True, help="the folder to write")
+    parser.add_argument(
+        "--page",
+        type=origin,
+        default=os.environ.get("URL") if os.environ.get("NETLIFY") else None,
+        help="Public site origin for the CLI and ACP installers (automatic on Netlify).",
+    )
     args = parser.parse_args()
-    build(args.api, args.out)
+    build(args.api, args.out, page=args.page or "")
     print(f"Wrote the page for {args.api} to {args.out}")
 
 

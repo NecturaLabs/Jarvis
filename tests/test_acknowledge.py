@@ -34,16 +34,16 @@ from test_voice import (
 )
 
 from jarvis.agent import Agent as RealAgent
-from jarvis.app import no_action_operation
-from jarvis.audio import FRAME
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
 from jarvis.operations import PROGRESS, Operation, Registry, Result
 from jarvis.policy import Origin
-from jarvis.schedule import Due, Job
-from jarvis.voice import GREETINGS, PcListener, VoiceLoop, greetings
-from jarvis.voice import speech as voice_speech
-from jarvis.voice.acklines import (
+from jarvis_host.app import no_action_operation
+from jarvis_host.audio import FRAME
+from jarvis_host.schedule import Due, Job
+from jarvis_host.voice import GREETINGS, PcListener, VoiceLoop, greetings
+from jarvis_host.voice import speech as voice_speech
+from jarvis_host.voice.acklines import (
     LINE_TAIL_S,
     TAKEN_LINES,
     WAKE_LINES,

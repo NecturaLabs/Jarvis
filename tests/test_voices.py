@@ -1,13 +1,11 @@
 """The voice catalogue: the English Kokoro voices Jarvis can speak with, and `jarvis voice`."""
 
 import json
+from pathlib import Path
 
 import pytest
 
-from jarvis import config, paths, voices
-from jarvis.cli import main
-from jarvis.cli import run as run_cmd
-from jarvis.cli import settings as cli_settings
+from jarvis import config, paths
 from jarvis.operations import (
     ArgumentError,
     OperationError,
@@ -15,6 +13,10 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
+from jarvis_host import voices
+from jarvis_host.cli import main
+from jarvis_host.cli import run as run_cmd
+from jarvis_host.cli import settings as cli_settings
 
 
 def test_the_catalogue_lists_each_english_voice_once_with_a_description() -> None:
@@ -88,7 +90,7 @@ def test_voice_lists_the_voices_and_marks_the_current_one(
     assert any("af_heart" in line and "American" in line for line in out)
 
 
-def test_voice_switches_and_restarts_the_voice_service(
+def test_voice_switches_without_restarting_the_voice_service(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config.save(config.Config())
@@ -99,7 +101,7 @@ def test_voice_switches_and_restarts_the_voice_service(
 
     assert config.load().audio.voice == "kokoro:af_heart"
     assert capsys.readouterr().out.startswith("voice: af_heart (American female, ")
-    assert restarts == [True]
+    assert restarts == []
 
 
 def test_voice_refuses_a_name_it_does_not_list(
@@ -391,3 +393,20 @@ def test_voice_switches_to_a_blend(
 
     assert config.load().audio.voice == "kokoro:bf_emma*0.75+af_nicole*0.25"
     assert "a blend of 75% Emma, 25% Nicole" in capsys.readouterr().out
+
+
+def test_a_voice_setting_tells_its_gender() -> None:
+    rvc = config.RvcConfig(
+        directory=Path("/rvc"),
+        voices={
+            "labelled": config.RvcVoiceConfig(model=Path("/models/a.pth"), gender="male"),
+            "plain": config.RvcVoiceConfig(model=Path("/models/b.pth")),
+        },
+    )
+
+    assert voices.gender("kokoro:af_heart") == "female"
+    assert voices.gender("kokoro:bm_george") == "male"
+    assert voices.gender("kokoro:af_heart*1+am_michael*1") == "mixed"
+    assert voices.gender("rvc:labelled", rvc) == "male"
+    assert not voices.gender("rvc:plain", rvc)
+    assert not voices.gender("piper:unlisted")

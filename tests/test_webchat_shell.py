@@ -2,16 +2,26 @@
 
 import contextlib
 import io
+import itertools
+import os
 import socket
 import threading
+import time
+import zipfile
 from pathlib import Path
-from typing import Self, override
+from typing import Self, cast, override
 
 import pytest
 
-from jarvis.operations import request_scope
-from jarvis.web.proxy import EgressProxy
-from jarvis.webchat import shell
+from jarvis.operations import (
+    REMEMBERED,
+    REMEMBERED_ORIGINS,
+    OperationRefusedError,
+    request_scope,
+)
+from jarvis.policy import Origin
+from jarvis_host.web.proxy import EgressProxy
+from jarvis_host.webchat import shell, workspaces
 
 
 class _Pipe(io.BytesIO):
@@ -37,7 +47,7 @@ class _Process:
         return None
 
     @staticmethod
-    def poll() -> int:
+    def poll() -> int | None:
         return 0
 
     @staticmethod
@@ -50,7 +60,14 @@ class _Process:
         return None
 
 
-def _argv(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _argv(
+    monkeypatch: pytest.MonkeyPatch,
+    outside: tuple[str, ...] = (),
+    *,
+    read_only: bool = False,
+    local_only: bool = False,
+) -> list[str]:
+    """Run `ls` as the owner's request that read `outside` first; return the argv it started."""
     started: list[list[str]] = []
 
     def popen(argv: list[str], **kwargs: object) -> _Process:
@@ -58,12 +75,48 @@ def _argv(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         return _Process(argv, **kwargs)
 
     monkeypatch.setattr(shell.os.path, "ismount", lambda _path: True)
+    monkeypatch.setattr(shell, "open_tmp", lambda _root: 99)
+    monkeypatch.setattr(shell.os, "close", lambda _fd: None)
     monkeypatch.setattr(shell.subprocess, "Popen", popen)
     monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
     monkeypatch.setattr(shell.os, "read", lambda _fd, _n: b"")
-    with request_scope(foreign=False, words="list my files"):
-        shell.operation().run({"command": "ls"})
+    with request_scope(foreign=False, words="list my files") as request:
+        for origin in outside:
+            request.saw(origin)
+        shell.operation().run({"command": "ls", "read_only": read_only, "local_only": local_only})
     return started[0]
+
+
+@pytest.mark.parametrize(
+    "outside",
+    [
+        *((origin,) for origin in sorted(REMEMBERED_ORIGINS)),
+        (Origin.SHELL.value, Origin.FILE.value),
+    ],
+)
+def test_a_command_runs_after_earlier_turns_and_its_own_output(
+    monkeypatch: pytest.MonkeyPatch, outside: tuple[str, ...]
+) -> None:
+    # Text only remembered from earlier turns starts no refusal: the request is the tester's new
+    # words (ADR 0042). A chat that read a page once would otherwise lose Bash until forgotten.
+    assert _argv(monkeypatch, outside)[-1] == "ls"
+
+
+@pytest.mark.parametrize("origin", ["web", "picture", "spotify", "transcript"])
+def test_outside_text_read_in_the_same_request_still_refuses_a_command(
+    monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    with pytest.raises(OperationRefusedError, match="asking for it again on its own will do it"):
+        _argv(monkeypatch, (origin,))
+
+
+def test_text_read_now_still_refuses_when_earlier_turns_are_remembered_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(
+        OperationRefusedError, match=r"\(a web page\)\. .*asking for it again on its own"
+    ):
+        _argv(monkeypatch, (REMEMBERED, "web"))
 
 
 def test_a_command_cannot_make_user_namespaces_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -114,19 +167,115 @@ def test_proxy_credential_never_appears_in_bwrap_argv(monkeypatch: pytest.Monkey
     assert not any("jarvis:" in part for part in argv)
 
 
-def test_shell_uses_30s_limit_512_fds_and_non_interactive_env(
+def test_shell_uses_300s_limit_512_fds_and_non_interactive_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     argv = _argv(monkeypatch)
 
-    assert shell.LIMIT == 30
-    assert "--cpu=30" in argv
+    assert shell.LIMIT == 300
+    assert "--cpu=300" in argv
     assert "--nofile=512" in argv
     pairs = list(zip(argv, argv[1:], argv[2:], strict=False))
     assert ("--setenv", "CI", "1") in pairs
     assert ("--setenv", "DOTNET_CLI_HOME", "/workspace") in pairs
     assert ("--setenv", "DOTNET_CLI_TELEMETRY_OPTOUT", "1") in pairs
     assert ("--setenv", "MSBUILDDISABLENODEREUSE", "1") in pairs
+
+
+def test_a_command_uses_its_workspaces_own_tmp(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Each command had a fresh 64 MiB tmpfs: builds ran out of room, nothing lasted to the next
+    # command, and scratch files were left in the workspace itself.
+    argv = _argv(monkeypatch)
+
+    bwrap = argv[argv.index(shell.BWRAP) : argv.index("/usr/bin/python3")]
+    pairs = list(zip(bwrap, bwrap[1:], bwrap[2:], strict=False))
+    assert ("--bind-fd", "99", "/tmp") in pairs  # ruff: ignore[hardcoded-temp-file]
+    assert ("--setenv", "TMPDIR", "/tmp") in pairs  # ruff: ignore[hardcoded-temp-file]
+    assert ("--tmpfs", "/tmp") not in list(itertools.pairwise(bwrap))  # ruff: ignore[hardcoded-temp-file]
+
+
+def _tmp(root: Path) -> Path:
+    os.close(workspaces.open_tmp(root))
+    return root / workspaces.TMP_DIR
+
+
+def _aged(path: Path, seconds: float) -> None:
+    then = time.time() - seconds
+    os.utime(path, (then, then), follow_symlinks=False)
+
+
+def test_the_tmp_sweep_clears_only_what_went_unused_for_a_day(tmp_path: Path) -> None:
+    tmp = _tmp(tmp_path)
+    (tmp / "stale.txt").write_text("old")
+    _aged(tmp / "stale.txt", 2 * 86_400)
+    (tmp / "stale-build" / "out").mkdir(parents=True)
+    (tmp / "stale-build" / "out" / "a.o").write_text("old")
+    _aged(tmp / "stale-build" / "out" / "a.o", 2 * 86_400)
+    _aged(tmp / "stale-build" / "out", 2 * 86_400)
+    _aged(tmp / "stale-build", 2 * 86_400)
+    (tmp / "busy-build").mkdir()
+    (tmp / "busy-build" / "fresh.txt").write_text("new")
+    _aged(tmp / "busy-build", 2 * 86_400)
+    (tmp / "fresh.txt").write_text("new")
+
+    workspaces.sweep_tmp(tmp_path, now=time.time())
+
+    assert sorted(p.name for p in tmp.iterdir()) == ["busy-build", "fresh.txt"]
+
+
+def test_tmp_over_its_cap_loses_its_oldest_entries_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(workspaces, "TMP_MAX_BYTES", 3 * 4096)
+    tmp = _tmp(tmp_path)
+    for age, name in ((300, "oldest"), (200, "older"), (100, "newer"), (0, "newest")):
+        (tmp / name).write_bytes(b"x" * 4096)
+        _aged(tmp / name, age)
+
+    workspaces.sweep_tmp(tmp_path, now=time.time())
+
+    assert sorted(p.name for p in tmp.iterdir()) == ["newer", "newest", "older"]
+
+
+def test_the_tmp_sweep_never_follows_a_link(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("the tester's")
+    _aged(outside / "keep.txt", 2 * 86_400)
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / workspaces.TMP_DIR).symlink_to(outside)
+
+    tmp = _tmp(root)
+    assert not tmp.is_symlink()
+    assert tmp.is_dir()
+    (tmp / "link").symlink_to(outside)
+    _aged(tmp / "link", 2 * 86_400)
+    workspaces.sweep_tmp(root, now=time.time())
+
+    assert not (tmp / "link").is_symlink()
+    assert (outside / "keep.txt").read_text() == "the tester's"
+
+
+def test_the_tmp_folder_is_not_shown_edited_or_downloaded_as_workspace_files(
+    tmp_path: Path,
+) -> None:
+    tmp = _tmp(tmp_path)
+    (tmp / "scratch.txt").write_text("scratch")
+    (tmp_path / "notes.txt").write_text("notes")
+
+    listed = cast("list[dict[str, object]]", workspaces.list_dir(tmp_path)["entries"])
+    names = [entry["name"] for entry in listed]
+    _name, data = workspaces.download_zip(tmp_path, "")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archived = archive.namelist()
+
+    assert names == ["notes.txt"]
+    assert archived == ["notes.txt"]
+
+
+def test_command_proxy_uses_a_bounded_dependency_transfer_budget() -> None:
+    assert shell.MAX_EGRESS_BYTES == 128 * 1024 * 1024
 
 
 @pytest.mark.local
@@ -221,3 +370,127 @@ def test_curl_reaches_public_proxy_but_cannot_reach_host_loopback(
     assert "403" in blocked_proxy.text
     assert not blocked_direct.ok
     assert private_hits == []
+
+
+def test_a_tmp_a_command_locked_is_opened_again(tmp_path: Path) -> None:
+    tmp = _tmp(tmp_path)
+    (tmp / "kept.txt").write_text("kept")
+    tmp.chmod(0)
+
+    assert _tmp(tmp_path) == tmp
+    assert (tmp / "kept.txt").read_text() == "kept"
+
+
+def test_the_shell_limit_is_the_servers_setting_and_the_commands_description_says_so() -> None:
+    try:
+        shell.set_limit(240)
+        assert shell.limit() == 240
+        assert "240 seconds" in shell.operation().description
+    finally:
+        shell.set_limit(shell.LIMIT)
+    assert shell.limit() == 300
+
+
+def test_eof_before_exit_still_obeys_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    killed: list[bool] = []
+
+    class EarlyClose(_Process):
+        @staticmethod
+        @override
+        def poll() -> int | None:
+            return None if not killed else -9
+
+        @staticmethod
+        @override
+        def kill() -> None:
+            killed.append(True)
+
+    seen = iter((False, True))
+    with request_scope(foreign=False, words="run checks", cancelled=lambda: next(seen, True)):
+        monkeypatch.setattr(shell.subprocess, "Popen", EarlyClose)
+        monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
+        monkeypatch.setattr(shell.os, "read", lambda _fd, _n: b"")
+        monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+        monkeypatch.setattr(shell, "open_tmp", lambda _: os.open(os.devnull, os.O_RDONLY))
+        result = shell.operation().run({"command": "ls"})
+    assert killed
+    assert not result.ok
+    assert "stopped" in result.text
+
+
+def test_a_check_without_edits_has_a_read_only_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    argv = _argv(monkeypatch, read_only=True)
+    work = argv.index("/workspace")
+    assert argv[work - 1 : work + 2] == ["--ro-bind", "/workspace", "/workspace"]
+    assert "--bind-fd" not in argv
+
+
+@pytest.mark.parametrize("category", ["timeout", "cutoff", "cancelled", "exit"])
+def test_command_terminal_classification(monkeypatch: pytest.MonkeyPatch, category: str) -> None:
+    monkeypatch.setattr(shell, "_limit", 0 if category == "timeout" else 5)
+    monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
+    monkeypatch.setattr(shell.os, "read", lambda _fd, n: b"x" * n if category == "cutoff" else b"")
+    monkeypatch.setattr(_Process, "wait", staticmethod(lambda **_kwargs: 7))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    launched = threading.Event()
+
+    def popen(argv: list[str], **kwargs: object) -> _Process:
+        launched.set()
+        return _Process(argv, **kwargs)
+
+    monkeypatch.setattr(shell.subprocess, "Popen", popen)
+    with request_scope(
+        foreign=False, cancelled=lambda: category == "cancelled" and launched.is_set()
+    ):
+        result = shell.operation().run({"command": "check", "read_only": True})
+    assert not result.ok
+    assert result.category == category
+    assert result.exit_code == 7
+    assert result.truncated is (category == "cutoff")
+
+
+def test_cancellation_during_setup_does_not_spawn_bash(monkeypatch: pytest.MonkeyPatch) -> None:
+    cancelled = threading.Event()
+
+    def prepared(*_args: object, **_kwargs: object) -> list[str]:
+        cancelled.set()
+        return ["must-not-launch"]
+
+    def unexpected(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Bash dispatched after cancellation")
+
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    monkeypatch.setattr(shell, "_command_line", prepared)
+    monkeypatch.setattr(shell.subprocess, "Popen", unexpected)
+    with (
+        request_scope(foreign=False, words="Run an explicit check.", cancelled=cancelled.is_set),
+        pytest.raises(shell.OperationError, match="ended before Bash started"),
+    ):
+        shell.operation().run({"command": "true", "read_only": True})
+
+
+@pytest.mark.parametrize("body", [b"", b" ", b"Exit status 0.\n"])
+def test_only_no_child_output_is_a_trusted_runner_receipt(
+    monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    chunks = iter((body, b""))
+    monkeypatch.setattr(shell.select, "select", lambda r, _w, _x, _t: (r, [], []))
+    monkeypatch.setattr(shell.os, "read", lambda _fd, _n: next(chunks))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    monkeypatch.setattr(shell.subprocess, "Popen", _Process)
+    with request_scope(foreign=False, words="Run the check."):
+        result = shell.operation().run({"command": "true", "read_only": True})
+    assert result.ok
+    assert result.origin is (Origin.SHELL if body else Origin.TOOL_STATUS)
+
+
+def test_local_only_followup_has_no_host_proxy_or_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    argv = _argv(monkeypatch, local_only=True)
+    assert "--unshare-all" in argv
+    assert "--clearenv" in argv
+    assert "--seccomp" in argv
+    assert not any("egress" in arg for arg in argv)
+    assert argv[argv.index("/workspace") - 1] == "--bind"
+    assert argv[-5:] == ["/usr/bin/bash", "--noprofile", "--norc", "-c", "ls"]

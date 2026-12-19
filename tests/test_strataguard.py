@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import pytest
 from waiting import wait_until
 
-from jarvis.cli import run as cli_run
-from jarvis.strataguard import GIVE_UP_AFTER, HEALTHY_S, SKIP_AUDIT_EVERY, Keeper, UnitState
+from jarvis_host.cli import run as cli_run
+from jarvis_host.strataguard import GIVE_UP_AFTER, HEALTHY_S, SKIP_AUDIT_EVERY, Keeper, UnitState
 
 
 @dataclass

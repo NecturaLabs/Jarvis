@@ -26,8 +26,17 @@ if TYPE_CHECKING:
 TESTS = Path("tests")
 FIXTURES = TESTS / "fixtures"
 TOOLS = Path("tools")
-PACKAGE = Path("src/jarvis")
-CI_ONLY = {TESTS / "conftest.py", Path("pyproject.toml"), Path("uv.lock")}
+PACKAGES = (
+    (Path("packages/jarvis/src/jarvis"), Path("packages/jarvis/src")),
+    (Path("packages/jarvis-host/src/jarvis_host"), Path("packages/jarvis-host/src")),
+)
+CI_ONLY = {
+    TESTS / "conftest.py",
+    Path("pyproject.toml"),
+    Path("packages/jarvis/pyproject.toml"),
+    Path("packages/jarvis-host/pyproject.toml"),
+    Path("uv.lock"),
+}
 WORKFLOWS = Path(".github/workflows")
 WORKFLOW_CHECKS = TESTS / "test_workflows.py"  # permissions, pins, expressions of every workflow
 WEBCHAT_UI = Path("webchat-ui")
@@ -101,29 +110,34 @@ def _loaders(root: Path, assets: set[Path]) -> set[str]:
         return set()
     named = re.compile(rf"""["']({"|".join(map(re.escape, sorted(folders)))})(/[^"']*)?["']""")
     return {
-        _module(file.relative_to(root / "src"))
-        for file in sorted((root / PACKAGE).rglob("*.py"))
+        _module(file.relative_to(root / base))
+        for folder, base in PACKAGES
+        if (root / folder).is_dir()
+        for file in sorted((root / folder).rglob("*.py"))
         if named.search(file.read_text(encoding="utf-8"))
     }
 
 
 def _graph(root: Path) -> dict[Path, tuple[set[str], set[str], str]]:
-    """Return each Python file of the package, tools and tests with its names, imports and text.
+    """Return each Python file of the packages, tools and tests with its names, imports and text.
 
-    Package files use their `jarvis.*` name. Tools and test helpers can be imported from the
-    repository root or with their own folder on the import path.
+    Package files use their `jarvis.*` or `jarvis_host.*` name. Tools and test helpers can be
+    imported from the repository root or with their own folder on the import path.
     """
     graph: dict[Path, tuple[set[str], set[str], str]] = {}
-    for folder, base in ((PACKAGE, Path("src")), (TOOLS, TOOLS), (TESTS, TESTS)):
+    package_folders = {folder for folder, _ in PACKAGES}
+    for folder, base in (*PACKAGES, (TOOLS, TOOLS), (TESTS, TESTS)):
+        if not (root / folder).is_dir():
+            continue
         for file in sorted((root / folder).rglob("*.py")):
             path = file.relative_to(root)
             if path in CI_ONLY or not file.is_file() or file.is_symlink():
                 continue
             source = file.read_text(encoding="utf-8")
             relative = path.relative_to(base)
-            anchored = relative if folder == PACKAGE else path
+            anchored = relative if folder in package_folders else path
             names = {_module(relative)}
-            if folder != PACKAGE:
+            if folder not in package_folders:
                 names.add(_module(path))
             names.discard("")
             graph[path] = (names, _imports(anchored, source), source)
@@ -168,7 +182,12 @@ def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
         return []
     contract = {path for path in CONTRACT if (root / path).is_file()}
     graph = _graph(root)
-    source_paths = {path.relative_to("src") for path in changed if path.is_relative_to(PACKAGE)}
+    source_paths = {
+        path.relative_to(base)
+        for path in changed
+        for folder, base in PACKAGES
+        if path.is_relative_to(folder)
+    }
     assets = {path for path in source_paths if path.suffix != ".py"}
     # Every changed Python file is a module its importers depend on (a new test file is not in the
     # graph's imports but is itself selected below).

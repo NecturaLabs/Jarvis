@@ -187,8 +187,8 @@ def test_pre_commit_skips_when_nothing_is_staged(sandbox: Sandbox) -> None:
 @pytest.mark.parametrize(
     "name",
     [
-        "src/jarvis/new.py",
-        "src/jarvis/new.pyi",
+        "packages/jarvis/src/jarvis/new.py",
+        "packages/jarvis/src/jarvis/new.pyi",
         "tools/run.sh",
         "tools/data.json",
         "pyproject.toml",
@@ -255,7 +255,7 @@ def test_pre_commit_runs_tests_for_packaged_data(sandbox: Sandbox) -> None:
     test_file.write_text('name = "example.json"\n', encoding="utf-8")
     sandbox.git("add", "--", "tests/test_data.py")
     sandbox.git("commit", "-q", "-m", "chore: add fixture")
-    sandbox.stage("src/jarvis/data/example.json")
+    sandbox.stage("packages/jarvis/src/jarvis/data/example.json")
 
     done = sandbox.run(PRE_COMMIT)
 

@@ -1,5 +1,11 @@
 # Jarvis — build plan
 
+[ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md) supersedes the original
+terminal and hand-off plan. The cross-platform `jarvis` client runs its agent locally and
+connects to the gateway for model calls, public web research, Spotify and speech. The Omarchy package provides
+`jarvisctl`, the voice service, direct Strata access and web account administration.
+Only the public voice activity detector runs on clients. Wake models stay on the host.
+
 Living design document: update it in place when the design changes. Drafted 2026-11-20 and reviewed by
 Codex (gpt-6.1-sol) as co-author; decisions with lasting consequences are also recorded in `docs/adr/`.
 
@@ -9,24 +15,29 @@ Piper answers by voice (Kokoro is the default voice now). First core feature: Sp
 
 ## Build status
 
-Checked against the code on `dev` (2026-12-01). The decisions below stand; this section says
-which parts exist. Details of what is built are in [configuration.md](configuration.md) and
-[models.md](models.md).
+Details of what is built are in [configuration.md](configuration.md) and
+[models.md](models.md). Local and Web coding sessions use the [REA skill](configuration.md#rea)
+through the existing sandboxed `run_command` operation.
 
 | Phase | Status | Built, and where it differs from the text below |
 |---|---|---|
-| 0. Project setup | Built | Git, `AGENTS.md`, docs, uv project, CI. |
-| 1. Strata | Mostly built | `jarvis setup` writes the Strata profile, from the model's own Strata run config (`strata.run_config`, since 2026-11-23; nothing model-specific in Jarvis), and `jarvis-strata.service` (lazy load, idle unload, `MemoryHigh`/`MemoryMax`, `CPUWeight`, a start limit, sandboxing options, 127.0.0.1, API key). Defaults differ from the sketch: `expert_vram_gib` 1.0, no `--mmap-experts` flag, `idle_unload_s` 86400 (24 hours, so the model stays loaded; 300 until 2026-11-22), `memory_max` 40G, context 49,152. The repository records the [router benchmark baseline](evals/baseline.json) and has a relative eval gate; the absolute model qualification target remains open (#17). A start, restart, mode switch or load that would leave less than `strata.min_free_ram_mib` (4 GiB) of `MemAvailable` after the model file is read into RAM is refused ([ADR 0029](adr/0029-refuse-a-load-that-does-not-fit.md), `ramguard.py`). `jarvis run` loads the model at start (owner decision 2026-11-21: keep it loaded). |
+| 0. Project setup | Built | The uv workspace builds the client and host separately. CI checks the client wheel for host code, dependencies and model weights. |
+| 1. Strata | Mostly built | `jarvisctl setup` writes the Strata profile, from the model's own Strata run config (`strata.run_config`, since 2026-11-23; nothing model-specific in Jarvis), and `jarvis-strata.service` (lazy load, idle unload, `MemoryHigh`/`MemoryMax`, `CPUWeight`, a start limit, sandboxing options, 127.0.0.1, API key). Defaults differ from the sketch: `expert_vram_gib` 1.0, no `--mmap-experts` flag, `idle_unload_s` 86400 (24 hours, so the model stays loaded; 300 until 2026-11-22), `memory_max` 40G, context 49,152. The repository records the [router benchmark baseline](evals/baseline.json) and has a relative eval gate; the absolute model qualification target remains open (#17). A start, restart, mode switch or load that would leave less than `strata.min_free_ram_mib` (4 GiB) of `MemAvailable` after the model file is read into RAM is refused ([ADR 0029](adr/0029-refuse-a-load-that-does-not-fit.md), `ramguard.py`). `jarvisctl run` loads the model at start (owner decision 2026-11-21: keep it loaded). |
 | 2. Ears | Mostly built | `pw-record` capture, the LiveKit wake word, Silero VAD and the state machine (IDLE, CAPTURE, TRANSCRIBE, THINK, SPEAK, FOLLOW_UP; CONFIRM went with [ADR 0041](adr/0041-nothing-asks-before-an-action.md)). Transcription is **path B** (`voxtype transcribe`, with Jarvis's own `-c` settings); path A (the daemon contract) is not built, and neither is volume lowering over MPRIS. |
-| 3. Boundaries, setup and voice | Partly built | Built: versioned config with migrations from schema 1 through schema 4, the policy engine and its decision table (run or deny; nothing asks before an action since 2026-12-02, [ADR 0041](adr/0041-nothing-asks-before-an-action.md)), provenance, the audit log, the agent loop, Kokoro and Piper voices, and optional local RVC conversion for spoken output. Not built: the Textual wizard (`jarvis setup` takes flags instead), quiet hours. The `confirm` and `strong` classes, spoken confirmation and the confirm key were removed by ADR 0041. |
+| 3. Boundaries, setup and voice | Partly built | Built: versioned config with migrations from schema 1 through schema 4, the policy engine and its decision table (run or deny; nothing asks before an action since 2026-12-02, [ADR 0041](adr/0041-nothing-asks-before-an-action.md)), provenance, the audit log, the agent loop, Kokoro and Piper voices, and optional local RVC conversion for spoken output. Not built: the Textual wizard (`jarvisctl setup` takes flags instead), quiet hours. The `confirm` and `strong` classes, spoken confirmation and the confirm key were removed by ADR 0041. |
 | 4. Spotify | Built | PKCE login, Web API client, and the operations play (track, album, artist, playlist, genre, liked songs), pause, resume, next, previous, set and change volume, shuffle, repeat, queue, like, now playing. Players are found through the Web API, and Spotify is never opened unasked: with no player Jarvis says so and asks (`open_app`, #36); MPRIS is not used. No seek, no separate transfer-to-device or my-playlists operation (playing "my playlist" is `play` with `mine`). |
-| 5. PC operations | Partly built | Built: `pc_stats`, `calculate` (exact arithmetic on an expression the model writes, parsed and never run; a number of 3 or more digits no one gave is refused once, #89), `list_dir`, `read_file` and `search_files` (text or file names, plain Python, same checks as a read) within `[files]` read roots and `write_file` within write roots, secrets never touched, file text as data; `find_processes` and `stop_process` (#9): a PID `find_processes` listed in the same request, bound to its program and start time and held by a pidfd before the signal, a protected list of the session's and Jarvis's own processes, PC audio needs an explicit authority grant. `open_app` (#36): a program from `[apps]` on the workspace the owner names or in the background, placed by Hyprland and checked there, PC audio needs an explicit authority grant. `open_url` (#90): a web address a search returned or the owner wrote, handed to the default browser, the owner's own request only, never while a fullscreen window is on screen. `os_skill`: one file of Omarchy's guides, listed at start, read in parts as outside text, no path from the model and no link followed. `pc_volume` (the `set_volume` of the sketch: PipeWire's default output through `wpctl`) and `pc_media` (other MPRIS players through `playerctl`, Spotify left to its own tools), 2026-11-25. `pc_audio_listen` (ADR 0015): what is said in PC audio, heard for the owner from the wake-word watcher's frames, in memory only, 2026-11-26. `pc_windows`, `pc_window` (focus, move, fullscreen, float) and `pc_window_close`, never around a fullscreen window, and `pc_screenshot` (`grim`, off-screen windows and workspaces taken without showing them), 2026-11-26; the model sees its own screenshots (a user message with the picture after the result, as outside data); `pc_watch`, `pc_watches` and `pc_watch_stop` ([ADR 0021](adr/0021-screen-watch.md), proposed): tell the owner by voice when something shows in a window, workspace or the screen, one no-tool YES or NO check by the same model on changed frames, at most two, ending after `for_min`; a listed window can also be watched for a freeze using its picture and process state, 2026-11-26. Not built: `workspace` (moving the owner's own view; `pc_window` focus shows a window instead) and `run_omarchy`. |
-| 6. Research | Mostly built | `deploy/searxng/` (pinned image, JSON on, limiter off, `127.0.0.1:8888`), `web_search`, `web_read` (trafilatura, size caps, public-address checks at every connection and redirect, only pages a search returned or an address the owner wrote), plus `reddit_search` and `reddit_read` (SearXNG and the Arctic Shift archive), `time_now` and `weather` (Open-Meteo), [ADR 0007](adr/0007-outside-services-for-answers.md). A headless browser through agent-browser (`browser_open`, `browser_act`, `browser_screenshot`), every connection through a loopback proxy with the same public-address check, clicks and typing run at once since ADR 0041, [ADR 0016](adr/0016-headless-browser.md) and [ADR 0033](adr/0033-serious-actions-and-coding-commands.md). Not built: SearXNG in an installer. |
-| 7. Polish | Partly built | Built: sentence streaming and voice barge-in ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)); echo cancellation is a documented PipeWire setup for the owner, which broke the PC's sound output when applied on 2026-11-21 and was reverted (#13); follow-up listening (`audio.follow_up_s`, 6 s by default). The Omarchy bar module is available (`tools/bar_status.py`, #14). |
-| 8. Hardening | Partly built | `install.sh`, `tools/get_models.py`, `jarvis update` (with failed-update rollback and an opt-in timer) and `jarvis uninstall` (what install and setup recorded; the owner's data only by flag) are built. `jarvis doctor`, `status` (with `--json`), `pause`, `resume`, `hush`, `logs`, `unload`, `start`, `stop` and `restart` exist. |
+| 5. PC operations | Partly built | Built: `pc_stats` for the whole PC, `find_processes` for CPU and memory rankings, `calculate` (exact arithmetic on an expression the model writes, parsed and never run; a number of 3 or more digits no one gave is refused once, #89), `list_dir`, `read_file` and `search_files` (text or file names, plain Python, same checks as a read) within `[files]` read roots and `write_file` within write roots, secrets never touched, file text as data; `find_processes` and `stop_process` (#9): a PID `find_processes` listed in the same request, bound to its program and start time and held by a pidfd before the signal, a protected list of the session's and Jarvis's own processes, PC audio needs an explicit authority grant. `open_app` (#36): a program from `[apps]` on the workspace the owner names (workspace 1 when they name none) or in the background, placed by Hyprland and checked there, PC audio needs an explicit authority grant. `open_url` (#90): a web address, or a search result by its number, handed to the default browser, the owner's own request only, never while a fullscreen window is on screen. `os_skill`: one file of Omarchy's guides, listed at start, read in parts as outside text, no path from the model and no link followed. `pc_volume` (the `set_volume` of the sketch: PipeWire's default output through `wpctl`) and `pc_media` (other MPRIS players through `playerctl`, Spotify left to its own tools), 2026-11-25. `pc_audio_listen` (ADR 0015): what is said in PC audio, heard for the owner from the wake-word watcher's frames, in memory only, 2026-11-26. `pc_windows`, `pc_window` (focus, move, fullscreen, float) and `pc_window_close`, never around a fullscreen window, and `pc_screenshot` (`grim`, off-screen windows and workspaces taken without showing them), 2026-11-26; the model sees its own screenshots (a user message with the picture after the result, as outside data); `pc_watch`, `pc_watches` and `pc_watch_stop` ([ADR 0021](adr/0021-screen-watch.md), proposed): tell the owner by voice when something shows in a window, workspace or the screen, one no-tool YES or NO check by the same model on changed frames, at most two, ending after `for_min`; a listed window can also be watched for a freeze using its picture and process state, 2026-11-26. Not built: `workspace` (moving the owner's own view; `pc_window` focus shows a window instead) and `run_omarchy`. |
+| 6. Research | Mostly built | `deploy/searxng/` (pinned image, JSON on, limiter off, `127.0.0.1:8888`), `web_search`, `web_read` (trafilatura, size caps, public-address checks at every connection and redirect, any public address since ADR 0053), plus `reddit_search` and `reddit_read` (SearXNG and the Arctic Shift archive), `time_now` and `weather` (Open-Meteo), [ADR 0007](adr/0007-outside-services-for-answers.md). A headless browser through agent-browser (`browser_open`, `browser_act`, `browser_screenshot`), every connection through a loopback proxy with the same public-address check, clicks and typing run at once since ADR 0041, [ADR 0016](adr/0016-headless-browser.md) and [ADR 0033](adr/0033-serious-actions-and-coding-commands.md). Not built: SearXNG in an installer. |
+| 7. Polish | Partly built | Built: sentence streaming and voice barge-in ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)); echo cancellation is a documented PipeWire setup for the owner, which broke the PC's sound output when applied on 2026-11-21 and was reverted (#13); follow-up listening (`audio.follow_up_s`, 6 s by default). The Omarchy bar plugin is available (`omarchy-plugin/nectura.jarvis`, #14). |
+| 8. Hardening | Partly built | `install.sh`, `tools/get_models.py`, `jarvisctl update` (with failed-update rollback and an opt-in timer) and `jarvisctl uninstall` (what install and setup recorded; the owner's data only by flag) are built. `jarvisctl doctor`, `status` (with `--json`), `pause`, `resume`, `hush`, `logs`, `unload`, `start`, `stop` and `restart` exist. |
 
-Also beyond the plan: long-term memory ([ADR 0040](adr/0040-long-term-memory.md)): facts the owner asks Jarvis
-to keep, in its own SQLite file with a word index (`memory_save`, `memory_search`, `memory_forget`); no
+The CLI runs local project operations under its own command and edit approvals.
+It supports [read-only review, exact edits, direct checks and isolated previews](reference/chat.md#local-edits-and-checks).
+Interactive previews send the model a view of the isolated page. The CLI can
+serve a public static folder with Bun on loopback until chat closes.
+Remote changes use the [file revision](testers.md#what-a-tester-can-do).
+Also beyond the plan: long-term memory ([ADR 0040](adr/0040-long-term-memory.md)): lasting facts the owner
+tells Jarvis, asked to keep or said in passing, in its own SQLite file with a word index (`memory_save`, `memory_search`, `memory_forget`); no
 embedding model and no second agent.
 Jarvis answers about itself (`about_jarvis`), reads its own configuration files
 (`read_jarvis_file`) and sings a song the model writes as notes (`sing`, [models.md](models.md#singing)).
@@ -40,12 +51,17 @@ A direct microphone request grants the monitored sources normal tool access unti
 ([0004](adr/0004-model-free-path-for-plain-commands.md); no new ones, [0013](adr/0013-free-speech-no-new-shortcuts.md)); no hosted backend
 ([0005](adr/0005-local-only.md)); a coding mode with its own model on the one model server, switched by the owner
 or by the model ([0017](adr/0017-coding-mode.md)); a todo list and a choice picker in the chat, with a timer, whose answers are never consent ([0026](adr/0026-ask-the-owner-never-consent.md)); a tool router, `tools = "routed"` (every operation in a group, a toolbox in the prompt and `use_tools`), built and off by default until a live benchmark shows it as accurate and not slower ([0022](adr/0022-tool-router.md)). Also built: a vocabulary hint for speech-to-text, a check that a spoken
-reply does not claim an action no tool did, and `jarvis doctor` hashing model files against pinned releases.
+reply does not claim an action no tool did, and `jarvisctl doctor` hashing model files against pinned releases.
 
 Where the code settled a number the plan left open: a request stops after 90 s, or 270 s when the model must load first (plan: 60 s), the conversation
 is token-budgeted and summarized (plan: about 10 turns), speech allows 8 model calls and 12 tool calls per request and the chat 30 and 40 (`[agent]`, `[chat]`), 3,000 characters of each result for speech and 8,000 in the chat, and 0.7 s of
 trailing silence ends an utterance (plan: 1.0 s). Kokoro is the default voice; Piper is still supported
 behind the same speech setting, as the Piper-licence risk below asked.
+
+Web workers check a static build against an asset manifest, keep per-chat action receipts
+and bind edits to the revision read. They distinguish file names from file contents,
+carry recent discoveries into Coding and keep unresolved checks visible across requests. See [Web profiles](web-chat.md#profiles-and-tools)
+and [restart behavior](web-chat.md#restarts).
 
 ## Owner requirements (fixed)
 
@@ -61,12 +77,11 @@ behind the same speech setting, as the Piper-licence risk below asked.
   and research come after it works.
 - Light on the PC so gaming stays decent at any time: no GPU or CPU use while idle and no heavy CPU use between
   requests (decided 2026-11-21: a loaded idle model may hold RAM and VRAM; Jarvis must run beside games). The tasks are simple, so a small model is enough.
-- Jarvis speaks its replies and its announcements (reminders, watch alerts). Announcements also go to the open
-  text front ends, the chat window and T3 Code through `jarvis acp` (owner's change, 2026-11-26, [ADR 0023](adr/0023-acp-front-end.md)).
+- Jarvis speaks its replies and its announcements (reminders, watch alerts). Announcements also go to T3 Code through `jarvisctl acp` (owner's change, 2026-11-26, [ADR 0023](adr/0023-acp-front-end.md)).
   Still no desktop notifications.
 - The owner speaks freely and never repeats a set phrase: the model decides what a request means. No new fixed
   phrasings or keyword lists for spoken requests; a new ability is a typed tool the model picks.
-- Model kept loaded (owner decision, 2026-11-21, replacing "idle by default, including after reboot"): `jarvis run`
+- Model kept loaded (owner decision, 2026-11-21, replacing "idle by default, including after reboot"): `jarvisctl run`
   loads it at start, and `strata.idle_unload_s` defaults to 86400 (24 hours) so it stays loaded. While idle it
   holds memory but uses no GPU or CPU. A lower value frees it sooner and loads it again on the next wake.
 - Very easy to set up and maintain. Public repo `NecturaLabs/Jarvis`, GPL-3.0-or-later (`docs/adr/0006-gpl-licence.md`).
@@ -145,7 +160,8 @@ enforced in code before any tool runs.
 - `voxtype transcribe` output (decided 2026-11-22, #29 item 7): it has no documented format, so
   `parse_transcript` keeps filtering its header and log lines, and the pinned-version tests stay; no upstream
   issue is filed.
-- Media: during capture Jarvis lowers Spotify through MPRIS volume itself and restores the volume it saved, unless
+- Media (not built, #127): during capture Jarvis lowers Spotify's own playback stream on this PC through PipeWire and
+  restores the volume it saved, unless
   the command changed volume or playback (then the command's result wins). Voxtype's `pause_media` is the owner's
   setting; path A inherits it, path B does not touch it.
 
@@ -175,7 +191,7 @@ enforced in code before any tool runs.
   with a profile Jarvis built itself.
 - Under systemd: `strata serve --profile jarvis --ready-file …`, absolute paths, `Restart=on-failure` with backoff,
   `MemoryHigh`/`MemoryMax`. Health checks never generate, so boot and `doctor` leave the model unloaded.
-- Jarvis says "One moment, waking up" when a request finds the model unloaded; `jarvis unload` frees it at once
+- Jarvis says "One moment, waking up" when a request finds the model unloaded; `jarvisctl unload` frees it at once
   (e.g. before a game). It refuses to load when the memory available would be left below `strata.min_free_ram_mib` (built, [ADR 0029](adr/0029-refuse-a-load-that-does-not-fit.md)).
 - Survives suspend/resume and engine crashes: the agent retries once after the server is ready again.
 
@@ -193,8 +209,8 @@ enforced in code before any tool runs.
   nothing more of a message once a tool call follows it; what was already passed on plays to its end
   ([ADR 0008](adr/0008-speak-while-writing-and-barge-in.md)).
 - Session memory: the conversation is token-budgeted (`agent.memory_tokens`, `chat.memory_tokens`). The chat
-  keeps earlier requests' tool calls and results too (`memory_detail = "full"`; speech keeps only each
-  request, reply, actions and look-ups, `condensed`); when it outgrows its room, the oldest work goes
+  keeps earlier requests' tool calls and results too (`memory_detail = "full"`, speech too since
+  2026-12-09; `condensed` keeps only each request, reply, actions and look-ups); when it outgrows its room, the oldest work goes
   first, then the model summarizes the oldest turns; speech is short-term memory for quick commands
   (8,000 tokens, forgotten after 15 min idle), the chat keeps it across sessions. Follow-up listening is built and on by default: the next request within `audio.follow_up_s`
   (6 s) of a spoken reply needs no wake word (never while Voxtype is dictating or in a meeting).
@@ -210,11 +226,11 @@ enforced in code before any tool runs.
   [ADR 0041](adr/0041-nothing-asks-before-an-action.md).
 - Generic shell (`pc.shell`) is off by default; when the owner enables it, every call runs with a
   timeout under `systemd-run --user --scope` with memory/CPU limits, no sudo, in a scrubbed environment.
-  Built as `pc_shell` (`src/jarvis/pc/shell.py`, `[shell]`, #19): `setpriv --no-new-privs` keeps sudo out.
+  Built as `pc_shell` (`packages/jarvis-host/src/jarvis_host/pc/shell.py`, `[shell]`, #19): `setpriv --no-new-privs` keeps sudo out.
   PC audio needs an explicit authority grant, and a request holding outside text or made by a scheduled job
   cannot run a shell command.
 - Process control: stop only a PID Jarvis shows; never by name or pattern. Built as
-  `find_processes` and `stop_process` (`src/jarvis/pc/processes.py`): the PID must come from
+  `find_processes` and `stop_process` (`packages/jarvis-host/src/jarvis_host/pc/processes.py`): the PID must come from
   `find_processes` in the same request, and a request heard in PC audio needs an explicit authority grant
   to stop a process.
 - File scope: allowed roots for read and write, resolved through symlinks before checking.
@@ -223,19 +239,19 @@ enforced in code before any tool runs.
 - **Provenance:** every message part carries its origin (owner speech, tool result, web, file, Spotify metadata).
   Non-owner text is data, wrapped as such for the model and marked in the audit log; since ADR 0041 it no longer
   makes an action ask first.
-- Quiet hours (no speech output, optional mic off) and `jarvis pause` (mic released, model unloaded).
+- Quiet hours (no speech output, optional mic off) and `jarvisctl pause` (mic released, model unloaded).
 - Audit log (JSONL): request, tool call, decision, outcome.
 
 ### Spotify (first core feature)
 - Setup guides: create the developer app, add the redirect `http://127.0.0.1:<port>/callback`, allowlist the
   owner's account, paste the client ID. PKCE S256 with validated `state`, loopback-only callback, scopes for
-  playback state/control, library and playlists. Refresh token stored 0600 under `~/.local/state/jarvis/`,
+  playback state/control, library and playlists. Refresh token stored 0600 under `~/.local/state/jarvis-host/`,
   refreshed atomically.
 - Operations: play (track / album / playlist / artist context), pause, resume, next, previous, seek, volume,
   shuffle, repeat, queue, like, now playing, my playlists, transfer to device. Preferred device chosen in setup;
-  if Spotify isn't running, say so and ask whether to open it and where (`open_app`), never open it unasked.
-- MPRIS only for local transport operations on the Spotify player. A Web API mutation with an uncertain result is
-  never replayed through MPRIS. Quota errors (`429`) are reported, not retried in a loop.
+  if Spotify isn't running, say so and ask whether to open it (`open_app`, on workspace 1 unless the owner names another), never open it unasked.
+- MPRIS is not used (decided 2026-12-03, #7): the Web API covers every built operation. A Web API mutation with an
+  uncertain result is never replayed. Quota errors (`429`) are reported, not retried in a loop.
 
 ### Research (later phase)
 - SearXNG in docker compose, pinned image, JSON enabled, limiter off, bound to 127.0.0.1; `web.search` and
@@ -243,8 +259,8 @@ enforced in code before any tool runs.
   failure never affects voice or Spotify.
 
 ### Config and first-run setup
-- `~/.config/jarvis/config.toml`, pydantic-validated, schema-versioned with migrations, preserved across updates.
-- `jarvis setup` (Textual wizard, run in a floating Omarchy terminal on first start): name, persona/tone, core
+- `~/.config/jarvis-host/config.toml`, pydantic-validated, schema-versioned with migrations, preserved across updates.
+- `jarvisctl setup` (Textual wizard, run in a floating Omarchy terminal on first start): name, persona/tone, core
   addendum, boundaries profile and per-operation classes, mic choice and level test, wake test, voice choice with a
   sample, Spotify login, quiet hours. Reopenable anytime.
 
@@ -254,11 +270,11 @@ enforced in code before any tool runs.
   the system Python 3.14 through uv and `uv sync --frozen`; installs a pinned Strata release (its engine under
   a folder the owner picks, not `~/.local/share`) and writes the `jarvis` profile
   pointing at the model folder; downloads wake-word and Piper voice files with checksums; asks Voxtype to
-  download the transcription model; writes user units; runs `jarvis setup` on first run.
-- `jarvis doctor`: one line per check with its fix; never loads the model unless `--load`.
-- `jarvis update`: `git pull --ff-only`, `uv sync --frozen`, Strata update only when idle, restart units, `doctor`;
+  download the transcription model; writes user units; runs `jarvisctl setup` on first run.
+- `jarvisctl doctor`: one line per check with its fix; never loads the model unless `--load`.
+- `jarvisctl update`: `git pull --ff-only`, `uv sync --frozen`, Strata update only when idle, restart units, `doctor`;
   keeps the previous checkout and Strata engine for `jarvis rollback`.
-- `jarvis status | logs | pause | resume | unload | stop | setup | uninstall` (uninstall keeps config and
+- `jarvisctl status | logs | pause | resume | unload | stop | setup | uninstall` (uninstall keeps config and
   the model unless asked).
 - Lifecycle: units bound to the graphical session; defined behavior on lock (keep listening, configurable),
   suspend/resume (re-open mic, re-check Strata), mic unplug/replug (wait and re-open), missing model disk
@@ -295,12 +311,12 @@ enforced in code before any tool runs.
 3. **Boundaries, setup and voice** (partly built) — config + migrations, policy engine with a full decision table, provenance,
    confirmation (removed by ADR 0041), audit log, the wizard, Piper output, the agent loop with fake-model tests. MVP: "Hey Jarvis, what
    time is it?" spoken back, and a denied action refused correctly.
-4. **Spotify** (built) — client, PKCE login in the wizard, MPRIS transport, device handling. Milestone: play artist / song
+4. **Spotify** (built) — client, PKCE login (`jarvisctl spotify-login`), device handling; no MPRIS. Milestone: play artist / song
    / playlist, skip, volume, now playing, queue, like, all by voice, with recorded-fixture tests.
 5. **PC operations** (partly built) — PC stats, files, process stop, the optional strong-class shell and os_skill built; app, workspace, volume and Omarchy commands to come.
 6. **Research** (mostly built) — SearXNG, search/fetch, URL policy, sourced answers.
 7. **Polish** (partly built) — sentence streaming and voice barge-in built, echo cancellation documented as a PipeWire setup;
-   follow-up listening, the bar module (`tools/bar_status.py`), optional bare-"Jarvis" wake word.
+   follow-up listening, the bar plugin (`omarchy-plugin/nectura.jarvis`), optional bare-"Jarvis" wake word.
 8. **Hardening** (planned) — install/update/rollback/uninstall tested on a clean user, lifecycle cases, docs and playbook.
 
 ## Testing
@@ -320,10 +336,10 @@ enforced in code before any tool runs.
 
 - Tool-use quality and latency of Qwen3.6-35B-A3B in hybrid mode at ~8 GB VRAM on gfx1100 — phase 1 gate,
   fallback named.
-- Memory and CPU under games — fixed VRAM cap, mapped experts, an idle unload after 24 hours (`strata.idle_unload_s`), `jarvis unload`, load
+- Memory and CPU under games — fixed VRAM cap, mapped experts, an idle unload after 24 hours (`strata.idle_unload_s`), `jarvisctl unload`, load
   refusal below a reserve. Under RAM pressure the kernel drops cached experts and the next reply is slower.
 - Voxtype contention with the owner's dictation — ownership rule or file path B.
-- Spotify policy and quota changes — clear errors; MPRIS transport still works.
+- Spotify policy and quota changes — clear errors.
 - Prompt injection from web pages, files or metadata — provenance and the boundaries; since ADR 0041 nothing
   asks first, so injected text can steer an action within them (accepted by the owner).
 - Piper is GPL-3.0-or-later, so Jarvis is published under GPL-3.0-or-later (`docs/adr/0006-gpl-licence.md`).

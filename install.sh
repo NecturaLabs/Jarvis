@@ -80,13 +80,13 @@ main() {
   [[ ${data} == /* ]] || data="${HOME}/.local/share"
   local original_dir=${PWD} missing=0
   local repo=https://github.com/NecturaLabs/Jarvis.git
-  local checkout=${JARVIS_INSTALL_DIR:-"${state}/jarvis/checkout"} branch=${JARVIS_BRANCH:-main}
+  local checkout=${JARVIS_INSTALL_DIR:-"${state}/jarvis-host/checkout"} branch=${JARVIS_BRANCH:-main}
   local run_config=${JARVIS_RUN_CONFIG:-} coding=${JARVIS_CODING_RUN_CONFIG:-}
   local strata_home=${JARVIS_STRATA_HOME:-${STRATA_DATA_DIR:-}}
   local components=${JARVIS_STRATA_COMPONENTS_PARENT:-} reserve=${JARVIS_STRATA_VRAM_RESERVE_MIB:-}
   local models=${JARVIS_DATA_DIR:-} mic=${JARVIS_MIC:-} spotify=${JARVIS_SPOTIFY_CLIENT_ID:-}
   local enable=${JARVIS_ENABLE:-0} interactive=1 dry=${JARVIS_DRY_RUN:-0}
-  local chrome_found='from pathlib import Path; from jarvis.web import browser; raise SystemExit(not browser.chrome_found(Path.home()))'
+  local chrome_found='from pathlib import Path; from jarvis_host.web import browser; raise SystemExit(not browser.chrome_found(Path.home()))'
   [[ ${JARVIS_NON_INTERACTIVE:-0} != 1 ]] || interactive=0
   while (($#)); do
     case $1 in
@@ -149,7 +149,7 @@ main() {
     run systemctl --user show-environment
   fi
 
-  local existing=0 jarvis="${checkout}/.venv/bin/jarvis" has_config=0
+  local existing=0 jarvis="${checkout}/.venv/bin/jarvisctl" has_config=0
   if [[ -e ${checkout}/.git ]]; then
     existing=1
     if [[ ${dry} != 1 ]]; then
@@ -198,8 +198,8 @@ main() {
   [[ -z ${spotify} ]] || setup+=(--spotify-client-id "${spotify}")
   local config_home=${XDG_CONFIG_HOME:-"${HOME}/.config"}
   [[ ${config_home} == /* ]] || config_home="${HOME}/.config"
-  if [[ -z ${models} && ! -e ${config_home}/jarvis/config.toml ]]; then
-    models="${state}/jarvis/models"
+  if [[ -z ${models} && ! -e ${config_home}/jarvis-host/config.toml ]]; then
+    models="${state}/jarvis-host/models"
   fi
   [[ -z ${models} ]] || setup+=(--data-dir "$(absolute "${models}")")
 
@@ -231,10 +231,10 @@ main() {
     run "${jarvis}" setup --enable
     run "${jarvis}" doctor --wait --essential
   fi
-  # `jarvis setup --from-installer` links the command into ~/.local/bin, on Omarchy's PATH.
-  local command=${jarvis} link="${HOME}/.local/bin/jarvis"
+  # `jarvisctl setup --from-installer` links the command into ~/.local/bin, on Omarchy's PATH.
+  local command=${jarvis} link="${HOME}/.local/bin/jarvisctl"
   if [[ -L ${link} && ${link} -ef ${jarvis} ]]; then
-    command=jarvis
+    command=jarvisctl
   fi
   printf '\nJarvis checkout: %s\n' "${checkout}"
   if [[ ${enable} == 1 ]]; then

@@ -18,7 +18,7 @@ LOG = """\
 Lint\tUNKNOWN STEP\t2026-11-30T23:21:29Z FAILED tests/test_chat.py::test_a - AssertionError
 Lint\tUNKNOWN STEP\t2026-11-30T23:21:29Z ERROR tests/test_acp.py::test_b - OSError
 Lint\tUNKNOWN STEP\t2026-11-30T23:21:29Z FAILED tests/test_chat.py::test_c
-Lint\tUNKNOWN STEP\t2026-11-30T23:21:29Z src/jarvis/chat.py:12: error: wrong type
+Lint\tUNKNOWN STEP\t2026-11-30T23:21:29Z packages/jarvis/src/jarvis/chat.py:12: error: wrong type
 """
 
 
@@ -28,7 +28,10 @@ def _result(failed: set[str], selected: set[str], skipped: str = "") -> replay.R
 
 def test_the_failed_test_files_are_read_from_the_log() -> None:
     assert replay.failed_tests(LOG) == {"tests/test_chat.py", "tests/test_acp.py"}
-    assert replay.failed_tests("src/jarvis/chat.py:12: error: wrong type") == frozenset()
+    assert (
+        replay.failed_tests("packages/jarvis/src/jarvis/chat.py:12: error: wrong type")
+        == frozenset()
+    )
 
 
 def test_a_run_is_a_hit_only_when_every_failed_file_was_selected() -> None:
@@ -87,7 +90,12 @@ def repo(
     made = Repo(tmp_path / "repo")
     made.path.mkdir()
     made.git("init", "-q", "-b", "dev")
-    made.commit({"src/jarvis/a.py": "", "src/jarvis/b.py": "import jarvis.a\n"})
+    made.commit(
+        {
+            "packages/jarvis/src/jarvis/a.py": "",
+            "packages/jarvis/src/jarvis/b.py": "import jarvis.a\n",
+        }
+    )
     made.git("update-ref", "refs/remotes/origin/dev", "HEAD")
     monkeypatch.chdir(made.path)
     return made
@@ -95,21 +103,24 @@ def repo(
 
 def test_a_topic_commit_is_diffed_against_its_merge_base_with_the_base(repo: Repo) -> None:
     repo.git("switch", "-q", "-c", "topic")
-    repo.commit({"src/jarvis/a.py": "x = 1\n"})
+    repo.commit({"packages/jarvis/src/jarvis/a.py": "x = 1\n"})
     sha = repo.commit({"tests/test_b.py": "import jarvis.b\n"})
 
-    assert replay.changed_paths(sha, "origin/dev") == ["src/jarvis/a.py", "tests/test_b.py"]
+    assert replay.changed_paths(sha, "origin/dev") == [
+        "packages/jarvis/src/jarvis/a.py",
+        "tests/test_b.py",
+    ]
 
 
 def test_a_commit_already_on_the_base_is_diffed_against_its_parent(repo: Repo) -> None:
-    sha = repo.commit({"src/jarvis/a.py": "x = 1\n"})
+    sha = repo.commit({"packages/jarvis/src/jarvis/a.py": "x = 1\n"})
     repo.git("update-ref", "refs/remotes/origin/dev", sha)
 
-    assert replay.changed_paths(sha, "origin/dev") == ["src/jarvis/a.py"]
+    assert replay.changed_paths(sha, "origin/dev") == ["packages/jarvis/src/jarvis/a.py"]
 
 
 def test_the_selector_runs_in_the_tree_of_the_commit(repo: Repo) -> None:
     sha = repo.commit({"tests/test_b.py": "import jarvis.b\n", "tests/test_c.py": "import os\n"})
     (repo.path / "tests" / "test_late.py").write_text("import jarvis.b\n", encoding="utf-8")
 
-    assert replay.select(sha, ["src/jarvis/a.py"]) == {"tests/test_b.py"}
+    assert replay.select(sha, ["packages/jarvis/src/jarvis/a.py"]) == {"tests/test_b.py"}

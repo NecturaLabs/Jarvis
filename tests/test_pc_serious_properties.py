@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from jarvis.pc.serious import serious_command
+from jarvis_host.pc.serious import serious_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable

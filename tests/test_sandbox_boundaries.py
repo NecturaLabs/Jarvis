@@ -13,18 +13,19 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import announce, config, control, paths, profiles
+from jarvis import config, paths, profiles
 from jarvis.agent import Hooks
-from jarvis.app import build, files_boundary, strata_key_file
-from jarvis.cli import frontends as cli_frontends
-from jarvis.cli import lifecycle as cli_lifecycle
-from jarvis.cli import main
-from jarvis.cli import profile as cli_profile
-from jarvis.cli import run as cli_run
-from jarvis.cli import status as cli_status
 from jarvis.config import Config
 from jarvis.secretfile import ensure_api_key
-from jarvis.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis_host import announce, control
+from jarvis_host.app import build, files_boundary, strata_key_file
+from jarvis_host.cli import frontends as cli_frontends
+from jarvis_host.cli import lifecycle as cli_lifecycle
+from jarvis_host.cli import main
+from jarvis_host.cli import profile as cli_profile
+from jarvis_host.cli import run as cli_run
+from jarvis_host.cli import status as cli_status
+from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -130,14 +131,12 @@ def test_in_the_sandbox_no_front_end_offers_coding_mode(sandbox: None) -> None:
     del sandbox
     cfg = Config()
 
-    assert "coding" not in cli_frontends.model_choices()
     assert [c.id for c in cli_frontends.acp_models(cfg, coding_first=True)] == ["normal"]
 
 
 def test_in_live_the_front_ends_still_offer_both_modes() -> None:
     config.save(Config())
 
-    assert set(cli_frontends.model_choices()) == {"normal", "coding"}
     assert next(iter(cli_frontends.acp_models(Config(), coding_first=True))).id == "coding"
 
 
@@ -439,3 +438,6 @@ def test_a_subscriber_of_the_same_environment_gets_the_announcements(running: st
         feed.close()
     finally:
         server.close()
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

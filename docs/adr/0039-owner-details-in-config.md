@@ -56,4 +56,4 @@ Jarvis can change.
 
 - [ADR 0034](0034-configurable-persona.md): `[persona]`, who Jarvis is
 - [ADR 0033](0033-serious-actions-and-coding-commands.md): serious calls, asked about even with consent bypassed
-- `src/jarvis/owner.py`, `src/jarvis/config.py` (`OwnerConfig`), `src/jarvis/notes.py`, `docs/configuration.md`
+- `packages/jarvis-host/src/jarvis_host/owner.py`, `packages/jarvis/src/jarvis/config.py` (`OwnerConfig`), `packages/jarvis-host/src/jarvis_host/notes.py`, `docs/configuration.md`

@@ -4,8 +4,8 @@
 
 import pytest
 
-from jarvis.cli.parser import COMMAND_GROUPS
-from jarvis.pc.serious import JARVIS_COMMANDS, serious_command
+from jarvis_host.cli.parser import COMMAND_GROUPS
+from jarvis_host.pc.serious import JARVIS_COMMANDS, serious_command
 
 
 @pytest.mark.parametrize(
@@ -768,4 +768,17 @@ def test_the_commands_read_after_a_jarvis_file_are_the_commands_it_has() -> None
 def test_a_changed_word_after_an_option_of_a_package_runner_is_the_price_of_failing_closed(
     command: str,
 ) -> None:
+    assert serious_command(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "jarvisctl forget",
+        "uv run jarvisctl -p status",
+        "tools/jarvisctl webchat revoke user",
+        "jarvis -p status",
+    ],
+)
+def test_both_executables_can_act_on_the_computer(command: str) -> None:
     assert serious_command(command)

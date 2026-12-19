@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from jarvis.pc.spawned import CallerSpawns, WindowId, process_start
+from jarvis_host.pc.spawned import CallerSpawns, WindowId, process_start
 
 if TYPE_CHECKING:
     from pathlib import Path

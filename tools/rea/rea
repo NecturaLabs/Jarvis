@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cli="$(dirname "$0")/node_modules/.bin/rea"
+if [ ! -x "${cli}" ]; then
+  echo 'REA is missing. Follow the REA setup in docs/configuration.md.' >&2
+  exit 1
+fi
+exec "${cli}" "$@"

@@ -1,0 +1,54 @@
+name: Verify CLI package
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tester-release:
+    name: Verify the CLI wheel
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      UV_PYTHON_PREFERENCE: managed
+      JARVIS_DEFAULT_SERVER_URL: ${{ vars.JARVIS_DEFAULT_SERVER_URL || vars.TESTER_SERVER_URL }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install uv and Python 3.14
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          tools=$RUNNER_TEMP/ci-tools
+          mkdir -p "$tools/bin"
+          ci_fetch https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz \
+            a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5 uv-0.13.9.tar.gz
+          tar -xzf "$CI_TOOL_CACHE/uv-0.13.9.tar.gz" -C "$tools"
+          cp "$tools/uv-x86_64-unknown-linux-gnu/uv" "$tools/bin/"
+          UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python "$tools/bin/uv" python install --no-bin 3.14
+          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+
+      - name: Sync environment
+        run: uv sync --locked
+
+      - name: Build user wheel
+        run: |
+          set -euo pipefail
+          uv run python tools/build_user_wheel.py --out dist/user --server-url "${JARVIS_DEFAULT_SERVER_URL:-}"
+
+      - name: Verify user wheel isolation
+        run: |
+          set -euo pipefail
+          wheel=$(find dist/user -maxdepth 1 -name 'jarvis-*.whl' | head -n 1)
+          uv run python tools/check_user_package.py --wheel "$wheel"

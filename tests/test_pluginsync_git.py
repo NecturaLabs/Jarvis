@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import plugins, pluginsync
+from jarvis_host import plugins, pluginsync
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping

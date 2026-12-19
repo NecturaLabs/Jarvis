@@ -45,3 +45,36 @@ export function settleChatRow(
     return saved;
   });
 }
+
+/**
+ * The server's chat list as the page holds it. A chat that only holds a queue (`waiting`), or whose
+ * first reply still runs (`running`), has no saved turn yet, so it is an unsaved row: it cannot be
+ * renamed, and it goes when the server stops listing it.
+ */
+export function chatRows(listed: readonly ChatSummary[]): ChatListItem[] {
+  return listed.map((chat) => (chat.waiting || chat.running ? { ...chat, unsaved: true as const } : chat));
+}
+
+/**
+ * The list after the page asked the server again: the server's rows, behind the page's own unsaved
+ * rows (a chat just begun) the server does not list yet. A queue-only or running row the server
+ * dropped is gone.
+ */
+export function mergeChatList(prev: readonly ChatListItem[], fresh: readonly ChatListItem[]): ChatListItem[] {
+  const own = prev.filter(
+    (chat) => chat.unsaved && chat.waiting === undefined && !chat.running && !fresh.some((row) => row.id === chat.id),
+  );
+  return [...own, ...fresh];
+}
+
+/** The longest title the server keeps (`MAX_TITLE`). */
+const MAX_TITLE = 72;
+
+/**
+ * A new chat's title before the server names it: the first words on one line, as the server lists a
+ * chat that only holds a queue (its `provisional_title`, without the redaction only it can do).
+ */
+export function provisionalTitle(words: string): string {
+  const line = words.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, (char) => (/\s/u.test(char) ? " " : "")).split(/\s+/u).filter(Boolean).join(" ");
+  return Array.from(line).slice(0, MAX_TITLE).join("").trimEnd() || "New chat";
+}

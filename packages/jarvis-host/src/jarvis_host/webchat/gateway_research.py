@@ -1,0 +1,107 @@
+"""Account-checked CLI research over the host's public web clients."""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field, replace
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Final
+
+from jarvis.client.research import ROUTES, lookup_schema
+from jarvis.config import Config, ResearchConfig
+from jarvis.operations import ArgumentError, OperationError, validate_args
+from jarvis.web.page import NoTextError, PageError
+from jarvis.web.reddit import reddit_thread
+from jarvis_host.app import web_ops
+from jarvis_host.web.arctic import RedditBusyError, RedditUnavailableError
+from jarvis_host.web.searxng import SearchUnavailableError
+
+if TYPE_CHECKING:
+    from jarvis_host.webchat.gateway import Exchange
+
+_MAX_BODY: Final = 16_384
+
+
+@dataclass(frozen=True)
+class ResearchGateway:
+    """Share only server research settings, never a user's results, memories or profile."""
+
+    research: ResearchConfig = field(default_factory=ResearchConfig)
+    denied: frozenset[str] = frozenset()
+    _slots: threading.BoundedSemaphore = field(
+        default_factory=lambda: threading.BoundedSemaphore(8)
+    )
+
+    def serve(self, exchange: Exchange) -> None:
+        """Serve one request after the gateway checks the device, standing and tier."""
+        name = ROUTES[exchange.path]
+        if name in self.denied:
+            exchange.answer(
+                HTTPStatus.FORBIDDEN, {"error": {"message": "Web tool disabled by host."}}
+            )
+            return
+        if not self._slots.acquire(blocking=False):
+            exchange.answer(
+                HTTPStatus.SERVICE_UNAVAILABLE, {"error": {"message": "Web tools busy."}}
+            )
+            return
+        try:
+            self._lookup(name, exchange)
+        finally:
+            self._slots.release()
+
+    def _lookup(self, name: str, exchange: Exchange) -> None:
+        # Every request has its own result list. The client follows links by full URL or post ID.
+        settings = self.research.model_copy(update={"read_ahead": 0, "read_first": 0})
+        web = web_ops(Config(research=settings))
+        op = next(item for item in web.operations() if item.name == name)
+        try:
+            raw = exchange.read_json(max_bytes=_MAX_BODY)
+            validate_args(replace(op, parameters=lookup_schema(name), clamped=frozenset()), raw)
+            args = validate_args(replace(op, clamped=frozenset()), raw)
+        except ValueError, TimeoutError, RecursionError, ArgumentError:
+            exchange.answer(HTTPStatus.BAD_REQUEST, {"error": {"message": "Invalid web request."}})
+            return
+        if name == "web_read" and "reddit_read" in self.denied and reddit_thread(args["url"]):
+            exchange.answer(
+                HTTPStatus.FORBIDDEN, {"error": {"message": "Reddit read disabled by host."}}
+            )
+            return
+        try:
+            result = op.run(args)
+        except (OperationError, ValueError) as exc:
+            exchange.answer(
+                HTTPStatus.OK,
+                {
+                    "ok": False,
+                    "text": _reason(exc),
+                },
+            )
+            return
+        exchange.answer(HTTPStatus.OK, {"ok": result.ok, "text": result.text[:32_000]})
+
+
+def _reason(exc: Exception) -> str:
+    """Only fixed explanations cross accounts. Never send upstream or network diagnostics."""
+    cause = exc.__cause__
+    if isinstance(cause, RedditBusyError):
+        return f"Reddit archive is busy. Try again in {cause.seconds} seconds."
+    if isinstance(cause, RedditUnavailableError):
+        return "Reddit archive is unavailable. Use indexed results and note any missing comments."
+    if str(exc) == "the Reddit archive does not have that thread yet":
+        return "Reddit thread is not archived yet. Check indexed results for this post."
+    if isinstance(cause, SearchUnavailableError):
+        return "Search is unavailable right now. Use any results already retrieved."
+    return _page_reason(cause)
+
+
+def _page_reason(cause: BaseException | None) -> str:
+    if isinstance(cause, NoTextError):
+        return "This page has no readable text. Try another source."
+    if isinstance(cause, PageError):
+        if cause.status == HTTPStatus.FORBIDDEN:
+            return "The site refused this page (HTTP 403). Use another source."
+        if cause.status:
+            return f"The page returned HTTP {cause.status}."
+        return "The page could not be opened. Check that it is a public web address."
+    return "Could not complete the web lookup. Check the query or public URL."

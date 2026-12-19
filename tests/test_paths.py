@@ -4,7 +4,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import app, paths
+from jarvis import paths
+from jarvis_host import app
 
 if TYPE_CHECKING:
     from pathlib import Path

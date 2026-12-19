@@ -7,11 +7,11 @@ import pytest
 
 from jarvis import shortcuts
 from jarvis.operations import Registry, validate_args
-from jarvis.pc import stats
-from jarvis.pc.processes import Usage
-from jarvis.pc.stats import Disk, StatsOps
 from jarvis.policy import Origin
-from jarvis.sysinfo import Sampler, Specs, in_unit
+from jarvis_host.pc import stats
+from jarvis_host.pc.processes import Usage
+from jarvis_host.pc.stats import Disk, StatsOps
+from jarvis_host.sysinfo import Sampler, Specs, in_unit
 
 GIB = 1024**3
 

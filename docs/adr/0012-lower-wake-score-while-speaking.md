@@ -63,5 +63,5 @@ of 71.2 %, and its own voice stays ten times below it.
 
 ## Related
 
-- `src/jarvis/audio/` (`WakeWord`, `OwnVoiceCheck`), `src/jarvis/voice/` (`_listen_while_speaking`)
+- `packages/jarvis-host/src/jarvis_host/audio/` (`WakeWord`, `OwnVoiceCheck`), `packages/jarvis-host/src/jarvis_host/voice/` (`_listen_while_speaking`)
 - [configuration.md](../configuration.md), `audio.barge_in_threshold`

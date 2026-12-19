@@ -5,12 +5,11 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from rich.text import Text
 
-from jarvis import app, cliout, config, paths, profiles
-from jarvis.chat.widgets import fit_footer, footer_items
-from jarvis.cli import main
-from jarvis.cli import profile as cli_profile
+from jarvis import cliout, config, paths, profiles
+from jarvis_host import app
+from jarvis_host.cli import main
+from jarvis_host.cli import profile as cli_profile
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -133,7 +132,7 @@ def test_the_sandbox_refuses_the_commands_that_manage_the_model_server(
     assert main([command]) == 2
 
     captured = capsys.readouterr()
-    assert "jarvis profile live" in captured.err
+    assert "jarvisctl profile live" in captured.err
     assert not captured.out
 
 
@@ -146,7 +145,7 @@ def test_the_sandbox_refuses_them_for_an_agent_too(capsys: pytest.CaptureFixture
 
     answer = _answer(capsys)
     assert (answer["command"], answer["ok"], answer["exit"]) == ("start", False, 2)
-    assert "jarvis profile live" in " ".join(answer["errors"])
+    assert "jarvisctl profile live" in " ".join(answer["errors"])
 
 
 class _IdleModel:
@@ -181,20 +180,3 @@ def test_status_says_where_jarvis_is_going_while_the_service_has_not_switched() 
     profiles.switch(paths.SANDBOX, source="test")  # the voice service still runs in live
 
     assert profiles.status_fields("live") == {"profile": "live", "switching_to": "sandbox"}
-
-
-def test_the_chat_footer_names_the_environment_in_colour_for_the_sandbox() -> None:
-    sandbox = footer_items("qwen", "", None, "", "sandbox")
-    live = footer_items("qwen", "", None, "", "live")
-
-    assert [i.long.plain for i in sandbox] == ["qwen", "sandbox"]
-    assert [i.long.plain for i in live] == ["qwen", "live"]
-    assert sandbox[1].long.style == "yellow"
-    assert live[1].long.style == "bright_black"
-    left, _right = fit_footer(sandbox, width=40)
-    assert isinstance(left, Text)
-    assert "sandbox" in left.plain
-
-
-def test_the_footer_without_an_environment_is_as_it_was() -> None:
-    assert [i.long.plain for i in footer_items("qwen", "high", None, "")] == ["qwen", "effort high"]

@@ -3,7 +3,32 @@ import type { Profile } from "@/types";
 // Gateway failures and Cloudflare origin/tunnel outages, not application or auth errors.
 const UNAVAILABLE_STATUSES = new Set([502, 503, 504, 521, 522, 523, 524, 530]);
 
+export const MAINTENANCE = "Jarvis is temporarily under maintenance. Please try again later.";
+
 export class ServiceUnavailableError extends Error {}
+
+/** Whether a response means the backend or its tunnel is down, not that the request was wrong. */
+export function isUnavailable(status: number): boolean {
+  return UNAVAILABLE_STATUSES.has(status);
+}
+
+/** Whether the browser could not reach the API at all (`call` keeps the TypeError as the cause). */
+function couldNotReach(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof ServiceUnavailableError && error.cause instanceof TypeError);
+}
+
+/**
+ * A request's failure as the person should read it. A gateway that answered 5xx is the server being
+ * down: maintenance. A request the browser could not send says `whenUnreachable` (what the action
+ * left undone and what to do), or maintenance when the caller has no such words.
+ */
+export function failureText(error: unknown, fallback: string, whenUnreachable: string = MAINTENANCE): string {
+  // Fetch, and reading a streamed body, reject with a TypeError ("Load failed", "Failed to
+  // fetch") when the browser cannot reach the API or the connection drops.
+  if (couldNotReach(error)) return whenUnreachable;
+  if (error instanceof ServiceUnavailableError) return MAINTENANCE;
+  return error instanceof Error ? error.message : fallback;
+}
 
 export async function loadInitialProfile(request: () => Promise<Response>): Promise<Profile> {
   let response: Response;
@@ -22,4 +47,19 @@ export async function loadInitialProfile(request: () => Promise<Response>): Prom
   }
   if (!response.ok) throw new Error("Couldn’t load Jarvis Chat.");
   return (await response.json()) as Profile;
+}
+
+/** The send was refused because Jarvis is working in another chat of the profile. */
+export class BusyChatError extends Error {
+  readonly chat: string;
+
+  constructor(message: string, chat: string) {
+    super(message);
+    this.chat = chat;
+  }
+}
+
+/** Whether a failure is the connection, not the server's answer: worth following the run again. */
+export function isTransient(error: unknown): boolean {
+  return error instanceof TypeError || error instanceof ServiceUnavailableError;
 }

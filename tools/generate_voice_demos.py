@@ -14,7 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from jarvis import voices
+from jarvis_host import voices
 
 PREVIEW_LINE = "Hi, I'm Jarvis. This is how this voice sounds."
 SAMPLE_RATE = 24_000

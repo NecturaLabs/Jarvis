@@ -473,6 +473,36 @@ def test_a_cut_off_note_comes_before_a_long_reply(tmp_path: Path) -> None:
     assert text.index("cut off") < text.index("Answered:")
 
 
+def test_a_session_read_whole_says_nothing_was_left_out(tmp_path: Path) -> None:
+    # Asked to keep digging into a session it had read whole, Jarvis searched it again and again
+    # or turned to the web: the read never said it held all there was (2026-12-09).
+    kept = _transcript(tmp_path)
+    _exchange(kept, EARLIER, "plan a trip to the coast", "Leave on Friday.")
+    _exchange(kept, EARLIER, "and the hotel?", "The one by the harbour.")
+
+    whole = _search(tmp_path, {"session": "aaaaaa"})
+    hotel = _search(tmp_path, {"session": "aaaaaa", "query": "hotel"})
+
+    assert "That is the whole session (2 exchanges): nothing more is in it." in whole
+    assert "No other exchange in it mentions that." in hotel
+
+
+def test_a_session_read_that_leaves_some_out_or_cuts_one_never_says_it_is_whole(
+    tmp_path: Path,
+) -> None:
+    kept = _transcript(tmp_path)
+    for n in range(8):
+        _exchange(kept, EARLIER, f"question {n}", f"answer {n} " + "<x> " * 150)
+    _exchange(kept, OTHER, "tell me everything", "word " * 900)
+
+    some = _search(tmp_path, {"session": "aaaaaa"}, room=2800)
+    cut = _search(tmp_path, {"session": "cccccc"}, room=2800)
+
+    assert "left out:" in some
+    assert "whole session" not in some
+    assert "whole session" not in cut
+
+
 def test_words_added_to_a_long_request_are_kept(tmp_path: Path) -> None:
     kept = _transcript(tmp_path)
     kept.user(EARLIER, "x" * 2500, origin="owner_speech", words="x" * 2500)

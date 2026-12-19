@@ -74,7 +74,7 @@ Jarvis does not send, play or train on the clips by itself.
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md): PC audio is not the owner
 - [ADR 0010](0010-azure-keyword-wake-word.md): the Azure wake word, which reports no score
 - [ADR 0012](0012-lower-wake-score-while-speaking.md): the lower score while Jarvis speaks
-- `src/jarvis/wakeclips.py`, `src/jarvis/voice/`, `src/jarvis/privacy.py`, [privacy.md](../privacy.md)
+- `packages/jarvis-host/src/jarvis_host/wakeclips.py`, `packages/jarvis-host/src/jarvis_host/voice/`, `packages/jarvis-host/src/jarvis_host/privacy.py`, [privacy.md](../privacy.md)
 
 ## Amendment (2026-12-03): keep the tries that fell short of the score
 

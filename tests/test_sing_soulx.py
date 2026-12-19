@@ -21,16 +21,16 @@ import pytest
 from test_sing_psola import Voice
 from test_sing_score import tune
 
-from jarvis import models
-from jarvis.audio import AudioError, AudioProgramStoppedError
-from jarvis.sing import arpabet, soulx
-from jarvis.sing.budget import Budget, SongStoppedError
-from jarvis.sing.psola import PsolaSinger
+from jarvis_host import models
+from jarvis_host.audio import AudioError, AudioProgramStoppedError
+from jarvis_host.sing import arpabet, soulx
+from jarvis_host.sing.budget import Budget, SongStoppedError
+from jarvis_host.sing.psola import PsolaSinger
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis.sing.score import Score
+    from jarvis_host.sing.score import Score
 
 # An original line, written for these tests.
 LINE = "Ri- C4 1, ver E4 1, ~ G4 1, _ 0.5, flow D4 2"
@@ -235,7 +235,7 @@ class _Then(PsolaSinger):
         self._after = after
 
     @override
-    def sing(self, score: Score, budget: Budget = Budget()) -> tuple[np.ndarray, Score]:  # ruff: ignore[function-call-in-default-argument] - a frozen default, as in PsolaSinger
+    def sing(self, score: Score, budget: Budget = Budget()) -> tuple[np.ndarray, Score]:  # ruff: ignore[function-call-in-parameter-default] - a frozen default, as in PsolaSinger
         out = super().sing(score, budget)
         self._after()
         return out

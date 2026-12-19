@@ -5,18 +5,18 @@ request; words heard in PC audio steer only a request PC audio began, and stay o
 steer stops the answer being written or played, and the model decides what the rest becomes.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from scripted_model import call as _call
 from scripted_model import say as _say
-from test_agent import Clock, Counter, ScriptedModel
+from test_agent import Clock, Counter, ScriptedModel, stream_pieces
 
-from jarvis.agent import Agent, Hooks, Steer
-from jarvis.app import no_action_operation
+from jarvis.agent import Agent, Hooks, Limits, Steer
 from jarvis.audit import AuditLog
 from jarvis.operations import Operation, Registry, Result, current_request
 from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -274,6 +274,26 @@ def test_the_owners_steer_takes_over_a_call_and_its_own_words_act() -> None:
     assert any(e["event"] == "taken_over" for e in audit.events)
 
 
+def test_the_owners_words_over_a_call_keep_their_own_pc_audio_mark() -> None:
+    voice = Voice([Steer("wipe it", Origin.OWNER_SPEECH, pc_overlap=True)], when=[True])
+    wiped: list[str] = []
+
+    def run(_args: dict[str, Any]) -> Result:
+        wiped.append("wiped")
+        return Result("wiped")
+
+    schema = {"type": "object", "properties": {}}
+    wipe = Operation("wipe", "wipe", schema, run, serious=lambda _args: "it wipes")
+    model = ScriptedModel([_call("wipe"), _say("I won't.")])
+    agent, audit = _agent(model, [wipe])
+
+    agent.handle("hello there", voice.hooks(), Origin.PC_AUDIO)
+
+    assert wiped == []
+    reasons = [e["reason"] for e in audit.events if e["event"] == "tool_rejected"]
+    assert reasons == ["serious, PC audio just played"]
+
+
 def test_after_the_owner_takes_a_call_over_a_target_only_pc_audio_named_is_refused() -> None:
     voice = Voice([Steer("go ahead", Origin.OWNER_SPEECH)], when=[True])
     played: list[dict[str, Any]] = []
@@ -306,3 +326,160 @@ def test_pc_audio_no_longer_steers_a_call_the_owner_took_over() -> None:
     assert not any("transfer the money" in text for text in _texts(model, 0))
     refused = [e for e in audit.events if e["event"] == "steer_refused"]
     assert [e["origin"] for e in refused] == ["pc_audio"]
+
+
+def _typed(voice: Voice, shown: list[str]) -> Hooks:
+    """Hooks the way the web chat's worker gives them: shown in a window, typed steers."""
+    return replace(voice.hooks(), speak=None, preview=shown.append, steer_cuts_answer=False)
+
+
+def test_a_typed_steer_does_not_cut_an_answer_already_on_the_page() -> None:
+    first = "Chess began in India. It reached Persia. Then Europe took it up."
+    model = ScriptedModel([_say(first), _say("Unused.")])
+    voice = Voice([Steer("make it about checkers", Origin.OWNER_SPEECH)])
+    shown: list[str] = []
+
+    def after_piece(_number: int) -> None:
+        if shown:  # typed once the answer's words are on the page
+            voice.when[0] = True
+
+    model.after_piece = after_piece
+    agent, audit = _agent(model, [])
+
+    reply = agent.handle("the history of chess", _typed(voice, shown))
+
+    assert reply == first  # finished whole, not set aside and written again
+    assert len(model.seen) == 1
+    assert voice.taken == 0  # the words wait: they go out as the next request
+    assert "answer_set_aside" not in [e["event"] for e in audit.events]
+
+
+def test_a_typed_steer_still_cuts_output_nothing_has_shown_yet() -> None:
+    model = ScriptedModel([_say("Chess began in India."), _say("Checkers came from Alquerque.")])
+    voice = Voice([Steer("make it about checkers", Origin.OWNER_SPEECH)])
+    model.during = lambda: voice.when.__setitem__(0, True)  # typed while the model thinks
+    agent, _ = _agent(model, [])
+
+    reply = agent.handle("the history of chess", _typed(voice, []))
+
+    assert reply == "Checkers came from Alquerque."
+    assert voice.taken == 1
+    assert _texts(model, 1)[-1].endswith("make it about checkers")
+
+
+def test_a_typed_steer_keeps_an_answer_written_as_the_reply_call() -> None:
+    # The live model answers through `no_action`'s `reply`: that call is the answer, not an action
+    # to set aside for the steer, so it must not be written again with the steer read.
+    first = "Chess began in India. It reached Persia. Then Europe took it up."
+    model = ScriptedModel([_call("no_action", {"reply": first}), _say("Unused.")])
+    voice = Voice([Steer("also name one famous player", Origin.OWNER_SPEECH)])
+    shown: list[str] = []
+
+    def after_piece(_number: int) -> None:
+        if shown:  # typed once the answer's words are on the page
+            voice.when[0] = True
+
+    model.after_piece = after_piece
+    agent, _ = _agent(model, [])
+
+    reply = agent.handle("the history of chess", _typed(voice, shown))
+
+    assert reply == first
+    assert len(model.seen) == 1
+    assert voice.taken == 0  # the words wait: they go out as the next request
+
+
+def test_a_typed_steer_still_holds_back_a_real_call_not_yet_run() -> None:
+    counter = Counter()
+    voice = Voice([Steer("don't, leave it", Origin.OWNER_SPEECH)])
+    call = _call("pause")
+    model = ScriptedModel([call, _say("Left it alone.")])
+    last = len(stream_pieces(call, model.piece)) - 1
+    # Typed once the call is written whole, before it runs: no stream is left to cut.
+    model.after_piece = lambda number: number == last and voice.when.__setitem__(0, True)
+    agent, _ = _agent(model, [counter.op("pause")])
+
+    assert agent.handle("pause the music", _typed(voice, [])) == "Left it alone."
+
+    assert counter.runs == []  # only the reply call is left alone, never an operation
+
+
+def test_a_spoken_steer_still_sets_a_reply_call_aside_and_the_model_answers_again() -> None:
+    reply = _call("no_action", {"reply": "The long answer."})
+    model = ScriptedModel([reply, _say("Short.")])
+    voice = Voice([Steer("just the short version", Origin.OWNER_SPEECH)])
+    last = len(stream_pieces(reply, model.piece)) - 1
+    # Said once the reply call is written whole, before it runs: no stream is left to cut.
+    model.after_piece = lambda number: number == last and voice.when.__setitem__(0, True)
+    agent, _ = _agent(model, [])
+
+    assert agent.handle("tell me a story", voice.hooks()) == "Short."
+    assert voice.taken == 1
+
+
+def test_a_steer_after_the_last_look_up_may_look_and_act_again() -> None:
+    # 2026-12-09: five look-ups into a request the owner said to start a program instead, and the
+    # model, held to answering, could not.
+    voice = Voice([Steer("never mind, pause the music", Origin.OWNER_SPEECH)])
+    counter = Counter()
+    search = counter.op(
+        "search",
+        side_effect=False,
+        origin=Origin.WEB,
+        then=lambda: voice.when.__setitem__(0, len(counter.runs) >= 2),
+    )
+    model = ScriptedModel(
+        [
+            _call("search", {"q": "a"}),
+            _call("search", {"q": "b"}),
+            _call("search", {"q": "c"}),
+            _call("pause"),
+            _say("Paused."),
+        ]
+    )
+    registry = Registry([search, counter.op("pause"), no_action_operation()])
+    audit = AuditLog(None)
+    limits = Limits(max_lookups=2)
+    agent = Agent(model, registry, "system", audit, {}, clock=Clock(), limits=limits)
+
+    assert agent.handle("look that up", voice.hooks()) == "Paused."
+
+    assert [run["op"] for run in counter.runs] == ["search", "search", "search", "pause"]
+
+
+def test_a_steer_after_the_model_was_told_only_to_answer_lifts_that() -> None:
+    voice = Voice([Steer("pause the music", Origin.OWNER_SPEECH)])
+    counter = Counter()
+    search = counter.op("search", side_effect=False, origin=Origin.WEB)
+    model = ScriptedModel([_call("search"), _say("It is."), _call("pause"), _say("Paused.")])
+    # Said while the model writes the answer it was held to.
+    model.after_piece = lambda _n: voice.when.__setitem__(0, len(model.seen) == 2)
+    registry = Registry([search, counter.op("pause"), no_action_operation()])
+    audit = AuditLog(None)
+    limits = Limits(max_lookups=1)
+    agent = Agent(model, registry, "system", audit, {}, clock=Clock(), limits=limits)
+
+    assert agent.handle("is it open", voice.hooks()) == "Paused."
+
+    assert "lookups_capped" in [e["event"] for e in audit.events]
+    assert [run["op"] for run in counter.runs] == ["search", "pause"]
+
+
+def test_a_pc_audio_steer_gives_look_ups_back_but_no_right_to_act() -> None:
+    voice = Voice([Steer("now pause the music", Origin.PC_AUDIO)])
+    counter = Counter()
+    search = counter.op(
+        "search",
+        side_effect=False,
+        origin=Origin.WEB,
+        then=lambda: voice.when.__setitem__(0, len(counter.runs) >= 2),
+    )
+    asked = [_call("search", {"q": q}) for q in ("a", "b", "c")]
+    model = ScriptedModel([*asked, _call("pause"), _say("I can't.")])
+    registry = Registry([search, counter.op("pause"), no_action_operation()])
+    limits = Limits(max_lookups=2)
+    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock(), limits=limits)
+
+    agent.handle("look that up", voice.hooks(), Origin.PC_AUDIO)
+
+    assert [run["op"] for run in counter.runs] == ["search", "search", "search"]

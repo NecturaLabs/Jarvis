@@ -13,8 +13,8 @@ from jarvis.operations import (
     UncertainOutcomeError,
     validate_args,
 )
-from jarvis.pc.media import MediaOps
 from jarvis.policy import Origin
+from jarvis_host.pc.media import MediaOps
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

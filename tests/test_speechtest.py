@@ -1,4 +1,4 @@
-"""Recording and scoring a private set of the owner's requests (`jarvis.speechtest`)."""
+"""Recording and scoring a private set of the owner's requests (`jarvis_host.speechtest`)."""
 
 import json
 import random
@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from jarvis import speechtest
-from jarvis.speechtest import Card
+from jarvis_host import speechtest
+from jarvis_host.speechtest import Card
 
 if TYPE_CHECKING:
     from pathlib import Path

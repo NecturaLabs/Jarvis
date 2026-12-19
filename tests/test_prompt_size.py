@@ -8,9 +8,9 @@ import pytest
 from prompt_size import CHANNELS, Sizes, main, registry_for, sizes_for, skill_lists, table
 from router_bench import Variant, isolated, offering_everything, settings_for
 
-from jarvis import app
 from jarvis.config import Config
 from jarvis.memory import tokens
+from jarvis_host import app
 
 # What the voice's first call may carry: the system prompt and every tool's schema, in estimated
 # tokens (`jarvis.memory.tokens`) with every optional tool on, as `tools/prompt_size.py` prints it.
@@ -41,8 +41,17 @@ from jarvis.memory import tokens
 # 18,160 for naming the version and model only when asked (the owner's report, 2026-12-05; 3
 # tokens in core.md's first line), measured 18,151 on 2026-12-05; and to 18,650 for the 15
 # BlueTTS v3 Hebrew/English voices added to `set_voice` (the owner's request, 2026-12-06; 475
-# tokens in the `sound` tool group), measured 18,626 on 2026-12-06.
-VOICE_FIRST_CALL_CEILING = 18_650
+# tokens in the `sound` tool group), measured 18,626 on 2026-12-06; and to 18,700 for keeping a
+# fact the owner tells in passing (the owner's request, 2026-12-07; 46 tokens in `memory_save`'s
+# description, ADR 0040), measured 18,693 on 2026-12-07; and to 18,760 for a search that reads its
+# first results (#163, the owner's request, 2026-12-08: 62 tokens in `web_search`'s `read`),
+# measured 18,755 on 2026-12-08; and to 19,120 for watching videos and seeing web pictures
+# (`watch_video`, `see_pictures`, the owner's request, 2026-12-09, #112: 364 tokens in their
+# schemas and the web group's lines), measured 19,119 on 2026-12-09; and to 19,340 for the fixes
+# from the owner's live session of 2026-12-09 (221 tokens: acting instead of asking, misheard words,
+# times in another zone, a refusal's own reason, workspace 1 by default, and `program` on the two
+# window tools so a window command needs no listing first), measured 19,331 on 2026-12-09.
+VOICE_FIRST_CALL_CEILING = 19_340
 
 
 @pytest.fixture(scope="module")
@@ -149,6 +158,7 @@ def test_only_amounts_are_clamped_in_the_tools_jarvis_offers() -> None:
         ("pc_volume", "percent"),
         ("pc_watch", "every_s"),
         ("pc_watch", "for_min"),
+        ("watch_video", "frames"),
         ("reddit_search", "count"),
         ("schedule_add", "every_minutes"),
         ("schedule_add", "in_minutes"),
@@ -166,4 +176,28 @@ def test_only_amounts_are_clamped_in_the_tools_jarvis_offers() -> None:
         ("spotify_seek", "to_s"),
         ("spotify_set_volume", "percent"),
         ("web_search", "count"),
+        ("web_search", "read"),
     }
+
+
+def test_web_measurement_uses_each_workers_actual_request(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--channel", "web", "--json"]) == 0
+    normal, coding = json.loads(capsys.readouterr().out)
+    assert normal["channel"] == "web-normal"
+    assert coding["channel"] == "web-coding"
+    assert coding["tool_count"] > normal["tool_count"] > 0
+    assert coding["system_prompt"] > normal["system_prompt"] > 0
+    assert coding["tools"] > normal["tools"] > 0
+    # Synthetic default Web worker with the full catalogue. Keep details on demand.
+    assert normal["first_call"] <= 10221
+    assert coding["first_call"] <= 11850
+
+
+def test_client_size_counts_only_loaded_groups(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--client", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["ask"]["tools"] > data["untrusted"]["tools"]
+    assert data["ask"]["groups"]["guides"] > 0
+    assert data["ask"]["first_call"] == data["ask"]["system"] + data["ask"]["schemas"]

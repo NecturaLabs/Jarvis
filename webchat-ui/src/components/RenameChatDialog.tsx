@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { failureText } from "@/lib/connection";
 import { validateChatTitle } from "@/lib/chatTitles";
 import { SessionEndedError } from "@/lib/api";
 
@@ -51,7 +52,7 @@ export function RenameChatDialog({
               onClose();
             } catch (err) {
               if (err instanceof SessionEndedError) onClose();
-              else setError(err instanceof Error ? err.message : "Could not rename chat.");
+              else setError(failureText(err, "Could not rename chat."));
             } finally {
               savingRef.current = false;
               setSaving(false);

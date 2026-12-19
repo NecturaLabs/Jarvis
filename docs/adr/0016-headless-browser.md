@@ -1,6 +1,6 @@
 # ADR: Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing
 
-**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action
+**Status:** accepted; amended by [ADR 0033](0033-serious-actions-and-coding-commands.md) (2026-11-29): `browser_act` is no longer `always_ask` and runs unasked with consent bypassed, like any `confirm` action; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended by [ADR 0053](0053-any-web-address-may-be-read.md) (2026-12-09): `browser_open` opens any public web address; amended 2026-12-08 (below): `web_read` reads a page with no text in the browser; amended 2026-12-09 (below): and a page on a site that refuses plain reads (403). Amended 2026-12-14 (below) for Web preview verification.
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -203,3 +203,42 @@ path that exists as written, `?` or `#` and all, stays the path.
 ## Amendment (2026-12-02): nothing asks before an action
 
 `browser_act` runs without a yes (ADR 0041). The local proxy, the address checks and a serious act's refusal where the owner cannot be sure stay.
+
+## Amendment (2026-12-08): `web_read` reads a page with no text in the browser
+
+Where a channel offers the browser, a page `web_read` found no text on (built by scripts) is read once
+more in a headless browser of its own (`PageBrowser`, #164): one read at a time, the browser closed after
+it, the same proxy, profile, folder and address checks as `browser_open`, and once per address in a
+conversation. Its action policy alone also allows `evaluate`, which Jarvis uses for one fixed expression:
+the HTTP status of the page's own document, so a site that answers it with 400 or more stays refused. The
+model never drives this browser, so no page or model text reaches that expression. Nothing hides what the
+browser is: no fingerprint masking or other bot-detection evasion.
+
+A page that answered 403 is not tried there. Measured on 2026-12-08 beside the running model, the browser
+was refused too by eight of nine sites that refused the plain read; each read took about 2 to 6 seconds
+(one site that never finished loading took 30), with a peak of 0.5 to 1.0 GiB (PSS) that was all
+released once the browser closed.
+
+## Amendment (2026-12-09): a page on a site that refuses plain reads is read in the browser too
+
+The owner asked that a site that blocks clients other than browsers be read in the headless browser.
+A `web_read` that a site answers with 403 (after the plain read asked over HTTP/1.1 as well, which
+some sites answer when they challenge this client's HTTP/2) is read once more in `PageBrowser`, as a page
+with no text is: once per address in a conversation, the same proxy, profile and checks. A site that
+refuses the browser too is not browsed again in the conversation. On 2026-12-08 eight of nine sites that
+refused the plain read refused the browser as well, at about 2.5 s and 0.7 GiB a try (#164); that cost
+is now paid for the pages the browser can read. Nothing hides what the browser is, as before.
+
+## Amendment (2026-12-14): verify a frozen build in a Web profile
+
+A browser can read an HTML file before an edit and its script after the edit. A successful
+response would then describe a page that belonged to neither build. The Web preview hashes
+the allowed files on open and checks every response against those hashes. An unexpected file
+or changed asset requires reopening the build. This costs a bounded scan of the output folder
+and avoids copying an entire workspace into another writable directory.
+
+Only this private session accepts the additional input actions and fixed layout observations.
+The public browser stays read-only in Web. All observations, including diagnostics and pictures,
+retain web provenance. The worker records which condition it measured. A scroll measurement
+says nothing about whether a filter selected the right rows. If a compiled page needs another
+build after a preview, the shell restriction still applies until a new request.

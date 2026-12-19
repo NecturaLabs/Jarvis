@@ -1,76 +1,108 @@
+import { shortTokens } from "@/lib/runWords";
 import type { StepItem, StepStatus, StreamEvent } from "@/types";
 
-const MAX_ROWS = 64;
+/**
+ * The most rows a log keeps. A run of hours takes hundreds of steps, which the page folds
+ * (`stepFolding`); past this the oldest go, never the newest.
+ */
+export const MAX_ROWS = 2000;
+
+/** The action of the log's own lines (a compaction, a resume), which are not steps. */
+export const NOTE_ACTION = "note";
 const DONE_STATES = new Set<StepStatus>(["done", "failed", "blocked", "stopped", "unconfirmed"]);
 
-const ACTIONS: Record<string, { single: string; plural: (count: number) => string }> = {
-  search: { single: "Searched online", plural: (n) => `${n} online searches` },
-  open_page: { single: "Opened 1 page", plural: (n) => `${n} page opens` },
-  page: { single: "Read 1 page", plural: (n) => `${n} page reads` },
-  read: { single: "Read 1 file", plural: (n) => `${n} file reads` },
-  write: { single: "Wrote 1 file", plural: (n) => `${n} file writes` },
-  file_search: { single: "Searched files", plural: (n) => `${n} file searches` },
-  folder: { single: "Listed 1 folder", plural: (n) => `${n} folder listings` },
-  command: { single: "Ran 1 command", plural: (n) => `Ran ${n} commands` },
-  weather: { single: "Checked the weather", plural: (n) => `${n} weather checks` },
-  time: { single: "Checked the time", plural: (n) => `${n} time checks` },
-  other: { single: "1 action completed", plural: (n) => `${n} actions completed` },
-};
-
 export const STEP_RESULT: Record<StepStatus, string> = {
-  running: "In progress",
-  done: "Complete",
+  running: "Running…",
+  done: "Done",
   failed: "Failed",
   blocked: "Not run",
   stopped: "Stopped",
   unconfirmed: "Not confirmed",
 };
 
+const PAST: Record<string, string> = {
+  Searching: "Searched", Reading: "Read", Opening: "Opened", Listing: "Listed",
+  Writing: "Wrote", Running: "Ran", Checking: "Checked", Using: "Used",
+  Saving: "Saved", Updating: "Updated", Forgetting: "Forgot",
+};
+
+/** The tool's name shown for a step; older saved steps carry only their label. */
+export function stepName(step: StepItem): string {
+  if (step.name) return step.name;
+  return step.label.replace(/^\S+/u, (word) => Object.hasOwn(PAST, word) ? PAST[word]! : word);
+}
+
+function seconds(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function update(steps: StepItem[], id: number | undefined, change: (row: StepItem) => StepItem | null): StepItem[] {
+  const index = steps.findLastIndex((row) => row.step_id === id && row.action !== "thought");
+  const next = index < 0 ? null : change(steps[index]!);
+  return next ? steps.map((row, i) => i === index ? next : row) : steps;
+}
+
+/** Add a row, letting the oldest go when the log is full. */
+function append(steps: StepItem[], row: StepItem): StepItem[] {
+  return steps.length >= MAX_ROWS ? [...steps.slice(steps.length - MAX_ROWS + 1), row] : [...steps, row];
+}
+
+/** The log's line for a compaction: from what to what. */
+export function compactionNote(before: number, after: number): StepItem {
+  return {
+    action: NOTE_ACTION, status: "done",
+    label: `Compacted ${shortTokens(before)} to ${shortTokens(after)} tokens`,
+  };
+}
+
+/** The log's line for a run that was cut by a restart and went on by itself. */
+export function resumedNote(): StepItem {
+  return { action: NOTE_ACTION, status: "done", label: "Resumed after a restart" };
+}
+
+/** Add one of the log's own lines. */
+export function addNote(steps: StepItem[], note: StepItem): StepItem[] {
+  return append(steps, note);
+}
+
 export function applyOperationEvent(steps: StepItem[], event: StreamEvent): StepItem[] {
+  if (event.kind === "thought") {
+    if (!event.text || steps.some((row) => row.step_id === event.step_id)) return steps;
+    return append(steps, {
+      step_id: event.step_id, action: "thought", label: "Thinking", status: "done",
+      text: event.text, seconds: seconds(event.seconds),
+    });
+  }
   if (event.kind === "tool" && event.label) {
-    if (steps.length >= MAX_ROWS || (event.step_id !== undefined &&
-      steps.some((step) => step.step_id === event.step_id))) return steps;
-    return [...steps, {
+    if (event.step_id !== undefined && steps.some((step) => step.step_id === event.step_id)) return steps;
+    return append(steps, {
       step_id: event.step_id,
       action: event.action,
       label: event.label,
       // Old servers sent arbitrary first arguments; don't display those as operation metadata.
       detail: event.step_id !== undefined ? event.detail : undefined,
+      name: event.name,
+      call: event.call,
+      input: event.input,
+      // A call that was not run says why, where a run call shows its result.
+      ...(event.outcome === "blocked" && event.summary ? { summary: event.summary } : {}),
       status: event.outcome === "blocked" ? "blocked" : "running",
-    }];
+    });
+  }
+  if (event.kind === "tool_detail") {
+    return update(steps, event.step_id, (row) => row.output !== undefined || row.summary !== undefined ? null :
+      { ...row, summary: event.summary, output: event.output });
   }
   if (event.kind !== "tool_done") return steps;
-  const index = steps.findLastIndex((row) => row.status === "running" &&
+  const index = steps.findLastIndex((row) => row.status === "running" && row.action !== "thought" &&
     (event.step_id === undefined ? row.step_id === undefined : row.step_id === event.step_id));
   if (index < 0) return steps;
   const status = event.outcome && DONE_STATES.has(event.outcome) ? event.outcome :
     event.ok === true ? "done" : event.ok === false ? "failed" : "unconfirmed";
-  return steps.map((row, i) => i === index ? { ...row, status } : row);
+  return steps.map((row, i) => i === index ? { ...row, status, seconds: seconds(event.seconds) } : row);
 }
 
 export function settleOperations(steps: StepItem[], stopped = false): StepItem[] {
   return steps.map((row) => row.status === "running" ?
     { ...row, status: stopped ? "stopped" : "unconfirmed" } : row);
-}
-
-export function summarizeOperations(steps: StepItem[]): { parts: string[]; issues: number } {
-  const counts = new Map<string, number>();
-  let issues = 0;
-  for (const row of steps) {
-    if (row.status === "done") {
-      const key = row.action && Object.hasOwn(ACTIONS, row.action) ? row.action : "other";
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    } else if (row.status !== "running") {
-      issues += 1;
-    }
-  }
-  const parts: string[] = [];
-  let additional = 0;
-  for (const [action, count] of counts) {
-    const words = ACTIONS[action]!;
-    if (parts.length < 2) parts.push(count === 1 ? words.single : words.plural(count));
-    else additional += count;
-  }
-  if (additional) parts.push(`+${additional} more`);
-  return { parts, issues };
 }

@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING
 import pytest
 from strata_fixture import engine_run_config
 
-from jarvis import cli, config, installed, modes, paths, ramguard, services, update
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import entry as cli_entry
+from jarvis import config, paths
+from jarvis_host import cli, installed, modes, ramguard, services, update
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import entry as cli_entry
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -297,7 +298,7 @@ def test_timer_is_opt_in_and_can_be_removed(
     assert "OnCalendar=daily" in timer.read_text(encoding="utf-8")
     assert "RandomizedDelaySec=" in timer.read_text(encoding="utf-8")
     text = service.read_text(encoding="utf-8")
-    assert str(local / ".venv" / "bin" / "jarvis") in text
+    assert str(local / ".venv" / "bin" / "jarvisctl") in text
     assert "update --apply --quiet" in text
     assert any(args[1:] == ("--user", "enable", "--now", "jarvis-update.timer") for args in called)
     record = installed.read()
@@ -785,3 +786,6 @@ def test_turning_auto_update_off_keeps_a_setting_another_command_saved_meanwhile
     saved = config.load()
     assert saved.boundaries.max_actions == 20
     assert not saved.update.auto
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

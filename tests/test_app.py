@@ -5,15 +5,47 @@ import time
 from pathlib import Path
 from typing import Any, Literal, override
 
+import httpx
 import pytest
 from scripted_model import ScriptedModel, call, say
 from test_pc_windows import FakeDesktop
 
-from jarvis import __version__, control, modes, osskills, paths
-from jarvis import app as app_module
-from jarvis.activity import VOICE_VIA
+from jarvis import __version__, paths
 from jarvis.agent import NO_ACTION, SWITCH_MODEL, THINK_HARDER, Agent, Hooks, Limits
-from jarvis.app import (
+from jarvis.audit import AuditLog
+from jarvis.config import (
+    CHAT_MEMORY_FLOOR,
+    AudioConfig,
+    BoundariesConfig,
+    ChatConfig,
+    CodingConfig,
+    Config,
+    FilesConfig,
+    ModelConfig,
+    PersonaConfig,
+    PrivacyConfig,
+    SpotifyConfig,
+    StrataConfig,
+)
+from jarvis.longterm.store import MemoryStore
+from jarvis.model import StrataModel
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    Registry,
+    Result,
+    UncertainOutcomeError,
+    request_scope,
+    validate_args,
+)
+from jarvis.policy import Origin
+from jarvis.secretfile import ensure_api_key
+from jarvis.sentences import MAX_SPOKEN_CHARS
+from jarvis.transcript import Transcript
+from jarvis_host import app as app_module
+from jarvis_host import control, modes, osskills
+from jarvis_host.activity import VOICE_VIA
+from jarvis_host.app import (
     MAX_HINT_CHARS,
     MAX_REPEATS,
     PAGE_HEADROOM,
@@ -32,6 +64,7 @@ from jarvis.app import (
     offered_lines,
     pc_operations,
     quiet_operation,
+    self_note,
     speech_hint,
     strata_key_file,
     system_prompt,
@@ -39,42 +72,16 @@ from jarvis.app import (
     voice_service_running,
     write_part_chars,
 )
-from jarvis.audit import AuditLog
-from jarvis.config import (
-    CHAT_MEMORY_FLOOR,
-    AudioConfig,
-    BoundariesConfig,
-    ChatConfig,
-    CodingConfig,
-    Config,
-    FilesConfig,
-    PersonaConfig,
-    PrivacyConfig,
-    SpotifyConfig,
-    StrataConfig,
-)
-from jarvis.longterm.store import MemoryStore
-from jarvis.notes import NotesStore
-from jarvis.operations import (
-    Operation,
-    OperationError,
-    Registry,
-    Result,
-    UncertainOutcomeError,
-    request_scope,
-    validate_args,
-)
-from jarvis.pc.hearing import Listening, PcHearing
-from jarvis.pc.screenshot import ScreenshotOps
-from jarvis.pc.watch import ScreenWatch
-from jarvis.pc.windows import WindowOps
-from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key
-from jarvis.sentences import MAX_SPOKEN_CHARS
-from jarvis.spotify.api import SpotifyApi
-from jarvis.spotify.auth import TokenStore
-from jarvis.spotify.ops import SpotifyOps
-from jarvis.transcript import Transcript
+from jarvis_host.notes import NotesStore
+from jarvis_host.pc.hearing import Listening, PcHearing
+from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.windows import WindowOps
+from jarvis_host.persona import PersonaStore
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.voices import VoiceControl
 
 
 def test_speech_hint_comes_from_the_name_and_the_library() -> None:
@@ -158,8 +165,8 @@ def test_the_default_context_holds_the_whole_remembered_conversation(
     # and the headless browser's tools, which the chat offers wherever agent-browser is installed.
     _full_catalog(tmp_path / "skills")
     _browser_installed(monkeypatch, installed=True)
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "skills")
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "skills")
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     full = osskills.catalog()
     assert sum(skill.catalog_chars() for skill in full) > osskills.MAX_CATALOG_CHARS * 0.8
     config = Config()
@@ -190,10 +197,10 @@ def test_the_chat_memory_gives_way_when_thinking_needs_more_room(
     # full Omarchy catalog and the headless browser's tools.
     _full_catalog(tmp_path / "skills")
     _browser_installed(monkeypatch, installed=True)
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "skills")
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "skills")
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     budgets: list[int] = []
-    for cap in (Config().chat.thinking_raised_tokens, 4096):
+    for cap in (Config().chat.thinking_raised_tokens, Config().chat.thinking_raised_tokens + 4096):
         config = Config()
         config = config.model_copy(
             update={"chat": config.chat.model_copy(update={"thinking_raised_tokens": cap})}
@@ -630,8 +637,8 @@ def test_both_channels_offer_omarchy_skills_when_they_are_installed(
     (root / "omarchy" / "SKILL.md").write_text(
         "---\nname: omarchy\ndescription: Change the desktop.\n---\n# Omarchy\n", encoding="utf-8"
     )
-    monkeypatch.setattr("jarvis.osskills.ROOT", root)
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", root)
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     config = Config()
 
     for channel in ("voice", "chat"):
@@ -671,8 +678,8 @@ def test_a_crash_is_not_diagnosed_by_voice_and_an_app_is_built_in_coding_mode_on
 ) -> None:
     root = tmp_path / "skills"
     _guides(root)
-    monkeypatch.setattr("jarvis.osskills.ROOT", root)
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", root)
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     config = Config()
 
     registry = channel_registry(config, [], channel_limits(config, channel), channel, coding=coding)
@@ -743,7 +750,7 @@ def test_read_skill_gives_the_files_skill_with_the_owners_folders_and_the_channe
 def test_no_omarchy_skill_operation_without_the_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "absent")
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "absent")
     config = Config()
 
     registry = channel_registry(config, [], channel_limits(config, "voice"), "voice")
@@ -756,7 +763,7 @@ def test_an_os_skill_override_is_known_even_without_the_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A PC without Omarchy's guides must still start with `os_skill` set in the config."""
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "absent")
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "absent")
     config = Config(boundaries=BoundariesConfig(classes={"os_skill": "deny"}))
 
     assert unknown_overrides(config, []) == []
@@ -902,7 +909,7 @@ def test_a_reply_from_outside_text_is_remembered_as_data_and_a_follow_up_action_
 def test_a_media_command_that_timed_out_reaches_the_agent_as_uncertain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jarvis import audio  # ruff: ignore[import-outside-top-level] - as app.py loads it
+    from jarvis_host import audio  # ruff: ignore[import-outside-top-level] - as app.py loads it
 
     def timed_out(_args: object) -> str:
         msg = "the media players did not answer in time"
@@ -959,6 +966,21 @@ def test_sing_is_offered_only_where_its_song_can_be_heard(via: str | None, offer
     names = build(config, via=via).agent._registry.names()  # what the model is given
 
     assert ("sing" in names) is offered
+
+
+def test_the_pronouns_follow_the_voice_jarvis_speaks_in_now(tmp_path: Path) -> None:
+    persona = PersonaStore(tmp_path / "persona.json")
+    persona.save("a pirate")
+    config = Config()  # its voice is a female one
+    control = VoiceControl(config.audio.voice, lambda _voice: None)
+
+    for note in (self_note(config, persona, None), self_note(config, persona, control)):
+        assert "your pronouns are she/her" in note
+        assert "a pirate" in note
+    with request_scope(foreign=False, words="Use a man's voice"):
+        control.operation().run({"voice": "am_michael"})
+
+    assert "your pronouns are he/him" in self_note(config, persona, control)
 
 
 def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no_file() -> None:
@@ -1275,6 +1297,40 @@ def test_pc_audio_listen_is_offered_by_voice_only_while_pc_audio_is_on() -> None
         assert (registry.get("pc_audio_listen") is not None) is offered, (channel, offered)
 
 
+def test_the_running_voice_agent_follows_the_pc_audio_switch_between_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    schemas: list[set[str]] = []
+
+    class Model(ScriptedModel):
+        @override
+        def chat(
+            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
+        ) -> dict[str, Any]:
+            schemas.append({tool["function"]["name"] for tool in tools})
+            return super().chat(messages, tools, **kwargs)
+
+    model = Model([say("Ready."), say("Listening."), say("Done.")])
+
+    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
+        return cfg, "", model
+
+    monkeypatch.setattr(app_module, "_agent_model", test_model)
+    monkeypatch.setattr(app_module, "strata_model", lambda _cfg, _key: model)
+    enabled = False
+    listening = Listening(PcHearing(10, paused=lambda: False), lambda _frames: "")
+    jarvis = build(Config(), listening=listening, pc_enabled=lambda: enabled, via=VOICE_VIA)
+    agent = jarvis.agent
+    memory = agent.memory
+
+    for enabled in (False, True, False):
+        agent.handle("Ready?", Hooks())
+        assert ("pc_audio_listen" in schemas[-1]) is enabled
+        assert ("pc_audio_authority" in schemas[-1]) is enabled
+        assert ("You also hear" in model.seen[-1][0]["content"]) is enabled
+        assert agent.memory is memory
+
+
 def test_a_setting_for_pc_audio_listen_is_known_while_pc_audio_is_off() -> None:
     # Set while PC audio was on, it must not stop Jarvis from starting once it is off.
     config = Config.model_validate({"boundaries": {"classes": {"pc_audio_listen": "deny"}}})
@@ -1401,7 +1457,7 @@ def _browser_installed(monkeypatch: pytest.MonkeyPatch, *, installed: bool) -> N
     def which(_name: str) -> str | None:
         return program
 
-    monkeypatch.setattr("jarvis.app.shutil.which", which)
+    monkeypatch.setattr("jarvis_host.app.shutil.which", which)
 
 
 def test_the_chat_offers_the_browser_and_the_voice_does_not_by_default(
@@ -1459,8 +1515,8 @@ def test_the_default_context_holds_the_remembered_conversation_with_the_browser(
     # As above, with agent-browser installed: the chat offers its tools by default.
     _browser_installed(monkeypatch, installed=True)
     _full_catalog(tmp_path / "skills")
-    monkeypatch.setattr("jarvis.osskills.ROOT", tmp_path / "skills")
-    monkeypatch.setattr("jarvis.osskills.OWNER", os.getuid())
+    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "skills")
+    monkeypatch.setattr("jarvis_host.osskills.OWNER", os.getuid())
     config = Config()
     spotify = SpotifyOps(SpotifyApi(TokenStore("id", tmp_path / "token.json")), config.spotify)
     limits = channel_limits(config, channel)
@@ -1485,7 +1541,7 @@ def test_forgetting_the_conversation_closes_the_chat_browser(
     def close(_self: object) -> None:
         closed.append(True)
 
-    monkeypatch.setattr("jarvis.web.browser.Browser.close", close)
+    monkeypatch.setattr("jarvis_host.web.browser.Browser.close", close)
     config = Config()
     chat = channel_registry(config, [], channel_limits(config, "chat"), "chat")
 
@@ -1530,6 +1586,20 @@ def test_a_browser_persona_is_a_description_under_the_rules() -> None:
     earlier = "Earlier replies in this chat may use another name or manner"
     assert f"{earlier} from before the user changed them: answer as Friday" in web
     assert earlier not in desktop
+
+
+def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
+    from jarvis_host.webchat.worker import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
+
+    # Web chat never sings, and a rule there about not singing made the model tell people asking
+    # for a song's lyrics that it can't sing.
+    web = system_prompt(Config(), "chat", via="web")
+    desktop = system_prompt(Config(), "chat", via="chat")
+
+    assert not re.search(r"\bsing", web, re.IGNORECASE)
+    assert "sing" in UNAVAILABLE  # nor is the tool offered there
+    assert "- Only the voice service sings, so `sing` is offered only while it runs." in desktop
+    assert "lyrics out instead.\n- Report what the tool results say" in desktop
 
 
 def test_the_prompt_names_its_version_and_model_only_when_asked() -> None:
@@ -1630,7 +1700,7 @@ def test_the_tools_whose_skills_the_model_rarely_reads_introduce_themselves_in_a
 
 @pytest.mark.parametrize(
     ("channel", "prompt_chars", "schema_chars"),
-    [("voice", 12_000, 29_150), ("chat", 11_000, 30_350)],
+    [("voice", 12_000, 30_200), ("chat", 11_000, 33_400)],
 )
 def test_the_default_prompt_and_tools_stay_within_their_size(
     channel: Channel, prompt_chars: int, schema_chars: int, monkeypatch: pytest.MonkeyPatch
@@ -1647,9 +1717,18 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
     # With both: 28,678 on the voice and 29,839 on the chat, measured 2026-12-03.
     # Both grew by 450 for `media_download` (the owner's request, 2026-12-04), its schema 436
     # characters with the web group's line for it: measured 29,136 and 30,297 on 2026-12-04.
+    # Both grew by 800 for `watch_video` and `see_pictures` (the owner's request, 2026-12-09,
+    # #112): measured 29,962 and 31,065 on 2026-12-09.
+    # The chat grew by 150 for `depth` on its two searches (a thorough written look-up may run for
+    # hours, 2026-12-09): measured 31,185.
+    # Both grew by 200 for `program` on `pc_window` and `pc_window_close` (2026-12-09): a program
+    # with one window open is named without a `pc_windows` call first, which cost every window
+    # command a second model call. Measured 30,156 and 31,379.
+    # The chat grew by 2,000 for workspace artifacts (2026-12-13, PR #174: `artifact_create`,
+    # `artifact_update`, `artifact_list`, `artifact_delete`), measured 33,277; voice unchanged.
     # The Omarchy skills installed on the machine running the test are left out: they are the
     # OS's, capped by their own catalog, and made this test pass or fail by machine.
-    monkeypatch.setattr("jarvis.app.osskills.catalog", lambda: ())
+    monkeypatch.setattr("jarvis_host.app.osskills.catalog", lambda: ())
     config = Config()
     registry = channel_registry(config, [], channel_limits(config, channel), channel)
     schemas = [op.tool_schema() for name in registry.names() if (op := registry.get(name))]
@@ -1723,3 +1802,42 @@ def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
     assert "plan the garden beds" in str(model.seen[0][0]["content"])
     files = {p.stem for p in paths.transcripts_dir().glob("*.jsonl")}
     assert files == {earlier, jarvis.agent.memory.session}
+
+
+def test_supplied_model_client_applies_coding_mode_timeout_and_sampling() -> None:
+    seen: list[tuple[dict[str, Any], float]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
+            )
+        timeout = request.extensions.get("timeout", {})
+        read_s = float(timeout.get("read", 0.0)) if isinstance(timeout, dict) else 0.0
+        seen.append((json.loads(request.content), read_s))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "Ready."}}]},
+        )
+
+    supplied = StrataModel(
+        ModelConfig(
+            base_url="http://127.0.0.1:9999/v1",
+            model="alias",
+            temperature=0.7,
+            thinking_temperature=0.5,
+            request_timeout_s=120.0,
+        ),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+        clock=lambda: 100.0,
+        pin_prefix=False,
+    )
+    jarvis = build(Config(), via="web", model_client=supplied, conversation_mode="coding")
+
+    jarvis.agent.handle("Check the code.", Hooks())
+
+    body, read_s = seen[0]
+    assert "temperature" not in body  # coding mode uses model-card sampling ("model")
+    assert "strata_prefix" not in body  # pin_prefix=False preserved
+    assert read_s == pytest.approx(Config().coding.request_timeout_s)

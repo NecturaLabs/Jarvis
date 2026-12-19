@@ -82,7 +82,7 @@ and suppresses any later spoken acknowledgement for the request. [ADR 0045](../a
 
 ### `voice/steer.py`
 
-**Owns.** `VoiceSteer`: words said over the request in flight, made out while the work still waits and handed to it as a `Steer` with whose words they are (owner, 2026-12-03, ADR 0008). At the microphone they are PC audio's when PC audio held the same wake word or the speakers played them, else the owner's; the owner's steer any request, unless they bring a mark the request lacks (`pc_overlap`, `unchecked_audio`), and then are a request of their own; over a request PC audio began they take it over (it is the owner's from then on, PC audio's words in it stay outside text, ADR 0042) and carry their marks into it. PC audio's steer only a request PC audio began: over the owner's the speech goes on and `steer_refused` is audited, and the microphone's copy of words PC audio's watcher hears itself is dropped. PC audio's watcher holds a reply to PC audio and steers it from named apps only (`_held_for_pc`, `_pc_steer`). What was heard of the answer goes with the words (`Steer.heard`), and the heard cue plays as for a request taken.
+**Owns.** `VoiceSteer`: words said over the request in flight, made out while the work still waits and handed to it as a `Steer` with whose words they are (owner, 2026-12-03, ADR 0008). At the microphone they are PC audio's when PC audio held the same wake word or the speakers played them, else the owner's; the owner's steer any request, unless they bring a `pc_overlap` the request lacks, and then are a request of their own; over a request PC audio began they take it over (it is the owner's from then on, PC audio's words in it stay outside text, ADR 0042) and carry that mark into it. PC audio's steer only a request PC audio began: over the owner's the speech goes on and `steer_refused` is audited, and the microphone's copy of words PC audio's watcher hears itself is dropped. PC audio's watcher holds a reply to PC audio and steers it from named apps only (`_held_for_pc`, `_pc_steer`). What was heard of the answer goes with the words (`Steer.heard`), and the heard cue plays as for a request taken.
 
 **Must not.** Decide what the words mean or do (the model does), or let PC audio's words reach the owner's request.
 
@@ -95,6 +95,11 @@ and suppresses any later spoken acknowledgement for the request. [ADR 0045](../a
 ### `voice/pc.py`
 
 **Owns.** `VoicePc`: the PC-audio listener (`audio.listen_to_pc`) that runs beside the microphone: its streams (none open while paused), its own wake word and VAD, the request said after the wake word queued for the loop (at most `MAX_PC_REQUESTS`, dropped when Jarvis is paused or listening restarts; `_pc_capture_ended` tells a microphone request taken as PC audio when a capture still going is over), a wake word alone greeted aloud, the cues the microphone plays, the count of PC speech that could be mistaken for the owner's follow-up, and the named apps' streams that may speak over a PC reply: over a request PC audio began they hold it and steer it (`VoiceSteer`), never the owner's.
+
+The control socket reloads the saved listening switch. The voice service attaches or releases the PC
+listener and its detectors and graph watcher. The microphone and speaker continue running. Disabling
+PC audio drops its recall and ends its hearing interval. A queued request from that interval is refused
+even if PC audio has since been enabled again.
 
 **Must not.** Take the owner's word from it: a request heard in PC audio is never the owner's, and the loop's own state is moved only by the loop's thread.
 
@@ -154,17 +159,41 @@ and suppresses any later spoken acknowledgement for the request. [ADR 0045](../a
 
 ### `audio/warm.py`
 
-**Owns.** Keeping a model file in memory: `read_into_memory` (the file cache), `pin_into_memory` and `PinOnThread` (pinned), and `FileWarmer`, which reads the speech model on a thread of its own from the wake word on.
+**Owns.** Keeping a model file in memory: `read_into_memory` (the file cache), `pin_into_memory` and `PinOnThread` (pinned), and `FileWarmer`, which reads the speech model (`model_file` says which file) on a thread of its own from the wake word on.
 
 **Must not.** Write to a file, or read one over `MAX_WARM_BYTES`.
 
+### `audio/cardroom.py`
+
+**Owns.** `on_card`: whether a spoken request's Whisper run goes on the graphics card: Voxtype's GPU build is the one in use and the card's free memory holds the model, judged before each run from the model file's size. Without room the kernel moves the local model off the card and back, which takes seconds, so the run is kept off the card (`NO_CARD` in its environment) and takes about twice its usual time on the CPU. The answer also picks the window: the full one on the card, the one cut to the clip (`audio.transcribe_short_window`) on the CPU. A video's pieces are judged too, and always use the full window.
+
+**Must not.** Run a Voxtype command, or keep a run off a card whose memory cannot be read.
+
 ### `audio/stt.py`
 
-**Owns.** `transcribe`: `voxtype transcribe` with Jarvis's own settings file (`voxtype_settings`) on a WAV `write_wav` made; whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread); the models Voxtype has (`installed_models`); whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`).
+**Owns.** `transcribe`: `voxtype transcribe` (on the CPU with `hide_card`) with Jarvis's own settings file (`voxtype_settings`) on a WAV `write_wav` made; whether your dictation or a meeting is running (`VoxtypeWatch`, one long-lived `voxtype status --follow`, read off the voice thread); the models Voxtype has (`installed_models`); whether the Omarchy lock screen is up (`lock_state`, asked of `omarchy-shell`).
 
 **Must not.** Edit Voxtype's config or drive its daemon. It runs only `voxtype transcribe`, with Jarvis's own settings file, and reads `voxtype status` (followed, never polled).
 
 Whether a transcript is in none of `audio.transcribe_languages` is `foreign_language`: by its script (`foreign_script`), or for Latin letters by its words (`textlang.py`). The voice service hears such a transcript again pinned to the first language when several are configured, and drops it when it is still foreign. A pinned language is only a hint to Qwen3-ASR: with `language = "en"` it still wrote French, Portuguese and Dutch speech in those languages (checked 2026-12-03, Voxtype 1.3.0, Kokoro-made speech), while pinning French changed what it wrote, so the pin does reach the model.
+
+### `audio/speechserver.py`
+
+**Owns.** `SpeechServer`: the client of the whisper.cpp server at `audio.speech_server`, one per address in a process (`speech_server`). `transcribe` sends a recording, one of more than half a minute in `parts` cut at quiet moments, and returns its words, or raises `SpeechServerError` so the caller uses Voxtype; a server that failed is left alone for `REST_S`. `wake`, called at the wake word, sends it a moment of silence so its graphics card is awake by the end of the request, and reads the local model ahead when it does not answer.
+
+**Must not.** Follow a redirect, use a proxy from the environment, send to a Tailscale address outside Tailscale's link, or shorten Whisper's window (`audio_ctx`).
+
+### `audio/clean.py`
+
+**Owns.** `Cleaner`: a recording without the noise behind its speech, by MossFormer2 (`CLEANER_MODEL`) on four CPU threads. It is brought to one level and to 48 kHz, the model says how much of each frequency in each 8 ms is speech, the rest is turned down, and it goes back to its own level and the rate asked for, with the share of the original `keep` asks for. More than `WINDOW_S` is cleaned in parts that fade into each other. `for_hearing` loads it for speech to text at start (`HEARING_KEEP`), or returns None without a usable model; `cli/run.py`'s `transcribers` runs it before the speech server and Voxtype with `audio.clean_speech` ([ADR 0059](../adr/0059-clean-speech-and-clone-voices.md)). `resampled` changes a rate and keeps the whole band, which `base.resample_pcm` does not.
+
+**Must not.** Change the samples it is given: the voice library and the own-voice check keep the recording as it was heard.
+
+### `audio/fbank.py`
+
+**Owns.** `fbank`: log mel bands as Kaldi computes them, without its random noise, for the models trained on them.
+
+**Must not.** Import beyond NumPy and the standard library.
 
 ### `audio/textlang.py`
 
@@ -209,6 +238,18 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 **Owns.** Kokoro text to speech on ONNX Runtime, phonemized by espeak-ng (`espeak.py`); with `audio.kokoro_phoneme_map`, espeak's phonemes are rewritten first (`phonemes.py`). `timed` also gives how long each phoneme symbol lasts (the model's second output), for singing. A model file loads once per process, whichever voices use it.
 
 **Must not.** Play audio. It returns samples.
+
+### `pockettts.py`
+
+**Owns.** Pocket TTS (`english_2026-04`) English text to speech on ONNX Runtime at 24 kHz ([ADR 0060](../adr/0060-pockettts-local-voices.md)), with a pure-Python SentencePiece Unigram Viterbi tokenizer, cached Flow-LM KV voice prefill, mixed-precision ONNX loading and `.npz` voice archive validation (`load_voice_npz`, `save_voice_npz`).
+
+**Must not.** Play audio or download models. It returns int16 PCM samples.
+
+### `cloning/`
+
+**Owns.** BlueTTS and Pocket TTS voices made from recordings of a person who agreed to it ([ADR 0059](../adr/0059-clean-speech-and-clone-voices.md), [ADR 0060](../adr/0060-pockettts-local-voices.md)). `recordings.py` finds them (folders, or the voice library's), cleans and levels them, splits pauses and keeps the one person consensus models agree on. `voice.py` is BlueV3's reference encoder; `pocket.py` is Pocket TTS's Mimi 24 kHz reference encoder and prompt selector. It reuses the voice prefill across seeds and scores the quantized prompt against the source pitch range. `judges.py` holds the models that mark sound, acoustics and likeness. `fit.py` keeps good recordings apart to judge by (`split`), finds the share of an archive that clones best (`pick`), searches for a closer voice (`fit`) gated by the independent `referee`, and scores every requested take across fixed seeds (`evaluate`). `say.py` speaks a sentence several times and keeps the closest take among those with the fewest word errors. `tools/voice_clone.py` is its only user.
+
+**Must not.** Be imported by anything in `packages/` outside the package; put a voice in a list of voices; send a recording anywhere.
 
 ### `phonemes.py`
 
@@ -308,7 +349,7 @@ changes as one request moves through.
 | `IDLE` | `SPEAK` or `THINK` | A reminder came due (`SPEAK`, after the chime) or a scheduled request did (`THINK`, as your own request), and you are not dictating or in a meeting (`_run_due`). |
 | `CAPTURE` | `IDLE` | No speech within `no_speech_timeout_s`, or your Voxtype dictation started meanwhile (the request is dropped without a word, one `wake_ignored` audit event). |
 | `CAPTURE` | `TRANSCRIBE` | Trailing silence, or the length cap, ends the utterance. |
-| `TRANSCRIBE` | `THINK` | Voxtype returned text. |
+| `TRANSCRIBE` | `THINK` | The speech server or Voxtype returned text. |
 | `TRANSCRIBE` | `SPEAK` | Your own speech could not be transcribed, or came back empty: Jarvis says it did not catch that. |
 | `TRANSCRIBE` | `IDLE` | The text is a phantom (a say-nothing hallucination), or PC audio failed or came back empty. |
 | `THINK` | `SPEAK` | A waiting line while the model loads (then back to `THINK`), or the final reply. |
@@ -400,17 +441,13 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    `pc_duplicate_dropped` (`overlap_s`, `peak`, `share`, `lag_s`, numbers only) and logged at info.
    `_beside_pc` also notes whether PC audio played, held the wake word or was being taken within
    `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). With PC audio not
-   listened to, `_sample_unchecked_audio` reads `media_playing` twice, each on its own thread
-   (`AudioSample`, so a slow `pw-dump` holds up neither the chime nor the transcription): at the wake
-   word (`_sample_audio_at_wake`, also at a barge-in's own wake word) and as the capture ends; it is
-   joined just before the agent is called, and a request is marked `Hooks.unchecked_audio` (#114) when
-   either reading is True, failed or did not finish (fail closed). No echo check ran then, and only a
-   serious call refuses it. **Provenance is first attached here.**
+   listened to, or muted at any time since then, no check runs and the request is the owner's, unmarked
+   ([ADR 0056](../adr/0056-no-refusal-without-an-echo-check.md)). **Provenance is first attached here.**
 3. `agent/`, `Agent.handle`: records a `request` audit event. With PC audio listened to, a
    microphone request's event also holds `pc_overlap`, `pc_wake_gap_s` (seconds from PC audio's last
    wake word to this request's, null for none) and `pc_echo`: `echo`, `none`, or `not_run` when the
    check failed and the request was kept as heard, with `pc_overlap` set since nothing cleared it.
-   A microphone request marked `unchecked_audio` has `unchecked_audio: true` in its event instead.
+   A request during which PC audio was muted holds only `pc_echo: muted`.
    `pc_overlap` also reaches the request's operations (`Request.pc_overlap`): `chat_hand_off` refuses
    such a request, so a missed echo is not passed to the chat as the owner's words. A request that is not the
    owner's is wrapped as someone else's words and kept out of the history. While Jarvis asks
@@ -436,8 +473,7 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
      owner's override, else `safe`); nothing asks before an action ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)).
      A request heard in PC audio without the owner's grant may make no side effect (`tool_denied`), and
      a serious call (`Operation.serious`) is refused when the request was heard in PC audio, came while
-     PC audio played (`Request.pc_overlap`, #86), other audio played with PC audio not listened to
-     (`Request.unchecked_audio`, #114) or was scheduled (`tool_rejected`).
+     PC audio played (`Request.pc_overlap`, #86) or was scheduled (`tool_rejected`).
    - Only when the call is not refused, `Operation.prepare` may bind "whatever is current" to a
      concrete target (`spotify_play`, `spotify_change_volume` and `spotify_like`; `write_file`
      binds the resolved path, the folders it would make and a replaced file's size and identity),

@@ -1,8 +1,9 @@
 import {
   AudioLines,
   Brain,
-  Code2,
+  FileStack,
   FolderOpen,
+  Globe,
   Menu,
   MessageSquare,
   Plus,
@@ -22,13 +23,10 @@ interface HeaderProps {
   statusLabel: string;
   statusDetail: string;
   speakReplies: boolean;
-  coding: boolean;
-  busy: boolean;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onChangeView: (view: ActiveView) => void;
   onToggleSpeak: () => void;
-  onToggleCoding: () => void;
   onOpenDiagnostics: () => void;
   onOpenMobileOptions: () => void;
   onNewChat: () => void;
@@ -42,37 +40,24 @@ export function Header({
   statusLabel,
   statusDetail,
   speakReplies,
-  coding,
-  busy,
   drawerOpen,
   onToggleDrawer,
   onChangeView,
   onToggleSpeak,
-  onToggleCoding,
   onOpenDiagnostics,
   onOpenMobileOptions,
   onNewChat,
 }: HeaderProps) {
-  const dotClass =
-    statusState === "up"
-      ? "bg-ok"
-      : statusState === "partial"
-        ? "bg-warn"
-        : statusState === "down"
-          ? "bg-error-text"
-          : "bg-border-strong";
-
-  const hasActiveMobileMode =
-    (Boolean(profile.sandbox) && coding) || (Boolean(profile.speech) && speakReplies);
-
   const viewTitle =
     activeView === "files"
       ? "Workspace"
-      : activeView === "memory"
-        ? "Saved memory"
-        : activeView === "voices"
-          ? "Voices"
-          : heading;
+      : activeView === "artifacts"
+        ? "Artifacts"
+        : activeView === "memory"
+          ? "Saved memory"
+          : activeView === "voices"
+            ? "Voices"
+            : heading;
 
   return (
     <header className="app-header flex min-h-12 items-center justify-between gap-2 border-b border-border bg-surface/95 px-2.5 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1 backdrop-blur-md md:grid md:min-h-13 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center md:gap-2 md:bg-surface md:px-3 md:py-1.5 md:backdrop-blur-none lg:gap-3 lg:px-4">
@@ -115,6 +100,18 @@ export function Header({
                 <span>Files</span>
               </TabsTrigger>
             ) : null}
+            {profile.sandbox ? (
+              <TabsTrigger value="artifacts">
+                <FileStack className="size-3.5" aria-hidden="true" />
+                <span>Artifacts</span>
+              </TabsTrigger>
+            ) : null}
+            {profile.sandbox ? (
+              <TabsTrigger value="sites">
+                <Globe className="size-3.5" aria-hidden="true" />
+                <span>Sites</span>
+              </TabsTrigger>
+            ) : null}
             <TabsTrigger value="memory">
               <Brain className="size-3.5" aria-hidden="true" />
               <span>Memory</span>
@@ -132,16 +129,22 @@ export function Header({
         <button
           type="button"
           onClick={onOpenDiagnostics}
-          title={`${statusDetail} Click for diagnostics.`}
-          aria-label={`Service status: ${statusDetail} Open diagnostics`}
-          className="hit-expand inline-flex size-8 items-center justify-center gap-1.5 rounded-full border border-transparent text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:bg-hover hover:text-foreground xl:w-auto xl:px-2.5"
+          title={`${statusDetail} Open diagnostics.`}
+          aria-label={`Diagnostics. ${statusLabel}: ${statusDetail}`}
+          className="hit-expand-sm inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-2.5 text-xs font-semibold text-muted-foreground transition-[color,background-color,border-color] duration-150 hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active"
         >
-          <span className={`size-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
-          <span className="hidden whitespace-nowrap xl:inline">{statusLabel}</span>
+          <span
+            aria-hidden="true"
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              statusState === "up" ? "bg-ok" : "bg-border-strong",
+            )}
+          />
+          <span>Diagnostics</span>
         </button>
 
         {/* Desktop/tablet Chat mode switches (icon-only below xl so 768px & 1024px stay airy) */}
-        {activeView === "chat" && (profile.speech || profile.sandbox) ? (
+        {activeView === "chat" && profile.speech ? (
           <div className="hidden items-center gap-1.5 md:flex">
             <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-border xl:block" />
             {profile.speech ? (
@@ -162,26 +165,6 @@ export function Header({
                 <span className="hidden xl:inline">Speak replies</span>
               </button>
             ) : null}
-
-            {profile.sandbox ? (
-              <button
-                type="button"
-                aria-pressed={coding}
-                aria-label="Coding mode"
-                disabled={busy}
-                onClick={onToggleCoding}
-                title="Enable sandboxed shell and workspace coding tools"
-                className={cn(
-                  "inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-[0.98] disabled:opacity-50 xl:px-2.5",
-                  coding
-                    ? "border-accent-border bg-accent-tint text-foreground hover:bg-hover active:bg-active"
-                    : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active",
-                )}
-              >
-                <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden xl:inline">Coding</span>
-              </button>
-            ) : null}
           </div>
         ) : null}
 
@@ -193,15 +176,9 @@ export function Header({
             onClick={onOpenMobileOptions}
             aria-label="Chat options"
             title="Chat options"
-            className="hit-expand relative md:hidden"
+            className="hit-expand md:hidden"
           >
             <SlidersHorizontal className="size-[17px]" aria-hidden="true" />
-            {hasActiveMobileMode ? (
-              <span
-                aria-hidden="true"
-                className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-primary"
-              />
-            ) : null}
           </Button>
         ) : null}
 

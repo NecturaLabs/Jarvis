@@ -28,7 +28,7 @@ For wake word misses and false wakes, see the benchmark in [Wake training](wake-
 - Play a reply on speakers without speaking. Jarvis's own voice should leave the reply playing.
 - After a spoken reply, try a follow-up within `audio.follow_up_s` (six seconds by default).
   Then try again after that window and use the wake word to start the next request.
-- If you use the [Omarchy bar module](../configuration.md#the-omarchy-bar-module-14), watch it
+- If you use the [Omarchy bar plugin](../configuration.md#the-omarchy-bar-plugin), watch its icon
   change through a request.
 
 ## Tool boundaries

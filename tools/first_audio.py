@@ -38,13 +38,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from jarvis import app, config
-from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
+from jarvis import config
+from jarvis.agent import CUT_SHORT, TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.model import ChatModel
 from jarvis.operations import Registry
 from jarvis.paths import strata_key_file
 from jarvis.secretfile import read_api_key
+from jarvis_host import app
 
 DEFAULT_PROMPTS = (
     "Tell me about owls in four or five sentences.",
@@ -90,7 +91,7 @@ def _failure(reply: str, audit: AuditLog) -> str | None:
         return "ran out of time"
     if reply == TOO_MANY_STEPS:
         return "ran out of steps"
-    if "reply_limit" in events:
+    if CUT_SHORT in reply:  # a reply the cap ended goes on: this one stayed cut
         return "reply cut at the token limit"
     return None
 

@@ -11,9 +11,11 @@ import pytest
 from pydantic import ValidationError
 from strata_fixture import engine_run_config, inkling_run_config, install_engine
 
-from jarvis import modes, paths, services
-from jarvis.cli.common import pinned_bytes
+from jarvis import paths
 from jarvis.config import AudioConfig, Config, ConfigError, StrataConfig
+from jarvis.pictures import PICTURE_TOKENS
+from jarvis_host import modes, services
+from jarvis_host.cli.common import pinned_bytes
 
 
 @pytest.fixture
@@ -57,8 +59,8 @@ def test_the_strata_unit_for_a_normal_config(tmp_path: Path) -> None:
     assert f"Environment=XDG_DATA_HOME={tmp_path}/components" in lines
     assert f"EnvironmentFile={key}" in lines
     assert "Environment=PIPEWIRE_REMOTE=/nonexistent" in lines
-    assert "MemoryHigh=40G" in lines
-    assert "MemoryMax=44G" in lines
+    assert "MemoryHigh=44G" in lines
+    assert "MemoryMax=51969104282" in lines
     assert any(line.startswith("ExecStart=") and " serve --profile " in line for line in lines)
     assert text.endswith("WantedBy=graphical-session.target\n")
 
@@ -148,7 +150,7 @@ def test_the_exec_line_quotes_a_program_path_with_a_space(
     program = tmp_path / "my apps" / "venv" / "bin" / "python"
     monkeypatch.setattr(sys, "executable", str(program))
 
-    assert f'ExecStart="{program.parent}/jarvis" run' in _lines(services.jarvis_unit())
+    assert f'ExecStart="{program.parent}/jarvisctl" run' in _lines(services.jarvis_unit())
 
 
 @pytest.mark.parametrize(
@@ -427,12 +429,12 @@ def _engine(tmp_path: Path, *versions: str) -> Path:
     return root
 
 
-def test_the_picture_reader_runs_on_the_processor_and_only_when_a_picture_comes(
+def test_the_picture_reader_runs_on_the_processor_when_asked_and_only_when_a_picture_comes(
     tmp_path: Path,
 ) -> None:
     engine = _engine(tmp_path, "0.1.60-x", "0.1.62-x")
     reader = tmp_path / "models" / "mmproj.gguf"
-    cfg = _config(tmp_path, vision_idle_s=90)
+    cfg = _config(tmp_path, vision_idle_s=90, picture_reader="cpu")
 
     profile = json.loads(json.dumps(services.strata_profile(cfg)))
 
@@ -441,11 +443,37 @@ def test_the_picture_reader_runs_on_the_processor_and_only_when_a_picture_comes(
     assert vision["exe"] == str(engine / "0.1.62-x" / "strata-vision")
     assert vision["mmproj"] == str(reader)
     assert vision["model"] == str(tmp_path / "models" / "q4.gguf")
-    assert vision["gpu"] is False  # in RAM, not in the VRAM games need
+    assert vision["gpu"] is False  # in RAM, as asked
     assert vision["elastic"] is True  # started by the first picture, stopped when idle
     assert vision["elastic_idle_s"] == 90
-    assert vision["max_tokens"] == 300  # Strata's own choice for the model
+    # Jarvis's budget, the number it counts each picture as, whatever the run config says (#160)
+    assert vision["max_tokens"] == PICTURE_TOKENS
+    assert "cpu_exe" not in vision
     assert 1 <= vision["threads"] <= 16
+
+
+def test_the_picture_reader_runs_on_the_card_by_default(tmp_path: Path) -> None:
+    engine = _engine(tmp_path, "0.1.62-x")
+    (engine / "0.1.62-x" / "strata-vision-hip").write_bytes(b"")
+    cfg = _config(tmp_path)
+
+    vision = json.loads(json.dumps(services.strata_profile(cfg)))["vision"]
+
+    assert vision["exe"] == str(engine / "0.1.62-x" / "strata-vision-hip")
+    assert vision["gpu"] is True
+    assert vision["cpu_exe"] == str(engine / "0.1.62-x" / "strata-vision")  # Strata's fallback
+    assert vision["elastic"] is True  # the card's memory is given back when idle
+    assert vision["max_tokens"] == PICTURE_TOKENS
+
+
+def test_an_engine_without_the_card_reader_reads_on_the_processor(tmp_path: Path) -> None:
+    engine = _engine(tmp_path, "0.1.62-x")
+    cfg = _config(tmp_path, picture_reader="gpu")
+
+    vision = json.loads(json.dumps(services.strata_profile(cfg)))["vision"]
+
+    assert vision["exe"] == str(engine / "0.1.62-x" / "strata-vision")
+    assert vision["gpu"] is False
 
 
 def test_a_picture_reader_without_the_engine_program_is_a_setup_error(tmp_path: Path) -> None:
@@ -605,10 +633,18 @@ def _args(profile: dict[str, object]) -> list[str]:
 
 def test_no_vram_reserve_is_passed_unless_one_is_set(tmp_path: Path) -> None:
     # On an engine that takes a size for its experts; the other needs one (see above).
-    cfg = _config(tmp_path, run_config=inkling_run_config(tmp_path))
+    cfg = _config(tmp_path, run_config=inkling_run_config(tmp_path), vram_reserve_mib=0)
     args = _args(services.strata_profile(cfg))
 
     assert "--vram-reserve-mib" not in args
+
+
+def test_a_vram_reserve_of_4096_is_passed_by_default(tmp_path: Path) -> None:
+    args = _args(
+        services.strata_profile(_config(tmp_path, run_config=inkling_run_config(tmp_path)))
+    )
+
+    assert args[args.index("--vram-reserve-mib") + 1] == "4096"
 
 
 def test_a_vram_reserve_is_passed_to_strata(tmp_path: Path) -> None:
@@ -631,7 +667,19 @@ def test_kv_resident_keeps_that_much_of_the_context_in_vram_and_the_rest_in_ram(
 
 
 def test_strata_sizes_its_conversation_cache_unless_a_budget_is_set(tmp_path: Path) -> None:
-    assert "--conversation-cache-mib" not in _args(services.strata_profile(_config(tmp_path)))
+    cfg = _config(tmp_path, conversation_cache_mib=0)
+
+    assert "--conversation-cache-mib" not in _args(services.strata_profile(cfg))
+
+
+def test_the_conversation_cache_defaults_to_16_gib_in_32_slots_of_2048_tokens(
+    tmp_path: Path,
+) -> None:
+    args = _args(services.strata_profile(_config(tmp_path)))
+
+    assert args[args.index("--conversation-cache-mib") + 1] == "16384"
+    assert args[args.index("--conversation-cache-slots") + 1] == "32"
+    assert args[args.index("--conversation-cache-min-tokens") + 1] == "2048"
 
 
 def test_a_conversation_cache_budget_is_passed_to_strata(tmp_path: Path) -> None:
@@ -645,6 +693,37 @@ def test_coding_mode_keeps_the_conversation_cache_budget(tmp_path: Path) -> None
 
     args = _args(services.strata_profile(coding))
     assert args[args.index("--conversation-cache-mib") + 1] == "3072"
+
+
+def test_strata_keeps_its_own_cache_slots_and_shortest_prompt_unless_set(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, conversation_cache_slots=0, conversation_cache_min_tokens=0)
+    args = _args(services.strata_profile(cfg))
+
+    assert "--conversation-cache-slots" not in args
+    assert "--conversation-cache-min-tokens" not in args
+
+
+def test_cache_slots_and_shortest_prompt_are_passed_to_strata(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, conversation_cache_slots=16, conversation_cache_min_tokens=2048)
+
+    for profile in (cfg, modes.effective(cfg, "coding")):
+        args = _args(services.strata_profile(profile))
+        assert args[args.index("--conversation-cache-slots") + 1] == "16"
+        assert args[args.index("--conversation-cache-min-tokens") + 1] == "2048"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("conversation_cache_slots", -1),
+        ("conversation_cache_slots", 65),
+        ("conversation_cache_min_tokens", -1),
+        ("conversation_cache_min_tokens", 262145),
+    ],
+)
+def test_cache_slots_or_shortest_prompt_out_of_range_is_refused(key: str, value: int) -> None:
+    with pytest.raises(ValidationError):
+        StrataConfig.model_validate({key: value})
 
 
 @pytest.mark.parametrize("mib", [-1, 65537])
@@ -912,6 +991,25 @@ def test_shape_engine_picture_reader_is_used_when_run_config_names_it(tmp_path: 
     vision = profile["vision"]
     assert isinstance(vision, dict)
     assert vision["exe"] == str(shapes / "0.1.74-x" / "strata-vision")
+
+
+def test_shape_engine_gpu_picture_reader_is_kept_when_run_config_names_hip(tmp_path: Path) -> None:
+    _engine(tmp_path, "0.1.73-x")
+    shapes = tmp_path / "components" / "strata" / "components" / "shapes" / "q4_lite" / "engine"
+    (shapes / "0.1.79-x").mkdir(parents=True)
+    (shapes / "0.1.79-x" / "strata-vision").write_bytes(b"")
+    (shapes / "0.1.79-x" / "strata-vision-hip").write_bytes(b"")
+    cfg = _config(tmp_path, picture_reader="gpu")
+    run = tmp_path / "install" / "strata-q4.json"
+    data = json.loads(run.read_text(encoding="utf-8"))
+    data["vision"]["exe"] = str(shapes / "0.1.79-x" / "strata-vision-hip")
+    run.write_text(json.dumps(data), encoding="utf-8")
+
+    profile = services.strata_profile(cfg)
+    vision = profile["vision"]
+    assert isinstance(vision, dict)
+    assert vision["exe"] == str(shapes / "0.1.79-x" / "strata-vision-hip")
+    assert vision["cpu_exe"] == str(shapes / "0.1.79-x" / "strata-vision")
 
 
 @pytest.mark.parametrize("arg", ["--host=192.0.2.1", "--port=9000"])

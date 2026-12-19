@@ -1,10 +1,11 @@
 import * as React from "react";
 import { Check, Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { failureText } from "@/lib/connection";
 import { cn } from "@/lib/utils";
 import type { ProfileSettingsData, VoiceInfo } from "@/types";
 
-type EngineFilter = "all" | "kokoro" | "bluetts";
+type EngineFilter = "all" | "kokoro" | "bluetts" | "pockettts";
 type GenderFilter = "all" | "female" | "male";
 type AssignSlot = "primary" | "fallback";
 
@@ -12,7 +13,7 @@ interface VoiceSection {
   key: string;
   title: string;
   subtitle: string;
-  engine: "kokoro" | "bluetts" | "other";
+  engine: "kokoro" | "bluetts" | "pockettts" | "other";
   voices: VoiceInfo[];
 }
 
@@ -39,7 +40,8 @@ const CURATED_ORDER = [
 
 const CURATED_INDEX = new Map<string, number>(CURATED_ORDER.map((id, i) => [id, i]));
 
-export function voiceEngineOf(v: VoiceInfo): "kokoro" | "bluetts" | "other" {
+export function voiceEngineOf(v: VoiceInfo): "kokoro" | "bluetts" | "pockettts" | "other" {
+  if (v.engine === "pockettts" || v.id.startsWith("pockettts:")) return "pockettts";
   if (v.engine === "bluetts" || v.id.startsWith("bluetts:")) return "bluetts";
   if (v.engine === "kokoro" || v.id.startsWith("kokoro:")) return "kokoro";
   return "other";
@@ -58,8 +60,17 @@ export function voiceGenderOf(v: VoiceInfo): "female" | "male" | "other" {
 
 export function voiceOriginOf(v: VoiceInfo): string {
   const engine = voiceEngineOf(v);
-  if (engine === "bluetts") return "BlueTTS v3 · Hebrew & English";
   const accent = (v.accent || (v.group || "").replace(/\s*(female|male)$/i, "")).trim();
+  if (engine === "pockettts") {
+    return accent && accent.toLowerCase() !== "pocket tts"
+      ? `Pocket TTS · ${accent}`
+      : "Pocket TTS · English";
+  }
+  if (engine === "bluetts") {
+    return accent && accent.toLowerCase() !== "bluetts"
+      ? `BlueTTS v3 · ${accent}`
+      : "BlueTTS v3 · Hebrew & English";
+  }
   if (engine === "kokoro") return accent ? `Kokoro · ${accent}` : "Kokoro · English";
   return v.group || "Custom voice";
 }
@@ -78,9 +89,15 @@ function buildSections(all: VoiceInfo[], keepIds: string[]): VoiceSection[] {
   const byId = new Map(all.map((v) => [v.id, v]));
   const picked: VoiceInfo[] = [];
   const seen = new Set<string>();
+  for (const v of all) {
+    if ((v.grade === "custom" || voiceEngineOf(v) === "other") && !seen.has(v.id)) {
+      picked.push(v);
+      seen.add(v.id);
+    }
+  }
   for (const id of CURATED_ORDER) {
     const found = byId.get(id);
-    if (found) {
+    if (found && !seen.has(id)) {
       picked.push(found);
       seen.add(id);
     }
@@ -112,6 +129,13 @@ function buildSections(all: VoiceInfo[], keepIds: string[]): VoiceSection[] {
       voices: [],
     },
     {
+      key: "pockettts",
+      title: "Pocket TTS · Custom voices",
+      subtitle: "24 kHz · English",
+      engine: "pockettts",
+      voices: [],
+    },
+    {
       key: "bluetts",
       title: "BlueTTS v3 · Hebrew & English",
       subtitle: "44.1 kHz · Bilingual",
@@ -129,13 +153,15 @@ function buildSections(all: VoiceInfo[], keepIds: string[]): VoiceSection[] {
 
   for (const v of source) {
     const engine = voiceEngineOf(v);
-    if (engine === "bluetts") {
+    if (engine === "pockettts") {
       sections[2].voices.push(v);
+    } else if (engine === "bluetts") {
+      sections[3].voices.push(v);
     } else if (engine === "kokoro") {
       const isBritish = /british/i.test(v.accent || v.group || "") || v.id.startsWith("kokoro:b");
       sections[isBritish ? 1 : 0].voices.push(v);
     } else {
-      sections[3].voices.push(v);
+      sections[4].voices.push(v);
     }
   }
   return sections.filter((s) => s.voices.length > 0);
@@ -206,6 +232,10 @@ export function VoiceCatalogueView({
     () => allSections.some((s) => s.engine === "bluetts"),
     [allSections],
   );
+  const hasPocketTTS = React.useMemo(
+    () => allSections.some((s) => s.engine === "pockettts"),
+    [allSections],
+  );
 
   const filteredSections = React.useMemo(
     () =>
@@ -255,7 +285,7 @@ export function VoiceCatalogueView({
         flashTimerRef.current = null;
       }, 2400);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : "Could not save voice settings.");
+      setErrorText(failureText(err, "Could not save voice settings."));
     } finally {
       setSaving(false);
     }
@@ -263,7 +293,7 @@ export function VoiceCatalogueView({
 
   const renderPreviewButton = (v: VoiceInfo, variant: "mobile-row" | "card" = "card") => {
     const engine = voiceEngineOf(v);
-    if (engine !== "kokoro" && engine !== "bluetts") return null;
+    if (engine !== "kokoro" && engine !== "bluetts" && engine !== "pockettts") return null;
     const isPlaying = previewVoiceId === v.id;
     const isLoading = previewLoadingVoiceId === v.id;
     return (
@@ -463,6 +493,9 @@ export function VoiceCatalogueView({
                     [
                       ["all", "All", "All models"],
                       ["kokoro", "Kokoro · EN", "Kokoro · EN"],
+                      ...(hasPocketTTS
+                        ? [["pockettts", "Pocket TTS", "Pocket TTS · EN"] as const]
+                        : []),
                       ...(hasBlueTTS
                         ? [["bluetts", "BlueTTS · עברית", "BlueTTS · עברית + EN"] as const]
                         : []),

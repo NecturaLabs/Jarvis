@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis.activity import (
+from jarvis.audit import AuditLog
+from jarvis.memory import NOTED
+from jarvis_host.activity import (
     AuditTail,
     clock_time,
     describe,
@@ -18,8 +20,6 @@ from jarvis.activity import (
     working_label,
     working_line,
 )
-from jarvis.audit import AuditLog
-from jarvis.memory import NOTED
 
 if TYPE_CHECKING:
     import os
@@ -612,3 +612,16 @@ def test_the_voices_moves_are_shown_on_the_working_line_never_as_rows() -> None:
     }
 
     assert describe(entry) is None
+
+
+@pytest.mark.parametrize(
+    ("event", "label"),
+    [
+        ("request_compacting", "Compacting the run's notes"),
+        ("memory_summarizing", "Compacting the conversation"),
+        ("request_compacted", "Thinking"),
+        ("memory_summarized", "Thinking"),
+    ],
+)
+def test_the_working_line_says_while_a_compaction_runs(event: str, label: str) -> None:
+    assert working_label({"event": event}) == label

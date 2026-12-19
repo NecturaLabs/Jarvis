@@ -11,8 +11,6 @@ import pytest
 from scripted_model import ScriptedModel, call, say
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
-from jarvis.audio import FRAME
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
 from jarvis.operations import (
@@ -27,7 +25,10 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.pc.hearing import (
+from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
+from jarvis_host.audio import FRAME
+from jarvis_host.pc.hearing import (
     MAX_LISTEN_S,
     MIN_LISTEN_S,
     NOTHING_PLAYED,
@@ -40,7 +41,6 @@ from jarvis.pc.hearing import (
     PcHearing,
     saved_authority,
 )
-from jarvis.policy import Origin
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -659,6 +659,16 @@ def test_without_the_voice_service_every_listen_is_refused() -> None:
         op.run(validate_args(op, {"seconds": 3}))
 
 
+def test_a_listen_while_the_owner_muted_pc_audio_is_refused_before_it_starts() -> None:
+    transcriber = Transcriber()
+    listening = Listening(PcHearing(10), transcriber, muted=lambda: True)
+    (op,) = HearingOps(listening, heard="what discord plays", max_chars=3000).operations()
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="muted PC audio"):
+        op.run(validate_args(op, {"seconds": 3, "when": "last"}))
+    assert transcriber.heard == []
+
+
 def test_a_pause_while_listening_is_said() -> None:
     paused = threading.Event()
     paused.set()
@@ -695,7 +705,8 @@ def test_a_listen_across_a_suspend_ends_without_joining_both_sides() -> None:
 
 
 def test_the_config_takes_recall_off_or_from_three_seconds() -> None:
-    assert AudioConfig().pc_audio_recall_s == 0
+    assert AudioConfig().pc_audio_recall_s == 10
+    assert AudioConfig(pc_audio_recall_s=0).pc_audio_recall_s == 0
     assert AudioConfig(pc_audio_recall_s=3).pc_audio_recall_s == 3
     with pytest.raises(ValueError, match="pc_audio_recall_s"):
         AudioConfig(pc_audio_recall_s=1)

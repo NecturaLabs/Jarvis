@@ -1,6 +1,6 @@
 # ADR: Link Discord and Google sign-ins to one browser profile
 
-**Status:** proposed
+**Status:** accepted 2026-12-08 as built
 **Date:** 2026-12-05
 **Amends:** [ADR 0046](0046-browser-chat-profiles.md)
 

@@ -11,12 +11,26 @@ call runs or is refused. Work through the steps in order; each has a done condit
 operation are security-sensitive (`AGENTS.md`, Boundaries): they get a security pass and the `jarvis-reviewer`
 agent before merging.
 
+## Client operations
+
+For the standalone CLI, register the operation in `client/runtime.py` and its
+optional group in `client/coding.py`. Keep the names in `cli/commands.py` and
+`tools/audit_stats.py` current. The client has its own approval rules. Keep host
+imports and host skills out of it. State the destination and the safe recovery
+step. Preserve literal payloads, hash sensitive fields and name only real targets.
+
+Test the real registry with a scripted model in Ask, Auto-accept, YOLO, read-only,
+one-shot and editor sessions. Check untrusted folders, early refusals and stale
+revisions. Measure the schemas with `tools/prompt_size.py --client --json`.
+Build with `tools/build_user_wheel.py`, install the wheel in a clean environment
+and run `tools/check_user_package.py --wheel PATH` plus `tests/test_tester_build.py`.
+The remaining host registration steps apply only to host operations.
 ## 1. The operation
 
-- Name the operation in a group of `src/jarvis/toolgroups.py` (a test fails for one no group names); the group's
+- Name the operation in a group of `packages/jarvis/src/jarvis/toolgroups.py` (a test fails for one no group names); the group's
   summary says what its tools are for, so extend it when the new tool widens that.
-- Add an `Operation` (`src/jarvis/operations.py`) to the owning module's `operations()` list, for example
-  `SpotifyOps.operations()` in `src/jarvis/spotify/ops.py`. Give it:
+- Add an `Operation` (`packages/jarvis/src/jarvis/operations.py`) to the owning module's `operations()` list, for example
+  `SpotifyOps.operations()` in `packages/jarvis-host/src/jarvis_host/spotify/ops.py`. Give it:
   - a `name` with its area prefix (`spotify_…`); never a name that delegates to another agent (one agent only);
   - a `description` the model reads: what it does and when to pick it, in one or two sentences;
   - `parameters`: a JSON schema object with `"additionalProperties": false`, an `enum` for every closed set
@@ -24,7 +38,7 @@ agent before merging.
     every number (`integer` or `number`), and a list as an array of flat objects whose keys are named;
     `validate_args` enforces it before the policy sees the call;
   - no class: every operation ships `safe` and the owner can only set it to `deny` (`boundaries.classes`,
-    `src/jarvis/policy.py`), so whatever the tool can do, it does when called. Build its limits into `run`
+    `packages/jarvis/src/jarvis/policy.py`), so whatever the tool can do, it does when called. Build its limits into `run`
     and the schema;
   - `contained=True` only when the effect stays inside the profile's own folders or the call only reads from
     the web ([ADR 0043](../../../docs/adr/0043-sandbox-environment.md)): in the sandbox, PC audio then runs it with
@@ -46,11 +60,11 @@ agent before merging.
     that says what it acts on came from that text and not from the owner's words. The default is every string
     argument that is not an `enum` or `verbatim`; name only the ones that say what it acts on, and `()` for none
     (an id from a listing, a sandboxed command). A side effect with no target whose level or effect a page could
-    set (power, a volume) goes in `BY_EFFECT` in `src/jarvis/agent/constants.py`; a target that is a path on the
+    set (power, a volume) goes in `BY_EFFECT` in `packages/jarvis/src/jarvis/agent/constants.py`; a target that is a path on the
     PC is named `path` (`PATH_ARG`), and a read that prints paths goes in `PRINTS_PATHS`, so a path it printed is
     not refused by its own text. `tests/test_outside_refusals_bench.py` fails until the new operation has its row;
   - an owner-only tool (one only the owner's own words, with no outside text, may use) calls
-    `refuse_unless_owner` (`src/jarvis/pc/ownerrequest.py`) in its `run`;
+    `refuse_unless_owner` (`packages/jarvis-host/src/jarvis_host/pc/ownerrequest.py`) in its `run`;
   - `spoken_summary`: the action in a few words, naming the exact target; the model hears it when the outcome is
     uncertain;
   - `prepare` when the call acts on "whatever is current" (the current song, the active device): it binds the exact
@@ -61,7 +75,7 @@ agent before merging.
   ([ADR 0013](../../../docs/adr/0013-free-speech-no-new-shortcuts.md)). The owner says it in any words, so the
   description must tell the model when to use it; the shortcuts ADR 0004 already has stay as they are.
 
-Every tool's schema is in every request, and published tests find models pick less well as the list grows (#31
+Each loaded schema adds to the request, and published tests find models pick less well as the list grows (#31
 measures it for Jarvis). Before adding one, check whether an argument on an existing operation of the same area
 does the job.
 
@@ -81,7 +95,7 @@ broke these):
   first); a skill holds a long, rare procedure. Every description is in every request, so cut as much as you add.
 - Add one case for the tool to `tools/router_bench_cases.json` (`any_of` lists the calls that are both right).
 
-Done when: the operation is in the registry `src/jarvis/app.py` builds, so the model's tool schemas carry it; the
+Done when: the operation is in the registry `packages/jarvis-host/src/jarvis_host/app.py` builds, so the model's tool schemas carry it; the
 tests below show it.
 
 ## 2. Tests (`tests/`)
@@ -96,6 +110,14 @@ Mirror the existing tests of the module (`tests/test_spotify_ops.py`, `tests/tes
 - the happy path, with fakes for the outside service (no network, no audio; `tests/conftest.py` refuses both).
 
 Each new test is seen failing first (break the operation, watch it fail, restore).
+
+For Web operations, capture the actual worker request in Normal and Coding with the tool
+enabled and denied. Check the rendered skill and all continued lines. Keep preview input
+on the private origin. Test missing assets, stale references, and the shell refusal after
+outside content. Bind workspace writes to the revision delivered to the model. Cover a
+competing edit and restart before and after the write. Record only what the worker
+observed and verify that the Files tab and shared artifacts expose no recovery state.
+Measure both modes with `uv run python tools/prompt_size.py --channel web --json`.
 
 ## 3. Docs
 

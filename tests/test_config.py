@@ -141,6 +141,8 @@ def test_an_unknown_key_is_refused(tmp_path: Path) -> None:
         "[agent]\nreply_tokens = 0\n",
         "[chat]\nreply_tokens = 9000\n",
         "[model]\ntemperature = 3.0\n",
+        "[model]\nthinking_temperature = 3.0\n",
+        '[model]\nthinking_temperature = "card"\n',
         "[strata]\nport = 80\n",
         "[audio]\nwake_threshold = 1.0\n",
         "[audio]\npc_audio_cooldown_s = -1\n",
@@ -237,8 +239,9 @@ def test_the_model_server_is_kept_in_ram_by_default() -> None:
     assert config.StrataConfig().keep_in_ram
 
 
-def test_the_vram_reserve_is_unset_by_default() -> None:
-    assert config.StrataConfig().vram_reserve_mib == 0
+def test_the_vram_reserve_defaults_to_4096_and_zero_is_unset() -> None:
+    assert config.StrataConfig().vram_reserve_mib == 4096
+    assert config.StrataConfig(vram_reserve_mib=0).vram_reserve_mib == 0
 
 
 @pytest.mark.parametrize("value", [0, 100, 700, 65536])

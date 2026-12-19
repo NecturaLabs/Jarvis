@@ -10,8 +10,8 @@ import httpx
 import pytest
 from get_singer import Download, DownloadError, fetch, unpack
 
-from jarvis import models
-from jarvis.sing import soulx
+from jarvis_host import models
+from jarvis_host.sing import soulx
 
 if TYPE_CHECKING:
     from collections.abc import Callable

@@ -1,5 +1,35 @@
 # What Jarvis keeps and sends
 
+The CLI sends [Jarvis instructions](reference/chat.md#jarvis-instructions) with model requests.
+Keep secrets out of them. To name an untitled session, the CLI sends the same gateway
+up to three recent requests and replies, at most 800 characters each. The title request
+omits tool calls and results. The CLI saves reply timings locally with the session name.
+
+When an editor opens or resumes an ACP session, the CLI asks the gateway for the
+model name. The lookup sends no project paths or conversation text. The gateway
+can return the model family and version alongside its public ID.
+
+The gateway receives search terms, subreddit names, Reddit post IDs and page URLs. Its search provider
+receives the query and websites see the host’s request. If a Reddit listing or post cannot
+be read, the CLI can send a site search with the public community name and post ID.
+For a public news or release page without readable text, a site search can include
+the domain, section path and numeric article ID. Both searches omit the original
+query string and fragment. Web results are untrusted input.
+The terminal keeps limited tool details in memory so you can expand earlier
+groups in the open transcript. The `/steps` and `/sources` views show only the last turn.
+Opening a source displays a masked excerpt held in memory. It makes no network
+request and does not reopen a file. A citation label in a saved reply can outlive the excerpt.
+Large pastes stay out of the input history file. Submitted text can still appear in the
+saved conversation.
+
+In the CLI, dragging across text copies it to the system clipboard. Clicking a web
+link opens the destination in your browser. Ctrl+V reads the clipboard. Pasting
+a single local image or video path loads that file into the draft. On Linux and
+macOS, Jarvis opens each directory without following links. On submit,
+Jarvis sends re-encoded images or four silent video frames through the gateway.
+The CLI keeps attachment names in the conversation. It excludes media bytes from
+the saved chat and ignores generated labels when checking what you authorized.
+
 Jarvis runs on your PC and can use Strata on another machine you own. This page lists what Jarvis
 writes to disk, what leaves the PC and how to remove it.
 
@@ -18,11 +48,12 @@ writes to disk, what leaves the PC and how to remove it.
 | Restart note | `~/.local/state/jarvis/voice-restart-pending`, mode 0600 | An empty marker the chat leaves when a setting changed while a spoken request was under way; the voice service restarts itself once it is idle and deletes it. It holds no text. | Until the voice service restarts. |
 | Spoken hand-off to the chat | the audit log, as `chat_handoff_received` | When you ask by voice for something to be done in the open chat, the audit log records the words you said (`chat_handoff_received` holds them, and the chat's request that follows is marked "spoken") and each refused hand-off (`chat_handoff_refused`). The words travel only over the chat window's own socket in the runtime folder (`$XDG_RUNTIME_DIR/jarvis/chat/`, mode 0600) and are kept nowhere else. | As the audit log. |
 | Chat conversation | `~/.local/state/jarvis/chat-conversation.json`, mode 0600 | Removed once its talk is copied into the shared conversation. With `[channels] shared` off, what the chat remembers between sessions (`chat.resume`): each request and reply, what was done and looked up, a summary of older turns, and with `chat.memory_detail = "full"` (the default) each request's tool calls and results as the model read them: whole pages, file text, command output and text written to files, within `chat.memory_tokens`. `/clear` empties it. Speech then keeps its conversation in memory only. | Until copied into the shared conversation or cleared, and `privacy.keep_days` after it was last used. |
-| Long-term memory | `~/.local/state/jarvis/memory.sqlite`, mode 0600 in a 0700 folder | The facts you asked Jarvis to keep (`memory_save`, [ADR 0040](adr/0040-long-term-memory.md)): at most 100,000 lines of up to 300 characters, each with the words you might ask by, when it was saved and changed, whether outside text was in the conversation then, and the last ten days it was used. Nothing is written unless you ask; a text shaped like a key, a token or a card number is refused (by its shape: a password said in plain words is not recognised, and a refused text is still in that day's transcript as what the model tried to save). Only your own request reads or changes it, never one heard in PC audio or a scheduled one; with each of your own requests Jarvis looks your words up and gives the model the few memories that bear on them (at most three), for that request only. What the model then says of one in its answer is part of the conversation like any reply. Forgetting or correcting one wipes its words from the file; the audit log holds a memory, its topics and what was searched for only as a digest and a length. `jarvis memory` lists, searches, corrects and forgets them at your terminal, and `jarvis memory --unused 180` lists what was not used for half a year. | Until you ask Jarvis to forget one, `jarvis memory forget`, or `jarvis forget --everything`. |
+| Long-term memory | `~/.local/state/jarvis/memory.sqlite`, mode 0600 in a 0700 folder | The facts you asked Jarvis to keep, and the lasting ones you told it in passing (`memory_save`, [ADR 0040](adr/0040-long-term-memory.md)): at most 100,000 lines of up to 300 characters, each with the words you might ask by, when it was saved and changed, whether outside text was in the conversation then, and the last ten days it was used. Nothing is written from anyone's words but yours: a lasting fact you tell Jarvis about yourself, your people, things or plans is kept even when you did not ask, and the reply says so; a passing remark, someone else's text and what is already kept are not. A text shaped like a key, a token or a card number is refused (by its shape: a password said in plain words is not recognised, and a refused text is still in that day's transcript as what the model tried to save). Only your own request reads or changes it, never one heard in PC audio or a scheduled one; with each of your own requests Jarvis looks your words up and gives the model the few memories that bear on them (at most three), for that request only. What the model then says of one in its answer is part of the conversation like any reply. Forgetting or correcting one wipes its words from the file; the audit log holds a memory, its topics and what was searched for only as a digest and a length. `jarvis memory` lists, searches, corrects and forgets them at your terminal, and `jarvis memory --unused 180` lists what was not used for half a year. | Until you ask Jarvis to forget one, `jarvis memory forget`, or `jarvis forget --everything`. |
 | Notes | `~/.local/state/jarvis/notes.json`, mode 0600 | The standing instructions and preferences you asked Jarvis to keep for good (`remember`): at most 40 short notes of up to 200 characters each, with the time each was written (a lock file beside it), read into every request's instructions by voice and in the chat. Forgetting the conversation leaves them; ask Jarvis to forget a note, or delete the file, to remove them. | Until you ask Jarvis to forget them. |
 | Chat input history | `~/.local/state/jarvis/chat-history`, mode 0600 | The last `chat.history_size` (1000) lines you sent in the chat, for ↑, with the text you pasted into each kept beside it so a long paste brought back still counts as pasted. | The last 1000 lines, and `privacy.keep_days` after the last one was typed. |
 | Chat archive | `~/.local/state/jarvis/chat-archive/`, folder 0700, files 0600 | Every chat conversation, for `/resume` and for reading back: three files each, the conversation as the model remembers it (with which parts came from outside text or your files), a log of the window's own events (your requests, the steps and tool results with their text, the replies, the times) and its name, times and number of requests. With `chat.memory_detail = "full"` (the default) the conversation file also holds each request's tool calls and results: whole pages, file text, command output and text written to files, in each of up to `chat.archive_keep` conversations. Written after each request, and on `/clear`, `/resume` and when the chat closes if something changed; opening and closing the chat with nothing new writes no copy. `/clear` starts a new conversation and leaves the archived one in place. Only the newest `chat.archive_keep` (50) are kept, older ones are deleted; with `0` the chat keeps none and deletes those kept before when it opens. `/forget all` in the chat deletes them all and forgets the conversation in the window too, as `/clear` does, so none of it is archived again; it waits while a request runs. Deleting the folder removes them as well. | `privacy.keep_days` after a conversation was last written (30 days), and the newest `chat.archive_keep` (50). |
-| T3 Code sessions | `~/.local/state/jarvis/acp-sessions/`, folder 0700, files 0600 | Each `jarvis acp` session's conversation as the model remembers it (one file per mode it used, with the same provenance flags as the chat archive), beside a small file with its mode and effort, so a thread in T3 Code goes on after Jarvis or T3 Code restarts. Written after each reply. Only the newest 200 sessions are kept; the temp file a crash left mid-write is removed with them (once an hour old when only pruning). `chat.archive_keep = 0` keeps none and deletes those kept before; `/forget all` in the chat (also with `chat.archive_keep = 0`) and deleting the folder remove them, and a `jarvis acp` that is running then forgets what it remembered of its open threads before their next reply (a `forgotten` file in the folder holds the time; it holds no conversation) and keeps only what is said after; `/clear` in a thread forgets that one. | `privacy.keep_days` after a session was last written, and the newest 200. |
+| Host editor sessions | `~/.local/state/jarvis-host/acp-sessions/` | [Host ACP configuration](configuration.md#acp-jarvis-in-t3-code) | Up to 200 recent sessions, subject to `privacy.keep_days`. |
+| CLI editor sessions | `sessions/editor/` in the client state folder | See [CLI recovery](#cli-recovery). | Up to 200 recent sessions, subject to `privacy.keep_days`. |
 | Service log | The systemd journal (`jarvis logs`) and `~/.local/state/jarvis/strata.log`, mode 0600 (`jarvis setup` and the voice service narrow one an older version made 0644) | What Jarvis heard, the answers to its questions and any errors; at `JARVIS_LOG_LEVEL=DEBUG`, each request's sound levels as numbers (`levels:`), never the sound. | The journal's own limits; `strata.log` until you delete or empty it (`jarvis forget --everything` does). |
 | Diagnostic log files | `~/.local/state/jarvis/logs/<local date>/<time>-<command>.jsonl`, folders 0700, files 0600 | The same records as the service log, one JSON line each, with their time, level, logger, process and thread, and inside a request its id, session, channel and source ([configuration](configuration.md#logging-the-log-files)). They hold what the service log holds: what Jarvis heard (`heard (...)`, the transcript of each request, and of a phantom one it ignored), decisions, timings, warnings and errors, and a traceback with the text of its error, which can quote a command, a path or part of a request. Not the model's replies, tool results or the pictures. Token-shaped secrets are masked as in the audit log. With `logging.level` `"debug"` or `JARVIS_LOG_LEVEL=DEBUG`, each request's sound levels as numbers, never the sound. Nothing is sent anywhere. | `logging.keep_days` (3) date folders: today's and the two before it; the older ones are deleted when a command starts logging and at each rollover. `privacy.keep_days` does not apply. `/forget all` and `jarvis forget --everything` delete them. |
 | RVC speech conversion | `$XDG_RUNTIME_DIR/jarvis/rvc-*/`, private temporary folder | The local worker reads one synthesized WAV at a time and returns converted PCM over a pipe. It removes each input WAV after conversion. Jarvis removes the worker folder when it stops the worker. | Seconds: deleted after each conversion. |
@@ -32,13 +63,15 @@ writes to disk, what leaves the PC and how to remove it.
 | Wake clips | `~/.local/state/jarvis/wake-clips/`, folder 0700, WAV and JSON files 0600 | Only with `audio.keep_wake_clips` on (off by default): for each wake at the microphone, up to 3 s of what the wake word model scored and about a second after it, with the model's name, its score, the score it needed, the time and how the wake ended; and, for the up to three tries at the wake word before it that fell short of its score (the owner's likely missed attempts, 1 to 15 s earlier), about 2 s of audio around each try's peak with its model, peak score, threshold and seconds before the wake (`near-*` files). While it listens idle with the setting on, Jarvis also holds the last 20 s of microphone frames in memory only, and counts each try in the audit log as numbers (`wake_near_miss`: model, score, how many were left out; at most one every 5 s), never audio. That audio is your microphone: the start of your request is in it, and so is whatever else the room or the speakers were playing ([ADR 0038](adr/0038-keep-wake-clips.md)). | The newest 200 wake clips and, apart from them, the newest 200 near-miss clips, and `privacy.keep_days` after one was saved (30 days). |
 | Voice library | `~/.local/state/jarvis/voice-library/`, a folder 0700 per UTC day, WAV and JSON files and each day's `index.jsonl` 0600 | Only with `audio.keep_request_audio` on (off by default): every activation keyword heard, at the microphone or in PC audio, as two recordings sharing one id: about 5 s of what was heard before the keyword, the keyword and about a second after it; and the request, from the end of the keyword to the end of what was said. Beside them, where it was heard (the PC-audio app when only one is listened to), the wake word and its scores, the time, the transcript session, how the request ended and its transcript. A follow-up without the keyword is not recorded. A PC-audio activation is someone else's voice and words ([ADR 0044](adr/0044-voice-library.md)). The microphone's recordings hold whatever else it picked up, in the 5 s before the keyword too. Written 2 s after each activation, on a thread of its own. Nothing is sent anywhere; `tools/voice_library.py` exports training sets from it to a folder only you can open. | Until `audio.request_audio_max_gb` (5 GiB) is reached, then the oldest go first; `privacy.keep_days` does not expire it. `/forget all` and `jarvis forget --everything` delete it. |
 | Plugins | `<data_dir>/plugins/` (`data_dir` is in the config; never read or written by the file operations) | Only after you enable a plugin: the Git repositories of its marketplace and, for a plugin kept elsewhere, its own, as downloaded ([ADR 0027](adr/0027-skill-plugins.md)). Jarvis reads only their skills; the copy before the latest update stays beside as a hidden `.old` folder until the next one. The folder is not private data of yours; remove it with `jarvis plugins uninstall` and deleting the folder. | Until `jarvis plugins uninstall`. |
+| Web verification | `state/jarvis/checks/<session>.json` inside one profile, mode 0600 | Up to 64 KiB per chat for the last run, including hashed action receipts, file and build revisions, bounded observations and remaining failures. The worker keeps up to 4 MiB of earlier file contents for undo in memory during a turn. Neither these bytes nor private preview screenshots are workspace files or shared artifacts. | Until the next run replaces the record or you delete the chat. Unresolved checks can carry over. |
+| Web chat queue | `queues/<profile>.json` in the web chat service's state folder (`--state-dir`), outside the profile's workspace, mode 0600 | Only after a signed-in profile queues a message ([ADR 0055](adr/0055-webchat-queue-on-the-server.md)): each waiting message's words, its chat, how its reply is made (speech, audio format, thinking effort, whether the sender is the owner) and when it was queued, up to 20 per chat and 40 per profile. The browser session that queued it is never written. | Until it is sent, removed or its chat is deleted. Signing out of the browser that queued it deletes it, and signing out of any browser deletes what a restart left with no known browser. Revoking the profile deletes the whole file. The file is removed when the queue is empty. |
 | Speech test set | The folder `jarvis speech-test` was given (`speech-test` in the data folder by default), mode 0700, files 0600 | Only when you run `jarvis speech-test record`: each request you said as a WAV file, with the card, the words you confirmed or typed and its sound levels (`set.jsonl`). `score --out` writes what was heard to the file you name, mode 0600. Nothing is sent anywhere; delete the folder to remove it. | Until you delete the folder. |
 
-`privacy.keep_days` (default 30; `0` keeps it all) is how long the audit log, the conversations, the chat
+On the host, `privacy.keep_days` (default 30, `0` keeps it all) is how long the audit log, the conversations, the chat
 archive, T3 Code's sessions, the session transcripts, the typed history, the shown pictures, the output
 recordings and the wake clips are kept:
-what was last written longer ago is deleted when Jarvis starts (the voice service, the chat, `jarvis ask`
-or `jarvis acp`), and the audit log and the chat archive drop it again as they rotate and save. Age is
+what was last written longer ago is deleted when Jarvis starts (the voice service, the chat, `jarvisctl -p`
+or `jarvisctl acp`), and the audit log and the chat archive drop it again as they rotate and save. Age is
 checked at those moments, not continuously: a log left alone, with Jarvis not started, is not trimmed until
 the next start, and a file may outlast its days by as long as Jarvis was off. Every event in the audit log
 expires the same way, the update, Strata update and plugin status events included. Notes, reminders,
@@ -57,7 +90,8 @@ the words, since Jarvis needs them. [Configuration](configuration.md#privacy-wha
 has both keys.
 
 Audio is held in memory. Each request is written to a private temporary file for Voxtype to transcribe and
-deleted straight after. Captured PC-audio requests wait in RAM for transcription. Pausing or suspending
+deleted straight after, or sent to your own speech server ([What leaves your PC](#what-leaves-your-pc)).
+Captured PC-audio requests wait in RAM for transcription. Pausing or suspending
 clears that queue.
 Wake clips are the exception you choose: `audio.keep_wake_clips` is off by default, and on, it saves what the
 microphone heard in about the 3 s before and the second after each wake, and about 2 s around each of up to three earlier tries that fell short of the score. That includes whatever your speakers
@@ -72,14 +106,15 @@ after it and the words Jarvis made of it, until its size cap; see the table abov
 the requests heard in PC audio as text, marked as heard there.
 With PC audio on, what `pc_audio_listen` hears for you (up to a minute) is held in
 memory until it is transcribed, and written to such a temporary file only while Voxtype transcribes it. With
-`audio.pc_audio_recall_s` set (0, off, by default), the last that many seconds of PC audio (60 at most) are
+`audio.pc_audio_recall_s` set (10 by default; 0 is off), the last that many seconds of PC audio (60 at most) are
 also held in memory while a stream plays, each frame dropped as a newer one comes, so Jarvis can tell you what
-was just said. Nothing is held while Jarvis is paused or speaks, and a pause or the end of the stream drops it
+was just said. Nothing is held while Jarvis is paused, PC audio is muted or Jarvis speaks, and a pause, a mute
+or the end of the stream drops it
 ([ADR 0015](adr/0015-listen-to-pc-audio.md)). Separately, with PC audio on, the last 10 s of it are always held in
 memory the same way, so Jarvis can tell a voice your speakers played into the microphone from your own (#86).
 They are only compared with each request heard at the microphone, as numbers, once: never transcribed, written,
 read by the model or kept with the request. Silence is held in their place while Jarvis speaks with every output
-listened to; a pause or a suspend drops them, and they go about 10 s after the stream ends (a request echoing a
+listened to; a pause, a PC audio mute or a suspend drops them, and they go about 10 s after the stream ends (a request echoing a
 call's last words is still checked). A copy taken for a request goes once it is checked, or once it is 10 s old. The words heard are not kept in the
 remembered conversation after the request that heard them, even with `agent.memory_detail = "full"`; Jarvis's
 reply about them is remembered like every reply.
@@ -108,6 +143,15 @@ speaker. Export with Jarvis off for a snapshot between requests. The ZIP is a se
 it separately when you no longer need it.
 
 By default the model runs in the `jarvis-strata` service on `127.0.0.1` and model requests stay on this PC.
+With `audio.speech_server` set (off by default), every recording Jarvis transcribes goes to that machine of
+yours first: your requests, requests and listens in PC audio with other people's voices in them, the web
+chat's recordings and the sound of videos. The vocabulary hint, with your artist names, goes along. It travels
+inside Tailscale's encrypted link and nowhere else, and is transcribed here when the machine does not answer.
+The service Jarvis ships for it keeps no recording and no transcript ([speech-server.md](speech-server.md)).
+`tools/voice_clone.py` makes a voice from recordings on this PC and sends none of them; what it then speaks goes to
+that machine too, to check its words. New voice files include SHA-256 fingerprints of source WAVs to detect reuse during evaluation.
+The voices stay in `<data_dir>/voices/cloned/`, readable only by you,
+until you delete them: `jarvis forget` does not ([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)).
 With the Azure wake word on, the audio Jarvis listens to goes to a helper process on the PC that runs
 Microsoft's Speech SDK in a namespace with no network, so neither the audio nor the SDK's telemetry can go
 out over the network. It still runs as you, so it can read your files and local sockets; it only cannot
@@ -117,15 +161,20 @@ Jarvis sends no telemetry and checks for no updates.
 Browser chat ([ADR 0046](adr/0046-browser-chat-profiles.md), [setup](web-chat.md)) keeps each tester's
 records in their own profile, below the state directory the operator chooses. That covers a transcript
 of every chat, the images attached to it (re-encoded without their metadata, once, with the transcript),
-spoken requests with what Voxtype heard, and spoken replies. An image waits outside the profile until its
+spoken requests with what Voxtype heard, and a spoken recording of every reply, in each voice it
+was played in. An image waits outside the profile until its
 message is sent; one not sent within a day is deleted at the next upload or send, or when the service
 starts. It keeps a hash of their approved email, their Discord ID if they use Discord, a hash
 of their Google account ID if they use Google, their sign-in names and avatar addresses, and
 when they accepted the terms. Discord and Google verify sign-ins and supply those account
 details. Jarvis stores a hash of the browser’s sign-in token. New sessions expire 14 days
 after sign-in, or earlier if the tester signs out or their access is revoked. Their speech
-is transcribed and spoken on this PC. Web searches, pages Jarvis reads,
-and Spotify requests for connected accounts also reach outside services.
+is transcribed on this PC, or on the machine `audio.speech_server` names, and spoken on this PC. Speech is sent
+while it is said, and kept only once it is finished and holds words. With hands-free listening on, the
+browser itself listens for the wake word, with the model files it fetches from Jarvis and keeps:
+what is said before one is neither sent nor kept
+([ADR 0058](adr/0058-webchat-live-speech.md)). Web searches, pages Jarvis reads, and Spotify requests for
+connected accounts also reach outside services.
 
 The chat database keeps a bounded list of recent search result links and hashes of links
 admitted from the tester's own request so follow-up turns can read them. These records stay
@@ -139,6 +188,45 @@ chosen. `jarvis forget` and `jarvis archive` act on the profile in use, with one
 live, `jarvis forget`, the chat's `/forget all` and the days kept (`privacy.keep_days`) also delete the
 sandbox's session transcripts, and live reads the sandbox's transcripts back, each marked `(sandbox)`, as
 text from outside (what people heard in PC audio may have steered). The sandbox reads only its own.
+
+### CLI recovery
+
+`jarvis acp` keeps editor conversations separate from terminal sessions. The
+private files in `sessions/editor/` contain requests, answers and, by default,
+tool calls and results. These can include file text and command output.
+The client saves the effort, project identity, trust state and a digest specific to the server and
+device sign-in. A new login cannot reopen the old threads. The editor receives
+tool status, local paths, both versions of a file for edit review and command details.
+It may keep its own history.
+
+Opening a session prunes old editor conversations. `privacy.keep_days = 0`
+disables age expiry. `chat.archive_keep = 0` disables saving editor conversations
+and removes closed ones when a session opens. The client’s `jarvis archive` omits
+the editor folder. `jarvis forget --everything` and `jarvis uninstall --yes --purge-state`
+remove it. Closing a thread alone leaves its saved history in place.
+
+The client keeps private records in `sessions/recovery/` under its state folder.
+They can contain request text, progress, check results, paths of changed files and
+the previous bytes of files Jarvis edited. When the active record fills up, the client
+keeps hashes of earlier successful actions and the latest available undo record
+per file. It keeps unresolved actions in full. Once the smaller record is saved,
+Jarvis removes superseded copies that no remaining undo or action uses.
+The per-session budget is 16 MiB.
+The client removes files older than 24 hours when it next opens a runtime.
+`jarvis archive` omits this folder. `jarvis forget --everything` and
+`jarvis uninstall --yes --purge-state` remove it with the sessions.
+
+Preview measurements, page text, control names, browser errors and console messages can enter
+the conversation and reach the model gateway. In interactive CLI chat, opening
+or resizing a preview also sends a screenshot of the isolated viewport to the
+model. Jarvis can request another after interacting with the page. Visible
+content can include personal details, so use sample data in public assets.
+The browser runs with a fresh profile and has no access to desktop windows
+or browser sessions. The CLI strips image metadata and keeps screenshot bytes
+out of tool text and the audit log. Use `--read-only` or set `preview_open`
+to `"deny"` in the client's `[boundaries.classes]` to disable previews.
+The audit log’s version 1 tool outcomes contain categories, timing and a random
+attempt ID. Other audit events follow the configured text policy.
 
 ## What leaves your PC
 
@@ -168,10 +256,10 @@ With a Strata on this PC, `jarvis doctor` and `jarvis update` read Strata's sign
 GitHub releases (`strata update --check`), and `jarvis update --apply` downloads the newer engine or
 Control Strata offers. These requests carry nothing of Jarvis's.
 
-In coding mode the chat window asks GitHub, through your own `gh` login, for the CI runs of the branch checked out in
-the repository it was opened in (its `origin` on GitHub): `gh run list` with the repository's and the branch's names,
-every 60 s while the window is open. Nothing of Jarvis's goes with it, and it asks nothing outside coding mode. Set
-`chat.project_line = false` to turn it off.
+In a trusted GitHub checkout, the interactive terminal uses your installed `gh` to ask
+GitHub Actions about the current commit once a minute. The query includes the repository
+from `origin` and the commit ID. It sends no file contents or local test output. Set
+`chat.project_line = false` to turn off these checks. Resource readings stay on this computer.
 
 Plugins: while `plugins.enabled` is empty (the default) Jarvis contacts nothing for them. Once you enable
 one, `jarvis plugins install`, `jarvis plugins update` and `jarvis update --apply` (so the daily timer, when
@@ -198,31 +286,55 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   place you name; `geocoding-api.open-meteo.com` gets a place name to look up (your home's name once per
   run when no coordinates are set). The time here is read from this PC's clock and sends nothing.
 - **Web search**: your search goes to the SearXNG container on this PC, which passes it on, with no cookies
-  or account, to the public search engines its settings turn on (`deploy/searxng/settings.yml`: Yahoo, Yandex
-  and SearXNG's other defaults that still answer this PC). They see the search and your public IP address.
+  or account, to the public search engines its settings turn on (`deploy/searxng/settings.yml`: DuckDuckGo,
+  Yahoo, Yandex and SearXNG's other defaults, Google's programmable search among them). They see the search
+  and your public IP address; Wikipedia, Wikidata and OpenStreetMap also see `SEARXNG_CONTACT_URL` from
+  `deploy/searxng/.env`, which turns them on. Jarvis logs which engines answered each search, by name only. A search is never
+  sent when it holds something shaped like a key, a token or a card number; once text from outside (a page,
+  a search result, PC audio) is in the conversation, nor when it holds an e-mail address, a phone number, an
+  address on your network, the details you set in `[owner]`, or 20 characters or more of a long-term memory
+  word for word that your own words of the request don't hold ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md)).
 - **Web pages**: Jarvis opens only a page a search in the same conversation returned, or an address you wrote
   yourself in a request of the conversation, exactly as written (never one in a page, a file, or a long paste while Jarvis asks before acting),
   and only on a public address. Jarvis checks the PC's own addresses and connected networks before
   opening a connection. If it cannot read that information, it refuses the connection. The site sees
-  your IP address and a generic user agent.
+  your IP address and a generic user agent. A web search also reads its first two results' pages ahead
+  (`[research] read_ahead`, `0` turns it off), so those sites see a visit even when the page is not used.
+  A search the model asks to read its first results (`read`) opens those pages whatever that setting says.
 - **Pictures in the chat**: a picture search goes through SearXNG like a web search. A picture Jarvis shows
   is fetched from the site that holds it, which sees your IP address, and only when an image search or a
   read page in the same conversation offered it. The chat keeps the newest 50 shown pictures, 0600, in
   `~/.local/state/jarvis/chat-pictures/`; delete the folder to remove them.
+- **Markdown pages**: `web_read` asks a site for Markdown first (`Accept: text/markdown, text/html;q=0.9,
+  text/plain;q=0.8, application/json;q=0.5`). That header names no one and sends nothing about you; the site sees the same address,
+  IP address and generic user agent as for any read, and a site that has Markdown gives it instead of HTML.
+  Jarvis reads such a page's text as it is, and a page's structured data (JSON-LD, Next.js data) only
+  as data, never running it.
 - **The headless browser** (when agent-browser is installed; [ADR 0016](adr/0016-headless-browser.md)): it
   opens the same pages `web_read` may, and the links they show. Each site sees what any visit by Chrome shows
   it (your public IP address, the browser and what the page itself loads), and gets words only when Jarvis
   types them there, which it does without asking first. It carries none of your browsers' cookies or logins, uses a home folder of its
   own (never your Downloads), its own profile is deleted once it has ended, and it reaches nothing on this PC
-  or your network.
+  or your network. Where it is offered, a page `web_read` found no text on is also read once in a
+  browser of the same kind that closes right after, so that site sees a Chrome visit too.
 - **Reddit**: thread searches go through SearXNG the same way, with `site:reddit.com` added; the
-  `arctic-shift.photon-reddit.com` archive gets the ids of the threads Jarvis reads.
+  `arctic-shift.photon-reddit.com` archive gets the ids of the threads Jarvis reads, at most about two requests a
+  second, and a thread read in the last 30 minutes is answered from memory without asking it again.
 - **Downloads** (`media_download`): only from an address you wrote or said yourself in that request (never
   one in a page, a file, PC audio or a scheduled job). `yt-dlp` runs in a sandbox with no network of its own
   and none of your files, and reaches only public addresses on ports 80 and 443, through a proxy of the
   download's own. The site sees your public IP address and what `yt-dlp` sends, with none of your browsers'
   cookies or logins and none of your `yt-dlp` settings. The file goes into `~/Downloads`; the audit log
   holds the address like any tool call.
+- **Watching a video** (`watch_video`): a link is fetched the same way as a download, at 720p, from an
+  address you gave or a search listed, into a private folder that is removed when the call ends; a video
+  file on the PC is read where it is, only within the folders Jarvis may read. FFmpeg reads it with no
+  network at all. Its sound is transcribed on this PC by Voxtype, or on your own speech
+  server. A request
+  heard only in PC audio cannot start one without your grant. In the web chat, a signed-in profile can
+  have the PC watch a link or a video in its own workspace the same way.
+- **Pictures from the web** (`see_pictures`): the picture's site sees a request for it from your public IP
+  address, as when a page is read; the picture is read on this PC and not kept.
 
 Files Jarvis reads stay on the PC. Their text can go to the configured model. Nothing asks before an action
 ([ADR 0041](adr/0041-nothing-asks-before-an-action.md)), so while a file's text, or a shell command's output,
@@ -238,17 +350,19 @@ from ever running.
 
 ## Removing it
 
-- `jarvis forget --everything` deletes everything Jarvis kept about you in one go: the audit log, the
+- On the client, `jarvis forget --everything` immediately removes saved sessions,
+  history and the audit log. See [CLI recovery](#cli-recovery).
+- On the host, `jarvisctl forget --everything` deletes everything Jarvis kept about you in one go: the audit log, the
   conversations and the chat archive, T3 Code's sessions, the session transcripts, the typed history and shown pictures, the output
   recordings, the wake clips, the voice library, the diagnostic log files, notes, reminders, the persona, the lists of what Jarvis did, your Spotify login
-  (run `jarvis spotify-login` again) and what is in the model server's log, with every set-aside copy
+  (run `jarvisctl spotify-login` again) and what is in the model server's log, with every set-aside copy
   (`<file>.bad-<time>`) of these. It lists them, asks you to type
-  `forget everything`, and is refused while the voice service or a `jarvis run`, a chat window, a request
-  being answered (a `jarvis ask`, a `jarvis acp` request) or the model server runs: stop them first with
-  `jarvis stop`. A `jarvis acp` that is open but idle holds nothing Jarvis can see, so close it in T3 Code
+  `forget everything`, and is refused while the voice service or a `jarvisctl run`, a chat window, a request
+  being answered (a `jarvisctl -p`, a `jarvisctl acp` request) or the model server runs: stop them first with
+  `jarvisctl stop`. A `jarvisctl acp` that is open but idle holds nothing Jarvis can see, so close it in T3 Code
   first. It leaves your config, the model
   and voice files, Strata's key and the install, the files Jarvis made for you in its workspace, any ZIP you
-  exported with `jarvis archive`, and the systemd journal.
+  exported with `jarvisctl archive`, and the systemd journal.
 - Disable the update timer with `jarvis update --auto off` and stop Jarvis before removing the
   installation. The default installer puts the checkout and model assets under
   `~/.local/state/jarvis/`, alongside the saved state. Remove only the folders you want to delete.
@@ -258,3 +372,21 @@ from ever running.
 - `jarvis stop` stops both services; the units are in `~/.config/systemd/user/`.
 - `docker compose -f deploy/searxng/compose.yaml down` stops and removes the search container. While it runs
   it keeps engine caches in memory (`/tmp` in the container); they go with it.
+
+## CLI release checks
+
+Interactive chats request release metadata from the original Jarvis Web site on startup
+and hourly. The manual command `jarvis update` uses the same site. When a newer
+build is available the client requests its wheel. These requests do not include the
+gateway token, folder or chat. When you exit chat or run `jarvis update`,
+uv or pip may fetch dependencies from PyPI.
+Source checkouts and other non-interactive commands do not check for updates.
+
+## Local document tools
+
+The tester CLI processes supported PDF, Word and Excel files in the trusted
+folder. These tools return counts or status to the model. The original file
+stays local. Paths and values you type into chat or supply for creation and
+editing are still part of the conversation. File inspection through other
+tools can also expose content to the model. Pattern removal can miss values
+or remove unrelated matches. It does not certify anonymity.

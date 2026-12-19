@@ -1,6 +1,6 @@
 # Checking the shell operation's limits
 
-`pc_shell` (`src/jarvis/pc/shell.py`, `[shell]` in [configuration.md](../configuration.md)) depends on the
+`pc_shell` (`packages/jarvis-host/src/jarvis_host/pc/shell.py`, `[shell]` in [configuration.md](../configuration.md)) depends on the
 user's systemd manager and on `setpriv` for its limits. The unit tests use a fake runner, so these checks
 run the real one.
 

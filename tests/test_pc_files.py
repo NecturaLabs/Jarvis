@@ -7,6 +7,7 @@ import stat
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from typing import TypedDict, Unpack
@@ -17,10 +18,16 @@ from waiting import wait_until
 
 from jarvis.config import FilesConfig
 from jarvis.operations import ArgumentError, Operation, OperationError, Registry, validate_args
-from jarvis.pc import files as files_module
-from jarvis.pc import regexwork
-from jarvis.pc.files import Boundary, FileOps, FileRefusalError
+from jarvis.pictures import MAX_SIDE
 from jarvis.policy import Origin
+from jarvis_host.pc import files as files_module
+from jarvis_host.pc import regexwork
+from jarvis_host.pc.files import Boundary, FileOps, FileRefusalError
+
+# The roots Jarvis shipped before the whole PC became the default: most tests below are about a
+# narrow boundary, so they name it; `FilesConfig()` itself is held to "/" by its own tests.
+NARROW_ROOTS = ["~", "/usr/share/omarchy"], ["~/Documents"]
+NARROW = FilesConfig(read_roots=NARROW_ROOTS[0], write_roots=NARROW_ROOTS[1])
 
 
 @pytest.fixture
@@ -43,7 +50,9 @@ def _ops(
     protected: tuple[Path, ...] = (),
     **files: list[str],
 ) -> FileOps:
-    config = FilesConfig.model_validate(files)
+    config = FilesConfig.model_validate(
+        {"read_roots": NARROW_ROOTS[0], "write_roots": NARROW_ROOTS[1], **files}
+    )
     boundary = Boundary.of(config, home, protected=protected)
     return FileOps(boundary, max_chars=max_chars, part_chars=part_chars)
 
@@ -105,18 +114,37 @@ def test_an_absolute_path_inside_a_root_is_read(home: Path) -> None:
     assert "milk" in _read(_ops(home), str(home / "Documents" / "todo.md"))
 
 
-def test_omarchys_own_folder_is_readable_by_default_and_never_writable(home: Path) -> None:
-    boundary = Boundary.of(FilesConfig(), home)
+def test_the_whole_pc_is_the_default_but_secrets_hidden_files_and_system_folders_stay_shut(
+    home: Path,
+) -> None:
+    config = FilesConfig()
+    boundary = Boundary.of(config, home)
+
+    assert (config.read_roots, config.write_roots) == (["/"], ["/"])
+    assert boundary.readable("/etc/hostname")
+    assert boundary.writable("/data/notes.md")
+    for shut in ("~/.ssh/id_ed25519", "~/.bashrc", "/proc/self/status", "/sys/kernel", "/dev/null"):
+        with pytest.raises(FileRefusalError):
+            boundary.readable(shut.replace("~", str(home)))
+    for shut in ("~/.ssh/new_key", "~/.bashrc", "/proc/x", "/dev/x", "/run/x"):
+        with pytest.raises(FileRefusalError):
+            boundary.writable(shut.replace("~", str(home)))
+
+
+def test_omarchys_own_folder_is_readable_and_never_writable_in_the_narrow_roots(
+    home: Path,
+) -> None:
+    boundary = Boundary.of(NARROW, home)
     skill = "/usr/share/omarchy/default/agents/skills/omarchy/SKILL.md"
 
-    assert "/usr/share/omarchy" in FilesConfig().read_roots
+    assert "/usr/share/omarchy" in NARROW.read_roots
     assert str(boundary.readable(skill)) == os.path.realpath(skill)
     assert boundary.readable("/usr/share/omarchy", folder=True)
     with pytest.raises(FileRefusalError, match="outside the folders that may be written"):
         boundary.writable(skill)
     with pytest.raises(FileRefusalError, match="outside the folders that may be read"):
         boundary.readable("/usr/share/omarchy-other/file")
-    assert FilesConfig().write_roots == ["~/Documents"]
+    assert NARROW.write_roots == ["~/Documents"]
 
 
 @pytest.mark.parametrize(
@@ -191,7 +219,7 @@ def test_the_owner_can_add_to_what_is_never_read(home: Path) -> None:
     [
         "Documents/private",
         "~/Documents/private",
-        "{home}/Documents/private",  # ruff: ignore[missing-f-string-syntax] - formatted below
+        "{home}/Documents/private",  # ruff: ignore[possibly-missing-f-string-prefix] - formatted below
         "Documents/private/",
         "./Documents/private",
         "~/Documents/private/",
@@ -306,7 +334,7 @@ def test_a_large_picture_file_is_shrunk_for_the_model(home: Path) -> None:
     result = op.run(validate_args(op, {"path": "~/Documents/big.png"}))
 
     assert result.look is not None
-    assert max(result.look.width, result.look.height) <= 1568
+    assert max(result.look.width, result.look.height) <= MAX_SIDE
 
 
 def test_a_broken_picture_file_says_it_cannot_be_seen(home: Path) -> None:
@@ -1198,6 +1226,7 @@ def test_an_edit_changes_the_one_passage_and_keeps_the_rest_as_it_was(home: Path
     [
         ("- milk\n- eggs\n", "- tea", "does not contain"),
         ("- eggs\n- eggs\n", "- eggs", "2 times"),
+        ("aaa", "aa", "2 times"),
     ],
 )
 def test_an_edit_whose_passage_is_missing_or_not_unique_is_refused_before_it_runs(
@@ -1937,7 +1966,7 @@ def _agent_line(error: OperationError) -> str:
 def test_a_file_boundary_denial_is_refused_not_failed(home: Path, path: str) -> None:
     from jarvis.operations import OperationRefusedError  # ruff: ignore[import-outside-top-level]
 
-    boundary = Boundary.of(FilesConfig(), home)
+    boundary = Boundary.of(NARROW, home)
 
     with pytest.raises(FileRefusalError) as caught:
         boundary.readable(path.replace("~", str(home)))
@@ -1949,7 +1978,7 @@ def test_a_file_boundary_denial_is_refused_not_failed(home: Path, path: str) -> 
 
 
 def test_a_write_outside_the_write_folders_is_refused_not_failed(home: Path) -> None:
-    boundary = Boundary.of(FilesConfig(), home)
+    boundary = Boundary.of(NARROW, home)
 
     with pytest.raises(FileRefusalError) as caught:
         boundary.writable("/etc/hostname")
@@ -2005,3 +2034,44 @@ def test_append_refuses_utf16_beyond_validation_limit(
     with pytest.raises(FileRefusalError, match="too large"):
         _write(_ops(home), "~/Documents/long.md", "more", mode="append")
     assert path.read_bytes() == original
+
+
+def test_the_reads_run_beside_each_other_and_the_write_alone(home: Path) -> None:
+    ops = _ops(home)
+
+    assert [_op(ops, n).concurrent for n in ("list_dir", "read_file", "search_files")] == [
+        True,
+        True,
+        True,
+    ]
+    assert not _op(ops, "write_file").concurrent
+
+
+def test_reads_run_at_once_each_give_their_own_file(home: Path) -> None:
+    ops = _ops(home)
+    names = [f"note{n}.txt" for n in range(8)]
+    for n, name in enumerate(names):
+        (home / "Documents" / name).write_text(f"note number {n}\n", encoding="utf-8")
+
+    with ThreadPoolExecutor(8) as pool:
+        texts = list(pool.map(lambda name: _read(ops, f"~/Documents/{name}"), names))
+
+    assert all(f"note number {n}" in text for n, text in enumerate(texts))
+
+
+def test_replacement_rechecks_after_filling_temporary_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = home / "Documents" / "todo.md"
+    op, bound = _bound_replace(home)
+    original = os.fsync
+
+    def competing(fd: int) -> None:
+        original(fd)
+        target.write_bytes(b"newer")
+
+    monkeypatch.setattr(os, "fsync", competing)
+    with pytest.raises(OperationError, match="changed"):
+        op.run(bound)
+    assert target.read_bytes() == b"newer"
+    assert list(target.parent.iterdir()) == [target]

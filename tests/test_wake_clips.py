@@ -34,11 +34,20 @@ from test_voice import (
     until,
 )
 
-from jarvis import audio, modes, paths, wakeclips
-from jarvis.audio import FRAME, RATE, AudioError, Detection, FallbackWake, MicPausedError, WakeWord
+from jarvis import paths
 from jarvis.policy import Origin
-from jarvis.voice import FRAME_S, PcListener, State, VoiceLoop
-from jarvis.wakeclips import AFTER_FRAMES, KEPT, MAX_PENDING, WakeClips
+from jarvis_host import audio, modes, wakeclips
+from jarvis_host.audio import (
+    FRAME,
+    RATE,
+    AudioError,
+    Detection,
+    FallbackWake,
+    MicPausedError,
+    WakeWord,
+)
+from jarvis_host.voice import FRAME_S, PcListener, State, VoiceLoop
+from jarvis_host.wakeclips import AFTER_FRAMES, KEPT, MAX_PENDING, WakeClips
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -47,8 +56,8 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis.agent import Hooks
-    from jarvis.audio import AzureWake
     from jarvis.config import AudioConfig
+    from jarvis_host.audio import AzureWake
 
 # A request that ends on 0.7 s of silence, so a second of microphone follows the wake.
 END = CFG.model_copy(update={"end_silence_s": 0.7})
@@ -245,7 +254,7 @@ def test_a_microphone_wake_keeps_a_private_wav_and_what_is_known_of_it(
     assert stat.S_IMODE(wav.with_suffix(".json").stat().st_mode) == 0o600
     heard_at = datetime.fromisoformat(cast("str", about.pop("time")))
     assert heard_at.utcoffset() == timedelta(0)
-    assert before <= heard_at <= datetime.now(UTC)
+    assert before <= heard_at.astimezone(UTC) <= datetime.now(UTC)
     assert about == {
         "wake_word": "hey_jarvis",
         "score": 0.9,
@@ -844,7 +853,7 @@ def test_a_folder_that_cannot_be_written_never_stops_the_loop(
     clips = WakeClips(blocker, settle_s=0)
     agent = Agent()
 
-    with caplog.at_level(logging.ERROR, logger="jarvis.wakeclips"):
+    with caplog.at_level(logging.ERROR, logger="jarvis_host.wakeclips"):
         _run(_loop(detector(), Mic(*ASKED, *ALONE), clips, agent=agent), clips)
 
     assert len(agent.calls) == 1

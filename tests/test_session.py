@@ -11,9 +11,7 @@ import pytest
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import memory, paths
-from jarvis.activity import VOICE_VIA
 from jarvis.agent import Agent, Hooks, Limits
-from jarvis.app import chat_memory_file, shared_turns
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.memory import (
@@ -28,7 +26,9 @@ from jarvis.memory import (
 )
 from jarvis.operations import Operation, Registry, Result, current_request
 from jarvis.policy import Origin
-from jarvis.session import Session, SessionBusyError
+from jarvis_host.activity import VOICE_VIA
+from jarvis_host.app import chat_memory_file, shared_turns
+from jarvis_host.session import Session, SessionBusyError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -343,7 +343,7 @@ def test_a_page_read_by_voice_marks_an_action_in_the_chat_as_after_outside_text(
 def test_a_request_is_answered_while_the_other_side_holds_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jarvis.session.LOCK_WAIT_S", 0.05)
+    monkeypatch.setattr("jarvis_host.session.LOCK_WAIT_S", 0.05)
     path = tmp_path / "conversation.json"
     voice = _agent(ScriptedModel([say("Hi."), say("Again.")]), path, "voice")
     fd = os.open(tmp_path / "conversation.json.lock", os.O_RDWR | os.O_CREAT, 0o600)

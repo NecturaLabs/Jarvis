@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from jarvis import cliout, config, paths
-from jarvis.cli import main
 from jarvis.longterm.store import MemoryStore
+from jarvis_host.cli import main
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -469,3 +469,6 @@ def test_an_agent_must_say_yes_to_forget_since_nobody_can_be_asked(
     assert refused["ok"] is False
     assert "--yes" in " ".join(refused["errors"])
     assert done == {"command": "memory", "ok": True, "exit": 0, "forgotten": [1], "count": 0}
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

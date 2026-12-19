@@ -7,8 +7,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis.app import channel_limits, channel_registry
-from jarvis.audio import Speaker
 from jarvis.config import Config
 from jarvis.operations import (
     OperationError,
@@ -16,7 +14,9 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.recording import OutputRecorder
+from jarvis_host.app import channel_limits, channel_registry
+from jarvis_host.audio import Speaker
+from jarvis_host.recording import OutputRecorder
 
 if TYPE_CHECKING:
     from pathlib import Path

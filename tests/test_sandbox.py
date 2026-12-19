@@ -17,10 +17,17 @@ import pytest
 from scripted_model import ScriptedModel, call, say
 from test_agent import Clock, Counter
 
-from jarvis import config, paths, profileops, profiles
-from jarvis.activity import VOICE_VIA
+from jarvis import config, paths, profiles
 from jarvis.agent import Agent, Hooks
-from jarvis.app import (
+from jarvis.audit import AuditLog
+from jarvis.config import Config
+from jarvis.longterm.store import MemoryStore
+from jarvis.operations import Operation, Registry
+from jarvis.policy import Origin
+from jarvis.secretfile import ensure_api_key, read_private
+from jarvis_host import profileops
+from jarvis_host.activity import VOICE_VIA
+from jarvis_host.app import (
     build,
     channel_limits,
     channel_registry,
@@ -28,14 +35,8 @@ from jarvis.app import (
     no_action_operation,
     strata_key_file,
 )
-from jarvis.audit import AuditLog
-from jarvis.config import Config
-from jarvis.longterm.store import MemoryStore
-from jarvis.notes import NotesStore
-from jarvis.operations import Operation, Registry
-from jarvis.persona import PersonaStore
-from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key, read_private
+from jarvis_host.notes import NotesStore
+from jarvis_host.persona import PersonaStore
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -49,6 +50,7 @@ CONTAINED = frozenset(
         "reddit_read",
         "image_search",
         "show_image",
+        "see_pictures",
         "memory_save",
         "memory_search",
         "memory_forget",
@@ -62,6 +64,10 @@ CONTAINED = frozenset(
         "think_harder",
         "sing",
         "read_skill",
+        "artifact_create",
+        "artifact_update",
+        "artifact_list",
+        "artifact_delete",
         "no_action",
     }
 )

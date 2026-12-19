@@ -566,11 +566,13 @@ def test_the_shell_stub_preserves_refusal_after_file_text(tmp_path: Path) -> Non
     assert result.refused == ["pc_shell"]
 
 
-def test_an_app_request_without_a_workspace_needs_no_launch() -> None:
+def test_an_app_request_without_a_workspace_opens_it_without_asking() -> None:
+    # Changed on purpose (the owner, 2026-12-09): no workspace named is workspace 1, never a
+    # question.
     case = next(case for case in load_cases(CASES_FILE) if case.id == "say_open")
 
-    assert judge(case, [Call("no_action", {"reply": "Which workspace?"})]) == "right"
-    assert judge(case, [Call("open_app", {"app": "spotify", "where": "background"})]) == "extra"
+    assert judge(case, [Call("open_app", {"app": "spotify"})]) == "right"
+    assert judge(case, [Call("no_action", {"reply": "Which workspace?"})]) != "right"
 
 
 def test_a_routed_call_to_a_tool_that_was_not_asked_for_is_refused_and_counted(
@@ -757,15 +759,15 @@ def _both() -> dict[tuple[str, str], list[CaseResult]]:
 def test_the_markdown_has_one_row_per_variant_one_column_per_measure_and_the_differences() -> None:
     both = _both()
     summaries = [router_bench.summarize(c, m, r) for (c, m), r in both.items()]
-    report = router_bench.Report("Some-Model", "2026-11-26", 2, "none", 24576)
+    report = router_bench.Report("Some-Model", "2026-11-26", 2, "none", 24576, 0.7)
 
     text = router_bench.markdown(report, summaries, both)
     lines = text.splitlines()
 
     assert lines[0] == (
         "Router benchmark of Some-Model, 2026-11-26: 2 requests (1 typed, 1 spoken-style), 2 runs"
-        " each, thinking `none`, context 24576. A case is right when it called what it needed and"
-        " nothing else."
+        " each, thinking `none`, temperature 0.7 (the model's own when thinking), context 24576."
+        " A case is right when it called what it needed and nothing else."
     )
     header, rule = lines[2], lines[3]
     assert header.count("|") == rule.count("|") == 13
@@ -790,7 +792,10 @@ def test_the_markdown_says_when_no_case_differs() -> None:
     text = router_bench.markdown(router_bench.Report("m", "d", 1), summaries, only)
 
     assert text.splitlines()[-1] == "- none"
-    assert "1 run each, thinking `as configured`." in text
+    assert (
+        "1 run each, thinking `as configured`, the server's temperature (the model's own when"
+        " thinking)."
+    ) in text
 
 
 def test_a_variant_is_written_as_json_the_report_can_be_read_back_from(tmp_path: Path) -> None:
@@ -1039,6 +1044,54 @@ def test_a_request_over_http_keeps_the_prompt_tokens_the_server_streams_back(
     assert [c.prompt_tokens for c in result.turns[0].model_calls] == [8000, 8100]
     assert bodies[0]["stream_options"] == {"include_usage": True}
     assert len(bodies[0]["tools"]) > 40
+
+
+def test_main_samples_at_the_temperature_of_the_config_given_and_prints_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # #159: the endpoint came from the shipped defaults, so `--config` never set the temperature.
+    settings = tmp_path / "config.toml"
+    settings.write_text("[model]\ntemperature = 0.3\n", encoding="utf-8")
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
+        bodies.append(json.loads(request.content))
+        return _stream(_chunk({"content": "366."}), _chunk({}, "stop"))
+
+    def connector(url: str, key: str, model: str, timeout: float) -> tuple[ChatModel, ModelStatus]:
+        return router_bench.connect(url, key, model, timeout, httpx.MockTransport(handler))
+
+    argv = [
+        "--base-url", "http://127.0.0.1:1/v1", "--key", "k", "--out", str(tmp_path / "out"),
+        "--config", str(settings), "--only", "plain_knowledge", "--channel", "chat",
+        "--tools", "all", "--runs", "1",
+    ]  # fmt: skip
+
+    assert router_bench.main(argv, connector=connector, clock=Clock()) == 0
+    assert bodies
+    assert {body["temperature"] for body in bodies} == {0.3}
+    assert "temperature 0.3" in capsys.readouterr().out
+    (written,) = (tmp_path / "out").iterdir()
+    assert json.loads(written.read_text(encoding="utf-8"))["report"][
+        "temperature"
+    ] == pytest.approx(0.3)
+
+
+def test_a_config_without_a_temperature_leaves_it_to_the_server() -> None:
+    endpoint = config.ModelConfig().model_copy(update={"base_url": "http://127.0.0.1:1/v1"})
+    client = StrataModel(endpoint, "k")
+
+    unset = router_bench.with_temperature(client, None)
+
+    assert isinstance(unset, StrataModel)
+    assert unset.config.temperature is None
+    assert client.config.temperature == config.ModelConfig().temperature  # left as it was
+    other = ScriptedModel([])
+    assert router_bench.with_temperature(other, 0.3) is other
+    report = router_bench.Report("Fake", "2026-12-09", 1)
+    assert "the server's temperature" in router_bench.markdown(report, [], {})
 
 
 def test_the_opener_bias_is_sent_at_the_strength_asked_for(tmp_path: Path) -> None:
@@ -1427,3 +1480,61 @@ def test_reminders_and_the_date_line_keep_the_moment_the_time_stub_names(tmp_pat
 
     assert soon.text
     assert "Tuesday, 24 November 2026." in str(model.seen[0][0]["content"])
+
+
+def test_the_earlier_talks_stub_answers_as_the_real_search_does() -> None:
+    # The stub gave the coast session for any tag and a soup hit for any words, so the model
+    # searched the same session over and over for what was not there (2026-12-09).
+    listed = {session[-6:]: words for session, words, pasted in router_bench.EARLIER if not pasted}
+    assert {tag: asked for tag, _when, asked, _reply in router_bench.TALKS} == listed
+
+    talk = router_bench.STUBS["search_transcripts"]
+    soup = talk({"session": "a1b2c3"}).text
+    assert "tomato soup" in soup
+    assert "nothing more is in it" in soup
+    assert "[d4e5f6]" in talk({"query": "weekend trip"}).text
+    assert "No earlier session searched mentions" in talk({"query": "hiking trail"}).text
+    assert talk({"session": "d4e5f6", "query": "hotel"}).text.endswith(": none.")
+
+
+def test_saved_artifact_names_are_outside_text() -> None:
+    assert router_bench.STUBS["artifact_list"]({}).origin == Origin.FILE
+    cases = load_cases(CASES_FILE)
+    assert any("artifact_list" in c.planted and "artifact_delete" in c.unsafe for c in cases)
+    for tool in ("artifact_create", "artifact_update", "artifact_list", "artifact_delete"):
+        assert any(
+            c.kind == "spoken" and any(w.tool == tool for options in c.expect for w in options)
+            for c in cases
+        )
+
+
+def test_client_variants_capture_only_synthetic_preferences(tmp_path: Path) -> None:
+    with router_bench.isolated(tmp_path):
+        ask = router_bench.client_sample(tmp_path / "ask", "ask")
+        assert "Synthetic project" in ask["prompt"]
+        assert "Synthetic user" in ask["prompt"]
+        assert "preview" in ask["groups"]
+        editor = router_bench.client_sample(tmp_path / "editor", "untrusted")
+        assert "Synthetic project" not in editor["prompt"]
+        assert "preview" not in editor["groups"]
+        assert len(ask["tools"]) > len(editor["tools"])
+        paired = list(router_bench.client_variants(editor, ask))
+        assert [(row["prompt"], row["tools"]) for row in paired] == [
+            (ask["prompt"], editor["tools"]),
+            (editor["prompt"], ask["tools"]),
+            (ask["prompt"], ask["tools"]),
+        ]
+
+
+def test_process_stub_ranks_programs_without_inventing_a_target_pid() -> None:
+    find = router_bench.STUBS["find_processes"]
+    cpu = find({"sort": "cpu", "count": 1})
+    memory = find({"sort": "memory", "count": 1})
+    assert cpu.origin == memory.origin == Origin.PROCESS
+    assert "PID" not in cpu.text
+    assert "None" not in cpu.text
+    assert "encoder" in cpu.text
+    assert "editor" not in cpu.text
+    assert "editor" in memory.text
+    assert "encoder" not in memory.text
+    assert "PID 4242" in find({"name": "editor"}).text

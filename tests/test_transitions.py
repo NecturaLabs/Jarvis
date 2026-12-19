@@ -18,22 +18,22 @@ import httpx
 import pytest
 from strata_fixture import engine_run_config
 
-from jarvis import cli, control, services, voice
 from jarvis.agent import MODEL_DOWN, MODEL_MISSING, Agent, Hooks
-from jarvis.app import no_action_operation, strata_model
 from jarvis.audit import AuditLog
-from jarvis.cli import lifecycle as cli_lifecycle
-from jarvis.cli import run as cli_run
-from jarvis.cli import status as cli_status
 from jarvis.config import Config, ModelConfig, StrataConfig
 from jarvis.model import ModelMissingError, StrataModel
 from jarvis.operations import Registry
+from jarvis_host import cli, control, services, voice
+from jarvis_host.app import no_action_operation, strata_model
+from jarvis_host.cli import lifecycle as cli_lifecycle
+from jarvis_host.cli import run as cli_run
+from jarvis_host.cli import status as cli_status
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from jarvis.audio import VoxtypeWatch
-    from jarvis.voice import VoiceLoop
+    from jarvis_host.audio import VoxtypeWatch
+    from jarvis_host.voice import VoiceLoop
 
 HI: list[dict[str, Any]] = [{"role": "user", "content": "hi"}]
 NO_TOOLS: list[dict[str, Any]] = []
@@ -84,7 +84,7 @@ class Model:
         self.unloads += 1
         return self.accepts
 
-    def warm(self, *, keep_going: Callable[[], bool] = lambda: True) -> bool:  # ruff: ignore[unused-method-argument] - the fake never retries
+    def warm(self, *, keep_going: Callable[[], bool] = lambda: True) -> bool:  # ruff: ignore[unused-method-parameter] - the fake never retries
         self.warms += 1
         return self.accepts
 
@@ -265,6 +265,7 @@ def test_pause_with_the_model_drive_missing_still_lets_go_of_the_microphone() ->
         "paused": True,
         "model": "missing",
         "profile": "live",
+        "mode": "normal",
     }
 
 
@@ -282,6 +283,7 @@ def test_resume_with_the_model_drive_missing_listens_again_and_asks_for_the_mode
         "paused": False,
         "model": "missing",
         "profile": "live",
+        "mode": "normal",
     }
 
 
@@ -292,7 +294,7 @@ def test_after_a_suspend_a_missing_model_drive_is_logged_and_nothing_is_loaded(
     model, later = Model(None, drive_missing=True), Later()
     controls = control.Controls(Loop(), Mic(), model, background=later)
 
-    with caplog.at_level(logging.INFO, logger="jarvis.control"):
+    with caplog.at_level(logging.INFO, logger="jarvis_host.control"):
         controls.after_sleep()
         later.run()
 
@@ -466,7 +468,7 @@ def test_a_run_that_cannot_serve_the_control_socket_still_listens(
     try:
         handler = control.Controls(Loop(), Mic(), Model(), background=Later())
 
-        with caplog.at_level(logging.WARNING, logger="jarvis.cli"):
+        with caplog.at_level(logging.WARNING, logger="jarvis_host.cli"):
             newer = cli_run._serve_controls(handler, AuditLog(None))  # the run's own helper
 
         assert [m for m in caplog.messages if m.startswith("no control socket")]

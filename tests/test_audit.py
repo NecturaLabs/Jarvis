@@ -544,7 +544,7 @@ def test_a_secret_is_masked_before_it_is_digested() -> None:
 
 # --- digest mode cannot silently leak ---------------------------------------------------------
 
-SOURCE = pathlib.Path(__file__).resolve().parent.parent / "src" / "jarvis"
+SOURCE = pathlib.Path(__file__).resolve().parent.parent / "packages"
 # The writers that build an `AuditLog` without `privacy`, by (file, function), and the files whose
 # events they write: none of those events carries words, so digest mode and the days kept lose
 # nothing here (the days kept still apply to them when Jarvis starts).
@@ -554,6 +554,7 @@ NO_PRIVACY = {
     ("run.py", "_back_when_idle"): ("strataguard.py",),
     ("profiles.py", "audit_files"): ("profiles.py",),
     ("memories.py", "forget"): ("webchat/memories.py",),  # the forgotten numbers, never the words
+    ("memories.py", "forget_notes"): ("webchat/memories.py",),  # the numbers, never the words
 }
 
 
@@ -594,7 +595,7 @@ def test_the_writers_without_the_privacy_setting_record_no_words() -> None:
     words = {*audit.TEXT_FIELDS, audit.ARGS_FIELD}
     for files in set(NO_PRIVACY.values()):
         for name in files:
-            for call, function in _enclosing_calls(SOURCE / name, "record"):
+            for call, function in _enclosing_calls(next(SOURCE.rglob(name)), "record"):
                 keywords = {keyword.arg for keyword in call.keywords}
                 assert None not in keywords, (name, function, "record(**fields) could hide words")
                 assert not keywords & words, (name, function, keywords & words)

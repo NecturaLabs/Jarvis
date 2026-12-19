@@ -14,7 +14,12 @@ from test_agent import Clock, Counter
 
 from jarvis import paths, profiles
 from jarvis.agent import Agent, Hooks
-from jarvis.app import (
+from jarvis.audit import AuditLog
+from jarvis.config import Config
+from jarvis.operations import Operation, Registry
+from jarvis.policy import Origin
+from jarvis.secretfile import ensure_api_key
+from jarvis_host.app import (
     channel_limits,
     channel_registry,
     files_boundary,
@@ -22,12 +27,7 @@ from jarvis.app import (
     strata_key_file,
     system_prompt,
 )
-from jarvis.audit import AuditLog
-from jarvis.config import Config
-from jarvis.operations import Operation, Registry
-from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key
-from jarvis.skills import values_for
+from jarvis_host.skills import values_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -265,7 +265,7 @@ def test_the_owner_writes_and_reads_a_file_in_the_sandbox_workspace(sandbox: Non
 def test_in_live_the_file_boundary_is_as_configured() -> None:
     boundary = files_boundary(Config())
 
-    assert Path.home() in boundary.read_roots
+    assert boundary.read_roots[0] == Path("/")  # the whole PC, the shipped default
     assert boundary.workspace is not None
 
 

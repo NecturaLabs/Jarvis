@@ -16,23 +16,23 @@ from PIL import Image
 from test_pictures import claimed_png
 from waiting import settle, wait_until
 
-from jarvis import acp, acpstore, cli, t3push
-from jarvis.acp import AcpServer, StartError
 from jarvis.agent import Hooks, Progress
-from jarvis.announce import Announcement
-from jarvis.cli import frontends as cli_frontends
 from jarvis.jsonutil import obj
 from jarvis.paths import strata_key_file
 from jarvis.secretfile import ensure_api_key
-from jarvis.t3push import Delivery, T3Push
 from jarvis.todos import Status, Todo, TodoList
+from jarvis_host import acp, acpstore, cli, t3push
+from jarvis_host.acp import AcpServer, StartError
+from jarvis_host.announce import Announcement
+from jarvis_host.cli import frontends as cli_frontends
+from jarvis_host.t3push import Delivery, T3Push
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
     from pathlib import Path
 
-    from jarvis.acp import _Run, _Session  # writer test seam
     from jarvis.pictures import Picture
+    from jarvis_host.acp import _Run, _Session  # writer test seam
 
 WAIT_S = 10.0
 
@@ -1469,7 +1469,7 @@ def test_the_command_serves_the_protocol_on_its_own_output_only(tmp_path: Path) 
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
         {"jsonrpc": "2.0", "id": 2, "method": "nope", "params": {}},
     ]
-    code = "import sys; from jarvis.cli import main; sys.exit(main(['acp']))"
+    code = "import sys; from jarvis_host.cli import main; sys.exit(main(['acp']))"
 
     done = subprocess.run(
         [sys.executable, "-I", "-c", code],
@@ -1491,7 +1491,7 @@ def test_the_command_serves_the_protocol_on_its_own_output_only(tmp_path: Path) 
 
 def test_the_command_drops_a_marked_untagged_prompt_with_the_default_config(tmp_path: Path) -> None:
     ensure_api_key(strata_key_file())  # a session can be built; the model is never reached
-    code = "import sys; from jarvis.cli import main; sys.exit(main(['acp']))"
+    code = "import sys; from jarvis_host.cli import main; sys.exit(main(['acp']))"
 
     with subprocess.Popen(
         [sys.executable, "-I", "-c", code],
@@ -2308,3 +2308,19 @@ def test_a_kept_sessions_settings_in_the_format_before_versions_still_load(tmp_p
     loaded = acp.kept_meta_file(tmp_path, "jarvis-0123456789ab").read()
 
     assert loaded == {"model": "local", "effort": "high", "at": 1796000000.0, "version": 1}
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")
+
+
+def test_acp_short_names_and_effort_capitalization() -> None:
+    assert (
+        acp.ModelChoice("normal", "Example4 Tri Teacher V3", "General", "low").name == "Example 4"
+    )
+    assert (
+        acp.ModelChoice("coding", "CodeModel-3.5-30B-Instruct", "Code", "high").name
+        == "CodeModel 3.5"
+    )
+    assert acp.ModelChoice("normal", "example-model-a", "General", "low").name == "example-model-a"
+    assert acp.effort_label("extra high") == "Extra High"
+    assert acp.effort_label("xhigh") == "Extra High"

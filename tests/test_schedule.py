@@ -12,7 +12,7 @@ import pytest
 
 from jarvis.operations import ArgumentError, OperationError, Result, request_scope, validate_args
 from jarvis.policy import Origin
-from jarvis.schedule import (
+from jarvis_host.schedule import (
     LATE_REMINDER_S,
     LATE_S,
     MAX_JOBS,
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from jarvis.schedule import Outcome
+    from jarvis_host.schedule import Outcome
 
 LONDON = ZoneInfo("Europe/London")
 pytestmark = pytest.mark.usefixtures("london")
