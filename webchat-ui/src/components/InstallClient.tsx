@@ -3,7 +3,7 @@ import { Check, CodeXml, Copy, SquareTerminal } from "lucide-react";
 import { useReplyCopy } from "@/components/ReplyActions";
 import { API } from "@/lib/api";
 
-const RUST_INSTALL = "cargo install --locked --git https://github.com/NecturaLabs/Jarvis.git --rev 21983ed9eabfeef347b638c3e904a440377e41f5 jarvis-rs";
+const RUST_INSTALL = "cargo install --locked --git https://github.com/NecturaLabs/Jarvis.git --rev 02bf994285df5b38657a43e5b6b8417e960f643f jarvis-rs";
 
 const SITE = typeof document === "undefined" ? "" :
   document.querySelector<HTMLMetaElement>('meta[name="jarvis-install"]')?.content ?? "";
