@@ -199,6 +199,43 @@ pub(crate) enum Panel {
     Settings(Config),
 }
 
+pub(crate) fn format_elapsed(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!(
+            "{}h {}m {}s",
+            seconds / 3600,
+            (seconds % 3600) / 60,
+            seconds % 60
+        )
+    } else if seconds >= 60 {
+        format!("{}m {}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{seconds}s")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BusySlash {
+    ImmediateUi,
+    ImmediateWorker,
+    QueueAfterTurn,
+    Unknown,
+}
+
+fn busy_slash_kind(text: &str) -> BusySlash {
+    let cmd = text.split_whitespace().next().unwrap_or("");
+    match cmd {
+        "/help" | "/config" | "/options" | "/steps" | "/exit" | "/quit" => BusySlash::ImmediateUi,
+        "/rename" if text.trim() == "/rename" => BusySlash::ImmediateUi,
+        "/status" | "/usage" | "/context" | "/recovery" | "/trust" | "/sources"
+        | "/time-format" | "/followups" | "/effort" | "/rename" | "/wake" | "/spotify" => {
+            BusySlash::ImmediateWorker
+        }
+        "/clear" | "/resume" | "/compact" | "/model" => BusySlash::QueueAfterTurn,
+        _ => BusySlash::Unknown,
+    }
+}
+
 pub(crate) struct Busy {
     pub start: Instant,
     pub changed: Instant,
@@ -224,14 +261,10 @@ impl Busy {
     }
     pub fn details(&self) -> String {
         let seconds = self.start.elapsed().as_secs();
-        let mut parts = vec![if seconds >= 60 {
-            format!("{}m {}s", seconds / 60, seconds % 60)
-        } else {
-            format!("{seconds}s")
-        }];
+        let mut parts = vec![format_elapsed(seconds)];
         let quiet = self.changed.elapsed().as_secs();
         if quiet >= 10 {
-            parts.push(format!("no update for {quiet}s"));
+            parts.push(format!("no update for {}", format_elapsed(quiet)));
         }
         if self.steps > 0 {
             parts.push(format!("step {}", self.steps));
@@ -526,7 +559,11 @@ impl App {
                     } else {
                         &shown
                     };
-                    self.history.push(Role::Info, &format!("↳ You · {label}"));
+                    if text.starts_with('/') {
+                        self.history.push(Role::Command, label);
+                    } else {
+                        self.history.push(Role::Info, &format!("↳ You · {label}"));
+                    }
                     self.remember(draft);
                 } else {
                     // Voice input has no corresponding editor draft.
@@ -652,7 +689,12 @@ impl App {
             self.data["status_text"] = Value::Null;
         }
         self.loading.push_back(cmd);
-        self.send(json!({"type":"submit","text":cmd}));
+        let kind = if self.busy.is_some() {
+            "busy_slash"
+        } else {
+            "submit"
+        };
+        self.send(json!({"type":kind,"text":cmd}));
     }
     pub fn act(&mut self, action: Action) {
         match action {
@@ -676,12 +718,24 @@ impl App {
             }
             Action::Step(i) => self.history.step(i),
             Action::Submit(cmd) => {
-                if cmd == "/model"
-                    && let Some(Panel::Settings(config)) = self.panel.take()
-                {
-                    self.model_config = Some(config);
+                if self.busy.is_some() {
+                    if busy_slash_kind(&cmd) == BusySlash::QueueAfterTurn {
+                        let mut queued = Draft::default();
+                        queued.insert(&cmd);
+                        self.send(json!({"type":"queue","text":cmd}));
+                        self.pending.push(("queue".into(), queued));
+                        self.say(&format!("Queued {cmd} for after this turn."));
+                    } else {
+                        self.send(json!({"type":"busy_slash","text":cmd}));
+                    }
+                } else {
+                    if cmd == "/model"
+                        && let Some(Panel::Settings(config)) = self.panel.take()
+                    {
+                        self.model_config = Some(config);
+                    }
+                    self.send(json!({"type":"submit","text":cmd}));
                 }
-                self.send(json!({"type":"submit","text":cmd}));
             }
             Action::Close => {}
         }
@@ -694,7 +748,11 @@ impl App {
             // Keep paste ownership so a shortened title cannot accidentally
             // make a large paste eligible for persistent input history.
             self.draft.replace(0..0, "/rename ");
-            self.submit();
+            if self.busy.is_some() {
+                self.busy_slash();
+            } else {
+                self.submit();
+            }
         } else {
             self.draft = Draft::default();
             self.edited();
@@ -783,6 +841,88 @@ impl App {
         }
         self.remember(draft);
     }
+    fn busy_slash(&mut self) -> bool {
+        self.complete(false);
+        let mut text = self.draft.expand();
+        if !text.starts_with('/') {
+            return false;
+        }
+        if self.draft.has_media() {
+            self.say("Send attachments with a chat message.");
+            return true;
+        }
+        if text == "/rename" {
+            self.renaming = true;
+            self.draft = Draft::default();
+            self.edited();
+            return true;
+        }
+        if let Some(arg) = text
+            .strip_prefix("/rename")
+            .and_then(|arg| arg.strip_prefix(char::is_whitespace))
+        {
+            let title = session_title(arg);
+            if title.is_empty() {
+                self.say("Enter a session name.");
+                return true;
+            }
+            text = format!("/rename {title}");
+        }
+        match busy_slash_kind(&text) {
+            BusySlash::QueueAfterTurn => {
+                if self.busy.as_ref().is_none_or(|b| b.cancelled) {
+                    return true;
+                }
+                let draft = std::mem::take(&mut self.draft);
+                self.edited();
+                self.send(json!({"type":"queue","text":text}));
+                self.pending.push(("queue".into(), draft));
+                true
+            }
+            BusySlash::ImmediateUi | BusySlash::ImmediateWorker | BusySlash::Unknown => {
+                let draft = std::mem::take(&mut self.draft);
+                let sanitized = masked(&text);
+                let shown = if sanitized == text && !text.starts_with("/rename ") {
+                    draft.text.trim()
+                } else {
+                    sanitized.as_str()
+                };
+                self.edited();
+                self.history.follow();
+                self.history.push(Role::Command, shown);
+                match text.as_str() {
+                    "/help" => {
+                        for (key, detail) in help_entries(&self.data) {
+                            self.history.help(key, detail);
+                        }
+                    }
+                    "/config" | "/options" => self.panel = Some(Panel::Settings(Config::new(1))),
+                    "/status" | "/usage" => {
+                        let tab = if text == "/status" { 0 } else { 2 };
+                        self.panel = Some(Panel::Settings(Config::new(tab)));
+                        self.fetch(if tab == 0 { "/status" } else { "/usage" });
+                    }
+                    "/steps" if self.history.steps.is_empty() => self
+                        .history
+                        .push(Role::Notice, "No tool results in the last turn."),
+                    "/steps" => {
+                        self.panel = Some(Panel::Choice(Picker::steps(
+                            self.history.steps.iter().map(|(s, _)| s.clone()).collect(),
+                        )))
+                    }
+                    "/exit" | "/quit" => self.quit(),
+                    _ if busy_slash_kind(&text) == BusySlash::Unknown => self
+                        .history
+                        .push(Role::Notice, "Unknown command. Use /help for commands."),
+                    _ => {
+                        self.send(json!({"type":"busy_slash","text":text}));
+                    }
+                }
+                self.remember(draft);
+                true
+            }
+        }
+    }
     fn can_follow(&self) -> bool {
         if self.draft.has_media() {
             return false;
@@ -852,7 +992,17 @@ impl App {
             return "Keep passwords out of chat".into();
         }
         if !self.can_follow() {
-            return "Command draft · send when idle".into();
+            let expanded = self.draft.expand();
+            if expanded.starts_with('/') {
+                return match busy_slash_kind(&expanded) {
+                    BusySlash::QueueAfterTurn => "ENTER queue after turn".into(),
+                    BusySlash::Unknown => "Unknown command".into(),
+                    BusySlash::ImmediateUi | BusySlash::ImmediateWorker => {
+                        "ENTER run command now".into()
+                    }
+                };
+            }
+            return "Shell command · send when idle".into();
         }
         let mode = field(&self.data, "while_working");
         let other = if mode == "steer" {
@@ -1000,6 +1150,13 @@ impl App {
                 return;
             }
             K::Char('q' | 's') if ctrl && busy => {
+                if code == K::Char('q')
+                    && self.draft.expand().starts_with('/')
+                    && busy_slash_kind(&self.draft.expand()) == BusySlash::QueueAfterTurn
+                {
+                    self.busy_slash();
+                    return;
+                }
                 self.followup(if code == K::Char('q') {
                     "queue"
                 } else if chord {
@@ -1020,11 +1177,15 @@ impl App {
                     self.draft.insert("\n");
                 } else {
                     if busy {
-                        self.followup(if field(&self.data, "while_working") == "queue" {
-                            "queue"
+                        if self.draft.expand().starts_with('/') {
+                            self.busy_slash();
                         } else {
-                            "steer"
-                        });
+                            self.followup(if field(&self.data, "while_working") == "queue" {
+                                "queue"
+                            } else {
+                                "steer"
+                            });
+                        }
                     } else {
                         self.submit();
                     }

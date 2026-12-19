@@ -14,7 +14,7 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
@@ -22,12 +22,50 @@ use std::{
     time::Instant,
 };
 
+#[derive(Clone, Default)]
+struct LiveSnapshot {
+    profile: Option<Profile>,
+    session_id: String,
+    title: String,
+    model: String,
+    selected: Option<String>,
+    gateway_server: String,
+    media_dir: Option<PathBuf>,
+    config_file: PathBuf,
+    audit_file: PathBuf,
+    context_report: String,
+    recovery: Value,
+    sources: Vec<String>,
+    effort: String,
+    wake_listening: bool,
+}
+
+impl LiveSnapshot {
+    fn sync(&mut self, rt: &Runtime, wake_listening: bool) {
+        self.profile = Some(rt.p.clone());
+        self.session_id = rt.conv.sid.clone();
+        self.title = field(&rt.conv.meta, "title").to_owned();
+        self.model = rt.model.clone();
+        self.selected = rt.selected.clone();
+        self.gateway_server = rt.gateway.server().to_owned();
+        self.media_dir = rt.conv.media_dir();
+        self.config_file = rt.p.config.join("config.toml");
+        self.audit_file = rt.p.state.join("audit.jsonl");
+        self.context_report = rt.context_report();
+        self.recovery = rt.local.recovery();
+        self.sources = rt.sources.clone();
+        self.effort = rt.effort.clone();
+        self.wake_listening = wake_listening;
+    }
+}
+
 struct Terminal {
     tx: Sender<Value>,
     rx: Receiver<Value>,
     cancel: Arc<AtomicBool>,
     pending: VecDeque<Value>,
     stopping: bool,
+    live: Arc<Mutex<LiveSnapshot>>,
     #[cfg(feature = "voice")]
     voice: crate::audio::Voice,
 }
@@ -78,6 +116,13 @@ impl Terminal {
         self.emit(json!({"type":"notice","text":msg.as_ref()}));
     }
     fn status(&mut self, rt: &Runtime, load: bool) {
+        #[cfg(feature = "voice")]
+        let wake_listening = self.voice.listening();
+        #[cfg(not(feature = "voice"))]
+        let wake_listening = false;
+        if let Ok(mut live) = self.live.lock() {
+            live.sync(rt, wake_listening);
+        }
         let mut data = json!({"type":"status","model":rt.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.conv.sid,
             "title":rt.conv.meta["title"],"context_pct":(rt.conv.token_estimate()*100/rt.context.max(1)).min(100),
             "time_format":rt.p.text("chat","time_format","12h"),"while_working":rt.p.text("chat","while_working","steer"),
@@ -238,6 +283,8 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     let (events, input) = mpsc::channel::<Value>();
     let (relay, rx) = mpsc::channel();
     let (tx, display) = mpsc::channel();
+    let live = Arc::new(Mutex::new(LiveSnapshot::default()));
+    let exiting = Arc::new(AtomicBool::new(false));
     let update_relay = relay.clone();
     let pending = jarvis_distribution::startup_update(move |build| {
         let _ = update_relay.send(json!({"type":"verified_update","target":format!("b{build}")}));
@@ -245,18 +292,37 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     #[cfg(feature = "voice")]
     let voice = crate::audio::Voice::new(!args.no_voice, relay.clone());
     let signal = cancel.clone();
+    let router_tx = tx.clone();
+    let router_live = Arc::clone(&live);
+    let router_exit = Arc::clone(&exiting);
     let router = thread::spawn(move || {
         for message in input {
-            if matches!(field(&message, "type"), "exit" | "interrupt" | "cancel") {
+            let kind = field(&message, "type");
+            if matches!(kind, "exit" | "interrupt" | "cancel") {
+                if kind == "exit" {
+                    router_exit.store(true, Ordering::Release);
+                }
                 signal.store(true, Ordering::Release);
+            }
+            if kind == "busy_slash" {
+                handle_busy_slash(
+                    field(&message, "text"),
+                    &router_live,
+                    &router_tx,
+                    &relay,
+                    &router_exit,
+                );
+                continue;
             }
             if relay.send(message).is_err() {
                 break;
             }
         }
+        router_exit.store(true, Ordering::Release);
         signal.store(true, Ordering::Release);
         let _ = relay.send(json!({"type":"exit"}));
     });
+    let worker_live = Arc::clone(&live);
     let worker = thread::spawn(move || -> Result<()> {
         let mut ui = Terminal {
             tx,
@@ -264,6 +330,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
             cancel,
             pending: VecDeque::new(),
             stopping: false,
+            live: worker_live,
             #[cfg(feature = "voice")]
             voice,
         };
@@ -292,6 +359,8 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         }
         if !trusted {
             ui.status(&rt, false);
+        } else if let Ok(mut snap) = ui.live.lock() {
+            snap.sync(&rt, false);
         }
         if resume.as_deref() == Some("") {
             slash(&mut rt, &mut ui, "/resume")?;
@@ -325,6 +394,212 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         }
     }
     Ok(Reply::message(0, ""))
+}
+
+fn handle_busy_slash(
+    text: &str,
+    live: &Arc<Mutex<LiveSnapshot>>,
+    tx: &Sender<Value>,
+    relay: &Sender<Value>,
+    exiting: &Arc<AtomicBool>,
+) {
+    let (cmd, arg) = text
+        .split_once(char::is_whitespace)
+        .map(|(k, v)| (k, v.trim()))
+        .unwrap_or((text, ""));
+    let Ok(snap) = live.lock().map(|g| g.clone()) else {
+        return;
+    };
+    let send_notice = |msg: String| {
+        let _ = tx.send(json!({"type":"notice","text":msg}));
+    };
+    match cmd {
+        "/context" => {
+            send_notice(if snap.context_report.is_empty() {
+                "Context report unavailable yet.".into()
+            } else {
+                snap.context_report
+            });
+        }
+        "/recovery" => {
+            let j = &snap.recovery;
+            if j["unresolved"].as_u64().unwrap_or(0) == 0 {
+                send_notice("No unresolved actions in this session.".into());
+            } else {
+                send_notice(format!(
+                    "Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Jarvis can inspect the result, clean up partial changes and retry as needed.",
+                    j["pending"],
+                    j["uncertain"],
+                    field(j, "summary")
+                ));
+            }
+        }
+        "/trust" => {
+            if let Some(p) = &snap.profile {
+                match storage::trust(p, None) {
+                    Ok(reply) => send_notice(reply.human),
+                    Err(err) => send_notice(storage::redacted(&err.to_string())),
+                }
+            }
+        }
+        "/sources" => {
+            if snap.sources.is_empty() {
+                send_notice("No read snapshots in the last turn.".into());
+            } else if arg.is_empty() {
+                let labels: Vec<_> = (1..=snap.sources.len()).map(|n| format!("S{n}")).collect();
+                send_notice(format!(
+                    "Read snapshots: {}. Use /sources S1 to inspect one.",
+                    labels.join(", ")
+                ));
+            } else {
+                let target = arg.trim_matches(['[', ']']).to_ascii_uppercase();
+                let found = target
+                    .strip_prefix('S')
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|i| snap.sources.get(i));
+                send_notice(
+                    found
+                        .map_or("Unavailable reference.", String::as_str)
+                        .into(),
+                );
+            }
+        }
+        "/effort" | "/time-format" | "/followups" => {
+            let Some(mut p) = snap.profile.clone() else {
+                return;
+            };
+            let (section, key, choices) = match cmd {
+                "/effort" => ("client", "effort", &["none", "low", "medium", "high"][..]),
+                "/time-format" => ("chat", "time_format", &["12h", "24h"][..]),
+                _ => ("chat", "while_working", &["steer", "queue"][..]),
+            };
+            if arg.is_empty() {
+                let current = if key == "effort" {
+                    snap.effort.clone()
+                } else {
+                    p.text(section, key, choices[0]).to_owned()
+                };
+                send_notice(format!(
+                    "{cmd} · {current}. Options: {}.",
+                    choices.join(", ")
+                ));
+                return;
+            }
+            let choice = arg.to_ascii_lowercase();
+            if !choices.contains(&choice.as_str()) {
+                send_notice(format!(
+                    "Unknown setting. Use one of: {}.",
+                    choices.join(", ")
+                ));
+                return;
+            }
+            if let Err(err) = p.set_text(section, key, &choice) {
+                send_notice(storage::redacted(&err));
+                return;
+            }
+            if let Ok(mut guard) = live.lock() {
+                guard.profile = Some(p);
+                if key == "effort" {
+                    guard.effort = choice.clone();
+                }
+            }
+            let _ = tx.send(json!({"type":"status", key: choice}));
+            let _ = relay.send(json!({"type":"sync_state","key":key,"value":choice}));
+        }
+        "/rename" => {
+            if arg.is_empty() {
+                send_notice("Use /rename followed by a name.".into());
+                return;
+            }
+            let title: String = storage::redacted(arg).chars().take(40).collect();
+            if let Ok(mut guard) = live.lock() {
+                guard.title = title.clone();
+            }
+            let _ = tx.send(json!({"type":"status","title":title}));
+            let _ = relay.send(json!({"type":"sync_state","key":"title","value":title}));
+        }
+        "/wake" => {
+            let lower = arg.to_ascii_lowercase();
+            if matches!(lower.as_str(), "on" | "start" | "off" | "stop") {
+                let _ = relay.send(json!({"type":"queue","text":text}));
+                send_notice(format!("Queued {text} for after this turn."));
+            } else {
+                send_notice(format!(
+                    "Wake listening: {} (use /wake on or /wake off)",
+                    if snap.wake_listening {
+                        "listening"
+                    } else {
+                        "off"
+                    }
+                ));
+            }
+        }
+        "/status" | "/usage" | "/spotify" => {
+            let Some(p) = snap.profile.clone() else {
+                return;
+            };
+            let tx = tx.clone();
+            let cancel = Arc::clone(exiting);
+            let cmd = cmd.to_owned();
+            let arg = arg.to_owned();
+            let _ = thread::Builder::new()
+                .name("jarvis-busy-slash".into())
+                .spawn(move || match cmd.as_str() {
+                    "/status" => {
+                        let model = jarvis_gateway::Gateway::new(p.state.clone())
+                            .ok()
+                            .and_then(|g| g.probe(snap.selected.as_deref(), &cancel).ok())
+                            .unwrap_or_default();
+                        let _ = tx.send(json!({
+                            "type":"status",
+                            "session_id":snap.session_id,
+                            "title":snap.title,
+                            "model":model["name"].as_str().unwrap_or(if snap.model.is_empty() { "unreachable" } else { snap.model.as_str() }),
+                            "gateway":snap.gateway_server,
+                            "media_dir":snap.media_dir,
+                            "config_file":snap.config_file,
+                            "audit_file":snap.audit_file,
+                        }));
+                    }
+                    "/usage" => {
+                        let event = match jarvis_gateway::Gateway::new(p.state.clone())
+                            .and_then(|g| g.usage(&cancel))
+                        {
+                            Ok(v) => json!({"type":"status","usage":v}),
+                            Err(e) => json!({"type":"status","usage_text":storage::redacted(&e)}),
+                        };
+                        let _ = tx.send(event);
+                    }
+                    "/spotify" => {
+                        let action = arg
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("status")
+                            .to_ascii_lowercase();
+                        if !matches!(action.as_str(), "status" | "login" | "logout") {
+                            let _ = tx.send(json!({"type":"notice","text":"Usage: /spotify [status | login | logout]"}));
+                            return;
+                        }
+                        match account::query(&p, "spotify", &action, &cancel) {
+                            Ok(response) => {
+                                let _ = tx.send(json!({"type":"notice","text":response.human}));
+                                if response.code == 0
+                                    && let Some(linked) = response.data["linked"].as_bool()
+                                {
+                                    let _ = tx.send(json!({"type":"status","spotify_linked":linked}));
+                                }
+                            }
+                            Err(err) => {
+                                let _ = tx.send(json!({"type":"notice","text":storage::redacted(&err.to_string())}));
+                            }
+                        }
+                    }
+                    _ => {}
+                });
+        }
+        _ => send_notice("Unknown command. Use /help for commands.".into()),
+    }
 }
 fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     #[cfg(feature = "voice")]
@@ -387,6 +662,29 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             ui.emit(ui.voice.status());
             return Ok(());
         }
+        "sync_state" => {
+            let key = field(&event, "key");
+            let value = field(&event, "value");
+            match key {
+                "effort" => {
+                    let _ = rt.p.set_text("client", "effort", value);
+                    rt.effort = value.to_owned();
+                }
+                "time_format" => {
+                    let _ = rt.p.set_text("chat", "time_format", value);
+                }
+                "while_working" => {
+                    let _ = rt.p.set_text("chat", "while_working", value);
+                }
+                "title" => {
+                    rt.conv.meta["title"] = json!(value);
+                    let _ = rt.conv.save(&rt.p);
+                }
+                _ => {}
+            }
+            ui.status(rt, false);
+            return Ok(());
+        }
         "submit" | "spoken" | "queue" | "steer" | "interrupt" => {}
         _ => return Ok(()),
     }
@@ -400,6 +698,9 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         "Only attach media to a new message with a vision model."
     );
     if !spoken && text.starts_with('/') {
+        if kind == "queue" {
+            ui.emit(json!({"type":"accepted","text":text}));
+        }
         slash(rt, ui, text)?;
         ui.emit(json!({"type":"status","busy":false}));
         return Ok(());
@@ -759,6 +1060,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             pending: Default::default(),
             stopping: false,
+            live: Arc::new(Mutex::new(LiveSnapshot::default())),
             #[cfg(feature = "voice")]
             voice: crate::audio::Voice::new(false, relay.clone()),
         };

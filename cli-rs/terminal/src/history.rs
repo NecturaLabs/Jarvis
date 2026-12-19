@@ -47,13 +47,16 @@ pub(crate) fn timing(event: &Value, elapsed: Duration, estimate: Option<f64>) ->
     }
     let secs = event["elapsed"].as_f64().unwrap_or(elapsed.as_secs_f64());
     let ticks = (secs * 100.).round() as u64;
-    let minutes = ticks / 6000;
+    let hours = ticks / 360_000;
+    let minutes = (ticks % 360_000) / 6000;
     let mut text = match event["blocked"].as_u64().unwrap_or(0) {
         0 => "Done in ".to_owned(),
         1 => "1 action blocked · ".to_owned(),
         n => format!("{n} actions blocked · "),
     };
-    if minutes > 0 {
+    if hours > 0 {
+        text.push_str(&format!("{hours}h {minutes}m "));
+    } else if minutes > 0 {
         text.push_str(&format!("{minutes}m "));
     }
     text.push_str(&format!("{}s", (ticks % 6000) as f64 / 100.));

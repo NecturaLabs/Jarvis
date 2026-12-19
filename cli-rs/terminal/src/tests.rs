@@ -216,7 +216,6 @@ fn never_execute_commands_or_send_media_as_followups() {
     rx.recv().unwrap();
     for body in [
         format!("!echo {}", "s".repeat(502)),
-        "/clear".into(),
         "sudo -S example".into(),
     ] {
         app.paste(&body);
@@ -227,6 +226,34 @@ fn never_execute_commands_or_send_media_as_followups() {
         assert_eq!(app.draft.expand(), body);
         app.draft = Draft::default();
     }
+    // Disruptive slash commands queue for end-of-turn on Enter or Ctrl+Q, never steer on Ctrl+S.
+    app.paste("/clear");
+    assert_eq!(app.follow_label(), "ENTER queue after turn");
+    ctrl(&mut app, 's');
+    assert!(rx.try_recv().is_err());
+    key(&mut app, K::Enter);
+    assert_eq!(rx.recv().unwrap(), json!({"type":"queue","text":"/clear"}));
+    assert!(app.draft.text.is_empty());
+    assert!(app.follow_label().contains("Queued 1 · /clear"));
+    // Recall removes it from the queue.
+    key(&mut app, K::Up);
+    assert_eq!(rx.recv().unwrap()["type"], "recall");
+    assert_eq!(app.draft.expand(), "/clear");
+    app.draft = Draft::default();
+    // Safe slash commands run immediately while busy without steering the model.
+    app.paste("/context");
+    assert_eq!(app.follow_label(), "ENTER run command now");
+    ctrl(&mut app, 's');
+    assert!(rx.try_recv().is_err());
+    key(&mut app, K::Enter);
+    assert_eq!(
+        rx.recv().unwrap(),
+        json!({"type":"busy_slash","text":"/context"})
+    );
+    // Pure-UI commands like /help and /config run directly while busy.
+    enter(&mut app, "/help");
+    assert!(rx.try_recv().is_err());
+    assert!(app.busy.is_some());
     app.draft.attach(json!({}), false, 1, &mut 0).unwrap();
     key(&mut app, K::Enter);
     assert!(rx.try_recv().is_err());
@@ -1870,4 +1897,28 @@ fn sudo_program_flags_stay_visible_while_stdin_password_flags_are_masked() {
     assert!(text::credential("sudo -S $SECRET"));
     assert!(text::credential("sudo --stdin < /dev/null"));
     assert_eq!(text::masked("sudo -S $SECRET"), "[redacted]");
+}
+
+#[test]
+fn timers_include_hours_for_long_turns() {
+    assert_eq!(app::format_elapsed(42), "42s");
+    assert_eq!(app::format_elapsed(65), "1m 5s");
+    assert_eq!(app::format_elapsed(3600), "1h 0m 0s");
+    assert_eq!(app::format_elapsed(6241), "1h 44m 1s");
+    assert_eq!(
+        timing(
+            &json!({"elapsed": 6241.5, "clock": "14:05"}),
+            Duration::ZERO,
+            None
+        ),
+        "Done in 1h 44m 1.5s · 14:05"
+    );
+    assert_eq!(
+        timing(
+            &json!({"elapsed": 3600.0, "clock": "14:05"}),
+            Duration::ZERO,
+            None
+        ),
+        "Done in 1h 0m 0s · 14:05"
+    );
 }

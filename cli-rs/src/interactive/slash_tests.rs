@@ -45,6 +45,7 @@ impl Chat {
             cancel: Arc::new(AtomicBool::new(false)),
             pending: Default::default(),
             stopping: false,
+            live: Arc::new(Mutex::new(LiveSnapshot::default())),
             #[cfg(feature = "voice")]
             voice: crate::audio::Voice::new(false, mpsc::channel().0),
         };
@@ -485,5 +486,67 @@ fn submitted_media_is_private_reusable_and_referenced_after_resume() -> Result<(
     }));
     storage::forget(&chat.rt.p, true)?;
     assert!(!chat.rt.p.state.join("sessions").exists());
+    Ok(())
+}
+
+#[test]
+fn busy_slash_handles_safe_commands_immediately_and_queues_disruptive_ones() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    let _ = chat.events.try_iter().count();
+    let (relay_tx, relay_rx) = mpsc::channel();
+    let exiting = Arc::new(AtomicBool::new(false));
+    handle_busy_slash("/context", &chat.ui.live, &chat.ui.tx, &relay_tx, &exiting);
+    let ev = chat.events.try_recv()?;
+    assert_eq!(ev["type"], "notice");
+    assert!(ev["text"].as_str().unwrap().contains("Context"));
+
+    handle_busy_slash(
+        "/time-format 24h",
+        &chat.ui.live,
+        &chat.ui.tx,
+        &relay_tx,
+        &exiting,
+    );
+    let ev = chat.events.try_recv()?;
+    assert_eq!(ev["type"], "status");
+    assert_eq!(ev["time_format"], "24h");
+    let sync = relay_rx.try_recv()?;
+    assert_eq!(sync["type"], "sync_state");
+    assert_eq!(sync["key"], "time_format");
+    assert_eq!(sync["value"], "24h");
+
+    handle_busy_slash(
+        "/rename Working Title",
+        &chat.ui.live,
+        &chat.ui.tx,
+        &relay_tx,
+        &exiting,
+    );
+    let ev = chat.events.try_recv()?;
+    assert_eq!(ev["type"], "status");
+    assert_eq!(ev["title"], "Working Title");
+    let sync = relay_rx.try_recv()?;
+    assert_eq!(sync["type"], "sync_state");
+    assert_eq!(sync["key"], "title");
+    assert_eq!(sync["value"], "Working Title");
+
+    handle_busy_slash("/wake on", &chat.ui.live, &chat.ui.tx, &relay_tx, &exiting);
+    let queued = relay_rx.try_recv()?;
+    assert_eq!(queued["type"], "queue");
+    assert_eq!(queued["text"], "/wake on");
+    Ok(())
+}
+
+#[test]
+fn system_prompt_includes_clock_format_cleanup_and_inline_script_guidance() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let prompt_12 = chat.rt.system_prompt_for_test();
+    assert!(prompt_12.contains("12-hour syntax"));
+    assert!(prompt_12.contains("temporary script files"));
+    assert!(prompt_12.contains("Clean up any temporary files"));
+    chat.rt.p.set_text("chat", "time_format", "24h").unwrap();
+    let prompt_24 = chat.rt.system_prompt_for_test();
+    assert!(prompt_24.contains("24-hour syntax"));
     Ok(())
 }
