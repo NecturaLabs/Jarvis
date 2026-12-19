@@ -11,7 +11,6 @@ from scripted_model import ScriptedModel, call, say
 
 from jarvis.agent import PRIME_WORDS, Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.notes import MAX_NOTE, MAX_NOTES, SERIOUS, NotesStore, notes_note
 from jarvis.operations import (
     ArgumentError,
     Operation,
@@ -22,6 +21,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
+from jarvis_host.notes import MAX_NOTE, MAX_NOTES, SERIOUS, NotesStore, notes_note
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -57,6 +57,29 @@ def test_a_note_is_removed_by_its_number_and_can_be_replaced_in_one_call(tmp_pat
     _run(store, {"remove": 1})
     assert store.notes() == []
     assert not (tmp_path / "notes.json").exists()
+
+
+def test_a_note_already_kept_is_not_kept_twice(tmp_path: Path) -> None:
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["The owner likes short answers."])
+
+    result = _run(store, {"note": "The owner likes short answers."})
+
+    assert result.ok
+    assert store.notes() == ["The owner likes short answers."]
+
+
+def test_the_page_forgets_only_notes_still_as_it_listed_them(tmp_path: Path) -> None:
+    store = NotesStore(tmp_path / "notes.json")
+    store.save(["One.", "Two.", "Three."])
+
+    forgotten, changed = store.forget_listed(
+        [(1, "One."), (3, "Three."), (2, "Not two."), (9, "Nine.")]
+    )
+
+    assert forgotten == [1, 3]
+    assert changed == [2, 9]
+    assert store.notes() == ["Two."]
 
 
 @pytest.mark.parametrize(("kept", "remove"), [([], 1), (["One."], 2)])
@@ -239,7 +262,7 @@ def test_a_change_waits_for_the_other_process_and_gives_up_without_writing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Review: the voice and the chat read, changed and wrote the file with no lock.
-    monkeypatch.setattr("jarvis.notes.LOCK_WAIT_S", 0.05)
+    monkeypatch.setattr("jarvis_host.notes.LOCK_WAIT_S", 0.05)
     store = NotesStore(tmp_path / "notes.json")
     fd = os.open(tmp_path / "notes.json.lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:

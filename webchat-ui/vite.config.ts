@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-const OUT_DIR = path.resolve(__dirname, "../src/jarvis/webchat/ui");
+const OUT_DIR = path.resolve(__dirname, "../packages/jarvis-host/src/jarvis_host/webchat/ui");
 const API_PROXY = process.env.JARVIS_API_PROXY || "http://127.0.0.1:8765";
 
 function normalizeOutputPlugin(): Plugin {
@@ -28,8 +29,37 @@ function normalizeOutputPlugin(): Plugin {
   };
 }
 
+/** KaTeX's stylesheet lists each font as woff2, woff and ttf; every browser the page supports
+    takes woff2, so the other two are left out of the build. */
+function katexWoff2OnlyPlugin(): Plugin {
+  return {
+    name: "jarvis-katex-woff2-only",
+    enforce: "pre",
+    transform(code, id) {
+      if (!/katex(\.min)?\.css$/.test(id.split("?")[0])) return null;
+      return code.replace(/,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\("(?:woff|truetype)"\)/g, "");
+    },
+  };
+}
+
+/** The wake word's engine, gzipped: 15 MB as it is, 4 MB this way wherever the page is hosted. */
+function wakeEnginePlugin(): Plugin {
+  const engine = path.resolve(__dirname, "node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm");
+  return {
+    name: "jarvis-wake-engine",
+    closeBundle() {
+      fs.rmSync(path.join(OUT_DIR, "assets"), { recursive: true, force: true }); // the same, not gzipped
+      fs.writeFileSync(path.join(OUT_DIR, "wake-engine.wasm.gz"), gzipSync(fs.readFileSync(engine), { level: 9 }));
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), normalizeOutputPlugin()],
+  plugins: [katexWoff2OnlyPlugin(), react(), tailwindcss(), wakeEnginePlugin(), normalizeOutputPlugin()],
+  worker: {
+    format: "es",
+    rollupOptions: { output: { entryFileNames: "chat-wake.js" } },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
@@ -44,12 +74,14 @@ export default defineConfig({
     outDir: OUT_DIR,
     emptyOutDir: true,
     cssCodeSplit: false,
+    // Fonts stay files: the Content-Security-Policy refuses data: fonts.
+    assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
     sourcemap: false,
     rollupOptions: {
       input: path.resolve(__dirname, "index.html"),
       output: {
         format: "es",
-        inlineDynamicImports: true,
+        // One script file, except KaTeX: it loads on its own the first time a reply holds math.
         entryFileNames: "chat.js",
         chunkFileNames: "chat-[name].js",
         assetFileNames: (assetInfo) => {

@@ -55,9 +55,11 @@ ALLOWED_EMAIL: Final = re.compile(
     """
 )
 HOME_PATH: Final = re.compile(r"/(?:home|Users)/([A-Za-z0-9._-]+)")
-PLACEHOLDER_USERS: Final = frozenset(
-    {"a", "alice", "b", "bob", "example", "me", "name", "owner", "someone", "user", "you"}
-)
+# `web_user` is the home folder every Emscripten program is born with (the wake word's engine).
+PLACEHOLDER_USERS: Final = frozenset({
+    "a", "alice", "b", "bob", "example", "me", "name", "owner", "someone", "user", "web_user",
+    "you",
+})  # fmt: skip
 ZERO_SHA: Final = re.compile(r"^0+$")
 SHORTEST_TERM: Final = 3  # a shorter host name or git identity would match ordinary words
 ROOT_DEPTH: Final = 2  # a home folder at least two levels down, never `/` itself
@@ -136,11 +138,21 @@ def _machine_rules() -> list[Rule]:
     return rules
 
 
+def _written_tld(address: str) -> bool:
+    """Whether the address ends as written: its top-level domain in one case or capitalised.
+
+    Packed data in a bundled script (an entity table) can hold `z@aPeb95Si.ebcpputyvjB`; no one
+    writes a top-level domain with its case mixed like that.
+    """
+    tld = address.rsplit(".", 1)[-1]
+    return tld.islower() or tld.isupper() or tld.istitle()
+
+
 def find(place: str, lines: Iterable[tuple[int, str]], rules: Sequence[Rule]) -> Iterator[Finding]:
     """Findings in numbered lines of one place."""
     for number, line in lines:
         for address in EMAIL.findall(line):
-            if not ALLOWED_EMAIL.fullmatch(address):
+            if not ALLOWED_EMAIL.fullmatch(address) and _written_tld(address):
                 yield Finding(place, number, "an e-mail address outside the example domains")
         for user in HOME_PATH.findall(line):
             if user.casefold() not in PLACEHOLDER_USERS:
@@ -205,10 +217,9 @@ def pushed(refs: str, rules: Sequence[Rule]) -> Iterator[Finding]:
                 pass
             case _:
                 continue  # a deleted ref sends nothing
-        if ZERO_SHA.match(remote):
-            commits = _git("rev-list", local, "--not", "--remotes").split()
-        else:
-            commits = _git("rev-list", f"{remote}..{local}").split()
+        # Only what the push sends: commits on no remote branch (a merged dev is not re-checked).
+        known = ["--remotes"] if ZERO_SHA.match(remote) else [remote, "--remotes"]
+        commits = _git("rev-list", local, "--not", *known).split()
         for commit in commits:
             short = commit[:9]
             yield from in_message(

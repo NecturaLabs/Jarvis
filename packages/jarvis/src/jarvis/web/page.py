@@ -1,0 +1,823 @@
+"""Reads one web page or picture: checked destinations, a size cap, and a page's main text.
+
+Redirects are followed here, one hop at a time, so each new address is checked before it is
+reached (the connection itself is checked again in `jarvis.web.guard`).
+"""
+
+import codecs
+import copy
+import re
+import string
+import threading
+import time
+import warnings
+import zlib
+from collections import deque
+from dataclasses import dataclass
+from http import HTTPStatus
+from itertools import islice
+from typing import TYPE_CHECKING, Any, Protocol, cast
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+
+from jarvis.web import structured
+from jarvis.web.guard import WITHIN, UnknownCompressionError, inflater
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from types import ModuleType
+
+MAX_REDIRECTS = 5
+# A whole read, every redirect, header and chunk: the guard's connection ends each read at it, so
+# a server that sends a byte at a time cannot go past. A hop begun just before it may still spend
+# its DNS lookup (5 s) and its connect and read timeouts, cut at it: the worst case is about 20 s,
+# inside the agent's 90 s.
+READ_LIMIT_S = 15.0
+MAX_TITLE = 160
+MAX_PAGE_IMAGES = 24  # pictures of one page kept, in its order
+MIN_IMAGE_SIDE = 64  # a picture said to be smaller than this is an icon or a pixel
+MAX_ALT = 100  # characters of a picture's alternative text kept
+MAX_BYTES = 2_000_000
+# Most HTML elements trafilatura is given. Its time grows faster than the size of the page
+# (about 0.7 s at 20,000 elements, 3 s at 60,000), and it runs outside the read deadline, so a
+# page with more is read from its start only.
+MAX_ELEMENTS = 20_000
+# Hidden text shorter than this stays in a browser's text of a page: it could as well be part of a
+# visible word or number ("1" in "$19.99").
+MIN_HIDDEN_CHARS = 3
+# At most this many characters searched, for each of the page's own, to take hidden text out of
+# it; past that, the rest of the page is left out unchecked.
+SEARCH_WORK = 50
+# Cap the size of the search index for pathological pages with long hidden texts.
+MAX_HIDDEN_KEY_CHARS = 160_000
+# The first import of trafilatura changes the warning filters for a moment; two reads at once must
+# not, or the filter one sets can be left in place for good.
+_IMPORTING = threading.Lock()
+MAX_PICTURE_BYTES = 8_000_000
+_MARKDOWN_TYPES = frozenset({"text/markdown", "text/x-markdown"})
+_JSON_TYPES = frozenset({"application/json"})  # read as plain text, as an API answers
+_TEXT_TYPES = frozenset(
+    {"text/html", "application/xhtml+xml", "text/plain", *_MARKDOWN_TYPES, *_JSON_TYPES}
+)
+_PICTURE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"})
+# Markdown first: a site that offers a page as Markdown (Cloudflare's "Markdown for Agents") then
+# answers with its clean text, and every other site answers with the HTML it always did.
+_ACCEPT_PAGE = "text/markdown, text/html;q=0.9, text/plain;q=0.8, application/json;q=0.5"
+_ACCEPT_PICTURE = "image/png,image/jpeg,image/webp,image/gif,image/bmp"
+_REDIRECTS = frozenset({301, 302, 303, 307, 308})
+
+
+# What a read says when it is refused because its site answered 403 earlier; Jarvis's own words,
+# never the site's name (that is outside text).
+REFUSED_EARLIER = "that site refused to be read earlier in this conversation"
+
+
+class PageError(Exception):
+    """The page could not be read; the message says why in plain words.
+
+    `status` is the HTTP status the site answered with, or 0 when it gave none, and `url` the
+    address that answered with it (after any redirect), or "".
+    """
+
+    def __init__(self, message: str, *, status: int = 0, url: str = "") -> None:
+        """Keep the message, the status and the address that answered with it."""
+        super().__init__(message)
+        self.status = status
+        self.url = url
+
+
+class NoTextError(PageError):
+    """The page was read but holds no text to give: it is built by scripts, or is a video."""
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    """A page's final address, its title and its main text (all someone else's words).
+
+    `image` is the page's own picture (`og:image`) at a full address Jarvis may open, or "".
+    `images` are the pictures the page shows (`<img>`, hidden ones left out), each as its full
+    address and its alternative text, at most `MAX_PAGE_IMAGES`, in the page's order.
+    """
+
+    url: str
+    title: str
+    text: str
+    image: str = ""
+    images: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _Body:
+    """What one address answered in the end: the bytes (capped), their type and text encoding."""
+
+    url: str
+    data: bytes
+    kind: str
+    encoding: str
+
+
+def _picture_address(image: str, page: str) -> str:
+    """Return a page's picture at its full address, or "" when Jarvis may not open it."""
+    if not image.strip():
+        return ""
+    try:
+        return check_url(urljoin(page, image.strip()))
+    except PageError:
+        return ""
+
+
+def _pictures(tree: _Element, page: str) -> tuple[tuple[str, str], ...]:
+    """Return the pictures a page shows, as (full address, alternative text), at most a few.
+
+    An icon or a tracking pixel (said to be under `MIN_IMAGE_SIDE` pixels), a picture written
+    into the page (`data:`) and a drawing (SVG, which no picture reader takes) are left out; a
+    lazily loaded picture is found by the address its loader reads (`data-src`).
+    """
+    found: dict[str, str] = {}
+    for element in tree.xpath("//img"):
+        get = cast("Any", element).get
+        source = next(
+            (str(get(key)) for key in ("src", "data-src", "data-original") if get(key)), ""
+        )
+        if not source or source.startswith("data:") or ".svg" in source.lower().split("?")[0]:
+            continue
+        sides = [str(get(key) or "") for key in ("width", "height")]
+        if any(side.isdecimal() and int(side) < MIN_IMAGE_SIDE for side in sides):
+            continue
+        address = _picture_address(source, page)
+        if address and address not in found:
+            found[address] = " ".join(str(get("alt") or "").split())[:MAX_ALT]
+        if len(found) >= MAX_PAGE_IMAGES:
+            break
+    return tuple(found.items())
+
+
+def _inflater(encoding: str) -> Callable[[bytes, int], bytes] | None:
+    """Return the inflate step for a body's `Content-Encoding`, or None when it is not compressed.
+
+    The step takes compressed bytes and the most bytes it may return.
+
+    Raises:
+        PageError: a compression other than gzip or deflate.
+    """
+    try:
+        return inflater(encoding)
+    except UnknownCompressionError as exc:
+        msg = "the page came in a compression you can't read"
+        raise PageError(msg) from exc
+
+
+# A page's own word on its text encoding, in its first bytes: `<meta charset=...>` or the
+# `http-equiv` form's `content="...; charset=..."` (the HTML standard's prescan reads 1024).
+_DECLARED = re.compile(
+    rb"<meta[^>]{0,200}?charset\s*=\s*[\"']?\s*([A-Za-z0-9._:-]{1,40})", re.IGNORECASE
+)
+_PRESCAN = 1024
+_BOMS = ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16"))
+
+
+_HTML_STARTS = (b"<!doctype html", b"<html", b"<head", b"<body", b"<title", b"<!--", b"<div", b"<p")
+# Bytes that never begin plain text (the WHATWG sniffing standard's binary data bytes).
+_BINARY = re.compile(rb"[\x00-\x08\x0b\x0e-\x1a\x1c-\x1f]")
+_SNIFF_BYTES = 512
+
+
+def _sniffed(data: bytes) -> str:
+    """Return the type of a body sent with none: HTML, plain text, or "" for anything else."""
+    head = data[:_SNIFF_BYTES]
+    for mark, _name in _BOMS:
+        head = head.removeprefix(mark)
+    start = head.lstrip(b" \t\r\n\f").lower()
+    if start.startswith(_HTML_STARTS):
+        return "text/html"
+    return "" if _BINARY.search(head) else "text/plain"
+
+
+def _charset(data: bytes, kind: str, header: str | None) -> str:
+    """Return the text encoding of a body.
+
+    The header's, else a byte order mark's, else the page's own declaration, else UTF-8; one
+    Python does not know, or that is not a text encoding (`hex`, `zlib`), counts as none.
+    """
+    found = header
+    if not found:
+        found = next((name for mark, name in _BOMS if data.startswith(mark)), None)
+    if not found and kind != "text/plain" and kind not in _MARKDOWN_TYPES | _JSON_TYPES:
+        declared = _DECLARED.search(data[:_PRESCAN])
+        found = declared.group(1).decode("ascii") if declared else None
+    try:
+        if not found:
+            return "utf-8"
+        name = codecs.lookup(found).name
+        b"".decode(name)  # a LookupError for a codec that does not make text
+    except LookupError:
+        return "utf-8"
+    return name
+
+
+def _decoded(data: bytes, encoding: str) -> str:
+    """Return `data` as text in `encoding`, or as UTF-8 when it does not decode (`idna`)."""
+    try:
+        return data.decode(encoding, errors="replace")
+    except LookupError, UnicodeError:
+        return data.decode("utf-8", errors="replace")
+
+
+_UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
+_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _spelled(text: str) -> str:
+    """Return percent-escapes in `text` in capitals, and those of plain characters undone."""
+
+    def one(found: re.Match[str]) -> str:
+        char = chr(int(found[1], 16))
+        return char if char in _UNRESERVED else found[0].upper()
+
+    return _ESCAPE.sub(one, text)
+
+
+def canonical(url: str) -> str:
+    """Return `url` with the spellings that name one resource written one way.
+
+    Only what cannot change which page is asked for or carry anything to it: the scheme and
+    host in lower case, a default port left out, no fragment (never sent), a trailing slash
+    after a path left out, and percent-escapes in capitals with those of plain characters
+    undone. The query stays as it is, and an address with a user name or password stays whole,
+    so it only equals itself.
+    """
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return url
+    if not host or parts.username is not None or parts.password is not None:
+        return url
+    scheme = parts.scheme.lower()
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None and port != _DEFAULT_PORTS.get(scheme):
+        netloc += f":{port}"
+    path = _spelled(parts.path).rstrip("/") or "/"
+    query = f"?{_spelled(parts.query)}" if parts.query else ""
+    return f"{scheme}://{netloc}{path}{query}"
+
+
+def site_of(url: str) -> str:
+    """Return the host `url` reaches, as one spelling of its site, or "" when it has none.
+
+    IDNA-decoded as the request itself sends it, so `xn--` and Unicode names and the ideographic
+    and fullwidth dots are one site, in lower case and without a fully qualified name's dot.
+    """
+    try:
+        return httpx.URL(url).host.rstrip(".")
+    except httpx.InvalidURL, ValueError, TypeError:
+        return ""
+
+
+def check_url(url: str) -> str:
+    """Return `url` when it is a plain http or https address Jarvis may open.
+
+    Raises:
+        PageError: another scheme, a user name or password, an unusual port, no host, or an
+            address the web client cannot make a request of.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+        _ = httpx.URL(url).host  # what the client will do with it, which urlsplit does not say
+    except (ValueError, httpx.InvalidURL, UnicodeError) as exc:
+        msg = "that address is not a valid web address"
+        raise PageError(msg) from exc
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        msg = "only http and https pages can be opened"
+        raise PageError(msg)
+    if parts.username is not None or parts.password is not None:
+        msg = "an address with a user name or password is not opened"
+        raise PageError(msg)
+    if port not in {None, 80, 443}:
+        msg = "only the standard web ports are opened"
+        raise PageError(msg)
+    return url
+
+
+# What a browser does not show: the `hidden` attribute, and inline styles that hide or shrink
+# text to nothing. Injected instructions are often put there (page text is someone else's words).
+_LOWER = "'ABCDEFGHIJKLMNOPQRSTUVWXYZ \t\n\r'"
+_STYLE = f"concat(translate(@style, {_LOWER}, 'abcdefghijklmnopqrstuvwxyz'), ';')"
+_ZERO_SIZES = ("", "px", "pt", "em", "rem", "%", "ex", "ch", "vw", "vh")
+_HIDING_STYLES = (
+    "display:none",
+    "visibility:hidden",
+    "opacity:0",
+    *(f"font-size:0{unit}" for unit in _ZERO_SIZES),
+)
+_HIDDEN = " | ".join(
+    [
+        "//*[@hidden]",
+        "//*[translate(@aria-hidden, 'TRUE', 'true')='true']",
+        *(
+            f"//*[contains({_STYLE}, '{style}{end}')]"
+            for style in _HIDING_STYLES
+            for end in (";", "!important")
+        ),
+    ]
+)
+
+
+class _Element(Protocol):
+    """The part of an lxml element used to trim a page (lxml has no type information)."""
+
+    def xpath(self, path: str) -> list[_Element]: ...
+    def iter(self) -> Iterator[_Element]: ...
+    def itertext(self) -> Iterator[str]: ...
+    def iterancestors(self) -> Iterator[_Element]: ...
+    def getparent(self) -> _Element | None: ...
+    def drop_tree(self) -> None: ...
+    def remove(self, element: _Element) -> None: ...
+
+
+def _without_hidden_and_excess(tree: _Element) -> None:
+    """Remove what a browser hides from the page, then every element past `MAX_ELEMENTS`."""
+    for element in tree.xpath(_HIDDEN):
+        if element.getparent() is not None:
+            element.drop_tree()
+    elements = list(tree.iter())
+    # Last first, so a parent goes only after its children.
+    for element in reversed(elements[MAX_ELEMENTS:]):
+        parent = element.getparent()
+        if parent is not None:
+            parent.remove(element)
+
+
+def _trafilatura() -> ModuleType:
+    """Import trafilatura on first use."""
+    with _IMPORTING, warnings.catch_warnings():
+        # urllib3, which trafilatura imports for its own downloads (unused here), warns that
+        # optional SOCKS proxy support is not installed.
+        warnings.filterwarnings("ignore", message="SOCKS support in urllib3")
+        import trafilatura
+
+    return trafilatura
+
+
+@dataclass(frozen=True, slots=True)
+class Hidden:
+    """What a page hides from view, found in its rendered HTML by the rules `web_read` uses.
+
+    `keys` are the words of each hidden element, without whitespace, in page order (one element
+    for nested ones, none shorter than `MIN_HIDDEN_CHARS`). `names` are the one-line starts of
+    every element inside a hidden one, as an accessibility tree names them; None when the
+    page has more than `MAX_ELEMENTS` elements or more than `MAX_HIDDEN_KEY_CHARS` of hidden
+    text, too much to check; nothing of such a page is shown.
+    """
+
+    keys: tuple[str, ...]
+    names: frozenset[str] | None
+
+
+def hidden_parts(html: str, name_chars: int) -> Hidden:
+    """Return what the page's rendered `html` hides from view.
+
+    That is what `web_read` drops: the `hidden` attribute, `aria-hidden`, and inline styles that
+    hide text or make it transparent or of no size. `name_chars` is how much of an element's
+    name is kept (`names` are cut to it).
+    """
+    tree = _trafilatura().load_html(f"<html><body>{html}</body></html>")
+    if tree is None:
+        return Hidden((), frozenset())
+    root = cast("_Element", tree)
+    if next(islice(root.iter(), MAX_ELEMENTS, None), None) is not None:
+        return Hidden((), None)
+    found = root.xpath(_HIDDEN)
+    marked = set(found)
+    outer = [e for e in found if not any(parent in marked for parent in e.iterancestors())]
+    keys = tuple(
+        key
+        for element in outer
+        if len(key := "".join("".join(element.itertext()).split())) >= MIN_HIDDEN_CHARS
+    )
+    if sum(map(len, keys)) > MAX_HIDDEN_KEY_CHARS:
+        return Hidden((), None)  # too much hidden text to take out of the page's text
+    names: set[str] = set()
+    for element in outer:
+        for inner in element.iter():
+            if name := _start(inner, name_chars):
+                names.add(name)
+    return Hidden(keys, frozenset(names))
+
+
+def _start(element: _Element, chars: int) -> str:
+    """Return the start of an element's words on one line, as far as `chars` (read no further)."""
+    pieces: list[str] = []
+    size = 0
+    for piece in element.itertext():
+        pieces.append(piece)
+        size += len(piece)
+        if size > 2 * chars:
+            break
+    return " ".join("".join(pieces).split())[:chars]
+
+
+def _keys_in_text(text: str, keys: set[str]) -> set[str]:
+    """Find which distinct keys occur, with one pass through the text.
+
+    A trie with links to the longest suffix that is also a trie prefix (Aho-Corasick).
+    Record visited states, then mark their suffixes in reverse breadth-first order: even
+    when many keys end at the same character, each state is marked at most once.
+    """
+    edges: list[dict[str, int]] = [{}]
+    ends: dict[str, int] = {}
+    for key in keys:
+        state = 0
+        for char in key:
+            child = edges[state].get(char)
+            if child is None:
+                child = len(edges)
+                edges[state][char] = child
+                edges.append({})
+            state = child
+        ends[key] = state
+
+    suffixes = [0] * len(edges)
+    pending = deque(edges[0].values())
+    order: list[int] = []
+    while pending:
+        state = pending.popleft()
+        order.append(state)
+        for char, child in edges[state].items():
+            suffix = suffixes[state]
+            while suffix and char not in edges[suffix]:
+                suffix = suffixes[suffix]
+            suffixes[child] = edges[suffix].get(char, 0)
+            pending.append(child)
+
+    visited = bytearray(len(edges))
+    state = 0
+    for char in text:
+        while state and char not in edges[state]:
+            state = suffixes[state]
+        state = edges[state].get(char, 0)
+        visited[state] = 1
+    for state in reversed(order):
+        visited[suffixes[state]] |= visited[state]
+    return {key for key, end in ends.items() if visited[end]}
+
+
+def without_hidden(text: str, hidden: Hidden) -> str:
+    """Return a browser's text of a page (`innerText`) without what the page hides from view.
+
+    `innerText` already leaves out what CSS hides (`display: none`, `visibility: hidden`). What
+    `web_read` also drops (`hidden`) is taken out of `text`, best effort: each hidden element's
+    words in page order, each found after the one before it, whatever whitespace `innerText` put
+    between them. Texts omitted by the browser are discarded in one pass. If an ordered search
+    would exceed the remaining work budget, leave out the unchecked suffix of the page.
+    """
+    if hidden.names is None:
+        return ""
+    if not hidden.keys:
+        return text
+    squeezed = "".join(text.split())
+    keys = {key for key in hidden.keys if len(key) <= len(squeezed)}
+    if not keys:
+        return text
+    if sum(map(len, keys)) > MAX_HIDDEN_KEY_CHARS:
+        return ""
+    present = _keys_in_text(squeezed, keys)
+    budget = SEARCH_WORK * len(squeezed)
+    gone: list[tuple[int, int]] = []
+    cursor = 0
+    for key in hidden.keys:
+        if key not in present:
+            continue
+        limit = min(cursor + budget, len(squeezed))
+        at = squeezed.find(key, cursor, limit)
+        if at == -1 and limit < len(squeezed):
+            gone.append((cursor, len(squeezed)))
+            break
+        if at == -1:
+            budget -= limit - cursor
+            continue
+        end = at + len(key)
+        gone.append((at, end))
+        budget -= end - cursor
+        cursor = end
+    return _cut_out(text, gone) if gone else text
+
+
+def _cut_out(text: str, gone: list[tuple[int, int]]) -> str:
+    """Return `text` without the spans `gone`, counted in characters that are not whitespace."""
+    out: list[str] = []
+    counted = 0  # characters other than whitespace before the chunk
+    span = 0
+    for chunk in re.split(r"(\s+)", text):
+        if not chunk or chunk[0].isspace():
+            out.append(chunk)
+            continue
+        start, end = counted, counted + len(chunk)
+        counted = end
+        at = start
+        while span < len(gone) and gone[span][0] < end:
+            first, last = gone[span]
+            if first > at:
+                out.append(chunk[at - start : first - start])
+            at = max(at, min(last, end))
+            if last > end:
+                break  # the span goes on into the next chunk
+            span += 1
+        out.append(chunk[at - start :])
+    return "".join(out)
+
+
+def _main_text(trafilatura: ModuleType, source: object, url: str, *, precise: bool) -> str:
+    """Return the main text trafilatura keeps of `source`, for precision or for recall."""
+    text = trafilatura.extract(
+        source,
+        url=url,
+        include_comments=False,
+        # Tables hold the figures a page is often read for (sizes, prices, results); trafilatura
+        # writes them as rows of text. Hidden rows are already gone (`_without_hidden_and_excess`).
+        include_tables=True,
+        include_links=False,
+        include_images=False,
+        favor_precision=precise,
+        favor_recall=not precise,
+        # Its duplicate check remembers text across calls, so a page read again (or one much
+        # like an earlier one) would come back empty.
+        deduplicate=False,
+    )
+    return str(text or "")
+
+
+_FENCE = re.compile(r"\s{0,3}(```|~~~)")
+_HEADING = re.compile(r"#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*")
+_BLANKS = re.compile(r"\n{3,}")
+_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)  # one left open runs to the end
+# How far into a Markdown page its first heading is looked for.
+MAX_HEADING_LINES = 200
+
+
+def _markdown(text: str) -> tuple[str, str]:
+    """Return a Markdown page's title (its first `# ` heading, outside code) and its text as is.
+
+    Only the line endings and runs of blank lines are tidied, and what a reader of the page never
+    sees is taken out: Markdown may carry HTML comments and raw HTML, which hides text by the same
+    rules as an HTML page's (`hidden_parts`). It goes through no extractor.
+    """
+    if "<" in text:
+        text = without_hidden(_COMMENT.sub("", text), hidden_parts(text, 0))
+    text = _BLANKS.sub("\n\n", text.replace("\r\n", "\n").replace("\r", "\n")).strip()
+    fence = ""
+    for line in islice(text.split("\n"), MAX_HEADING_LINES):
+        opening = _FENCE.match(line)
+        if opening:
+            fence = "" if fence == opening.group(1) else fence or opening.group(1)
+        elif not fence and (heading := _HEADING.fullmatch(line)):
+            return " ".join(heading.group(1).split())[:MAX_TITLE], text
+    return "", text
+
+
+def _extract(html: str, url: str) -> tuple[str, str, str, tuple[tuple[str, str], ...]]:
+    """Return the page's title, main text, own picture and the pictures it shows.
+
+    Trafilatura is imported on first use.
+    """
+    trafilatura = _trafilatura()
+    tree = trafilatura.load_html(html)
+    images: tuple[tuple[str, str], ...] = ()
+    if tree is not None:
+        _without_hidden_and_excess(cast("_Element", tree))
+        images = _pictures(cast("_Element", tree), url)
+    # The title too comes from what is shown (trafilatura takes it from an `<h1>`); a copy,
+    # since either reader may trim the tree it is given.
+    meta = trafilatura.extract_metadata(
+        copy.deepcopy(tree) if tree is not None else html, default_url=url
+    )
+    text = _main_text(
+        trafilatura, copy.deepcopy(tree) if tree is not None else html, url, precise=True
+    )
+    if not text.strip():
+        # A listing page (an index of articles or releases) has no one main text for precision
+        # to keep, though it shows plenty; recall keeps its entries, from the same shown tree.
+        text = _main_text(trafilatura, tree if tree is not None else html, url, precise=False)
+    title = meta.title or ""
+    if not text.strip():
+        # Nothing shown to read: a page built by scripts often keeps its content as data for
+        # search engines or for its own framework (`jarvis.web.structured`).
+        data_title, text = structured.read(html)
+        title = title or data_title
+    image = _picture_address(str(meta.image or ""), url)
+    return " ".join(title.split())[:MAX_TITLE], text or "", image, images
+
+
+class PageReader:
+    """Fetches pages through a client that reaches only public addresses."""
+
+    def __init__(
+        self,
+        http: httpx.Client | None = None,
+        *,
+        factory: Callable[[], httpx.Client] | None = None,
+        max_bytes: int = MAX_BYTES,
+        max_picture_bytes: int = MAX_PICTURE_BYTES,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Use `http` (tests) or a client `factory` makes on first use (no socket while idle)."""
+        super().__init__()
+        self._http = http
+        self._factory = factory
+        self._max_bytes = max_bytes
+        self._max_picture_bytes = max_picture_bytes
+        self._clock = clock
+        self._lock = threading.Lock()
+
+    def read(self, url: str, *, refuse: Callable[[str], bool] | None = None) -> Page:
+        """Return the page at `url`, following at most `MAX_REDIRECTS` redirects.
+
+        A redirect to an address `refuse` is true for is not followed: nothing is sent to it, and
+        the error is a 403 from that address (`REFUSED_EARLIER`).
+
+        A `PageError` says the address or a redirect is refused, the page failed, or is not text.
+
+        Raises:
+            NoTextError: the page has no readable text (a `PageError`).
+        """
+        body = self._follow(url, _TEXT_TYPES, self._max_bytes, picture=False, refuse=refuse)
+        text = _decoded(body.data, _charset(body.data, body.kind, body.encoding))
+        if body.kind == "text/plain" or body.kind in _JSON_TYPES:
+            return Page(body.url, "", " ".join(text.split()))
+        if body.kind in _MARKDOWN_TYPES:
+            title, main = _markdown(text)
+            if not main:
+                msg = "the page has no readable text"
+                raise NoTextError(msg)
+            return Page(body.url, title, main)
+        title, main, image, images = _extract(text, body.url)
+        if not main.strip():
+            msg = "the page has no readable text"
+            raise NoTextError(msg)
+        return Page(body.url, title, main, image, images)
+
+    def picture(self, url: str, *, refuse: Callable[[str], bool] | None = None) -> bytes:
+        """Return the bytes of the picture at `url`, following redirects as `read` does.
+
+        An address `refuse` is true for, `url` or a redirect's target, is not requested.
+
+        Raises:
+            PageError: the address or a redirect is refused, the answer failed, is not a
+                picture, or is larger than `max_picture_bytes`.
+        """
+        body = self._follow(
+            url, _PICTURE_TYPES, self._max_picture_bytes, picture=True, refuse=refuse
+        )
+        if len(body.data) > self._max_picture_bytes:
+            msg = "that picture is too big to show"
+            raise PageError(msg)
+        return body.data
+
+    def _follow(
+        self,
+        url: str,
+        kinds: frozenset[str],
+        limit: int,
+        *,
+        picture: bool,
+        refuse: Callable[[str], bool] | None = None,
+    ) -> _Body:
+        """Return what `url` answers in the end, one checked redirect hop at a time.
+
+        A picture's body is read to one byte past `limit`, so one over it can be told apart. An
+        address `refuse` is true for, the first or a redirect's target, is not requested.
+
+        Raises:
+            PageError: a refused address, a failed or slow answer, a type outside `kinds`, or
+                too many redirects.
+        """
+        current = check_url(url)
+        if refuse is not None and refuse(current):
+            raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN, url=current)
+        # Each read keeps its own deadline: two pages of one request may be read side by side.
+        deadline = self._clock() + READ_LIMIT_S
+        accept = _ACCEPT_PICTURE if picture else _ACCEPT_PAGE
+        for _ in range(MAX_REDIRECTS + 1):
+            self._in_time(deadline)
+            body, location, status = self._fetch(
+                current, accept, kinds, limit + 1 if picture else limit, deadline=deadline
+            )
+            if status in _REDIRECTS:
+                if not location:
+                    msg = "the page redirected nowhere"
+                    raise PageError(msg)
+                current = check_url(urljoin(current, location))
+                if refuse is not None and refuse(current):
+                    raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN, url=current)
+                continue
+            if status != HTTPStatus.OK:
+                msg = f"the page answered {status}"
+                raise PageError(msg, status=status, url=current)
+            return _Body(current, body.data, body.kind, body.encoding)
+        msg = "the page redirected too many times"
+        raise PageError(msg)
+
+    def _client(self) -> httpx.Client:
+        """Return the web client, made on first use (once, however many reads start at once).
+
+        Raises:
+            PageError: no client and no way to make one was given.
+        """
+        with self._lock:
+            if self._http is None:
+                if self._factory is None:
+                    msg = "no web client is set up"
+                    raise PageError(msg)
+                self._http = self._factory()
+            return self._http
+
+    def _fetch(
+        self,
+        url: str,
+        accept: str,
+        kinds: frozenset[str],
+        limit: int,
+        *,
+        deadline: float,
+    ) -> tuple[_Body, str, int]:
+        """Return the body (capped at `limit`), any redirect target and the status.
+
+        Raises:
+            PageError: the site is unreachable, too slow, of a type outside `kinds`, or the read
+                failed.
+        """
+        try:
+            headers = {"Accept": accept, "Accept-Encoding": "gzip, deflate"}
+            # The guard's client ends the whole answer, headers too, at the deadline; a server
+            # that sends one header byte at a time never trips its per-read timeout.
+            within = {WITHIN: max(deadline - self._clock(), 0.0)}
+            with self._client().stream("GET", url, headers=headers, extensions=within) as resp:
+                return self._body(resp, kinds, limit, deadline=deadline)
+        except httpx.ConnectError as exc:
+            msg = "that site can't be reached from here"
+            raise PageError(msg) from exc
+        except httpx.TimeoutException as exc:
+            msg = "the page took too long to answer"
+            raise PageError(msg) from exc
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
+            msg = "the page couldn't be read"
+            raise PageError(msg) from exc
+
+    def _in_time(self, deadline: float) -> None:
+        """Stop a read that has taken longer than `READ_LIMIT_S` in all (it ends at `deadline`).
+
+        Raises:
+            PageError: the time is up.
+        """
+        if self._clock() > deadline:
+            msg = "the page took too long to answer"
+            raise PageError(msg)
+
+    def _body(
+        self, resp: httpx.Response, kinds: frozenset[str], limit: int, *, deadline: float
+    ) -> tuple[_Body, str, int]:
+        """Read at most `limit` bytes of an answer of a type in `kinds`, or note its redirect.
+
+        Raises:
+            PageError: the answer is of another type, arrives too slowly or is badly compressed.
+        """
+        if resp.status_code in _REDIRECTS:
+            empty = _Body("", b"", "", "")
+            return empty, resp.headers.get("location", ""), resp.status_code
+        if resp.status_code != HTTPStatus.OK:
+            # An error's body is never used, and one that cannot be read must not hide its status.
+            return _Body(str(resp.url), b"", "", ""), "", resp.status_code
+        kind = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        # A page sent with no type at all is known by what it holds (`_sniffed`), as a browser does.
+        sniff = not kind and kinds is _TEXT_TYPES
+        if kind not in kinds and not sniff:
+            msg = (
+                "that address is not a picture"
+                if kinds is _PICTURE_TYPES
+                else ("that address is not a web page")
+            )
+            raise PageError(msg)
+        inflate = _inflater(resp.headers.get("content-encoding", ""))
+        chunks: list[bytes] = []
+        size = 0
+        for raw_chunk in resp.iter_raw():
+            # Inflated here, never more than the cap allows: a small compressed body can hold
+            # gigabytes of text.
+            try:
+                chunk = inflate(raw_chunk, limit - size + 1) if inflate else raw_chunk
+            except zlib.error as exc:
+                msg = "the page's compressed text is broken"
+                raise PageError(msg) from exc
+            chunks.append(chunk)
+            size += len(chunk)
+            if size >= limit:
+                break
+            self._in_time(deadline)
+        raw = b"".join(chunks)[:limit]
+        if sniff and not (kind := _sniffed(raw)):
+            msg = "that address is not a web page"
+            raise PageError(msg)
+        return _Body(str(resp.url), raw, kind, resp.charset_encoding or ""), "", resp.status_code

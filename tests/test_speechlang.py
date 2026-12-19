@@ -3,8 +3,8 @@
 
 import pytest
 
-from jarvis import espeak
 from jarvis.speechlang import LANGUAGES, language_name, phonemes_for_kokoro, prepared, runs
+from jarvis_host import espeak
 
 CHINESE_REPLY = "好的，从现在开始我用中文回答。还有绿松菇（Green Loosecap）这几类。"
 CHINESE_LETTER = "tʃˈaɪniːz"  # what English espeak says for each Han character

@@ -33,12 +33,13 @@ from test_voice import (
 )
 from test_wake_clips import ASKED, END, FOLLOW, Model, Ticking, detector
 
-from jarvis import paths, privacy, voicelibrary
-from jarvis.audio import FRAME, RATE, Detection, WakeWord
+from jarvis import paths
 from jarvis.config import AudioConfig
 from jarvis.policy import Origin
-from jarvis.voice import PcListener, VoiceLoop
-from jarvis.voicelibrary import LEAD_FRAMES, MAX_PENDING, Recording, VoiceLibrary
+from jarvis_host import privacy, voicelibrary
+from jarvis_host.audio import FRAME, RATE, Detection, WakeWord
+from jarvis_host.voice import PcListener, VoiceLoop
+from jarvis_host.voicelibrary import LEAD_FRAMES, MAX_PENDING, Recording, VoiceLibrary
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -161,7 +162,7 @@ def test_a_microphone_activation_makes_a_wake_and_a_request_recording_sharing_on
     assert _frames(_wav(sidecar, about, "request")) == REQUEST
     when = datetime.fromisoformat(cast("str", about.pop("time")))
     assert when.utcoffset() == timedelta(0)
-    assert before <= when <= datetime.now(UTC)
+    assert before <= when.astimezone(UTC) <= datetime.now(UTC)
     assert sidecar.parent.name == when.date().isoformat()
     ident = about["id"]
     assert sidecar.name == f"{ident}.json"
@@ -340,7 +341,7 @@ def test_a_request_with_no_words_is_kept_as_no_request(
 def test_a_request_that_could_not_be_transcribed_is_kept_as_cut_off(
     detector: Callable[[], WakeWord],
 ) -> None:
-    from jarvis.audio import AudioError  # ruff: ignore[import-outside-top-level] - this test's alone
+    from jarvis_host.audio import AudioError  # ruff: ignore[import-outside-top-level] - this test's alone
 
     def failing(_samples: NDArray[np.int16]) -> str:
         msg = "voxtype failed"

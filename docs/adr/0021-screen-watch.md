@@ -31,7 +31,7 @@ Chosen option: 3.
   cannot read "a login dialog" or "the download finished". Option 2 puts the screen's words next to the tools
   and the conversation, which is the prompt-injection path the policy engine exists to shut, and it grows the
   conversation by a picture every 20 seconds.
-- **The tool contract.** `pc_watch` (`src/jarvis/pc/watch.py`) takes what to watch (`of`: a window from
+- **The tool contract.** `pc_watch` (`packages/jarvis-host/src/jarvis_host/pc/watch.py`) takes what to watch (`of`: a window from
   `pc_windows`, a workspace or the screen), `condition` (the model's own short description of what to look
   for, optional with `frozen=true` on a window), `every_s` (10 to 300, default 20), `for_min`
   (1 to 720, default 120) and `repeat` (default true).

@@ -6,10 +6,10 @@ from typing import Any
 from test_agent import Clock, Counter, ScriptedModel
 
 from jarvis.agent import HEARD_NEVER_CHANGES, Agent, Hooks
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Origin, Registry
 from jarvis.toolgroups import CORE, GROUPS
+from jarvis_host.app import no_action_operation
 
 
 def _call(name: str, args: dict[str, Any], call_id: str = "c1") -> dict[str, Any]:

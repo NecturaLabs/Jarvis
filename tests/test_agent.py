@@ -7,6 +7,7 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, tzinfo
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
@@ -45,23 +46,17 @@ from jarvis.agent import (
     WATCH_CHECK_S,
     WORDS_REMINDER,
     Agent,
+    CallShown,
     Hooks,
     Limits,
     claimed_deeds,
     claims_action,
     own_words,
 )
-from jarvis.app import (
-    Forgetter,
-    channel_limits,
-    no_action_operation,
-    quiet_operation,
-    think_operation,
-)
 from jarvis.audit import AuditLog
 from jarvis.calc import operations as calc_operations
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig, MemoryDetail
-from jarvis.jsonutil import objs
+from jarvis.jsonutil import obj, objs
 from jarvis.memory import Turn, tokens
 from jarvis.model import (
     TODAY,
@@ -89,16 +84,23 @@ from jarvis.operations import (
     UncertainOutcomeError,
     current_request,
 )
-from jarvis.pc.files import Boundary, FileOps
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.shortcuts import Reach, Shortcut
-from jarvis.sing.ops import SingOps
 from jarvis.speechlang import STATUS_LINES
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis.transcript import Transcript
+from jarvis_host.app import (
+    Forgetter,
+    channel_limits,
+    no_action_operation,
+    quiet_operation,
+    think_operation,
+)
+from jarvis_host.pc.files import Boundary, FileOps
+from jarvis_host.sing.ops import SingOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -106,8 +108,8 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import Self
 
-    from jarvis.sing.budget import Budget
-    from jarvis.sing.score import Score
+    from jarvis_host.sing.budget import Budget
+    from jarvis_host.sing.score import Score
 
 
 def _call(name: str, args: dict[str, Any] | None = None, call_id: str = "c1") -> dict[str, Any]:
@@ -382,6 +384,34 @@ def test_a_claim_after_only_a_look_up_is_challenged() -> None:
     assert "claimed_without_action" in _events(audit)
 
 
+def test_research_that_opens_with_done_is_answered_not_challenged() -> None:
+    # A web chat request, 2026-12-09: the answer to "do due diligence" opened with "Done -", was
+    # challenged as a claim of an action, said again, and replaced with "That was not done."
+    counter = Counter()
+    answer = "The patch notes list three changes to the mage's skills."
+    replies = [_call("now_playing"), _say(f"Done \u2014 here's what the notes say. {answer}")]
+    model = ScriptedModel(replies)
+    agent, audit = _agent(model, [counter.op("now_playing", side_effect=False)])
+
+    said = agent.handle("look into the patch notes properly", NO_HOOKS)
+
+    assert said == f"Done \u2014 here's what the notes say. {answer}"
+    assert "claimed_without_action" not in _events(audit)
+    assert len(model.seen) == 2
+
+
+def test_a_bare_done_after_only_a_look_up_is_still_challenged() -> None:
+    counter = Counter()
+    replies = [_call("now_playing"), _say("Done."), _say("Jazz is playing.")]
+    model = ScriptedModel(replies)
+    agent, audit = _agent(
+        model, [counter.op("now_playing", side_effect=False), counter.op("pause")]
+    )
+
+    assert agent.handle("pause it", NO_HOOKS) == "Jazz is playing."
+    assert "claimed_without_action" in _events(audit)
+
+
 def test_a_claim_after_a_look_up_and_an_action_is_spoken() -> None:
     counter = Counter()
     replies = [_call("now_playing"), _call("pause", call_id="c2"), _say("Paused it for you.")]
@@ -481,6 +511,9 @@ def test_a_claim_after_a_look_up_and_an_action_is_spoken() -> None:
         "Reminder set for five.",
         "I've set a reminder for five.",
         "I scheduled it for five.",
+        "Your reminder is scheduled for five.",
+        "I've scheduled it to start at nine.",
+        "Your backup is scheduled to start at nine.",
         "Scheduled.",
         "Cancelled the reminder.",
         "I cancelled it.",
@@ -577,6 +610,11 @@ def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
         "Liked songs are in your library.",
         # a short factual answer: a deed made by someone, or dated, describes; it reports nothing
         "Created by Valve.",
+        # an event's timetable (2026-12-10: "That was not done." in its place)
+        "The maintenance is scheduled to end at 11 AM Pacific time.",
+        "Not yet. It's scheduled to run until eleven, another hour from now.",
+        "The final is scheduled from seven.",
+        "Your flight is scheduled to depart at nine.",
         "Written by Frank Herbert.",
         "Muted by default.",
         "Closed at nine.",
@@ -1291,9 +1329,16 @@ def test_identical_calls_in_one_reply_run_once_and_the_turn_goes_on() -> None:
     assert len(model.seen[1][-2]["tool_calls"]) == 1
 
 
-def test_repeat_in_a_later_step_is_not_run_and_ends_with_a_spoken_summary() -> None:
+def test_a_repeat_made_again_after_being_told_ends_with_a_spoken_summary() -> None:
     counter = Counter()
-    model = ScriptedModel([_call("next"), _call("next", call_id="c2"), _say("Skipped one track.")])
+    model = ScriptedModel(
+        [
+            _call("next"),
+            _call("next", call_id="c2"),
+            _call("next", call_id="c3"),
+            _say("Skipped one track."),
+        ]
+    )
     agent, audit = _agent(model, [counter.op("next")])
 
     reply = agent.handle("skip", NO_HOOKS)
@@ -1301,9 +1346,47 @@ def test_repeat_in_a_later_step_is_not_run_and_ends_with_a_spoken_summary() -> N
     assert len(counter.runs) == 1
     assert "tool_repeated" in _events(audit)
     assert reply == "Skipped one track."
+    assert model.required[2] is False  # told once: the request goes on
     # The tools stay in the prompt, so the server reuses the pinned prompt; only a reply may come.
     assert model.tools_offered[-1] == model.tools_offered[0] > 0
     assert model.required[-1] == "no_action"
+
+
+def test_one_repeated_call_does_not_end_the_work() -> None:
+    # A model that makes a call it already made once, then goes on with new calls, was made to
+    # answer at once, so a long task ended on one stray repeat.
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("look", {"q": "a"}),
+            _call("look", {"q": "a"}, "c2"),
+            _call("look", {"q": "b"}, "c3"),
+            _say("Both read."),
+        ]
+    )
+    agent, audit = _agent(model, [counter.op("look", side_effect=False)])
+
+    assert agent.handle("read both", NO_HOOKS) == "Both read."
+    assert [run["q"] for run in counter.runs] == ["a", "b"]
+    assert "tool_repeated" in _events(audit)
+    assert "no_action" not in model.required
+
+
+def test_a_repeat_beside_a_new_call_does_not_end_the_work() -> None:
+    counter = Counter()
+    model = ScriptedModel(
+        [
+            _call("look", {"q": "a"}),
+            _together(("look", {"q": "a"}), ("look", {"q": "b"})),
+            _together(("look", {"q": "a"}), ("look", {"q": "c"})),
+            _say("All read."),
+        ]
+    )
+    agent, _ = _agent(model, [counter.op("look", side_effect=False)])
+
+    assert agent.handle("read them", NO_HOOKS) == "All read."
+    assert [run["q"] for run in counter.runs] == ["a", "b", "c"]
+    assert "no_action" not in model.required
 
 
 def test_a_reply_call_without_words_after_a_repeat_is_asked_for_words_once() -> None:
@@ -2322,18 +2405,83 @@ def test_every_model_call_is_capped_at_the_reply_tokens() -> None:
     assert model.max_tokens == [1234, 1234]
 
 
-def test_a_reply_the_token_cap_ended_is_kept_whole_and_says_so() -> None:
+def test_a_reply_the_token_cap_ended_is_carried_on_to_its_end() -> None:
+    # Responses are never cut off: a reply the length cap ended goes on in another answer, joined
+    # to what was written, and costs the request no step of its own.
     cut = {**_say("Here is the first half of a long answer"), "finish_reason": "length"}
-    model = ScriptedModel([_call("search"), cut])
+    model = ScriptedModel([_call("search"), cut, _say(" and here is the second half.")])
     agent, audit = _agent(model, [Counter().op("search")])
 
     reply = agent.handle("search", NO_HOOKS)
 
-    assert reply == f"Here is the first half of a long answer {agent_module.CUT_SHORT}"
+    assert reply == "Here is the first half of a long answer and here is the second half."
+    asked = model.seen[2]
+    assert asked[-2] == {"role": "assistant", "content": "Here is the first half of a long answer"}
+    assert asked[-1] == {"role": "user", "content": agent_module.GO_ON}
+    assert _events(audit).count("reply_went_on") == 1
     assert "reply_limit" in _events(audit)
 
 
-def test_a_reply_call_the_token_cap_ended_mid_way_keeps_its_words() -> None:
+def test_a_carried_on_reply_that_starts_again_before_the_cut_is_joined_without_the_repeat() -> None:
+    cut = {**_say("## Reception\n\n- **The Free"), "finish_reason": "length"}
+    model = ScriptedModel([_call("search"), cut, _say("- **The Free market** is busy.")])
+    agent, _ = _agent(model, [Counter().op("search")])
+
+    assert agent.handle("search", NO_HOOKS) == "## Reception\n\n- **The Free market** is busy."
+
+
+def test_a_reply_cut_again_and_again_goes_on_until_the_most_parts_then_says_so() -> None:
+    parts = [
+        {**_say(f"Part {n} of a very long answer. "), "finish_reason": "length"}
+        for n in range(agent_module.MAX_GO_ON + 1)
+    ]
+    model = ScriptedModel([_call("search"), *parts])
+    agent, audit = _agent(model, [Counter().op("search")])
+
+    reply = agent.handle("search", NO_HOOKS)
+
+    assert reply.startswith("Part 0 of a very long answer. Part 1 of a very long answer.")
+    assert f"Part {agent_module.MAX_GO_ON} of" in reply
+    assert reply.endswith(f"_{agent_module.CUT_SHORT}_")
+    assert _events(audit).count("reply_went_on") == agent_module.MAX_GO_ON
+
+
+def test_a_reply_cut_on_the_last_step_is_not_carried_on() -> None:
+    cut = {**_say("The answer starts here"), "finish_reason": "length"}
+    model = ScriptedModel([_call("search"), cut])
+    agent, audit = _agent(model, [Counter().op("search")], limits=Limits(max_steps=2))
+
+    reply = agent.handle("search", NO_HOOKS)
+
+    assert reply == f"The answer starts here\n\n_{agent_module.CUT_SHORT}_"
+    assert "reply_went_on" not in _events(audit)
+
+
+def test_a_reply_carried_on_shows_in_a_window_as_one_growing_text() -> None:
+    # The web chat's page shows the reply as it is written; the part after the cut goes on from
+    # where the page had it, never starting over.
+    cut = {**_say("The first part is long. It ends mid"), "finish_reason": "length"}
+    model = ScriptedModel([_call("search"), cut, _say("way through. The end.")])
+    agent, _ = _agent(model, [Counter().op("search")])
+    shown: list[str] = []
+
+    reply = agent.handle("search", Hooks(preview=shown.append))
+
+    assert reply == "The first part is long. It ends midway through. The end."
+    assert shown
+    assert shown[-1] == reply
+    assert all(reply.startswith(text) for text in shown)
+
+
+def test_a_model_that_acts_instead_of_carrying_on_answers_afresh() -> None:
+    cut = {**_say("Here is a start"), "finish_reason": "length"}
+    model = ScriptedModel([_call("search"), cut, _call("search", {"q": "more"}), _say("Fresh.")])
+    agent, _ = _agent(model, [Counter().op("search")])
+
+    assert agent.handle("search", NO_HOOKS) == "Fresh."
+
+
+def test_a_reply_call_the_token_cap_ended_mid_way_goes_on_from_its_words() -> None:
     cut = {
         "role": "assistant",
         "content": "",
@@ -2342,16 +2490,17 @@ def test_a_reply_call_the_token_cap_ended_mid_way_keeps_its_words() -> None:
             {
                 "id": "c1",
                 "type": "function",
-                "function": {"name": "no_action", "arguments": '{"reply": "A long story about'},
+                "function": {"name": "no_action", "arguments": '{"reply": "A long story about '},
             }
         ],
     }
-    model = ScriptedModel([cut])
+    model = ScriptedModel([cut, _call("no_action", {"reply": "a fox."})])
     agent, _ = _agent(model, [])
 
     reply = agent.handle("tell me a story", NO_HOOKS)
 
-    assert reply == f"A long story about {agent_module.CUT_SHORT}"
+    assert reply == "A long story about a fox."
+    assert model.seen[1][-2] == {"role": "assistant", "content": "A long story about "}
 
 
 def test_old_results_of_a_long_request_are_cleared_to_fit_the_context() -> None:
@@ -2370,6 +2519,35 @@ def test_old_results_of_a_long_request_are_cleared_to_fit_the_context() -> None:
     assert results[0].endswith("(the rest was cleared to make room)")
     assert last[-1]["content"] == page
     assert "result_cleared" in _events(audit)
+
+
+def test_clearing_old_results_leaves_room_so_the_next_steps_keep_the_prompt_cached() -> None:
+    # Clearing just enough to fit changed an early message at nearly every step once a long run
+    # was full: each such step read the whole conversation again (14 s against 1.4 s, live).
+    page = "w" * 3000
+    replies = [_call("read", {"q": str(n)}, f"c{n}") for n in range(16)]
+    model = ScriptedModel([*replies, _say("They all say the same.")])
+    limits = Limits(
+        context_tokens=9000,
+        reply_tokens=500,
+        tool_text_chars=3000,
+        memory_tokens=0,
+        max_steps=40,
+        max_tool_calls=40,
+    )
+    look = Counter().op("read", text=page, side_effect=False)
+    agent, audit = _agent(model, [look], limits=limits)
+
+    assert agent.handle("read them all", NO_HOOKS) == "They all say the same."
+
+    changed = [
+        step
+        for step, (before, after) in enumerate(pairwise(model.seen), 1)
+        if any(a != b for a, b in zip(before, after, strict=False))
+    ]
+    assert "result_cleared" in _events(audit)
+    # From the first clear on, most steps find every earlier message as the last step sent it.
+    assert len(changed) * 2 <= len(model.seen) - changed[0]
 
 
 def test_the_step_and_call_limits_come_from_the_limits() -> None:
@@ -3243,6 +3421,7 @@ def test_a_copied_answered_mark_and_escaped_wrapper_go_with_the_notes(
         ("(Answered aloud) Fine.", "Fine."),
         ("(ANSWERED IN THE CHAT) Fine.", "Fine."),
         ("(said aloud) Fine.", "Fine."),
+        ("No_action: (answered in the chat) Fine.", "Fine."),  # spoken whole
         ("(Typed in the chat) Fine.", "Fine."),
         ("(a scheduled request ran) Fine.", "Fine."),
         ("[actions taken: none] (Said aloud) (answered aloud) Fine.", "Fine."),
@@ -3354,11 +3533,12 @@ def test_a_reply_call_the_token_cap_ended_keeps_its_words_without_a_copied_wrapp
             }
         ],
     }
-    agent, _ = _agent(ScriptedModel([cut]), [])
+    model = ScriptedModel([cut, _call("no_action", {"reply": " and on."})])
+    agent, _ = _agent(model, [])
 
     reply = agent.handle("how is it", NO_HOOKS)
 
-    assert reply == f"old new answer that goes on {agent_module.CUT_SHORT}"
+    assert reply == "old new answer that goes on and on."
 
 
 def _streamed(model: ScriptedModel) -> tuple[list[list[str]], list[str]]:
@@ -3824,6 +4004,34 @@ def test_a_screenshot_the_model_took_reaches_it_in_the_next_message_after_the_re
     assert "picture_seen" in _events(audit)
 
 
+def test_several_pictures_one_call_brought_reach_the_model_in_order() -> None:
+    frames = (
+        Picture("frame at 0m10s", "image/png", b"\x89PNG one", 4, 2),
+        Picture("frame at 0m30s", "image/png", b"\x89PNG two", 4, 2),
+    )
+    watch = Operation(
+        "watch",
+        "watch a video",
+        {"type": "object", "properties": {}},
+        lambda _args: Result("A video.", Origin.WEB, looks=frames),
+        side_effect=False,
+        spoken_summary=lambda _a: "watch it",
+    )
+    model = ScriptedModel([_call("watch"), _say("A rocket.")])
+    agent, audit = _agent(model, [watch], pictures=True)
+
+    assert agent.handle("what happens in this video?", NO_HOOKS) == "A rocket."
+
+    after = model.seen[1]
+    assert SEEN_NEXT in after[-2]["content"]
+    urls = [
+        obj(part["image_url"])["url"] for part in objs(after[-1]["content"]) if "image_url" in part
+    ]
+    assert urls == [frame.data_url() for frame in frames]
+    assert "frame at 0m30s" in _note_words(after[-1])
+    assert "picture_seen" in _events(audit)
+
+
 def test_the_picture_follows_all_the_results_of_a_message_with_several_calls() -> None:
     counter = Counter()
     pair = _call("shot")
@@ -4195,91 +4403,29 @@ def test_a_serious_call_is_refused_when_pc_audio_just_played() -> None:
     )
 
 
-def test_a_serious_call_is_refused_when_other_audio_played_and_none_was_listened_to() -> None:
-    # #114: the microphone may have heard a caller's voice from the speakers, and with PC audio
-    # not listened to no echo check ran; nothing asks, so it is refused with its cause named.
+def test_a_refused_serious_call_made_again_after_an_action_is_refused_again() -> None:
     counter = Counter()
-    model = ScriptedModel([_call("press"), _say("Pause the music first.")])
-    agent, audit = _agent(model, [_serious_op(counter)])
+    model = ScriptedModel([_call("press"), _call("pause"), _call("press"), _say("I can't.")])
+    agent, audit = _agent(model, [_serious_op(counter), counter.op("pause")])
 
-    agent.handle("press it", Hooks(unchecked_audio=True))
+    agent.handle("press it", Hooks(pc_overlap=True))
 
-    assert counter.runs == []
-    told = str(model.seen[1][-1]["content"])
-    assert "or could not be told" in told  # the cause, unknown included, never a question
-    assert "?" not in told
-    assert any(
-        e["event"] == "tool_rejected" and e["reason"] == "serious, other audio unchecked"
-        for e in audit.events
-    )
+    assert counter.runs == [{"op": "pause"}]
+    rejected = [e["reason"] for e in audit.events if e["event"] == "tool_rejected"]
+    assert rejected == ["serious, PC audio just played"] * 2
 
 
-def test_a_serious_call_runs_when_no_other_audio_played() -> None:
+def test_the_request_event_says_a_mute_kept_it_from_an_echo_check_and_nothing_is_refused() -> None:
     counter = Counter()
     model = ScriptedModel([_call("press"), _say("Done.")])
-    agent, _ = _agent(model, [_serious_op(counter)])
+    agent, audit = _agent(model, [_serious_op(counter)])
 
-    agent.handle("press it", Hooks(unchecked_audio=False))
+    agent.handle("press it", Hooks(pc_echo="muted"))
 
     assert counter.runs == [{"op": "press"}]
-
-
-def test_a_call_that_is_not_serious_runs_while_other_audio_plays() -> None:
-    counter = Counter()
-    model = ScriptedModel([_call("close", {"q": "x"}), _say("Done.")])
-    agent, _ = _agent(model, [counter.op("close")])
-
-    agent.handle("close x", Hooks(unchecked_audio=True))
-
-    assert counter.runs == [{"op": "close", "q": "x"}]
-
-
-@pytest.mark.parametrize("unchecked_audio", [True, False])
-def test_other_audio_does_not_mark_the_request_as_beside_pc_audio(unchecked_audio: bool) -> None:
-    # `pc_overlap` keeps its meaning (what the echo check saw): the playlist and shell refusals
-    # read it, and music playing must not trigger them (#114).
-    seen: list[tuple[bool, bool]] = []
-    counter = Counter()
-
-    def note() -> None:
-        request = current_request()
-        assert request is not None
-        seen.append((request.pc_overlap, request.unchecked_audio))
-
-    ops = [counter.op("look", side_effect=False, then=note)]
-    agent, _ = _agent(ScriptedModel([_call("look"), _say("Done.")]), ops)
-
-    agent.handle("look", Hooks(unchecked_audio=unchecked_audio))
-
-    assert seen == [(False, unchecked_audio)]
-
-
-def test_a_request_heard_in_pc_audio_does_not_carry_the_other_audio_mark() -> None:
-    seen: list[bool] = []
-    counter = Counter()
-
-    def note() -> None:
-        request = current_request()
-        assert request is not None
-        seen.append(request.unchecked_audio)
-
-    ops = [counter.op("look", side_effect=False, then=note)]
-    agent, _ = _agent(ScriptedModel([_call("look"), _say("Done.")]), ops)
-
-    agent.handle("look", Hooks(unchecked_audio=True), Origin.PC_AUDIO)
-
-    assert seen == [False]  # refused as heard in PC audio already; the mark is the owner's
-
-
-def test_the_request_event_says_when_other_audio_played_beside_a_microphone_request() -> None:
-    agent, audit = _agent(ScriptedModel([_say("Done."), _say("Done.")]), [])
-
-    agent.handle("what time is it", Hooks(unchecked_audio=True))
-    agent.handle("what time is it", Hooks())
-
-    first, second = (e for e in audit.events if e["event"] == "request")
-    assert first["unchecked_audio"] is True
-    assert "unchecked_audio" not in second
+    (event,) = (e for e in audit.events if e["event"] == "request")
+    assert event["pc_echo"] == "muted"
+    assert "pc_overlap" not in event
 
 
 def test_a_serious_check_that_fails_counts_as_serious() -> None:
@@ -4626,8 +4772,10 @@ def test_the_window_keeps_room_for_the_thinking_as_well_as_the_reply() -> None:
         (AgentConfig(), None),
         (ChatConfig(), None),
         (AgentConfig(thinking="low"), Thinking("low", 192)),
-        (ChatConfig(thinking="low"), Thinking("low", 512)),
-        (AgentConfig(thinking="medium", thinking_tokens=64), Thinking("medium", 64)),
+        (ChatConfig(thinking="low"), Thinking("low", 1024)),
+        (ChatConfig(thinking="medium"), Thinking("medium", 2560)),
+        (ChatConfig(thinking="high"), Thinking("high", 4096)),
+        (AgentConfig(thinking="medium", thinking_tokens=64), Thinking("medium", 416)),
         (AgentConfig(thinking="none"), None),
     ],
 )
@@ -4894,8 +5042,14 @@ def test_the_window_keeps_room_for_the_largest_thinking_it_may_raise_to() -> Non
 @pytest.mark.parametrize(
     ("section", "expected"),
     [
-        (AgentConfig(), RAISED),
-        (ChatConfig(), tuple(Thinking(level.effort, 1024) for level in RAISED)),
+        (
+            AgentConfig(),
+            (Thinking("low", 192), Thinking("medium", 480), Thinking("high", 768)),
+        ),
+        (
+            ChatConfig(),
+            (Thinking("low", 1024), Thinking("medium", 2560), Thinking("high", 4096)),
+        ),
         (AgentConfig(thinking="medium"), (RAISED[2],)),
         (
             AgentConfig(thinking_max="medium", thinking_raised_tokens=64),
@@ -5274,7 +5428,9 @@ def test_the_thinking_effort_can_change_between_requests() -> None:
     agent, _ = _agent(model, [])
 
     agent.handle("one", NO_HOOKS)
-    agent.set_thinking(ChatConfig(thinking="medium", thinking_tokens=300))
+    agent.set_thinking(
+        ChatConfig(thinking="medium", thinking_tokens=300, thinking_raised_tokens=300)
+    )
     agent.handle("two", NO_HOOKS)
     agent.set_thinking(ChatConfig(thinking="none"))
     agent.handle("three", NO_HOOKS)
@@ -5426,10 +5582,8 @@ def test_turns_that_kept_their_work_can_be_summarized() -> None:
     assert "search" in json.dumps(model.seen[-1])
 
 
-@pytest.mark.parametrize(
-    ("section", "detail"), [(AgentConfig(), "condensed"), (ChatConfig(), "full")]
-)
-def test_the_chat_keeps_full_detail_and_the_voice_condensed_by_default(
+@pytest.mark.parametrize(("section", "detail"), [(AgentConfig(), "full"), (ChatConfig(), "full")])
+def test_the_chat_and_the_voice_keep_full_detail_by_default(
     section: AgentConfig, detail: str
 ) -> None:
     assert Limits.of(section, 24576).memory_detail == detail
@@ -5450,17 +5604,22 @@ def test_speech_remembers_a_quick_follow_up_and_forgets_after_fifteen_idle_minut
     clock.now += 15 * 60 + 1
     agent.handle("skip again", NO_HOOKS)
 
-    assert [m["role"] for m in model.seen[2]] == ["system", "user", "assistant", "user"]
+    # The follow-up has the first request, its work as the model read it (`memory_detail = "full"`:
+    # the call, its result, the check that asked for words) and its reply.
+    remembered = ["system", "user", "assistant", "tool", "user", "assistant", "user"]
+    assert [m["role"] for m in model.seen[2]] == remembered
     assert [m["role"] for m in model.seen[4]] == ["system", "user"]
 
 
 def test_speech_keeps_a_short_memory_and_the_chat_keeps_its_own() -> None:
+    # Speech keeps what its requests read too (2026-12-09): a spoken follow-up about a page read
+    # it again in 7 to 9 runs of 9, or searched earlier conversations for it.
     speech, chat = AgentConfig(), ChatConfig()
 
     assert (speech.memory_tokens, speech.memory_idle_s, speech.memory_detail) == (
-        8000,
+        12000,
         900.0,
-        "condensed",
+        "full",
     )
     assert (chat.memory_idle_s, chat.memory_detail) == (0.0, "full")
     assert chat.memory_tokens is None  # the chat takes what the window leaves
@@ -6797,7 +6956,10 @@ def test_a_refused_sum_is_made_again_after_many_others_were_refused() -> None:
         ]
     )
     agent, _ = _agent(
-        model, _sums(), limits=Limits(max_steps=MAX_ONCE + 10, max_tool_calls=MAX_ONCE + 10)
+        model,
+        _sums(),
+        # the guard against a run going nowhere would end it first: this test is about repeats
+        limits=Limits(max_steps=MAX_ONCE + 10, max_tool_calls=MAX_ONCE + 10, no_progress_calls=200),
     )
 
     agent.handle("what is the time", NO_HOOKS)
@@ -6853,7 +7015,13 @@ def _sings_verses(count: int, *, takes_s: float) -> tuple[str | None, list[Sound
     (sing,) = SingOps(Slow).operations()
     calls = [_call("sing", {"song": "", "notes": _verse(n)}, call_id=f"c{n}") for n in range(count)]
     model = ScriptedModel([*calls, _say("That was the song.")])
-    agent, audit = _agent(model, [sing], clock=clock, overrides={"sing": "safe"})
+    agent, audit = _agent(
+        model,
+        [sing],
+        clock=clock,
+        overrides={"sing": "safe"},
+        limits=Limits(no_progress_calls=200),  # the step and call caps are what these tests meet
+    )
     played: list[Sound] = []
 
     reply = agent.handle("sing the whole song", Hooks(play=played.append))
@@ -6912,3 +7080,93 @@ def test_a_reply_to_pc_audio_cut_short_is_remembered_in_the_call_as_heard() -> N
     assert "Want me to play that one instead" not in told
     assert json.dumps(f"{heard} {STOPPED}")[1:-1] in told  # what was heard, and the cut there
     assert "reply_cut" in _events(audit)
+
+
+def test_a_front_end_is_shown_each_call_in_full_around_its_audit_events() -> None:
+    told: list[object] = []
+    look = Counter().op("look", side_effect=False, text="three results")
+    broken = Counter().op("broken", side_effect=False, error=RuntimeError("down"))
+    model = ScriptedModel(
+        [
+            {**_call("look", {"q": "secret plans"}), "reasoning_content": "Look it up first."},
+            _call("broken", {"q": "again"}, call_id="c2"),
+            _say("Found three."),
+        ]
+    )
+    agent, _ = _agent(model, [look, broken])
+    hooks = Hooks(
+        call_shown=told.append,
+        thought=lambda text: told.append(("thought", text)),
+        recorded=lambda entry: told.append(entry["event"]),
+    )
+
+    agent.handle("look it up", hooks)
+
+    shown = [item for item in told if isinstance(item, CallShown)]
+    assert [(c.op, dict(c.args), c.text, c.ok) for c in shown] == [
+        ("look", {"q": "secret plans"}, None, True),
+        ("look", {"q": "secret plans"}, "three results", True),
+        ("broken", {"q": "again"}, None, True),
+        ("broken", {"q": "again"}, shown[3].text, False),
+    ]
+    assert shown[3].text
+    assert len({c.digest for c in shown[:2]}) == 1
+    # Arguments come before the call's audit event; thinking with its answer.
+    assert told.index(shown[0]) < told.index("tool_call")
+    assert ("thought", "Look it up first.") in told
+
+
+@pytest.mark.parametrize(
+    ("reply", "claims"),
+    [
+        ("Done — here's what the official notes say. Three skills changed.", False),
+        ("All set: the forecast says rain at noon.", False),
+        ("Done, with Bravo.", False),
+        ("Done.", True),  # nothing after it: the word is the whole report
+        ("Done, anything else?", True),
+        ("Done — I paused it.", True),  # the deed after it still claims
+    ],
+)
+def test_finished_before_an_answer_claims_nothing_once_a_call_worked(
+    reply: str, claims: bool
+) -> None:
+    assert claims_action(reply, worked=True) is claims
+    assert claims_action(reply)  # with nothing done, each of them still claims
+
+
+def test_intra_turn_reasoning_content_is_kept_across_steps_and_dropped_in_memory() -> None:
+    look = Counter().op("look", side_effect=False, text="three results")
+    model = ScriptedModel(
+        [
+            {**_call("look", {"q": "status"}), "reasoning_content": "Check status first."},
+            _say("All green."),
+            _say("Still green."),
+        ]
+    )
+    agent, _ = _agent(model, [look], limits=Limits(memory_detail="full"))
+
+    agent.handle("check status", NO_HOOKS)
+    second_call = model.seen[1]
+    assistant_step = next(m for m in second_call if m.get("role") == "assistant")
+    assert assistant_step.get("reasoning_content") == "Check status first."
+
+    agent.handle("and again", NO_HOOKS)
+    next_turn_messages = model.seen[2]
+    assert all("reasoning_content" not in m for m in next_turn_messages)
+
+
+def test_downward_calibration_expands_budget_with_safety_floor() -> None:
+    limits = Limits(context_tokens=65536, memory_tokens=None)
+    probe, _ = _agent(ScriptedModel([]), [], limits=limits)
+    before = probe.context_use().memory_budget
+    estimated = probe.context_use().used + 20
+    # Server counts 70% of the conservative 3-chars/token estimate.
+    counted = int(estimated * 0.70)
+    model = ScriptedModel(
+        [{**_say("Hi."), "usage": {"prompt_tokens": counted, "completion_tokens": 5}}]
+    )
+    agent, _ = _agent(model, [], limits=limits)
+
+    agent.handle("hi", NO_HOOKS)
+
+    assert agent.context_use().memory_budget > before * 1.2

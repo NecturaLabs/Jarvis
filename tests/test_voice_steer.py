@@ -28,11 +28,11 @@ from test_voice import (
 
 from jarvis.agent import Agent as RealAgent
 from jarvis.agent import Steer
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Registry
 from jarvis.policy import Origin
-from jarvis.voice import PcListener, VoiceLoop
+from jarvis_host.app import no_action_operation
+from jarvis_host.voice import PcListener, VoiceLoop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

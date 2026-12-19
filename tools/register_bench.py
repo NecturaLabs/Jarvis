@@ -55,10 +55,10 @@ from first_audio import percentile
 from router_bench import CaseError, Channel, Report, UnavailableError, Variant
 
 from jarvis import config, replyguard
-from jarvis.activity import VOICE_VIA
 from jarvis.jsonutil import obj
 from jarvis.sentences import split_sentences
 from jarvis.toolgroups import CORE, GROUPS
+from jarvis_host.activity import VOICE_VIA
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
@@ -339,7 +339,7 @@ def variety(texts: Sequence[str]) -> tuple[int, int]:
     return len({first_word(text) for text in texts}), len(texts)
 
 
-def check_reply(  # ruff: ignore[too-many-arguments] - the reply, its channel's bounds and what the guard dropped
+def check_reply(  # ruff: ignore[too-many-parameters] - the reply, its channel's bounds and what the guard dropped
     text: str,
     bounds: Bounds,
     channel: Channel,
@@ -409,7 +409,7 @@ def _dropped(session: router_bench.Session, key: str) -> str:
     )
 
 
-def run_channel(  # ruff: ignore[too-many-arguments] - the cases, what they run on and how it is timed and shown
+def run_channel(  # ruff: ignore[too-many-parameters] - the cases, what they run on and how it is timed and shown
     cases: Sequence[RegisterCase],
     base: config.Config,
     model: ChatModel,
@@ -528,7 +528,8 @@ def markdown(report: Report, summaries: Sequence[Summary], replies: Sequence[Rep
     window = f", context {report.context}" if report.context else ""
     intro = (
         f"Register benchmark of {report.label}, {report.day}: {cases} requests, {times} each,"
-        f" thinking `{report.thinking or 'as configured'}`{window}."
+        f" thinking `{report.thinking or 'as configured'}`,"
+        f" {router_bench.temperature_of(report)}{window}."
         " A cell is replies that passed over replies that answered."
     )
     lines = [intro]
@@ -821,6 +822,9 @@ def main(
     except (OSError, CaseError, config.ConfigError, UnavailableError) as exc:
         print(f"register_bench: {exc}", file=sys.stderr)
         return EXIT_REFUSED
+    model = router_bench.with_temperature(
+        model, base.model.temperature, base.model.thinking_temperature
+    )
     if args.tokenizer is not None:
         model = router_bench.with_opener_bias(model, args.tokenizer, args.opener_bias)
     chosen = select(cases, args.only)
@@ -829,7 +833,13 @@ def main(
         return EXIT_REFUSED
     context = args.context or status.context or 0
     report = Report(
-        args.label or status.name or args.model, today(), args.runs, args.thinking, context
+        args.label or status.name or args.model,
+        today(),
+        args.runs,
+        args.thinking,
+        context,
+        base.model.temperature,
+        base.model.thinking_temperature,
     )
     every: list[Reply] = []
     summaries: list[Summary] = []

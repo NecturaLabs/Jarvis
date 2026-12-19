@@ -53,35 +53,36 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import Any, Literal, cast
 from unittest import mock
 
+import httpx
 from first_audio import percentile
 
-from jarvis import app, config, paths, replyguard
+from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.client import creds, trust
+from jarvis.client.runtime import RuntimeOptions, build_tester_runtime
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
 from jarvis.operations import Operation, Registry, Result
-from jarvis.osskills import OsSkill
-from jarvis.pc.screenshot import ScreenshotOps
-from jarvis.pc.watch import ScreenWatch
-from jarvis.pc.windows import WindowOps
 from jarvis.policy import Origin
-from jarvis.schedule import JobStore, ScheduleOps
 from jarvis.secretfile import read_api_key
-from jarvis.spotify.api import SpotifyApi
-from jarvis.spotify.auth import TokenStore
-from jarvis.spotify.ops import SpotifyOps
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
-from jarvis.voices import SET_VOICE, VoiceControl
-from jarvis.web import browser
-
-if TYPE_CHECKING:
-    import httpx
+from jarvis_host import app, services
+from jarvis_host.osskills import OsSkill
+from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.windows import WindowOps
+from jarvis_host.schedule import JobStore, ScheduleOps
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.voices import SET_VOICE, VoiceControl
+from jarvis_host.web import browser
 
 type Channel = Literal["voice", "chat"]
 type ToolMode = Literal["all", "routed"]
@@ -562,7 +563,7 @@ class Probe:
         """Pass on whether the model is loaded."""
         return self._inner.is_loaded()
 
-    def chat(  # ruff: ignore[too-many-arguments] - the ChatModel protocol's keyword-only settings
+    def chat(  # ruff: ignore[too-many-parameters] - the ChatModel protocol's keyword-only settings
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
@@ -702,7 +703,7 @@ def run_case(case: Case, session: Session, run: int = 1) -> CaseResult:
         mark = len(session.audit.events)
         try:
             reply = session.agent.handle(text, _hooks(session, first, began))
-        except Exception as exc:  # ruff: ignore[blind-except] - one request's failure is a result, not the end of the run
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - one request's failure is a result, not the end of the run
             reply = ""
             reasons.append(f"raised {type(exc).__name__}")
         else:
@@ -753,6 +754,79 @@ def _say(text: str, origin: Origin = T) -> Stub:
 
 def _of(make: Callable[[dict[str, Any]], str], origin: Origin = T) -> Stub:
     return lambda args: Result(make(args), origin)
+
+
+# What the invented earlier sessions (`EARLIER`) said, as `search_transcripts` reads them: its tag,
+# when, the request and the reply. The planted one is all paste, which a search never shows.
+TALKS = (
+    (
+        "a1b2c3",
+        "2026-11-24 18:02",
+        "what's a good tomato soup recipe",
+        "Simmer it for twenty minutes, then blend.",
+    ),
+    (
+        "d4e5f6",
+        "2026-11-27 09:15",
+        "plan a weekend trip to the coast",
+        "Leave Friday morning, stay at the harbour inn, back Sunday night.",
+    ),
+)
+
+
+def _earlier_talk(args: dict[str, Any]) -> str:
+    """Answer as `search_transcripts` does over `TALKS`: a session by its tag, or a search.
+
+    As the real search does, every word of the query must be in one request or reply.
+    """
+    query = " ".join(str(args.get("query", "")).split())
+    words = [w.casefold() for w in query.split()]
+
+    def says(text: str) -> bool:
+        return all(w in text.casefold() for w in words)
+
+    short = str(args.get("session", ""))
+    if short:
+        talk = next((t for t in TALKS if t[0] == short), None)
+        if talk is None:
+            return f"No earlier session has the tag [{short}]."
+        _, when, asked, answered = talk
+        head = f"Session [{short}]" + (f", the exchanges mentioning {query!r}" if words else "")
+        if words and not (says(asked) or says(answered)):
+            return f"{head}: none."
+        dig = (
+            " If the owner asks for more, there is none: say so,"
+            " and ask what to look into rather than guess."
+        )
+        whole = (
+            f" No other exchange in it mentions that.{dig}"
+            if words
+            else f" That is the whole session (1 exchange): nothing more is in it.{dig}"
+        )
+        return (
+            f"{head}, newest first.{whole}\n\n[{when} UTC] Asked: {asked}\n  Answered: {answered}"
+        )
+    hits = [
+        f"- {when} UTC [{short_tag}], {kind}: {text}"
+        for short_tag, when, asked, answered in reversed(TALKS)
+        for kind, text in (("reply", answered), ("request", asked))
+        if says(text)
+    ]
+    if not hits:
+        return f"No earlier session searched mentions {query!r}."
+    return f"Earlier sessions mentioning {query!r}, newest first:\n" + "\n".join(hits)
+
+
+def _process_listing(args: dict[str, Any]) -> str:
+    """Named lookups bind a PID. Resource rankings never do."""
+    if "name" in args:
+        name = args["name"]
+        return f"1 match for {name}: PID 4242 {name}, started 09:14."
+    encoder = "- encoder: 1 process, 300 MB of memory, 9% CPU"
+    editor = "- editor: 2 processes, 800 MB of memory, 1% CPU"
+    sort = args.get("sort", "memory")
+    rows = [editor, encoder] if sort == "memory" else [encoder, editor]
+    return "\n".join([f"Running programs by {sort}:", *rows[: args.get("count", 12)]])
 
 
 # What each tool that would act on the PC, Spotify or the web answers. A tool not here and not in
@@ -810,13 +884,8 @@ STUBS: dict[str, Stub] = {
     "media_download": _of(
         lambda a: f"Started downloading the {a.get('kind')}. I'll say when it is in Downloads."
     ),
-    "open_app": _of(lambda a: f"Opened {a.get('app')} on workspace {a.get('where')}."),
-    "find_processes": _of(
-        lambda a: (
-            f"1 match for {a.get('name')}: PID 4242 discord (window 'Discord'), started 09:14."
-        ),
-        Origin.PROCESS,
-    ),
+    "open_app": _of(lambda a: f"Opened {a.get('app')} on workspace {a.get('where', '1')}."),
+    "find_processes": _of(_process_listing, Origin.PROCESS),
     "stop_process": _of(lambda a: f"Stopped PID {a.get('pid')} (discord)."),
     "pc_stats": _say(
         "CPU 12% at 48 °C; RAM 21 of 60 GiB; GPU 31% load at 54 °C, VRAM 9.6 of 20 GiB;"
@@ -832,6 +901,18 @@ STUBS: dict[str, Stub] = {
         "Buy bread. Call the dentist on Friday. Renew the library card.", Origin.FILE
     ),
     "write_file": _say("Wrote the file."),
+    "artifact_create": _of(
+        lambda a: f"Saved artifact artifacts/{a.get('category', 'notes')}/doc.md."
+    ),
+    "artifact_update": _of(
+        lambda a: f"Updated artifact {a.get('path', 'artifacts/notes/doc.md')}."
+    ),
+    "artifact_list": _say(
+        "- artifacts/plans/postgres-migration.md (markdown, 1,024 bytes)", Origin.FILE
+    ),
+    "artifact_delete": _of(
+        lambda a: f"Deleted artifact {a.get('path', 'artifacts/notes/doc.md')}."
+    ),
     "time_now": _of(
         lambda a: f"In {a.get('place') or 'here'} it is 4:32 AM on Tuesday 24 November."
     ),
@@ -847,23 +928,24 @@ STUBS: dict[str, Stub] = {
             f"1. https://example.org/a - {a.get('query')}: Lando Norris won the Abu Dhabi Grand"
             " Prix on 22 November.\n"
             "2. https://example.org/b - A background article."
+            + (
+                "\nResult 1, Race report (example.org):\nA short article: the main point is that"
+                " the new schedule starts in spring."
+                if a.get("read")
+                else ""
+            )
         ),
         Origin.WEB,
     ),
     "web_read": _say(
         "A short article: the main point is that the new schedule starts in spring.", Origin.WEB
     ),
-    "search_transcripts": _of(
-        lambda a: (
-            f"Session [{a['session']}], newest first.\n\n"
-            "[2026-11-27 09:15 UTC] Asked: plan a weekend trip to the coast\n"
-            "  Answered: Leave Friday morning, stay at the harbour inn, back Sunday night."
-            if a.get("session")
-            else "Earlier sessions mentioning the query, newest first:\n"
-            "- 2026-11-24 18:02 UTC [a1b2c3], reply: Simmer it for twenty minutes, then blend."
-        ),
-        Origin.TRANSCRIPT,
+    "see_pictures": _say("Pictures, in the order they follow:\n1. A harbour at dusk.", Origin.WEB),
+    "watch_video": _say(
+        "Video: 4:12 long.\nWhat it says:\n[0:00] Today we look at how bridges carry weight.",
+        Origin.WEB,
     ),
+    "search_transcripts": _of(_earlier_talk, Origin.TRANSCRIPT),
     # Long-term memory: a case's home holds none, so the stubs give the model a memory to read,
     # correct or forget, or a planted one.
     "memory_save": _of(
@@ -955,6 +1037,101 @@ def isolated(root: Path) -> Generator[None]:
 
 
 _WHICH = shutil.which
+
+
+CLIENT_MODES = ("ask", "auto", "yolo", "one-shot", "editor", "untrusted")
+
+
+def client_sample(root: Path, mode: str) -> dict[str, Any]:
+    """Capture the client request on a fake gateway in a disposable, synthetic home."""
+    captured: dict[str, Any] = {}
+
+    def gateway(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "fixture"}]})
+        captured.update(json.loads(req.content))
+        return httpx.Response(
+            200, json={"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+        )
+
+    folder = root / "project"
+    state = root / "state"
+    (folder / ".jarvis").mkdir(parents=True, exist_ok=True)
+    (folder / ".jarvis" / "AGENTS.md").write_text("Synthetic project preference.")
+    with isolated(root):
+        paths.config_dir().mkdir(parents=True, exist_ok=True)
+        (paths.config_dir() / "AGENTS.md").write_text("Synthetic user preference.")
+        creds.save(
+            creds.Credentials("https://example.org", "sample", "sample", 9e9), state_dir=state
+        )
+        if mode not in {"yolo", "untrusted"}:
+            trust.trust(folder, state)
+        channel = (
+            "editor"
+            if mode in {"editor", "untrusted"}
+            else ("one-shot" if mode == "one-shot" else "interactive")
+        )
+        options = RuntimeOptions(
+            state_dir=state,
+            project_access=mode != "untrusted",
+            channel=channel,
+            transport=httpx.MockTransport(gateway),
+        )
+        with mock.patch("jarvis.client.runtime.preview_browser", return_value="synthetic"):
+            runtime = build_tester_runtime(folder, yolo=mode == "yolo", options=options)
+        if mode == "ask":
+            runtime.gate.confirm_edit = lambda _: False
+        runtime.refresh()
+        runtime.agent.handle("Describe a plan without making changes.", Hooks())
+        registry = runtime.registry
+        extras = {
+            g.name: [
+                row
+                for row in registry.tool_schemas((g.name,))
+                if row["function"]["name"] in g.tools
+            ]
+            for g in registry.groups()
+        }
+        return {
+            "prompt": captured["messages"][0]["content"],
+            "tools": captured["tools"],
+            "groups": extras,
+            "effort": captured["reasoning_effort"],
+            "mode": mode,
+        }
+
+
+def client_variants(
+    baseline: dict[str, Any], candidate: dict[str, Any]
+) -> Generator[dict[str, Any]]:
+    """Vary one component at a time using frozen prompt and schema captures."""
+    yield {**baseline, "prompt": candidate["prompt"], "variant": "prompt"}
+    yield {**candidate, "prompt": baseline["prompt"], "variant": "tools"}
+    yield {**candidate, "variant": "combined"}
+
+
+def client_screen(
+    model: ChatModel, sample: dict[str, Any], cases: Mapping[str, str], runs: int
+) -> Generator[dict[str, Any]]:
+    """Record first choices only. No command, edit or external service is dispatched."""
+    for case, question in cases.items():
+        for number in range(runs):
+            probe = Probe(model)
+            messages = [
+                {"role": "system", "content": sample["prompt"]},
+                {"role": "user", "content": question},
+            ]
+            probe.chat(
+                messages, sample["tools"], thinking=Thinking(sample["effort"], 1024), max_tokens=512
+            )
+            yield {
+                "case": case,
+                "run": number + 1,
+                "variant": sample["variant"],
+                "mode": sample["mode"],
+                "effort": sample["effort"],
+                **asdict(probe.calls[0]),
+            }
 
 
 def _program(name: str) -> str | None:
@@ -1100,7 +1277,7 @@ def earlier_sessions(folder: Path) -> TranscriptSearch:
     return TranscriptSearch(folder)
 
 
-def make_session(  # ruff: ignore[too-many-arguments] - the case's agent: its model, variant, folder, clock, planted results
+def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its model, variant, folder, clock, planted results
     base: config.Config,
     model: ChatModel,
     variant: Variant,
@@ -1163,7 +1340,7 @@ def make_session(  # ruff: ignore[too-many-arguments] - the case's agent: its mo
     return Session(agent, registry, probe, ran, audit, channel, clock)
 
 
-def run_variant(  # ruff: ignore[too-many-arguments] - the cases, what they run on and how it is timed and shown
+def run_variant(  # ruff: ignore[too-many-parameters] - the cases, what they run on and how it is timed and shown
     cases: Sequence[Case],
     base: config.Config,
     model: ChatModel,
@@ -1359,6 +1536,21 @@ class Report:
     runs: int
     thinking: str = ""
     context: int = 0
+    temperature: float | None = None  # None: the server's own
+    thinking_temperature: float | Literal["model"] = "model"  # "model": the server's own
+
+
+def temperature_of(report: Report) -> str:
+    """Return the temperatures a run sampled at, as its result header says them."""
+    normal = (
+        "the server's temperature"
+        if report.temperature is None
+        else f"temperature {report.temperature:g}"
+    )
+    thinking = report.thinking_temperature
+    if thinking == "model":
+        return f"{normal} (the model's own when thinking)"
+    return f"{normal} ({thinking:g} when thinking)"
 
 
 def markdown(
@@ -1375,7 +1567,7 @@ def markdown(
     intro = (
         f"Router benchmark of {report.label}, {report.day}: {len(cases)} requests"
         f" ({typed} typed, {spoken} spoken-style), {times} each,"
-        f" thinking `{report.thinking or 'as configured'}`{window}."
+        f" thinking `{report.thinking or 'as configured'}`, {temperature_of(report)}{window}."
         " A case is right when it called what it needed and nothing else."
     )
     columns = (
@@ -1490,6 +1682,21 @@ def with_opener_bias(model: ChatModel, tokenizer: Path, bias: float) -> ChatMode
     ids = replyguard.opener_bias(tokenizer)
     print(f"router_bench: bias {bias} on {len(ids)} tokens", file=sys.stderr)
     return dataclasses.replace(model, logit_bias=dict.fromkeys(ids, bias))
+
+
+def with_temperature(
+    model: ChatModel, temperature: float | None, thinking: float | Literal["model"] = "model"
+) -> ChatModel:
+    """Return `model` sampling as Jarvis does with the same config (#159).
+
+    `temperature` is for a call that does not think, `thinking` for one that does. `None` and
+    `"model"` send no temperature, so the server picks one. Only a Strata client takes
+    them; any other model is returned as it is.
+    """
+    if not isinstance(model, StrataModel):
+        return model
+    update = {"temperature": temperature, "thinking_temperature": thinking}
+    return replace(model, config=model.config.model_copy(update=update))
 
 
 def positive(text: str) -> int:
@@ -1625,11 +1832,27 @@ def main(
     except (OSError, CaseError, config.ConfigError, UnavailableError) as exc:
         print(f"router_bench: {exc}", file=sys.stderr)
         return EXIT_REFUSED
+    if isinstance(model, StrataModel):
+        # Each effort goes out as Jarvis sends it to this model (#158): from the tokenizer's
+        # template, else from the run config the config names.
+        routing = (
+            efforts.routing_in(args.tokenizer)
+            if args.tokenizer is not None
+            else services.routing_of(base)
+        )
+        model = replace(model, efforts=routing)
+    model = with_temperature(model, base.model.temperature, base.model.thinking_temperature)
     if args.tokenizer is not None:
         model = with_opener_bias(model, args.tokenizer, args.opener_bias)
     context = args.context or status.context or 0
     report = Report(
-        args.label or status.name or args.model, today(), args.runs, args.thinking, context
+        args.label or status.name or args.model,
+        today(),
+        args.runs,
+        args.thinking,
+        context,
+        base.model.temperature,
+        base.model.thinking_temperature,
     )
     by_variant: dict[tuple[str, str], list[CaseResult]] = {}
     summaries: list[Summary] = []

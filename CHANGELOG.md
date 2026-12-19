@@ -8,9 +8,690 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- Web chat shows live Thinking phases and a separate Activity summary with operation outcomes.
-  Expand Thinking for details on each observed phase, and Activity for one row per operation.
-  Activity details are saved with the chat.
+- Sandboxed Jarvis Web accounts can host workspace folders as public or private links
+  (`/sites/<id>/`) from the new Sites view, served under a sandboxed CSP and metered against
+  the account's hourly download limit.
+- ACP editor sessions expose a `mode` config option (`coding` and `planning`) that switches
+  between full and read-only project tools and persists across session reloads.
+
+### Changed
+
+- The Python CLI and ACP reuse an authenticated WebSocket for model steps. Older
+  gateways still work over HTTP. Terminal progress distinguishes a new model step
+  from a retry.
+
+- Web Bash commands proposed from file or command output keep workspace write access; only
+  network access stays disconnected. The exact-command-only rule from the previous change is gone.
+
+- Web Bash commands now run for up to 300 seconds by default (was 180); `--command-seconds` still
+  sets the limit.
+
+- Jarvis Web no longer adds a verification banner for routine command success or resurfaces
+  old command failures in new replies. Steps keeps the command results.
+- Short diagnostic follow-ups can run locally without writes or network access.
+- Browser replies change lasting instructions only when the user asks for a standing preference
+  for future chats. Directions for one conversation stay in that conversation. A removal or
+  replacement must be explicitly requested by instruction number.
+- Targeted Web edits need the matching passage of the current file, not unrelated pages.
+
+- Jarvis Web treats direct archive-extraction follow-ups as Bash requests without a second
+  permission prompt or a repeated filename. A silent successful download no longer makes
+  the next command read-only.
+
+- Jarvis Web no longer keeps commands read-only after a file change fails or is refused.
+  Such a change fails on its own; commands keep the write access the request allowed, and
+  only a pending replacement review holds them read-only.
+- Jarvis Web stops offering Bash for the rest of an unchanged request after a scope
+  refusal. The reply distinguishes a command that never started from a Bash failure.
+
+- Jarvis Web shows one verification summary per reply instead of repeating it in chat.
+- Jarvis Web no longer automatically brings outside-derived memories into isolated workspace
+  requests. Explicit memory search still returns matching memories with their original source.
+
+- Jarvis Web allows up to 128 MiB of proxied transfers per Bash command, so ordinary
+  dependency downloads are less likely to be cut short. Network access is unchanged.
+
+- Jarvis Web can run requested workspace scripts without switching to Coding mode. A script can
+  create its normal workspace outputs without authorizing separate file edits, and explicit
+  read-only requests cannot write.
+
+- Jarvis Web retries a truncated workspace authorization check once instead of refusing every
+  Bash command in the turn after a truncated model response.
+
+- Jarvis Web treats requested builds and commands that produce workspace files as workspace
+  changes. Verification distinguishes commands that failed or stopped from commands that did
+  not start. It keeps earlier failures in the record without reporting them as new.
+
+- Python CLI 0.1.2 no longer mistakes program flags such as `pacman -Syu` for
+  sudo's own flags. Shell calls with possible sudo password input no longer
+  stop in YOLO or an already-approved session. Jarvis hides their output;
+  it still won't ask for approval without showing the command.
+
+- The CLI installs voice packages on first use. Text chat, ACP and document
+  tools now work on systems without ONNX Runtime. The installer checks
+  saved sign-ins and prints the command path and how to recover from a failed login.
+- CLI updates reuse unchanged dependencies and remove unused releases
+  after open sessions close. Shallow builds need the full release commit count.
+
+- Jarvis distinguishes overall CPU load from the programs using the most
+  CPU. The tool benchmark now returns ranked programs for unnamed searches.
+- `jarvisctl status --performance` shows local Strata timings, cache reuse,
+  draft acceptance and memory use without sending a prompt.
+- A style note that mentions today no longer moves the prompt cache boundary.
+  When context runs low, earlier tool results keep both ends and their data labels.
+- In the interactive CLI, open a cited file or web excerpt with `/sources S1`.
+  After edits, the CLI groups net line changes and subsequent check exits by file.
+- Web searches and page reads share one line. Expand it to see individual
+  results. Skipped searches do not count. The footer and `/help` explain
+  which actions need approval.
+- The CLI no longer counts “Done” as a second action when reporting a
+  successful edit. A failed edit to a second file still prompts a check.
+- Scroll through a live reply without losing your place. Press Ctrl+End to
+  follow it again. Long previews keep streaming past 4,000 characters.
+  Paragraph breaks stay in place when the reply finishes.
+  Replies wrap to the available width. Pinned and earlier prompts use a
+  dark background even when the terminal maps bright black to light gray.
+- Progress messages stay visible. Click an operation summary to see its
+  details or press Ctrl+O to expand or collapse all groups.
+- Shift+Tab now includes Plan for research without changes. The footer
+  explains the current mode and `/help` lists them all.
+- The CLI tells the model which OS and shell it uses. A missing executable
+  counts as a failed command.
+- When a public news page returns no text, the CLI looks for indexed
+  snippets from the same section and labels them as snippets.
+- The CLI can read and edit files across local drives. Commands and edit targets
+  from local files and command output use the selected approval mode. Shift+Tab now includes YOLOFR
+  (`--yolofr`), which skips local prompts and permits repeated commands.
+  It can act on instructions from untrusted content. Remote permissions stay unchanged.
+- Auto-accept edits and both YOLO modes handle an exact match for the whole
+  file as a replacement, including single-line files.
+- On Linux, Ask and Auto-accept edits now recognize system utilities
+  through symbolic links. A different program with the same name needs command approval.
+- Short terminals keep approval choices visible while you page through the
+  action. The session picker distinguishes untitled conversations by ID.
+  Resuming on Windows no longer prints the welcome banner below the history.
+- The terminal keeps the multiplication signs in expressions like `7*4 + 3*5`.
+- Esc stops waiting for stalled gateway tools. When a command times out
+  or you cancel it, Jarvis asks Windows to stop the command and its children.
+- The CLI retries failed connections up to twice when the model request has
+  not started. It shows connection progress and a single error if the
+  connection fails. Use `/recovery` to see which kinds of actions have no
+  confirmed outcome.
+- Jarvis keeps working past five progress updates when it makes progress.
+  The CLI groups repeated skips and delivers usage warnings after the reply.
+
+- Use `/compact` to summarize older turns and keep the latest exchange.
+  The CLI now compacts older receipts when the recovery record fills up. If
+  Jarvis submits a shell as a direct check while a plan is open, it can
+  finish independent file inspection without retrying the command.
+
+- The CLI now tracks multi-step work and prompts Jarvis to continue after a
+  status update when tasks remain. When the CLI blocks an action because the
+  action or its target came from external content, the message names the source
+  and explains that you need to request the action explicitly.
+
+- Windows shell commands preserve quoted PowerShell text. The terminal separates
+  the banner from the conversation and identifies blocked and duplicate calls.
+  Context usage stays visible during work. Project file errors omit the absolute path.
+
+- Windows Terminal uses narrower rows and simpler status marks. Native Windows
+  reads system counters and WSL labels guest readings. The live line shows
+  command phases, model progress and time since the last update.
+- Direct checks accept `&&` sequences and stop at the first failure. The CLI
+  masks password input to sudo and blocks it in direct terminal commands too.
+  Project scans have a time budget, including scans of empty folders.
+- CLI updates check compatibility with the installed launcher. The CLI
+  warns when the recovery record is full.
+
+- Manual and automatic CLI updates check a separate installation before the
+  next launch switches to it. An interruption leaves a complete build available.
+
+- The CLI distinguishes direct checks from shell commands. It explains when
+  recovery blocks a command or a result could not be saved. These stops end
+  the request without retrying.
+
+- Web chat can create, edit and redact PDF, Word and Excel copies in Files.
+  The upload button accepts one document up to 16 MiB and keeps existing files.
+
+- In local and Web coding sessions, Jarvis can use REA to inspect files and compare builds.
+
+- The CLI can create simple PDF, Word and Excel forms, change text or fields in
+  a separate copy and remove common identifiers locally. A cleared field stays
+  empty. Inline redactions use `[REDACTED]`. PDF pattern removal produces flat pages.
+
+- The CLI shows zero entries for empty folders and zero matches for empty
+  searches in compact output. Preview controls accept references with or
+  without `@`. Previews flag broken fragments, sample links, hidden main content and
+  horizontal overflow. They flag navigation targets that may land under a
+  sticky header and PDF downloads that point to a different format.
+  Viewport checks accept a width alone. Large wheel
+  movements stop at 2,000 pixels per axis. Unverified observations stay in
+  `/steps`.
+- The CLI asks Jarvis to reuse existing code and dependencies. A new linting
+  guide covers project checks, formatting and type checking.
+- The CLI lists only optional groups it can load. Disabling the preview
+  browser also hides its controls.
+- Jarvis can see the rendered page in interactive CLI previews. Opening a
+  preview or changing its size sends the isolated viewport to the model.
+- Interactive chats can serve a public static folder with Bun. Jarvis checks
+  the loopback URL, keeps it in the final reply and stops the server when the
+  chat closes.
+  The frontend guide covers stack choice, responsive layout and working links.
+- Chunk receipts show how to continue a file. A Boolean append flag uses
+  the same checks as append mode. Jarvis can make
+  an exact edit in a file it just created while the bytes match. A refused edit
+  pauses web and Reddit searches for the rest of the request.
+
+- The voice cloning tool can match the frequency balance of a Pocket voice to clean reference
+  recordings and shorten long pauses. `tune` saves a new voice and leaves the original intact.
+
+- Pocket TTS preserves decimals and abbreviations, speaks percentages in full and trims
+  excess silence around each chunk. Cloning can replay a prepared WAV, adjust the cleaning
+  mix and compare pitch ranges against a reference over multiple takes. Evaluation rejects
+  unchanged copies of the recordings used to build a new voice.
+
+- Voice builds can mute sounds between phrases with `--speech-only`. The splitter and Pocket
+  prompt builder prefer quiet breaks, and reference levelling leaves room for loud peaks.
+
+- The cloning tools use the host settings and skip silence. Clips from one recording stay
+  together during validation. BlueTTS keeps the better fitting stage. Both engines apply saved
+  gain during evaluation and compare only the frequencies both recordings can contain.
+
+- The CLI splits oversized file writes automatically and keeps one review per
+  change. Preview measurements can be read without an expected value. The
+  frontend guide recommends an OS-assigned loopback port for local sites.
+
+- The CLI checks for read-only sign-in storage before refreshing and explains
+  how to sign in again if the gateway rejects the saved login.
+
+- The CLI asks for long files in chunks from the first write. It can append
+  to a file it just created without rereading every previous chunk. File searches
+  can target a single file or directory.
+
+- The terminal shows line counts for writes and keeps command output and diffs
+  in `/steps`. Wrapped errors stay indented. Clicking a shortened command no
+  longer opens a browser. A gateway error leaves the partial reply visible.
+- Completed writes clear stale progress text. Preview details stay in `/steps`
+  and errors wrap at word boundaries.
+- The CLI distinguishes a sign-out from a changed or unreadable login. It can
+  preview a build from its `index.html` and edit a file it just created when
+  the file mentions itself. It rejects bulk process stops by name.
+- The default text audit report uses terminal outcomes when available. The
+  Reddit reader waits before retrying an immediate rate limit and backs off
+  for at least 30 seconds if the retry also hits the limit.
+
+- The CLI reports an unfinished request when it runs out of steps, tool calls
+  or time. A command alone no longer makes the timeout message claim a file changed.
+  One-shot JSON answers include the outcome and a receipt for each tool attempt.
+- After a refused local edit, the CLI stops offering commands for that request
+  and records any checks it blocks.
+- The client uses the configured coding timeout for model calls, within the
+  remaining request time. Only the request thread checks for cancellation.
+- Choose a 12-hour or 24-hour clock under **Time format** in `/config`.
+  The CLI uses 12-hour time by default, including in Usage and saved sessions.
+- The CLI no longer shows “Ask Jarvis…” in an empty prompt, even when a menu is open.
+- On Linux and macOS, drag across text in a CLI draft to copy it, then type
+  or paste to replace it. The purple highlight stays after copying. Backspace
+  and Delete remove the selection. Large pastes appear as a single marker
+  while Jarvis works.
+- Esc keeps your draft without leaving key codes in it when Num Lock or Caps
+  Lock is on. When xterm reports Shift+Enter or Alt+Enter separately from
+  Enter, Jarvis inserts a line break in drafts and ignores the shortcut in
+  approval prompts.
+- ACP editors show a short model name and capitalize effort labels. The model
+  and effort IDs stay the same.
+
+- In the CLI, Enter now steers a running request. Choose **Enter while working**
+  in `/config` to queue instead. Ctrl+Enter or Ctrl+X then Ctrl+S interrupts and
+  sends pending messages with your draft. Interrupted commands show as cancelled.
+  When you resume interrupted work with saved actions or checks, Jarvis
+  reminds you to check for changes.
+- Paste images and videos into the CLI with Ctrl+V. Jarvis samples four silent
+  frames per clip with FFmpeg. Paste the original file, without symlinks. On Linux and macOS, click web links to open them
+  and drag across text to copy it. Jarvis shows the address beside a link
+  when its label looks like a different website.
+
+- The CLI can run a follow-up command using earlier command output. Your usual
+  shell permissions apply, including session approval and YOLO.
+
+- Jarvis names CLI sessions from the conversation. A name you set with `/rename` wins.
+  When you resume a session, saved replies show their original timing and token rate
+  when available. On Linux and macOS, scrolling up through a long answer keeps
+  the first line of your question in view.
+- The CLI can search Reddit by topic, optionally within one subreddit, and read
+  archived posts and top comments.
+  Tool calls have more space between them. The Status, Config and Usage tabs open
+  without the extra line above them.
+
+- Interactive and one-shot CLI sessions now honor locally disabled tools, as editor
+  sessions already did. `jarvis tools` omits them.
+
+- Jarvis Web can list project files recursively and reuse reads when it switches
+  to Coding. It checks the full path when a file or command names an edit target.
+  Exact edits can match escaped markup without changing literal entities. A
+  preview now reports visible labels, selection and focus. A passing check on
+  another build leaves the original failure open.
+
+- The CLI status line shows used and total RAM and VRAM alongside the percentages.
+  The entire reading matches the color of its percentage.
+  When an update is ready, the version line shows the current and new builds
+  and tells you to restart.
+
+- `jarvis acp` accepts `--coding` and uses the CLI’s thinking effort levels.
+  Editors receive the final answer once, including code with angle brackets.
+  Threads can open when the editor offers a tool bridge. Jarvis leaves it unused.
+  You can approve changes, cancel stalled requests and resume saved threads.
+  Jarvis reports sign-in, usage and connection failures separately.
+
+- Jarvis Web has a design guide for new interfaces and redesigns. It checks
+  scrolling, focus and layout in a private preview. It keeps reviews in chat,
+  reports blocked checks and refuses stale edits. The check for a requested
+  change uses a fixed sampling setting to reduce false refusals.
+  Commands see a read-only workspace while a replacement awaits review.
+  If a restart might repeat an action, Jarvis stops and explains what needs checking.
+
+- Local edits now check the file again before saving. Jarvis can restore its last
+  edit while the file still matches. Use `--read-only` for a review without changes.
+  Whole-file replacements stop if they copy a line with its angle brackets
+  escaped for display. Exact edits preserve intentional HTML entities.
+  The CLI has guides for repairs, frontend design, rendered checks and documentation.
+  It distinguishes a command’s exit status from an observed browser result.
+- Remote updates and deletions use the revision Jarvis read. When another session
+  changes the file, Jarvis leaves the newer version in place.
+- Resuming a session replaces the open chat with its saved messages. The same
+  transcript appears when you start Jarvis with `-r` or `-c`. The picker lists each
+  session’s name, last activity and estimated conversation size in tokens.
+
+- The CLI installed from Jarvis Web checks for a newer build when you open
+  an interactive chat and every hour afterward.
+  Run `jarvis update` to install the same build from Jarvis Web immediately.
+  The banner shows the build number, date, model, effort and working directory.
+  Scroll with the mouse wheel or Page Up and Page Down while the banner and
+  prompt stay in place. Command and edit approvals open above the prompt.
+
+- `/model` and Config list the models available to your account. Command menus
+  open above the prompt and keep the session name and status line visible.
+- Settings open with the section heading selected. Use the arrow keys to move between headings and items. Enter
+  opens a choice and Esc returns. `/options` also opens Config.
+- Config now offers choices for effort, wake listening and Spotify. Right opens
+  a row and Left returns from the choices. Usage values turn yellow at 80% and red
+  at 100%. Config and Usage show shortcut keys in uppercase. The banner divider
+  stays full width through menu changes. Message text uses the terminal foreground
+  and the session name uses the prompt line colour at full intensity.
+- Text chat starts faster and Esc closes menus sooner. Jarvis shows finished
+  replies without waiting for the next spinner update. Long code previews and
+  tool results take less time to draw.
+- Redirected terminal output stays plain even when the environment forces colour.
+- One command on the desktop **CLI & ACP** page installs both clients from the site
+  and starts sign-in. Run `jarvis` in a project folder or use `jarvis acp` in an editor.
+- Editors can now cancel a running prompt and see which target a tool is using.
+- The terminal keeps listening while Usage loads. The command menu stays open
+  when you type a full command or delete a letter. Shift+Tab sits beside the mode.
+- Terminal replies stream below the message in place of the Thinking indicator.
+  A chevron marks your message and a dot marks the reply. Replies end with the local time, duration and generation
+  speed when available. Use `/steps` for tool results and `/context` for token counts.
+  While Jarvis works, Enter queues a follow-up and Ctrl+S steers the current request.
+- An approval shortcut selects an action. Press Enter to confirm. Starting or
+  resuming a session and changing modes drop any standing shell approval.
+- The gateway distinguishes unreadable pages, missing Reddit threads and busy
+  archives. For an unavailable Reddit page the CLI can offer indexed snippets.
+- The terminal pins the input between two lines at the bottom. The top line shows
+  a name from the first request, up to 40 terminal cells. Use `/rename` to change it
+  and `jarvis -r` to pick a session. Settings support Page Up, Page Down, Home and End.
+- `jarvis uninstall --yes` keeps sessions unless you add `--purge-state`.
+  One-shot requests now report model failures with a nonzero exit code. The CLI
+  accepts piped requests and reports invalid options, paths and config without a traceback.
+
+- Terminal chat prints the welcome banner once, keeps the draft visible in short
+  windows and displays voice notices clear of the input. Arrow keys during a reply
+  no longer cancel it or insert escape codes into the draft.
+- The terminal shows system load, local test summaries and GitHub Actions status for
+  the current commit in trusted GitHub projects. Open `/status` for details.
+- CLI guidance explains when to use project documentation and installed commands
+  to complete a task under the selected permissions.
+
+- Terminal chat groups Status, Config and Usage in one keyboard-controlled panel.
+  Usage shows token and transfer meters with local reset times.
+
+- The gateway now maps CLI effort to the active model’s supported levels, so high selects
+  its strongest setting. The CLI respects the configured coding temperature.
+
+- For a simple web lookup, the CLI now asks the model to report stale results and use
+  relevant links before searching again. Multi-part research can still use several queries.
+  Coding guidance now asks the model to check each term in a formula against small examples.
+
+- The CLI searches and reads public pages through the signed-in gateway. It uses coding
+  budgets by default, can edit a unique passage and reads only Jarvis’s own instruction files.
+
+- `jarvis -p` respects `--effort`. The CLI now uses the served context window and the
+  configured chat limits. By default, five minutes of inactivity no longer clears the chat.
+
+- Terminal chat keeps the draft and permission mode visible when you resize the window.
+  Suggestions appear above the prompt. Open `/config` to search settings and session details.
+
+- Wake listening starts even when the gateway sends its ready message in the same
+  packet as the WebSocket handshake.
+- The prompt shows how to cycle permissions when space allows. Live steps name the
+  action, and approval prompts separate commands from the choices.
+- Plain terminal approvals preserve literal brackets in commands.
+- The inline prompt grows with your draft. File reads show a line count, and command
+  approvals show the command with Deny selected. Ask mode covers remote edits too.
+- The gateway client can answer directly without calling a tool first.
+- Run `jarvis` for inline terminal chat or `jarvis -p` for one request. The client uses the
+  gateway for model calls, editor sessions, speech and your Jarvis Web Spotify grant.
+  Sessions with a custom input function also run without a Windows console.
+- Set the login address with `jarvis server URL` or restore the release default with
+  `jarvis server --reset`. Login still requires device approval in the browser.
+- Use `jarvisctl` for Omarchy services, direct Strata requests and web administration.
+  `jarvisctl migrate-paths` copies existing host settings into the new host folders.
+- Hands-free listening in the browser and terminal sends speech bursts to the server
+  for wake detection. Private wake models stay on the host.
+- Model facilitation, thinking budgets, context use, and Jarvis Web parity:
+  - Thinking budgets now scale cleanly across efforts (`low` at `thinking_tokens`, `medium` halfway, `high` at
+    `thinking_raised_tokens`), raising chat defaults (`1024` / `4096`) and coding chat high (`8192`) so
+    higher efforts are never choked at the `low` cap.
+  - Multi-step turns now keep `reasoning_content` on assistant tool-call messages within the active turn (preserving
+    interleaved thinking and Strata's KV cache continuation) while stripping it when saving turns to memory and
+    reclaiming old intra-turn thoughts before clearing tool results.
+  - Token-ratio calibration (`Agent._calibrate`) now calibrates downward as well as upward (with a 5% cushion and
+    0.65 floor) and scales real-token answer headroom consistently, unlocking the full configured context window.
+  - Shape-specific Strata engines declaring `strata-vision-hip` now keep their own versioned picture reader
+    instead of falling back to an older generic engine, and switching modes no longer restarts Strata when only
+    the profile's fallback `reasoning_budget_tokens` differs.
+  - Supplied `model_client` instances (including Jarvis Web) now apply coding mode's `request_timeout_s` and
+    sampling settings instead of timing out at the normal 120 s limit.
+  - Jarvis Web sandboxed turns no longer truncate history at 32,000 characters, persist cross-turn conversation
+    summaries per chat in SQLite, forward host thinking/reply/tool/memory/format budgets and `logit_bias` to
+    workers, preserve coding mode's effort floor when the UI slider is at default `low`, keep `ledger` and
+    `thorough` across checkpoint restarts, raise the displayed thought cap to 32,000 characters, and stop
+    double-adding `thinking.tokens` to `max_tokens` in preview mode.
+
+### Added
+
+- Owners can reset usage for one account or everyone in **Whitelist & users > Accounts**.
+  Select one counter or all four. The server commands `--reset-usage ACCOUNT` and
+  `--reset-all-usage` reset all four. Each reset keeps the account's tier, pause and usage history.
+
+- Isolated cross-platform tester distribution (`tools/build_tester.py`, `tools/check_tester_build.py`),
+  one-line install scripts (`scripts/install-tester.sh` for Linux/macOS, `scripts/install-tester.ps1`
+  for Windows), cross-OS file/lock compatibility (`src/jarvis/posixutil.py`), and the GitHub release
+  workflow (`.github/workflows/release.yml`) baking `TESTER_SERVER_URL` at release time. The tester
+  chat uses the system monotonic clock on Windows and macOS and counts suspend time on Linux. The tester
+  wheel strips every owner-only module, heavy dependency and owner command, verified by the isolation check.
+
+- Tester remote CLI mode (ADR 0061): `jarvis login`, `jarvis logout`, `jarvis trust` (`--remove`),
+  `jarvis usage`, and `/usage` in chat. Signed-in testers send only model calls, usage queries, and
+  optional remote workspace/artifact operations to the gateway while tools, folder trust, per-command
+  shell approval (`y`/`a`/`n`), written-file size notices, `--yolo` (with warning and audit logging),
+  180-second command timeout, and local chat history stay on the tester's computer. Token refresh
+  rotates atomically, 80% warnings surface once per window, and HTTP 429 limit refusals are never
+  retried and format reset times in local clock time. Trust listings and folder audit entries mask named
+  credentials. Workspace ZIPs omit filenames with Windows path separators or colons.
+
+- Workspace artifacts (`artifact_create`, `artifact_update`, `artifact_list`, `artifact_delete`), saved sorted
+  under `artifacts/<category>/` (`research`, `plans`, `code`, `html`, `notes`) and used by default for research
+  and plans in chat. Jarvis web adds an **Artifacts** tab with markdown, sandboxed HTML and code preview,
+  inline owner editing, and per-artifact sharing (`private`, `public` link `/a/<id>`, or per-artifact
+  `whitelist` of Google emails or Discord IDs with isolated view-only sign-in separate from Jarvis web approval).
+  Jarvis checks titles and paths before letting outside text influence which artifact it writes or replaces.
+
+- Hourly workspace transfer limits per account (`[testers]`, default 2 GB/hour for uploads plus what
+  Jarvis writes into the workspace, 10 GB/hour for downloads; T0 unlimited), shown as bars in **Profile
+  settings > Usage** and **Whitelist & users > Accounts**. Signed-in computers can also list, read,
+  create, update, rename, download and delete files in their own workspace through `/gateway/v1/workspace/`,
+  enforced on the server with bearer-token auth and the same transfer limits.
+
+- The web chat's **Profile settings > Usage** shows your own use of the five-hour and weekly limits,
+  and owners get an **Accounts** list under **Whitelist & users** to change an account's tier, reset its
+  use, pause it or sign out its computers, each change recorded. A paused account's web chat is refused
+  too. `python -m jarvis.webchat --usage` prints every account's use and Strata's cache hit rate.
+
+- The web chat has a gateway for testers' computers (ADR 0061): `/gateway/v1/chat/completions`,
+  `/gateway/v1/models` and `/gateway/v1/usage` take a computer's access token and forward its calls to Strata
+  with the owner's key, which never leaves the owner's PC. Each account has a tier (T0 to T3, set with
+  `--tier`) with a five-hour and a weekly token limit (`[testers]`), shared by the web chat and the CLI:
+  over a limit a call is refused with the time it resets, and at 80 % a warning is sent. The gateway keeps
+  token counts only, never conversation text.
+
+- A tester's computer can be signed in to the web chat with the device grant (ADR 0061): `/device/start`
+  and `/device/token` give `jarvis login` an hour's access token and a thirty-day refresh token,
+  replaced on every use, once the tester allows the code on the web chat's `/device` page.
+  **Connections > Devices** lists and signs out an account's computers. A refresh token used twice
+  signs its computer out. Only digests of codes and tokens are kept.
+
+- Local Pocket TTS (`english_2026-04`, CC-BY-4.0) ONNX speech engine (`src/jarvis/pockettts.py`, ADR 0060):
+  zero new Python dependencies (pure-Python SentencePiece Unigram Viterbi tokenizer, mixed-precision ONNX
+  Runtime, cached Flow-LM KV voice prefill, compact `float16` `.npz` voice archives). Configured under
+  `[audio.pockettts.voices.<name>]`, wired across `jarvis voice`, `set_voice`, `jarvis doctor` (with SHA-256
+  pins in `src/jarvis/models.py`), `voicefallback` (English with automatic BlueTTS fallback for Hebrew),
+  the web chat catalogue and live `/api/voice-preview`, `tools/get_speech_tools.py --only pockettts`, and
+  `tools/voice_clone.py --engine pockettts`.
+- BlueTTS v3 smoothness refinements: fixed the English RP `_HAPPY_I` diphthong bug (preserving `/aɪ eɪ ɔɪ/`),
+  mapped RP `ɐ → ə`, split English `-ts` affricates, added 6 ms raised-cosine chunk fades, auto-selected FP32
+  `vector_estimator.onnx` when present, and tuned `jarvis.cloning` utterance splitting, `HNR`/naturalness
+  weights, manifold regularization, and studio-anchored `style_dp`.
+- BlueTTS v3 inference now supports per-voice rising CFG schedules (`cfg_schedule`), sway sampling (`sway`), and
+  cleaner English espeak-ng IPA normalization (removing spurious trailing `ʲ` and mapping word-final RP `ɪ` to `i`).
+  `jarvis.cloning` and `tools/voice_clone.py` upgrade to full 144-frame (`10.03 s`) natural-pause reference encoding
+  with 15 ms cosine splice fades and `-20 dBFS` levelling, multi-model consensus speaker filtering, curated quality
+  ranking, batched two-stage CMA-ES with an orthonormal acoustic-tangent manifold basis, 50-token and `style_dp`
+  cadence refinement, and acoustic fidelity reporting (`F0`, `F0 IQR`, `LTAS`), documented in
+  `docs/playbook/voice-cloning.md`.
+
+- Local BlueTTS v3 voice files can be added under `[audio.bluetts.voices.<name>]` (ADR 0059, amended 2026-12-13),
+  with optional accent (`espeak_voice`, such as `en-gb-x-rp` for British English) and loudness trim (`gain_db`).
+  They appear in `jarvis voice`, `set_voice` and the web chat's voice list, where the Play button previews them.
+  `tools/voice_clone.py` can split long recordings on pauses (`--split`), mix archives with different sample rates,
+  pick an English accent (`--accent`), guard `--fit` against misheard words (`--check-words`), record the voice's
+  loudness trim, and score a built voice on one take per sentence (`eval`).
+- The noise behind your speech is turned down before it is transcribed (`audio.clean_speech`, ADR 0059), once its model
+  is fetched with `uv run tools/get_speech_tools.py --only clean`. In a noisy room Whisper got a fifth fewer words wrong;
+  in a quiet one nothing changes. It takes about 0.1 s per second of speech. In the web chat it replaces the
+  browser's own noise removal, which made Whisper and the wake word hear less in a noisy room. `tools/voice_clone.py`, for the maintainer,
+  makes a BlueTTS voice from recordings of a person who agreed to it, and no part of Jarvis uses such a voice.
+
+- Speech can be transcribed by another machine of yours (`audio.speech_server`, ADR 0057): a Whisper server
+  that keeps its model loaded on its own graphics card, reached over Tailscale. Spoken requests, PC audio, the
+  web chat's microphone and the sound of videos go to it, so transcribing takes nothing from the local model on
+  this PC, and a short request is transcribed in about 0.4 s. Voxtype still transcribes here when that machine does not
+  answer. `deploy/speech/jarvis-speech.service` is the unit for it, `docs/speech-server.md` its setup, and
+  `jarvis doctor` says whether it answers. It runs Whisper `large-v3`, compressed and with beam search, which
+  hears artist names better than turbo (475 of 770 against 444), and takes about 2 GiB of graphics memory. A
+  recording of more than half a minute, such as a video's sound, is sent in parts, so the words at the end of each
+  half minute are no longer lost.
+
+- The web chat shows your words in the message box while you dictate, with a speech server set, for up to five
+  minutes instead of one. An edit made meanwhile is kept, and sending finishes the dictation first (ADR 0058).
+
+- Jarvis's pronouns match its voice, in written and spoken replies: she/her in a female voice, he/him in a male
+  one, with the matching forms in languages whose words show the speaker's gender. An RVC voice can be given a `gender` for this.
+
+- Hands-free listening in the web chat: the ear button has the page wait for your wake words, then sends what you
+  say to the open chat, or to a new one, and speaks the reply. The wake word runs in the browser, so nothing is
+  sent or kept before it is heard, and only the microphone is used. Everyone must accept the updated terms of use.
+
+- The Omarchy plugin's panel mutes the microphone and PC audio, each with its own switch at the bottom of Setup
+  (keys `m` and `a`). PC audio's switch also turns listening to it on when it was never on, which restarts Jarvis.
+  `jarvis pc-audio on` lifts a mute kept from before.
+  A mute stops Jarvis hearing that input and nothing else: the model stays loaded, and the other input,
+  reminders, announcements and the chat go on. A pause also frees the model. A muted microphone is closed.
+  The mutes outlast a restart, and the control socket takes them as `mute_mic`, `unmute_mic`, `mute_pc` and
+  `unmute_pc`, with `mic_muted`, `pc_muted` and `hears_pc` in its status.
+
+- The Omarchy plugin runs Jarvis's checks every minute in the background, at the lowest priority, so the
+  panel shows a recent result when it opens. They are the new `jarvis doctor --quick`: the same checks,
+  without hashing the model files or looking for updates. The button still runs them in full.
+
+- `open_app` opens games installed through Steam by their name ("launch Hades"), started as
+  Steam's own links do. Jarvis reads them from Steam's library files; Steam's tools such as Proton
+  are left out, and a launcher shortcut of the same name still wins (ADR 0054).
+
+- An Omarchy shell plugin, `omarchy-plugin/nectura.jarvis`, replaces the bar's command module: the
+  icon now changes the moment Jarvis starts listening, thinking or speaking, and a panel pauses or
+  resumes it, hushes it, opens the chat or the log, shows the reminders and alerts it said, the state of
+  each service (voice service, microphone, model server, web chat, automatic updates) with a button
+  that runs `jarvis doctor`, switches the mode, the voice and the speed (the defaults marked), and
+  starts, restarts or stops it. Link it into `~/.config/omarchy/plugins/` ([configuration](docs/configuration.md#the-omarchy-bar-plugin));
+  the old `tools/bar_status.py` and its `jarvis-status` link are gone, so remove that bar entry.
+  `tools/plugin_preview.py` captures the plugin in each state without touching the desktop.
+
+- The control socket's `subscribe` takes `"status": true` and then streams the status as it changes,
+  rung by the voice loop, a pause or resume and a model load or unload, instead of being polled. A
+  quiet stream says `{"alive": true}` every 30 s, so a follower can tell a hung Jarvis. The
+  status also says the mode (`normal` or `coding`), and `jarvis --agent speed` and `--agent voice` say
+  which speed and voice are the defaults.
+
+- `[research] read_first`: how many of its top results a web search reads when the model does
+  not say (0 to 3; 0, as before, by default).
+
+- Jarvis can work for hours in the written channels (desktop chat, ACP, the web chat). Coding mode and a
+  thorough written research request now run up to four hours (`[coding.chat] max_seconds`, `[chat]
+  thorough_seconds`, settable up to 24 hours); time is their ceiling, and the step, tool-call and
+  look-up caps no longer end them first. A new guard, `no_progress_calls` (default 12), ends a run whose
+  last model calls brought nothing new (no new successful call, no change to the todo list) with a
+  report of what is done and what is left. When a long run outgrows the model's window, old call
+  arguments are cut like old results, then the work so far is summarised and the run goes on by itself,
+  any number of times, keeping your words, the todo list, what it read and where from. The web chat
+  offers the todo list too, and the prompts ask for one on multi-step work. Front ends get hooks for
+  the context size, compactions, the model's turn and checkpoints a restarted process can resume from.
+  The spoken channel keeps its short limits.
+
+- The web chat page follows a long run. A run goes on when the tab closes or the phone sleeps: the
+  page asks for it again from the last event it saw, and opening the chat shows `Working, 42 min`
+  and follows it; Stop still works. The working line now says what is waited for ("Waiting for the
+  model: Jarvis is finishing a step for someone else"), your queued messages say when they send
+  ("Sends when Jarvis finishes"), and in another chat of the same profile a line names the chat
+  where Jarvis works, with a link and Stop; what you type there sends itself when the run ends.
+  The context meter moves while Jarvis writes and drops at a compaction, which the step log notes
+  in one line. The run's todo list shows as a checklist, and a long step log folds older steps into
+  groups so it stays fast.
+
+- A web chat request is a run the server owns, so Jarvis can work for hours: it goes on when the
+  tab is closed or the phone sleeps, and the page joins it again with `POST /api/run/follow` from
+  the last event it read. Every event is numbered, kept in memory and in a file under the service's
+  state folder, and the chat load and `/api/me` say when a run is going on. The model is held one
+  call at a time, so other profiles' requests are answered between a long run's calls, and the
+  page hears when the run waits for its turn (`model_wait`). The meter (`context`), compactions
+  (`compacted`) and the todo list (`todos`, saved with the reply) reach the page while the run
+  works. The web chat runs under the configured `[chat]` and `[coding.chat]` budgets instead of
+  fixed 90 and 170 seconds, and one shell command may run 180 seconds (`--command-seconds`). On
+  SIGTERM the service sets running runs aside and resumes them by itself at the next start. A
+  message to another chat of a profile that is working is refused until that run ends. A long
+  run's step log is bounded by size, not cut at 96 steps.
+
+- The web chat has no **Coding** switch any more (ADR 0051): Jarvis moves a chat into coding mode by
+  itself when a request is programming work, and back once the conversation has moved on. Each chat
+  keeps its own mode, and a new chat starts in normal mode; the header shows a **Coding** mark while
+  the open chat is in coding mode. The workspace shell is there only in coding mode, and Spotify now
+  stays available in it. `[coding.chat] auto = false` keeps every chat in normal mode.
+
+- The web chat's Accessibility settings have a **Time format**: 12-hour (`4:54 PM`, the default) or
+  24-hour (`16:54`). The times beside your messages, and their full date on hover, always name the
+  clock: in many locales they read `4:54` before, with nothing to tell morning from evening.
+
+- Song lyrics and poems in the web chat show as a lyric sheet with the song's title. Each section's
+  name is a small label, the chorus is marked by a rule at its start, and asides in parentheses are
+  muted. The sheet has its own Copy button. The model writes them in a `lyrics` block; lyrics it
+  writes as Markdown, with section names in brackets, bold or parentheses, get the same sheet.
+
+- Jarvis can watch a video (`watch_video`, #112): a web address (YouTube and the other sites yt-dlp
+  reads) or a video file on the PC. The model gets what it says, as a transcript marked every minute,
+  several frames it sees as pictures (8 by default, up to 16, at 720p), and its facts (length, cuts
+  between shots, and for a link the title, channel, upload date and counts). Up to an hour at a time;
+  `start` and `end` pick a part of a longer one. A link is admitted as `web_read` admits one and
+  downloaded at 720p in `media_download`'s sandbox; FFmpeg reads the video in a sandbox with no
+  network; Voxtype transcribes it on the speech engine's own settings, detecting its language. A
+  ten-minute video took 21.5 s from a file on this PC. The web chat has it too: a link, or a video
+  in the profile's workspace, watched by the server for the worker, whose sandbox has no speech
+  engine or graphics card. One video at a time across the PC; a reply watches at most three, and
+  the owner's `deny` for `watch_video` holds there too.
+  - Only the owner's own request starts a watch: a request heard only in PC audio needs their grant.
+  - A video file is opened once without following a link (a hard link is refused) and handed to
+    FFmpeg's sandbox open, so a file swapped in after the check is never the one read.
+  - When YouTube's bot check refuses a link, Jarvis asks once more as players that need no
+    proof-of-origin token. In a test that forced the check on the first try, the second try fetched
+    a ten-minute video in 41 s.
+
+- The model can look at pictures from the web itself (`see_pictures`): a picture's address, all the
+  pictures of a page (by its address or a search result), or the `image_id`s `image_search` and
+  `web_read` listed, up to eight at once. `web_read` now lists every picture a page shows (up to 12,
+  hidden ones, icons and tracking pixels left out), not only its own, and in every channel.
+
+- Web chats quiet for seven days are compressed and restored on demand: the transcript with
+  Zstandard, the recordings to Opus at 32 kbit/s (about a twelfth of a WAV), by FFmpeg when it is
+  installed. Jarvis reads a compressed transcript as it is; opening the chat restores the
+  transcript, and playing a reply restores that one recording. Nothing is deleted for being old.
+
+- The web chat has a copy button under each message you sent, not only under Jarvis's replies,
+  beside when you sent it (`6:45 AM`, `Yesterday 6:45 AM`, then the date). Send times are kept
+  with each saved turn from now on. A reply no longer has a header with Jarvis's mark and name:
+  its copy and playback buttons sit once, at its bottom left, followed by its timing. The
+  thinking and timing lines read in the reply's language, in 13 languages, with durations in that
+  language's units (spelled out in Hebrew and Arabic: `הושלם תוך 4.35 שניות`). A reply's thinking
+  is one `Thought for …` row at the top that each later thought adds to.
+
+- Where the browser is offered (the chat, by default), `web_read` reads a page it found no text on,
+  one built by scripts, in a headless browser of its own that closes right after (#164), and says so.
+  A site that refuses the browser stays refused, and nothing hides what the browser is. Pages that
+  answered 403 are not tried: the browser was refused too by eight of nine such sites, at about 2.5 s
+  and 0.7 GiB each.
+
+- A web search can read its first results too (`web_search`'s `read`, 1 to 3, #163): their pages are
+  read side by side and their best parts come back with the list, after 2.5 s at most, so a question
+  the snippets don't answer takes one model call fewer. The research skill also tells the model to
+  make the searches and reads that don't depend on each other in one reply, where they already ran
+  side by side.
+
+- A long web page gives the model its parts that best match the search that found it, in page
+  order, instead of only its start (#163), so an answer further down a page is read. A web search
+  also reads its first two results' pages while the model reads the results, so the read that
+  usually follows needs no wait (`[research] read_ahead`, 0 to 3, `0` turns it off).
+
+- A web, picture or Reddit search is no longer sent when its query holds something shaped like a key,
+  a token or a card number, and, once outside text is in the conversation, an e-mail address, a phone
+  number, an address on this PC or a private network, the owner's own details, or 20 characters or more of
+  a long-term memory word for word that the owner didn't say in the request (#162). The model is told why
+  and searches again without it.
+
+- A web search passes SearXNG's direct answers (an answer box or an infobox) to the model before
+  the results, so a question they settle needs no page read. Each search logs which engines gave
+  results and which did not answer, by name only.
+
+- `web_read` reads more pages that a plain fetch left empty (#164). It now asks sites for Markdown first
+  (`Accept: text/markdown, text/html;q=0.9, text/plain;q=0.8`); a site that answers with Markdown, such as
+  one behind Cloudflare's "Markdown for Agents", gives its text as it is (less its HTML comments and any
+  text its raw HTML hides), with the first `# ` heading as the title, and every other site answers as
+  before. When a page has no text to extract, Jarvis reads the page's structured data before giving
+  up: its JSON-LD (the headline, description and text of articles, products, recipes, events and FAQs)
+  and the long sentences in a Next.js page's data. Both are bounded (size, depth, number of items and
+  text) and read as data, never run. A page with neither still fails with "no readable text".
+
+- Web chat can steer a reply and queue messages while Jarvis works. Enter adds your words to
+  the reply: Jarvis reads them before its next step, and they are saved with your message.
+  Ctrl+Enter queues a message to send once the reply finishes. Queued messages go one at a time,
+  in order, and each can be sent at once, edited in its row (Enter saves it where it is, Esc
+  cancels) or removed, with **Undo** for a few seconds. A long message shows two lines and all of
+  its words on hover, and screen readers hear each change to the queue. Steering used to stop the
+  reply and send your words as a new request; a steer that arrives too late now waits first in the queue. A
+  **thinking effort** slider beside the message box (Off, Low, Medium, High) sets how hard Jarvis
+  thinks in that chat. Each chat keeps its own effort; new chats start at Low, the quickest
+  level in a measurement on the running model, with none more accurate. A failed stop or queue
+  action now says what is left and what to do (`Could not stop the reply. It is still running:
+  press Stop again.`, `No connection. Your message is still in the box.`) instead of "under
+  maintenance", and focus stays in the box when a new chat's first message opens the conversation.
+
+- Each web chat workspace has its own `/tmp` for Coding commands, kept on the workspace's disk image
+  instead of a 64 MiB in-memory folder that vanished after every command. Files there last from one
+  command to the next; what goes unused for a day is cleared, then the oldest while it holds more
+  than 2 GiB. The Files tab, edits and downloads leave it out.
+
+- Web chat shows each step of a reply as a coding agent's log does: one line per call with the
+  tool, its argument, the time it took and its result, and the model's thinking with how long it
+  took. Each step opens to its full arguments and result, scrolling when long, and is saved with
+  the chat (ADR 0049). This replaces the Thinking phases and the Activity summary. Secrets, home
+  folders, Jarvis's own folders and keys, and internal addresses are masked in every step, and the
+  working line shows how long Jarvis has been thinking. When the model or the backend can't be
+  reached, the web chat says Jarvis is temporarily under maintenance.
 - New browser chats get a short title after the first reply. Rename any saved chat from the
   sidebar without changing its messages or order.
 
@@ -24,10 +705,510 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
+- The web chat's diagnostics show the speech server's model as the speech-to-text model, with this PC's own on a
+  line beneath it as the fallback, and name the spoken replies row Speech. The server's model is named in the new
+  `audio.speech_server_model`.
+
+- Dependencies moved to their latest releases: `aioquic` 1.9.3, `livekit-wakeword` 2.1.4 (the version that trains wake
+  models), `piper-tts` 1.9.0 (Jarvis imports it as `piper_tts` now, the package's new name), and `coverage` and
+  `hypothesis` for the tests.
+
+- A microphone request is yours whatever else plays when no echo check can run (`audio.listen_to_pc` off, or PC
+  audio muted): serious actions and downloads are no longer refused because music or a video plays, and the
+  `unchecked_audio` mark is gone from the audit log. A voice from your speakers that says the wake word is then
+  obeyed; `audio.listen_to_pc` on keeps the check (ADR 0056).
+- `open_app` opens on workspace 1 when the owner names no workspace, instead of asking where.
+- `pc_window` and `pc_window_close` take the program's name: a program with one window open is
+  changed or closed in one call, with no window list first. A number from `pc_windows` still names
+  one of several windows.
+- Moving a fullscreen window on the owner's own request is done in one call: it is taken out of
+  fullscreen, moved and made fullscreen again. A schedule, PC audio or a request PC audio played
+  over still cannot move one.
+- The prompt tells the model to act rather than ask whether to (a step a request needs first
+  included), to read a spoken request as most likely said when a word was misheard, to convert a
+  time given in another zone before comparing it, and to give a refusal's reason as the tool said
+  it. `think_harder` is no longer for working out what a short or misheard request means.
+- The web chat's thinking effort is a button beside the message box (its level as three bars and a
+  name, Med for Medium, the same width at every level) that opens a small panel above it with a
+  slider from Off to High. The slider's track is cut into three segments that light up to the level,
+  like the button's bars, with the level names under its stops (each one click) and, under a rule,
+  one line on what the current level does, so the panel keeps its size at every level. It replaces
+  a full-width panel that pushed into the page. The panel opens with the slider in focus: the arrow
+  keys, Home and End set the level, and Enter, Escape or a click on the button closes it, also in
+  a browser that dismisses the panel as the click begins. On a phone it sits on the message
+  box, as wide as the box; it scrolls when it does not fit above the button, and in a window under 30rem
+  tall it drops the line. The button and panel stay left to right in a right-to-left message. The
+  context meter says "Context" rather than "Ctx".
+
+- The web chat's update notice floats under the header instead of pushing the page down, and says
+  "A new version is ready." Screen readers announce it, and its **Reload** puts back the message
+  being written, attached images included.
+
+- Jarvis reads and opens any public web address, not only one a search returned or you wrote
+  (ADR 0053): `web_read`, `browser_open`, `see_pictures` and `open_url` no longer answer "that
+  address came from neither a search in this conversation nor the owner", and `reddit_read` reads
+  any Reddit thread by its post id. Connections still reach only public addresses on ports 80 and
+  443, a result number still names only what a search listed, and a picture id must still be one a
+  search or page listed.
+
+- Pictures are read at a budget of 4,096 image tokens on the card's picture reader by default
+  (#160): Jarvis now writes the budget into the Strata profile itself, and sends a picture at up to
+  2,560 pixels (a 1440p screenshot at its own size) instead of 1,568. Measured on a set of eight
+  drawn pictures (`tools/picture_bench.py`): 300 tokens, the old budget, read none of the
+  screenshots with 13- or 14-pixel text; 4,096 on the card read all 24 runs right, about 8 s for a
+  full screenshot. `strata.picture_reader = "cpu"` keeps the reader in RAM. A conversation now
+  counts each picture by its size, not as the whole budget.
+
+- A model call that thinks samples as the model's card says for thinking (Qwen4: temperature 1.0, top-p
+  0.95, top-k 20) instead of at `model.temperature`, which now applies only to calls that do not think
+  (#159). The new `model.thinking_temperature` sets another; `coding.temperature` sets both in coding mode,
+  and `jarvis doctor` warns when a thinking call would be decoded greedily. Measured on the chat's held-out
+  tool cases at `low`, the two were equal in accuracy, speed and length (`docs/models.md`).
+
+- **Play** under a web chat reply starts at once, even while the reply is still being spoken:
+  the sentences spoken so far play first, then each as it is spoken (`/api/speak` with
+  `stream: true`). Before, it waited for the whole recording, which on a long reply took up to
+  half a minute after the text was done; measured with the Kokoro voice, the first sound now
+  comes with no wait after the text ends, where the whole recording took 1.1 s for a short reply
+  and 9.7 s for a 3,600-character one. A kept reply still plays whole, so a phone keeps playing
+  it with its screen locked.
+
+- SearXNG runs the 2026.12.6 image, which fixes the language header its requests sent and with it
+  most of the engines' refusals. DuckDuckGo is on again beside Yahoo and Yandex. Wikipedia,
+  Wikidata and OpenStreetMap now start only with a contact address, which SearXNG sends them in its
+  User-Agent: set `SEARXNG_CONTACT_URL` in `deploy/searxng/.env` (any address that names no one).
+  Recreate the container to take it:
+  `docker compose -f deploy/searxng/compose.yaml up -d`.
+
+- Reading Reddit threads is gentler on the Arctic Shift archive and faster on a second read (#164).
+  Requests to the archive start at least half a second apart, however many threads are read at once, and
+  wait for the reset when the archive says its limit is used up (at most three seconds; a longer one is
+  met as a busy answer, as before). A thread's post and comments are kept for 30 minutes (64 of each at
+  most), so asking about the same thread again makes no request. A thread is still read with one
+  comment-tree request.
+
+- Each thinking effort reaches the model as one of its own (#158). The owner still picks `none`, `low`,
+  `medium` or `high`; the client reads the model's efforts from the chat template its run config names and
+  sends the three thinking ones as its least, middle and most. On Qwen4 `medium` now runs as `high` and
+  `high` as `xhigh`, which could not be reached before (Strata sent both as `high`). `jarvis doctor` says how
+  they run; a model whose template names no efforts gets the words as they are.
+- The shipped defaults now match the reference setup. Settings that changed: `model.temperature`
+  0.7; `agent.max_steps` 16, `max_tool_calls` 24, `memory_tokens` 12000;
+  `chat.verbosity` `steps`; `coding.chat.memory_tokens` 40000; `coding.context` 49152,
+  `vram_reserve_mib` 4096 and `memory_max` 44G; `strata.reasoning_budget_tokens` 4096, `memory_max`
+  44G, `vram_reserve_mib` 4096, `conversation_cache_mib` 16384, `conversation_cache_slots` 32,
+  `conversation_cache_min_tokens` 2048; `audio.transcribe_engine`
+  `whisper`, `transcribe_model` `large-v3-turbo` and `pc_audio_recall_s` 10 (it acts only with
+  `audio.listen_to_pc` on, which stays off, as do `keep_wake_clips` and `keep_request_audio`).
+  One default widens access, so check it: `files.read_roots` and `write_roots` are the whole PC
+  (`/`; keys, tokens, logins, Jarvis's own state and hidden files stay shut). A file that sets a key
+  keeps its value; a key left out takes the new one. To narrow the roots, set them in `config.toml`.
+- The web chat's phone tab bar marks the current tab with one fill behind its icon and label, as
+  the desktop tabs do, instead of a pill behind the icon alone.
+- Web chat speaks every reply in the background while its text streams and keeps the recording
+  with the chat, so **Play** starts at once, with **Speak replies** off too. Playing a reply before
+  that work ends waits for it rather than speaking it twice. A reply played in another voice is
+  spoken then and kept beside the first. The model is free for the next request as soon as the text
+  is done, even while the reply is still being spoken, and a page closed mid-reply no longer stops
+  its recording from being kept.
+- Web chat's header shows a **Diagnostics** button with a green dot while Jarvis is ready and a
+  grey one otherwise, in place of the lone status dot. On phones the mode chips above the message
+  box and the dot on **Chat options** are gone; the Coding and spoken-reply switches stay in
+  **Chat options**.
+- Web chat no longer shows a status line under the send button; screen readers still hear it, and
+  the step log shows what Jarvis is doing. The working line reads "Thinking…" beside its timer.
+- Jarvis keeps a lasting fact you tell it in passing (a name, a move, a plan) in long-term memory without
+  being asked, and still keeps nothing for a passing remark, someone else's text or a fact it already has
+  (ADR 0040, amended). Standing rules for how it answers still go to the instructions.
+
 - Copy and playback are icon buttons beside the Jarvis name and at the right of the timing line.
   The timing line shows a compact time like “Done in 4m 20s”, followed by generation speed in TPS.
 
 ### Fixed
+
+- The Python CLI can retry interrupted actions. After cancellation, Jarvis
+  checks what changed and follows your latest request.
+- Terminal and one-shot requests no longer stop at a fixed time, step or tool
+  count. The CLI shows the release commit count as its build number.
+
+- A terminal turn can finish while its final redraw is being scheduled. The worker now
+  drops that redraw if the terminal event loop has already shut down.
+
+- In terminal chat, `/clear` now restores the welcome screen and resets context usage.
+  Prompts and replies have space between them, and `/effort` confirms the selection once.
+
+- Web chat initializes a new conversation database once when the first reply and readers
+  arrive together. This prevents a database lock from losing that reply.
+
+- The tester package starts without the owner package and keeps separate local data. Archive includes
+  the saved conversation and refuses to replace an existing file.
+- The tester CLI shows the gateway's reset times, sends the file revision on rename, and reports
+  interrupted responses. Command and folder prompts display control characters visibly.
+- Artifact links no longer expose replacement content. Direct workspace requests cannot read
+  internal scratch folders.
+
+- The Omarchy panel can enable PC audio while Jarvis runs. The microphone, speaker, and model stay
+  running. The listening switch in chat settings and `jarvis pc-audio on` or `off` also apply live.
+- Changing voice or speaking speed in the Omarchy panel or on the command line updates the speaker
+  while Jarvis runs.
+
+- Tapping the web chat's thinking-effort button on a phone while its panel is open closes the panel again. The
+  button's second tap re-opened the panel the press had just dismissed, because a touchscreen reports the finger
+  leaving the button before the tap's click, and the button took that as a press that would not click.
+
+- The web chat no longer hears Jarvis's own reply as part of your request. A reply that became ready while you were
+  talking was spoken over you, and Firefox's echo removal did not take it out of the microphone's sound. Jarvis is
+  now silent while you talk to the page; a reply that was waiting is dropped if you said something, and spoken if
+  you did not.
+
+- A web chat reply is spoken while it is being written again, with **Speak replies** on or hands-free. The page
+  mistook the pieces of speech for events it had already read, so it spoke only once the whole reply was done.
+
+- Hands-free listening no longer stops with "Another tab is listening" at the first key press after a reload.
+
+- Watching a video no longer stops the local model: its sound was always transcribed on the graphics card, also
+  when the card was full, which pushed the model off it. It now keeps to the processor when there is no room, as
+  spoken requests do.
+- A spoken request no longer waits up to ten seconds to be made out while the graphics card is full.
+  Whisper needs about 2 GB of the card for a moment; without that much free, the local model was moved
+  off the card and back. Such a request is now transcribed on the CPU, in about a second and a half.
+
+- Speech-to-text on the graphics card no longer hears a request twice ("What time is it? What time is
+  it?") and gets more names right: Whisper uses its full window there. The window cut to the clip, which
+  `audio.transcribe_short_window` sets, is now only for the CPU, where it is several times faster.
+
+- "The maintenance is scheduled to end at eleven" is no longer taken for something Jarvis says it did and
+  answered with "That was not done."
+
+- A time with a zone in a search result or a page ("11 AM PST") now reaches the model on your own clock,
+  with how long ago it was or how long is left. The model used to work the offset out itself and could say
+  that something had ended when it had not.
+
+- A fullscreen window counts as a game that could crash only when it may be one. A fullscreen editor or
+  browser no longer keeps programs and pages from opening, or windows beside it from being changed. A
+  window whose program is not known still counts as a game.
+
+- Jarvis opens the game you name, not the Steam client, when speech-to-text ran the name together or
+  misspelled it, and no longer says nothing after opening only Steam.
+
+- Words you say over a request that has used up its look-ups can now be acted on. Before, Jarvis could only
+  answer them.
+
+- An action refused once can be made again after another action ran. It was taken for a repeat.
+
+- Jarvis no longer says that a program is already open or running without looking, and tries what a
+  misheard request most likely meant before asking what you meant.
+
+- Jarvis takes a game out of fullscreen only when you ask for that, not to make room for something else.
+
+- Asked to stop a program whose name was misheard, Jarvis sees which programs have a window open and can
+  pick the one you meant.
+
+- The web chat's queue is kept by the server, per chat, and sends itself when a reply ends, whoever
+  is watching (ADR 0055). It lived in the open page: a message queued in a chat you then left, or
+  in a tab you reloaded or closed, was never sent. Stop no longer pauses the queue: the next message
+  starts, as in Claude Code. After an error the chat's queue waits for **Send now**. Steers a reply
+  never read or refused go to the front of the queue.
+
+- Stop in the web chat's "Jarvis is working in …" line works again: it named the chat alone, and
+  the server refused every stop without a request ID ("Invalid request."), so the run went on.
+  Stop and steer now name the run by its request or by its chat, from any tab or device.
+
+- A web chat Stop pressed right after Send is no longer lost. Over a slow link it could reach the
+  server before the message, find nothing running and let the message run to its end; the server
+  now keeps such a stop for a minute and ends that message at once.
+
+- A web chat's next request no longer writes into or deletes the run files of the one before it.
+  Both runs used files named by the chat, so a queued message's run appended to the last run's
+  events and lost its own files when that run's speech ended, which broke following it again and
+  resuming it after a restart. Each run's files are now named by its request too.
+
+- A stopped web chat request no longer vanishes. Your words, the steers it read, the reply as far as
+  it was written and its steps are saved with the chat, marked stopped, and the next request knows
+  you stopped it there. This deliberately changes the earlier rule that nothing of a stopped
+  request is saved; a request stopped before it wrote or did anything still saves nothing.
+
+- The web chat page shows the server's queue instead of keeping its own. Queued messages are
+  still there after a reload, in another tab and on a phone, and when a reply ends the page follows
+  the next one the server starts. After a failed reply the queue says `Paused: the last reply
+  failed` with **Send now** on each message. A queued message whose reply failed is first in the
+  queue again. A message you sent whose reply failed before it made anything comes back to the box.
+  A command typed while a reply runs (`/new`, `/theme`) runs at once instead of waiting in the queue. A new chat that only holds queued messages, because Jarvis
+  works in another chat, stays in the sidebar after a reload with the number waiting, and opens to
+  its queue. While Jarvis works in another chat, the send button and the hint say **Queue**.
+
+- A web chat reply that was stopped stays on the page with its steps, in its chat, marked
+  **Stopped** under the reply, and still has the mark when the chat is opened again. A stop before
+  the reply made anything still gives your words back to the box, and the line above the box says
+  so. A Stop that starts the next queued message, in this chat or another, says that too. Stop from
+  another tab or after a reload says `Nothing was running.` when the run had already ended.
+
+- Esc stops a running reply in the web chat from anywhere on the page, not only from the message box.
+  A dialog, a menu or another text field keeps its own Esc.
+
+- The "Jarvis is working in …" line in the web chat counts every second for the first minute, and
+  then every 15 seconds. It used to redraw every 15 seconds, so it showed `3 s` for a run 8 seconds
+  old.
+
+- On a phone, the message box shows **Queue** or **Steer** and **Stop** as words while a reply
+  runs. **Queue** and **Steer** were icons alone there, and **Stop** became one once you typed.
+
+- A steer typed in the web chat no longer throws away the answer being written. It cut off the
+  answer, as a word spoken over a voice reply does, and the reply started over. This happened twice
+  in a row in a live test. As in Claude Code, a typed steer now stops only what has not been shown
+  (thinking, or a tool call being written); an answer already showing is finished and the words are
+  sent next.
+
+- A correct answer that tells what someone else did ("By the 1700s, the game had taken shape in
+  England") is no longer replaced with "That was not done." The claim guard read "<thing> had taken"
+  as Jarvis reporting a deed. A person ("he", "she", "who") or an auxiliary verb ("had") in the
+  subject now marks the sentence as someone else's deed; "They are sent." still counts as Jarvis's.
+
+- The web chat's spoken replies no longer arrive long after their text or take as long to play
+  again. Speech went to the page as base64 WAV, about 115 KB a second with the BlueTTS voices,
+  often more than one connection of the public link carried (90 to 130 KB/s measured): the audio
+  fell behind and held back the reply's text in the same stream, and each **Play** fetched the
+  whole recording again. A browser that plays Ogg Opus now gets the speech as Opus at 32 kbit/s
+  (about a twentieth the size, encoded by FFmpeg); any other browser, or a server without FFmpeg,
+  still gets WAV. The page keeps the last 12 replies it played for playing again.
+
+- Closing a window or stopping a program on the owner's own request is no longer refused because an
+  earlier turn of the conversation read a web page or Spotify's results: only outside text read in
+  the request itself refuses them, as for every other action (ADR 0042, amended). That refusal now
+  names what was read and tells the model asking again will do it, so it no longer guesses where
+  the request came from.
+- The web chat's Bash in coding mode is no longer refused because an earlier request of the chat
+  read a web page or search results: a chat that read one page used to lose Bash until it was
+  forgotten. Only outside text read in the request itself refuses a command now (ADR 0042, amended),
+  and that refusal says asking again in a new message will run it.
+- Asked whether something given in another time zone has started or ended ("7 to 11 AM PST"),
+  Jarvis compared it with the local clock as if both were the same zone. `time_now` now tells the
+  model which zone its clock is in and the time in UTC, and to convert the other time first.
+- The web chat plays a spoken reply from its first sentence: audio Jarvis made before the page
+  began reading its request's events was lost, since audio is never kept for later. The page that
+  sends a request now follows it from before it starts.
+- A web chat reply can watch its next video as soon as the last one's answer arrives. Asking before
+  the finished watch's thread had ended was refused as a broken protocol.
+- The web chat's **Whitelist** lists each person once: a Google email and a Discord ID linked to one
+  profile, or sharing one verified email, were two rows (one per approval) and are now one row with
+  both IDs. Revoking that person removes both approvals and ends every session together, instead of
+  leaving them in through the other one. Pending invites no longer repeat their ID as a name, and
+  the dialog's small text, small targets, nested card and lost focus after Revoke are fixed.
+
+- A web chat remembers what its earlier requests did: the pages, search results and tool results
+  they read go with each reply to the next request, as the desktop chat keeps them. Each web
+  request runs in a fresh worker, which rebuilt the conversation from the requests' and replies'
+  words alone, so a follow-up searched and read the same pages again.
+- A follow-up about what the conversation already read no longer searches earlier conversations
+  first. Asked what a page read in the web chat said about a name on it, Jarvis searched other
+  chats for the name before answering. A search of earlier conversations for words the
+  conversation's own results already hold is now pointed to them; asked again, it runs. Three new
+  tool-benchmark cases ask such a follow-up.
+- Reading an earlier session back says when it showed the whole session, and that asked for more,
+  Jarvis says there is none and asks what to look into. Asked to keep digging into a session it had
+  read whole, Jarvis searched it again and again, or searched the web for a place and month nobody
+  named. The tool benchmark's stub of that search now answers as the real one does: each session by
+  its own tag, and only for the words it was asked.
+- A spoken follow-up about a page Jarvis read no longer reads it again: speech now keeps earlier
+  requests' tool calls and results, as the chat does (`agent.memory_detail` is `full`). Before, it
+  read the page again in 7 of 9 runs of such a follow-up.
+- A web chat opened again shows the context its last request measured, not a guess from the
+  chat's words. The guess left out the instructions, the tools and what earlier requests kept, so
+  a chat whose requests carried 15k tokens showed under 1k until the next reply.
+- A search or page read an earlier request already made, whose result the conversation remembers,
+  is not run again the first time a request asks for it: the model is told the result is above. A
+  live follow-up opened the same page again though it had that page's text. Asked again in the same
+  request (the owner wants a fresh look), it runs.
+- `web_read` takes `find`, the words for the part of a long page the model needs. A long page gives
+  only its parts that match the search that found it, so reading it again gave the same parts, and
+  the model read the same page over and over, searched again or opened it in the browser for a
+  section the first read left out.
+- `web_read` and `reddit_read` take a result's number beside the address or post id it stands for;
+  they refused that pair before, which cost the model a call to read it again. A pair that names
+  two different things is still refused, and says so.
+- A page that answers 202 (a bot check holding a client back) is read in the headless browser, as a
+  403 already is.
+- A web chat's worker logs to the profile's own log files (`jarvis logs`); its standard error went
+  nowhere. A browser failure Jarvis cannot name is logged there in the browser's own words, so the
+  bare "the browser couldn't open that page" (nine times in a week) can be looked into.
+- A web chat plans its memory and compaction with the window the model server serves. It used the
+  web profile's own `strata.context`, 49,152 tokens by default, so a server started with a larger
+  window gave web chats none of it.
+- A link to a chat that is gone opens the home page and says nothing. It showed "This chat could
+  not be found." before.
+
+- A large workspace download in the web chat reaches a slow line whole. The server wrote a body in
+  one call, and Python counts a socket's timeout over all of it, so an 11 MB file read at about
+  100 KB/s stopped at 7 MB after a minute. The Files view now shows how far a download has got, and
+  keeps the file's link until the browser has saved it.
+
+- A reply is never cut off at the length one answer may take: the model is asked for the rest in
+  another answer, joined to what it wrote, up to 12 parts, and the reply streams on from where it
+  stopped. A long researched answer in the web chat ended mid-word with "That is as far as one reply
+  goes." before.
+- The web chat streams the reply as the model writes it. The worker gave the agent no hook that
+  starts a reply stream, so the whole reply arrived at the end and the page played it back in a few
+  big jumps. A line the spoken reply holds back (one that reads like a claim of an action, such as
+  "added macOS" in a list of a game's updates) now holds back only speech, not the page.
+- A call with a wrong argument name is told which arguments the tool takes, and the web chat's step
+  log shows the arguments it was given and why it was not run, instead of a bare "Not run". The
+  todo list's own calls no longer show in the step log as JSON: the list is shown docked.
+- The web chat's todo list sits above the message box while its run goes on, and back in the reply
+  once it ends; the "Coding" badge in the header and the mobile options is gone (Jarvis still switches
+  the chat's mode by itself).
+
+- `web_read` reads pages it gave up on. A site that challenged Jarvis's HTTP/2 with a 403 is asked
+  again over HTTP/1.1, which many answer. A page sent without a content type is read by what it holds,
+  and an API's JSON answer is read as text instead of being refused as "not a web page". Where the
+  channel offers the browser, a site that still refuses is read in the headless browser, once per
+  address; a site that refuses the browser too is not tried there again in that conversation.
+
+- The web chat's "Jump to bottom" button sits centred under the conversation on a wide
+  screen too, rather than at the page's right edge, away from it.
+
+- Look-ups of one step that run side by side each show their own time in the web chat's step
+  log, not the slowest one's for all of them, which made them look as if they ran one after
+  another. `list_dir`, `read_file` and `search_files` now run side by side too, like the web
+  look-ups.
+
+- The web chat's step log reads properly: a search shows its words as written, `Search(patch
+  notes "Cold Beam")` rather than with backslashes before the inner quotes or a second pair of
+  quotes around them (a search without quotes of its own is shown in quotes); the line under a
+  search says how many results it listed ("8 results") instead of repeating the query, a page
+  read names the page; and the chevron that opens a step no longer wraps onto a line of its own.
+
+- The web chat shows a compaction while it runs: "Compacting the run's notes…" (a long run
+  condensing its own work) or "Compacting the conversation…" stays on the working line until it
+  ends, where before the page showed nothing until the summary was written. The desktop chat's
+  working line says the same.
+
+- An answer that opened with "Done -" is no longer thrown away for "That was not done.". The
+  guard against claiming an action that never ran read "Done" as such a claim when only look-ups
+  had run: it asked the model again, then replaced a researched answer with that line. Once a
+  call of the request worked, a look-up included, "Done" or "All set" opening an answer is read
+  as saying the work finished, and the answer after it is what is checked; a reply that is only
+  "Done." is still checked as a claim.
+
+- The web chat's message box no longer loses letters typed fast. React wrote back the draft of a
+  keystroke whose render had not landed yet, so a letter here and there went missing from what was
+  sent. The box now keeps what is typed and is set only when the page changes the draft itself
+  (cleared on send, a slash command, dictated words, a queued message to edit).
+
+- Long runs no longer slow to a crawl once they fill the model's window. Old tool results were
+  cleared just enough to fit, so nearly every later step changed an early message and the model
+  read the whole conversation again: about 14 s a step instead of 1.4 s. A clear now leaves a fifth
+  of the room free, and the steps after it read only what is new.
+
+- An answer that opens with "Done -" after a look-up is spoken, and shown in the web chat, as it
+  is written. The streaming check read "Done" as a claim of an action and held the whole answer
+  back, voice and text, until it was finished, so a long answer was heard only at its end.
+
+- Pages open in the browser again where they failed with "the browser couldn't open that page".
+  Two causes: the web chat's sandbox allowed 256 tasks, and the headless browser with its proxy
+  needs about 500 while a page loads, so the proxy could not start a thread for a connection; and
+  the proxy held all 48 connection slots with tunnels Chrome kept open for reuse, so after a few
+  pages the next one was turned away. The sandbox now allows 1,024 tasks and 4 GiB of memory with
+  no CPU quota, a tunnel quiet for 2 s gives up its slot to a new connection when all are taken,
+  and a page that still fails says why (no answer, a name that does not resolve, a load that did
+  not finish).
+
+- Web chat replies are parsed as CommonMark with GitHub's tables (markdown-it). A numbered step now
+  keeps its code block, and Copy gives code that runs. The following now render as written: `C#` in
+  a heading, escaped `\$`, `$50k-$80k` as money, `$n$` as math, bold inside italics, entities,
+  `<sub>`, `<sup>`, `<u>`, `<mark>`, footnotes, `1)` lists, one-column tables, and pipes inside code
+  in a table. Math is typeset by KaTeX, loaded only when a reply holds a formula. Tables fit the
+  reply's width with a fade where they scroll, and a right-to-left reply's lists, tables and callouts
+  run right to left. Diagrams stay readable and keep every arrow, charts fit phone screens and take
+  slightly malformed data, and short commands and text sketches lose their line numbers. The local
+  preview (`--local`) now draws replies as the signed-in chat does. CI now runs the web UI's tests
+  and fails on a built file left uncommitted.
+
+- Song words, poems and lists are no longer cut as "repeating myself" (#70). Only a reply that ran
+  into the reply limit while repeating the same lines right up to it is cut as a loop. A reply the
+  model ended itself is kept whole, however often its hook or chorus comes back. Spoken, a hook
+  sung many times no longer holds the rest of the song back until the reply is written, and
+  lines without a full stop are spoken as they come.
+
+- One repeated tool call no longer ends the work. The model is told to use the result it already
+  has, and the request goes on. It must answer only after two messages in a row in which every
+  call was a repeat.
+
+- In the web chat, a Hebrew or Arabic reply's `Thought for …` line and its thinking timer are set in
+  the page's own type instead of the code type, which has no Hebrew or Arabic letters and spaced the
+  line unevenly. The phone's bottom tabs read at 11 px, up from 10.5 px.
+
+- The tool and register benchmarks sample at the temperature of the `--config` they are given, as
+  Jarvis does with that config, and say in their result which temperature they ran at (#159). They
+  used the shipped default whatever the config said.
+
+- The web chat no longer shows a browser's own error words ("Load failed", "Failed to fetch") when a
+  connection drops: every error line uses plain words, and playing a reply whose audio download
+  dropped tries once more by itself before saying anything.
+
+- The Omarchy bar module shows a robot with a slash when Jarvis is not running, and a confused robot when
+  the status check times out or reads something it cannot parse. The two glyphs were a calendar with a padlock
+  and an angry robot.
+
+- A reply with a refrain is no longer cut short as a loop. Jarvis cut a reply at the third time
+  any sentence came back, so a poem's or a song's chorus, or a list where one line recurs, ended
+  in "I was repeating myself, so the rest is left out." A reply is now cut only where it writes
+  the same sentence, or the same group of up to 12 sentences, more than four times in a row, or
+  one sentence more than ten times in all. Finding where sentences end also no longer slows down
+  as a reply grows.
+
+- Jarvis's note on a cut reply ("I was repeating myself…", "That is as far as one reply
+  goes…") is set apart from the answer, in an italic paragraph of its own. It was joined to the
+  answer's last line, so it took that line's formatting and read as part of a quote, list or
+  code block. A code block the cut left open is closed before the note. Speech says it as before.
+
+- Long-term memory no longer refuses to open, now and then, while other front ends write it
+  at the same moment ("the memory file changed while it was opened"). Its check that SQLite
+  holds the right file took a descriptor that another thread had just closed and reused for
+  another file as a swapped memory file.
+
+- Web chat's browser opens pages again. Each profile's sandbox shows only the libraries its
+  programs need, and it left out the ones NSS opens while Chromium runs, so Chromium stopped as it
+  started and every `browser_open`, `browser_screenshot` and `browser_preview` failed. A page
+  that builds its text with scripts, which `web_read` finds empty, can be opened in the browser
+  again as intended.
+
+- A web chat's title is no longer written in a script its first question doesn't use: the
+  model sometimes titled an English chat in Chinese. Such a title is dropped, and the chat keeps
+  its first-message label.
+
+- Web chat's prompt no longer speaks of singing, which web chat never offers. Its rule about not
+  singing made Jarvis answer people asking for a song's lyrics that it can't sing.
+
+- Web chat steering and queueing work with **Speak replies** on. A reply used to count as running
+  until its speech was made, often 10 to 20 seconds after its text was done: words steered then
+  could no longer join it and were sent later as a new message, Stop and Esc did nothing, and a
+  queued message waited for the speech and then cut it off. The reply now ends when its text is
+  done and its speech plays on; queued messages go out at once and are heard after it. Words
+  steered while a request waits in line join it, steers reach the server in the order typed, and a
+  thinking effort chosen while a reply runs is no longer reset when the reply is saved. A spoken
+  reply that starts over (a later step's answer, or one given again for steered words) is spoken
+  from its start instead of losing its first words, and only that answer is kept for **Play**.
+
+- Reading a web page no longer fails with "the page has no readable text" on a listing page (an
+  index of articles or releases): when no one main text stands out, the reader keeps the page's
+  shown entries instead. Pages that build their text with scripts still need the browser.
+
+- A long web chat stays quick turn after turn: Strata now keeps each chat's whole conversation
+  between turns, where before it read the chat's history again on every turn. The web chat no longer
+  marks Strata's pinned prefix, which Strata never drops; idle chats are evicted first, and a new
+  chat's first turn reads the prompt once (about 2 to 4 s).
+- Replies in the chat window no longer slow down after a while of switching between it and the voice.
+  Strata never drops a prompt that holds Jarvis's pinned prefix, and with its default 4 slots it soon
+  stopped keeping any new one, so each switch read the whole prompt again (4 to 6 s). New
+  `strata.conversation_cache_slots` and `strata.conversation_cache_min_tokens` pass Strata's
+  `--conversation-cache-slots` and `--conversation-cache-min-tokens`, and `jarvis doctor` shows them;
+  16 and 2048 suit Strata's Qwen engines (docs/configuration.md).
+- A long web chat request no longer loses its later steps: progress ticks have their own
+  budget at the sandbox boundary instead of sharing the steps' 200 events.
+- The web chat's **Memory** tab now also lists the instructions Jarvis keeps on how to act (what
+  `remember` saves), each with its own **Forget**. Before, a successful save of an instruction
+  never showed in the tab. The steps of a reply now name memory and instruction steps instead of
+  "Using a tool", and an instruction already kept is not kept a second time.
 
 - Jarvis Chat shows a maintenance message if it can’t reach the backend while opening.
   The page no longer displays the browser’s network error.
@@ -38,6 +1219,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   earlier-session index and `search_transcripts`; both the earlier-session index prompt and
   `search_transcripts` description now instruct Jarvis never to reference or search earlier
   sessions unprompted.
+
+### Security
+
+- Bash in the browser chat runs under a seccomp filter (#156): io_uring, the kernel key rings, BPF,
+  userfaultfd, perf events, `AF_VSOCK` sockets and new user namespaces are refused, so a tester's
+  command cannot reach those kernel interfaces. C, Node and npm, Python and .NET work as before.
 
 ### Changed
 
@@ -1296,8 +2483,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   shown to it. Words said while the reply plays continue the same request. The owner steers any request; PC audio
   steers only a request PC audio began, and never pauses or steers the owner's (`steer_refused` in the audit
   log). The owner's words over a request PC audio began make it the owner's (`taken_over`): their own words act,
-  while what PC audio said in it stays outside text, so an action only it asked for is refused (ADR 0042). Words that come with a mark their request
-  lacks (PC audio just played, or other audio no check could hear), or that the request ended before taking, are
+  while what PC audio said in it stays outside text, so an action only it asked for is refused (ADR 0042). Words that come just after PC audio
+  played, when their request did not, or that the request ended before taking, are
   answered as a request of their own, as before. The audit log keeps each steer as `steered` with its origin.
 
 - The playbook lists optional manual checks. Issue acceptance relies on checks contributors can complete.
@@ -1349,12 +2536,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The local chat singing test uses the shared wait helper to check that the voice service removes
   the song file. The test tree went from ten `time.sleep` calls to nine, each with a reason (#94).
 
-- With `audio.listen_to_pc` off, a serious action asked for at the microphone while another program plays
-  audio (or Jarvis cannot tell) is refused, with a statement of why and no question: pause the audio and ask
-  again. Jarvis looks at the wake word and again as the request ends, off the voice loop's thread, so a slow
-  PipeWire delays nothing. Before, nothing could tell a caller's voice from the speakers from yours, so it
-  ran. Audio Jarvis started itself counts too. Other requests, playlist changes and the shells are
-  unaffected; with `listen_to_pc` on, the echo check decides as before.
 - `voice.py` is now the `jarvis.voice` package, one module per part of the loop. Its log lines name the module
   (`jarvis.voice.request`, `jarvis.voice.pc` and so on) instead of `jarvis.voice`; level settings for
   `jarvis.voice` still cover them all.

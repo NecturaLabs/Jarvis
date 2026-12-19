@@ -2,13 +2,19 @@
 
 Jarvis Chat uses the Strata model already running on this PC. Each approved profile gets
 its own conversations, persona, voice preference, memories and workspace.
+When several requests open a new profile’s chat database together, one sets it up before
+the others read or save messages. Other profiles can open their databases independently.
+
+On a site built with a public page origin, **CLI & ACP** opens a separate page
+from the desktop sidebar after sign-in. One command [installs both clients](testers.md) and
+starts sign-in with the same gateway as the page.
 
 ## Run it
 
 For a single-user preview at http://127.0.0.1:8765:
 
 ~~~sh
-uv run python -m jarvis.webchat --local --state-dir /path/to/preview-state
+uv run jarvisctl webchat serve --local --state-dir /path/to/preview-state
 ~~~
 
 For direct HTTPS on loopback, add `--https` and use `https://127.0.0.1:8765`.
@@ -27,7 +33,7 @@ To enable Discord sign-in, save the Discord app's `client_id` and `client_secret
 listener with the original Host header.
 
 ~~~sh
-uv run python -m jarvis.webchat --port 8767 --origin https://chat.example.com \
+uv run jarvisctl webchat serve --port 8767 --origin https://chat.example.com \
   --state-dir /path/to/private-state --discord /path/to/discord.json \
   --workspaces /path/to/large-drive/workspaces --fuse2fs /path/to/fuse2fs
 ~~~
@@ -36,8 +42,8 @@ Approve Discord accounts by user ID and Google accounts by their primary Gmail o
 Workspace email. Use the same state directory as the server.
 
 ~~~sh
-uv run python -m jarvis.webchat --state-dir /path/to/private-state --allow 123456789
-uv run python -m jarvis.webchat --state-dir /path/to/private-state --allow-google tester@example.com
+uv run jarvisctl webchat allow --state-dir /path/to/private-state 123456789
+uv run jarvisctl webchat allow --state-dir /path/to/private-state tester@example.com
 ~~~
 
 Jarvis checks Discord's verified email at sign-in. A Google email approval also admits
@@ -45,7 +51,7 @@ a matching verified Discord account. After the approved Discord account signs in
 verified email can admit the matching Google account.
 
 Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
-`--revoke DISCORD_ID` or `--revoke-google EMAIL`. Revocation ends affected sessions.
+`jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
 An independent approval can still admit the user again.
 
 New browser sessions expire 14 days after sign-in. Using Jarvis does not extend the
@@ -85,13 +91,103 @@ where you started. Any chats and files from a separate profile stay separate.
 ### Owner whitelist management
 
 Signed-in owners see a **Whitelist** item in the sidebar (also `/whitelist`) to approve Google
-emails or Discord user IDs, filter active and pending accounts, inspect each account's linked
-sign-in methods, invitation date, join date (first login), last seen time, and last activity,
-and revoke tester access immediately (with HTTP 404 feedback when an email or ID does not match).
+emails or Discord user IDs, filter active and pending people, and see for each person their
+sign-in methods, invitation date, join date (first login), last seen time and last activity.
+A person is listed once however they are let in: a Google email and a Discord ID whose sign-ins
+are linked to one profile, or that share one verified email, are one row showing both IDs.
+Revoking a person removes every approval of theirs and ends all their sessions at once (HTTP 404
+when an email or ID does not match).
 Owner accounts—including secondary providers linked to an owner's profile—can only be changed from
 the server CLI, and Google emails remain hashed on disk.
 
+### Usage and the owner's Accounts list
+
+**Profile settings > Usage** shows your own five-hour and weekly use as bars, with the time each
+resets; the web chat and `jarvis` on a tester's computer count toward the same limits. An owner's
+account (T0) shows no limit.
+
+Owners also get an **Accounts** list in **Whitelist & users**: each account's tier, its use in both
+windows, when it was last active and how many computers are signed in. From there an owner can change a
+tier, reset an account's use, pause it (its web chat and its computers are refused until it is
+resumed) or sign out all its computers. Every change is recorded in the account audit log. The
+list never shows anyone's chats or workspace files. Both are `/api/usage` and `/api/accounts`; the
+changes are `POST /api/accounts/tier`, `/reset`, `/reset-all`, `/pause` and `/unlink`, owner-only (HTTP 404
+otherwise).
+
+Choose **Reset usage** on an account or **Reset usage for everyone** above the list. Select all
+counters or just the five-hour, weekly, upload or download counter, then confirm. A bulk reset covers
+the approved accounts with profiles, including paused accounts. It records a change for each profile
+in one transaction. The weekly reset time, tiers, pauses, linked computers and usage history stay intact.
+
+On the server, `jarvisctl webchat usage --state-dir …` prints every account's tier and use,
+and the share of prompt tokens Strata answered from its cache in the last day.
+Use `jarvisctl webchat reset-usage --state-dir DIR ACCOUNT` for one account or replace `ACCOUNT` with `--all`
+for everyone. Both commands reset all four counters immediately.
+
+### Computers signed in with `jarvis login`
+
+A tester who runs Jarvis on their own computer ([testers.md](testers.md), ADR 0061) signs it in
+with `jarvis login`, which prints an eight-letter code and a link to /device. The page asks for the
+code there after sign-in and the terms, shows the name, system and version the computer gave, and
+signs it in on **Allow**. A browser session that types five wrong codes in ten minutes is refused
+until it signs out and in again. **Connections** lists the account's signed-in computers under
+**Devices**, each with **Sign out**. Revoking an account signs out all its computers; a new
+version of the terms pauses them until it is accepted. The routes the CLI calls, `/device/start`,
+`/device/token` and `/device/logout`, take no cookie and keep only digests of the codes and
+tokens, in devices.sqlite3 in the state directory.
+
 The Google sign-in button is from [Google's branding guidelines](https://developers.google.com/identity/branding-guidelines).
+
+### The gateway for testers' computers
+
+Signed-in devices send search terms to `POST /gateway/v1/web/search` and public URLs to
+`POST /gateway/v1/web/read`. The host checks account access and limits, then uses its search
+provider or public page reader. Each call has its own results. Follow a link by its full URL.
+
+A computer signed in with `jarvis login` sends its model calls to `/gateway/v1/chat/completions`,
+reads the served model from `/gateway/v1/models` and its account's use from `/gateway/v1/usage`
+(see [testers.md](testers.md)). Each takes the computer's access token, never a cookie, and checks
+on every call that the account is still approved, has accepted the current terms and is not paused.
+The call waits in the model's line like a web chat request; a second call from the same account
+while one runs gets 409 with Retry-After. The server sends it to Strata with the owner's model and
+key, maps the client’s effort to the served model’s [effort levels](models.md),
+drops `strata_prefix` and `n`, and caps the reply at `[testers] reply_tokens`. The gateway
+keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
+directory, against the account's usage limits, which the web chat shares. Over a limit the call
+gets 429 with the time it resets, and the web chat refuses a message with the same words.
+`jarvisctl webchat tier --state-dir DIR T2 ACCOUNT` sets an account's tier once it has signed in.
+
+The same device credentials protect the following routes under `/gateway/v1/`.
+
+- `spotify/status`, `spotify/connect`, `spotify/disconnect` and `spotify/action` use the
+  profile's existing grant. Connect returns a single-use browser link. Disconnect also
+  removes access in Jarvis Web.
+- `wake` returns phrases and detector settings. `vad/model` serves public Silero weights.
+  The `wake-listen` WebSocket accepts speech bursts and switches to dictation after a match.
+  The `listen` WebSocket accepts push-to-talk audio directly. `speech` takes reply text
+  and returns audio in the profile's voice.
+
+### Artifacts and read-only sharing
+
+In Files, use Upload to add a PDF, DOCX or XLSX file of up to 16 MiB to the
+current folder. Uploads go to your server workspace, count toward the upload
+limit and never replace an existing file. Use Ask Jarvis on the file to request
+a separate edited copy. Download it from Files. Both chat modes can make
+simple forms and change fields. The same [format limits](reference/chat.md#local-document-copies)
+apply as in the CLI. PDF pattern removal requires the host's Poppler tools.
+Review the copy for missed values before sharing. Tool cards omit the document
+arguments, but anything typed in chat is still part of the conversation.
+
+Each sandboxed account has an **Artifacts** view backed by `artifacts/<category>/` in their workspace
+(`research`, `plans`, `code`, `html`, `notes`) and `artifacts.sqlite3` in the web chat state directory.
+Owners can create, preview (markdown, sandboxed `<iframe sandbox="">` HTML, and code), edit inline, delete,
+and share artifacts as `private`, `public` (`/a/<id>`), or per-artifact `whitelist` (Google emails or Discord
+user IDs). Whitelisted visitors authenticate through an isolated view-only sign-in (`/artifact-auth/…`)
+kept separate from `access.sqlite3` and Jarvis web chat approval.
+
+Each sandboxed account also has a **Sites** view backed by `sites.sqlite3` in the web chat state directory.
+Owners can host a workspace folder as a link, then share it as `public` (`/sites/<id>/`) or private.
+
 
 ## Profiles and tools
 
@@ -104,24 +200,104 @@ admitted links, post IDs, and image IDs with that chat, not with the whole profi
 messages do not get permission to open just because they appear in the conversation. Jarvis still
 checks the destination before every fetch.
 
-Coding adds the programming prompt, a workspace skill, Bash and a larger reasoning and
+Jarvis moves a chat into coding mode by itself when a request is programming work, and back once the
+conversation has moved off it ([ADR 0051](adr/0051-webchat-switches-coding-mode-itself.md)); there is no
+switch to set. A new chat starts in normal mode, and each chat keeps its own: the header shows a **Coding**
+mark while the open chat is in it. `[coding.chat] auto = false` keeps every chat in normal mode. Coding
+mode adds the programming prompt and a larger reasoning and
 tool budget, and verifies code with available lint, type, build, test, and preview checks before
-finalizing output. It uses the same loaded model. Commands have limits for time (30 seconds),
-output and memory. Proxy-aware commands such as curl can use
-public HTTP and HTTPS through a per-command proxy. The command has its own network namespace
-and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in a browser chat, see only the workspace and the
-programs Coding offers (when installed under `/usr`): the shell and common command-line tools,
+finalizing output. It uses the same loaded model. You can ask either mode to run an existing
+script in your isolated workspace. Authorizing the script allows its workspace outputs, not
+separate file edits. For script-only requests and turns that start in normal mode, Bash runs without
+network access after reading workspace files or command output; commands proposed from that output
+keep write access. Directory listings
+and silent successful commands report only structural metadata, so they do not trigger this limit.
+The intent check interprets the request; it is not exact-command authentication. Use
+`read-only` or `no workspace writes` in your request if the command must not write.
+Commands have limits for time (300 seconds by default;
+`--command-seconds` sets it, 1 to 3600), output and memory. A command is refused when the request
+itself read outside text before it (a web page, search results, a picture); what earlier requests of
+the chat read does not count. In isolated workspace chat, automatic recall leaves out memories
+saved while reading outside text. Explicit memory search still returns them as outside text.
+Proxy-aware commands such as curl can use public HTTP and HTTPS through a per-command proxy,
+with a shared 128 MiB transfer limit across its connections. The command has its own network
+namespace and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in
+a browser chat, see only the workspace and the
+programs Web Chat offers (when installed under `/usr`): the shell and common command-line tools,
 Python, Node and npm, .NET, Rust, Go, the C and C++ compilers, make, CMake, language formatters
-and linters, jq and curl, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
+and linters, jq, curl and the Poppler PDF readers, with the libraries and headers those use (no Git, Perl, Ruby or SQLite
 CLI). The rest of what the PC has installed stays out of sight, and commands cannot
-read the PC's hardware details under /proc. Each workspace is an independent 10 GB ext4 image on
-the chosen drive.
+read the PC's hardware details under /proc. A seccomp filter refuses kernel interfaces no command
+needs and kernel exploits keep using: io_uring, the key rings, BPF, userfaultfd, perf events, `AF_VSOCK`
+sockets and new user namespaces; threads, child processes and ordinary sockets work as usual. Each workspace is an independent 10 GB ext4 image on
+the chosen drive. Its hidden `.tmp` folder is the commands' `/tmp` (and `TMPDIR`): files there
+last from one command to the next, and before a command runs, at most every 10 minutes, Jarvis
+clears whatever went unused for a day and then the oldest while it holds more than 2 GiB. The
+Files tab, edits and downloads leave it out.
+
+If the host has [REA](configuration.md#rea) installed, ask Jarvis in Coding mode
+to inspect a build in your workspace. Jarvis mounts REA read-only and runs it
+in the same sandbox as other Bash commands.
+
 Bubblewrap, the systemd user manager, mkfs.ext4 and fuse2fs are required for isolated profiles.
 When agent-browser and Chromium are installed, each request can use a headless browser with a
 fresh temporary profile. Pass `--agent-browser` if the executable is outside the service's
 PATH. Public browsing (`browser_open` and `browser_screenshot`) is read-only under Jarvis's web
 destination checks and closes when the turn ends; in Coding mode, `browser_preview` and
 `browser_act` can also open and interact with local HTML/CSS/JS builds inside `/workspace`.
+
+Questions, plans, ideas and reviews stay in chat unless you request a change or a saved
+result. For new interfaces and redesigns, the worker can read one design guide. It covers
+layout, type, contrast, keyboard navigation and motion. React performance advice applies
+to React projects. Apple conventions apply to Apple targets and Apple-inspired designs.
+A separate guide covers testing the rendered page when preview controls are available.
+
+With listing and search enabled, use `search_files` in `inventory` mode with path `.`
+for a bounded recursive list of searchable files. A partial inventory can omit matches.
+A switch to Coding carries short excerpts as file data. The worker can reuse complete
+reads in the same request. Restarting a worker requires fresh reads and a new preview.
+
+Run short build and test commands before opening the static preview. A command that
+exceeds 8 KiB of output stops. For a verbose build, redirect its output to a scratch file,
+save the exit status, print a short tail and exit with that status. Closing stdout early
+does not end the time limit or disable Stop.
+
+Open the output directory, including its assets. The worker checks the files against a
+manifest on every request. The folder can contain up to 10,000 entries and 128 MiB of
+eligible assets. Hidden files, dependencies under `node_modules`, links and private files
+stay out. The preview URL is private. A changed build needs a new preview.
+
+In a preview, `browser_act` accepts a fresh element reference, a key, horizontal and vertical
+wheel deltas, a viewport size, reload or an observation. A check compares the requested
+condition with page geometry, focus or dialog state. Page errors and failed resources appear
+with the observation. A passing command proves only its exit status. A page load cannot
+establish that a control works or that a backend accepted a transaction. A screenshot alone
+does not establish that the model inspected the picture. After outside research or a preview,
+a blocked rebuild and any remaining failures belong in the reply. A new user request can
+run the build and repeat those checks.
+
+The manifest identifies the served bytes. An external rebuild and a successful worker
+command provide separate evidence. Observations include a bounded sample of visible labels
+and selections. The worker can check whether focus is inside a dialog or on a selected
+control. A passing interaction only clears a failure for the same output, page, viewport,
+action, input and starting state. If the bounded record drops an unresolved check,
+the reply flags the gap.
+
+For each operation the worker records a result code, including stale reads, reviews,
+refusals, repeats, unsuccessful exits, timeouts, output limits and uncertain effects.
+The workspace decision reports its status, completion reason, call count, elapsed time
+and available token counts. These fields contain no source text.
+
+Jarvis can watch a video (`watch_video`): a link, or a video file in the workspace. The worker has
+no speech engine or graphics card, so it hands the call to the server, which watches it as the
+desktop Jarvis does and sends back the transcript and frames. The server checks the call again: a
+web address, or a file under `/workspace` opened from that profile's workspace without following a
+link. One video is watched at a time across the PC, the desktop Jarvis included; a second request
+is told one is being watched and to ask again after it. A reply watches at most three videos. The
+time they take is not counted against the turn's own limit, up to two hours, and stopping the reply
+stops the watch. The owner's `deny` for `watch_video` in `[boundaries.classes]` turns it off here
+too. The server's log notes each watch with the profile's workspace, how it ended and how long it
+took.
 
 To offer Spotify, configure the Spotify app's client ID on the host, register the site's
 /spotify/callback URL in the developer dashboard, and pass --spotify. Testers connect from
@@ -137,52 +313,258 @@ image files (PNG, JPEG, WebP, GIF, BMP, up to 10 MB) preview directly in the bro
 click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byte-order
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
+### Conditional changes
+
+All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
+in a delivered page of the current file. Appending, replacing or deleting an existing file still
+requires a complete read. When the model first proposes a write or
+command, the worker checks the request with the same model. The model returns a scope label only;
+the check cannot use workspace tools and does not see file contents or web results. It uses a
+temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
+action. Each check counts toward usage. An incomplete intent check blocks the action. A diagnostic follow-up can run without writes
+or network access, unless the request rules out commands.
+After an intent check refuses a command, Jarvis stops offering Bash until you change the request.
+A direct follow-up such as “Extract” can authorize the action without repeating an archive name.
+Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report
+current failures or preview observations, not unrelated earlier checks.
+When you ask only to run checks, the command sees a read-only workspace and gets its
+own temporary folder. A file-only request cannot start a command. A refused file change
+fails on its own and leaves commands under the permission your request granted. Commands
+also see a read-only workspace while any replacement awaits review.
+
+Before replacing a whole file, the model receives a summary of removals and must
+return the review code for those exact bytes and revision.
+An exact edit needs a unique match, including overlaps. By default, `find` is literal.
+With `as_read` enabled, the worker maps a unique displayed match back to whole characters
+of that revision. It refuses ambiguous matches between literal entities and escaped
+brackets. New content stays literal. If another writer changed the file, read the new
+revision through the last page before retrying.
+
+A listing, an import and a search result grant no permission. The worker checks file
+contents, search context and command output even after a later listing. To identify
+a target yourself, give its exact workspace path, including its directories and case.\nQuote the whole path if it contains spaces.
+A different file with the same name cannot authorize the change.
+
+A command can change files too.
+The worker compares file revisions before and after it and can undo a retained change only
+while its result is unchanged. The service excludes other profile writers during a turn.
+
+The gateway accepts `"version": 2` on the existing workspace routes. Create is exclusive.
+Update and single-file delete require the `revision` from the current file. A missing
+revision returns 428. A mismatch returns 409 with `stale_revision`. Refresh and review
+the change before retrying. Version 2 rejects updates and deletes with 409
+`incomplete_read` when the text preview is truncated or binary. Unversioned calls retain their existing contract. No stored data changes.
+
 ## Page hosted apart
 
 The page can be served by a static host such as Netlify while the backend stays on this PC,
 reached through a tunnel on its own HTTPS name under the same site (for example the page at
 chat.example.com and the backend at chat-api.example.com). Then the sign-in cookie keeps
-working across both names. Build the page with tools/webchat_site.py --api <backend origin>
---out <folder>, deploy the folder, and start the backend with --origin <backend origin> and
+working across both names. Build the page with
+`python3 tools/webchat_site.py --api <backend origin> --page <page origin> --out <folder>`.
+Netlify supplies the public page origin automatically. The client shows `b` followed by the release commit count.
+Use a full checkout or set `JARVIS_BUILD_NUMBER` to the result of
+`git rev-list --count HEAD` from a full checkout of that revision.
+Publish builds in order. Without a page origin the build
+omits the client download and installer. Deploy the folder and start the backend with --origin <backend origin> and
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
 /spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other
 site's. GET /api/status tells anyone whether Jarvis can answer, without naming the model or
-any profile. The page shows it in the header and on the sign-in screen.
+any profile. The page shows it on the sign-in screen and on the **Diagnostics** button in the
+header: a green dot while Jarvis is ready, a grey one otherwise.
 
 ## Terms of use
 
 Before a profile can chat, it must accept the terms of use at /terms. The terms say what is
 recorded, who may read it, how long it is kept and how to use the service. Acceptance is kept per
 profile with its version in consent.sqlite3 in the state directory. When TERMS_VERSION in
-src/jarvis/webchat/terms.py changes, every profile must accept the new terms. The page and the
+packages/jarvis-host/src/jarvis_host/webchat/terms.py changes, every profile must accept the new terms. The page and the
 version change together.
 
 ## Line, voice and diagnostics
 
 Requests wait in one first-come line for the model (--slots, default 1). A profile has one
-request in line or running at a time. While a request waits, the page shows how many requests
-are ahead of it. A request at the front waits up to ten minutes while Strata is unreachable or
-loading. It checks the model list only and generates nothing. While a reply runs, the tester can
-open other chats or start a new one; a dot marks the chat that is replying, and its reply is in
-place when they come back to it. Sending waits until the reply is done.
+request in line or running at a time. While a request waits for its first turn, the page shows how
+many requests are ahead of it (`queued`). A request at the front waits up to ten minutes while
+Strata is unreachable or loading. It checks the model list only and generates nothing. While a
+reply runs, the tester can open other chats or start a new one; a dot marks the chat that is
+replying, and its reply is in place when they come back to it. Sending waits until the reply is
+done: a message to another chat of the same profile is refused with "Jarvis is working in another
+chat. Your message will send when it finishes." and the id of the chat that is busy (`busy_chat`),
+and the page sends it when that reply is done.
+
+### Long runs share the model
+
+The model is held one call at a time, not for a whole request. A request's worker asks for the
+model before each model call (`{"turn": "want"}`), the server grants it first come, first served
+across every profile (`{"turn": "go"}`), and the worker gives it back after the call
+(`{"turn": "done"}`). A long run therefore lets other profiles' requests be answered between its
+calls, and goes on after them. The turn is also given back when the worker ends, when it is
+stopped, and when one call holds it for more than half an hour. Making a chat's title takes a turn
+the same way, and gives way to a request that is waiting. A running request that waits more than
+two seconds for its next turn tells the page (`model_wait`: `waiting`, and `ahead`, the requests
+in front of it), and again when the wait ends; that waiting time does not count against its
+limits. The model keeps no prefix pinned for the run: Strata's own parking keeps it.
+
+### Runs outlive the page
+
+A request is a **run** the server owns, for one profile and one chat. Every event it makes gets a
+number (`seq`, from 1). The newest events are kept in memory, up to 4 MiB, and every one is also
+written to a file in `runs/<profile>/` of the service's state folder, outside the profile's
+workspace, so a closed tab, a sleeping phone or a lost connection does not end the run. The page
+joins it again with `POST /api/run/follow` (`{"chat": id, "after": seq}`): it gets the events
+after `seq`, then the live ones, until the run ends. Each run's files are named by its chat and its
+request, so a chat's next request never touches the files of the one before it, whose speech may
+still be playing. Only **Stop**, signing out of the browser
+session that sent it, or a revoked profile ends a run. `POST /api/stop` and `POST /api/steer`
+name the run by its request (`request`) or, from a page that did not send it (after a reload, in
+another tab or on another device), by its chat (`chat`). Stop answers `{"stopped": true}` when it
+stopped a request. A stop that reaches the server before the message it stops, as it can over a
+slow link, is kept for a minute: that message then ends at once with `stopped` and runs nothing.
+A stopped request that wrote words or ran a step is saved with the chat as far as it went: your
+words, the steers it read, its partial reply (marked `stopped` in `GET /api/chat`) and its steps.
+The next request reads it with a note that you stopped it there. One stopped before any of that is
+not saved. A run a restart cut is not saved at all: it resumes, and its one turn is saved when it
+ends. `GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
+and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile does. A run belongs
+to its profile: another profile's follow, stop or chat load finds nothing. A stream that falls more
+than 8 MiB behind is let go; the page follows again from the last number it read.
+
+Messages typed to wait for a run are the server's too, kept per chat (ADR 0055) in
+`queues/<profile>.json` of the service's state folder (mode 0600), so every tab and device sees the
+same queue and the messages send with no page open. `POST /api/queue/add` queues a message in a chat
+(`chat`), in the running request's chat (`request`), or in a new chat, whose ID it returns; it goes
+last, or at `at`, a 0-based index (0 to 1000, clamped to the queue's length), which is how the page
+puts back a message it removed. `/api/queue/edit`, `/api/queue/remove` and `/api/queue/send` take the chat and the message's `id`.
+Send now steers the message into the chat's running request, or starts it when nothing runs. A chat
+holds at most 20 queued messages and a profile 40. `GET /api/chat` returns the chat's queue
+(`queue: {items, held}`). A new chat is not saved until its first reply ends, so one whose
+first messages only wait for a run elsewhere is listed by `/api/me` and `/api/chats` all the
+same, first, with `waiting`, how many messages wait, and a title from its first words; it
+goes from the list with its last message, or when it is deleted. A new chat whose first reply
+still runs is listed first too, with `running`, so a reload keeps it. While a run goes on, each
+change reaches the pages following it as a `queue` event. When a run ends with `done` or **Stop**, the server starts the chat's next message,
+or else the one that has waited longest in another chat. Steers the request never read or refused
+go to the front of its chat's queue. After an error the queue is held (`held`), the failed message
+first again, until **Send now** or a new message there. Nothing starts after a sign-out, a revoked
+profile or a restart. Signing out drops what that browser session queued, the words its runs never
+read, and messages kept over a restart, which records no session; revoking a profile deletes its
+queue file. A page following a chat whose queue is about to send waits up to five seconds for that
+run. Deleting a chat deletes its queue.
+
+The meter and the plan reach the page as events while the run works: `context` (`used`, `window`,
+`estimated`) after every model call and, as an estimate, after every tool result; `compacted`
+(`before`, `after`) when the request's own history was compacted; and `todos` for the todo list,
+which is also saved with the reply. The worker sends a heartbeat every 10 seconds; one that is
+silent for 60 seconds is ended. Every line a worker writes is checked: known keys, bounded sizes
+and types, and what does not pass is dropped.
+
+A request remembers what earlier requests in its chat did, not only what they said. Each worker
+starts afresh, so its last line also carries the turn the agent kept of the request (its tool
+calls and the results and pages they returned, up to 96 KiB; a larger one is kept without them).
+The server keeps it with the reply (`turn_memory`, removed with the reply or the chat, never sent
+to the page) and gives the newest back with the next request, up to 384 KiB in all; the worker
+reads each as a saved conversation's turn, in the words the chat shows, and marks it outside or
+private whenever its work holds such text. A follow-up therefore answers from a page an earlier
+request read instead of searching and reading it again; the remembered conversation's room
+(`[chat] memory_tokens`) leaves out the oldest work first, as everywhere.
+
+The worker's time limit follows the longest budget the request may reach (`[chat]`
+`max_seconds` and `thorough_seconds`, then `[coding.chat]` `max_seconds`, which a request moved
+into coding mode begins anew) plus two minutes. The same `[chat]` and `[coding.chat]` budgets that
+the desktop uses apply to every profile; the profile's own copy of them is ignored.
+
+### Restarts
+
+On SIGTERM the service takes no new request (it says "Jarvis is restarting. Try again in a
+moment."), keeps each running run's latest checkpoint and event file, ends its worker without
+telling the page the run stopped, and exits. The Web worker checkpoints after each step
+and at compaction. The next worker compares the saved request and checkpoint with the
+private action record before continuing. It keeps the mode, steering order, outside sources,
+elapsed time and used calls. If an action may have run after the checkpoint or the record
+is damaged, the reply reports an interruption. Jarvis leaves the workspace in place for
+inspection. A stopped run stays stopped. A run cut three times or a removed profile ends
+recovery. Event numbers continue across restart. Following an existing run from another
+tab only replays events and never repeats the work.
 
 The sidebar's delete button removes a chat from the profile's list, after a confirmation, while
 no reply runs. The chat can't be opened again; its transcript moves under `transcripts/deleted/`
 so the record stays on disk (as the terms of use say) without Jarvis indexing or recalling it. The
 page names the signed-in person as Owner or Tester under their name.
 
-The microphone button records up to a minute in the browser. The page sends the recording as
-16 kHz mono WAV, and Voxtype turns it into text using the voice's own settings
-(voxtype-web.toml in Jarvis's config folder). The text appears in the message box to check
-before sending. **Play** under a reply speaks it in the profile's chosen voice (Kokoro or
+**Play** under a reply speaks it in the profile's chosen voice (Kokoro or
 BlueTTS v3, switching to the configured fallback voice or a gender-matched installed model when
-a reply's language requires it). With **Speak replies** on, each new reply is synthesized
-sentence by sentence as it streams and played aloud concurrently over Web Audio, while caching the
-combined recording for later replay. Installed TTS models are pre-warmed in the background at
-startup so the first spoken reply avoids cold ONNX load delays. Each kind of speech runs one
-request at a time. A reply played again after the profile's voice changed is spoken anew in the
-new voice. While Jarvis works before replying, live tool steps and progress appear inline above
+a reply's language requires it). Each new reply is synthesized sentence by sentence while its
+text streams and kept with its chat. **Play** starts at once either way: a kept reply plays whole
+(in a media element, which a phone keeps playing with its screen locked), and a reply still being
+spoken plays the sentences spoken so far, then each as it is spoken, without speaking anything
+twice; speaking runs many times faster than playing, so playback never waits after the first
+sentence. A reply played in another voice is spoken and played sentence by sentence the same way.
+Speech goes to the page as Ogg Opus at 32 kbit/s, about a twentieth of the WAV, when the browser
+plays and decodes Opus (the page checks once, with a 20 ms clip) and FFmpeg is installed; otherwise
+as WAV. As base64 WAV, BlueTTS speech is about 115 KB a second, enough to outrun a slow connection
+and hold the reply's text back behind it. A reply played once stays in the page (the last 12), so
+**Play** on it again starts at once. If a phone drops the connection while the audio arrives, the
+page asks once more for the rest. With **Speak replies** on, the sentences also
+play aloud over Web Audio as they are made. Either way the reply is over as soon as its text
+is done: the message box is free and the model takes the next request while the speech finishes.
+A reply that starts over (a later step's answer, or one given again for words steered into it)
+is spoken from its start, and only the answer that stands is kept for **Play**. Installed TTS models are pre-warmed in the background
+at startup so the first spoken reply avoids cold ONNX load delays. Each kind of speech runs one
+request at a time. A reply played after the profile's voice changed is spoken anew in the new
+voice and kept too, beside the earlier voice's recording. While Jarvis works before replying, live tool steps and progress appear inline above
 the reply and collapse into a step summary once the answer begins.
+
+## Speak
+
+The microphone button dictates into the message box for up to five minutes. With a speech server set
+([speech-server.md](speech-server.md)) the words appear while you speak, after what the box already held, and a
+later pass may still correct them. Editing meanwhile keeps your edit: only words said after it are added. Select
+the button again to finish, or send: the message goes once its last words are in. Without a speech server, or
+when it does not answer, the words appear once, when you finish, from Voxtype with the voice's own settings
+(voxtype-web.toml in Jarvis's config folder). With `audio.clean_speech` the noise
+behind your speech is turned down for the words that stay, not for those shown while you speak, so the last pass may
+correct some. The page asks the browser not to remove noise itself
+([measurements](models.md#turning-noise-down-first)). If the connection breaks, the page uploads the recording it
+holds.
+
+While you talk to the page, with the button or after the wake word, Jarvis is silent: a reply being spoken stops
+and does not resume, and a reply that becomes ready waits. If you said something, the waiting reply is not spoken
+(**Play** under it still works); if you said nothing or cancelled, it starts then.
+
+The ear button beside it turns on hands-free listening ([ADR 0058](adr/0058-webchat-live-speech.md)), remembered
+in that browser and off until you turn it on:
+
+- With hands-free listening enabled, Silero detects speech locally. **Speech can leave the
+  device before the wake word.** The browser sends bursts including a short lead-in and trailing
+  audio over `/api/wake-listen`. The server discards unmatched bursts in memory and transcribes
+  a match on the same connection. `/api/wake` exposes phrases and availability. Only the public
+  detector is downloadable at `/api/vad/model`. The private wake models stay on the server.
+- The CLI uses its device token on `/gateway/v1/wake-listen`, `/gateway/v1/listen` and
+  `/gateway/v1/speech`. The client reads the first ready message even when it arrives with
+  the WebSocket handshake. Its Spotify commands use the same profile grant as Jarvis Web.
+
+- After the wake word, two short tones say it was heard. Say the request; it is
+  sent when you stop talking. **Cancel** or Esc drops it. If the connection fails meanwhile, the page says so.
+- Its reply is always spoken, also with **Speak replies** off, as is the reply to a message you dictate while the
+  page listens.
+- It goes to the open chat, or starts a new one when none is open. While a reply runs, it is added to it or
+  queued, as your setting for sending during a reply says. The answer to words added this way is spoken, also when
+  they stopped the reply's speech. What is in the message box stays there.
+- Only the microphone is used, and the page refuses an input that is the computer's own sound. What the speakers
+  play still reaches a microphone in the same room, so the page asks the browser to take it out. Chrome and Edge
+  on Windows and macOS take out everything the computer plays. Firefox, and any browser on Linux, take out only
+  what they play themselves; Firefox only what goes through Web Audio, so while it listens the page plays every
+  reply that way.
+- One tab of a browser listens: the one you last turned to. A page must be open and, on a phone, visible; the
+  page keeps the phone's screen on.
+- Leave it off on a PC where the desktop Jarvis listens too: both would answer.
+
+Measured 2026-12-10 with ten one-minute readings sent at speaking pace to the [speech server](speech-server.md) as
+set up there, without noise turned down: new words came every 0.87 s (1.4 s at p90). Dictation stopped a second after
+the last word gave its final text 0.06 s later (0.76 s at p90), and stopped in the middle of speech 1.4 s later (2.1 s
+at p90). With noise turned down, measured 2026-12-11 on twelve readings of 3 to 13 s, a dictation's final text came
+0.9 s later than without (median) and a request's after the wake word 0.2 s later.
 
 ## Images
 
@@ -206,25 +588,169 @@ The signed-in profile determines how replies address the user; it does not chang
 
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
-composer shows the context meter at the right on desktop after a chat starts. Copy and playback
-are icon buttons at the right of the Jarvis name. When the server reports elapsed time and
-generation speed, the buttons also appear on the timing line beneath the reply, for example
-`Done in 4m 20s · 91.2 TPS` (tokens per second). Streaming shows words
+composer shows the context meter at the right on desktop after a chat starts. A reply has no
+header: copy and playback are icon buttons at its bottom left, after its text. When the server
+reports elapsed time and generation speed, the same line follows them with it, for example
+`Done in 4m 20s · 91.2 TPS` (tokens per second); replies opened from history have no timing.
+Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
+date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
+saved before send times were kept show only the button. The thinking and timing lines read in the
+reply's language (Hebrew, Arabic, Spanish, French, German, Italian, Portuguese, Russian, Hindi,
+Japanese, Chinese and Korean, else English), with durations in that language's units, spelled out
+in Hebrew and Arabic; until the
+reply has words of its own, the request's language stands in. In Hebrew and Arabic those lines
+run right to left, while the buttons keep their places. Streaming shows words
 as they arrive; Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
+
+### Steer, queue and effort
+
+While Jarvis replies, the message box stays open. **Steer** (Enter by default) adds your words to
+the reply Jarvis is working on, or waiting in line for: they wait above the box until Jarvis reads
+them before its next step, then join your message in the conversation and in the saved chat. As in
+Claude Code, a steer never throws away an answer already on the page: it stops only what has not
+been shown yet (Jarvis thinking, or writing a tool call), and once the answer's words are showing,
+the answer is finished and your words are sent next, first in the queue.
+**Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
+queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
+heard after the reply before it, not over it. Each queued message can be sent at once (**Steer now** while a reply runs, **Send
+now** otherwise), edited or removed, and ↑ in an empty box edits the last one. Steered words wait first in the
+queue if the reply ended before it read them, or if the server could not hand them to it. Words
+steered when no reply runs are sent as a new message, or, while the page still waits for its reply
+to end, go back to the box with `Jarvis is finishing its reply. Your message is back in the box.` A command (`/new`, `/theme`) typed
+while Jarvis replies is for the page, not for Jarvis, so it runs at once. Esc stops the reply from
+anywhere on the page, unless a dialog, a menu or another text field has focus and keeps its own
+Esc. **Accessibility** chooses what Enter does while Jarvis replies. In the box, **Queue** and
+**Steer** are written out on a phone too, next to **Stop**. While Jarvis works in another chat,
+nothing can join its reply: the send button and the hint say **Queue**.
+
+The queue belongs to the server, not to the page: it is the same after a reload, in another tab and
+on another device, and each message is sent when the reply before it ends, even when the chat is not
+open. When a reply ends, the page follows the run the server starts next, and with **Speak
+replies** on its speech is heard after the reply before it. Stop keeps the queue going, as in Claude
+Code.
+
+The queue is headed **Your next messages** and says when they send: `Sends when Jarvis finishes`,
+with the working time added once a run has gone on for a minute (`Sends when Jarvis finishes,
+working 42 min`). Steers stay under **Joins at the next step**. The working line
+about waiting for the model uses other words, so the two are never mixed up.
+
+A queued message is edited in its row: the pencil, or ↑ in an empty box for the last one, turns the
+row into a text field. Enter saves it where it is, so the order never changes, Shift+Enter makes a
+line, and Esc cancels without stopping the reply. Leaving the field saves what was typed (an empty
+or unchanged field goes back to the message). A long message shows two lines, and all of it on
+hover. Below 480 px of width the row's buttons take a line of their own, and on a touch screen they
+are at least 44 px high. After **Remove** or **Send now**, focus goes to the same button of the
+next row, else the previous one, else the message box. **Remove** shows `Removed: …` with **Undo** in
+the line above the box for six seconds (longer while the pointer or focus is on it), which puts the
+message back at its place; changing chat or doing something else clears it. A hidden status line
+says what changed (`Queued: …. 2 waiting.`, `Removed.`, `Sent now.`, `Message 2 edited.`). A chat
+that only holds a queue shows in the sidebar with the number waiting and opens to its queue. It
+cannot be renamed and takes its first words as its title, the same before and after a reload. When the server starts a waiting message the status line says `Sending: …. 1 waiting.`, and
+a **Steer now** that had to put the words back first says `Moved to next.` The other chat's title
+in the `Jarvis is working in` line is cut with an ellipsis, whole on hover.
+
+When the browser cannot reach the server, a failed action says what is left: a stop says `Could not
+stop the reply. It is still running: press Stop again.`; a message that could not be queued or
+steered says `No connection. Your message is still in the box.` and stays there; a change to the
+waiting messages says `No connection. Your waiting messages are unchanged.`; a reply the connection
+cut off says `The connection to Jarvis was lost. Try again.` `Jarvis is temporarily under
+maintenance` still shows when the server answered that it was down. Focus stays in the message box when
+the first message of a new chat, or the last waiting message of a queue-only chat, turns the page
+from the empty chat into the conversation.
+
+After a reply failed, the queue is paused: it says `Paused: the last reply failed` in the warning
+colour and each message has **Send now**, which sends it and lets the rest go on behind it. A
+queued message whose reply failed is first in the paused queue again. A message you sent yourself
+whose reply failed before it made anything returns to the message box, ahead of what you typed
+meanwhile. **Undo** after removing the only message of a paused queue puts it back paused.
+
+### A run that goes on
+
+A run belongs to its chat on the server, not to the page. Closing the tab, a phone going to
+sleep or a lost connection does not stop it: the page asks for the run again from the last event
+it has (`POST /api/run/follow`, each event carries a `seq`), waits longer between tries while the
+server cannot be reached, and shows no error. Opening a chat whose run is still going shows the
+working line with its time (`Working, 42 min`) and follows it the same way. **Stop** still works
+while following. A reply you stop stays on the page with its steps, in its chat, and is marked
+**Stopped** under it, also when the chat is opened again; one stopped before it made anything is not
+kept and its words return to the message box, and the line above the box says `Stopped before Jarvis
+wrote anything. Your message is back in the box.` A stop starts the chat's next queued message, or
+else another chat's, and the line above the box says so: `Stopped. Sending your next message.` or
+`Stopped. Jarvis is now working in <chat title>.`; when the message that starts is in the chat you
+have open it says `Sending your next message.` instead. A stop with nothing to start clears an
+earlier `Sending your next message.` instead of leaving it. A steer the reply could not take (its
+answer had begun, or it was ending), or **Steer now** on a waiting message, says `Jarvis is finishing its
+reply. Your message goes next.`
+**Stop** from a tab or after a reload that did not
+start the run says `Nothing was running.` if the run had already ended. The page then asks the server
+which run is going, so the other chat's timer stops. When a run ends while the tab is
+hidden, the tab's title says so (`● Done · Jarvis Chat`).
+
+The working line says what is waited for. A request that has had no model turn yet reads
+`Waiting for the model: Jarvis is finishing a step for someone else`, and adds `N requests
+ahead, each waits one step` only when more than one is ahead. Between its own calls a run
+may wait for the model while another profile's request has a turn; the line adds `(model busy, a
+moment)` only if that lasts more than a few seconds, and drops it by itself.
+
+Jarvis works in one chat of a profile at a time. In another chat of the same profile, a line
+says `Jarvis is working in <chat title>, 42 min`, with a link to that chat and **Stop**; the time
+counts every second for the first minute and every 15 seconds after. What
+you type there waits in that chat's queue (`Sends when Jarvis finishes in <chat title>`), kept by the
+server, which sends it when the run ends; in a new chat that is a new chat made for it. The server's
+`busy_chat` refusal is handled the same way.
+
+The context meter (header, the phone's options sheet and `/context`) moves while a model call
+writes, from the last figure the server reported plus the tokens streamed so far, at most once a
+second. It always shows one figure. A chat opened again shows the figure its last request
+measured, which the server keeps with the chat (`context` in `GET /api/chat`); a chat saved
+before that was kept shows a guess from its words, marked `~`. When Jarvis compacts a long run's context by itself, the
+meter drops to the new size and the step log adds one line, such as `Compacted 118k to 22k
+tokens`. A run that was cut by a restart and picked up again adds a line saying so.
+
+The run's todo list shows above the working line as a compact checklist: the task being done is
+marked and reads as what Jarvis is doing (`Running the tests`), finished tasks are struck
+through, and folded it is one line (`2 of 5 done`). Reopening a chat shows the list the run left.
+A long run's step log keeps its newest 30 steps in view and folds older ones into groups
+(`40 earlier steps`) that open on a click, so hundreds of steps stay fast.
+
+The effort button beside the message box shows the level as three bars and its name (Med for
+Medium). It opens a small panel with a slider for the chat's **thinking effort**: **Off**, **Low**,
+**Medium** or **High**, its track lit in segments up to the level like the button's bars, and under
+it one line on what the current level does. Drag the slider or click a level's name; from the
+keyboard, open the panel with Enter, Space, Up or Down, set the level with the arrow keys, Home or
+End, and close it with Enter, Escape or Tab; a click on the button closes it too. On a phone the
+panel sits on the message box, as wide as the box; in a short window it leaves out the line on what
+the level does. It sets how hard Jarvis thinks at the start of each request in that chat, as
+`client.effort` does in the terminal, and Jarvis may still think harder on a hard request. In coding
+mode, the browser's default **Low** never downgrades coding mode below its own configured effort
+(**Medium**), while **Off** stays off and **High** raises it further. Each chat keeps its own effort,
+including one chosen while a reply runs; a new chat starts at **Low**, chosen by measurement (see
+[Thinking in the web chat](models.md#thinking-in-the-web-chat)). Long web chats keep their full
+unfolded history and persist cross-turn conversation summaries across workers so earlier turns are not
+truncated or re-summarized on every follow-up.
 
 ### What Jarvis did
 
-**Thinking** shows progress the browser can observe: waiting for the reply, running a tool,
-receiving tool results or showing the reply. Routine replies show a status without a disclosure.
-For replies that used tools, expand the summary to see what happened in each phase the browser
-observed. The summary closes when the reply ends. The summary stays available for that reply in the current view. It does not show
-the model’s private reasoning.
+Above the reply, each step Jarvis took is one line, in order, as a coding agent's log shows it:
+the tool's name and what it was called with, such as `Fetch(docs.python.org/3/whatsnew/3.14.html)`,
+the seconds it took, and a result line under it. A dot gives the outcome: green done, red failed,
+amber not run or not confirmed, grey and blinking while it runs. A command shows the first lines
+of its output and how many more there are. One `Thought for 2.1s` row, with Jarvis's mark, comes
+first and holds all of the reply's thinking: each later thought is added to it, and its time is
+their total. While Jarvis thinks and nothing else shows yet, the working line
+says so, with how long it has been thinking. When Jarvis can't answer because of the service
+(the model is down, or the page can't reach it), it says it is temporarily under maintenance and
+to try again later.
 
-**Activity** sits below it and lists the actual operations and their outcomes. It starts collapsed.
-Each operation keeps its own row, including repeated file reads. Expand Activity to see the order
-and, when available, the workspace file name or page host. Outcomes appear beside each action when expanded. A missing result never counts as a success.
-Reopening a chat restores the saved Activity details for completed turns. Older replies without
-saved activity still open normally. Activity does not show raw commands or tool output.
+Open a step to see every argument and the whole result, with line numbers. A long result scrolls
+inside its own box; **Copy** copies either. Each string is cut at a set length with a note saying
+how much was left out, and whatever would show how the service is set up is masked: secrets, home
+folders, Jarvis's own folders and keys, and internal addresses. The workspace stays as it is
+([ADR 0049](adr/0049-webchat-shows-steps-in-full.md)).
+Reopening a chat restores the steps of completed replies; older replies keep the shorter rows they
+were saved with. A long run keeps its whole log: it is bounded by size, not by a count of steps,
+so the oldest steps give up their arguments and results first and keep their lines, which the
+page folds. A missing result never counts as a success.
 
 ### Image result links, charts, diagrams and math
 
@@ -243,7 +769,8 @@ never fetches remote images from Markdown; a Markdown image reference renders as
 instead.
 
 Replies render rich visuals natively in React and SVG with zero raw HTML or inline script
-injection:
+injection. The browser chat's instructions (`packages/jarvis/src/jarvis/prompts/chat-web.md`) tell the model which
+blocks the chat draws, and the local preview (`--local`) gets the same instructions:
 
 - **Charts** (`chart` fenced JSON blocks): interactive bar, horizontal bar, line, area, donut, and
   scatter plots with hover/keyboard tooltips, a tabular **Data** view with CSV copy, **Source**
@@ -252,18 +779,29 @@ injection:
   pie charts, and timelines with **Diagram/Source** tabs, lightbox expansion, and PNG/SVG export.
   Text trees and sketches (`ascii`, `diagram`, `tree`, or box-drawing blocks) render in a tight
   left-to-right monospaced frame without line numbers or wrapping.
-- **Math and prose formatting**: inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`)
-  LaTeX formulas render as structured fractions, scripts, roots, and matrices with a **LaTeX**
-  copy button; replies also support collapsible `<details>` sections, `<kbd>` keycaps, inline hex
-  color swatches, titled links, `<https://...>` autolinks, multi-line list items, fenced code
-  inside blockquotes/callouts, and unit-aware sortable tables whose links appear in the **Sources**
-  bar.
+- **Math**: inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`) LaTeX is typeset by
+  KaTeX (MIT), with a **LaTeX** copy button. Its script loads the first time a reply holds math;
+  until then the formula shows as its source. A dollar amount such as `$5` or `$50k-$80k` stays
+  text.
+- **Lyrics and poems** (`lyrics` or `poem` fenced blocks, with the title after the block's name):
+  a lyric sheet in the reply's typeface, with each section's name as a small label, the chorus
+  marked by a rule at its start, sung asides in parentheses muted, and a **Copy** button. Lyrics
+  written as Markdown, with section names alone on their lines in square brackets or bold, get the
+  same card.
+- **Prose**: replies are parsed as CommonMark with GitHub's tables and strikethrough (markdown-it,
+  MIT), so a list item keeps its code blocks, paragraphs and nested lists. Footnotes, `<sub>`,
+  `<sup>`, `<u>`, `<mark>`, `<kbd>`, `<br>` and collapsible `<details>` sections render; any other
+  HTML shows as text. Replies also support inline hex color swatches, titled links,
+  `<https://...>` autolinks, fenced code inside blockquotes and callouts, and unit-aware sortable
+  tables. Links appear in the **Sources** bar, without image links or a second link to the same
+  site. In a right-to-left reply, lists, tables and callouts run right to left.
 
 ## Conversation titles
 
 A new chat gets a short title based on its first question and reply. Jarvis names it in the
-background, after delivering the reply. If the model is busy or cannot return a title, the chat
-keeps its initial first-message label. Use the rename button beside a saved chat in the sidebar
+background, after delivering the reply, in the language of the question. If the model is busy,
+cannot return a title, or writes it in a script the question doesn't use, the chat keeps its
+initial first-message label. Use the rename button beside a saved chat in the sidebar
 to choose your own title. That choice always wins, even if an automatic title is still pending.
 
 ## Persona, voices and display
@@ -282,15 +820,17 @@ The browser interface adapts across phones (down to 320px width and short landsc
 tablets, and desktops: below 1024px the sidebar moves into a slide-over drawer so tablets avoid
 compressed multi-column layouts; below 768px the header tracks the active view, navigation moves
 to a compact four-tab bottom bar, empty chats dock the composer to the bottom above thumb-zone
-starter cards, dialogs open as scrollable bottom sheets with sticky headers, and **Voices** uses
+starter cards, **Chat options** in the header holds the spoken-reply switch and says when the chat is in coding mode,
+dialogs open as scrollable bottom sheets with sticky headers, and **Voices** uses
 a grouped audition-first list with a sticky save bar. Charts support tap-to-inspect tooltips and
 stacked legends on narrow viewports, while tables and diagrams scroll horizontally without
 breaking cell text.
 
 **Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
-delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), sending
-while replying (**Steer** to interrupt immediately by default, or **Queue** to send next), higher
-contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
+delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), what Enter
+does while replying (**Steer** to add to the reply by default, or **Queue** to send after it), the
+**Time format** of the times beside your messages (**12-hour**, `4:54 PM`, by default, or **24-hour**,
+`16:54`), higher contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
 **Browser notifications** for replies that finish in a background tab. While a prompt runs, the
 browser tab title and favicon update to show progress and mark unread replies. When typing an RTL
 language such as Hebrew, the composer flips so its action buttons sit on the left.
@@ -298,11 +838,15 @@ language such as Hebrew, the composer flips so its action buttons sit on the lef
 If Jarvis Chat can’t reach the backend while opening, it shows **Jarvis is under maintenance**.
 Check back later.
 
+When a newer version of the page is published, a notice under the header says **A new version is
+ready.** without moving the page. **Reload** loads it and puts back the message you were writing,
+attached images included; the cross dismisses the notice until the next reload.
+
 The browser UI source lives in `webchat-ui/` (React, TypeScript, Tailwind CSS, Vite, managed
-with Bun) and builds into `src/jarvis/webchat/ui/` via `bun run --cwd webchat-ui build`.
+with Bun) and builds into `packages/jarvis-host/src/jarvis_host/webchat/ui/` via `bun run --cwd webchat-ui build`.
 
 **Diagnostics** shows the model and its state, the line and the profile's place in it, whether
-speech is available (including the active speech-to-text model name without host paths), the PC's processor and graphics card by name with their load, workspace
+speech is available (the speech-to-text model without host paths, the speech server's, with this PC's beneath it as the fallback; and spoken replies as Speech), the PC's processor and graphics card by name with their load, workspace
 use, the timings of the profile's last reply, the version and what is recorded. It never shows paths, keys or other profiles.
 
 ## Rename or edit a workspace file
@@ -325,6 +869,14 @@ output) was in the request says so. Forget one with its bin, or tick several and
 and the page says so. Forgetting wipes the words from the profile's memory file; the audit
 log records only the numbers forgotten.
 
+Above the memories, **Instructions** lists saved instructions filtered by the same search.
+Jarvis changes them only when directly asked for a standing instruction for future chats,
+not in response to a correction or a direction for this chat. The saved note uses the user’s
+own words. A chat request to remove or replace one must explicitly name its number;
+a request to replace it must also give the new text. Forget one with its bin;
+it is forgotten only while its number still holds the words the page listed, and the audit
+log records only its number.
+
 ## Delete several chats
 
 Choose **Select** beside **Recent chats**, tick the chats, then **Delete**. As with one chat,
@@ -340,11 +892,18 @@ in the desktop Jarvis layout:
   transcripts (ADR 0036): each request, the model's steps, tool results and the reply;
 - transcripts/pictures/: each image attached to a message, once, for as long as its transcript
   is kept;
-- speech/<session>/: the chat's spoken requests (<time>-request.wav, with what Voxtype heard
-  in the transcript) and spoken replies (reply-<hash>.wav, kept the first time a reply is
-  played);
+- speech/<session>/: the chat's spoken requests (<time>-request.wav, with what was heard
+  in the transcript) and spoken replies (reply-<hash>.wav, one per reply and voice, kept as the
+  reply streams or when it is first played in another voice);
 - speech/pending/: recordings turned into text but not sent yet, capped at 16 per profile and
   deleted after a day.
+
+Recordings and transcripts are never deleted for being old. A chat none of whose files changed for
+seven days is compressed (`webchat/coldstore.py`, a few minutes after the service starts and every
+six hours): its transcript becomes `<session>.jsonl.zst` (Zstandard) and each recording
+`<name>.<rate>.opus` (Opus at 32 kbit/s, about a twelfth of the WAV, by FFmpeg; without FFmpeg the
+recordings stay WAV). Nothing waits on it: Jarvis searches and reads a compressed transcript as it
+is, opening the chat restores its transcript, and playing a reply restores only that recording.
 
 Transcripts cannot be turned off for a profile, and deleting a chat keeps its transcript. The
 terms of use say so.

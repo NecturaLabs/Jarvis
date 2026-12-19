@@ -29,15 +29,15 @@ if TYPE_CHECKING:
 
 ROOT: Final = Path(__file__).resolve().parent.parent
 CODEOWNERS: Final = ROOT / ".github" / "CODEOWNERS"
-SOURCE: Final = "/src/jarvis/"
+SOURCES: Final = ("/packages/jarvis/src/jarvis/", "/packages/jarvis-host/src/jarvis_host/")
 
 
 def security_files(root: Path = ROOT) -> list[Path]:
-    """Return the Python files `.github/CODEOWNERS` lists under `src/jarvis/`, sorted."""
+    """Return the Python files `.github/CODEOWNERS` lists under `packages/`, sorted."""
     files: set[Path] = set()
     for line in (root / ".github" / "CODEOWNERS").read_text(encoding="utf-8").splitlines():
         owned = line.split("#", 1)[0].split()
-        if not owned or not owned[0].startswith(SOURCE):
+        if not owned or not owned[0].startswith(SOURCES):
             continue
         path = root / owned[0].lstrip("/")
         files.update(path.rglob("*.py") if path.is_dir() else [path])
@@ -75,7 +75,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     measured.load()
     files = [str(file) for file in security_files()]
     if not files:
-        parser.exit(2, f"{CODEOWNERS.name} lists no Python file under src/jarvis/.\n")
+        parser.exit(2, f"{CODEOWNERS.name} lists no Python file under packages/.\n")
     total = measured.report(morfs=files, file=sys.stdout, show_missing=False)
     verdict = "meets" if total >= wanted else "is below"
     print(

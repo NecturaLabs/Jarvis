@@ -4,14 +4,14 @@ extend = ".lint/ruff.toml"
 target-version = "py314"
 
 # Paths ruff leaves alone (generated or vendored code):
-extend-exclude = ["src/jarvis/vendor"]
+extend-exclude = ["packages/jarvis-host/src/jarvis_host/vendor"]
 
 [lint]
 # The base ignores PT009 and PT027 for stdlib unittest scripts; this project tests with pytest.
 extend-select = ["PT009", "PT027"]
 
 [lint.isort]
-known-first-party = ["jarvis"]
+known-first-party = ["jarvis", "jarvis_host"]
 
 # `extend-per-file-ignores` adds to the base's entries (the test relaxations); a plain
 # `per-file-ignores` here would replace them all.
@@ -31,9 +31,9 @@ known-first-party = ["jarvis"]
 "tests/test_spotify_auth.py" = ["TID251"]
 # These tests import a lazy module at the top because it is what they test; the other tests defer it.
 "tests/test_bluetts.py" = ["TID253"]
-"tests/test_chat.py" = ["TID253"]
 "tests/test_cli.py" = ["TID253"]
 "tests/test_kokoro.py" = ["TID253"]
+"tests/test_pockettts.py" = ["TID253"]
 "tests/test_sing_psola.py" = ["TID253"]
 
 # These modules are heavy to import (Textual, ONNX models, Piper, LiveKit, an HTML extractor, Praat,
@@ -44,12 +44,14 @@ known-first-party = ["jarvis"]
 [lint.flake8-tidy-imports]
 banned-module-level-imports = [
   "azure.cognitiveservices.speech",
-  "jarvis.bluetts",
-  "jarvis.chat.app",
-  "jarvis.kokoro",
+  "jarvis_host.bluetts",
+  "jarvis_host.kokoro",
+  "jarvis_host.pockettts",
   "livekit",
   "parselmouth",
   "piper",
+  "piper_tts",
+  "sounddevice",
   "trafilatura",
 ]
 
@@ -91,9 +93,9 @@ banned-module-level-imports = [
 "os.spawnle".msg = "Product rule: boundaries are enforced by typed operations; start a program only with subprocess and an argument list in the files that may (AGENTS.md, Boundaries)."
 "os.spawnlp".msg = "Product rule: boundaries are enforced by typed operations; start a program only with subprocess and an argument list in the files that may (AGENTS.md, Boundaries)."
 "os.spawnlpe".msg = "Product rule: boundaries are enforced by typed operations; start a program only with subprocess and an argument list in the files that may (AGENTS.md, Boundaries)."
-"elevenlabs".msg = "Product rule: voice activation and speech-to-text stay local, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
-"deepgram".msg = "Product rule: voice activation and speech-to-text stay local, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
-"assemblyai".msg = "Product rule: voice activation and speech-to-text stay local, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
-"google.cloud.speech".msg = "Product rule: voice activation and speech-to-text stay local, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
-"google.cloud.texttospeech".msg = "Product rule: voice activation and speech-to-text stay local, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
-"azure.cognitiveservices.speech".msg = "Product rule: voice activation and speech-to-text stay local, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
+"elevenlabs".msg = "Product rule: voice activation and speech-to-text stay on the owner's own machines, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
+"deepgram".msg = "Product rule: voice activation and speech-to-text stay on the owner's own machines, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
+"assemblyai".msg = "Product rule: voice activation and speech-to-text stay on the owner's own machines, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
+"google.cloud.speech".msg = "Product rule: voice activation and speech-to-text stay on the owner's own machines, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
+"google.cloud.texttospeech".msg = "Product rule: voice activation and speech-to-text stay on the owner's own machines, and no hosted speech or paid API is used (AGENTS.md, Product rules)."
+"azure.cognitiveservices.speech".msg = "Product rule: voice activation and speech-to-text stay on the owner's own machines, and no hosted speech or paid API is used (AGENTS.md, Product rules)."

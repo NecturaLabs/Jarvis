@@ -13,9 +13,9 @@ import pytest
 from jarvis.operations import UncertainOutcomeError
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
-from jarvis.spotify import api as api_module
-from jarvis.spotify import auth, errors
-from jarvis.spotify.api import (
+from jarvis_host.spotify import api as api_module
+from jarvis_host.spotify import auth, errors
+from jarvis_host.spotify.api import (
     API,
     SEARCH_LIMIT,
     Device,
@@ -24,7 +24,7 @@ from jarvis.spotify.api import (
     SpotifyError,
     pick_device,
 )
-from jarvis.spotify.auth import SpotifyAuthError, SpotifyLoginExpired, TokenStore
+from jarvis_host.spotify.auth import SpotifyAuthError, SpotifyLoginExpired, TokenStore
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -559,7 +559,10 @@ def test_a_failed_call_logs_method_path_status_and_reason_only(
     wire.on("PUT", "/me/player/pause", _error(403, "secret words", "UNKNOWN"))
     api, _, _ = _make(tmp_path, wire)
 
-    with caplog.at_level(logging.WARNING, logger="jarvis.spotify.api"), pytest.raises(SpotifyError):
+    with (
+        caplog.at_level(logging.WARNING, logger="jarvis_host.spotify.api"),
+        pytest.raises(SpotifyError),
+    ):
         api.request("PUT", "/me/player/pause", params={"device_id": "dev-1"})
 
     text = "\n".join(record.getMessage() for record in caplog.records)

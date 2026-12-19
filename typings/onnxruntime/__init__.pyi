@@ -6,6 +6,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 class SessionOptions:
+    log_severity_level: int
     inter_op_num_threads: int
     intra_op_num_threads: int
     def __init__(self) -> None: ...

@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import announce, paths, t3push
-from jarvis.announce import Announcement
-from jarvis.t3push import Ran, T3Push
+from jarvis import paths
+from jarvis_host import announce, t3push
+from jarvis_host.announce import Announcement
+from jarvis_host.t3push import Ran, T3Push
 
 if TYPE_CHECKING:
     from collections.abc import Callable

@@ -32,31 +32,33 @@ cooldown_days = 7
 base_url = ""
 model = "jarvis"
 request_timeout_s = 120.0
-temperature = 0.2
+temperature = 0.7
+thinking_temperature = "model"  # a call that thinks: the model card's sampling; a number sets one
 
 # How much one spoken request may do, and how much of the talk Jarvis remembers. reply_tokens caps
 # each answer the model writes; memory_tokens is the room the conversation may take of the model's
 # context (older turns are summarized to stay within it); memory_idle_s forgets it after that long
 # without a request (0: never), only with [channels] shared off: shared, the voice and the chat keep
 # one session that lasts until you clear it. memory_detail is what later requests keep of one:
-# "condensed" (its request, reply, actions and look-ups) or "full" (also its tool calls and results;
-# the chat's default). thinking is how hard the model thinks at the start of each request; it may
+# "condensed" (its request, reply, actions and look-ups) or "full" (also its tool calls and results,
+# so a follow-up has the pages it read; the default). thinking is how hard the model thinks at the start of each request; it may
 # raise that itself for the rest of a request, up to thinking_max (set it equal to thinking to never
 # raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
 [agent]
-max_steps = 8
+max_steps = 16
 max_lookups = 5
 # A request the model makes thorough (it searches with depth "thorough" when you want a deep look):
 # its look-ups (0: no cap) and seconds, never fewer than max_lookups and max_seconds.
 thorough_lookups = 15
 thorough_seconds = 300.0
-max_tool_calls = 12
+no_progress_calls = 12  # model calls in a row with nothing new that end a request
+max_tool_calls = 24
 max_seconds = 90.0
 reply_tokens = 1024
 tool_text_chars = 3000
-memory_tokens = 8000
+memory_tokens = 12000
 memory_idle_s = 900.0
-memory_detail = "condensed"
+memory_detail = "full"
 thinking = "none"
 thinking_tokens = 192
 thinking_max = "high"
@@ -74,23 +76,31 @@ max_steps = 30
 max_lookups = 0
 max_tool_calls = 40
 max_seconds = 600.0
+# A thorough written request (the model's own call) may take hours with no look-up cap; its time is
+# the ceiling. no_progress_calls: model calls in a row with no new successful call and no change
+# to the todo list end a request.
+thorough_lookups = 0
+thorough_seconds = 14400.0
+no_progress_calls = 12
 reply_tokens = 2048
 tool_text_chars = 8000
 # memory_tokens = 8000   # unset: as much as the window leaves beside the prompt, a reply and the work
 memory_idle_s = 0.0
 memory_detail = "full"
 thinking = "none"
-thinking_tokens = 512
+thinking_tokens = 1024
 thinking_max = "high"
-thinking_raised_tokens = 1024
+thinking_raised_tokens = 4096
 browser = true
 tools = "all"
 resume = true
-verbosity = "replies"
+verbosity = "steps"
 toolbar = true
 # Coding mode's footer: the repository the chat was opened in, its test count and its branch's CI
 # state (git, and gh asking GitHub once a minute); false runs neither.
 project_line = true
+# Local clock for CLI replies, sessions and usage resets: "12h" (AM/PM) or "24h".
+time_format = "12h"
 # What Enter does while a request runs: "steer" (the words join it) or "queue" (they run next).
 while_working = "steer"
 # How replies are written: "concise", "normal" or "verbose".
@@ -119,16 +129,18 @@ port = 8080
 context = 49152
 expert_vram_gib = 1.0  # experts kept in VRAM, for an engine that takes a size; the rest in RAM
 idle_unload_s = 86400
-reasoning_budget_tokens = 512
+reasoning_budget_tokens = 4096
 keep_in_ram = true  # keep the model server's memory out of swap and lockable
 min_free_ram_mib = 4096  # memory that must stay available after the model loads; less: no load
 allow_low_ram = false  # load even when that would leave less than min_free_ram_mib available
 speed_projection = true  # keep a control vector the run config loads (docs/configuration.md)
 effort_position = ""  # where Strata writes a raised effort; "": the run config's own
-memory_max = "40G"  # MemoryHigh of the Strata unit; MemoryMax is 10% above it
-# vram_reserve_mib = 700  # VRAM left free for other programs (100 to 65536); unset: Strata's own default
+memory_max = "44G"  # MemoryHigh of the Strata unit; MemoryMax is 10% above it
+vram_reserve_mib = 4096  # VRAM left free for other programs (100 to 65536); 0: Strata's own default (700)
 kv_resident = 0  # context cells kept in VRAM (20480 or more), the whole context in RAM; 0: all in VRAM
-conversation_cache_mib = 0  # RAM for prompts parked between requests; 0: Strata sizes it
+conversation_cache_mib = 16384  # RAM for prompts parked between requests; 0: Strata sizes it
+conversation_cache_slots = 32  # prompts Strata may park; 0: Strata's own (4)
+conversation_cache_min_tokens = 2048  # park only prompts this long; 0: all
 pictures = true  # use the picture reader the run config names; false: no pictures
 vision_idle_s = 120
 
@@ -138,12 +150,12 @@ vision_idle_s = 120
 # install/strata-<coding model>.json"; unset, coding mode keeps the usual model).
 [coding]
 back_after_s = 1800.0  # back to the normal mode after this long unused; 0 never
-context = 65536
+context = 49152
 temperature = "model"  # the model's own sampling (its card); a number sets one
 request_timeout_s = 600.0  # one model call; [model]'s is for the normal mode
 # expert_vram_gib: default [strata]'s.
-vram_reserve_mib = 0  # 0: [strata]'s
-memory_max = ""  # "": [strata]'s
+vram_reserve_mib = 4096  # 0: [strata]'s
+memory_max = "44G"  # "": [strata]'s
 # kv_resident, keep_in_ram, pictures, effort_position: default [strata]'s (0 and "" count as set).
 reasoning_budget_tokens = 4096
 tools_off = []  # tools not offered in coding mode
@@ -152,17 +164,20 @@ prompt = ""  # your own instructions for programming work
 
 # What coding mode changes for a typed request, laid over [chat]: only these limits; take one out
 # to keep [chat]'s. auto: the model moves a request that is programming work to coding mode
-# itself, and back when that work is over.
+# itself, and back when that work is over (in the web chat, also once the talk has moved on).
 [coding.chat]
-max_steps = 60
-max_tool_calls = 120
-max_seconds = 1800.0
+# Time is the ceiling of a long piece of work (up to 86400 s); steps and calls are set so high that
+# four hours never meet them, and no_progress_calls ends a run that goes nowhere (unset: [chat]'s).
+max_steps = 20000
+max_tool_calls = 40000
+max_seconds = 14400.0
+# no_progress_calls = 12
 reply_tokens = 8192
 tool_text_chars = 20000
-# memory_tokens: default [chat]'s.
+memory_tokens = 40000  # unset: [chat]'s
 thinking = "medium"
 thinking_tokens = 2048
-thinking_raised_tokens = 4096
+thinking_raised_tokens = 8192
 auto = true
 
 # The same for a spoken, `jarvis ask` or scheduled request, laid over [agent]: room to write a
@@ -199,6 +214,9 @@ wake_threshold = 0.5
 # Keep the audio of each microphone wake and how it ended, to retrain the wake word (see
 # docs/privacy.md). Off: it records the microphone.
 keep_wake_clips = false
+# Keep every request said to Jarvis, at the microphone and in PC audio, as a library to train on
+# (docs/privacy.md). Off: it records the microphone and PC audio.
+keep_request_audio = false
 vad_threshold = 0.5
 vad_neg_threshold = 0.0
 no_speech_timeout_s = 4.0
@@ -221,8 +239,15 @@ azure_python = ""
 voice = "kokoro:af_heart"
 speech_speed = 1.0
 kokoro_phoneme_map = false
-transcribe_engine = ""
-transcribe_model = "small.en"
+# Whisper on another machine of yours (docs/speech-server.md), asked before Voxtype here:
+# "http://<its Tailscale address>:8178". Empty: Voxtype on this PC only.
+speech_server = ""
+# What it runs, shown in the web chat's diagnostics, such as "large-v3 q5_0".
+speech_server_model = ""
+# Turn background noise down before transcribing, when its model is installed (docs/models.md).
+clean_speech = true
+transcribe_engine = "whisper"
+transcribe_model = "large-v3-turbo"
 transcribe_threads = 8
 transcribe_backend = ""
 transcribe_short_window = true
@@ -231,6 +256,8 @@ transcribe_pin = false
 vocabulary_hint = true
 hint_names = 40
 listen_to_pc = false
+# With listen_to_pc on: seconds of PC audio kept in memory so Jarvis can say what was just said there; 0 keeps none.
+pc_audio_recall_s = 10.0
 pc_audio_apps = ["discord"]
 pc_audio_name = ""
 
@@ -285,6 +312,8 @@ searxng_url = "http://127.0.0.1:8888"
 results = 5
 page_chars = 2800
 reddit_comments = 6
+read_ahead = 2
+read_first = 0  # results a search reads when the call does not say (up to 3)
 
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search
 # box, a picture of the page. [chat] and [agent] each switch its tools on with `browser`. It has
@@ -298,11 +327,12 @@ idle_close_s = 60.0
 # the desktop's own settings). A write outside the workspace never touches a hidden file or
 # folder. The workspace is Jarvis's own folder: always readable and writable, and where a file
 # saved with a bare name goes. It is made (mode 0700) if missing, must be a folder of yours nobody else can write to, and may not be
-# Jarvis's state or config folder. /usr/share/omarchy (Omarchy's own skills and docs) is read
-# by default and never written; a read_roots you set replaces the list.
+# Jarvis's state or config folder. The roots are the whole PC ("/"); list folders to narrow them.
+# A read_roots you set replaces the list, so name /usr/share/omarchy (Omarchy's own skills and
+# docs, never written) to keep it.
 [files]
-read_roots = ["~", "/usr/share/omarchy"]
-write_roots = ["~/Documents"]
+read_roots = ["/"]
+write_roots = ["/"]
 workspace = "~/Documents/Jarvis"
 deny = []
 hidden_allow = [".config/hypr", ".config/omarchy", ".config/waybar", ".config/walker", ".config/mako", ".config/swayosd", ".config/kitty", ".config/alacritty", ".config/ghostty", ".config/foot", ".config/btop", ".config/fastfetch", ".config/jarvis"]
@@ -323,6 +353,27 @@ t3_provider = ""
 [privacy]
 keep_days = 30
 audit_text = "full"
+
+# Only the web chat's backend reads this: what a tester account may use through its gateway and web
+# chat (docs/testers.md). Tokens are prompt and reply together; a prompt token read from Strata's
+# cache counts as cached_weight of one. A window left out of a tier has no limit; T0 has none.
+[testers]
+reply_tokens = 32768
+warn_at = 0.8
+cached_weight = 0.1
+upload_bytes_per_hour = 2000000000
+download_bytes_per_hour = 10000000000
+
+[testers.t1]
+five_hours = 1000000
+week = 12000000
+
+[testers.t2]
+five_hours = 5000000
+week = 60000000
+
+[testers.t3]
+week = 120000000
 
 # Nothing asks before an action: a tool that is on runs, one set to "deny" is never offered.
 [boundaries]

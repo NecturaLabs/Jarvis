@@ -12,7 +12,7 @@ traps found along the way. Add a trap the moment it costs time.
 
 ## Launch and capture
 
-- `uv run jarvis doctor` and `--help` are safe to run anywhere. For commands that use live services or audio,
+- `uv run jarvisctl doctor` and `--help` are safe to run anywhere. For commands that use live services or audio,
   follow the `run-silent` skill. Agents keep the voice loop isolated, hidden and silent
   (`PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent`).
 
@@ -38,12 +38,19 @@ traps found along the way. Add a trap the moment it costs time.
 - [wake-training.md](wake-training.md): training a wake word on a CUDA machine with a LiveKit project's key,
   benchmarking it against the model in use, and deploying it; its traps (speech credit, gated test sets,
   ONNX Runtime threads) are there.
+- [projection-vector.md](projection-vector.md): making a control vector that stops the local model declining
+  everyday requests, how candidates are measured in both thinking modes, and the traps (KL floors, planted
+  instructions, soft refusals).
+- [voice-cloning.md](voice-cloning.md): building, fitting (two-stage CMA-ES), benchmarking and tuning local
+  BlueTTS v3 voices, plus inference settings (`cfg_schedule`, `sway`, `speed_scale`) and future engine notes.
+- [testers.md](testers.md): onboarding testers, tiers, transfer limits, artifact sharing, revocation and
+  cutting tester CLI releases.
 
 ## First-audio timing
 
 The fake-clock tests (`tests/test_first_audio_timing.py`) verify that each sentence reaches the speaker once,
 in order, and the first reaches it before the model finishes. For an optional timing check, use a loaded model
-(check `jarvis status`).
+(check `jarvisctl status`).
 
 - `uv run tools/first_audio.py` (`--runs 5`, `--prompt "..."` to change the questions) sends typed requests to
   the configured model server through the real agent and prints a table per request with `first` (the first
@@ -67,18 +74,18 @@ in order, and the first reaches it before the model finishes. For an optional ti
 
 ## Service units
 
-These optional checks use a running install. To try them on your own setup, run `jarvis setup` to rewrite
-both units, then `jarvis restart`.
+These optional checks use a running install. To try them on your own setup, run `jarvisctl setup` to rewrite
+both units, then `jarvisctl restart`.
 
-- Hardening: `jarvis doctor` passes (with `audio.wake_engine = "azure"`, the Azure model check too), a real wake
+- Hardening: `jarvisctl doctor` passes (with `audio.wake_engine = "azure"`, the Azure model check too), a real wake
   and a spoken answer work, and Strata loads and answers on the GPU. Check what the units really got with
   `systemctl --user show jarvis.service jarvis-strata.service -p NoNewPrivileges -p UMask -p CPUWeight -p MemoryHigh -p MemoryMax`
   and `systemd-analyze --user security jarvis.service jarvis-strata.service --no-pager`.
 - Memory usage over time is available in `MemoryPeak` for both units.
 - CPU: a timed reply while a game runs, before and after `CPUWeight=50`, with the game's own frame time.
 - Start limit: point `--native` in a copy of the run config at an existing file that is not a model. Set
-  `strata.run_config` to the copy and run `jarvis setup`. After five failed starts in 15 minutes, look for
-  `failed` in `jarvis status`. Restore the original run config and rerun `jarvis setup` before `jarvis start`.
+  `strata.run_config` to the copy and run `jarvisctl setup`. After five failed starts in 15 minutes, look for
+  `failed` in `jarvisctl status`. Restore the original run config and rerun `jarvisctl setup` before `jarvisctl start`.
 - VRAM reserve can be checked by comparing game frame times with the model loaded and unloaded. Watch for
   games whose VRAM use grows after the model loads.
 
@@ -114,13 +121,13 @@ writable paths nobody has listed.
   (`web/ops.py`); the archive's `/api/posts/search` takes one title word, so Reddit search goes through
   SearXNG.
 - Trafilatura takes a page's `<h1>` as its title, not `<title>`.
-- For `jarvis ask` or `run`, use the isolated setup in the `run-silent` skill.
+- For `jarvisctl -p` or `run`, use the isolated setup in the `run-silent` skill.
 - The repository's git uses diff3 conflict markers (`|||||||` base section). A script that resolves
   conflicts by taking both sides must drop the base section too, or the old text comes back.
 - Line-number edits (`sed -i '826s/…/'`) after `ruff format` hit the wrong line: the formatter moves
   lines. Edit by matching text.
 - Voxtype is driven only through the commands AGENTS.md names; a new one (even read-only, such as
   `voxtype info models`) is the owner's decision, not an audit fix.
-- `jarvis run` serves `$XDG_RUNTIME_DIR/jarvis/control.sock`; `jarvis status --json`, `pause`, `resume`
+- `jarvisctl run` serves `$XDG_RUNTIME_DIR/jarvis-host/control.sock`; `jarvisctl status --json`, `pause`, `resume`
   and `hush` talk to it. Unit tests make their sockets under pytest's temp folder (`conftest.py` refuses
   any other Unix socket).

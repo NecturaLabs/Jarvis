@@ -13,10 +13,10 @@ from test_pc_windows import FakeDesktop, make_window, seen
 
 from jarvis.audit import AuditLog
 from jarvis.operations import ArgumentError, OperationError, Result, request_scope, validate_args
-from jarvis.pc.processes import ProcessOps
-from jarvis.pc.screenshot import ScreenshotOps
-from jarvis.pc.watch import MAX_SAY, MAX_WATCHES, NEEDS_PICTURES, Line, ScreenWatch, about
-from jarvis.pc.windows import WindowOps
+from jarvis_host.pc.processes import ProcessOps
+from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.watch import MAX_SAY, MAX_WATCHES, NEEDS_PICTURES, Line, ScreenWatch, about
+from jarvis_host.pc.windows import WindowOps
 
 if TYPE_CHECKING:
     from jarvis.pictures import Picture

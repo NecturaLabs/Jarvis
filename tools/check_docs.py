@@ -76,10 +76,14 @@ ADR_DIR: Final = "docs/adr/"
 ADR_STATUSES: Final = ("proposed", "accepted", "rejected", "deprecated", "superseded")
 # The header (title, status, date) is in the first lines of a record.
 ADR_HEADER_LINES: Final = 12
-MODULE_ROOT: Final = "src/jarvis/"
+MODULE_ROOTS: Final = (
+    ("packages/jarvis/src/jarvis/", "jarvis"),
+    ("packages/jarvis-host/src/jarvis_host/", "jarvis_host"),
+)
 
 # A backticked text that starts with one of these is a path from the repository root.
 ROOT_PREFIXES: Final = (
+    "packages/",
     "src/",
     "tests/",
     "tools/",
@@ -290,17 +294,21 @@ def check_references(tree: Tree) -> list[str]:
 def check_architecture(tree: Tree) -> list[str]:
     """Rule 5: every source module is named in docs/architecture.md."""
     if ARCHITECTURE not in tree.files:
-        return [missing_index(ARCHITECTURE, "every module under src/jarvis/ must be named in it")]
+        return [missing_index(ARCHITECTURE, "every module under packages/ must be named in it")]
     text = tree.text(ARCHITECTURE)
     problems: list[str] = []
     for name in sorted(tree.files):
-        if not (name.startswith(MODULE_ROOT) and name.endswith(".py")):
+        if not name.endswith(".py"):
             continue
-        relative = name[len(MODULE_ROOT) :]
+        matched = next(((root, pkg) for root, pkg in MODULE_ROOTS if name.startswith(root)), None)
+        if matched is None:
+            continue
+        root, pkg = matched
+        relative = name[len(root) :]
         if posixpath.basename(relative) == "__init__.py":
             continue
         # `spotify/auth.py` may be written as `auth.py`; a top-level `audit.py` only as itself.
-        candidates = [*suffixes(relative), f"jarvis/{relative}", f"{MODULE_ROOT}{relative}"]
+        candidates = [*suffixes(relative), f"{pkg}/{relative}", f"{root}{relative}"]
         if not any(names(text, c) for c in candidates):
             problems.append(f"{name}:1: not named in {ARCHITECTURE}")
     return problems

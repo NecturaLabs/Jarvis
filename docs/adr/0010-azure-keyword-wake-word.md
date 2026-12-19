@@ -33,7 +33,7 @@ Two rules stand in the way of loading them the obvious way:
 Chosen: a separate helper process, switchable with `audio.wake_engine` (`"livekit"`, the default, or
 `"azure"`) and `jarvis wake livekit|azure [--model FILE]`.
 
-- `src/jarvis/azure_wake_helper.py` is the only file that imports the SDK (ruff's ban has a one-file
+- `packages/jarvis-host/src/jarvis_host/azure_wake_helper.py` is the only file that imports the SDK (ruff's ban has a one-file
   exception, pinned by `tests/test_product_rules.py`). Jarvis never imports it: it runs it with the Python of a
   separate environment (`<data_dir>/azure-wake/venv`, or `audio.azure_python`) that holds the SDK.
 - The helper is under the MIT licence, so it may be combined with the closed SDK; Jarvis stays GPL and talks

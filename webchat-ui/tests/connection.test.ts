@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { loadInitialProfile, ServiceUnavailableError } from "../src/lib/connection";
+import { failureText, loadInitialProfile, MAINTENANCE, ServiceUnavailableError } from "../src/lib/connection";
 
 describe("initial chat connection", () => {
   test("a rejected fetch reports maintenance without the browser's error text", async () => {
@@ -45,5 +45,36 @@ describe("initial chat connection", () => {
       ++attempts === 1 ? new Response(null, { status: 503 }) : Response.json(profile);
     await expect(loadInitialProfile(request)).rejects.toBeInstanceOf(ServiceUnavailableError);
     await expect(loadInitialProfile(request)).resolves.toEqual(profile);
+  });
+});
+
+test("an unreachable backend reads as maintenance, never as the browser's words", () => {
+  expect(failureText(new TypeError("Load failed"), "Could not send message.")).toBe(MAINTENANCE);
+  expect(failureText(new ServiceUnavailableError(MAINTENANCE), "x")).toBe(MAINTENANCE);
+  expect(failureText(new Error("This chat could not be found."), "x")).toBe("This chat could not be found.");
+  expect(failureText("odd", "Could not send message.")).toBe("Could not send message.");
+});
+
+describe("an action that could not reach the server says what happened and what to do", () => {
+  const offline = "No connection. Your message is still in the box.";
+  // `call` turns a fetch that rejects into this: the browser's own TypeError is its cause.
+  const unreachable = () => new ServiceUnavailableError(MAINTENANCE, { cause: new TypeError("Load failed") });
+
+  test("a request the browser could not send reads as the action's own words, not maintenance", () => {
+    expect(failureText(unreachable(), "x", offline)).toBe(offline);
+    expect(failureText(new TypeError("Load failed"), "x", offline)).toBe(offline);
+  });
+
+  test("a gateway that answered 5xx is the server really being down: maintenance", () => {
+    expect(failureText(new ServiceUnavailableError(MAINTENANCE), "x", offline)).toBe(MAINTENANCE);
+  });
+
+  test("the server's own error text and the fallback are unchanged", () => {
+    expect(failureText(new Error("This chat could not be found."), "x", offline)).toBe("This chat could not be found.");
+    expect(failureText("odd", "Could not send message.", offline)).toBe("Could not send message.");
+  });
+
+  test("without action words an unreachable backend still reads as maintenance", () => {
+    expect(failureText(unreachable(), "x")).toBe(MAINTENANCE);
   });
 });

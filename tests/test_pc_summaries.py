@@ -15,16 +15,16 @@ import pytest
 
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, CodingShellConfig, FilesConfig, ShellConfig
-from jarvis.pc.coding_shell import CodingShell
-from jarvis.pc.files import Boundary, FileOps
-from jarvis.pc.hearing import PcAudioAuthority
-from jarvis.pc.media import MediaOps
-from jarvis.pc.power import PowerOps
-from jarvis.pc.processes import _stop_summary  # ruff: ignore[import-private-name]
-from jarvis.pc.shell import ShellOps
-from jarvis.pc.watch import _summary as watch_summary  # ruff: ignore[import-private-name]
-from jarvis.pc.windows import WindowOps, _summary  # ruff: ignore[import-private-name]
-from jarvis.recording import OutputRecorder
+from jarvis_host.pc.coding_shell import CodingShell
+from jarvis_host.pc.files import Boundary, FileOps
+from jarvis_host.pc.hearing import PcAudioAuthority
+from jarvis_host.pc.media import MediaOps
+from jarvis_host.pc.power import PowerOps
+from jarvis_host.pc.processes import _stop_summary  # ruff: ignore[import-private-name]
+from jarvis_host.pc.shell import ShellOps
+from jarvis_host.pc.watch import _summary as watch_summary  # ruff: ignore[import-private-name]
+from jarvis_host.pc.windows import WindowOps, _summary  # ruff: ignore[import-private-name]
+from jarvis_host.recording import OutputRecorder
 
 if TYPE_CHECKING:
     from jarvis.operations import Operation

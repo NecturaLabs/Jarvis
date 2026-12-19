@@ -9,11 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from jarvis import config, paths, privacy
+from jarvis import config, paths
 from jarvis.audit import AuditLog
-from jarvis.chat.archive import ChatArchive
 from jarvis.config import PrivacyConfig
-from jarvis.memory import Conversation, Turn
+from jarvis_host import privacy
 
 
 def _mode(path: Path) -> int:
@@ -174,13 +173,8 @@ def _file(path: Path, days: float, text: str = "x") -> Path:
 
 
 def _archived(name: str, days: float) -> None:
-    """A chat conversation last written `days` before `NOW`."""
-    clock = NOW - timedelta(days=days)
-    archive = ChatArchive(paths.chat_archive_dir(), 50, clock=lambda: clock)
-    archive.record({"event": "request", "text": name})
-    memory = Conversation(budget=1000)
-    memory.add(Turn(name, "An answer.", "", "", 1.0))
-    archive.save(memory)
+    """A chat conversation archive file last written `days` before `NOW`."""
+    _file(paths.chat_archive_dir() / f"{name}.json", days, json.dumps({"name": name}))
 
 
 def _kept_state() -> dict[str, Path]:
@@ -211,7 +205,10 @@ def _kept_state() -> dict[str, Path]:
 
 
 def _chats() -> list[str]:
-    return sorted(a.name for a in ChatArchive(paths.chat_archive_dir(), 50).listed())
+    folder = paths.chat_archive_dir()
+    if not folder.exists():
+        return []
+    return sorted(p.stem for p in folder.glob("*.json"))
 
 
 def test_what_is_older_than_the_days_kept_is_deleted_and_the_rest_stays() -> None:

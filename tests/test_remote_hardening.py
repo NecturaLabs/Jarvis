@@ -26,16 +26,17 @@ import pytest
 from strata_fixture import engine_run_config, install_engine
 from test_remote import KEY, LISTED, TUNNEL
 
-from jarvis import app, audio, cli, config, paths, services, update
-from jarvis.about import facts
+from jarvis import config, paths
 from jarvis.agent import Limits
-from jarvis.cli import common as cli_common
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import run as cli_run
-from jarvis.cli import setup as cli_setup
-from jarvis.cli import status as cli_status
 from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
 from jarvis.secretfile import remote_key_input, write_private
+from jarvis_host import app, audio, cli, services, update
+from jarvis_host.about import facts
+from jarvis_host.cli import common as cli_common
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import run as cli_run
+from jarvis_host.cli import setup as cli_setup
+from jarvis_host.cli import status as cli_status
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -111,7 +112,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-pytestmark = pytest.mark.usefixtures("home")
+pytestmark = pytest.mark.usefixtures("host_namespace", "home")
 
 DNS_NAME = "https://model.example.test"
 
@@ -140,7 +141,7 @@ def _resolving(monkeypatch: pytest.MonkeyPatch, *addresses: str) -> list[str]:
         asked.append(host)
         return list(addresses)
 
-    monkeypatch.setattr(config, "resolve_addresses", resolve)
+    monkeypatch.setattr("jarvis.addresses.resolve_addresses", resolve)
     return asked
 
 
@@ -390,7 +391,9 @@ def test_the_doctor_says_when_the_name_resolves_to_a_public_address(
         monkeypatch,
         httpx.MockTransport(_listing),
     )
-    report = cli.doctor_report(argparse.Namespace(essential=False, wait=False, no_service=False))
+    report = cli.doctor_report(
+        argparse.Namespace(essential=False, quick=False, wait=False, no_service=False)
+    )
     refused = [check for check in report.checks if "private network" in check[1]]
     assert len(refused) == 1
     assert not refused[0][0]
@@ -541,7 +544,7 @@ def test_the_backend_doctor_warns_when_it_listens_beyond_loopback(
         monkeypatch,
         httpx.MockTransport(_listing),
     )
-    args = argparse.Namespace(essential=False, wait=False, no_service=False)
+    args = argparse.Namespace(essential=False, quick=False, wait=False, no_service=False)
 
     config.save(_backend(home, "192.168.1.20"))
     notes = " ".join(cli.doctor_report(args).notes)
@@ -757,7 +760,7 @@ def test_the_doctor_says_when_a_local_strata_still_runs_on_a_remote_client(
         monkeypatch,
         httpx.MockTransport(_listing),
     )
-    args = argparse.Namespace(essential=False, wait=False, no_service=False)
+    args = argparse.Namespace(essential=False, quick=False, wait=False, no_service=False)
 
     monkeypatch.setattr(cli_doctor, "unit_state", _only_strata_active)
     notes = " ".join(cli.doctor_report(args).notes)
@@ -793,7 +796,8 @@ def test_the_key_never_reaches_logs_audit_or_error_text(
     assert not any(SENTINEL in text for text in texts)
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
-    assert cli.main(["ask", "hello"]) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO())
+    assert cli.main(["-p", "hello"]) == 0
     seen = capsys.readouterr()
     assert "remote model server" in seen.out
     assert SENTINEL not in seen.out + seen.err

@@ -2,17 +2,21 @@
 
 import json
 import threading
+import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from test_agent import Clock, ScriptedModel
 
 from jarvis.agent import MAX_SIDE_BY_SIDE, Agent, Hooks, Limits
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.operations import Operation, OperationError, Registry, Result, current_request
 from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
+
+if TYPE_CHECKING:
+    from jarvis.agent.hooks import CallShown
 
 NO_HOOKS = Hooks()
 WAIT_S = 5.0
@@ -410,3 +414,227 @@ def test_a_slow_operation_that_is_refused_is_not_told() -> None:
     agent.handle("look it up", Hooks(started_slow=told.append))
 
     assert told == []
+
+
+def test_each_look_up_run_side_by_side_is_told_with_its_own_time() -> None:
+    # The web chat's log gave every call of a message the time of the slowest (2026-12-09).
+    def run(args: dict[str, Any]) -> Result:
+        time.sleep(float(args["q"]))
+        return Result("found", Origin.WEB)
+
+    schema = {"type": "object", "properties": {"q": {"type": "string"}}}
+    ops = [
+        Operation(name, name, schema, run, side_effect=False, concurrent=True)
+        for name in ("slow", "quick")
+    ]
+    model = ScriptedModel([_message(("slow", {"q": "0.6"}), ("quick", {"q": "0"})), _say("Both.")])
+    agent, _ = _agent(model, ops)
+    shown: list[CallShown] = []
+
+    agent.handle("look both up", Hooks(call_shown=shown.append))
+
+    took = {call.op: call.seconds for call in shown if call.text is not None}
+    assert took["quick"] is not None
+    assert took["slow"] is not None
+    assert took["quick"] < 0.3
+    assert took["slow"] >= 0.5
+
+
+def test_a_call_run_on_its_own_is_told_with_its_time() -> None:
+    board = Board()
+    model = ScriptedModel([_message(("a", {"q": "x"})), _say("Done.")])
+    agent, _ = _agent(model, [_lookup(board, "a")])
+    shown: list[CallShown] = []
+
+    agent.handle("look it up", Hooks(call_shown=shown.append))
+
+    (ran,) = [call for call in shown if call.text is not None]
+    assert ran.seconds is not None
+    assert ran.seconds >= 0
+
+
+def test_a_call_with_a_wrong_argument_is_shown_as_written_and_names_what_it_takes() -> None:
+    # The web chat showed three bare "Fetch: Not run" rows when the model wrote `path` for a page
+    # reader's `url` (2026-12-09): the call is shown as written, the reason names the arguments.
+    board = Board()
+    model = ScriptedModel(
+        [_message(("a", {"path": "x"})), _message(("a", {"q": "x"})), _say("Ok.")]
+    )
+    agent, audit = _agent(model, [_lookup(board, "a")])
+    shown: list[CallShown] = []
+
+    agent.handle("look it up", Hooks(call_shown=shown.append))
+
+    assert (shown[0].op, dict(shown[0].args), shown[0].digest) == ("a", {"path": "x"}, "")
+    rejected = [e for e in audit.events if e["event"] == "tool_rejected"]
+    assert rejected[0]["reason"] == "unknown argument 'path' (its arguments: 'q')"
+
+
+def _kept_lookup(board: Board, name: str) -> Operation:
+    """A look-up whose result stays true over a conversation, as a page read does."""
+    op = _lookup(board, name)
+    return Operation(
+        op.name, op.description, op.parameters, op.run, side_effect=False, kept=lambda _a: True
+    )
+
+
+def test_a_look_up_an_earlier_request_made_is_pointed_to_not_run_again() -> None:
+    # The web chat read the same page again in a follow-up whose memory held it (2026-12-09).
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("a", {"q": "1"})),
+            _say("Found it."),
+            _message(("a", {"q": "1"})),
+            _say("From what I read before."),
+        ]
+    )
+    agent, audit = _agent(model, [_kept_lookup(board, "a")], limits=Limits(memory_detail="full"))
+
+    agent.handle("look it up", NO_HOOKS)
+    agent.handle("and what did it say?", NO_HOOKS)
+
+    assert board.log.count("start a") == 1
+    last = [m for m in model.seen[-1] if m.get("role") == "tool"]
+    assert "earlier request of this conversation" in last[-1]["content"]
+    assert "tool_remembered" in _events(audit)
+
+
+def test_a_look_up_made_again_after_the_reminder_runs() -> None:
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("a", {"q": "1"})),
+            _say("Found it."),
+            _message(("a", {"q": "1"})),
+            _message(("a", {"q": "1"})),
+            _say("Checked again."),
+        ]
+    )
+    agent, _ = _agent(model, [_kept_lookup(board, "a")], limits=Limits(memory_detail="full"))
+
+    agent.handle("look it up", NO_HOOKS)
+    agent.handle("check it again now", NO_HOOKS)
+
+    assert board.log.count("start a") == 2
+
+
+def test_a_look_up_whose_result_goes_stale_runs_again_in_a_later_request() -> None:
+    board = Board()
+    model = ScriptedModel(
+        [_message(("a", {"q": "1"})), _say("Found."), _message(("a", {"q": "1"})), _say("Again.")]
+    )
+    agent, _ = _agent(model, [_lookup(board, "a")], limits=Limits(memory_detail="full"))
+
+    agent.handle("what time is it", NO_HOOKS)
+    agent.handle("and now?", NO_HOOKS)
+
+    assert board.log.count("start a") == 2
+
+
+def _page_and_past(board: Board) -> list[Operation]:
+    """A page reader whose page names a boss, and a search of earlier conversations."""
+    obj = {"type": "object", "properties": {"q": {"type": "string"}}, "additionalProperties": False}
+
+    def page(_args: dict[str, Any]) -> Result:
+        board.enter("page")
+        return Result("Patch notes: the new boss King Clang waits at the beach.", Origin.WEB)
+
+    def past(args: dict[str, Any]) -> Result:
+        board.enter("past")
+        return Result(f"Earlier sessions mentioning {args['q']!r}: none.", Origin.TRANSCRIPT)
+
+    return [
+        Operation("page", "Read the page.", obj, page, side_effect=False),
+        Operation(
+            "past",
+            "Search earlier conversations.",
+            obj,
+            past,
+            side_effect=False,
+            looks_for=lambda args: str(args.get("q", "")),
+        ),
+    ]
+
+
+def test_a_search_of_earlier_talks_for_what_this_one_read_points_to_it() -> None:
+    # Asked what a page read in the web chat said of a boss, Jarvis searched earlier conversations
+    # for the boss first, though the page was in the conversation (2026-12-09).
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("page", {"q": "notes"})),
+            _say("It adds a boss."),
+            _message(("past", {"q": "King Clang"})),
+            _say("The page says he waits at the beach."),
+        ]
+    )
+    agent, audit = _agent(model, _page_and_past(board), limits=Limits(memory_detail="full"))
+
+    agent.handle("read the patch notes", NO_HOOKS)
+    agent.handle("what did that page say about King Clang?", NO_HOOKS)
+
+    assert board.log.count("start past") == 0
+    last = [m for m in model.seen[-1] if m.get("role") == "tool"]
+    assert "already in this conversation" in last[-1]["content"]
+    assert "tool_found_above" in _events(audit)
+
+
+@pytest.mark.parametrize("query", ["harbour-update King Clang", "clangs waiting"])
+def test_a_search_for_a_read_page_s_address_or_word_forms_is_pointed_to_it(query: str) -> None:
+    # The benchmark's follow-up searched "coast-walk new schedule start spring": the address it
+    # read, and "start" where the page said "starts" (2026-12-09).
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("page", {"q": "https://example.org/harbour-update"})),
+            _say("It adds a boss."),
+            _message(("past", {"q": query})),
+            _say("From the page."),
+        ]
+    )
+    agent, _ = _agent(model, _page_and_past(board), limits=Limits(memory_detail="full"))
+
+    agent.handle("read the patch notes", NO_HOOKS)
+    agent.handle("what did that page say about him?", NO_HOOKS)
+
+    assert board.log.count("start past") == 0
+
+
+def test_a_search_of_earlier_talks_asked_again_runs() -> None:
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("page", {"q": "notes"})),
+            _say("It adds a boss."),
+            _message(("past", {"q": "King Clang"})),
+            _message(("past", {"q": "King Clang"})),
+            _say("We spoke of him last week too."),
+        ]
+    )
+    agent, _ = _agent(model, _page_and_past(board), limits=Limits(memory_detail="full"))
+
+    agent.handle("read the patch notes", NO_HOOKS)
+    agent.handle("did we talk about King Clang in an earlier chat?", NO_HOOKS)
+
+    assert board.log.count("start past") == 1
+
+
+@pytest.mark.parametrize("query", ["coast trip", "Lighthouse"])
+def test_a_search_of_earlier_talks_for_what_no_result_here_holds_runs(query: str) -> None:
+    # "coast trip" is only in what an earlier search of past talks found: digging further runs.
+    board = Board()
+    model = ScriptedModel(
+        [
+            _message(("past", {"q": "coast trip"})),
+            _say("We planned a coast trip."),
+            _message(("past", {"q": query})),
+            _say("Here is more."),
+        ]
+    )
+    agent, _ = _agent(model, _page_and_past(board), limits=Limits(memory_detail="full"))
+
+    agent.handle("what did we plan for the coast trip?", NO_HOOKS)
+    agent.handle("keep digging into that", NO_HOOKS)
+
+    assert board.log.count("start past") == 2

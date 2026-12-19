@@ -137,6 +137,13 @@ OVERRIDES: Final[dict[str, Override]] = {
             "three-clause BSD text (source, binary and no-endorsement clauses, no advertising one)"
         ),
     ),
+    "prompt-toolkit": Override(
+        "BSD-3-Clause",
+        (
+            "BSD License classifier. The bundled LICENSE contains the three-clause BSD text "
+            "(source, binary and no-endorsement clauses, no advertising clause)."
+        ),
+    ),
     "protobuf": Override(
         "BSD-3-Clause",
         (
@@ -188,6 +195,26 @@ PYPI: Final = "https://pypi.org/simple"
 PYPI_FILES: Final = "https://files.pythonhosted.org/"
 # `source` tables of the project itself in uv.lock.
 PROJECT_SOURCES: Final = ({"editable": "."}, {"virtual": "."})
+
+
+def _project_keys(project: str | Iterable[str]) -> frozenset[str]:
+    if isinstance(project, str):
+        return frozenset({normalise(project)})
+    return frozenset(normalise(name) for name in project)
+
+
+def _is_workspace_source(source: object, member_paths: frozenset[str] = frozenset()) -> bool:
+    if source in PROJECT_SOURCES:
+        return True
+    if isinstance(source, dict):
+        editable = source.get("editable")
+        virtual = source.get("virtual")
+        if isinstance(editable, str) and editable in member_paths:
+            return True
+        if isinstance(virtual, str) and virtual in member_paths:
+            return True
+    return False
+
 
 _ID_CHARS: Final = re.compile(r"[A-Za-z0-9.+-]+")
 _OPERATORS: Final = frozenset({"and", "or", "with"})
@@ -384,13 +411,14 @@ def _from_classifiers(dist: Dist) -> Resolved:
     )
 
 
-def check_distributions(dists: Iterable[Dist], project: str) -> list[str]:
+def check_distributions(dists: Iterable[Dist], project: str | Iterable[str]) -> list[str]:
     """Findings for installed distributions other than the project itself."""
     problems: list[str] = []
     seen: set[str] = set()
+    own = _project_keys(project)
     for dist in dists:
         key = normalise(dist.name)
-        if key == normalise(project) or key in seen:
+        if key in own or key in seen:
             continue
         seen.add(key)
         where = f"{dist.metadata_path}:1: {dist.name} {dist.version}"
@@ -442,7 +470,9 @@ def _foreign_downloads(package: dict[str, Any]) -> list[str]:
     return foreign
 
 
-def check_lock(text: str, project: str) -> list[str]:
+def check_lock(
+    text: str, project: str | Iterable[str], member_paths: frozenset[str] = frozenset()
+) -> list[str]:
     """Findings for uv.lock packages that are not from PyPI or the project itself."""
     lines = text.splitlines()
     line_of: dict[str, int] = {}
@@ -451,6 +481,7 @@ def check_lock(text: str, project: str) -> list[str]:
             match = re.fullmatch(r'name = "([^"]+)"', lines[number])
             if match:
                 line_of[normalise(match[1])] = number + 1
+    own = _project_keys(project)
     problems: list[str] = []
     for package in tomllib.loads(text).get("package", []):
         name = str(package.get("name", ""))
@@ -462,7 +493,7 @@ def check_lock(text: str, project: str) -> list[str]:
         )
         if source == {"registry": PYPI}:
             continue
-        if source in PROJECT_SOURCES and normalise(name) == normalise(project):
+        if _is_workspace_source(source, member_paths) and normalise(name) in own:
             continue
         shown = "no source" if source is None else f"source {source}"
         problems.append(
@@ -496,6 +527,25 @@ def project_name(root: Path) -> str:
     return str(data["project"]["name"])
 
 
+def workspace_projects(root: Path) -> tuple[frozenset[str], frozenset[str]]:
+    """Return `(project_names, member_paths)` for the root and any `[tool.uv.workspace]` members."""
+    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    names: set[str] = set()
+    if isinstance(data.get("project"), dict) and "name" in data["project"]:
+        names.add(str(data["project"]["name"]))
+    members: set[str] = set()
+    raw_members = data.get("tool", {}).get("uv", {}).get("workspace", {}).get("members", [])
+    for rel in raw_members:
+        member_path = str(rel).rstrip("/")
+        members.add(member_path)
+        member_toml = root / member_path / "pyproject.toml"
+        if member_toml.is_file():
+            mdata = tomllib.loads(member_toml.read_text(encoding="utf-8"))
+            if isinstance(mdata.get("project"), dict) and "name" in mdata["project"]:
+                names.add(str(mdata["project"]["name"]))
+    return frozenset(names), frozenset(members)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the checks; 0 when clean, 1 with findings, 2 on a usage error."""
     args = list(sys.argv[1:] if argv is None else argv)
@@ -505,10 +555,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args:
         print("usage: check_licences.py (takes no arguments)", file=sys.stderr)
         return 2
-    project = project_name(ROOT)
+    projects, member_paths = workspace_projects(ROOT)
     dists = installed()
-    problems = check_distributions(dists, project)
-    problems += check_lock((ROOT / "uv.lock").read_text(encoding="utf-8"), project)
+    problems = check_distributions(dists, projects)
+    problems += check_lock((ROOT / "uv.lock").read_text(encoding="utf-8"), projects, member_paths)
     for problem in problems:
         print(problem)
     print(

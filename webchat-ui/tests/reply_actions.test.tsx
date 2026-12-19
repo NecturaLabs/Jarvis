@@ -18,37 +18,130 @@ test("reply actions are icon-only, named, and expose playback state", () => {
   expect(render(false, false, false)).not.toContain("Play reply aloud");
 });
 
-test("the header and the labeled timing row get controls, not the response text", async () => {
+test("the composer's status is for screen readers only, never a visible label", async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
-  const { MessageRow } = await (async () => {
-    Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
-    try {
-      return await import("../src/components/ChatView");
-    } finally {
-      if (previous) Object.defineProperty(globalThis, "document", previous);
-      else Reflect.deleteProperty(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
+  try {
+    const { ComposerStatus } = await import("../src/components/ChatView");
+    for (const text of ["Searching Reddit…", "Copied last reply.", ""]) {
+      expect(renderToStaticMarkup(<ComposerStatus text={text} />)).toBe(
+        `<span role="status" class="sr-only">${text}</span>`,
+      );
     }
-  })();
-  const render = (overrides: Partial<ChatMessage> = {}) => renderToStaticMarkup(
-    <MessageRow msg={{
-      id: "reply", role: "assistant", turn: 0, content: "Opening line.",
-      timings: { reply_s: 2.4, tps: 91.2 }, ...overrides,
-    }} assistantName="Jarvis" speechEnabled responseMode="streamed" reduceMotion
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+});
+
+async function loadMessageRow() {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
+  try {
+    return (await import("../src/components/ChatView")).MessageRow;
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+}
+
+async function renderRow(msg: ChatMessage, asked?: string) {
+  const MessageRow = await loadMessageRow();
+  return renderToStaticMarkup(
+    <MessageRow msg={msg} asked={asked} assistantName="Jarvis" speechEnabled responseMode="streamed" reduceMotion
       isPlaying={false} isLoadingAudio={false} onTogglePlay={() => {}}
       onDismissNote={() => {}} onOpenLightbox={() => {}} onExpandVisual={() => {}} />,
   );
-  const output = render();
-  const top = output.indexOf("Reply header actions");
+}
+
+test("a reply has no header: its controls sit once, at its bottom left, then its timing", async () => {
+  const reply = (overrides: Partial<ChatMessage> = {}) => renderRow({
+    id: "reply", role: "assistant", turn: 0, content: "Opening line.",
+    timings: { reply_s: 2.4, tps: 91.2 }, ...overrides,
+  });
+  const output = await reply();
   const answer = output.indexOf("Opening line.");
   const time = output.indexOf("Done in ");
-  const bottom = output.indexOf("Reply timing actions");
-  expect(top).toBeGreaterThan(output.indexOf("Jarvis"));
-  expect(top).toBeLessThan(answer);
-  expect(answer).toBeLessThan(time);
-  expect(time).toBeLessThan(bottom);
+  const controls = output.indexOf('aria-label="Reply actions"');
+  expect(output).not.toContain("mark.svg");
+  expect(output).toContain('<span class="sr-only" translate="no">Jarvis: </span>');
+  expect(answer).toBeLessThan(controls);
+  expect(controls).toBeLessThan(time);
   expect(output).toContain("Done in 2.4s · 91.2\u00a0TPS");
-  expect(output.match(/aria-label="Copy reply"/g)).toHaveLength(2);
+  expect(output.match(/aria-label="Copy reply"/g)).toHaveLength(1);
   expect(output.match(/role="status"/g)).toHaveLength(1);
-  expect(render({ timings: undefined })).not.toContain("Reply timing actions");
-  expect(render({ streaming: true })).not.toContain("Copy reply");
+  // A reply loaded from history has no timing; its controls still sit after it.
+  const saved = await reply({ timings: undefined });
+  expect(saved).not.toContain("Done in");
+  expect(saved.indexOf("Opening line.")).toBeLessThan(saved.indexOf('aria-label="Copy reply"'));
+  expect(await reply({ streaming: true })).not.toContain("Copy reply");
+});
+
+test("a stopped reply is marked Stopped in its footer, after its controls", async () => {
+  const stopped = await renderRow({ id: "r", role: "assistant", turn: 0, content: "Half an answer", stopped: true });
+  expect(stopped).toContain("Stopped");
+  expect(stopped.indexOf('aria-label="Reply actions"')).toBeLessThan(stopped.indexOf("Stopped"));
+  // Stopped after steps only: no words to copy, the mark is still there.
+  const quiet = await renderRow({ id: "r", role: "assistant", turn: 0, content: "", stopped: true });
+  expect(quiet).toContain("Stopped");
+  const finished = await renderRow({ id: "r", role: "assistant", turn: 0, content: "A whole answer" });
+  expect(finished).not.toContain("Stopped");
+  expect(await renderRow({ id: "r", role: "assistant", content: "Half", stopped: true, streaming: true })).not.toContain("Stopped");
+});
+
+test("a sent message ends with when it was sent, then its copy button at the bottom right", async () => {
+  const sent = new Date();
+  sent.setHours(6, 45, 0, 0);
+  const output = await renderRow({ id: "u1", role: "user", content: "What time is it?", sent: sent.getTime() });
+  const text = output.indexOf("What time is it?");
+  const time = output.indexOf("<time");
+  const copy = output.indexOf('aria-label="Copy message"');
+  expect(text).toBeLessThan(time);
+  expect(time).toBeLessThan(copy);
+  expect(output).toContain(`dateTime="${sent.toISOString()}"`);
+  expect(output).toContain(">6:45 AM</time>");
+  expect(output).toContain("justify-end");
+  expect(output).not.toContain("Play reply aloud");
+  // The same row in Hebrew keeps its controls at the right.
+  const hebrew = await renderRow({ id: "u2", role: "user", content: "מה השעה?", sent: sent.getTime() });
+  expect(hebrew).toContain("justify-end");
+  // A message saved before times were kept, or only an image, shows what it has.
+  const old = await renderRow({ id: "u3", role: "user", content: "Hi" });
+  expect(old).not.toContain("<time");
+  expect(old).toContain("Copy message");
+  expect(await renderRow({ id: "u4", role: "user", content: "", thumbs: ["data:,"] })).not.toContain("Copy message");
+});
+
+test("the thinking and timing lines read in the reply's language, the request's until it has words", async () => {
+  const hebrew = await renderRow({
+    id: "r", role: "assistant", turn: 0, content: "השעה עכשיו שש וארבעים וחמש בבוקר, יום רביעי.",
+    timings: { reply_s: 2.4 }, steps: [{ step_id: 1, action: "thought", label: "Thinking", status: "done", text: "x", seconds: 1.2 }],
+  });
+  expect(hebrew).toContain("חשב במשך 1.2 שניות");
+  expect(hebrew).toContain('lang="he"');
+  expect(hebrew).toContain("הושלם תוך 2.4 שניות");
+  const thinking = await renderRow({ id: "r2", role: "assistant", turn: 1, content: "", streaming: true }, "מה השעה עכשיו?");
+  expect(thinking).toContain("חושב…");
+  expect(await renderRow({ id: "r3", role: "assistant", turn: 2, content: "", streaming: true }, "What time is it?"))
+    .toContain("Thinking…");
+});
+
+
+test("the jump-to-bottom button sits centred under the conversation at every width", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
+  try {
+    const { JumpToBottom } = await import("../src/components/ChatView");
+    for (const streaming of [false, true]) {
+      const html = renderToStaticMarkup(<JumpToBottom streaming={streaming} onJump={() => {}} />);
+      expect(html).toContain(streaming ? "Resume scrolling" : "Jump to bottom");
+      expect(html).toContain("justify-center");
+      // Pushed to the right edge, it floats in open space beside a centred conversation.
+      expect(html).not.toMatch(/\b(?:sm|md|lg|xl):justify-(?:end|start)\b/);
+      expect(html).not.toMatch(/\b(?:sm|md|lg|xl):p[rl]-/);
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
 });

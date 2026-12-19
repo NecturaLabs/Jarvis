@@ -1,6 +1,6 @@
 # ADR: Refuse a side effect that outside text steered
 
-**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output. Amended 2026-12-15 for local command sources.
 **Date:** 2026-12-03
 **Amends:** [ADR 0041](0041-nothing-asks-before-an-action.md)
 
@@ -142,8 +142,8 @@ everything stops "look it up and remind me".
 
 - ADR 0041, linked: it accepted these calls running; this refuses the ones outside text steered
 - ADR 0002, 0033, linked: provenance and the serious refusals, which stay
-- `src/jarvis/grounding.py`, `src/jarvis/agent/gate.py` (`AgentGate._outside_refused`),
-  `src/jarvis/operations.py` (`Operation.targets`; `Request.saw`, `heard_text`, `printed`, `before`), `src/jarvis/agent/constants.py`
+- `packages/jarvis/src/jarvis/grounding.py`, `packages/jarvis/src/jarvis/agent/gate.py` (`AgentGate._outside_refused`),
+  `packages/jarvis/src/jarvis/operations.py` (`Operation.targets`; `Request.saw`, `heard_text`, `printed`, `before`), `packages/jarvis/src/jarvis/agent/constants.py`
   (`BY_EFFECT`, `PRINTS_PATHS`, `PATH_ARG`), `docs/reference/agent-and-policy.md`, `SECURITY.md`
 
 ## Amendment (2026-12-03): the owner's words win, and a request set for later is told by its words
@@ -212,3 +212,66 @@ asking, if it can.
 - **Gap, unchanged:** text a request only remembers starts no refusal, so a later request that reads nothing
   ("do what it says") still sets the job a page asked for; it is marked serious, which refuses it only in PC
   audio, over other audio or in a scheduled request.
+
+## Amendment (2026-12-09): the window close and the process stop follow the same rule
+
+`pc_window_close`, `stop_process` and a process watch kept refusals of their own, older than this
+record, that counted text a request only remembers from earlier turns. Voice and chat share one
+session, so nearly every request remembers some: on 2026-12-09 the owner asked aloud to close a
+window seconds after a web search, and the close was refused twice as "this request read outside
+text". The model, told the owner "can ask for it themselves", guessed where the request came from
+("from Discord").
+
+- **Change.** Those three tools now allow what their own listing showed and text the request only
+  remembers (`pc/ownerrequest.py`, `LISTING_OR_REMEMBERED`), as the **When** rule above says. Outside
+  text read in the request itself still refuses them, and the refusal names what was read ("a web
+  page", `wording.read_outside`) and says asking again on its own will do it, never that the owner
+  can ask for it themselves.
+- **Bad, accepted:** the gap above now covers them too. A page an earlier turn read that asked to
+  close a window or stop a program, followed by "do what it says", is acted on. The owner's rule is
+  that their own words act; a request heard in PC audio keeps its own refusals.
+- **The web chat's Bash, the same day.** `run_command` in a web chat profile's workspace
+  (`webchat/shell.py`) allowed only its own command output and workspace files, so a chat that had
+  read one page or search result refused every later command as "earlier turns of the
+  conversation" until it was forgotten. The owner asked for it to run for the web chat's users.
+  It now allows text the request only remembers too; a page read in the request itself still
+  refuses it. The gap above covers it the same way: "do what it says" after a page an earlier turn
+  read runs a command that page asked for, inside the workspace sandbox (its own namespaces, the
+  seccomp filter, public-only egress), which is the limit ADR 0041 set for `run_command`. Public
+  egress is the real cost: such a command can send the profile's workspace files to a public host
+  on ports 80 and 443. The owner's files and other profiles' workspaces stay out of its reach.
+
+## Amendment (2026-12-10): no refusal for other audio
+
+The refusal of a serious call over other audio, named above, is gone. With PC audio off or muted, a microphone
+request is the owner's ([ADR 0056](0056-no-refusal-without-an-echo-check.md)).
+
+## Amendment (2026-12-15): CLI commands can use earlier command output
+
+A test runner can print the command to rerun one failing test. The CLI used to
+reject that command before the user could review it, even with session approval
+or YOLO.
+
+For the CLI’s `run_command`, `AgentGate._outside_refused` leaves shell output out
+of the comparison for the `command` argument. It still checks other sources,
+including files and web pages that contain the same text. Shell output keeps
+its origin for every other operation. The host and web chat keep their own rules.
+
+The CLI runs commands on the local machine. A program can print a misleading
+command that the model follows. Ask and Auto-accept edits still require shell
+approval. With session approval or YOLO, that command can run without review.
+Read-only mode and a disabled command tool still prevent execution.
+
+## Amendment (2026-12-15): local command sources
+
+The CLI uses the selected permission mode for local edits and commands.
+A path or command from a local file, listing, search or shell output goes
+through the same review as one the user typed. Ask and Auto-accept edits allow
+simple reads without a prompt. Auto-accept edits also allows simple file changes.
+Previously a matching line in a file could stop an edit or command before
+the user could approve it. Keep the source on
+each result so remote files and pages still receive their own checks.
+
+YOLOFR additionally lets the local shell and file writer act on outside text.
+That choice applies only to the CLI on the computer running it. The host,
+web chat, editor and remote operations keep their existing checks.

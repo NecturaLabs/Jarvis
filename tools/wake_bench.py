@@ -410,7 +410,7 @@ def to_int16(audio: Audio) -> NDArray[np.int16]:
 def _voice_clips(job: tuple[Path, str, bool]) -> list[tuple[Clip, NDArray[np.int16]]]:
     from livekit.wakeword._resample import Resampler  # ruff: ignore[import-private-name] - the library's own resampler
 
-    from jarvis.audio import make_synthesizer  # ruff: ignore[import-outside-top-level] - loads ONNX voices in the worker
+    from jarvis_host.audio import make_synthesizer  # ruff: ignore[import-outside-top-level] - loads ONNX voices in the worker
 
     data_dir, voice, own = job
     synths = {speed: make_synthesizer(data_dir, voice, speed) for speed in SPEEDS}

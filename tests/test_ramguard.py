@@ -18,14 +18,15 @@ import httpx
 import pytest
 from strata_fixture import engine_run_config, install_engine
 
-from jarvis import agent, cli, config, modes, paths, ramguard, services, update
-from jarvis import audio as audio_module
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import lifecycle as cli_lifecycle
-from jarvis.cli import units as cli_units
+from jarvis import agent, config, paths
 from jarvis.config import Config, StrataConfig
 from jarvis.model import ModelError, ModelMemoryError, StrataModel
-from jarvis.services import STRATA_UNIT
+from jarvis_host import audio as audio_module
+from jarvis_host import cli, modes, ramguard, services, update
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import lifecycle as cli_lifecycle
+from jarvis_host.cli import units as cli_units
+from jarvis_host.services import STRATA_UNIT
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -218,7 +219,7 @@ def test_the_unit_skips_the_start_when_the_model_would_not_fit(tmp_path: Path) -
 
     lines = text.splitlines()
     pre = next(line for line in lines if line.startswith("ExecCondition="))
-    assert "-m jarvis.ramguard" in pre
+    assert "-m jarvis_host.ramguard" in pre
     assert f"--config {paths.config_file()}" in pre
     assert f"--profile {services.strata_profile_file()}" in pre
     assert lines.index(pre) < next(
@@ -822,7 +823,7 @@ def test_the_owner_hears_why_the_model_did_not_load() -> None:
 def test_the_model_client_of_the_app_carries_the_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from jarvis import app  # ruff: ignore[import-outside-top-level] - loads the voice stack, which this test file otherwise skips
+    from jarvis_host import app  # ruff: ignore[import-outside-top-level] - loads the voice stack, which this test file otherwise skips
 
     cfg = local(tmp_path)
     meminfo(tmp_path, monkeypatch, available=17 * GIB)
@@ -838,7 +839,7 @@ def test_the_model_client_of_the_app_counts_the_memory_the_server_holds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A load under way, in this process or another, has already taken its memory from MemAvailable.
-    from jarvis import app  # ruff: ignore[import-outside-top-level] - loads the voice stack, which this test file otherwise skips
+    from jarvis_host import app  # ruff: ignore[import-outside-top-level] - loads the voice stack, which this test file otherwise skips
 
     cfg = local(tmp_path)
     meminfo(tmp_path, monkeypatch, available=8 * GIB)
@@ -988,6 +989,8 @@ def _alike_coding_config(tmp_path: Path) -> Config:
             "coding": config.CodingConfig(
                 context=cfg.strata.context,
                 reasoning_budget_tokens=cfg.strata.reasoning_budget_tokens,
+                vram_reserve_mib=cfg.strata.vram_reserve_mib,
+                memory_max=cfg.strata.memory_max,
             )
         }
     )
@@ -1012,13 +1015,15 @@ def _coding_that_changes(tmp_path: Path, **coding: object) -> Config:
     same = {
         "context": cfg.strata.context,
         "reasoning_budget_tokens": cfg.strata.reasoning_budget_tokens,
+        "vram_reserve_mib": cfg.strata.vram_reserve_mib,
+        "memory_max": cfg.strata.memory_max,
     }
     return cfg.model_copy(update={"coding": config.CodingConfig.model_validate({**same, **coding})})
 
 
 def test_a_mode_that_changes_only_the_unit_still_asks(tmp_path: Path) -> None:
     # Only the memory limit differs: the profile is the same text, the unit is not.
-    cfg = _coding_that_changes(tmp_path, memory_max="44G")
+    cfg = _coding_that_changes(tmp_path, memory_max="48G")
     _install(cfg)
     served = modes.effective(cfg, "coding")
     assert json.dumps(services.strata_profile(served), indent=1) + "\n" == (
@@ -1073,7 +1078,7 @@ def test_the_unit_check_runs_isolated_and_a_refused_start_is_skipped_not_failed(
 
     (line,) = (x for x in text.splitlines() if x.startswith("ExecCondition="))
     assert line.startswith("ExecCondition=/bin/sh -c ")
-    assert f" sh {sys.executable} -I -m jarvis.ramguard --config " in line
+    assert f" sh {sys.executable} -I -m jarvis_host.ramguard --config " in line
     # Before a start the unit only removes a stale ready file, and that step cannot fail the unit
     # (`-`); the memory check is never an ExecStartPre=, where a refusal would fail it.
     pre = [x for x in text.splitlines() if x.startswith("ExecStartPre=")]
@@ -1111,7 +1116,7 @@ def test_the_wrapper_lets_only_the_checks_own_refusal_skip_the_start(
             str(check),
             "-I",
             "-m",
-            "jarvis.ramguard",
+            "jarvis_host.ramguard",
         ],  # the wrapper the unit runs
         check=False,
         timeout=10,
@@ -1354,3 +1359,6 @@ def test_the_units_check_lets_a_resident_profile_start_beside_a_game(
     meminfo(tmp_path, monkeypatch, available=15 * GIB)
 
     assert _run_guard(capsys) == (0, "")
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

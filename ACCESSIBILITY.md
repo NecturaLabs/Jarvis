@@ -7,8 +7,8 @@ page says what it offers today, what it does not, and where the gaps are tracked
 
 - You wake Jarvis with the spoken phrase "Hey Jarvis" and speak a request; it answers aloud. Replies are
   spoken only, with no desktop notifications, so without the chat window (below) a reply is audible only.
-- Jarvis is built for English: the default speech-to-text model (`audio.transcribe_model`, `small.en`) is
-  English-only and the wake word is English.
+- Jarvis is built for English: it listens for English by default (`audio.transcribe_languages`; the default speech-to-text
+  model, `audio.transcribe_model`, is `large-v3-turbo`) and the wake word is English.
 - You can tune it to your speech in [docs/configuration.md](docs/configuration.md): `audio.wake_threshold`
   (how readily the wake word fires), `audio.end_silence_s` and `audio.no_speech_timeout_s` (how long a pause
   Jarvis waits through, and how long before it gives up), `audio.max_utterance_s` (the longest request)

@@ -1,6 +1,6 @@
 # ADR: One session for voice and chat, speech like dictation into the chat
 
-**Status:** accepted (2026-12-01); amended 2026-12-01 (below): set-aside copies go with their conversation
+**Status:** superseded by [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md) (2026-12-13); previously accepted (2026-12-01) and amended 2026-12-01 (below)
 **Date:** 2026-12-01
 **Supersedes:** how [ADR 0030](0030-one-conversation-across-voice-and-chat.md) shared the conversation (its
 copied turns and the idle limit on them); what ADR 0030 decided about answering each request the way it was

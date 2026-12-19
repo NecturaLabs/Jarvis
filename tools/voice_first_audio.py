@@ -39,19 +39,19 @@ import numpy as np
 
 from jarvis import config
 from jarvis.agent import Agent
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
     from numpy.typing import NDArray
 
-    from jarvis.audio import Speaker
     from jarvis.model import Thinking
+    from jarvis_host.audio import Speaker
 
 type Kind = Literal["short", "long", "tool"]
 
@@ -174,7 +174,7 @@ class PacedModel:
     first_token_s: float
     first_token: list[float] = field(default_factory=list[float])  # per call, `time.monotonic`
 
-    def chat(  # ruff: ignore[too-many-arguments] - the ChatModel protocol
+    def chat(  # ruff: ignore[too-many-parameters] - the ChatModel protocol
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
@@ -199,7 +199,7 @@ class PacedModel:
                 on_delta(piece)
         return message
 
-    def is_loaded(self) -> bool:  # ruff: ignore[no-self-use] - the ChatModel protocol
+    def is_loaded(self) -> bool:  # ruff: ignore[unused-self] - the ChatModel protocol
         """Always: there is no server."""
         return True
 
@@ -207,7 +207,7 @@ class PacedModel:
 class _QuietMic:
     """A microphone that hears nothing; the barge-in watcher is off here."""
 
-    def frames(self) -> Iterator[NDArray[np.int16]]:  # ruff: ignore[no-self-use] - the Mic protocol
+    def frames(self) -> Iterator[NDArray[np.int16]]:  # ruff: ignore[unused-self] - the Mic protocol
         pause = threading.Event()
         while True:
             pause.wait(0.08)
@@ -221,7 +221,7 @@ class _QuietMic:
 
 
 class _NoWake:
-    def heard(self, frame: NDArray[np.int16]) -> bool:  # ruff: ignore[no-self-use] - the WakeDetector protocol
+    def heard(self, frame: NDArray[np.int16]) -> bool:  # ruff: ignore[unused-self] - the WakeDetector protocol
         del frame
         return False
 
@@ -230,7 +230,7 @@ class _NoWake:
 
 
 class _NoSpeech:
-    def speech_probability(self, frame: NDArray[np.int16]) -> float:  # ruff: ignore[no-self-use] - the VadModel protocol
+    def speech_probability(self, frame: NDArray[np.int16]) -> float:  # ruff: ignore[unused-self] - the VadModel protocol
         del frame
         return 0.0
 
@@ -254,8 +254,8 @@ def player_command(log: Path) -> Callable[[int], list[str]]:
 
 def make_speaker(cfg: config.Config, log: Path) -> Speaker:
     """Return the configured base voice and optional LiveKit guard on the stand-in player."""
-    from jarvis.audio import OwnVoiceCheck, Speaker, make_synthesizer  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime and the voice only when measuring
-    from jarvis.cli.run import livekit_wake  # ruff: ignore[import-outside-top-level] - the service's own wake model, only when measuring
+    from jarvis_host.audio import OwnVoiceCheck, Speaker, make_synthesizer  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime and the voice only when measuring
+    from jarvis_host.cli.run import livekit_wake  # ruff: ignore[import-outside-top-level] - the service's own wake model, only when measuring
 
     synthesize = make_synthesizer(
         cfg.data_dir,
@@ -272,7 +272,7 @@ def _answers(kind: Kind, text: str) -> list[Written]:
     return [look_up_call(), text_answer(text)] if kind == "tool" else [reply_call(text)]
 
 
-def measure(  # ruff: ignore[too-many-arguments] - the run's settings, keyword-only
+def measure(  # ruff: ignore[too-many-parameters] - the run's settings, keyword-only
     cfg: config.Config,
     speaker: Speaker,
     log: Path,
@@ -289,7 +289,7 @@ def measure(  # ruff: ignore[too-many-arguments] - the run's settings, keyword-o
     Raises:
         ValueError: Spoken acknowledgements were requested but could not be prepared.
     """
-    from jarvis.voice import Acknowledgements, VoiceLoop  # ruff: ignore[import-outside-top-level] - loads the audio stack only when measuring
+    from jarvis_host.voice import Acknowledgements, VoiceLoop  # ruff: ignore[import-outside-top-level] - loads the audio stack only when measuring
 
     audio = cfg.audio.model_copy(
         update={

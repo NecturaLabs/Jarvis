@@ -7,7 +7,6 @@ import httpx
 import pytest
 from test_spotify_ops import LOW_TIDE, PC, FakeSpotify, build_ops, find_op, playing_state
 
-from jarvis.cli.run import started_fields
 from jarvis.config import Config, SpotifyConfig
 from jarvis.operations import (
     ArgumentError,
@@ -18,7 +17,8 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
-from jarvis.spotify.auth import SCOPES, scopes
+from jarvis_host.cli.run import started_fields
+from jarvis_host.spotify.auth import SCOPES, scopes
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -410,17 +410,6 @@ def test_someone_else_changes_a_playlist_only_with_its_own_switch(tmp_path: Path
     library = _with_scopes(fake, tmp_path, ALL_SCOPES, OTHERS_ON)
 
     with request_scope(words="add this to road trip", **_SOMEONE_ELSE[who]):
-        _run(library, _ROAD_TRIP)
-
-    assert fake.calls("POST", "/playlists/p1/items")
-
-
-def test_a_playlist_change_made_over_other_audio_is_not_refused_for_it(tmp_path: Path) -> None:
-    # #114: music playing marks only a serious call's refusal, not the playlist one (#99).
-    fake = FakeSpotify(state=playing_state(), playlists=[MINE])
-    library = _with_scopes(fake, tmp_path, ALL_SCOPES)
-
-    with request_scope(foreign=False, words="add this to road trip", unchecked_audio=True):
         _run(library, _ROAD_TRIP)
 
     assert fake.calls("POST", "/playlists/p1/items")

@@ -1,10 +1,10 @@
-"""A country's clocks, from this PC's time zone database (`jarvis.web.zones`)."""
+"""A country's clocks, from this PC's time zone database (`jarvis_host.web.zones`)."""
 
 from datetime import UTC, datetime
 
 import pytest
 
-from jarvis.web import zones
+from jarvis_host.web import zones
 
 WINTER = datetime(2026, 11, 24, 9, 35, tzinfo=UTC)
 SUMMER = datetime(2026, 7, 1, 9, 0, tzinfo=UTC)

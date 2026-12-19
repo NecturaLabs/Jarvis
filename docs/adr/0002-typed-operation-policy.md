@@ -35,7 +35,7 @@ finished speaking, and the `strong` class is confirmed by keybinding, never by v
 ## Status update (2026-11-22)
 
 The keybinding is built: `jarvis confirm`, which the owner binds to a key, reaches the voice service
-through its control socket (confirmkey.py, removed by ADR 0041, and `src/jarvis/control.py`). It allows the one
+through its control socket (confirmkey.py, removed by ADR 0041, and `packages/jarvis-host/src/jarvis_host/control.py`). It allows the one
 action Jarvis asked about, bound to that action's hash, once, and only after the question was heard. A
 press from a program Jarvis started is refused, and a press with nothing waiting holds the key off for
 30 s; a press after a timeout, `hush` or `pause` finds nothing waiting. Refusing programs Jarvis

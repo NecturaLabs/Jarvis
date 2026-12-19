@@ -24,7 +24,7 @@ audit() {
   local requirements
   requirements=$(mktemp)
   local status=0
-  uv export --frozen --all-groups --no-emit-project --no-hashes -q >"${requirements}" \
+  uv export --frozen --all-groups --no-emit-project --no-emit-workspace --no-hashes -q >"${requirements}" \
     && uv run pip-audit --strict --disable-pip --no-deps -r "${requirements}" || status=$?
   rm -f "${requirements}"
   return "${status}"
@@ -41,8 +41,21 @@ workflows() {
 
 webchat_ui() {
   bun run --cwd webchat-ui check \
+    && (cd webchat-ui && bun test) \
     && bun run --cwd webchat-ui build \
-    && git diff --exit-code src/jarvis/webchat/ui
+    && fresh_bundle
+}
+
+# Compare the build with the index so this check also works before a commit.
+fresh_bundle() {
+  local stale
+  local bundle=packages/jarvis-host/src/jarvis_host/webchat/ui
+  git diff --exit-code --stat -- "${bundle}" || return 1
+  stale=$(git ls-files --others --exclude-standard -- "${bundle}")
+  [[ -z ${stale} ]] || {
+    printf '%s\n' "${stale}"
+    return 1
+  }
 }
 
 not_run=0
@@ -66,6 +79,7 @@ step "licence information (REUSE)" uv run reuse lint
 step "dependency licences and sources" uv run python tools/check_licences.py
 step "docs" uv run python tools/check_docs.py
 step "no private details" uv run python tools/check_private.py
+step "user package isolation" uv run python tools/check_user_package.py
 
 if getent hosts pypi.org >/dev/null 2>&1; then
   step "known vulnerabilities" audit

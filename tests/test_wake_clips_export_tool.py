@@ -12,7 +12,7 @@ from test_wake_clips import Clips
 from wake_clips_export import main
 
 from jarvis import paths
-from jarvis.audio import FRAME, Detection, NearMiss
+from jarvis_host.audio import FRAME, Detection, NearMiss
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from jarvis.sing.score import (
+from jarvis_host.sing.score import (
     DEFAULT_TEMPO,
     HIGHEST,
     LOWEST,

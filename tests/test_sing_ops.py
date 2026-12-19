@@ -13,9 +13,7 @@ from test_control import Loop, Mic, Model
 from test_sing_psola import Voice
 from test_sing_score import rows
 
-from jarvis import app, control, models
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import (
@@ -30,19 +28,21 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
-from jarvis.sing import engines, handover, soulx
-from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
-from jarvis.sing.engines import kokoro_voice, singer_for
-from jarvis.sing.handover import SongQueue
-from jarvis.sing.ops import DESCRIPTION, MAX_TIMES, PLAYS_FROM_CHAT, SingOps, cut_args
-from jarvis.sing.psola import PsolaSinger
-from jarvis.sing.score import MAX_NOTES
+from jarvis_host import app, control, models
+from jarvis_host.app import no_action_operation
+from jarvis_host.sing import engines, handover, soulx
+from jarvis_host.sing.budget import Budget, OutOfTimeError, SongStoppedError
+from jarvis_host.sing.engines import kokoro_voice, singer_for
+from jarvis_host.sing.handover import SongQueue
+from jarvis_host.sing.ops import DESCRIPTION, MAX_TIMES, PLAYS_FROM_CHAT, SingOps, cut_args
+from jarvis_host.sing.psola import PsolaSinger
+from jarvis_host.sing.score import MAX_NOTES
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
-    from jarvis.sing.score import Score
+    from jarvis_host.sing.score import Score
 
 # An original line, written for these tests.
 LINE = "Morn- E4 1, ing G4 1, light C5 2"

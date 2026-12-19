@@ -219,3 +219,40 @@ def test_percentiles_are_nearest_rank() -> None:
     assert audit_stats.nearest_rank([4.0, 1.0, 3.0, 2.0], 0.5) == pytest.approx(2.0)
     assert audit_stats.nearest_rank([1.0, 2.0, 3.0, 4.0, 5.0], 0.9) == pytest.approx(5.0)
     assert audit_stats.nearest_rank([7.0], 0.99) == pytest.approx(7.0)
+
+
+def test_client_outcomes_count_once_without_mixing_old_metrics(tmp_path: Path) -> None:
+    rows: list[str] = []
+    for op, counts in (
+        ("write_file", (24, 1, 5, 1)),
+        ("run_command", (17, 6, 7, 0)),
+        ("workspace_write", (1, 0, 0, 0)),
+        ("list_files", (1, 0, 0, 0)),
+        (SECRET, (0, 1, 0, 0)),
+    ):
+        for outcome, n in zip(("ok", "failed", "denied", "repeated"), counts, strict=True):
+            for _ in range(n):
+                record = line(
+                    "tool_outcome", version=1, attempt=str(len(rows)), op=op, outcome=outcome
+                )
+                rows.extend([line("tool_result", op=op, ok=False), record, record])
+    counts_by_op = audit_stats.outcomes(events(rows, tmp=tmp_path), 500)
+    assert counts_by_op["write_file"] == {"ok": 24, "failed": 1, "denied": 5, "repeated": 1}
+    assert counts_by_op["run_command"] == {"ok": 17, "failed": 6, "denied": 7}
+    assert counts_by_op["workspace_write"] == counts_by_op["list_files"] == {"ok": 1}
+    assert counts_by_op[audit_stats.OTHER] == {"failed": 1}
+    assert SECRET not in str(counts_by_op)
+
+
+def test_default_report_shows_terminal_attempts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = write_log(
+        tmp_path / "audit.jsonl",
+        [
+            line("tool_call", op="preview_open"),
+            line("tool_outcome", version=1, attempt="a", op="preview_open", outcome="blocked"),
+        ],
+    )
+    assert main([str(path)]) == 0
+    assert "blocked" in capsys.readouterr().out

@@ -16,7 +16,7 @@ Read `AGENTS.md` first: its product rules and the maintainer's decisions outrank
 The brief names the text: a draft comment or pull request body, a pull request
 (`gh pr view N --json title,body,comments,reviews`), a diff, or files. For a diff, read each changed line where a
 reader meets it, with the text around it: `README.md`, `docs/`, `CHANGELOG.md`, commit subjects, and the sentences
-Jarvis speaks (`spoken=`, `spoken_summary` and the reply strings in `src/jarvis/`). Code comments and tests are out
+Jarvis speaks (`spoken=`, `spoken_summary` and the reply strings in `packages/jarvis-host/src/jarvis_host`). Code comments and tests are out
 of scope unless the brief names them.
 
 If the `plain-writing` skill is available, judge against it. Otherwise, flag:

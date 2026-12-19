@@ -7,6 +7,7 @@ test also fails at teardown if a guard tripped, so code that swallows the error 
 Tests of the real PC are marked `local` and are run with the owner.
 """
 
+import importlib.util
 import ipaddress
 import os
 import shlex
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from jarvis import ramguard
+from jarvis import paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Sequence
@@ -195,7 +196,9 @@ def _isolate_environment(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # changes from one run to the next. Tests of the checks themselves point it elsewhere.
     meminfo = root / "meminfo"
     meminfo.write_text("MemTotal: 67108864 kB\nMemAvailable: 50331648 kB\n", encoding="utf-8")
-    monkeypatch.setattr(ramguard, "MEMINFO", meminfo)
+    # The isolated user wheel has no host package or RAM probe.
+    if importlib.util.find_spec("jarvis_host") is not None:
+        monkeypatch.setattr("jarvis_host.ramguard.MEMINFO", meminfo)
 
 
 def _guard_lookup(
@@ -384,14 +387,28 @@ def hermetic(
             refused.append(why)
             raise HermeticError(why)
 
+    # Reset active app/profile per test so host CLI calls (`jarvis-host`) never leak into user
+    # tests.
+    paths.select_app(paths.USER_APP)
+    paths.select_profile(paths.LIVE)
     # A sibling of the test's `tmp_path`, not inside it: tests list their own directory.
     _isolate_environment(tmp_path_factory.mktemp("hermetic"), monkeypatch)
     _guard_network(monkeypatch, refuse, tmp_path_factory.getbasetemp())
     _guard_programs(monkeypatch, refuse)
 
-    yield refused
+    try:
+        yield refused
+    finally:
+        paths.select_app(paths.USER_APP)
+        paths.select_profile(paths.LIVE)
     if refused:
         pytest.fail(
             "hermetic guard tripped (even if the code under test hid the error):\n"
             + "\n".join(refused)
         )
+
+
+@pytest.fixture
+def host_namespace() -> None:
+    """Arrange host files under the same namespace selected by jarvisctl."""
+    paths.select_app(paths.HOST_APP)

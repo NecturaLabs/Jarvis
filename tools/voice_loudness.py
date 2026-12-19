@@ -11,8 +11,9 @@ before and after the voice's `gain_db`, and the gain that would bring it to the 
 
 import numpy as np
 
-from jarvis import config, voices
-from jarvis.audio import voice_files
+from jarvis import config
+from jarvis_host import voices
+from jarvis_host.audio import voice_files
 
 LINES = (
     "Done.",
@@ -38,7 +39,7 @@ def speech_level(pcm: np.ndarray) -> float:
 
 def main() -> None:
     """Print each voice's level before and after its gain, and the gain it would need."""
-    from jarvis.kokoro import Kokoro  # loads the model runtime only when run
+    from jarvis_host.kokoro import Kokoro  # loads the model runtime only when run
 
     cfg = config.load()
     model, pack = voice_files(cfg.data_dir, voices.KOKORO)

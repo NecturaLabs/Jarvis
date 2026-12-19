@@ -1,0 +1,182 @@
+"""HTTP headers, origin checks and browser identity shared by Jarvis Web routes."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import threading
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler
+from typing import TYPE_CHECKING, cast, override
+from urllib.parse import urlsplit
+
+from jarvis_host.webchat.auth import (
+    SESSION_COOKIE,
+    Identity,
+    cookie,
+    read_cookie,
+)
+from jarvis_host.webchat.pagefiles import CSP
+from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.writes import write_in_pieces
+
+if TYPE_CHECKING:
+    from jarvis_host.webchat.server import Server, Site
+
+# Only the browser's own microphone, asked for by this page; nothing else it could reach.
+PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
+
+
+class HttpHandler(BaseHTTPRequestHandler):
+    """Handle HTTP responses and browser identity before dispatch to a route."""
+
+    protocol_version = "HTTP/1.1"
+    BODY_DEADLINE_S = 10.0  # a JSON body arrives whole within this, however it is sent
+    WRITE_TIMEOUT_S = 60.0  # generous write timeout so large/streamed responses never truncate
+    UPLOAD_DEADLINE_S = 15.0  # a picture or recording body, plus its time at `MIN_UPLOAD_RATE`
+    MIN_UPLOAD_RATE = 128 * 1024  # bytes a second: a slow phone line still sends 10 MB in time
+    _chunked: bool = False
+    _write_lock: threading.Lock | None = None
+
+    @classmethod
+    def upload_deadline(cls, length: int) -> float:
+        """Return the seconds an upload of `length` bytes has to arrive whole."""
+        return cls.UPLOAD_DEADLINE_S + length / cls.MIN_UPLOAD_RATE
+
+    @property
+    def _site(self) -> Site:
+        return cast("Server", self.server).site
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        """Keep browser URLs and OAuth query strings out of service logs."""
+
+    @override
+    def end_headers(self) -> None:
+        """Advertise QUIC when a TLS listener is serving the request."""
+        if alt_svc := cast("Server", self.server).alt_svc:
+            self.send_header("Alt-Svc", alt_svc)
+        super().end_headers()
+
+    def _headers(
+        self,
+        status: int,
+        kind: str,
+        length: int | None = None,
+        *,
+        cookies: tuple[str, ...] = (),
+        extra: tuple[tuple[str, str], ...] = (),
+    ) -> None:
+        streaming = length is None
+        self._chunked = streaming
+        if streaming:
+            self._write_lock = threading.Lock()
+        self.close_connection = True
+        with contextlib.suppress(OSError):
+            self.connection.settimeout(self.WRITE_TIMEOUT_S)
+        self.send_response_only(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Cache-Control", "no-store, no-transform" if streaming else "no-store")
+        if streaming:
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if not any(name.lower() == "content-security-policy" for name, _ in extra):
+            self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Permissions-Policy", PERMISSIONS)
+        self.send_header("Connection", "close")
+        if self._secure():
+            self.send_header("Strict-Transport-Security", "max-age=86400")
+        if self._from_page():
+            self.send_header("Access-Control-Allow-Origin", self._site.page)
+            self.send_header("Access-Control-Allow-Credentials", "true")
+            self.send_header("Vary", "Origin")
+        for header_name, header_value in extra:
+            self.send_header(header_name, header_value)
+        for value in cookies:
+            self.send_header("Set-Cookie", value)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        self.end_headers()
+
+    def _send(self, status: int, kind: str, data: bytes) -> None:
+        self._headers(status, kind, len(data))
+        write_in_pieces(self.wfile, data)
+        self.wfile.flush()
+
+    def _json(self, data: object, status: int = HTTPStatus.OK) -> None:
+        self._send(status, "application/json", json.dumps(data).encode())
+
+    def _error(self, status: int, message: str) -> None:
+        self._json({"error": message}, status)
+
+    def _origin(self) -> str:
+        site = self._site
+        host = self.headers.get_all("Host")
+        return next(
+            (
+                origin
+                for origin in (site.origin, site.loopback)
+                if origin and host == [urlsplit(origin).netloc]
+            ),
+            "",
+        )
+
+    def _from_page(self) -> bool:
+        """Say whether the request came from the separately hosted page."""
+        page = self._site.page
+        return bool(page) and self.headers.get_all("Origin") == [page]
+
+    def _back(self, path: str) -> str:
+        """Return where the browser goes after a sign-in step: the page, wherever it is hosted."""
+        return self._site.page + path
+
+    def do_OPTIONS(self) -> None:
+        """Let the separately hosted page send its JSON and recordings, and nothing else."""
+        method = self.headers.get("Access-Control-Request-Method", "")
+        if not self._origin() or not self._from_page() or method not in {"GET", "POST"}:
+            self._error(HTTPStatus.FORBIDDEN, "Use the configured site address.")
+            return
+        self.send_response_only(HTTPStatus.NO_CONTENT)
+        self.send_header("Access-Control-Allow-Origin", self._site.page)
+        self.send_header("Access-Control-Allow-Credentials", "true")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "7200")
+        self.send_header("Vary", "Origin")
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    def _secure(self) -> bool:
+        return self._origin().startswith("https://")
+
+    def _history(self, profile: str) -> Chats:
+        return Chats(self._site.root / "profiles" / profile / "chat.sqlite3")
+
+    def _cookie(self, name: str) -> str:
+        prefix = "__Host-" if self._secure() else ""
+        headers = self.headers.get_all("Cookie", [])
+        return read_cookie(headers[0], prefix + name) if len(headers) == 1 else ""
+
+    def _set_cookie(self, name: str, value: str = "", age: int = 0) -> str:
+        return cookie(name, value, age, secure=self._secure())
+
+    def _identity(self) -> Identity | None:
+        site = self._site
+        store = site.auth_store
+        if store is None:
+            return Identity("", "Local")
+        user = store.session(self._cookie(SESSION_COOKIE))
+        if (
+            user is not None
+            and (site.google if user.provider == "google" else site.auth) is not None
+        ):
+            return user
+        return None
+
+    def _redirect(self, location: str, *cookies: str) -> None:
+        self._headers(
+            HTTPStatus.SEE_OTHER, "text/plain", 0, cookies=cookies, extra=(("Location", location),)
+        )

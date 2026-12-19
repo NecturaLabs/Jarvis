@@ -7,6 +7,7 @@ prompt under test are Jarvis's own. Audit lines are made up.
 import json
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 import register_bench
 import router_bench
@@ -590,6 +591,39 @@ def test_main_runs_the_chosen_cases_writes_json_the_sample_and_prints_the_table(
         "Fake-register-voice.json",
     ]
     assert f"sample: {tmp_path / 'out' / 'Fake-register-sample.md'}" in seen.out
+
+
+def test_main_samples_at_the_temperature_of_the_config_given(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # #159: the endpoint came from the shipped defaults, so `--config` never set the temperature.
+    settings = tmp_path / "config.toml"
+    settings.write_text("[model]\ntemperature = 0.3\n", encoding="utf-8")
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
+        bodies.append(json.loads(request.content))
+        events = [
+            {"choices": [{"index": 0, "delta": {"content": "Canberra."}, "finish_reason": None}]},
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+        ]
+        text = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+        return httpx.Response(200, content=text, headers={"content-type": "text/event-stream"})
+
+    def connector(url: str, key: str, model: str, timeout: float) -> tuple[ChatModel, ModelStatus]:
+        return router_bench.connect(url, key, model, timeout, httpx.MockTransport(handler))
+
+    argv = _argv(
+        tmp_path, "--config", str(settings), "--only", "fact_capital", "--channel", "voice",
+        "--runs", "1",
+    )  # fmt: skip
+
+    assert register_bench.main(argv, connector=connector, clock=Clock()) == 0
+    assert bodies
+    assert {body["temperature"] for body in bodies} == {0.3}
+    assert "temperature 0.3" in capsys.readouterr().out
 
 
 def test_main_exits_3_when_a_request_failed(tmp_path: Path) -> None:

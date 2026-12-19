@@ -1,5 +1,5 @@
 # Managed by lint-standards python. Do not edit; project changes go in the project's ty.toml, which ty merges over this file. Update with: lint.py sync.
-# The keys follow https://docs.astral.sh/ty/reference/configuration/ and were run with ty 1.0.0.
+# The keys follow https://docs.astral.sh/ty/reference/configuration/ and were run with ty 1.0.0 and checked again with ty 1.3.0.
 # ty has no `extends`. .lint/check.d/python.sh installs this file as ty's user-level configuration
 # ($XDG_CONFIG_HOME/ty/ty.toml with XDG_CONFIG_HOME=.lint); ty merges the project's ty.toml over it, the
 # project's value winning and its arrays appended (https://docs.astral.sh/ty/configuration/).

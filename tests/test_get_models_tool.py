@@ -8,8 +8,9 @@ import get_models as download
 import httpx
 import pytest
 
-from jarvis import cli, config
-from jarvis.models import KnownModel
+from jarvis import config
+from jarvis_host import cli
+from jarvis_host.models import KnownModel
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -249,7 +250,7 @@ def test_the_files_needed_follow_the_wake_words_and_the_voice(tmp_path: Path) ->
 
 
 def test_the_files_go_where_the_doctor_and_the_voice_look_for_them(tmp_path: Path) -> None:
-    from jarvis.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime
+    from jarvis_host.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime
 
     cfg = config.Config(data_dir=tmp_path)
     places = {p for _m, p in download.needed(cfg)}

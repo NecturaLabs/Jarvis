@@ -9,9 +9,9 @@ import voice_first_audio
 from voice_first_audio import REPLIES, PacedModel, measure, percentile, report, tokens
 
 from jarvis import config
-from jarvis.audio import Speaker
 from jarvis.model import Delta
-from jarvis.voice.acklines import Acknowledgements
+from jarvis_host.audio import Speaker
+from jarvis_host.voice.acklines import Acknowledgements
 
 if TYPE_CHECKING:
     from pathlib import Path

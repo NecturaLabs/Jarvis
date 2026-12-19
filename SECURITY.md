@@ -67,13 +67,12 @@ refusal below says otherwise. What exists today and what is in scope:
   granted or not, and it stays out of the owner's conversation history. A reply language changes only when
   the owner's own words name it. A serious call or a shell command from a microphone request that came while
   PC audio played (checked with `listen_to_pc` on), and a serious call from a scheduled request, are
-  refused too. With `listen_to_pc` off there is no echo check, so a serious call from a microphone request
-  made while another program plays audio, or when that cannot be told, is refused instead (ADR 0041,
-  amended 2026-12-03). See [ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md) and
+  refused too. With `listen_to_pc` off, or PC audio muted, there is no echo check, and nothing is refused for
+  other audio playing: a microphone request is the owner's, and a voice from the speakers that says the wake
+  word is obeyed, a serious call included ([ADR 0056](docs/adr/0056-no-refusal-without-an-echo-check.md)). See [ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md) and
   [ADR 0031](docs/adr/0031-pc-audio-authority.md). Known limit: only the apps in `pc_audio_apps` are
-  known as PC audio. On speakers, speech from another app that reaches the microphone is heard as the owner's
-  for everything that is not serious, and for a serious call when it was quiet when Jarvis looked (at the wake
-  word and as the request ended) and PC audio is not listened to; headphones or PipeWire echo cancellation ([docs/configuration.md](docs/configuration.md), "Speakers and
+  known as PC audio. On speakers, speech from another app that reaches the microphone is heard as the owner's;
+  headphones or PipeWire echo cancellation ([docs/configuration.md](docs/configuration.md), "Speakers and
   other apps' speech") close that gap.
 - **The sandbox.** [ADR 0043](docs/adr/0043-sandbox-environment.md): a second environment with its own
   config and state folders, switched to only by the owner's own request (never PC audio, granted or not,
@@ -90,7 +89,7 @@ refusal below says otherwise. What exists today and what is in scope:
   on the PC, or for anyone but the owner's own request to switch.
 - **Outside text is data.** Song, artist and playlist names from Spotify, web pages and files are wrapped as
   data and marked with their origin, and the audit log marks a call made while such text was in the
-  conversation. Some tools refuse after it: a shell command and stopping a program run only on the
+  conversation. The host restricts shell commands and stopping a program to the
   owner's own words. A chat paste is the owner's own words. Forgetting the conversation, or its expiry
   after the idle time, also forgets the addresses its searches returned, so a page from before can no longer
   be read, by a PC-audio request either.
@@ -110,6 +109,11 @@ refusal below says otherwise. What exists today and what is in scope:
   click, text from an earlier request, the text inside a shared picture and a path's folder (writes stay
   under `files.write_roots`) are not compared, and a digit you said for another reason counts as the number
   of a volume. A refusal names where the text came from, so a model may retry in other words ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)).
+- **CLI commands.** A follow-up command can use earlier shell output in the same request.
+  Programs can print misleading instructions. With YOLO or session approval, Jarvis can
+  run a suggested command on your computer without another prompt. File and web content
+  still count as outside sources even when a program prints the same text.
+  See [CLI approvals](docs/reference/chat.md#input-and-approvals).
 - **Files.** Jarvis reads only inside `files.read_roots` and writes only inside `files.write_roots`, each
   path resolved through its links before the check and then opened one folder at a time without following
   a link, so a folder swapped for a link after the check is refused. A file under home with a second hard

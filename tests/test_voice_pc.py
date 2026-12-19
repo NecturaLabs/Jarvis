@@ -8,15 +8,17 @@ import numpy as np
 import pytest
 from waiting import wait_until
 
-from jarvis import voice
-from jarvis.audio import FRAME, Detection
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
-from jarvis.echo import PcEcho
 from jarvis.policy import Origin
-from jarvis.voice import FRAME_S, PcListener, VoiceLoop
-from jarvis.voice import request as voice_request
-from jarvis.wakeclips import WakeClips
+from jarvis_host import voice
+from jarvis_host.audio import FRAME, Detection
+from jarvis_host.echo import PcEcho
+from jarvis_host.mutes import PcMute
+from jarvis_host.pc.hearing import PcHearing
+from jarvis_host.voice import FRAME_S, PcListener, VoiceLoop
+from jarvis_host.voice import request as voice_request
+from jarvis_host.wakeclips import WakeClips
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Sequence
@@ -430,6 +432,7 @@ def _mic_request(
     wake: WakeOnMark | None = None,
     clips: WakeClips | None = None,
     stream: type[Played] | None = None,
+    muted_after_playing: bool = False,
 ) -> tuple[Heard, VoiceLoop]:
     """Play `pc_sound` in PC audio, then have the microphone hear the wake word and `said`."""
     played = (Played if stream is None else stream)(_frames(pc_sound))
@@ -447,6 +450,7 @@ def _mic_request(
         pc=PcListener(played, NeverWake(), Vad()),
         clock=lambda: 100.0,
         clips=clips,
+        pc_mute=MutedOncePlayed(played) if muted_after_playing else None,
     )
     agent.kept = lambda: 0 if loop.pc_echo is None else loop.pc_echo.copies
     runner = threading.Thread(target=loop.run, args=(played.stop.is_set,), daemon=True)
@@ -469,6 +473,30 @@ def test_a_microphone_request_the_speakers_played_is_taken_as_pc_audio() -> None
     agent, _ = _mic_request(PC_SPEECH, echo)
 
     assert agent.calls == [(Origin.PC_AUDIO, True, "echo", None)]
+
+
+class MutedOncePlayed(PcMute):
+    """PC audio's mute, turned on by the owner once PC audio has played its script."""
+
+    def __init__(self, played: Played) -> None:
+        super().__init__(clock=lambda: 100.0)
+        self._played = played
+
+    @property
+    @override
+    def on(self) -> bool:
+        return self._played.ended.is_set()
+
+    @override
+    def heard_since(self, moment: float | None) -> bool:
+        return not self.on and super().heard_since(moment)
+
+
+def test_a_request_just_after_pc_audio_played_is_the_owners_unmarked_once_muted() -> None:
+    # ADR 0056: muted counts as not listened to, the seconds before the mute included.
+    agent, _ = _mic_request(PC_SPEECH, _speech(3, seed=9), muted_after_playing=True)
+
+    assert agent.calls == [(Origin.OWNER_SPEECH, None, "muted", None)]
 
 
 def test_the_owners_own_request_while_pc_audio_plays_stays_theirs_and_is_marked() -> None:
@@ -582,6 +610,41 @@ class Streaming:
 
     def drain(self) -> None:
         pass
+
+
+def test_detaching_the_pc_input_clears_audio_and_leaves_the_microphone_loop_running() -> None:
+    stop = threading.Event()
+    audio = Streaming(_frames(PC_SPEECH))
+    hearing = PcHearing(10.0)
+    pc_mute = PcMute(enabled=False)
+    loop = VoiceLoop(
+        Heard(),
+        Frames([], forever=True),
+        WakeOnMark(),
+        Vad(),
+        Speaker(),
+        AudioConfig(),
+        lambda _samples: "",
+        pc_mute=pc_mute,
+        live_pc=True,
+    )
+    runner = threading.Thread(target=loop.run, args=(stop.is_set,), daemon=True)
+    runner.start()
+    try:
+        loop.set_pc_listener(PcListener(audio, NeverWake(), Vad(), hearing))
+        assert wait_until(lambda: bool(hearing.recall(10)))
+        echo = loop.pc_echo
+        assert echo is not None
+        loop.set_pc_listener(None)
+        assert not hearing.recall(10)
+        assert not echo.snapshot().size
+        assert runner.is_alive()
+        assert not pc_mute.heard_since(None)
+    finally:
+        stop.set()
+        audio.stop.set()
+        loop.set_pc_listener(None)
+        runner.join(5)
 
 
 def test_a_pause_drops_the_pc_audio_kept_for_the_echo_check_at_once() -> None:

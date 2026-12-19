@@ -104,7 +104,67 @@ def read_events(path: Path, via: str = "") -> list[dict[str, Any]]:
 
 def _name(row: Mapping[str, Any]) -> str:
     op = row.get("op")
-    return op if isinstance(op, str) and group_name(op) is not None else OTHER
+    return op if isinstance(op, str) and (op in CLIENT_OPS or group_name(op) is not None) else OTHER
+
+
+CLIENT_OPS = frozenset(
+    {
+        "list_files",
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "workspace_delete",
+        "read_guide",
+        "serve_site",
+        "redact_pdf",
+        "redact_docx",
+        "edit_document",
+        "create_document",
+        "redact_xlsx",
+        "preview_open",
+        "preview_inspect",
+        "preview_interact",
+        "preview_close",
+        "run_command",
+        "todo_write",
+    }
+)
+CATEGORIES = frozenset(
+    {
+        "ok",
+        "failed",
+        "denied",
+        "repeated",
+        "invalid",
+        "stale",
+        "ambiguous",
+        "cancelled",
+        "uncertain",
+        "blocked",
+    }
+)
+
+
+def outcomes(
+    events: Sequence[Mapping[str, Any]], last: int, ops: Sequence[str] = ()
+) -> dict[str, Counter[str]]:
+    """Count each terminal attempt once. Historical events have no attempt ID."""
+    seen: set[str] = set()
+    totals: dict[str, Counter[str]] = {}
+    for row in reversed(events):
+        if row.get("event") != "tool_outcome" or row.get("version") != 1:
+            continue
+        key = row.get("attempt")
+        status = row.get("outcome")
+        name = _name(row)
+        if not isinstance(key, str) or not key or key in seen or (ops and name not in ops):
+            continue
+        if isinstance(status, str) and status in CATEGORIES:
+            seen.add(key)
+            totals.setdefault(name, Counter())[status] += 1
+            if len(seen) >= last:
+                break
+    return totals
 
 
 def _day(row: Mapping[str, Any]) -> str:
@@ -230,7 +290,7 @@ def health_text(health: Health, last: int) -> str:
         return "No tool calls in the log."
     lines = [
         (
-            f"Over the newest {last} calls at most: {health.calls} calls,"
+            f"Historical call health. Over the newest {last} calls at most: {health.calls} calls,"
             f" {_dates(health.first_day, health.last_day)}."
         ),
         f"Target: under {TARGET_RATE:.0%} failed or rejected per tool.",
@@ -300,6 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--latency", action="store_true", help="the voice's timings per spoken request, not tools"
     )
+    parser.add_argument("--outcomes", action="store_true", help="version 1 terminal attempt counts")
     parser.add_argument("--json", action="store_true", help="print one JSON object")
     return parser
 
@@ -312,7 +373,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as exc:
         print(f"audit_stats: {exc.strerror or exc}", file=sys.stderr)
         return EXIT_UNREADABLE
-    if args.latency:
+    totals = outcomes(events, args.last, args.op)
+    if args.outcomes or (totals and not args.latency and not args.json):
+        print(
+            json.dumps(totals)
+            if args.json
+            else "Terminal attempts v1\n"
+            + "\n".join(f"{op} {dict(counts)}" for op, counts in totals.items())
+        )
+    elif args.latency:
         found = latency(events, args.last)
         print(json.dumps(asdict(found)) if args.json else latency_text(found))
     else:

@@ -10,6 +10,8 @@ export const DEFAULT_PREFS: AccessibilityPrefs = {
   relaxedSpacing: false,
   underlineLinks: false,
   notifications: false,
+  timeFormat: "12h",
+  handsFree: false,
 };
 
 export function readPrefs(): AccessibilityPrefs {
@@ -28,6 +30,8 @@ export function readPrefs(): AccessibilityPrefs {
       relaxedSpacing: localStorage.getItem("jarvis-spacing") === "relaxed",
       underlineLinks: localStorage.getItem("jarvis-underline-links") === "always",
       notifications: localStorage.getItem("jarvis-notifications") === "on",
+      timeFormat: localStorage.getItem("jarvis-time-format") === "24h" ? "24h" : "12h",
+      handsFree: localStorage.getItem("jarvis-hands-free") === "on",
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -74,6 +78,8 @@ export function applyPrefs(prefs: AccessibilityPrefs): void {
   syncFlag("spacing", "jarvis-spacing", prefs.relaxedSpacing ? "relaxed" : null);
   syncFlag("underlineLinks", "jarvis-underline-links", prefs.underlineLinks ? "always" : null);
   syncFlag("notifications", "jarvis-notifications", prefs.notifications ? "on" : null);
+  syncFlag("timeFormat", "jarvis-time-format", prefs.timeFormat === "24h" ? "24h" : null);
+  syncFlag("handsFree", "jarvis-hands-free", prefs.handsFree ? "on" : null);
 }
 
 export function nextTheme(current: ThemeMode): ThemeMode {

@@ -12,13 +12,14 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from test_agent import NO_HOOKS, Clock, ScriptedModel
 
-from jarvis import cli, config, logfiles, paths, privacy
+from jarvis import config, logfiles, paths
 from jarvis.agent import Agent
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
-from jarvis.cli import main
 from jarvis.config import Config
 from jarvis.operations import Operation, Registry, Result
+from jarvis_host import cli, privacy
+from jarvis_host.app import no_action_operation
+from jarvis_host.cli import main
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -413,7 +414,8 @@ def test_an_installed_handler_uses_no_cpu_and_starts_nothing_while_idle(root: Pa
     idle_cpu = time.process_time() - started
 
     assert idle_cpu < 0.05
-    assert {t.ident for t in threading.enumerate()} == threads
+    # Nothing new: a thread another test left behind may end meanwhile; the handler started none.
+    assert {t.ident for t in threading.enumerate()} - threads == set()
     handler.close()
 
 
@@ -618,9 +620,9 @@ def test_the_voice_service_s_requests_are_labelled_voice_and_mic(root: Path) -> 
 def _sample(root: Path) -> str:
     """Write four records, two of them in one request, and a file of garbage; return its id."""
     handler = handler_for(root, "run")
-    handler.handle(record("old news", created=at(1, 8, 0, 0, month=7), name="jarvis.voice"))
+    handler.handle(record("old news", created=at(1, 8, 0, 0, month=7), name="jarvis_host.voice"))
     with logfiles.request_labels(channel="voice", source="mic") as labels:
-        handler.handle(record("heard it", created=at(1, 9, 0, 0), name="jarvis.voice"))
+        handler.handle(record("heard it", created=at(1, 9, 0, 0), name="jarvis_host.voice"))
         handler.handle(record("slow", logging.WARNING, created=at(1, 9, 0, 5), name="jarvis.agent"))
         wanted = labels["request"]
     handler.handle(record("broke", logging.ERROR, created=at(1, 9, 0, 9), name="jarvis.agent"))
@@ -771,3 +773,6 @@ def test_the_filters_need_files(capsys: pytest.CaptureFixture[str]) -> None:
 
     assert code == 2
     assert "add --files" in capsys.readouterr().err
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

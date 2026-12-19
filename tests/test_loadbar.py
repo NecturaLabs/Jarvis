@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, override
 
 from waiting import wait_until
 
-from jarvis.loadbar import LoadBar, Stage, render, stage
+from jarvis_host.loadbar import LoadBar, Stage, render, stage
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator

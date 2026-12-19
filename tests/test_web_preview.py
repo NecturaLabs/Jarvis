@@ -13,14 +13,14 @@ from test_web_browser import FakeAgentBrowser, Page
 from test_web_browser import browser_exit as browser_exit  # ruff: ignore[useless-import-alias] - share the autouse fixture
 from waiting import wait_until
 
-from jarvis.app import preview_starter
 from jarvis.config import Config, FilesConfig
 from jarvis.operations import OperationError
-from jarvis.pc.files import Boundary, FileRefusalError
-from jarvis.web import preview
-from jarvis.web.browser import Browser, BrowserError
-from jarvis.web.preview import FolderServer, preview_browser
-from jarvis.web.proxy import EgressProxy
+from jarvis_host.app import preview_starter
+from jarvis_host.pc.files import Boundary, FileRefusalError
+from jarvis_host.web import preview
+from jarvis_host.web.browser import Browser, BrowserError
+from jarvis_host.web.preview import FolderServer, preview_browser
+from jarvis_host.web.proxy import EgressProxy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -489,3 +489,20 @@ def test_workspace_root_preview_allowed_only_when_opted_in(home: Path) -> None:
             assert address.endswith(expected)
         finally:
             session.close()
+
+
+def test_cloud_preview_never_serves_a_mixed_build(home: Path) -> None:
+    folder = home / "Documents" / "site"
+    server = FolderServer(folder, _boundary(home), allow_workspace_root=True)
+    server.start()
+    try:
+        assert server.read("/css/a.css") == b"h1{}"
+        (folder / "css/a.css").write_bytes(b"new")
+        (folder / "new.js").write_bytes(b"new")
+        assert server.read("/css/a.css") is None
+        assert server.read("/new.js") is None
+        assert server.read("/out.txt") is None
+        assert server.read("/.env") is None
+        assert server.read("/id_rsa") is None
+    finally:
+        server.stop()

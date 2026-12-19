@@ -12,7 +12,7 @@ from jarvis.operations import (
     Result,
     validate_args,
 )
-from jarvis.pc.volume import SINK, VolumeOps
+from jarvis_host.pc.volume import SINK, VolumeOps
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

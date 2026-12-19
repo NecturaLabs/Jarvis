@@ -3,12 +3,15 @@
 import json
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 
-from jarvis import cli, cliout, config
-from jarvis.cli import doctor as cli_doctor
-from jarvis.cli import main
-from jarvis.cli import settings as cli_settings
+from jarvis import cliout, config
+from jarvis.model import StrataModel
+from jarvis_host import cli
+from jarvis_host.cli import doctor as cli_doctor
+from jarvis_host.cli import main, performance, status
+from jarvis_host.cli import settings as cli_settings
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -57,7 +60,13 @@ def test_the_agent_flag_works_before_or_after_the_command(
     assert main(argv) == 0
 
     answer = _answer(capsys)
-    assert answer == {"command": "speed", "ok": True, "exit": 0, "speech_speed": 1.0}
+    assert answer == {
+        "command": "speed",
+        "ok": True,
+        "exit": 0,
+        "speech_speed": 1.0,
+        "default": 1.0,
+    }
 
 
 def test_the_environment_asks_for_the_agent_format_once_for_every_command(
@@ -68,7 +77,13 @@ def test_the_environment_asks_for_the_agent_format_once_for_every_command(
     assert main(["speed"]) == 0
 
     answer = _answer(capsys)
-    assert answer == {"command": "speed", "ok": True, "exit": 0, "speech_speed": 1.0}
+    assert answer == {
+        "command": "speed",
+        "ok": True,
+        "exit": 0,
+        "speech_speed": 1.0,
+        "default": 1.0,
+    }
 
 
 def test_people_get_text_without_the_flag(capsys: pytest.CaptureFixture[str]) -> None:
@@ -114,8 +129,8 @@ def test_a_failed_command_says_so_and_carries_its_errors(
 
 @pytest.mark.parametrize(
     "argv",
-    [["acp"], ["chat"], ["logs"], ["run"], ["spotify-login"], ["forget", "--everything"]],
-    ids=["acp", "chat", "logs", "run", "spotify-login", "forget"],
+    [["acp"], ["-p", "hello"], ["logs"], ["run"], ["spotify-login"], ["forget", "--everything"]],
+    ids=["acp", "print", "logs", "run", "spotify-login", "forget"],
 )
 def test_an_interactive_command_refuses_the_agent_format(
     argv: list[str], capsys: pytest.CaptureFixture[str]
@@ -157,3 +172,85 @@ def test_a_command_that_crashes_still_answers_with_its_traceback(
     answer = _answer(capsys)
     assert answer["ok"] is False
     assert any("RuntimeError: the config could not be read" in line for line in answer["errors"])
+
+
+def test_voice_marks_the_current_voice_and_the_default_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["--agent", "voice"]) == 0
+
+    voices = _answer(capsys)["voices"]
+    assert isinstance(voices, list)
+    defaults = [v["id"] for v in voices if v["default"]]
+    assert defaults == ["af_heart"]  # config's own default, `kokoro:af_heart`
+    assert [v["id"] for v in voices if v["current"]] == ["af_heart"]
+
+
+def test_performance_reports_only_measurements_on_request(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: list[str] = []
+
+    def metrics(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.path}")
+        return httpx.Response(
+            200,
+            json={
+                "engine": {"max_context": 8192, "drafting": "mtp"},
+                "requests": [
+                    {
+                        "prompt": "private request",
+                        "first_engine_token_s": 0.25,
+                        "prompt_tokens": 100,
+                        "reused": 80,
+                        "output_tokens": 10,
+                        "decode_ms": 200,
+                        "prompt_ms": 40,
+                        "drafts_offered": 8,
+                        "drafts_accepted": 6,
+                    }
+                ],
+                "hardware": {"ram_used": 4 * 2**30, "gpu_mem_used": 2**30},
+            },
+        )
+
+    client = StrataModel(
+        config.ModelConfig(base_url=config.Config().model_base_url()),
+        "",
+        transport=httpx.MockTransport(metrics),
+    )
+    monkeypatch.setattr(status, "strata_client", lambda _cfg: client)
+    monkeypatch.setattr(
+        status.control, "send", lambda _: {"ok": True, "state": "idle", "model": "loaded"}
+    )
+    assert main(["status", "--agent"]) == 0
+    assert "performance" not in _answer(capsys)
+    assert not seen
+    assert main(["status", "--performance", "--agent"]) == 0
+    answer = _answer(capsys)
+    assert seen == ["GET /metrics"]
+    perf = answer["performance"]
+    assert "private request" not in json.dumps(answer)
+    assert perf["context"] == 8192
+    assert perf["first_token_ms"] == 250
+    assert perf["reuse_percent"] == 80
+    assert perf["draft_acceptance_percent"] == 75
+    assert perf["tokens_per_second"] == 50
+    assert perf["ram_mib"] == 4096
+    assert perf["vram_mib"] == 1024
+
+
+def test_performance_omits_bad_metrics_and_distinguishes_zero_from_missing() -> None:
+    data = performance.snapshot(
+        {
+            "engine": {"drafting": ["private"], "max_context": True},
+            "requests": [{"prompt_tokens": 0, "reused": 0, "decode_ms": -1, "output_tokens": 9}],
+        }
+    )
+    assert data["drafting"] is None
+    assert data["context"] is None
+    assert data["reused_tokens"] == 0
+    assert data["reuse_percent"] is None
+    assert data["tokens_per_second"] is None
+    assert all(value is None for value in performance.snapshot({}).values())
+    assert "private" not in " ".join(performance.lines(data))

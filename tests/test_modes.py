@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING, cast, override
 import pytest
 from strata_fixture import engine_run_config, install_engine, touch
 
-from jarvis import modes, paths, services
+from jarvis import paths, posixutil
 from jarvis.config import CodingConfig, Config, StrataConfig
+from jarvis_host import modes, services
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -40,6 +41,9 @@ def _coding_run_config(tmp_path: Path) -> Path:
 
 
 def _config(tmp_path: Path, *, own_model: bool = True, **coding: object) -> Config:
+    # Coding mode's own sizes unless a test names them: these tests are about what it overrides
+    # and what it leaves to [strata] (CodingConfig's shipped values have a test of their own).
+    coding = {"context": 65536, "vram_reserve_mib": 0, "memory_max": "", **coding}
     install_engine(tmp_path / "components")
     strata: dict[str, object] = {
         "home": tmp_path / "strata-home",
@@ -147,7 +151,7 @@ def test_coding_mode_lays_its_limits_over_the_chat_and_keeps_the_rest(tmp_path: 
     coding = modes.effective(cfg, "coding")
 
     assert coding.chat.reply_tokens == 8192
-    assert coding.chat.max_steps == 60
+    assert coding.chat.max_steps == 20000  # time is the ceiling of a long run
     assert coding.chat.thinking == "medium"
     assert coding.chat.thinking_max == cfg.chat.thinking_max  # unset there: the chat's own
     assert coding.chat.resume == cfg.chat.resume
@@ -157,6 +161,7 @@ def test_coding_mode_lays_its_limits_over_the_chat_and_keeps_the_rest(tmp_path: 
     assert coding.strata.vram_reserve_mib == 12000  # unset in [coding]: [strata]'s
     assert coding.chat.thinking_tokens == 2048
     assert coding.model.temperature is None  # the model's own sampling, from its card
+    assert coding.model.thinking_temperature == "model"
     assert coding.model.request_timeout_s == pytest.approx(600.0)
     assert cfg.model.request_timeout_s == pytest.approx(120.0)
 
@@ -198,13 +203,22 @@ def test_what_the_owner_sets_for_coding_mode_wins(tmp_path: Path) -> None:
     assert coding.chat.max_steps == cfg.chat.max_steps
     assert coding.chat.thinking_max == "high"
     assert coding.model.temperature == pytest.approx(0.6)
+    assert coding.model.thinking_temperature == pytest.approx(0.6)  # #159: thinking calls too
     assert coding.strata.vram_reserve_mib == 4000
     assert coding.strata.memory_max == "30G"
     assert coding.files.write_roots == [*cfg.files.write_roots, "~/code"]
 
 
+def test_coding_mode_ships_its_own_context_reserve_memory_and_chat_memory() -> None:
+    coding = CodingConfig()
+
+    assert coding.context == 49152
+    assert (coding.vram_reserve_mib, coding.memory_max) == (4096, "44G")
+    assert coding.chat.memory_tokens == 40000
+
+
 def test_coding_mode_keeps_the_chat_memory_unless_it_sets_its_own(tmp_path: Path) -> None:
-    cfg = _config(tmp_path).model_copy(
+    cfg = _config(tmp_path, chat={"memory_tokens": None}).model_copy(
         update={"chat": Config().chat.model_copy(update={"memory_tokens": 24000})}
     )
 
@@ -553,7 +567,7 @@ def test_a_model_that_was_not_in_memory_is_not_loaded_on_the_way_back(tmp_path: 
 
 
 def test_coding_mode_on_the_same_model_and_context_needs_no_restart(tmp_path: Path) -> None:
-    cfg = _config(tmp_path, own_model=False, context=49152, reasoning_budget_tokens=512)
+    cfg = _config(tmp_path, own_model=False, context=49152, reasoning_budget_tokens=4096)
     _installed(cfg)
     units = _Units()
     said: list[str] = []
@@ -563,6 +577,20 @@ def test_coding_mode_on_the_same_model_and_context_needs_no_restart(tmp_path: Pa
     assert (done.changed, done.restarted) == (True, False)
     assert units.restarts == 0
     assert said == ["Switching to coding mode."]
+    assert modes.current() == "coding"
+
+
+def test_differing_reasoning_budget_alone_needs_no_strata_restart(tmp_path: Path) -> None:
+    cfg = _config(tmp_path, own_model=False, context=49152, reasoning_budget_tokens=12288)
+    _installed(cfg)
+    units = _Units()
+    switcher = _switcher(cfg, units, _Server(), _Audit())
+
+    assert not switcher.needs_restart("coding")
+    done = switcher.switch("coding", "owner")
+
+    assert (done.changed, done.restarted) == (True, False)
+    assert units.restarts == 0
     assert modes.current() == "coding"
 
 
@@ -698,7 +726,8 @@ def test_a_mark_that_cannot_be_taken_leaves_no_file_open(
 
     monkeypatch.setattr(os, "close", close)
     monkeypatch.setattr(modes, "_open_lock", open_lock)
-    monkeypatch.setattr(modes.fcntl, "flock", refuse)
+    assert posixutil.fcntl is not None
+    monkeypatch.setattr(posixutil.fcntl, "flock", refuse)
     mark = modes.Answering()
 
     with pytest.raises(OSError, match="no lock to be had"), mark:

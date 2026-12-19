@@ -6,15 +6,15 @@ import pytest
 from scripted_model import ScriptedModel, call, say
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import (
-    channel_limits,
-    channel_registry,
-    offered_registry,
-)
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import ArgumentError, OperationError, Registry, validate_args
 from jarvis.todos import MAX_ITEMS, Status, Todo, TodoList, operation, progress
+from jarvis_host.app import (
+    channel_limits,
+    channel_registry,
+    offered_registry,
+)
 
 if TYPE_CHECKING:
     from jarvis.operations import Result

@@ -22,7 +22,7 @@ const LANG_LABELS: Record<string, string> = {
   c: "C", h: "C", cpp: "C++", cxx: "C++", cc: "C++", hpp: "C++", hh: "C++",
   java: "Java", kt: "Kotlin", kotlin: "Kotlin", cs: "C#", swift: "Swift", zig: "Zig",
   rb: "Ruby", ruby: "Ruby", php: "PHP", lua: "Lua",
-  makefile: "Makefile", dockerfile: "Dockerfile",
+  makefile: "Makefile", dockerfile: "Dockerfile", docker: "Dockerfile",
   md: "Markdown", mdx: "MDX", markdown: "Markdown",
   tex: "LaTeX", latex: "LaTeX",
   csv: "CSV", tsv: "TSV",
@@ -85,18 +85,39 @@ const NO_LINE_NUMBER_LANGS = new Set([
   "tsv",
 ]);
 
-const BOX_DRAWING_RE = /[┌┐└┘├┤┬┴┼─│═║╔╗╚╝╠╣╦╩╬╭╮╯╰▲▼◀▶→←↑↓]/;
+const BOX_DRAWING_RE = /[┌┐└┘├┤┬┴┼─│═║╔╗╚╝╠╣╦╩╬╭╮╯╰▲▼◀▶→←↑↓█▇▆▅▄▃▂▁▉▊▋▌▍▎▏░▒▓]/;
+
+const SHELL_LANGS = new Set([
+  "sh", "bash", "zsh", "fish", "shell", "console", "shell-session", "ps1", "powershell", "pwsh",
+]);
+/** Shell snippets up to this long are commands to copy, not code to point into. */
+const SHORT_SHELL_LINES = 8;
+
+const ASCII_BOX_EDGE_RE = /\+[-=]{2,}\+/;
+/** A bare connector (`|`, `v`, `^`), or a line framed by bars. A shell pipe continuation is neither. */
+const ASCII_BARS_RE = /^\s*(?:\|(?:.*\|)?|[|v^](?:\s+[|v^])*)\s*$/;
+const ASCII_TREE_RE = /^\s*(?:\|\s*)*(?:\|--|`--|\+--)\s/;
+/** An arrow with something before it (`==> Building` in a log has nothing), or a long leading one. */
+const ASCII_ARROW_RE = /\S.*(?:-{2,}>|<-{2,}|={2,}>|<={2,})|^\s*(?:<-{2,}|<={2,}|-{3,}>)/;
+
+function isAsciiArtLine(line: string): boolean {
+  return (
+    ASCII_BOX_EDGE_RE.test(line) ||
+    ASCII_BARS_RE.test(line) ||
+    ASCII_TREE_RE.test(line) ||
+    (!line.includes("<!--") && ASCII_ARROW_RE.test(line))
+  );
+}
 
 export function isDiagramCodeBlock(lang: string, code: string): boolean {
   const key = String(lang || "").trim().toLowerCase();
   if (key === "ascii" || key === "diagram" || key === "tree") return true;
   if (!key || key === "txt" || key === "text" || key === "plain") {
-    const lines = String(code || "").split("\n");
-    let boxLines = 0;
-    for (const line of lines) {
-      if (BOX_DRAWING_RE.test(line)) boxLines++;
-      if (boxLines >= 2) return true;
-    }
+    const lines = String(code || "").split("\n").filter((line) => line.trim());
+    if (lines.filter((line) => BOX_DRAWING_RE.test(line)).length >= 2) return true;
+    // ASCII punctuation is common in ordinary output, so art has to make up half the block.
+    const artLines = lines.filter(isAsciiArtLine).length;
+    return artLines >= 2 && artLines * 2 >= lines.length;
   }
   return false;
 }
@@ -108,6 +129,7 @@ export function shouldShowLineNumbers(
 ): boolean {
   if (isDiagram || lineCount < 3) return false;
   const key = String(lang || "").trim().toLowerCase();
+  if (SHELL_LANGS.has(key) && lineCount <= SHORT_SHELL_LINES) return false;
   return !NO_LINE_NUMBER_LANGS.has(key);
 }
 
@@ -174,7 +196,7 @@ function langFamily(lang: string): string {
   const l = String(lang || "").trim().toLowerCase();
   if (l === "py" || l === "python" || l === "pyi") return "python";
   if (["js", "javascript", "mjs", "cjs", "ts", "typescript", "mts", "cts", "tsx", "jsx"].includes(l)) return "js";
-  if (["sh", "bash", "zsh", "fish", "shell", "dockerfile", "makefile", "ps1", "powershell", "pwsh"].includes(l)) return "bash";
+  if (["sh", "bash", "zsh", "fish", "shell", "makefile", "ps1", "powershell", "pwsh"].includes(l)) return "bash";
   if (["sql", "sqlite", "postgres", "postgresql"].includes(l)) return "sql";
   if (l === "json" || l === "jsonc" || l === "jsonl" || l === "chart") return "json";
   if (["html", "htm", "xml", "svg", "vue", "svelte"].includes(l)) return "html";
@@ -393,7 +415,36 @@ function tokenizeLine(
   return out;
 }
 
+const DOCKER_INSTRUCTION =
+  /^(\s*)(FROM|RUN|CMD|COPY|ENV|WORKDIR|EXPOSE|ENTRYPOINT|ARG|ADD|LABEL|USER|VOLUME|HEALTHCHECK|ONBUILD|SHELL|STOPSIGNAL|MAINTAINER)(?=\s|$)/i;
+/** The instructions whose arguments are shell commands. */
+const DOCKER_SHELL = new Set(["RUN", "CMD", "ENTRYPOINT"]);
+
+/** Instructions open a Dockerfile line; the rest of it, and continued lines, read as shell. */
+function highlightDockerfile(code: string): HighlightToken[][] {
+  const state: { current: MultilineState } = { current: null };
+  let continued = false;
+  return code.split("\n").map((line) => {
+    const match = continued ? null : line.match(DOCKER_INSTRUCTION);
+    continued = /\\\s*$/.test(line) || (continued && /^\s*#/.test(line));
+    if (!match) return tokenizeLine(line, "bash", state);
+    const [opening, indent, instruction] = match;
+    const rest = line.slice(opening.length);
+    let args = rest ? tokenizeLine(rest, "bash", state) : [];
+    if (!DOCKER_SHELL.has(instruction.toUpperCase())) {
+      // An image name or a path is not a command: keep strings, variables, flags and comments.
+      args = args.map((t) => {
+        if (t.text === "AS" || t.text === "CMD") return { cls: "kw", text: t.text };
+        return t.cls === "kw" || (t.cls === "fn" && !t.text.startsWith("--")) ? { text: t.text } : t;
+      });
+    }
+    return [...(indent ? [{ text: indent }] : []), { cls: "kw", text: instruction }, ...args];
+  });
+}
+
 export function highlightLines(code: string, lang: string): HighlightToken[][] {
+  const key = String(lang || "").trim().toLowerCase();
+  if (key === "dockerfile" || key === "docker") return highlightDockerfile(String(code || ""));
   const family = langFamily(lang);
   const state: { current: MultilineState } = { current: null };
   return String(code || "").split("\n").map((line) => tokenizeLine(line, family, state));

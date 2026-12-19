@@ -16,10 +16,10 @@ import pytest
 from test_agent import Clock, Counter
 
 from jarvis.agent import Agent, Hooks
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.model import Delta, Thinking
 from jarvis.operations import Registry
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -115,7 +115,7 @@ class TimedModel:
         self.ended.append(self.clock.now - START)
         return written.message
 
-    def is_loaded(self) -> bool | None:  # ruff: ignore[no-self-use] - the ChatModel protocol
+    def is_loaded(self) -> bool | None:  # ruff: ignore[unused-self] - the ChatModel protocol
         return True
 
 

@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from jarvis import paths
-from jarvis.audio import RATE, write_wav
+from jarvis_host.audio import RATE, write_wav
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -252,7 +252,7 @@ def export(
 def speech_to_text() -> Callable[[NDArray[np.int16]], str]:
     """Return Jarvis's own speech-to-text with the owner's settings, written to its own file."""
     from jarvis import config  # ruff: ignore[import-outside-top-level] - only `--asr-filter` needs it
-    from jarvis.cli.run import transcribers  # ruff: ignore[import-outside-top-level] - only `--asr-filter` needs it
+    from jarvis_host.cli.run import transcribers  # ruff: ignore[import-outside-top-level] - only `--asr-filter` needs it
 
     return transcribers(config.load(), str, settings_file="voxtype-library.toml")[1]
 

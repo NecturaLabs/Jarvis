@@ -1,7 +1,9 @@
 """Verified Discord identities and independent browser chats."""
 
 import base64
+import contextlib
 import hashlib
+import io
 import json
 import threading
 import time
@@ -14,12 +16,29 @@ import pytest
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
-from jarvis.webchat.chat import ChatBusyError, ChatService
-from jarvis.webchat.store import Chats
+from jarvis_host.media import watch
+from jarvis_host.webchat import worker as worker_module
+from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
+from jarvis_host.webchat.chat import ChatBusyError, ChatService
+from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
+
+
+pytestmark = pytest.mark.usefixtures("model_turns_granted")
+
+
+@pytest.fixture
+def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Grant each model call its turn at once, as the server does with nobody else waiting."""
+
+    @contextlib.contextmanager
+    def granted(_turns: object) -> Generator[None]:
+        yield
+
+    monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
 def test_jarvis_sends_its_identity_and_the_actual_strata_model(tmp_path: Path) -> None:
@@ -252,8 +271,8 @@ def test_chat_data_and_active_requests_are_bound_to_the_profile(tmp_path: Path) 
             pytest.fail("The same profile got two simultaneous replies.")
 
 
-def test_coding_uses_the_same_model_with_coding_only_shell_and_skill() -> None:
-    from jarvis.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
+def test_coding_uses_the_same_model_with_workspace_shell_available_in_both_modes() -> None:
+    from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
 
     payloads: list[dict[str, object]] = []
 
@@ -272,23 +291,27 @@ def test_coding_uses_the_same_model_with_coding_only_shell_and_skill() -> None:
         transport=httpx.MockTransport(model_reply),
     )
     answer(model, [], "Explain this idea.", lambda _text: None, workspace_shell=True)
-    answer(model, [], "Build a program.", lambda _text: None, workspace_shell=True, coding=True)
+    answer(model, [], "Build a program.", lambda _text: None, workspace_shell=True, mode="coding")
     regular, coding = payloads
     assert regular["model"] == coding["model"] == "alias"
-    assert "run_command" not in str(regular["tools"])
+    assert "run_command" in str(regular["tools"])
     assert "run_command" in str(coding["tools"])
     assert "web_search" in str(coding["tools"])
     assert "coding-workspace" in str(coding["messages"])
-    assert "coding-workspace" not in str(regular["messages"])
+    assert "coding-workspace" in str(regular["messages"])
+    assert "  - rea:" in str(coding["messages"])
+    assert "  - rea:" in str(regular["messages"])
     assert "pc_power" not in str(coding["tools"])
-    assert "switch_model" not in str(coding["tools"])
+    # Jarvis switches a chat's mode itself: into coding mode from normal, and back out of it.
+    assert '"enum": ["coding"]' in json.dumps(regular["tools"])
+    assert '"enum": ["normal"]' in json.dumps(coding["tools"])
 
 
 def test_spotify_flow_binds_to_the_signed_in_profile(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jarvis.webchat import profile  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat import profile  # ruff: ignore[import-outside-top-level]
 
     store = AuthStore(tmp_path / "access.sqlite3")
     link = profile.SpotifyLink("fixture", store)
@@ -316,7 +339,7 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
 
 
 def test_the_worker_distinguishes_the_browser_audience_without_changing_tools() -> None:
-    from jarvis.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
 
     payloads: list[dict[str, object]] = []
 
@@ -345,8 +368,8 @@ def test_the_worker_distinguishes_the_browser_audience_without_changing_tools() 
 
 def test_web_file_guide_names_only_the_workspace() -> None:
     from jarvis import config as cfg_mod  # ruff: ignore[import-outside-top-level]
-    from jarvis.skills import values_for  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.worker import web_files  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.skills import values_for  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import web_files  # ruff: ignore[import-outside-top-level]
 
     owner = cfg_mod.Config()
     web = owner.model_copy(update={"files": web_files(owner.files)})
@@ -359,10 +382,10 @@ def test_web_file_guide_names_only_the_workspace() -> None:
 def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jarvis import app as app_mod  # ruff: ignore[import-outside-top-level]
-    from jarvis.web.browser import Browser  # ruff: ignore[import-outside-top-level]
-    from jarvis.web.ops import Found  # ruff: ignore[import-outside-top-level]
-    from jarvis.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
+    from jarvis_host import app as app_mod  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.web.browser import Browser  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.web.ops import Found  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.worker import answer  # ruff: ignore[import-outside-top-level]
 
     fake_ab = tmp_path / "agent-browser"
     fake_ab.write_text("binary")
@@ -406,7 +429,7 @@ def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
 
     coding_tools: list[str] = []
     seen_tools.clear()
-    answer(model, [], "Build a page", lambda _text: None, found=found, coding=True)
+    answer(model, [], "Build a page", lambda _text: None, found=found, mode="coding")
     coding_tools.extend(seen_tools)
     assert {"browser_open", "browser_preview", "browser_act", "browser_screenshot"} <= set(
         coding_tools
@@ -416,7 +439,7 @@ def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
 def test_worker_prompt_and_tool_surface_are_container_scoped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jarvis.webchat import worker as worker_mod  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat import worker as worker_mod  # ruff: ignore[import-outside-top-level]
 
     ws = tmp_path / "workspace"
     ws.mkdir(mode=0o700)
@@ -448,7 +471,7 @@ def test_worker_prompt_and_tool_surface_are_container_scoped(
         transport=httpx.MockTransport(model_reply),
     )
     worker_mod.answer(model, [], "Hi", lambda _text: None)
-    worker_mod.answer(model, [], "Build", lambda _text: None, workspace_shell=True, coding=True)
+    worker_mod.answer(model, [], "Build", lambda _text: None, workspace_shell=True, mode="coding")
     normal, coding = payloads
     tools_list = cast("list[dict[str, dict[str, object]]]", normal["tools"])
     normal_tools = {str(t["function"]["name"]) for t in tools_list}
@@ -464,3 +487,161 @@ def test_worker_prompt_and_tool_surface_are_container_scoped(
     assert "(never ~/)" in str(list_dir)
     coding_system = cast("list[dict[str, str]]", coding["messages"])[0]["content"]
     assert "Before finalizing, run the project's check" in coding_system
+
+
+def test_the_worker_marks_no_pinned_prefix_so_idle_chats_can_be_evicted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from jarvis_host.webchat import worker  # ruff: ignore[import-outside-top-level]
+
+    used: list[StrataModel] = []
+
+    def fake_answer(model: StrataModel, *_args: object, **_kwargs: object) -> str:
+        used.append(model)
+        return "hello"
+
+    request: dict[str, object] = {"model": ModelConfig().model_dump(mode="json"), "key": "k"}
+    request |= {"history": [], "words": "hi", "shell": False}
+    monkeypatch.setattr(worker, "answer", fake_answer)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))
+
+    monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
+    worker.main()
+
+    assert [model.pin_prefix for model in used] == [False]
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"done": "hello"}
+
+
+def _linked_tester(store: AuthStore) -> tuple[Identity, Identity, str, str]:
+    """A tester approved by Discord ID and Google email, the two sign-ins linked."""
+    discord = Identity("1200", "Discord name", "https://cdn.example/d.png", email="d@example.com")
+    google = Identity(
+        "google:" + "a" * 64, "Google name", "https://lh3.example/g", email="g@example.com"
+    )
+    store.allow_discord(discord.principal, permitted=True)
+    discord_cookie = store.grant(discord)
+    assert discord_cookie is not None
+    assert store.link(hashlib.sha256(discord_cookie.encode()).hexdigest(), google)
+    store.approve_entry("google", google.email)
+    google_cookie = store.grant(google)
+    assert google_cookie is not None
+    return discord, google, discord_cookie, google_cookie
+
+
+def test_whitelist_lists_a_person_with_linked_sign_ins_once(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    _linked_tester(store)
+    store.approve_entry("google", "pending@example.com")
+    store.allow_discord("3300", permitted=True)
+
+    entries = store.list_access()
+    assert len(entries) == 3
+    (person,) = [e for e in entries if e["active"]]
+    assert person["label"] == "Google name"
+    assert person["avatar"] == "https://lh3.example/g"
+    assert person["linked_providers"] == ["discord", "google"]
+    approvals = person["approvals"]
+    assert isinstance(approvals, list)
+    assert [a["provider"] for a in approvals] == ["google", "discord"]
+    assert approvals[1]["id"] == "1200"
+    assert approvals[0]["id"] == hashlib.sha256(b"g@example.com").hexdigest()
+    assert (person["provider"], person["id"]) == ("google", approvals[0]["id"])
+
+
+def test_whitelist_merges_separate_profiles_that_share_one_email(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    email = "tester@example.com"
+    store.allow(email, permitted=True)
+    store.allow_discord("1200", permitted=True)
+    assert store.grant(Identity("1200", "Discord user", email=email)) is not None
+    assert store.grant(Identity("google:" + "a" * 64, "Google user", email=email)) is not None
+
+    (person,) = store.list_access()
+    assert person["linked_providers"] == ["discord", "google"]
+    assert len(person["approvals"]) == 2  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize("by", ["google", "discord"])
+def test_revoking_a_person_removes_every_approval_and_sign_in(tmp_path: Path, by: str) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    discord, google, discord_cookie, google_cookie = _linked_tester(store)
+    other = Identity("3300", "Other", email="o@example.com")
+    store.allow_discord(other.principal, permitted=True)
+    other_cookie = store.grant(other)
+    assert other_cookie is not None
+
+    target = "G@example.com" if by == "google" else discord.principal
+    stopped = store.revoke_entry(by, target)
+
+    assert stopped == [discord.profile]
+    assert store.session(discord_cookie) is None
+    assert store.session(google_cookie) is None
+    assert store.grant(discord) is None
+    assert store.grant(google) is None
+    assert store.session(other_cookie) is not None
+    assert [e["id"] for e in store.list_access()] == [other.principal]
+
+
+def test_revoking_a_person_keeps_owners_and_the_caller(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    discord, _google, discord_cookie, _ = _linked_tester(store)
+    with pytest.raises(PermissionError):
+        store.revoke_entry("google", "g@example.com", caller_profile=discord.profile)
+    store.allow_discord("1200", permitted=True, owner=True)
+    with pytest.raises(PermissionError):
+        store.revoke_entry("google", "g@example.com")
+    with pytest.raises(LookupError):
+        store.revoke_entry("discord", "999")
+    assert store.session(discord_cookie) is not None
+
+
+def test_revoking_a_person_ends_a_linked_sign_in_that_was_never_approved(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    discord = Identity("1200", "Discord name", email="d@example.com")
+    google = Identity("google:" + "a" * 64, "Google name", email="g@example.com")
+    store.allow_discord(discord.principal, permitted=True)
+    discord_cookie = store.grant(discord)
+    assert discord_cookie is not None
+    assert store.link(hashlib.sha256(discord_cookie.encode()).hexdigest(), google)
+    google_cookie = store.grant(google)
+    assert google_cookie is not None
+    (person,) = store.list_access()
+    assert person["linked_providers"] == ["discord", "google"]
+
+    store.revoke_entry("discord", discord.principal)
+
+    assert store.session(google_cookie) is None
+    assert store.grant(google) is None
+    assert store.list_access() == []
+
+
+def test_a_discord_email_change_onto_an_approved_email_joins_that_person(tmp_path: Path) -> None:
+    store = AuthStore(tmp_path / "access.sqlite3")
+    discord = Identity("1200", "Discord name", email="old@example.com")
+    store.allow_discord(discord.principal, permitted=True)
+    assert store.grant(discord) is not None
+    store.approve_entry("google", "shared@example.com")
+    google = Identity("google:" + "a" * 64, "Google name", email="shared@example.com")
+    assert store.grant(google) is not None
+    assert len(store.list_access()) == 2
+
+    assert store.grant(replace(discord, email="shared@example.com")) is not None
+
+    (person,) = store.list_access()
+    assert len(person["approvals"]) == 2  # ty: ignore[invalid-argument-type]
+    store.revoke_entry("discord", discord.principal)
+    assert store.grant(google) is None
+    assert store.list_access() == []
+
+
+def test_saved_chat_shows_one_verification_without_changing_history(tmp_path: Path) -> None:
+    chats = Chats(tmp_path / "profile" / "chat.sqlite3")
+    note = "**Verification** A command failed or stopped. See Steps for details."
+    chats.add("a", "Check", note, f"{note}\n\nCheck exited 1.\n\n{note}", 1)
+    shown = chats.get("a", with_images=True)
+    assert shown is not None
+    assert shown[1][0]["content"] == note
+    assert str(shown[1][1]["content"]).count(note) == 1
+    model = chats.get("a", with_memory=True)
+    assert model is not None
+    assert model[1][1]["content"] == "Check exited 1."

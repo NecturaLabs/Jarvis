@@ -1,7 +1,6 @@
 """`jarvis uninstall` and the install record, in a throw-away home with a fake `systemctl`."""
 
 import json
-import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,11 +8,12 @@ from types import SimpleNamespace
 import pytest
 from strata_fixture import engine_run_config, install_engine
 
-from jarvis import config, installed, paths, services, update
-from jarvis.cli import main
-from jarvis.cli import setup as cli_setup
-from jarvis.cli import uninstall as cli_uninstall
-from jarvis.cli import units as cli_units
+from jarvis import config, paths
+from jarvis_host import installed, services, update
+from jarvis_host.cli import main
+from jarvis_host.cli import setup as cli_setup
+from jarvis_host.cli import uninstall as cli_uninstall
+from jarvis_host.cli import units as cli_units
 
 STRATA = services.STRATA_UNIT
 VOICE = services.JARVIS_UNIT
@@ -80,10 +80,10 @@ class Install:
         _touch(self.checkout / "README.md")
         self.venv = self.checkout / ".venv"
         _touch(self.venv / "pyvenv.cfg", "home = /usr/bin\n")
-        _touch(self.venv / "bin" / "jarvis", "#!/bin/sh\n")
+        _touch(self.venv / "bin" / "jarvisctl", "#!/bin/sh\n")
         self.link = installed.link_file()
         self.link.parent.mkdir(parents=True)
-        self.link.symlink_to(self.venv / "bin" / "jarvis")
+        self.link.symlink_to(self.venv / "bin" / "jarvisctl")
         for unit in (STRATA, VOICE):
             _touch(self.units / unit, "[Service]\n")
         self.models = paths.state_dir() / "models"
@@ -345,21 +345,6 @@ def test_a_unit_that_will_not_stop_leaves_everything_in_place(
     assert "could not remove jarvis-strata.service" in capsys.readouterr().out
 
 
-def test_an_open_chat_window_stops_the_uninstall(systemd: FakeSystemd) -> None:
-    del systemd
-    home = Install()
-    from jarvis.cli.frontends import chat_window_lock  # ruff: ignore[import-outside-top-level] - only this test
-
-    lock = chat_window_lock()
-    assert lock is not None
-    try:
-        before = home.files() - {paths.state_dir() / "chat-window.lock"}
-        assert _uninstall("--yes") == 2
-        assert home.files() - {paths.state_dir() / "chat-window.lock"} == before
-    finally:
-        os.close(lock)
-
-
 def test_an_agent_sees_what_would_go_and_must_give_yes(
     systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -401,7 +386,7 @@ def test_setup_records_its_units_the_model_folder_it_made_and_the_installers_fil
     assert models.is_dir()
     assert record.venv == Path(sys.prefix)
     assert record.link == installed.link_file()
-    assert installed.link_file().readlink() == Path(sys.prefix) / "bin" / "jarvis"
+    assert installed.link_file().readlink() == Path(sys.prefix) / "bin" / "jarvisctl"
     first = installed.record_file().read_text(encoding="utf-8")
 
     assert main(["setup", "--from-installer"]) == 0  # a second run adds nothing
@@ -468,3 +453,6 @@ def test_a_record_that_is_not_the_owners_private_file_is_not_trusted(
     assert "the known names are used instead" in out
     assert not (home.units / VOICE).exists()
     assert home.link.is_symlink()  # the link is only removed on the record's word
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

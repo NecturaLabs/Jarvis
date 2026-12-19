@@ -249,7 +249,7 @@ def steps(job: Mapping) -> list[Mapping]:
 
 # The invariants: each takes a workflow's file name and text, and returns its problems.
 
-HOSTED_RUNNER = re.compile(r"ubuntu-[0-9a-z][0-9a-z.-]*")
+HOSTED_RUNNER = re.compile(r"(?:ubuntu|macos|windows)-[0-9a-z][0-9a-z.-]*")
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}")
 VERSION_COMMENT = re.compile(r"v\d+(?:\.\d+)*(?:\s|$)")
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
@@ -270,7 +270,9 @@ def runner_problems(name: str, text: str) -> list[str]:
         if isinstance(node, Scalar) and HOSTED_RUNNER.fullmatch(unquote(node.text)):
             continue
         line = job.key_lines.get("runs-on", job.line)
-        problems.append(f"{name}:{line}: job {job_id}: runs-on is not one literal ubuntu-* label")
+        problems.append(
+            f"{name}:{line}: job {job_id}: runs-on is not one literal GitHub-hosted runner label"
+        )
     return problems
 
 
@@ -492,7 +494,7 @@ def test_a_job_level_permissions_block_does_not_stand_in_for_the_top_level() -> 
     assert len(permission_problems("bad.yml", text)) == 1
 
 
-# Invariant 2: every job runs on a GitHub-hosted Ubuntu label.
+# Invariant 2: every job runs on a literal GitHub-hosted runner label (never self-hosted).
 
 
 @pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
@@ -505,13 +507,13 @@ def test_every_job_runs_on_a_github_hosted_label(path: Path) -> None:
     [
         "runs-on: self-hosted",
         "runs-on: [self-hosted, linux]",
-        "runs-on: windows-latest",
+        "runs-on: custom-runner",
         "runs-on: ${{ matrix.os }}",
         "runs-on:\n      group: my-runners",
         "name: no runs-on at all",
     ],
 )
-def test_a_job_off_a_hosted_ubuntu_label_is_caught(runs_on: str) -> None:
+def test_a_job_off_a_hosted_label_is_caught(runs_on: str) -> None:
     problems = runner_problems("bad.yml", workflow(Variant(runs_on=runs_on)))
     assert len(problems) == 1
     assert "job check: runs-on" in problems[0]

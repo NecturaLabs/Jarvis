@@ -1,4 +1,4 @@
-"""Atheris harness for `jarvis.pc.serious`: the check that decides which shell commands always ask.
+"""Fuzz the shell command approval check.
 
 Usage: uv run python fuzz/fuzz_serious.py [-max_total_time=SECONDS] [libFuzzer options]
 
@@ -12,7 +12,7 @@ import sys
 import atheris
 
 with atheris.instrument_imports(include=["jarvis"]):
-    from jarvis.pc.serious import serious_command
+    from jarvis_host.pc.serious import serious_command
 
 SERIOUS = ("sudo reboot", "rm -rf ~", "git push", "systemctl poweroff", "kill -9 1")
 MAX_TEXT = 300

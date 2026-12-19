@@ -1,11 +1,11 @@
-"""Espeak-ng shared by everything in Jarvis that phonemizes (`jarvis.espeak`)."""
+"""Espeak-ng shared by everything in Jarvis that phonemizes (`jarvis_host.espeak`)."""
 
 import threading
 from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import espeak
+from jarvis_host import espeak
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 def test_every_caller_holds_the_lock_pipers_own_voices_hold() -> None:
     """Espeak is not safe from two threads: a Piper voice and Jarvis must share one lock."""
-    from piper import voice as piper_voice
+    from piper_tts import voice as piper_voice
 
     lock = piper_voice._ESPEAK_PHONEMIZER_LOCK  # the lock Piper's voices take
 

@@ -9,16 +9,16 @@ from typing import TYPE_CHECKING, Any, override
 import numpy as np
 import pytest
 
-from jarvis import kokoro, voices
-from jarvis.espeak import letter_a
-from jarvis.kokoro import (
+from jarvis_host import kokoro, voices
+from jarvis_host.espeak import letter_a
+from jarvis_host.kokoro import (
     MAX_PHONEMES,
     MAX_THREADS,
     SAMPLE_RATE,
     Kokoro,
     session_options,
 )
-from jarvis.phonemes import trained_phonemes
+from jarvis_host.phonemes import trained_phonemes
 
 if TYPE_CHECKING:
     from pathlib import Path

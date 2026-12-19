@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import acpstore
+from jarvis_host import acpstore
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -16,9 +16,9 @@ if TYPE_CHECKING:
 
 def test_the_chat_window_does_not_load_the_acp_server_to_delete_kept_sessions() -> None:
     program = (
-        "import sys, jarvis.chat.app\n"
-        "assert 'jarvis.acp' not in sys.modules\n"
-        "assert 'jarvis.acpstore' in sys.modules\n"
+        "import sys, jarvis.tui.app\n"
+        "assert 'jarvis_host.acp' not in sys.modules\n"
+        "assert 'jarvis_host.acpstore' not in sys.modules\n"
     )
     done = subprocess.run(
         [sys.executable, "-I", "-c", program], capture_output=True, text=True, check=False

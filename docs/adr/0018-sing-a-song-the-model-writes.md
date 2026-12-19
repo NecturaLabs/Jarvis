@@ -1,6 +1,6 @@
 # ADR: Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one
 
-**Status:** accepted 2026-12-03 as built: `sing` is a safe call and the owner switches it off in `[boundaries.classes]`; amended 2026-12-03 (below): the chat sings through the voice service
+**Status:** accepted 2026-12-03 as built: `sing` is a safe call and the owner switches it off in `[boundaries.classes]`; amended 2026-12-03 (below): the chat sings through the voice service; amended 2026-12-08 (below): SoulX-Singer is the singer
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -27,14 +27,14 @@ Chosen option: 3. The CPU singer ships ready and always works. The GPU singer so
 is 1.3 GB, needs Vulkan, and can fail, so it is an extra the owner installs and a failure falls back to the
 CPU singer instead of leaving the owner without a song.
 
-- **The tool contract.** One operation, `sing` (`src/jarvis/sing/ops.py`), with a list of notes `notes` and an
+- **The tool contract.** One operation, `sing` (`packages/jarvis-host/src/jarvis_host/sing/ops.py`), with a list of notes `notes` and an
   integer `tempo_bpm` (40 to 220). Each note is an object with a `syllable`, a `pitch` and `beats`, so the
   schema itself says what a note is and the argument check refuses a wrong shape before the score is read
   (`hap-`, `py`, `~`: a trailing `-` joins syllables into one word, `~` holds the sound before it on to a new
   pitch; the pitch `rest` is a rest and a note without a syllable is sung on "la"). The score started as one
   string of `TEXT PITCH BEATS` notes; the audit log then showed most of `sing`'s failed calls were that free text
   written wrongly, so it became a list. The score is checked in code before any sound is made
-  (`src/jarvis/sing/score.py`): at most 64 notes and 30 seconds, pitches C2 to C6, 0.125 to 8 beats a note,
+  (`packages/jarvis-host/src/jarvis_host/sing/score.py`): at most 64 notes and 30 seconds, pitches C2 to C6, 0.125 to 8 beats a note,
   letters only. Every refusal says what to change, so the model can try again.
   The list costs the reply cap more than the text did (about 46 characters a note against 12), so by voice at
   the default `agent.reply_tokens` of 400 a song of more than about 19 notes is cut off; a cut `sing` call is
@@ -65,10 +65,10 @@ CPU singer instead of leaving the owner without a song.
   `stay_quiet` included: that ends it in silence without the hush that drops what is queued, so the song plays
   in full. Only the wake word, `jarvis hush` and a pause stop a song once it is queued.
 - **The two engines.** `[sing] engine` is `auto`, `speech` or `soulx`.
-  - `speech` (`src/jarvis/sing/psola.py`): Kokoro says the words, Praat's overlap-add stretches each vowel to its
+  - `speech` (`packages/jarvis-host/src/jarvis_host/sing/psola.py`): Kokoro says the words, Praat's overlap-add stretches each vowel to its
     note and sets its pitch. It uses the Kokoro files Jarvis already has and the new `praat-parselmouth`
     dependency (GPL-3.0-or-later).
-  - `soulx` (`src/jarvis/sing/soulx.py`): SoulX-Singer, run by audio.cpp's `audiocpp_cli` on the GPU through
+  - `soulx` (`packages/jarvis-host/src/jarvis_host/sing/soulx.py`): SoulX-Singer, run by audio.cpp's `audiocpp_cli` on the GPU through
     Vulkan, one process per song that exits afterwards, so nothing holds the GPU while Jarvis is idle. The
     reference clip is the same song sung first by the CPU singer, so no recording ships and the song comes out in
     Jarvis's own voice.
@@ -89,7 +89,7 @@ CPU singer instead of leaving the owner without a song.
 - **SoulX-Singer is optional and never downloaded at run time.** `uv run tools/get_singer.py` is the only way
   the files arrive, run by the owner. It fetches each file from its pinned upstream release, checks its size and
   sha256 before keeping it, and takes only the runner, its libraries and licences out of the archive. The pins
-  are in `src/jarvis/models.py`: the archive, the model, and every one of the 23 files of the runner bundle by
+  are in `packages/jarvis-host/src/jarvis_host/models.py`: the archive, the model, and every one of the 23 files of the runner bundle by
   size and sha256 (`SOULX_RUNNER`). The installer writes the bundle to a new folder, checks it whole, and only
   then puts it in the old one's place, so a half-written or partial bundle is never in place. Before every
   song Jarvis checks the bundle again (each file a regular file, not a link, with its pinned size and sha256,
@@ -120,7 +120,7 @@ CPU singer instead of leaving the owner without a song.
 - [ADR 0005](0005-local-only.md): local and free
 - [ADR 0008](0008-speak-while-writing-and-barge-in.md): speech playback and barge-in
 - [ADR 0013](0013-free-speech-no-new-shortcuts.md): no hardcoded phrasings
-- `src/jarvis/sing/`, `src/jarvis/audio/` (`Speaker.queue_sound`, `run_singer`), `tools/get_singer.py`,
+- `packages/jarvis-host/src/jarvis_host/sing/`, `packages/jarvis-host/src/jarvis_host/audio/` (`Speaker.queue_sound`, `run_singer`), `tools/get_singer.py`,
   `docs/models.md` (Singing), `docs/configuration.md` (`[sing]`)
 
 ## Amendment (2026-12-01): a long song goes in verses
@@ -234,10 +234,10 @@ singing. Option 2 was taken.
   the chat does not offer it and its prompt says singing needs the voice service, so the model neither calls it
   nor writes the lyrics out in its place. `jarvis ask` and the coding apps are still never offered it.
 - The chat renders the song as it did the voice's, and its `play` hook (`Hooks.play`) hands the sound to the
-  service. A new control command, `play_song` (`src/jarvis/control.py`), names one file: a WAV the chat just
+  service. A new control command, `play_song` (`packages/jarvis-host/src/jarvis_host/control.py`), names one file: a WAV the chat just
   wrote into `songs/` in Jarvis's state folder (the folder 0700, the file 0600 and the owner's). It is accepted
   only from the owner's own user, as every control command is (`SO_PEERCRED`).
-- The service trusts nothing in the request (`src/jarvis/sing/handover.py`, `take`). The path must be that
+- The service trusts nothing in the request (`packages/jarvis-host/src/jarvis_host/sing/handover.py`, `take`). The path must be that
   folder and a name of the form the chat writes, with no `..`, no sub-folder and no link (it is resolved, and the
   file is opened without following one); the file a regular one of this user, mode 0600, with no second link, at
   most 8 MB; a 16-bit mono PCM WAV of 8 to 48 kHz holding one song (at most 35 s a pass, all passes within five
@@ -275,3 +275,11 @@ file the chat names, which the checks above confine to one folder of the owner's
 service, by choice; the chat's request carries about 1.9 K characters (1,934) more of tools, and its cached
 prompt start is rebuilt once when the voice service starts or stops. Not measured: how long a song takes to start from the chat on the owner's PC, and the router
 benchmark with `sing` in the chat's tool list (the benchmark's `sing` cases now run in both channels).
+
+## Amendment (2026-12-08): SoulX-Singer is the singer
+
+The owner chose SoulX-Singer as Jarvis's singer (#105). It is installed with `uv run tools/get_singer.py`, and
+`[sing] engine = auto` picks it once its files are in the data folder; the speaking-voice singer stays the
+fallback when they are not. Not chosen: keeping the speaking-voice singer, whose stretched vowels sound
+synthetic on long notes, and a WORLD vocoder for long vowels, not shown to sound better. SoulX's VRAM use
+beside Strata on the current model is still to be measured (#105).

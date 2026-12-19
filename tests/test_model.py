@@ -254,14 +254,14 @@ def test_warming_gives_up_on_a_server_that_never_comes_up() -> None:
 SYSTEM: dict[str, Any] = {"role": "system", "content": "be brief"}
 
 
-def _sent(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+def sent_body(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
     seen: list[httpx.Request] = []
     _model(_answering({"role": "assistant", "content": "hello"}, seen)).chat(messages, tools)
     return cast("dict[str, Any]", json.loads(seen[0].content))
 
 
 def test_the_system_prompt_and_tools_are_marked_as_the_shared_prefix() -> None:
-    body = _sent([SYSTEM, *MESSAGES], TOOLS)
+    body = sent_body([SYSTEM, *MESSAGES], TOOLS)
 
     assert body["strata_prefix"] == {"messages": 1}
 
@@ -274,7 +274,18 @@ def test_the_system_prompt_and_tools_are_marked_as_the_shared_prefix() -> None:
 def test_no_shared_prefix_is_marked_when_it_is_not_the_usual_one(
     messages: list[dict[str, Any]], tools: list[dict[str, Any]]
 ) -> None:
-    assert "strata_prefix" not in _sent(messages, tools)
+    assert "strata_prefix" not in sent_body(messages, tools)
+
+
+def test_a_client_with_many_conversations_marks_no_shared_prefix() -> None:
+    seen: list[httpx.Request] = []
+    model = replace(
+        _model(_answering({"role": "assistant", "content": "hi"}, seen)), pin_prefix=False
+    )
+
+    model.chat([SYSTEM, *MESSAGES], TOOLS)
+
+    assert "strata_prefix" not in json.loads(seen[0].content)
 
 
 def test_a_retry_after_waiting_for_the_server_gets_only_the_time_left() -> None:
@@ -1047,6 +1058,30 @@ def test_a_temperature_is_sent_only_when_one_is_set() -> None:
     assert "temperature" not in bodies[1]
 
 
+def test_a_call_that_thinks_sends_the_thinking_temperature_not_the_normal_one() -> None:
+    """Regression (#159): a thinking call sent the non-thinking 0.7, not the card's thinking set."""
+    bodies: list[dict[str, object]] = []
+    for thinking_temperature, thinking in (
+        ("model", None),
+        ("model", Thinking("low", 192)),
+        (1.0, Thinking("low", 192)),
+    ):
+        seen: list[httpx.Request] = []
+        local = ModelConfig(
+            base_url=Config().model_base_url(),
+            temperature=0.7,
+            thinking_temperature=thinking_temperature,
+        )
+        StrataModel(
+            local, "key", transport=_answering({"role": "assistant", "content": "hi"}, seen)
+        ).chat(MESSAGES, TOOLS, thinking=thinking)
+        bodies.append(json.loads(seen[0].content))
+
+    assert bodies[0]["temperature"] == pytest.approx(0.7)
+    assert "temperature" not in bodies[1]  # Strata samples it as the model card says
+    assert bodies[2]["temperature"] == pytest.approx(1.0)
+
+
 def test_thinking_asks_for_its_effort_and_cap_and_keeps_the_replys_room() -> None:
     # The server's max_tokens counts the thinking too: the reply's own cap must stay whole.
     seen: list[httpx.Request] = []
@@ -1121,7 +1156,7 @@ def test_a_system_prompt_ending_in_the_date_is_pinned_up_to_the_date_line() -> N
     # Pinning the whole system message would make the first request of each day read the prompt
     # and every tool schema again; the pin ends where the date line starts (decision 7).
     text = f"be brief{date_line(date(2026, 11, 30))}"
-    body = _sent([{"role": "system", "content": text}, *MESSAGES], TOOLS)
+    body = sent_body([{"role": "system", "content": text}, *MESSAGES], TOOLS)
 
     assert body["strata_prefix"] == {"message": 0, "chars": len("be brief")}
     assert text.endswith("\nToday is Monday, 30 November 2026.")
@@ -1159,3 +1194,17 @@ def test_the_bias_against_stock_openers_is_sent_with_every_request() -> None:
     with_bias, without = (json.loads(request.content) for request in seen)
     assert with_bias["logit_bias"] == {"5": -2.5}
     assert "logit_bias" not in without
+
+
+def test_prompt_pin_survives_notes_that_mention_today_and_tool_history() -> None:
+    fixed = "Stable instructions.\nToday is an example, not a date.\nRead the tools."
+    pins = []
+    for day, note in [(1, "Today is busy."), (2, "A new project.")]:
+        content = fixed + date_line(date(2026, 12, day)) + "\n" + note
+        system = {"role": "system", "content": content}
+        history = [*MESSAGES, {"role": "tool", "tool_call_id": "t", "content": note}]
+        body = sent_body([system, *history], TOOLS)
+        mark = body["strata_prefix"]
+        assert mark == {"message": 0, "chars": len(fixed)}
+        pins.append(json.dumps([body["tools"], body["messages"][0]["content"][: mark["chars"]]]))
+    assert pins[0] == pins[1]

@@ -39,7 +39,13 @@ DEFAULT_BRANCH: Final = "dev"
 
 _VERSION: Final = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _PROJECT_VERSION: Final = re.compile(r'(?m)^version = "([^"]*)"$')
-_LOCK_VERSION: Final = re.compile(r'(\[\[package\]\]\nname = "jarvis"\nversion = ")([^"]*)(")')
+_LOCK_VERSION: Final = re.compile(
+    r'(\[\[package\]\]\nname = "(?:jarvis|jarvis-host|jarvis-workspace)"\nversion = ")([^"]*)(")'
+)
+WORKSPACE_PYPROJECTS: Final = (
+    Path("packages/jarvis/pyproject.toml"),
+    Path("packages/jarvis-host/pyproject.toml"),
+)
 _UNRELEASED: Final = "## [Unreleased]"
 _LINK: Final = re.compile(r"^\[[^\]]+\]: ")
 _RELEASED: Final = re.compile(r"^## \[(\d+\.\d+\.\d+)\]")
@@ -84,12 +90,12 @@ def bump_pyproject(pyproject: str, version: str) -> str:
 
 
 def bump_lock(lock: str, version: str) -> str:
-    """`uv.lock` with the version of the `jarvis` package replaced.
+    """`uv.lock` with the version of the workspace packages replaced.
 
     Raises:
         ReleaseError: the lock holds no `jarvis` package.
     """
-    bumped, count = _LOCK_VERSION.subn(rf"\g<1>{version}\g<3>", lock, count=1)
+    bumped, count = _LOCK_VERSION.subn(rf"\g<1>{version}\g<3>", lock)
     if count == 0:
         msg = "uv.lock has no `jarvis` package entry"
         raise ReleaseError(msg)
@@ -221,6 +227,11 @@ def release(root: Path, version: str, day: str, *, write: bool) -> str:
     lock = bump_lock((root / "uv.lock").read_text(encoding="utf-8"), version)
     if write:
         (root / "pyproject.toml").write_text(bump_pyproject(pyproject, version), encoding="utf-8")
+        for member in WORKSPACE_PYPROJECTS:
+            member_path = root / member
+            if member_path.is_file():
+                member_text = member_path.read_text(encoding="utf-8")
+                member_path.write_text(bump_pyproject(member_text, version), encoding="utf-8")
         (root / "uv.lock").write_text(lock, encoding="utf-8")
         (root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
     return notes

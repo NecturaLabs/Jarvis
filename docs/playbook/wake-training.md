@@ -19,9 +19,8 @@ use. The results of the last run are in [models.md](../models.md#wake-word-and-e
   uv pip install --python .venv/bin/python "livekit-wakeword[train]==2.1.4" "livekit-wakeword-bench==0.1.2"
   ```
 
-  Jarvis's own runtime stays pinned at `livekit-wakeword` 2.1.3 in `pyproject.toml`. A model trained with 2.1.4
-  runs on the 2.1.3 runtime: the two score the same clips within 2.4e-7, so train with 2.1.4 and deploy to the
-  pinned runtime as it is.
+  Jarvis's own runtime is pinned at `livekit-wakeword` 2.1.4 in `pyproject.toml`, the version that trains. It
+  scores the same clips as 2.1.3 did within 2.4e-7, so models trained with either deploy to it as they are.
 
   The trainer's `setup` step downloads about 20 GB of noise, room and speech sources into the Hugging Face cache
   in your home folder (`~/.cache/huggingface`), and keeps generated speech under `WORK/.cache/lkwb`. Log in to
@@ -255,7 +254,10 @@ seconds before the wake). Say the phrase as you do in daily use for a week or tw
    phrase: a sung line, a video or a call scores the same. Keep as positives the ones where you said the phrase
    to Jarvis. A `wake` clip whose `outcome` is `no_request` or that you did not mean is a hard negative, as the
    ADR says. Tries heard in the wake clip's own audio are also in it.
-4. **Train** as above, adding the labelled clips to the trainer's positives and negatives for the phrase, and
+4. **Train** as above with the labelled clips. The trainer (livekit-wakeword 2.1.3 and 2.1.4) has no setting
+   for extra audio: its config forbids unknown keys and its only negatives are TTS phrases (`hard_negatives`).
+   The clips go in as a dataset in the trainer's own clip format (parquet, `positive`, `adversarial` or
+   `speech`), which its `load_clipsets` merges; no Jarvis tool writes one yet (#103). Then
    **benchmark** the result as below, on the synthetic and media sets too: your clips are not a test set for the
    model trained on them. Keep some aside to check it at your own threshold.
 

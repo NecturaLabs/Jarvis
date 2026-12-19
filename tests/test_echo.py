@@ -5,8 +5,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from jarvis.audio import FRAME, RATE
-from jarvis.echo import MIN_PEAK, MIN_SHARE, RING_S, SOUND_PEAK, PcEcho, echo_of
+from jarvis_host.audio import FRAME, RATE
+from jarvis_host.echo import MIN_PEAK, MIN_SHARE, RING_S, SOUND_PEAK, PcEcho, echo_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable

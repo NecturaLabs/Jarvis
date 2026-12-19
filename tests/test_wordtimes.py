@@ -1,4 +1,4 @@
-"""Speech with the time of every word (`jarvis.wordtimes`, `jarvis say`)."""
+"""Speech with the time of every word (`jarvis_host.wordtimes`, `jarvis say`)."""
 
 import json
 import wave
@@ -7,15 +7,16 @@ from typing import TYPE_CHECKING, ClassVar
 import numpy as np
 import pytest
 
-from jarvis import config, wordtimes
-from jarvis.cli import main
+from jarvis import config
+from jarvis_host import wordtimes
+from jarvis_host.cli import main
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from jarvis.kokoro import Timed
+    from jarvis_host.kokoro import Timed
 
-FRAME_SAMPLES = 600  # Kokoro's own step, as `jarvis.kokoro` has it
+FRAME_SAMPLES = 600  # Kokoro's own step, as `jarvis_host.kokoro` has it
 SAMPLE_RATE = 24000
 LEAD = 2 * FRAME_SAMPLES
 
@@ -42,7 +43,7 @@ class _Speech:
         return tuple(out)
 
     def timed(self, text: str, *, speed: float = 1.0) -> list[Timed]:
-        from jarvis.kokoro import Timed
+        from jarvis_host.kokoro import Timed
 
         symbols = self.symbols(text)
         frames = np.ones(len(symbols), dtype=np.int64)
@@ -110,7 +111,7 @@ def test_the_alignment_changes_the_fewest_sounds() -> None:
 
 
 class _Kokoro(_Speech):
-    """`jarvis.kokoro.Kokoro` as `jarvis say` loads it."""
+    """`jarvis_host.kokoro.Kokoro` as `jarvis say` loads it."""
 
     made: ClassVar[list[str]] = []  # the voices loaded, read by the test
 
@@ -121,7 +122,7 @@ class _Kokoro(_Speech):
 
 @pytest.fixture
 def kokoro(monkeypatch: pytest.MonkeyPatch) -> type[_Kokoro]:
-    from jarvis import kokoro as kokoro_module
+    from jarvis_host import kokoro as kokoro_module
 
     _Kokoro.made = []
     monkeypatch.setattr(kokoro_module, "Kokoro", _Kokoro)

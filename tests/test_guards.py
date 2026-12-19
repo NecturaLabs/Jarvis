@@ -18,14 +18,14 @@ if TYPE_CHECKING:
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 TESTS = REPOSITORY / "tests"
-SOURCE = REPOSITORY / "src" / "jarvis"
+SOURCE = REPOSITORY / "packages"
 
 # Threads that are not daemons because their starter always joins them, each as "file.py:name" under
 # src/jarvis with why. Every other thread is a daemon, so none can keep Jarvis from exiting.
 JOINED_THREADS: dict[str, str] = {}
 
 # Private accesses and imports in tests/. This ceiling only falls.
-PRIVATE_USAGE_CEILING = 261
+PRIVATE_USAGE_CEILING = 206
 
 # Lines a module under src/jarvis may hold (#95): past it, split the module along a seam (the
 # split-module skill). The modules above it today each have their own ceiling, which only falls:
@@ -33,10 +33,10 @@ PRIVATE_USAGE_CEILING = 261
 # removed once it is under the shared ceiling.
 MODULE_LINES = 1500
 MODULE_LINES_ABOVE: dict[str, int] = {
-    "pc/files.py": 1932,
-    "spotify/ops.py": 1880,
-    "app.py": 1626,
-    "config.py": 1652,
+    "jarvis-host/src/jarvis_host/pc/files.py": 1599,
+    "jarvis-host/src/jarvis_host/spotify/ops.py": 1880,
+    "jarvis-host/src/jarvis_host/app.py": 1626,
+    "jarvis-host/src/jarvis_host/webchat/server.py": 1524,
 }
 MODULE_LINES_SLACK = 100  # how far a listed module may shrink before its ceiling must follow
 

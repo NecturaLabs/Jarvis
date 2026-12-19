@@ -25,12 +25,12 @@ from test_first_audio_timing import (
 from jarvis import agent as agent_module
 from jarvis import config
 from jarvis.agent import Agent
-from jarvis.app import no_action_operation
 from jarvis.audit import AuditLog
 from jarvis.model import ModelError
 from jarvis.operations import Registry
 from jarvis.paths import strata_key_file
 from jarvis.secretfile import write_private
+from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -174,19 +174,20 @@ def test_importing_the_tool_loads_no_audio_voice_or_subprocess_module() -> None:
     """A fresh interpreter that imports only the tool: what ends up in `sys.modules`."""
     banned = [
         "subprocess",
-        "jarvis.audio",
-        "jarvis.voice",
-        "jarvis.kokoro",
-        "jarvis.models",
-        "jarvis.phonemes",
-        "jarvis.activity",
-        "jarvis.control",
-        "jarvis.azure_wake_helper",
-        "jarvis.cli",
+        "jarvis_host.audio",
+        "jarvis_host.voice",
+        "jarvis_host.kokoro",
+        "jarvis_host.models",
+        "jarvis_host.phonemes",
+        "jarvis_host.activity",
+        "jarvis_host.control",
+        "jarvis_host.azure_wake_helper",
+        "jarvis_host.cli",
         "jarvis.chat",
         "sounddevice",
         "livekit",
         "piper",
+        "piper_tts",
         "onnxruntime",
     ]
     code = (
@@ -249,7 +250,7 @@ class GoodThenBad:
             thinking=thinking,
         )
 
-    def is_loaded(self) -> bool | None:  # ruff: ignore[no-self-use] - the ChatModel protocol
+    def is_loaded(self) -> bool | None:  # ruff: ignore[unused-self] - the ChatModel protocol
         return True
 
 
@@ -275,10 +276,14 @@ def _failing_cases() -> dict[str, GoodThenBad]:
             clock, ScriptedModel([_unknown_call(i) for i in range(agent_module.MAX_STEPS + 1)])
         ),
         "time cap": GoodThenBad(clock, ScriptedModel([_unknown_call(0)] * 2, during=slow)),
+        # A reply goes on past the length cap; one cut more often than that stays cut.
         "reply cut": GoodThenBad(
             clock,
             ScriptedModel(
-                [{"role": "assistant", "content": REPLY, "finish_reason": "length"}],
+                [
+                    {"role": "assistant", "content": f"{REPLY} {n}", "finish_reason": "length"}
+                    for n in range(agent_module.MAX_GO_ON + 1)
+                ],
             ),
         ),
     }

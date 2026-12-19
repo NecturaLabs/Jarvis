@@ -749,3 +749,21 @@ def test_a_store_that_cannot_be_read_never_fails_a_request(tmp_path: Path) -> No
     assert ops.recall("when is my mother's birthday") == Recalled()
     with pytest.raises(OperationError, match="memory"):
         _run(ops, "memory_search", {"query": "birthday"})
+
+
+# --- the search check (#162) -------------------------------------------------------------------
+
+
+def test_the_memories_like_a_query_are_given_for_the_search_check(tmp_path: Path) -> None:
+    ops, store = _ops(tmp_path)
+    store.save("The owner's sister Ann has her birthday on 3 May.")
+    store.save("The owner's gym locker is number twelve.")
+
+    assert ops.like("sister ann birthday") == ["The owner's sister Ann has her birthday on 3 May."]
+
+
+def test_an_unreadable_store_gives_the_search_check_no_memories(tmp_path: Path) -> None:
+    ops, _store = _ops(tmp_path)
+    (tmp_path / "memory.sqlite").write_bytes(b"not a database")
+
+    assert ops.like("anything") == []

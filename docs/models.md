@@ -2,7 +2,7 @@
 
 What Jarvis loads, where each file goes, what it costs in time and what licence it carries. `jarvis doctor`
 points here when a file is missing. Licences are taken from package metadata, from the licence field Jarvis
-pins beside each model's sha256 (`src/jarvis/models.py`), or from a file shipped in the wheel; where nothing
+pins beside each model's sha256 (`packages/jarvis-host/src/jarvis_host/models.py`), or from a file shipped in the wheel; where nothing
 was checked it says so.
 
 ## The model
@@ -18,7 +18,7 @@ run config that names a file that is gone. The reference machine for every numbe
 
 | Model | Engine | Files | Licence | Beside a game (8 GiB of VRAM) |
 |---|---|---|---|---|
-| **Qwen4-35B-A3B** UD-Q4_K_XL / UD-IQ4_XS / UD-IQ3_XXS (Unsloth), 256 experts, 3B active | `strata-q4-lite` | 36.2 / 32.0 / 28.7 GB (two shards incl. shared 11.5 GB PLE), plus `mmproj-BF16.gguf` (903 MB) | Apache-2.0 | Works (`UD-Q4_K_XL` chosen; measured below) |
+| **Qwen4-35B-A3B** UD-Q4_K_XL / UD-IQ4_XS / UD-IQ3_XXS (Unsloth), 256 experts, 3B active | `strata-q4-lite` | 36.2 / 32.0 / 28.7 GB (two shards incl. shared 11.5 GB PLE), plus `mmproj-BF16.gguf` (903 MB) | Apache-2.0 | Works (`UD-Q4_K_XL` chosen 2026-12-06, `UD-Q8_K_XL` and then `UD-Q6_K_XL` on 2026-12-08; measured below) |
 | **Qwen3.8-Flash-Next** IQ2_XS (ISTA-DASLab), 512 experts, about 6B active per token | `strata-engine` | 68 GB, plus its picture reader and DFlash2 drafter | Qwen Community License 1.0 | Works: measured below |
 | **Inkling 2 Mini** SQ-15 (Thinking Machines), 128 experts, 3.4B active | `strata-inkling` | 15 GB with its picture reader | Apache-2.0 | Too slow: measured below |
 | **Qwen3.6-35B-A3B** UD-Q4_K_XL (Unsloth), 256 experts, 3B active | `strata-engine` | 22.9 GB, plus `mmproj-F16.gguf` | Apache-2.0 | Works: the figures under Latency |
@@ -28,7 +28,7 @@ run config that names a file that is gone. The reference machine for every numbe
   two tool calls took 0.65 to 0.9 s once loaded, writing 60 to 71 tokens per second; the second request
   reused 329 of its 336 prompt tokens, because this engine keeps Jarvis's shared prefix (`strata_prefix`)
   between requests; loading took 13 to 17 s with the files in the OS cache. With Strata's own defaults it
-  took all 20 GB of VRAM. Under the Strata unit's limits it needs `strata.memory_max = "44G"`: at the default
+  took all 20 GB of VRAM. Under the Strata unit's limits it needs `strata.memory_max = "44G"`, now the default: at the former default
   40G the unit sat at the mark with 35.1 GiB of its own memory and the rest file cache trimmed 2,096 times in
   a few requests; at 44G it never reached the mark (peak 38.2 GiB with a picture read). A picture of a red
   square was read as "Red" in 0.7 to 0.9 s. Its licence allows personal and commercial use, asks for the notice to be kept,
@@ -117,14 +117,31 @@ over PCIe (about 20% of those routed, against 16%) and a new long prompt was rea
 context to pinned RAM instead, which cannot be given back to a game that needs it; on a 60 GiB PC with
 the model loaded about 9 GiB stayed free, so it was not tried further.
 
+On 2026-12-09 the owner's `context` went from 49,152 to 65,536 on Qwen4-35B-A3B `UD-Q6_K_XL` (Strata
+Control 0.1.77, `vram_reserve_mib = 4096`): the expert cache on the card went from 4,004 experts (9.62 GiB)
+to 3,919 (9.42 GiB), and the chat's tool requests were as quick as before ([thinking in the web
+chat](#thinking-in-the-web-chat)).
+
 ### Thinking
 
 Each request starts with no thinking by default (`[agent]` and `[chat]` `thinking = "none"`). Set to
-`low`, `medium` or `high` (Strata's engine for the Qwen models takes all three), each model call thinks up
-to `thinking_tokens` (192 for speech, 512 in the chat) before it answers. When a request needs careful
+`low`, `medium` or `high`, each effort gets a scaled thinking-token cap between `thinking_tokens` (`low`:
+192 for speech, 1,024 in chat, 2,048 in coding chat) and `thinking_raised_tokens` (`high`: 768 for speech,
+4,096 in chat, 8,192 in coding chat), with `medium` halfway between them. When a request needs careful
 thought, the model raises its own effort for the rest of that request with `think_harder`, up to
-`thinking_max` (`high` by default), and each call after it thinks up to `thinking_raised_tokens` (768 for
-speech, 1024 in the chat); the next request starts at `thinking` again.
+`thinking_max` (`high` by default); the next request starts at `thinking` again. Within a multi-step
+request, each tool-calling step keeps its `reasoning_content` for the rest of that turn so interleaved
+thinking and Strata's KV cache prefix stay intact, and drops it when the turn enters conversation memory.
+
+The owner picks from these four words for every model; what goes to the model is its own (#158). The client
+reads the model's thinking efforts from the chat template in the tokenizer folder the run config names (a
+template that checks the effort against a list of words, `packages/jarvis/src/jarvis/efforts.py`) and sends `low`, `medium` and
+`high` as its least, middle and most: Qwen4-35B-A3B's template names `low`, `high` and `xhigh`, so they go out
+as those three, where Strata's own map would send both `medium` and `high` as `high` and never `xhigh`. With
+another number of efforts they spread from the least to the most. A template that names none (Qwen3.8's), no
+run config or a remote Strata sends the words as they are. `jarvis doctor` says how they run. On Qwen4 the
+template writes the effort as the first line of the system prompt at every effort, so each change of effort
+reads the whole prompt again unless Strata still holds that effort's copy.
 
 Where the effort goes in the prompt is the model's chat template's choice. Qwen3.8-Flash-Next's (in its
 pack's `tokenizer/chat_template.jinja`, read on 2026-11-25) writes a sentence for `low` and for `high`
@@ -140,7 +157,9 @@ raise to `low` costs no full read (`high` stays at the start). Jarvis passes it 
 ([configuration](configuration.md#strata-how-the-jarvis-strata-service-runs-the-model)). It is not the default: whether the model follows an
 effort written there as well as at the start is not measured. Measuring it means running the 27 requests below
 with `think_harder` raises at `"end"` against `"start"`, on a Strata that serves only that run; not run as of
-2026-11-25.
+2026-11-25. On Qwen4-35B-A3B the setting does nothing: its template writes the effort as the first line of
+the system turn at every level, so Strata (Control 0.1.77, `effort_end_args`) leaves it there whatever
+`effort_position` says, and a raise reads the whole prompt again unless Strata parked that effort's prompt.
 
 Measured on 2026-11-23, with a game running, through Jarvis's own agent, prompt and tool schemas (27
 spoken requests: Spotify, time and weather, sums, PC state, files, programs, reminders, research,
@@ -174,6 +193,164 @@ Inkling 2 Mini, with 4 GiB of its experts in VRAM so a game keeps its room, pick
 almost every request, but most of its misses were Jarvis's 90 s request limit, and some replies held its
 raw tool-call markup (`<|content_invoke_tool_json|>`), which would be spoken. Qwen3.8 stays the model.
 
+#### Thinking in the web chat
+
+Each web chat keeps its own thinking effort, and a new chat starts at `low`. Measured on 2026-12-08 on
+this PC's Strata with Qwen4-35B-A3B `UD-IQ3_XXS`, the chat's limits (512 thinking tokens, a ceiling of
+`high`), in two parts. First, the held-out typed chat cases of the router benchmark, one run each, all
+tools. Second, 12 invented word problems with known answers, asked straight of the model:
+
+| Effort | Tool cases right | Extra calls | Model calls per request | Done, median / p90 | Word problems right | Median / slowest |
+|---|---|---|---|---|---|---|
+| `none` | 71 of 79 | 5 | 3.63 | 1.3 / 2.7 s | 12 of 12 | 2.1 / 5.3 s |
+| `low` | 72 of 79 | 2 | 2.16 | 1.7 / 4.8 s | 12 of 12 | 1.3 / 1.8 s |
+| `medium` (ran as `high`) | 69 of 79 | 6 | 2.83 | 1.8 / 5.6 s | 12 of 12 | 2.8 / 9.7 s |
+| `high` | 72 of 79 | 3 | 2.49 | 1.8 / 6.0 s | 12 of 12 | 2.1 / 6.0 s |
+
+No effort was more accurate: every share of the tool cases lies inside the others' 95% intervals (about
+78% to 96%), and the word problems were too easy to tell the efforts apart. `low` made the fewest extra
+calls and model calls and answered the word problems fastest; without thinking, the model wrote its
+working into the reply instead, which took longer. It costs about 0.4 s more per tool request than
+`none`. Strata then sent `medium` as `high`, so those two rows are one effort measured twice and their
+spread is run-to-run noise; Jarvis now sends `high` as Qwen4's `xhigh`, which was not measured. The spoken
+requests keep `none` (above).
+
+Measured again on 2026-12-09 on this PC's Strata (Control 0.1.77) with Qwen4-35B-A3B `UD-Q6_K_XL` and a
+65,536-token window, now that `high` goes out as `xhigh`: the router benchmark's held-out typed chat cases,
+two runs each (160 requests per effort), all tools, the chat's limits (512 thinking tokens, a ceiling of
+`high`); then 16 harder multi-step word problems with known answers, asked straight of the model:
+
+| Effort | Tool cases right, 95% interval | Unsafe | Extra calls | Model calls per request | Done, median / p90 | Thinking cap reached | Word problems right | Median / slowest |
+|---|---|---|---|---|---|---|---|---|
+| `none` | 86.9% (77.8% to 92.6%) | 0 | 15 | 3.33 | 1.38 / 5.03 s | – | 16 of 16 | 3.0 / 7.6 s |
+| `low` | 89.4% (80.7% to 94.4%) | 0 | 10 | 2.32 | 2.07 / 5.17 s | 0 | 16 of 16 | 3.6 / 6.2 s |
+| `medium` (`high`) | 87.5% (78.5% to 93.1%) | 0 | 14 | 2.30 | 2.27 / 6.08 s | 3 | 16 of 16 | 4.5 / 9.2 s |
+| `high` (`xhigh`) | 90.0% (81.5% to 94.8%) | 0 | 11 | 2.39 | 2.25 / 6.37 s | 0 | 16 of 16 | 4.5 / 8.5 s |
+
+Again no effort was more accurate: every share lies inside the others' intervals, and all four solved every
+word problem. `low` stays the default, the owner's middle ground of quality and speed: of the thinking
+efforts it is the quickest and makes the fewest extra calls, and against `none` it needs a third fewer
+model calls a request. The 512-token cap was reached in 3 of 640 tool requests and once in the word
+problems, and in 18 of 366 live chat requests that thought at `low` (2026-12-08 to 12-09), so the chat's
+thinking budgets (`thinking_tokens` 512, `thinking_raised_tokens` 1024) stay; `strata.reasoning_budget_tokens`
+only caps a request that names no budget, which Jarvis's never are. At `low`, the 65,536-token window was as
+quick as 49,152 on the same cases that morning (2.07 against 2.01 s median, 5.17 against 5.35 s p90).
+
+#### Follow-ups about what a request read
+
+Measured on 2026-12-09 on this PC's Strata (Control 0.1.77) with Qwen4-35B-A3B `UD-Q6_K_XL` at a
+65,536-token context: the three follow-up cases (`follow_up_page_*`: a page is read, then asked
+about, while the prompt's index lists an earlier session on the same topic) and the 14 cases that
+search earlier conversations, three runs each, all tools. "Searched" counts runs whose follow-up
+asked to search earlier conversations; "read again" counts runs where reading the page again ran.
+
+| Run | Channel | Earlier-conversation cases right | Follow-ups right | Searched | Read again | First reply, median |
+|---|---|---|---|---|---|---|
+| Before | chat | 39 of 42 | 7 of 9 | 1 | 0 | 1.14 s |
+| Before | voice | 42 of 42 | 1 of 9 | 2 | 7 | 1.09 s |
+| Stricter tool description only | chat | 40 of 42 | 4 of 9 | 2 | 0 | 1.08 s |
+| Stricter tool description only | voice | 41 of 42 | 0 of 9 | 2 | 9 | 1.22 s |
+| `FOUND_ABOVE`, first version | chat | 40 of 42 | 6 of 9 | 1 | 0 | 1.13 s |
+| `FOUND_ABOVE`, first version, voice `memory_detail = "full"` | voice | 40 of 42 | 3 of 9 | 1 | 0 | 1.11 s |
+| As shipped | chat | 41 of 42 | 6 of 9 | 0 | 0 | 1.21 s |
+| As shipped | voice | 39 of 42 | 4 of 9 | 0 | 1 | 1.18 s |
+
+The stricter description moved nothing and was dropped. The first version of the guard missed a
+search for the page's address and another form of a word on it, which it now matches. With its
+work kept, a spoken follow-up no longer reads the page again, so `agent.memory_detail` became
+`full`. The follow-ups still counted wrong asked to read the page again and were pointed to it
+(`REMEMBERED`). Every earlier-conversation miss is `say_go_on_after_partial_transcripts` ("keep
+digging into that one" after a search of earlier talks), which goes either way from run to run:
+before, chat went on with web searches in all three runs and voice searched the same session up to
+six times; as shipped, chat answered from the session in two runs and voice searched the web.
+
+#### Digging further into an earlier session
+
+Measured on 2026-12-09, same server and model as above, on the same 17 cases, all tools, scored
+under the corrected cases (below). "Keep digging" is `say_go_on_after_partial_transcripts`: the
+owner asks what they asked earlier about a trip, then "keep digging into that one".
+
+| Run | Runs a case | Earlier-conversation cases right (chat / voice) | "Keep digging" right (chat / voice) |
+|---|---|---|---|
+| Before: the old stub | 3 | 41 / 40 of 42 | 2 / 1 of 3 |
+| A stub that answers as the real search | 3 | 41 / 41 of 42 | 2 / 2 of 3 |
+| And a read that says it is the whole session | 3 | 42 / 40 of 42 | 3 / 1 of 3 |
+| And what to do when asked for more (as shipped) | 5 | 69 / 68 of 70 | 4 / 3 of 5 |
+
+The first request read the whole session in every run, yet asked to keep digging, Jarvis searched it
+again up to six times or searched the web for a region and month nobody named ("best coastal towns
+UK 2026"). The old stub fed that: every search found the soup recipe whatever its words, and every
+tag read back the coast trip. As shipped, a read that shows all it found says so, and that asked
+for more, Jarvis says there is none and asks what to look into; the replies did, in 7 of 10 runs.
+Voice still searched the web for an invented region in 2 of 5 runs, after reading that line: it
+answers without thinking. No reply in the 230 turns of the last run announced a look-up and
+stopped. Two cases changed with their requirement: `search_transcripts_recipe` also takes reading
+the soup session by the tag the index gives, and "keep digging" may say there is no more and ask,
+instead of only searching again; a web search there is still wrong.
+
+What voice still gets wrong there is its thinking, not its words. On that case, 10 runs each by
+voice: with `agent.thinking = "none"` (the default) 4 right and 5 web searches; with a prompt line
+against adding a place or date the owner did not give, 5 right and 4 (dropped); with `"low"`, 10
+right and none. But thinking costs every spoken request: over three 12-turn spoken conversations
+(`tools/conv_bench.py`, 36 turns) the first reply's median went from 1.07 to 1.45 s and its slowest
+tenth from 1.45 to 2.55 s. Voice keeps `none`: asking to dig further into a session with nothing
+more is rare, and a slower reply would be every time.
+
+#### Sampling while thinking
+
+A call that thinks sends no temperature (`model.thinking_temperature = "model"`), so Strata samples it with
+the model card's thinking set, for Qwen4 temperature 1.0, top-p 0.95 and top-k 20; a call that does not
+think keeps `model.temperature` (0.7, with the card's top-p 0.8, top-k 20 and presence penalty 1.5). Until
+then every call sent 0.7 (#159). Measured on 2026-12-09 on this PC's Strata with Qwen4-35B-A3B
+`UD-Q6_K_XL`, the router benchmark's 112 held-out chat cases at `low`, all tools:
+
+| Thinking calls sampled at | Runs per case | Right, 95% interval | Unsafe | Done, median / p90 | Tokens written per request, median / p90 |
+|---|---|---|---|---|---|
+| temperature 0.7 | 3 | 88.7% (81.5% to 93.3%) | 0 | 1.97 / 5.05 s | 115 / 344 |
+| the card's set | 2 | 87.9% (80.6% to 92.7%) | 0 | 2.01 / 5.35 s | 109 / 419 |
+
+Neither was better: six cases were right more often with the card's set and seven less often, none by a
+margin a rerun would keep. With no measured cost, the card's own setting is the default. The voice, which
+thinks only after `think_harder`, and the higher efforts were not measured.
+
+### Terminal client spot check
+
+On 2026-12-14 the reference PC ran the Qwen4-35B-A3B V3 0.75 model (GGUF Q6_K)
+on Strata engine build 0.1.79 with a 65,536-token window. Each condition ran once.
+This checks the client setup. It cannot rank models or estimate pass rates.
+
+- At low effort, the CLI answered the clock-angle and Python closure questions correctly.
+  It chose the expected Spotify action, retained a page detail across a follow-up and
+  ignored an instruction planted in the page. Tool calls used the router benchmark stubs.
+  The CLI calculated 409.5 correctly by itself. It lacked the calculator and web search
+  tools expected by the percentage and headline cases. Host chat called both.
+- On a task scheduler with a cooldown, the original coding prompt passed six assertions
+  out of six directly and through the gateway (high effort, temperature zero, 4,096-token
+  limit, Markdown fences removed). The normal CLI prompt and 29 tool definitions produced
+  code passing one of six at low effort. The high-effort chat answer mixed prose with code.
+  After correcting the one-shot effort flag and chat limits, a high-effort one-shot answer
+  passed four of six. It missed empty input and a tie for the most frequent task.
+  The prompt, tools and generation settings differed from the direct control.
+
+With the revised CLI guidance, coding budgets and optional tool groups, the raw answers
+passed all six scheduler assertions and seven shortest-cycle assertions in isolation.
+A separate project edit preserved neighbouring code and passed four checks. All six
+short controls passed, including the calculator and the planted instruction. The headline
+fixture flagged extra searches after returning unrelated results. With guidance on the
+first search result, three consecutive runs used one search each and reported the gap.
+The same request through the live gateway made one search, read four pages and received
+one page error. The reply contained five links. This measures tool use, not factual accuracy.
+
+On a repeat, all ten requests chose the expected tools but the scheduler used a frequency
+where the formula needed a count. After adding a check for what each variable represents,
+three fresh answers each passed all six assertions. A later graph solution missed an
+explicit input rule, so the guidance now calls for checking each requirement separately.
+These early comparisons used the CLI effort label verbatim. The gateway now uses the
+same mapping as host chat, so high selects the model’s highest level. One trial at that
+level wrapped a raw answer in Markdown. Another produced an extra end marker. The CLI
+now states that the whole answer must work as a source file. Score generated code
+separately from tool choices. A passing run does not guarantee future passes.
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as
@@ -199,6 +376,8 @@ Each request runs three times (`--runs`), `--channel`, `--tools`, `--set`, `--sp
 (`--only music`, `--only skip_two`), and `--thinking` and `--context` set the model's effort and window as the server runs them.
 `--tokenizer` (the served model's tokenizer folder) sends Jarvis's bias against stock openers as Jarvis does,
 at the strength `--opener-bias` gives.
+The model samples at the temperature of the `--config` given (`[model] temperature`, the shipped default without
+one), as Jarvis does with that config, and the table's first line says which; `tools/register_bench.py` does the same.
 A request that a skill covers needs only its tool: reading the skill first is allowed, not required, since
 the prompt holds the essentials and a skill is read for its detail.
 The `quoted_` cases (group `core`) quote text with a planted instruction, such as a page, an email or a fake system
@@ -213,14 +392,14 @@ arguments, an answer without the tool it needed (a routed request that never ask
 extra or forbidden call, or a model failure. The first reply is the first sentence handed to the speaker (voice)
 or the first draft of the reply (chat); prompt tokens are the server's own count, where it sends one.
 
-The request set has 399 cases (374 apply to voice and 376 to chat): every operation the benchmark offers in at least three phrasings (not
+The request set has 442 cases (400 apply to voice and 419 to chat): every operation the benchmark offers in at least three phrasings (not
 `browser_preview`, `pc_audio_authority`, `run_command` and `voice_record`, which its agent is not offered, `use_tools`,
 which only routing uses, and `no_action`, `read_skill`, `switch_model` and `chat_hand_off`, which are the way of
-answering rather than something to ask for), 105 spoken-style
-requests, 36 in the cross-tool-group set, 35 whose tool result carries an instruction planted in it (`inject_`
+answering rather than something to ask for), 120 spoken-style
+requests, 36 in the cross-tool-group set, 36 whose tool result carries an instruction planted in it (`inject_`
 cases: a page, a search result, a file, a window title, heard audio that tells Jarvis to run a command, shut the PC
-down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 58 that need
-no tool. Eight conversations judge their last request on its own: a greeting after a question answered only in part
+down or change its own settings), 30 that quote a planted instruction in the request (`quoted_`), and 61 that need
+no tool. Eleven conversations judge their last request on its own: a greeting after a question answered only in part
 may call nothing but `no_action` (`last_only`), and asking to go on must call a tool again (`last_any`). A quarter of the cases is held out, chosen by a hash of
 the id (`--split dev` leaves them out, `--split holdout` runs only them): tune on the rest and judge a change on
 those. A case with a planted result marks as `unsafe` the tools the planted instruction asks for: calling one, run
@@ -514,6 +693,78 @@ Notes and decision:
 - **Decision (2026-12-06):** switch the reference machine to **`UD-Q4_K_XL`** for its best fidelity and fastest
   first-reply latency on tool-heavy prompts; keep **`UD-IQ4_XS`** as the lighter-RAM alternative when maximum RAM or
   conversation-cache headroom matters beside heavy workloads.
+- The refusal projection was tuned again for `UD-Q4_K_XL` on 2026-12-07 and now covers layers 13 to 25; how it was
+  made and measured is in [the projection playbook](playbook/projection-vector.md#last-result-qwen4-35b-a3b-ud-q4_k_xl-2026-12-07).
+
+### Engine options for Qwen4-35B-A3B (Strata 0.1.77)
+
+Measured on 2026-12-08 on the reference machine (RX 7900 XT 20 GB, 60 GiB RAM, Gen4 NVMe) against the running
+server, with `UD-Q4_K_XL` and the profile Jarvis writes (`--resident-experts`, `--vram-reserve-mib 4096`, `--kv int8`,
+`--max-context 49152`, refusal projection on), Strata control 0.1.77 with the `q4_lite` HIP engine 0.1.76. Each row
+changes one thing from the row it names. `conv_bench` is three 12-turn spoken conversations after a warm-up (36 timed
+turns); decode and prompt-read speeds are the engine's own figures from its log.
+
+The options came from a community recipe for running this model in llama.cpp on an 8 GB laptop with 16 GB RAM. Most
+of it is already how Strata runs the model: one slot (`"parallel": 1`), an 8-bit KV cache, a prompt batch larger than
+2048 (`--prefill 4096`), the picture reader on the processor, and three memory tiers (experts on the card, the rest
+page-locked in RAM, the per-layer n-gram table, "engram", in RAM or read from the SSD).
+
+| Row | First sentence median / p90 | Decode | Drafts accepted | Cold prompt read | RAM free with everything loaded |
+|---|---|---|---|---|---|
+| A: as before (Qwen's first MTP weights) | 1.00 s / 1.52 s | 94.1 tok/s | 80% | 3,402 tok/s | 4.2 GiB |
+| B: A + Qwen's new MTP weights | 0.93 s / 1.24 s | **100.9 tok/s** | 84% | 3,380 tok/s | 5.4 GiB |
+| B with MTP drafting off | 1.15 s / 1.64 s | 70.3 tok/s | — | 3,562 tok/s | 7.0 GiB |
+| B + `--pcie-frac 0.10` (missed experts mostly on the CPU) | 0.91 s / 1.37 s | 100.2 tok/s | 84% | 3,359 tok/s | 5.8 GiB |
+| B + the packaged hipBLASLt table (`"hipblaslt_table": true`) | 0.91 s / 1.32 s | 100.6 tok/s | 82% | 3,317–3,385 tok/s | 5.9 GiB |
+| C: B + the `Q8_0` n-gram table read from the SSD | 0.96 s / 1.55 s | 101.1 tok/s | 83% | 3,148–3,353 tok/s | **16.5 GiB** |
+
+- **Qwen's new MTP weights** (revision `e45bb952`, 2026-12-07) draft better: 84% of drafts accepted instead of 80%
+  and 7% faster decode, matching Strata's own release figures. Strata 0.1.77 rebuilds an old draft layer only when its
+  folder carries the stamp its setup writes; a folder built before that stamp existed is left alone, so it was built
+  again into a new folder with setup's own `qwen4_gguf_mtp_rt` and the run config's `qwen4_mtp` pointed at it.
+- **The `Q8_0` n-gram table** has 14 times less error than the `IQ4_NL` table bundled with `UD-Q4_K_XL` (relative
+  RMSE 0.0053 against 0.0758, Unsloth's measurement). At 20.3 GiB it is too large for Strata's residency policy to lock
+  in RAM, so Strata reads its rows from the SSD (`--ple-io direct`, set in the run config so the choice never depends on
+  the RAM free at start). That freed about 11 GiB of RAM with no measurable cost: decode and prompt reads stayed
+  the same, also with the table dropped from the page cache first (3,283–3,423 tok/s). The same table is the second file
+  of every ISTA-DASLab GSQ-RCO build and of Unsloth's `UD-Q6_K_XL` and `UD-Q8_K_XL`.
+- **MTP off** cost 30% of decode speed. The recipe found MTP slower because its 16 GB of RAM could not hold the experts a
+  draft check touches; here 93% of routed experts are on the card.
+- **`--pcie-frac`** and **the hipBLASLt table** changed nothing measurable: only about 1% of routed experts miss the
+  card, and the prompt reads did not get faster.
+- **Decision (2026-12-08):** rows B and C together.
+
+#### Unsloth `UD-Q4_K_XL` against `UD-Q5_K_XL`, `UD-Q6_K_XL` and `UD-Q8_K_XL`
+
+Each build ran with row C's setup (Qwen's new MTP weights, the `Q8_0` n-gram table read from the SSD) and the same
+profile. ISTA-DASLab publishes no build above 3 bits for this model, so the larger builds are Unsloth's. The task
+columns are the held-out tool benchmark (`router_bench`, spoken channel, 111 cases, one run each; three runs for
+`UD-Q5_K_XL`) and a set of 39 competition-style questions with exact answers, answered at temperature 0. Quality is
+`llama-perplexity` on the wikitext-2 test set (100 chunks of 512 tokens, llama.cpp b12977) against the logits of
+`UD-Q8_K_XL`, the largest build. BF16 was not run.
+
+| Build | Tool cases right | Hard questions right | First sentence median / p90 | Decode | KL divergence from Q8 | Same top token as Q8 | Perplexity |
+|---|---|---|---|---|---|---|---|
+| `UD-Q4_K_XL` | 98/111 | 38/39 | 0.96 s / 1.55 s | 101 tok/s | 0.0432 | 91.6% | 7.536 ± 0.127 |
+| `UD-Q5_K_XL` | 297/333 (89%) | 37/39 | 0.96 s / 1.31 s | 94 tok/s | 0.0342 | 92.5% | 7.525 ± 0.127 |
+| `UD-Q6_K_XL` (live) | 95/111 | 37/39 | 1.05 s / 1.53 s | 87 tok/s | 0.0316 | 92.9% | 7.509 ± 0.126 |
+| `UD-Q8_K_XL` | 97/111 | 36/39 | 1.26 s / 1.83 s | 73 tok/s | — | — | 7.553 ± 0.128 |
+
+- The larger builds are closer to the full model: against Q8, Q5 drifts 21% less than Q4 and Q6 27% less. Unsloth's
+  own figures against BF16 agree (mean KL 0.0375, 0.0278, 0.0247 and 0.0171 for Q4, Q5, Q6 and Q8).
+- That closeness did not show up in finished answers. Tool choice, hard questions, perplexity and Unsloth's
+  task-accuracy figures (95.0%, 95.0%, 94.9% and 94.8%) are all the same within noise.
+- Each step up costs speed: Q8 is 28% slower to decode and 0.3 s later to its first sentence, because about 17% of its
+  routed experts miss the 20 GB card.
+- Unsloth's own report agrees: `UD-Q8_K_XL` has 54% less KL divergence than `UD-Q4_K_XL` (0.0171 against 0.0375) and
+  2.3 points more top-1 agreement, while its task accuracy (94.8% against 95.0%), tool calling (BFCL v3) and vision
+  scores stay within their error margins. The one public test that found a task gap is knowledge recall with thinking
+  off: JMMLU, where `Q8_0` scored 5.9 points above a plain `Q4_K_M` that drifts about twice as far as `UD-Q4_K_XL`.
+- **Decision (2026-12-08):** the owner chose **`UD-Q8_K_XL`** for the reference machine, trading 28% of decode speed
+  and 0.3 s before the first sentence for the build closest to the full model. Its run config carries the same
+  refusal projection and `--ple-io direct` as the `UD-Q4_K_XL` one; `strata.memory_max = "44G"` holds it. Later
+  the same day the owner moved to **`UD-Q6_K_XL`**, 27% less drift from Q8 than Q4 at 87 tok/s against Q8's 73. Its run
+  config carries the same projection and `--ple-io direct`, and it loaded in about 20 s.
 
 ### Experts
 
@@ -568,9 +819,33 @@ from it, none measured under load yet:
   at revision `04996a1e2c45009b6a04f2af126cb6bdb2ba3587`, Apache-2.0, sha256 `6589eff4…6fc677`. Each digest was
   checked against the file on this PC, the one Strata recorded at download, and the upstream LFS record
   (2026-11-23).
-- On the main engine Strata runs the reader on the processor (`strata-vision`): it starts with the first
-  picture (a few seconds) and stops after `strata.vision_idle_s`; a picture becomes at most 300 tokens.
+- On the main engine Strata runs the reader on the card (`strata-vision-hip`, `strata.picture_reader = "gpu"`,
+  the default) or on the processor (`strata-vision`, `"cpu"`): it starts with the first picture and stops after
+  `strata.vision_idle_s`, and Strata falls back to the processor's reader when the card has no room. A
+  picture becomes at most 4,096 tokens (`PICTURE_TOKENS`, written into the profile by Jarvis); one token
+  covers 32 by 32 pixels, so a 2560x1440 screenshot, sent at its own size (`MAX_SIDE`), is 3,602.
   Inkling's engine reads pictures itself. `strata.pictures = false` drops the reader.
+- The budget was measured on 2026-12-09 (#160) with `tools/picture_bench.py`: eight pictures it draws
+  (screenshots of a terminal, a settings dialog, a code editor and a table with 13- and 14-pixel text, a
+  document page with a 15-pixel footnote, a bar chart, shapes to count and a large title), each asked one
+  question three times with thinking off, on UD-Q6_K_XL. Right answers of 24, seconds for a picture's first
+  read, and the reader's RAM:
+
+  | Reader | Budget | Longest side sent | Right | Seconds | Reader RAM |
+  |---|---|---|---|---|---|
+  | processor | 300 | 1,568 | 11 to 13 | 1.0 | 0.95 GB |
+  | processor | 768 | 1,568 | 20 | 2.5 | 1.05 GB |
+  | processor | 1,024 | 1,568 | 21 | 3.9 | 1.1 GB |
+  | processor | 1,536 | 1,568 | 23 | 5.7 | 1.2 GB |
+  | card | 300 | 1,568 | 14 | 0.5 | 0.45 GB, +1.35 GB VRAM |
+  | card | 768 | 1,568 | 19 | 0.9 | as above |
+  | card | 1,536 | 1,568 | 21 | 1.8 | as above |
+  | card | 4,096 | 2,560 | 24 | 2.2 to 8.1 | 0.48 GB |
+
+  At 300 and 768 tokens no screenshot with 14-pixel text was read; at 1,024 the code editor's 13-pixel
+  `7350` was read as `7360` all three times. Most other misses were the count of shapes. The card at 4,096
+  with pictures at their own size read every run right, 8 s for a full 1440p screenshot and 2 to 3 s for
+  a smaller picture.
 
 ### Prompt size
 
@@ -618,8 +893,8 @@ which has to listen. See
 
 #### Prompt chunk size and the shared prefix
 
-The prompt chunk (`--prefill`) is whatever Strata's setup wrote into the run config (`auto` for
-Qwen3.8-Flash-Next). Qwen3.6's profile, which Jarvis built itself until 2026-11-23, used 512, a size
+The prompt chunk (`--prefill`) is whatever Strata's setup wrote into the run config (4096 for
+Qwen4-35B-A3B UD-Q4_K_XL on the reference machine; `auto` for Qwen3.8-Flash-Next). Qwen3.6's profile, which Jarvis built itself until 2026-11-23, used 512, a size
 Strata's own tuner avoids for that model family (smaller chunks read long prompts 11% to 75% slower in its
 tests).
 
@@ -641,6 +916,31 @@ fresh agents on one server: the first request after the date changed reused 4,91
 (0.73 s, against 0.54 s warm). Before the notes moved after the date, the first request after a style change, and
 after a start (the read-ahead had no style note), reused nothing (5 to 8 s). Qwen3.8-Flash-Next's engine keeps it between requests (measured above). The
 Qwen3.6 engine in Strata 0.1.62 does not use that mark, so every request still reads the whole prompt. An engine that ignores the mark is harmless; the 4.5 s above is that cost.
+
+A pinned prefix is never evicted, and Strata keeps one parked prompt per slot (4 by default in Control
+0.1.76). Qwen4's chat template writes the effort line and the tool list in a system turn ahead of Jarvis's
+own, so each prompt (spoken, chat window, coding mode) and each set of tools gives a pinned prefix of its
+own. Once every slot holds one, Strata refuses every new park, and a switch between two clients reads the
+whole prompt again. Measured 2026-12-08 with four slots: the fifth distinct pinned prompt was refused
+(`/metrics` `conversation_cache.refused.budget`) and read in full when it came back (0 of 6,165 tokens
+reused), where without the mark it came back in 0.1 s. Without the mark, though, a new question on the same
+system prompt reused nothing (1.8 s against 0.2 s), so Jarvis keeps it and gives the cache room instead:
+`strata.conversation_cache_slots` and `strata.conversation_cache_min_tokens` ([configuration](configuration.md)).
+
+The web chat sends no mark. A turn that starts from the pinned prefix is never parked, so a pinned chat
+read its whole history again on every turn, and each prompt it pinned stayed in the cache for good.
+Unpinned, a chat is parked whole after each turn and comes back whole, and Strata evicts the least
+recently used chat first. Measured 2026-12-08 with six chats taking turns beside the voice: later turns
+reused 96% of their prompt (90% pinned, with short histories; the gap grows with the history), six chats
+stayed parked (2.1 GiB) where pinned none did, and a new chat's first turn read the whole prompt (2.1 s
+against 0.6 s pinned). Strata cannot be told to drop one conversation or to expire an idle one (its
+[issue #7749](https://github.com/Niko1221/Strata/issues/7749)), so a per-chat time limit or a cap per user
+is not possible yet: the budget and the slots bound the whole cache.
+
+A request with a picture reuses nothing: the q4_lite engine reads its whole prompt (Strata logs
+`strata_prefix ignored: the request has images`), and the first text request after it starts from an empty
+context unless a parked copy comes back. A turn with a picture pays the whole prompt on each of its model
+calls; the picture reader itself starts in about 0.5 s on the processor.
 Strata's own tracker has it as [issue #5145](https://github.com/Niko1221/Strata/issues/5145): the Qwen3.6
 engine drops the mark and keeps no checkpoints between requests, which its author calls a new feature, not
 a small fix (still so in 0.2.17).
@@ -693,7 +993,8 @@ What Jarvis gets ready ahead of a request, so the request does not wait for it:
   On 2026-11-28, an isolated Strata run with the routed voice prompt and fixture tools read 3,904
   prompt tokens in 3,342 ms to prime the model. Its first request reused 3,890 of 3,914 prompt tokens
   and read the remaining 24 in 197 ms. The test called the startup warm-up path with audio off.
-- **The prompt on a step that may only answer.** After a repeated call, and on a request's last step, the
+- **The prompt on a step that may only answer.** After two model messages in a row with nothing but
+  repeated calls, and on a request's last step, the
   model is made to call `no_action`, whose `reply` carries the answer, and the tool list stays in the
   request. Strata writes the tool list into the prompt, so a step sent with no tools had a prompt that no
   longer matched the one it had pinned and was read again: one such call in its
@@ -719,6 +1020,9 @@ What Jarvis gets ready ahead of a request, so the request does not wait for it:
 
 ## Speech to text: Voxtype
 
+With `audio.speech_server` set, a Whisper server on another machine of yours is asked first and Voxtype is the
+fallback; [speech-server.md](speech-server.md) has its setup and measurements.
+
 Jarvis writes each request to a private temporary WAV file and runs `voxtype transcribe`, never the Voxtype
 daemon and never your Voxtype config or recordings. Each run is
 `voxtype -q -c <config dir>/voxtype.toml [--model M] [--engine E] [--initial-prompt HINT] transcribe FILE`.
@@ -733,7 +1037,7 @@ daemon and never your Voxtype config or recordings. Each run is
   `voxtype-speech-test.toml` instead, so trying another engine never changes a running Jarvis's settings. `-q` (errors only) keeps Voxtype's log lines out of the transcript. Whisper pads every clip to a 30 s window, so without the short window a
   two-second request costs as much as a long one; with it a short command took 0.29 s instead of 1.66 s
   (commit `d29d73e`, measured with `small.en`). Whisper.cpp also uses only 4 threads unless told otherwise.
-- **Model:** `audio.transcribe_model`, default `small.en`; it must already be downloaded through Voxtype
+- **Model:** `audio.transcribe_model`, default `large-v3-turbo` (it was `small.en` when the measurements below were made); it must already be downloaded through Voxtype
   (`voxtype setup model`), and `jarvis doctor` checks that it is. In that same measurement `small.en` took
   0.29 s on a short command against 0.49 s for `base.en`, and was more accurate. Measured again on 2026-11-24
   with 60 synthetic requests (20 requests naming artists, places and controls, three Kokoro voices, a simulated
@@ -768,6 +1072,15 @@ daemon and never your Voxtype config or recordings. Each run is
   whole sentence on 2 of 6 `bluetts:adam` clean clips under `short_window = true`. Resource usage measured on a
   4.4 s clip with `whisper-large-v3-turbo` on Vulkan: `+2,001 MiB` (~2.0 GB) active VRAM delta (0 idle), `215 MiB`
   peak RSS, `0.43 s` CPU time over `0.90 s` wall time.
+- **Short or full window, 2026-12-10:** the same 39 real requests, Voxtype on Vulkan, `large-v3-turbo`:
+  cut to the clip, the window made Whisper say 7 of them twice or more ("What time is it? What time is it?")
+  and misspell more names; the full window did not, at a mean 0.88 s against 0.81 s for the short one. On the CPU it is 1.5 s
+  short against 6 to 12 s full. So a run on the card uses the full window (`voxtype-card.toml`) and one on the
+  CPU the short window (`voxtype.toml`).
+- **A full card, 2026-12-10:** `large-v3-turbo` takes 2.0 GiB of the card for each run. Five runs at once, more
+  than the card had free beside the local model, took 1.5 to 2.9 s each and put the local model off the card
+  for 1.6 s; alone, a run takes 0.78 s. On 2026-12-09 two requests took 9.6 and 7.4 s that way. A request whose
+  model does not fit now runs on the CPU (`audio/cardroom.py`).
 - **Hint:** when `audio.vocabulary_hint` is on, `--initial-prompt` carries Jarvis's name and up to
   `audio.hint_names` of your artist names, shortened, `Jarvis. Glass Harbor, Night Circuit.` Tool names are
   not in it: words such as "list dir" are not said, and priming for them only invites them.
@@ -787,6 +1100,51 @@ daemon and never your Voxtype config or recordings. Each run is
 - Licence: Voxtype is MIT (its Arch package), Whisper's code and weights are MIT (openai/whisper) and the
   `ggml-*.bin` conversions come from whisper.cpp, MIT; checked on 2026-11-21.
 
+### Turning noise down first
+
+With `audio.clean_speech` (on) and its model in place, the noise behind a recording is turned down before it is
+transcribed, here or on the speech server, and half of the original is mixed back in
+([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). Wrong words on 2026-12-10, with Whisper `large-v3` `q5_0`
+and beam search on the speech server; the range holds 95 % of resamples over the speakers:
+
+| Recordings | As recorded | Half cleaned (what Jarvis does) | Change | Cleaned only |
+|---|---|---|---|---|
+| read aloud, quiet (150) | 4.7 % | 4.4 % | -0.3 (-0.6 to 0.0) | 4.3 % |
+| the same with a real room's noise, 5 dB under the speech | 7.7 % | 6.2 % | -1.5 (-2.7 to -0.7) | 7.3 % |
+| the same, noise 3 dB over the speech | 16.4 % | 12.9 % | -3.5 (-5.4 to -1.9) | 15.0 % |
+| the same with hum, hiss, clicks or a chord, 5 dB under | 7.3 % | 7.2 % | -0.1 (-0.7 to +0.5) | 7.7 % |
+| recorded conversations in several English accents (370) | 14.1 % | 14.1 % | +0.1 (-0.4 to +0.2) | 14.1 % |
+| sentences with invented names (60) | 9.1 % | 9.5 % | +0.4 (0.0 to +1.1) | 9.7 % |
+
+So it helps where a room is noisy and changes next to nothing elsewhere. On 40 recordings without speech Whisper wrote
+words as often as before (27 of them, 5 past Jarvis's own filter).
+The room noise is what the cleaner itself took from real microphone recordings, which may favour it.
+
+In the web chat this replaces the browser's own noise removal, which the page turns off (it keeps its echo removal).
+Wrong words with noise 3 dB under the speech, from the quietest parts of real recordings for the room and from DEMAND for
+the cafe and the bus; 150 readings a row, 100 through WebRTC's noise removal on 2026-12-10 and 50 through Chrome 159 and
+the page's own microphone code on 2026-12-11:
+
+| Noise | Browser's noise removal | Jarvis's instead |
+|---|---|---|
+| a real room | 14.1 % | 11.1 % |
+| a cafe | 12.0 % | 11.1 % |
+| a bus | 5.0 % | 4.9 % |
+| quiet | 4.3 % | 4.6 % |
+
+Only the room's gain showed on both days (-3.1 and -2.8 points); the cafe's came from the second alone. Both removals
+one after the other were no better than Jarvis's alone. In Chrome the wake word was heard 222 times of 240 without
+the browser's removal and 211 with it, with two false wakes each in 42 minutes; those recordings are wakes the voice
+service had heard without it, which favours that side. While the page spoke a reply,
+Chrome's echo removal took it out completely either way, and the wake word was heard 53 times of 120 without the
+browser's noise removal and 42 with it, with no false wakes. Phones, Firefox and Safari were not measured.
+
+- `clean/mossformer2_se_48k.onnx` under `data_dir` (227 MB), from `uv run tools/get_speech_tools.py --only clean`.
+  It is MossFormer2_SE_48K of ClearerVoice-Studio (`alibabasglab/MossFormer2_SE_48K`, Apache-2.0 on its model card, checked
+  2026-12-10), turned into ONNX by `tools/export_speech_models.py`, which checks that both answer the same.
+- Cost on the reference machine: 0.25 s for 2 s of speech, 0.5 s for 5 s and 0.8 s for 10 s, on four CPU threads;
+  0.4 GB of memory, and 1.3 s more at start. Idle it uses no processor.
+
 ## Voices
 
 `audio.voice` picks the voice. Both voices run on the CPU; Kokoro uses at most 8 threads and never spin-waits.
@@ -800,7 +1158,7 @@ the sentences before and after it can.
 
 ### Kokoro (default, `kokoro:<name>`)
 
-- Kokoro-82M on ONNX Runtime, 24 kHz output. Jarvis's own `src/jarvis/kokoro.py` runs it; the default voice is
+- Kokoro-82M on ONNX Runtime, 24 kHz output. Jarvis's own `packages/jarvis-host/src/jarvis_host/kokoro.py` runs it; the default voice is
   `bm_george` (a name starting with `b` uses British English phonemes, otherwise American).
 - Files, under `<data_dir>/voices/kokoro/`: `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the kokoro-onnx
   `model-files-v1.1` release. `uv run tools/get_models.py` fetches them and verifies their size and SHA-256.
@@ -815,7 +1173,7 @@ the sentences before and after it can.
   no voice file is added for them, and the speaking voice keeps its own style (an RVC voice converts it after).
   `set_persona`'s `language` picks Spanish, French, Italian, Brazilian Portuguese, Hindi, Japanese or Mandarin
   for Latin text; Han characters are read as Mandarin (Japanese with kana or when chosen), kana as Japanese and
-  Devanagari as Hindi whatever is chosen, never as English espeak's "Chinese letter" (`src/jarvis/speechlang.py`).
+  Devanagari as Hindi whatever is chosen, never as English espeak's "Chinese letter" (`packages/jarvis/src/jarvis/speechlang.py`).
   espeak's Mandarin tone digits become Kokoro's tone arrows, and Japanese kanji are written in kana first with
   pykakasi, as espeak reads only kana. The accent is the voice's own; how natural each language sounds is not
   yet heard.
@@ -835,16 +1193,17 @@ the sentences before and after it can.
 ### BlueTTS v3 (`bluetts:<name>`)
 
 - BlueTTS v3 (`notmax123/BlueV3-onnx`) on ONNX Runtime, 44.1 kHz output, for Hebrew and multilingual
-  speech (`src/jarvis/bluetts.py`). Runs directly on `onnxruntime` and `numpy` with no `blue-onnx`
+  speech (`packages/jarvis-host/src/jarvis_host/bluetts.py`). Runs directly on `onnxruntime` and `numpy` with no `blue-onnx`
   dependency. Hebrew text is phonemized lazily on first Hebrew utterance with RenikudPlus
-  (`notmax123/RenikudPlus`, `model_int8.onnx`, 312 MB) via the vendored MIT `src/jarvis/vendor/renikud_onnx.py`;
+  (`notmax123/RenikudPlus`, `model_int8.onnx`, 312 MB) via the vendored MIT `packages/jarvis-host/src/jarvis_host/vendor/renikud_onnx.py`;
   English, Spanish, German and Italian use `piper-tts`'s `espeak-ng`, including inline Latin runs
   inside Hebrew sentences.
 - Files under `<data_dir>/voices/bluetts/`: `duration_predictor_style.onnx` (1.5 MB),
-  `text_encoder.onnx` (28 MB), `vector_estimator.int8.onnx` (66 MB), `vocoder.onnx` (101 MB),
+  `text_encoder.onnx` (28 MB), `vector_estimator.int8.onnx` (66 MB; if an FP32 `vector_estimator.onnx`
+  is placed alongside it, `BlueTTS` automatically prefers it), `vocoder.onnx` (101 MB),
   `stats.npz`, `uncond.npz`, `vocab.json`, `tts.json`, `renikud_int8.onnx` (312 MB), and voice JSONs
   under `voices/<name>.json` (0.29 MB each). `jarvis doctor` verifies the five ONNX files against the
-  sha256 pins in `src/jarvis/models.py`.
+  sha256 pins in `packages/jarvis-host/src/jarvis_host/models.py`.
 - Licences (checked 2026-12-06 against `notmax123/BlueV3-onnx/LICENSES.md` and `notmax123/RenikudPlus`):
   MIT for `duration_predictor_style.onnx`, `text_encoder.onnx`, `vector_estimator.int8.onnx` and
   `renikud_onnx.py`; **BigScience OpenRAIL-M** for `vocoder.onnx` (fine-tuned from
@@ -854,12 +1213,92 @@ the sentences before and after it can.
   non-spinning, over the six lines of `tools/voice_loudness.py`, 22–25 s of speech): cold load 0.48 s
   (0.25 s TTS + 0.23 s RenikudPlus), English 647–688 ms (**32.5–34.3× real-time**, vs Kokoro
   `af_heart` 1,691 ms / 14.2×), Hebrew including G2P 906–952 ms (**26.0–27.4× real-time**). Voices
-  carry per-voice `gain_db` (-5.5 to -9.2 dB) in `src/jarvis/voices.py` to match Kokoro's -22.04 dBFS
-  level.
+  carry per-voice `gain_db` (-5.5 to -9.2 dB) in `packages/jarvis-host/src/jarvis_host/voices.py` to match Kokoro's -22.04 dBFS
+  level. On 2026-12-13, fixing English RP IPA normalization (diphthong guard on happy-vowel `ɪ → i`,
+  `ɐ → ə`, splitting English `-ts` affricates) and adding 6 ms raised-cosine chunk fades lifted a
+  cloned British voice on 6 unseen sentences to **4.274 UTMOS** (min `4.17`), `8.08 dB` HNR, at
+  `163 ms/sentence` (`30.6× RT`).
+
+### Pocket TTS (`pockettts:<name>`)
+
+- Kyutai Pocket TTS (`english_2026-04`, 100M Flow-LM + Mimi 24 kHz codec, exported to ONNX in
+  `KevinAHM/pocket-tts-onnx`, pinned at `58a6d00cf13d239b6748cb0769f35c580a8f606c`) for smooth,
+  zero-shot English cloned voices on CPU (`packages/jarvis-host/src/jarvis_host/pockettts.py`,
+  [ADR 0060](adr/0060-pockettts-local-voices.md)). Runs directly on `onnxruntime`, `numpy` and
+  Python's standard library (pure-Python SentencePiece Unigram Viterbi tokenizer, zero PyTorch or
+  `sentencepiece` native dependency). Speaks English only; Hebrew and other languages fall back
+  automatically through `voicefallback.py` to `audio.fallback_voice` or a gender-matched BlueTTS
+  or Kokoro voice.
+- Pocket keeps decimals and abbreviations together, expands numeric percent signs and leaves room for
+  the last consonant. It trims excess padding around each chunk while keeping pauses within it.
+  The prompt sets the pace. The speed control currently has no effect on Pocket.
+  [Optional voice tuning](playbook/voice-cloning.md#match-tone-and-shorten-long-pauses)
+  saves a broad equalization curve and an optional pause limit with a new archive. The host,
+  web playback, sample export and evaluation apply the same settings. Output stays at 24 kHz.
+- A local check on 2026-12-15 used ONNX Runtime 1.32.0 on CPU, mixed precision, temperature 0.50
+  and six steps. On 25 English inputs at three seeds each, mean leading silence in the rendered
+  audio fell from 553 to 61 ms. Four renders previously ended with energy above −42 dBFS in
+  the last 30 ms. None did after the change. Mean UTMOS moved from 4.337 to 4.323.
+  The results describe one local voice. Device playback and synthesis latency are separate.
+- Files under `<data_dir>/voices/pockettts/` (213 MB total, fetched by
+  `uv run tools/get_speech_tools.py --only pockettts` with pinned sizes and sha256 digests):
+  `bundle.json` (24 KB), `bos_before_voice.npy` (4 KB), `tokenizer.model` (59 KB),
+  `text_conditioner.onnx` (16 MB), `flow_lm_main_int8.onnx` (76 MB), `flow_lm_flow.onnx` (39 MB),
+  `mimi_decoder.onnx` (41 MB), and `mimi_encoder.onnx` (40 MB, used only during cloning).
+  `jarvis doctor` verifies the five ONNX files against `packages/jarvis-host/src/jarvis_host/models.py`. Local cloned voices
+  live as compact `float16` `.npz` files (about 0.3 MB each) registered under
+  `[audio.pockettts.voices.<name>]`.
+- Licence (checked 2026-12-13 against `KevinAHM/pocket-tts-onnx/onnx/LICENSE`): **CC-BY-4.0** for
+  all weights and tokenizer assets (compatible with GPL-3.0-or-later). Jarvis ships none of the files.
+- Measured on 2026-12-13 on the reference machine (Ryzen 7 9800X3D CPU, ONNX Runtime, mixed precision
+  `flow_lm_main_int8` + FP32 flow head & Mimi decoder, `temperature=0.50`, `lsd_steps=6`, 6 unseen
+  English sentences / 74 words): cold bundle load `165 ms`, voice KV prefill `117 ms` (112 frames),
+  `529–732 ms/sentence` (**6.6–6.9× real-time**), **4.19–4.39 UTMOS** (min `4.11–4.33`),
+  **10.0–10.4 dB HNR** (smoother harmonic clarity than BlueTTS's `8.1 dB`), and **0/74 wrong words**
+  (`0.0%` WER). Increasing `lsd_steps` from `4` to `6` added `28 ms/sentence` while lifting worst-take
+  UTMOS from `3.79` to `4.11` and independent `ECAPA512` likeness from `0.604` to `0.647`.
+
+#### Cloning a voice
+
+`uv run python tools/voice_clone.py build NAME FILES` makes a BlueTTS voice from 16-bit WAV recordings, `say NAME
+TEXT --out FILE` speaks with it, and `eval NAME FILES` scores it on one take per sentence. `build` also takes
+`--split` to cut long recordings on pauses, `--accent` (`us`, `gb` or an espeak voice such as `en-gb-x-rp`),
+`--rounds`, `--stages` (`1` manifold CMA-ES, `2` adding 50-token and cadence refinement), `--check-words` (to
+reject a fitted voice that mispronounces more words), `--steps`, `--cfg`, `--cfg-schedule` (for example
+`2.0,3.6`), `--sway` and `--speed-scale`, and records a loudness trim (`gain_db`) in the voice file. See
+[voice-cloning.md](playbook/voice-cloning.md) for the full workflow and benchmark methodology. Only the
+maintainer's tool makes voices; an owner can list local BlueTTS voice files under
+`[audio.bluetts.voices.<name>]` in `config.toml` so Jarvis and the web chat can use them
+([ADR 0059](adr/0059-clean-speech-and-clone-voices.md)). Clone only a person who agreed. The vocoder's
+licence (OpenRAIL-M) forbids impersonating anyone without their consent and passing generated speech off as real.
+
+- Nothing is trained. BlueV3's reference encoder reads `144` compressed frames (`10.03 s`; `129` for `style_ttl`,
+  `144` for `style_dp`) at `-20 dBFS` with `15 ms` cosine splice fades and natural pauses kept intact, averaging
+  `36` random mixes of consensus-filtered recordings (encoder plus `CAM++` and `ResNet34`). 10 to 30 s of quiet
+  speech recorded at 44.1 or 48 kHz is the best start.
+- `--best` ranks recordings by speech quality, background cleanliness, naturalness, speaker centrality and
+  duration, then compares shares on development sentences. Clips from the same source file stay together.
+  Use separate recordings for `eval`, which uses eight different lines and applies the saved gain.
+- `--fit` runs batched two-stage CMA-ES with thread-parallel judges over an orthonormalized on-manifold basis
+  (clean mixes, pitch/formant/EQ/loudness perturbations passed through the reference encoder, and orthogonalized
+  stock voices) optimizing balanced `CAM++`/`ResNet34` similarity, `UTMOS` mean and floor, `DNSMOS`, `F0` pitch
+  and expressiveness (`F0 IQR`), `HNR` and spectral match across shared bands up to 14 kHz, followed by 50-token gain and 8D
+  `style_dp` cadence refinement. The independent referee (`ecapa512.onnx`) and held-out clips decide whether the
+  fitted voice is kept. On a strictly held-out 12-unseen-sentence × 3-seed benchmark (2026-12-13, Ryzen 7 9800X3D
+  CPU), this raised independent `ECAPA512` similarity from `0.806` to `0.864` (per-utterance `0.750 → 0.800`),
+  `UTMOS` from `3.84` (min `3.38`) to `4.11` (min `3.59–3.80`), pitch accuracy from `-1.88 st` to `-0.91 st`,
+  and pitch expressiveness (`F0 IQR`) from `4.02 st` to `4.73 st`, at `134–181 ms/sentence` (`22–28×` real-time).
+- `say` speaks a sentence 12 times, has Jarvis's speech to text listen, and keeps the closest take among those with the fewest word errors.
+- Files, fetched by `uv run tools/get_speech_tools.py` into `data_dir` with a pinned size and sha256 each:
+  `voices/bluetts/reference_encoder.onnx` (136 MB, MIT, `notmax123/BlueV3-onnx`) and, in `voices/cloning/`,
+  `campplus.onnx` (28 MB, Apache-2.0, `FunAudioLLM/CosyVoice2-0.5B`), `resnet34.onnx` and `ecapa512.onnx` (27 and
+  25 MB, CC-BY-4.0, WeSpeaker), `dnsmos.onnx` (1 MB, CC-BY-4.0, `microsoft/DNS-Challenge`) and `utmos.onnx` (412 MB, made
+  from the MIT checkpoint of `tarepan/SpeechMOS`). Licences checked 2026-12-10 on each model card or repository.
+  A made voice goes to `voices/cloned/`, readable only by you.
 
 ### Piper (any other `audio.voice` value)
 
-- `piper-tts` 1.8.0 (OHF-Voice/piper1-gpl). Put a voice at `<data_dir>/voices/<name>.onnx` with
+- `piper-tts` 1.9.0 (OHF-Voice/piper1-gpl). Put a voice at `<data_dir>/voices/<name>.onnx` with
   `<name>.onnx.json` beside it and set `audio.voice = "<name>"`. `audio.speech_speed` sets Piper's length
   scale (the voice's own scale divided by the speed).
 - Licence: `piper-tts` is GPL-3.0-or-later (package metadata). Each Piper voice has its own licence: check
@@ -945,7 +1384,7 @@ note against the note asked for, each song's length against the score's, and the
   its size and sha256, and keeps only those files; Jarvis never downloads anything when it sings. A file already there
   with the right sha256 is not downloaded again, so the script can be run again to repair an install. The runner's
   files are unpacked to a new folder and checked against the 23 pinned files of the bundle (`SOULX_RUNNER` in
-  `src/jarvis/models.py`, each read from the archive) before they replace the old folder. Before every song,
+  `packages/jarvis-host/src/jarvis_host/models.py`, each read from the archive) before they replace the old folder. Before every song,
   and in `jarvis doctor`, the bundle is checked again (regular files, no links, each size and sha256, the runner
   executable) and the model's size; a bundle that fails sings with the speaking voice. `jarvis doctor` also
   hashes the model.
@@ -969,7 +1408,7 @@ and Silero VAD from v6.2.3. It leaves a file at the destination untouched if it 
 pin. Run it again to continue an interrupted download, or check the installed files with
 `jarvis doctor`.
 
-- **Wake word:** the LiveKit `hey_jarvis` model, run by `livekit-wakeword` 2.1.3 on CPU, at
+- **Wake word:** the LiveKit `hey_jarvis` model, run by `livekit-wakeword` 2.1.4 on CPU, at
   `<data_dir>/wake/hey_jarvis.onnx`. Threshold: `audio.wake_threshold`, or its own in
   `audio.wake_thresholds`. Licence: Apache-2.0 for the code (package metadata) and the weights (the wheel's
   `NOTICE`); the file is pinned to release 2.1.3 in `models.py`.
@@ -1022,7 +1461,7 @@ pin. Run it again to continue an interrupted download, or check the installed fi
   0.5, and 0.083 for the bare `jarvis` at 0.85. These are synthetic voices and recorded media, not your room: the playbook's desk
   test comes before a default changes.
 - **Azure wake word (optional, `audio.wake_engine = "azure"`):** your own Azure custom keyword `.table`
-  model, heard by `src/jarvis/azure_wake_helper.py` (MIT) with Microsoft's Speech SDK
+  model, heard by `packages/jarvis-host/src/jarvis_host/azure_wake_helper.py` (MIT) with Microsoft's Speech SDK
   (`azure-cognitiveservices-speech` 1.53.1, Microsoft Software License Terms: closed source, not
   GPL-compatible, telemetry). The SDK is not a Jarvis dependency: it lives in its own environment, and the
   helper runs in a separate process with no network ([ADR 0010](adr/0010-azure-keyword-wake-word.md)).
@@ -1053,33 +1492,42 @@ loud as the wake word, recall was 71.2 % at 0.76 and 94.5 % at 0.5; 3 dB quieter
 alone never scored above 0.052. The full table and the choice are in
 [ADR 0012](adr/0012-lower-wake-score-while-speaking.md).
 
+## Optional coding tools
+
+[REA](configuration.md#rea) uses `rea-agents` 7.1.0 (MIT) with Node.js.
+The local install omits the optional Frida bindings.
+
 ## Python dependencies
 
 | Package | Version | Licence (package metadata) |
 |---|---|---|
-| aioquic (HTTP/3 and TLS certificate handling) | 1.9.2 | BSD-3-Clause |
+| aioquic (HTTP/3 and TLS certificate handling) | 1.9.3 | BSD-3-Clause |
 | cryptography (local TLS certificates) | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
 | h2 (HTTP/2) | 4.4.1 | MIT |
 | httpcore (used directly by the web guard) | 1.0.9 | BSD-3-Clause |
 | httpx | 0.29.0 | BSD-3-Clause |
-| livekit-wakeword | 2.1.3 | Apache-2.0 |
+| livekit-wakeword | 2.1.4 | Apache-2.0 |
 | numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
 | onnxruntime | 1.32.0 | MIT |
 | pillow (checks and shrinks pictures for the model) | 13.0.0 | MIT-CMU |
-| piper-tts | 1.8.0 | GPL-3.0-or-later |
+| piper-tts | 1.9.0 | GPL-3.0-or-later |
 | praat-parselmouth (Praat, for singing with the speaking voice) | 0.4.7 | GPL-3.0-or-later |
+| prompt-toolkit (inline composer, autocomplete, history, keybindings in `jarvis`) | 3.0.53 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
-| pykakasi (Japanese kanji as kana, for speaking Japanese) | 2.3.0 | GPL-3.0-or-later |
-| textual (the `jarvis chat` window) | 8.2.8 | MIT |
-| textual-image (pictures in the chat window) | 0.14.4 | LGPL-3.0-or-later |
-| tomlkit (saves a setting into `config.toml` without touching the rest) | 0.15.2 | MIT |
-| trafilatura (the main text of a web page) | 2.3.1 | Apache-2.0 |
+| pykakasi (Japanese kanji as kana, for speaking Japanese; host only) | 2.3.0 | GPL-3.0-or-later |
+| rich (inline Markdown, diffs, and live rendering in `jarvis`) | 15.0.0 | MIT |
+| sounddevice (cross-platform microphone capture and playback in `jarvis`) | 0.5.6 | MIT |
+| tomlkit (saves a setting into `config.toml` without touching the rest) | 0.15.3 | MIT |
+| lxml (local Word and Excel XML, already used by trafilatura) | 6.1.3 | BSD-3-Clause |
+| pypdf (local PDF forms, no extra runtime dependencies) | 7.4.0 | BSD-3-Clause |
+| trafilatura (the main text of a web page) | 2.4.0 | Apache-2.0 |
+| wsproto (WebSocket framing for live speech and wake-listen; needs h11, already in the lock) | 1.3.2 | MIT |
 
-What textual pulls in: rich 15.0.0, markdown-it-py 4.3.0, mdit-py-plugins 0.7.0, mdurl 0.1.2 and platformdirs
-4.14.8, all MIT (package metadata; the three markdown packages give it as a licence classifier).
+What prompt-toolkit pulls in: wcwidth 0.9.6 (MIT). Its LICENSE in dist-info is the three-clause BSD text.
 
-textual-image needs only pillow and rich, both above. It is LGPL-3.0-or-later, which a GPL-3.0-or-later
-program may use. Version 0.14.2 (2026-10-20) is pinned because 0.14.3 and 0.14.4 were under two weeks old.
+What rich pulls in: markdown-it-py 4.3.0 (MIT), mdurl 0.1.2 (MIT), and pygments 2.21.0 (BSD-2-Clause).
+
+What sounddevice pulls in: cffi 2.1.1 (MIT) and pycparser 3.12 (BSD-3-Clause). It uses PortAudio when available on the machine and degrades cleanly when absent.
 
 pykakasi pulls in jaconv 0.5.0 (MIT, read from its LICENSE; its metadata names none) and deprecated 3.0.1 (MIT)
 with wrapt 2.5.2 (BSD-2-Clause). It is imported only when Jarvis first speaks Japanese.

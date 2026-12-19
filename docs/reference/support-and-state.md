@@ -83,6 +83,7 @@ Threads in the `jarvis run` process:
 | `jarvis-control-work` | `Controls`' slow work, off the request path: the model load at start and on resume (then one read of the prompt, `Agent.prime`), the unload after a pause, the check after a suspend. |
 | `jarvis-lookup-N` | The read-only look-ups of one model message, side by side (`ThreadPoolExecutor`, at most `MAX_SIDE_BY_SIDE`); they end with the request's step. |
 | `jarvis-speech-warm` | `FileWarmer`: reads the speech model's file into the file cache at start and at each wake word, never within 5 minutes of a whole read; ends once read. |
+| `jarvis-speech-server-wake` | `SpeechServer.wake`: with `audio.speech_server` set, a moment of silence sent to it at start and at each wake word; ends with the answer. When none comes it starts `jarvis-speech-warm` and ends. |
 | `jarvis-stt-early` | `EarlyTranscript`: transcribes a request at its pause while the end of speech is waited for (`audio.transcribe_early`); at most one at a time, ends with its transcript, or at once when its speech goes on (its Voxtype run is stopped). |
 | `jarvis-speech-pin` | `PinOnThread`: maps and locks the speech model's file in memory once, with `audio.transcribe_pin`; ends once locked. |
 | `jarvis-spotify-refresh` | Keeps the Spotify login and library fresh. |
@@ -294,6 +295,7 @@ those of the conversations.
 | `notes.json` | `notes.py` | 1 | set aside |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |
+| `mutes.json` (the microphone and PC audio mutes) | `mutes.py` | 1 | set aside; nothing is muted |
 | `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | the grant is off; kept in place until the next grant or revocation |
 | `workspace-files.json` (the files Jarvis made) | `pc/workspace.py` | 1 | set aside |
 | `strata-unproven.json` | `strataupdate.py` | 1 | set aside |
@@ -308,3 +310,29 @@ replace `StateFile` writes with would break: `actions.json` (when the latest act
 `t3-pushed.json` (which announcements went to which T3 Code project folder, `t3push.py`). Neither holds words of
 yours or a version. A damaged one counts as empty and is written again, not set aside; each process also keeps
 its own action count, so the cap never lifts. `jarvis forget --everything` deletes both.
+
+## Security-sensitive code
+
+The code AGENTS.md ("Boundaries") calls security-sensitive:
+
+- the policy engine: `policy.py`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
+  in `agent/`;
+- the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
+  `agent/`, `pc/serious.py` and each operation's `serious`;
+- the audit log: `audit.py`, `redact.py` (secret masking) and the export `archivezip.py`;
+- the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`;
+- the units and the config that become systemd lines: `services.py`, `config.py`;
+- the system prompt: `prompts/core.md`;
+- the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
+  `web/browserops.py`, and downloads, `media/`;
+- the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
+- pictures: `pictures.py`, decoding picture bytes anyone may have made, and `chat/clipboard.py`,
+  which starts `wl-paste`.
+- the remembered conversation and its provenance marks: `memory.py`, and the chat's archive of it with
+  your private data, `chat/archive.py`;
+- the chat window, able to turn PC audio's requests on: `chat/app.py` and `chat/settings.py`.
+- the owner's answers, never standing as permission: `askowner.py` and the notice path in `agent/` (`Hooks.notices`).
+- the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,
+  `webchat/device_api.py`, `webchat/gateway.py`, `webchat/usage.py` and `webchat/accounts.py`;
+- each account's own workspace files and shared artifacts: `artifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;
+- tester CLI credentials, folder trust, shell confirmation gate and gateway client: `tester/`.

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CODEOWNERS_SOURCE = [
     line.split()[0]
     for line in (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8").splitlines()
-    if line.startswith(cc.SOURCE)
+    if line.startswith(cc.SOURCES)
 ]
 PROGRAM = """\
 def pick(flag):
@@ -27,7 +27,7 @@ pick(True)
 def _tree(root: Path, owners: str) -> None:
     (root / ".github").mkdir()
     (root / ".github" / "CODEOWNERS").write_text(owners, encoding="utf-8")
-    package = root / "src" / "jarvis"
+    package = root / "packages" / "jarvis" / "src" / "jarvis"
     (package / "web").mkdir(parents=True)
     for name in ("policy.py", "other.py", "web/page.py", "web/notes.md"):
         (package / name).write_text("", encoding="utf-8")
@@ -39,16 +39,19 @@ def test_the_listed_source_files_are_found_with_a_folder_meaning_every_python_fi
     _tree(
         tmp_path,
         "# a comment\n"
-        "*                       @owner\n"
-        "/.github/               @owner\n"
-        "/src/jarvis/policy.py   @owner  # why\n"
-        "/src/jarvis/web/        @owner\n"
-        "/src/jarvis/gone.py     @owner\n",
+        "*                                        @owner\n"
+        "/.github/                                @owner\n"
+        "/packages/jarvis/src/jarvis/policy.py    @owner  # why\n"
+        "/packages/jarvis/src/jarvis/web/         @owner\n"
+        "/packages/jarvis/src/jarvis/gone.py      @owner\n",
     )
 
     found = [file.relative_to(tmp_path).as_posix() for file in cc.security_files(tmp_path)]
 
-    assert found == ["src/jarvis/policy.py", "src/jarvis/web/page.py"]
+    assert found == [
+        "packages/jarvis/src/jarvis/policy.py",
+        "packages/jarvis/src/jarvis/web/page.py",
+    ]
 
 
 def test_every_source_entry_of_the_real_codeowners_names_something_that_exists() -> None:

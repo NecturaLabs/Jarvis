@@ -18,8 +18,9 @@ from typing import IO
 
 import httpx
 
-from jarvis import config, models
-from jarvis.sing import soulx
+from jarvis import config
+from jarvis_host import models
+from jarvis_host.sing import soulx
 
 CHUNK = 1 << 20
 TIMEOUT_S = 60.0

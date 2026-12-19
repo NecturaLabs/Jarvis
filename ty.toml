@@ -6,17 +6,24 @@
 [environment]
 python-version = "3.14"
 python = ".venv"
-root = ["src"]
+root = ["packages/jarvis/src", "packages/jarvis-host/src"]
 # Tests and tools import standalone modules by name. The compiled dependencies use local stubs.
 extra-paths = ["tests", "tools", "typings"]
 
 [src]
-include = ["src", "tests", "tools", "fuzz", "typings"]
-exclude = ["src/jarvis/vendor"]
+include = ["packages", "tests", "tools", "fuzz", "typings"]
+exclude = ["packages/jarvis-host/src/jarvis_host/vendor"]
 
 [[overrides]]
-include = ["src/jarvis/azure_wake_helper.py"]
+include = ["packages/jarvis-host/src/jarvis_host/azure_wake_helper.py"]
 
 [overrides.analysis]
 # The optional Azure Speech SDK runs in the wake helper's separate environment (ADR 0010).
 allowed-unresolved-imports = ["azure.cognitiveservices.speech"]
+
+[[overrides]]
+include = ["tools/export_speech_models.py"]
+
+[overrides.analysis]
+# PyTorch is only in this script's own environment, which uv makes from its header.
+allowed-unresolved-imports = ["torch", "torch.**"]

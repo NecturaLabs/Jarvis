@@ -32,7 +32,7 @@ class ScriptedModel:
     replies: list[dict[str, Any]]
     seen: list[list[dict[str, Any]]] = field(default_factory=list[list[dict[str, Any]]])
 
-    def chat(  # ruff: ignore[too-many-arguments] - the model's own call, keyword-only
+    def chat(  # ruff: ignore[too-many-parameters] - the model's own call, keyword-only
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],

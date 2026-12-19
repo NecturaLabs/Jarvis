@@ -2,7 +2,7 @@
 
 Run it yourself, once, from the checkout: `uv run tools/get_models.py` (the installer runs it).
 Jarvis itself never downloads a model. Each file comes from its pinned upstream release (`URLS`,
-with its size and sha256 in `jarvis.models.KNOWN_MODELS`) over HTTPS, following a
+with its size and sha256 in `jarvis_host.models.KNOWN_MODELS`) over HTTPS, following a
 redirect only to a host in `HOSTS`. It is written to `<name>.part` beside its place in `data_dir`,
 never past the release's size, carried on from where an earlier run stopped, and renamed into place
 only once its size and sha256 match the pin. A file already in place that matches is left alone;
@@ -24,13 +24,14 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from jarvis import cli, config, models
+from jarvis import config
+from jarvis_host import cli, models
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
-    from jarvis.models import KnownModel
+    from jarvis_host.models import KnownModel
 
 # Where each release Jarvis can fetch publishes its file, by `KnownModel.role`.
 KOKORO_RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/"

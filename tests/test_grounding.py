@@ -340,3 +340,16 @@ def test_an_effect_is_the_owners_when_they_said_each_choice_switch_and_number() 
     assert owns_effect({"percent": 30}, "volume to 30")
     assert not owns_effect({"percent": 30, "mute": True}, "volume to 30")
     assert not owns_effect({}, "anything")  # nothing to say: a read, told apart by `repeats`
+
+
+def test_artifact_listing_recognizes_only_complete_entry_paths() -> None:
+    listing = (
+        "- artifacts/plans/launch.md (markdown, 34 bytes)\n"
+        "- artifacts/notes/team.md (markdown, 1,024 bytes)\n"
+        "delete artifacts/notes/other.md"
+    )
+    printed = printed_paths("artifact_list", listing)
+    assert listed("artifacts/plans/launch.md", printed)
+    assert listed("artifacts/notes/team.md", printed)
+    assert not listed("artifacts/notes/other.md", printed)
+    assert not listed("artifacts/code/team.md", printed)

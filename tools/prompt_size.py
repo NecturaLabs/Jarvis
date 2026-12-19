@@ -3,7 +3,7 @@
 
 Every request starts with the same text: the system prompt and the schema of each tool offered.
 The model reads it all again whenever its cache misses (5 to 8 s cold, `docs/models.md`), so its
-size is a cost to hold down. This builds the prompt and the tools the way `jarvis.app` does for
+size is a cost to hold down. This builds the prompt and the tools the way `jarvis_host.app` does for
 each channel, from a config, without starting Jarvis, the audio, a model or a server, and prints:
 
 - the system prompt as sent, and its parts: `core.md`, the channel's own prompt and the skill
@@ -25,6 +25,7 @@ total to a recorded ceiling.
 
     uv run python tools/prompt_size.py
     uv run python tools/prompt_size.py --channel voice --json
+    uv run python tools/prompt_size.py --channel web --json  # assembled totals only
     uv run python tools/prompt_size.py --config my-config.toml --as-configured
 """
 
@@ -36,20 +37,32 @@ import tempfile
 from dataclasses import asdict, dataclass
 from importlib.resources import files
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from unittest import mock
 
-from router_bench import Variant, isolated, offering_everything, settings_for
+import httpx
+from router_bench import (
+    CLIENT_MODES,
+    Variant,
+    client_sample,
+    isolated,
+    offering_everything,
+    settings_for,
+)
 
-from jarvis import app, config, osskills, plugins, skills
+from jarvis import config
 from jarvis.memory import tokens
-from jarvis.pc.screenshot import ScreenshotOps
-from jarvis.pc.watch import ScreenWatch
-from jarvis.pc.windows import WindowOps
-from jarvis.spotify.api import SpotifyApi
-from jarvis.spotify.auth import TokenStore
-from jarvis.spotify.ops import SpotifyOps
+from jarvis.model import StrataModel
 from jarvis.toolgroups import CORE_NAME
-from jarvis.voices import VoiceControl
+from jarvis_host import app, osskills, plugins, skills
+from jarvis_host.pc.screenshot import ScreenshotOps
+from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.windows import WindowOps
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.voices import VoiceControl
+from jarvis_host.webchat import worker
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -186,6 +199,59 @@ def sizes_for(
     return found
 
 
+def web_sizes(base: config.Config, *, everything: bool = True) -> list[Sizes]:
+    """Measure the formatted system message and exact schemas sent by each Web mode."""
+    rows: list[Sizes] = []
+    captured: list[dict[str, Any]] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
+            )
+        captured.append(json.loads(request.content))
+        choice = {"choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}]}
+        return httpx.Response(200, content=f"data: {json.dumps(choice)}\n\ndata: [DONE]\n\n")
+
+    with tempfile.TemporaryDirectory(prefix="jarvis-web-") as folder:
+        root = Path(folder)
+        workspace = str(root / "workspace")
+        settings = config.FilesConfig(
+            workspace=workspace, read_roots=[workspace], write_roots=[workspace], hidden_allow=[]
+        )
+        with (
+            isolated(root),
+            offering_everything() if everything else contextlib.nullcontext(),
+            mock.patch.object(config, "load", return_value=base),
+            mock.patch.object(worker, "web_files", return_value=settings),
+        ):
+            model = StrataModel(
+                config.ModelConfig(base_url="http://127.0.0.1:9999/v1", model="fixture"),
+                "fixture",
+                transport=httpx.MockTransport(reply),
+            )
+            for mode in ("normal", "coding"):
+                captured.clear()
+                worker.answer(model, [], "Hello", lambda _: None, mode=mode, workspace_shell=True)
+                body = captured[0]
+                prompt = body["messages"][0]["content"].replace(workspace, "/workspace")
+                tools = body.get("tools", [])
+                size = tokens(json.dumps(tools).replace(workspace, "/workspace"))
+                rows.append(
+                    Sizes(
+                        f"web-{mode}",
+                        tokens(prompt),
+                        0,
+                        0,
+                        0,
+                        size,
+                        len(tools),
+                        (GroupSize("all", len(tools), size),),
+                    )
+                )
+    return rows
+
+
 def table(found: Sequence[Sizes]) -> str:
     """Return the sizes as Markdown tables: the parts of the first call, then each tool group."""
     lines = [
@@ -221,12 +287,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config", type=Path, help="a config file (default: Jarvis's defaults)")
     parser.add_argument(
-        "--channel", action="append", choices=CHANNELS, help="only this channel (repeatable)"
+        "--channel",
+        action="append",
+        choices=(*CHANNELS, "web"),
+        help="only this channel (repeatable)",
     )
     parser.add_argument(
         "--as-configured",
         action="store_true",
         help="what this config offers on this machine, not every tool switched on",
+    )
+    parser.add_argument(
+        "--client",
+        action="store_true",
+        help="measure initial and optional CLI schemas by permission mode",
     )
     parser.add_argument("--json", action="store_true", help="print the sizes as JSON")
     return parser
@@ -240,7 +314,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, config.ConfigError) as exc:
         print(f"prompt_size: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    found = sizes_for(base, args.channel or CHANNELS, everything=not args.as_configured)
+    if args.client:
+        with tempfile.TemporaryDirectory() as folder:
+            sizes: dict[str, dict[str, object]] = {}
+            for mode in CLIENT_MODES:
+                sample = client_sample(Path(folder) / mode, mode)
+                system = tokens(sample["prompt"])
+                schemas = tokens(json.dumps(sample["tools"]))
+                sizes[mode] = {
+                    "system": system,
+                    "schemas": schemas,
+                    "first_call": system + schemas,
+                    "tools": len(sample["tools"]),
+                    "groups": {g: tokens(json.dumps(rows)) for g, rows in sample["groups"].items()},
+                }
+        print(json.dumps(sizes, indent=None if args.json else 2))
+        return 0
+    channels = args.channel or CHANNELS
+    found = sizes_for(
+        base, [c for c in CHANNELS if c in channels], everything=not args.as_configured
+    )
+    if "web" in channels:
+        found.extend(web_sizes(base, everything=not args.as_configured))
     if args.json:
         print(
             json.dumps([{**asdict(s), "other": s.other, "first_call": s.first_call} for s in found])

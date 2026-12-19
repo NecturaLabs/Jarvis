@@ -17,15 +17,17 @@ import numpy as np
 import pytest
 from waiting import wait_until
 
-from jarvis import announce, cli, control, voice
-from jarvis.audio import FRAME, AudioError, MicPausedError, PausableMic
+from jarvis import statusbell
 from jarvis.audit import AuditLog
-from jarvis.cli import status as cli_status
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.operations import Lyric, OperationError, OperationStoppedError, Sound
-from jarvis.sing import handover
-from jarvis.sing.handover import SongQueue
+from jarvis_host import announce, cli, control, voice
+from jarvis_host.audio import FRAME, AudioError, MicPausedError, PausableMic
+from jarvis_host.cli import status as cli_status
+from jarvis_host.mutes import Mutes, PcMute, Saved
+from jarvis_host.sing import handover
+from jarvis_host.sing.handover import SongQueue
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -63,7 +65,10 @@ def test_the_public_state_is_one_of_the_bars_states(
 
 
 def test_the_socket_lives_in_the_users_runtime_folder() -> None:
-    assert control.socket_path() == Path(os.environ["XDG_RUNTIME_DIR"]) / "jarvis" / "control.sock"
+    assert (
+        control.socket_path()
+        == Path(os.environ["XDG_RUNTIME_DIR"]) / "jarvis-host" / "control.sock"
+    )
 
 
 @pytest.fixture
@@ -265,6 +270,7 @@ def test_status_reports_the_loop_the_pause_and_the_model() -> None:
         "paused": False,
         "model": "loaded",
         "profile": "live",
+        "mode": "normal",
     }
 
 
@@ -276,6 +282,7 @@ def test_an_unreachable_model_server_shows_unavailable() -> None:
         "paused": False,
         "model": "unreachable",
         "profile": "live",
+        "mode": "normal",
     }
 
 
@@ -288,6 +295,7 @@ def test_a_model_server_down_for_a_missing_model_file_says_so() -> None:
         "paused": False,
         "model": "missing",
         "profile": "live",
+        "mode": "normal",
     }
 
 
@@ -676,6 +684,277 @@ def test_a_capture_tool_that_cannot_start_is_tried_again_later() -> None:
         next(mic.frames())
 
 
+def _silent(frame: np.ndarray) -> bool:
+    """Whether `frame` is the muted microphone's silence, not one the capture gave."""
+    return frame is not FRAME_DATA and frame.shape == (FRAME,) and not frame.any()
+
+
+def test_a_mute_ends_the_capture_and_an_open_reader_goes_on_with_silence() -> None:
+    capture, waits = Capture(), Waits()
+    mic = PausableMic(capture, wait=waits)
+    mic.start()
+    reader = mic.frames()
+    assert next(reader) is FRAME_DATA
+
+    assert mic.mute()
+    assert _silent(next(reader))
+    assert _silent(next(reader))
+    assert capture.stops == 1
+    assert mic.muted
+    assert not mic.paused  # a mute is no pause: the loop reading this goes on
+    assert waits.seconds[-1] == pytest.approx(FRAME / 16000)  # silence comes at the capture's pace
+
+
+def test_an_unmute_reopens_the_capture_for_the_same_reader() -> None:
+    capture = Capture()
+    mic = PausableMic(capture, wait=Waits())
+    mic.start()
+    reader = mic.frames()
+    mic.mute()
+    assert _silent(next(reader))
+
+    assert mic.unmute()
+    assert next(reader) is FRAME_DATA
+    assert capture.starts == 2
+    assert not mic.muted
+
+
+def test_a_second_mute_or_an_unmute_of_a_heard_microphone_changes_nothing() -> None:
+    capture = Capture()
+    mic = PausableMic(capture, wait=Waits())
+    mic.start()
+
+    assert not mic.unmute()
+    assert mic.mute()
+    assert not mic.mute()
+    assert (capture.starts, capture.stops) == (1, 1)
+
+
+def test_a_microphone_muted_before_it_starts_opens_no_capture() -> None:
+    capture = Capture()
+    mic = PausableMic(capture, wait=Waits())
+    mic.mute()
+    mic.start()
+
+    assert capture.starts == 0
+    assert _silent(next(mic.frames()))
+
+
+def test_a_pause_while_muted_ends_the_reader_and_a_resume_keeps_the_capture_closed() -> None:
+    capture = Capture()
+    mic = PausableMic(capture, wait=Waits())
+    mic.start()
+    mic.mute()
+    reader = mic.frames()
+    next(reader)
+
+    assert mic.pause()
+    with pytest.raises(MicPausedError):
+        next(reader)
+    assert mic.resume()
+    assert capture.starts == 1  # still muted: no capture
+    assert _silent(next(mic.frames()))
+    assert mic.unmute()
+    assert capture.starts == 2
+
+
+def test_an_unmute_while_paused_leaves_the_capture_to_the_resume() -> None:
+    capture = Capture()
+    mic = PausableMic(capture, wait=Waits())
+    mic.start()
+    mic.mute()
+    mic.pause()
+
+    assert mic.unmute()
+    assert capture.starts == 1
+    assert mic.resume()
+    assert capture.starts == 2
+    assert next(mic.frames()) is FRAME_DATA
+
+
+def test_stop_ends_a_muted_reader_as_it_ends_any_other() -> None:
+    mic = PausableMic(Capture(), wait=Waits())
+    mic.start()
+    mic.mute()
+    reader = mic.frames()
+    next(reader)
+    mic.stop()
+
+    with pytest.raises(AudioError) as error:
+        next(reader)
+    assert not isinstance(error.value, MicPausedError)
+    assert not mic.unmute()
+
+
+def test_a_mute_and_unmute_during_a_reopen_wait_leave_one_capture() -> None:
+    capture = Capture()
+
+    def mute_and_unmute(_event: threading.Event, _seconds: float) -> bool:
+        mic.mute()
+        mic.unmute()
+        return True
+
+    mic = PausableMic(capture, wait=mute_and_unmute)
+    mic.start()
+    capture.end()
+
+    assert mic.recover()
+    assert capture.starts == 2  # the start and the unmute's; the reopen made none
+
+
+def test_a_muted_microphone_is_not_reopened() -> None:
+    capture = Capture()
+    mic = PausableMic(capture, wait=Waits())
+    mic.start()
+    mic.mute()
+
+    assert mic.recover()
+    assert capture.starts == 1
+
+
+def test_an_unmute_whose_capture_cannot_start_leaves_the_microphone_muted() -> None:
+    capture = Broken()
+    mic = PausableMic(capture, wait=Waits())
+    mic.mute()
+
+    with pytest.raises(AudioError):
+        mic.unmute()
+    assert mic.muted
+    assert _silent(next(mic.frames()))
+
+
+@dataclass
+class MutableMic(Mic):
+    muted: bool = False
+
+    def mute(self) -> bool:
+        changed, self.muted = not self.muted, True
+        return changed
+
+    def unmute(self) -> bool:
+        changed, self.muted = self.muted, False
+        return changed
+
+
+def _muting(mic: MutableMic, *, hears_pc: bool = True) -> tuple[Mutes, list[Saved]]:
+    kept: list[Saved] = []
+    return Mutes(mic, PcMute(enabled=hears_pc), keep=kept.append), kept
+
+
+def test_a_mute_touches_only_its_input_and_leaves_the_model_loaded() -> None:
+    loop, mic, model, later = Loop(), MutableMic(), Model(), Later()
+    muting, kept = _muting(mic)
+    controls = control.Controls(loop, mic, model, background=later, mutes=muting)
+
+    assert controls("mute_mic") == {
+        "changed": True,
+        "mic_muted": True,
+        "pc_muted": False,
+        "hears_pc": True,
+    }
+    assert controls("mute_pc")["pc_muted"]
+    later.run()
+    assert (model.unloads, model.warms, loop.hushes) == (0, 0, 0)
+    assert not mic.paused
+    assert kept == [Saved(mic=True), Saved(mic=True, pc=True)]
+    status = controls("status")
+    assert (status["state"], status["mic_muted"], status["pc_muted"]) == ("idle", True, True)
+
+
+def test_an_unmute_hears_the_input_again() -> None:
+    mic = MutableMic(muted=True)
+    muting, _kept = _muting(mic)
+    controls = control.Controls(Loop(), mic, Model(), background=Later(), mutes=muting)
+
+    assert controls("unmute_mic")["changed"]
+    assert not controls("unmute_mic")["changed"]
+    assert not controls("status")["mic_muted"]
+
+
+def test_a_mute_of_pc_audio_jarvis_does_not_listen_to_is_refused() -> None:
+    mic = MutableMic()
+    muting, kept = _muting(mic, hears_pc=False)
+    controls = control.Controls(Loop(), mic, Model(), background=Later(), mutes=muting)
+
+    reply = controls("mute_pc")
+
+    assert reply["ok"] is False
+    assert "listen_to_pc" in str(reply["error"])
+    assert kept == []
+    assert controls("status")["hears_pc"] is False
+
+
+def test_the_mutes_reach_jarvis_over_the_socket() -> None:
+    mic = MutableMic()
+    muting, kept = _muting(mic)
+    controls = control.Controls(Loop(), mic, Model(), background=Later(), mutes=muting)
+    server = control.ControlServer(controls)
+    server.start()
+    try:
+        reply = control.send("mute_mic", server.path)
+        status = control.send("status", server.path)
+    finally:
+        server.close()
+
+    assert reply is not None
+    assert (reply["ok"], reply["mic_muted"]) == (True, True)
+    assert status is not None
+    assert status["mic_muted"] is True
+    assert kept == [Saved(mic=True)]
+
+
+def test_a_kept_pc_audio_mute_can_be_lifted_while_pc_audio_is_off() -> None:
+    mic = MutableMic()
+    pc = PcMute(enabled=False, on=True)
+    controls = control.Controls(
+        Loop(),
+        mic,
+        Model(),
+        background=Later(),
+        mutes=Mutes(mic, pc, keep=[].append),
+    )
+
+    assert controls("unmute_pc")["changed"]
+    assert not pc.on
+
+
+def test_a_mute_refused_is_audited() -> None:
+    audit = AuditLog(None)
+    mic = MutableMic()
+    muting, _kept = _muting(mic, hears_pc=False)
+    control.Controls(Loop(), mic, Model(), audit, background=Later(), mutes=muting)("mute_pc")
+
+    assert [(e["command"], e.get("refused")) for e in audit.events] == [
+        ("mute_pc", "not listened to")
+    ]
+
+
+def test_a_mute_without_mutes_is_refused() -> None:
+    controls = control.Controls(Loop(), Mic(), Model(), background=Later())
+
+    assert controls("mute_mic") == {"ok": False, "error": "this Jarvis has no mutes"}
+    assert "mic_muted" not in controls("status")
+
+
+def test_the_mutes_are_commands_the_socket_takes_and_each_change_is_audited() -> None:
+    audit = AuditLog(None)
+    mic = MutableMic()
+    muting, _kept = _muting(mic)
+    controls = control.Controls(Loop(), mic, Model(), audit, background=Later(), mutes=muting)
+
+    for command in ("mute_mic", "mute_mic", "unmute_mic", "mute_pc", "unmute_pc"):
+        assert command in control.COMMANDS
+        controls(command)
+
+    assert [(e["command"], e.get("changed")) for e in audit.events] == [
+        ("mute_mic", True),
+        ("mute_mic", False),
+        ("unmute_mic", True),
+        ("mute_pc", True),
+        ("unmute_pc", True),
+    ]
+
+
 def _serve_fake(reply: dict[str, object]) -> control.ControlServer:
     server = control.ControlServer(lambda _c: reply)
     server.start()
@@ -918,6 +1197,7 @@ def test_a_load_jarvis_asked_for_shows_as_model_loading() -> None:
             "paused": False,
             "model": "loading",
             "profile": "live",
+            "mode": "normal",
         }
     finally:
         release.set()
@@ -1277,6 +1557,191 @@ def test_a_subscribe_from_another_user_is_refused_like_every_request(
         server.close()
 
 
+# The status on the stream: `subscribe` with `"status": true` sends it first and on each change.
+
+
+@dataclass
+class Status:
+    """The status a fake service reports, and how often it was asked."""
+
+    state: str = "idle"
+    model: str = "loaded"
+    reads: int = 0
+
+    def __call__(self, _command: str) -> dict[str, object]:
+        self.reads += 1
+        return {"state": self.state, "model": self.model}
+
+
+def _status_stream(
+    status: Status, hub: announce.Hub, bell: statusbell.Bell
+) -> tuple[control.ControlServer, socket.socket]:
+    server = control.ControlServer(status, hub=hub, bell=bell)
+    server.start()
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(WAIT_S)
+    conn.connect(str(server.path))
+    conn.sendall(b'{"command": "subscribe", "status": true}\n')
+    assert json.loads(_read_line(conn)) == {"ok": True, "subscribed": True}
+    return server, conn
+
+
+def test_a_status_stream_sends_the_status_first_and_again_as_soon_as_it_changes() -> None:
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        assert json.loads(_read_line(conn)) == {
+            "status": {"ok": True, "state": "idle", "model": "loaded"}
+        }
+        status.state = "listening"
+        started = time.monotonic()
+        bell.ring()
+
+        line = json.loads(_read_line(conn))
+        assert line["status"]["state"] == "listening"
+        assert time.monotonic() - started < control.STREAM_POLL_S  # the ring woke it
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_ring_that_changed_nothing_sends_nothing_and_announcements_still_come() -> None:
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)  # the first status
+        bell.ring()
+        assert wait_until(lambda: status.reads >= 2, WAIT_S)
+        hub.publish("Reminder: tea", announce.REMINDER)
+
+        assert json.loads(_read_line(conn))["announcement"]["text"] == "Reminder: tea"
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_status_stream_reads_again_unrung_while_the_model_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(control, "STATUS_LOADING_S", 0.05)
+    status, hub, bell = Status(model="loading"), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+        status.model = "loaded"  # nothing rings: a server's own change
+
+        assert json.loads(_read_line(conn))["status"]["model"] == "loaded"
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_settled_status_is_read_again_only_after_the_refresh_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(control, "STATUS_LOADING_S", 0.05)
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+        time.sleep(3 * control.STREAM_POLL_S)  # three ticks of the stream, nothing rung
+
+        assert status.reads == 1
+    finally:
+        conn.close()
+        server.close()
+
+
+@pytest.mark.parametrize("model", ["unreachable", "failed", "missing"])
+def test_a_model_server_that_is_down_is_probed_only_at_the_refresh_interval(
+    monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    monkeypatch.setattr(control, "STATUS_LOADING_S", 0.05)
+    status, hub, bell = Status(model=model), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+        time.sleep(3 * control.STREAM_POLL_S)  # three ticks of the stream, nothing rung
+
+        assert status.reads == 1
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_quiet_status_stream_says_it_is_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nothing changes for a while: the stream still says so, so a follower can tell a quiet
+    # Jarvis from one that stopped answering with its socket open.
+    monkeypatch.setattr(control, "STATUS_ALIVE_S", 0.05)
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+
+        assert json.loads(_read_line(conn)) == {"alive": True}
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_stream_without_status_says_nothing_to_keep_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(control, "STATUS_ALIVE_S", 0.05)
+    hub, bell = announce.Hub(), statusbell.Bell()
+    server = control.ControlServer(lambda _command: {"state": "idle"}, hub=hub, bell=bell)
+    server.start()
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(3 * control.STREAM_POLL_S)
+    try:
+        conn.connect(str(server.path))
+        conn.sendall(b'{"command": "subscribe"}\n')
+        assert json.loads(_read_line(conn)) == {"ok": True, "subscribed": True}
+        with pytest.raises(TimeoutError):
+            _read_line(conn)
+    finally:
+        conn.close()
+        server.close()
+
+
+def test_a_stream_without_status_neither_listens_for_the_bell_nor_sends_one() -> None:
+    hub, bell = announce.Hub(), statusbell.Bell()
+    server = control.ControlServer(lambda _command: {"state": "idle"}, hub=hub, bell=bell)
+    server.start()
+    try:
+        feed = control.subscribe(server.path, timeout=WAIT_S)
+        assert feed is not None
+        assert wait_until(lambda: hub.subscribers() == 1, WAIT_S)
+        assert bell.listeners() == 0
+        feed.close()
+    finally:
+        server.close()
+
+
+def test_the_stream_lets_go_of_the_bell_when_the_client_goes() -> None:
+    status, hub, bell = Status(), announce.Hub(), statusbell.Bell()
+    server, conn = _status_stream(status, hub, bell)
+    try:
+        _read_line(conn)
+        assert bell.listeners() == 1
+        conn.close()
+
+        assert wait_until(lambda: bell.listeners() == 0, WAIT_S)
+    finally:
+        server.close()
+
+
+def test_pause_and_resume_ring_the_status_bell() -> None:
+    rings: list[int] = []
+    controls = control.Controls(Loop(), Mic(), Model(), background=Later())
+
+    with statusbell.BELL.listen(lambda: rings.append(1)):
+        controls("pause")
+        controls("resume")
+
+    assert len(rings) == 2
+
+
 def _read_line(conn: socket.socket) -> bytes:
     data = b""
     while b"\n" not in data:
@@ -1352,7 +1817,8 @@ class Audit:
 
 
 @pytest.fixture
-def singing() -> Iterator[tuple[control.Controls, SongQueue, Audit, Mic]]:
+def singing(host_namespace: None) -> Iterator[tuple[control.Controls, SongQueue, Audit, Mic]]:
+    del host_namespace
     songs, audit, mic = SongQueue(), Audit(), Mic()
     controls = control.Controls(Loop(), mic, Model(), audit, songs=songs)
     server = control.ControlServer(controls, audit=audit, songs=controls.play_song)
@@ -1595,3 +2061,6 @@ def test_the_count_of_stops_is_none_without_a_service_or_a_queue() -> None:
 
 def test_play_song_is_one_of_the_commands() -> None:
     assert control.PLAY_SONG in control.COMMANDS
+
+
+pytestmark = pytest.mark.usefixtures("host_namespace")

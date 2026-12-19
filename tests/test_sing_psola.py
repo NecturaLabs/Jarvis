@@ -13,11 +13,11 @@ import parselmouth
 import pytest
 from test_sing_score import tune
 
-from jarvis.kokoro import FRAME_SAMPLES, Timed
-from jarvis.sing import psola
-from jarvis.sing.budget import Budget, OutOfTimeError, SongStoppedError
-from jarvis.sing.psola import RATE, PsolaSinger, octave_shift, syllables
-from jarvis.sing.score import Kind, Score
+from jarvis_host.kokoro import FRAME_SAMPLES, Timed
+from jarvis_host.sing import psola
+from jarvis_host.sing.budget import Budget, OutOfTimeError, SongStoppedError
+from jarvis_host.sing.psola import RATE, PsolaSinger, octave_shift, syllables
+from jarvis_host.sing.score import Kind, Score
 
 VOICE_HZ = 120.0
 LEAD_FRAMES = 4
