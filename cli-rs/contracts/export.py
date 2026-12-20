@@ -36,9 +36,15 @@ def capture(root: Path) -> str:
             op = registry.get(name)
             if op is None:
                 raise ValueError(name)
+            schema = op.tool_schema()
+            if name == "read_guide":
+                # The native client embeds this guide independently of the legacy registry.
+                schema["function"]["parameters"]["properties"]["id"]["enum"].append(
+                    "security_guidance"
+                )
             exported.append(
                 {
-                    "schema": op.tool_schema(),
+                    "schema": schema,
                     "group": registry.group_for(name),
                     "effect": op.side_effect,
                     "targets": op.targets,

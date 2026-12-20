@@ -196,6 +196,7 @@ def test_new_and_legacy_chats_have_the_same_workspace_and_budget(
     assert "switch_model" not in _tools(first)
     assert {"run_command", "site_manage", "workspace_download"} <= _tools(first).keys()
     assert "coding-workspace" in _system(first)
+    assert "read_skill coding-workspace" in _system(first).split("Skills:")[0]
     assert "coding mode" not in _system(first)
     assert "normal mode" not in _system(first)
     assert not modes
@@ -211,6 +212,7 @@ def test_only_sandboxed_web_turns_have_the_workspace_shell() -> None:
     assert "run_command" in _tools(normal)
     assert "run_command" in _tools(coding)
     assert "run_command" not in _tools(unsandboxed)
+    assert "coding-workspace" not in _system(unsandboxed)
 
 
 def test_no_switch_when_the_owner_turned_the_automatic_switch_off(
@@ -2805,3 +2807,41 @@ def test_numbered_public_download_handles_a_redirect_and_an_absolute_destination
     with request_scope(foreign=False, words="Download the first result."):
         assert op.run({"path": str(dest), "result": 1}).ok
     assert dest.read_bytes() == b"example"
+
+
+@pytest.mark.parametrize("mode", ["normal", "coding"])
+def test_web_routes_security_work_to_a_shipped_skill(
+    mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    (root / "security-guidance.md").write_text("workspace override", encoding="utf-8")
+    calls: list[dict[str, Any]] = []
+    worker.answer(
+        _model(calls, ("read_skill", {"name": "security-guidance"})),
+        [],
+        "Review how this project handles file uploads.",
+        lambda _: None,
+        mode=mode,
+    )
+    first, last = calls
+    assert "security-guidance" in _system(first).split("Skills:")[0]
+    assert (
+        "security-guidance"
+        in _tools(first)["read_skill"]["parameters"]["properties"]["name"]["enum"]
+    )
+    assert "# Security guidance" in last["messages"][-1]["content"]
+    assert "workspace override" not in str(calls)
+    assert "read_guide" not in _tools(first)
+    assert _tools(first).keys() == _tools(last).keys()
+
+
+@pytest.mark.parametrize("denied", ["read_file", "read_skill"])
+def test_web_hides_unavailable_security_skill(denied: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = config.Config()
+    cfg.boundaries.classes[denied] = "deny"
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    calls: list[dict[str, Any]] = []
+    worker.answer(_model(calls), [], "Describe the project.", lambda _: None)
+    assert "security-guidance" not in _system(calls[0])
+    assert "security-guidance" not in str(_tools(calls[0]))

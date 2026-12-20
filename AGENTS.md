@@ -19,7 +19,8 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
   network and access to your home folder for each test.
 - Single test: `uv run pytest tests/test_cli.py::test_version_prints_package_version -q`
 - Opt-in git hooks (lint and affected tests before a commit, the subject format): `tools/install-hooks.sh`
-- CLI: `uv run jarvis --version`
+- CLI work targets the Rust client in `cli-rs/` (see `cli-rs/README.md`). The Python CLI is retired.
+  Keep the local Python installation intact. Jarvis Web runs in a separate environment for each user.
 - Tests marked `local` need this PC's hardware or services and never run in CI: `uv run pytest -m local`.
 
 ## Product rules (from the owner; they shape the code)

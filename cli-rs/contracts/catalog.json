@@ -82,7 +82,8 @@
                   "frontend_design",
                   "linting",
                   "documentation",
-                  "rendered_ui"
+                  "rendered_ui",
+                  "security_guidance"
                 ]
               },
               "target": {

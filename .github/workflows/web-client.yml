@@ -4,7 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: ["bugfix/**", "feature/**", "build/**"]
-    paths: ["cli-rs/**", ".github/workflows/web-client.yml"]
+    paths:
+      - "cli-rs/**"
+      - "packages/jarvis/src/jarvis/prompts/skills/security-guidance.md"
+      - ".github/workflows/web-client.yml"
 
 permissions: {}
 

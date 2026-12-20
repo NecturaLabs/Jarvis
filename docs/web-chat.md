@@ -237,6 +237,12 @@ admitted links, post IDs, and image IDs with that chat, not with the whole profi
 messages do not get permission to open just because they appear in the conversation. Jarvis still
 checks the destination before every fetch.
 
+Jarvis matches tasks to the skills available in that workspace. For code that
+handles permissions, secrets, external input, files or network requests, the
+prompt directs Jarvis to read the built-in `security-guidance` skill. The worker
+reads it from the installed package. Workspace files and host plugins cannot
+replace it. Reading a skill grants no additional access.
+
 Every Web chat has one workspace and one set of tools, including older conversations.
 The effort you choose applies throughout the chat. Ask for a review to leave files
 alone, or request an implementation to include related edits, tests and rebuilds.

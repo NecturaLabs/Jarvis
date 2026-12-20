@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis Web and the CLI now include security guidance for coding and reviews.
+  The CLI explains when to load each available tool group and project guide.
+
 - Jarvis Web uses one workspace for conversation, edits, commands and previews.
   New chats start at High effort. Local checks can continue after research. Verbose builds keep their exit status.
 - Websites built in chat get private links by default. Verified updates keep the same

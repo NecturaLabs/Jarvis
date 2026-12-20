@@ -175,10 +175,24 @@ pub fn schemas(
         let section = &mut loader["function"]["parameters"]["properties"]["groups"];
         section["items"]["enum"] = json!(groups);
         section["maxItems"] = json!(groups.len());
-        loader["function"]["description"] = json!(format!(
-            "Load optional tools before calling them. Available groups: {}.",
-            groups.join(", ")
-        ));
+        let mut description = String::from("Load optional tools before calling them.");
+        for group in groups {
+            let purpose = match group {
+                "guides" => {
+                    "Call read_guide before the relevant step. Use security_guidance for \
+                    code handling permissions, secrets, external input, files or network access, \
+                    frontend_design for new UI or redesigns, rendered_ui for UI checks, \
+                    project_repair for fixes, linting for checks and documentation for docs"
+                }
+                "preview" => "Test a local page in an isolated browser",
+                "music" => "Control Spotify",
+                "workspace" => "Work with remote files",
+                "artifacts" => "Manage remote documents",
+                _ => "Load this group’s tools",
+            };
+            description.push_str(&format!(" {group}: {purpose}."));
+        }
+        loader["function"]["description"] = json!(description);
         active.push(loader);
     }
     active.extend(deferred);

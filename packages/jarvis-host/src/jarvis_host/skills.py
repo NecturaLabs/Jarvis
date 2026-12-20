@@ -239,7 +239,8 @@ def owner_skills(folder: Path | None = None) -> tuple[tuple[Skill, ...], list[st
         if not _private(os.fstat(fd)):
             return (), [f"{where} is not yours alone; its skills are not read"]
         names = sorted(os.listdir(fd))  # ruff: ignore[os-listdir] - the folder opened without a link
-        taken = {skill.name for skill in shipped()}
+        # Adding the Web guide must not displace an existing desktop skill of the same name.
+        taken = {skill.name for skill in shipped() if skill.name != "security-guidance"}
         found: list[Skill] = []
         skipped: list[str] = []
         room = MAX_DESCRIPTIONS_CHARS
@@ -309,7 +310,11 @@ def available(
     """
     if web:
         return shipped()
-    local = (s for s in shipped() if s.name not in {"frontend-design", "rendered-ui"})
+    local = (
+        s
+        for s in shipped()
+        if s.name not in {"frontend-design", "rendered-ui", "security-guidance"}
+    )
     found = (*local, *_owner_at(str(owner_folder() if folder is None else folder)))
     taken = {skill.name for skill in found}
     return (*found, *(skill for skill in extra if skill.name not in taken))

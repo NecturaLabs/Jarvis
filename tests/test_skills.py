@@ -82,7 +82,11 @@ def test_an_owner_skill_is_listed_marked_and_readable(mine: Path) -> None:
 
 
 def test_no_owner_folder_means_only_the_shipped_skills(tmp_path: Path) -> None:
-    local = tuple(s for s in skills.shipped() if s.name not in {"frontend-design", "rendered-ui"})
+    local = tuple(
+        s
+        for s in skills.shipped()
+        if s.name not in {"frontend-design", "rendered-ui", "security-guidance"}
+    )
     assert skills.available(tmp_path / "missing") == local
     assert skills.available(tmp_path / "missing", web=True) == skills.shipped()
     assert skills.doctor_notes(tmp_path / "missing") == []
@@ -582,3 +586,20 @@ def test_rea_requires_the_coding_shell(web: bool) -> None:
     assert "  - rea:" not in skills.prompt_section(denied)
     with pytest.raises(ArgumentError):
         validate_args(skills.skill_operation(denied), args)
+
+
+@pytest.mark.parametrize("channel", ["chat", "voice"])
+def test_security_guidance_is_not_a_desktop_default(
+    channel: Literal["chat", "voice"], mine: Path
+) -> None:
+    assert "security-guidance" not in app.system_prompt(Config(), channel, coding=True)
+    assert "security-guidance" not in {s.name for s in skills.available(mine)}
+
+
+def test_web_security_guidance_does_not_replace_a_private_skill(mine: Path) -> None:
+    _write(mine, "security-guidance.md", SKILL)
+    private = next(s for s in skills.available(mine) if s.name == "security-guidance")
+    assert private.owner
+    web = next(s for s in skills.guides((private,), web=True) if s.name == "security-guidance")
+    assert not web.owner
+    assert web.body != private.body

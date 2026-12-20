@@ -172,7 +172,12 @@ write them, launch commands or previews, or change a remote workspace.
 
 The client lists optional groups in `use_tools`. In a project session it can load
 `guides` and call `read_guide` for a focused repair, frontend design, a rendered UI
-audit, linting or documentation. The linting guide starts with the project's
+audit, linting, documentation or security guidance. Before working on permissions,
+secrets, untrusted input, file handling or network access, Jarvis is prompted to
+read `security_guidance`. The guide also works in read-only reviews. It ships
+inside the CLI and needs no host plugins or external review service.
+
+The linting guide starts with the project's
 own scripts and installed tools for formatting, linting, type checking and tests.
 Jarvis checks package scripts for risks and runs them by name using the project's
 package manager.

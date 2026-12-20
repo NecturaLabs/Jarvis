@@ -48,6 +48,12 @@ impl Local {
 pub fn read(args: &Value, budget: usize) -> Result<Value> {
     let mut parts = vec![match args["id"].as_str() {
         Some("project_repair") => include_str!("../guides/project_repair.md"),
+        Some("security_guidance") => {
+            include_str!("../../../packages/jarvis/src/jarvis/prompts/skills/security-guidance.md")
+                .split_once("\n---\n")
+                .expect("shipped skill has front matter")
+                .1
+        }
         Some("frontend_design") => include_str!("../guides/frontend_design.md"),
         Some("linting") => include_str!("../guides/linting.md"),
         Some("documentation") => include_str!("../guides/documentation.md"),

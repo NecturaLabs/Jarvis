@@ -72,6 +72,7 @@ fn pipe_and_prompt_combine_and_check_the_model_request() {
         calls[0]["messages"].as_array().unwrap().last().unwrap()["content"],
         "part one\n\npart two"
     );
+    assert_guide_routing(&calls[0]);
     assert_eq!(calls[0]["reasoning_effort"], "low");
     assert_eq!(calls[0]["max_tokens"], 9216);
 }
@@ -1073,4 +1074,133 @@ fn plain_read_only_chat_reports_the_first_command_and_redacted_steps() {
     assert!(out.matches("Write file · blocked").count() >= 2, "{out}");
     assert!(!out.contains("private-marker") && !out.contains('\x1b'));
     assert!(!tmp.path().join("project/copy").exists());
+}
+
+#[test]
+fn discover_and_read_security_guidance_without_write_access() {
+    let (_tmp, mut client, socket) = fixture();
+    let peer = serve(
+        socket,
+        vec![
+            call("use_tools", json!({"groups":["guides"]})),
+            call("read_guide", json!({"id":"security_guidance"})),
+            json!({"role":"assistant","content":"No project files inspected yet."}),
+        ],
+    );
+    let output = client
+        .args([
+            "--agent",
+            "--read-only",
+            "-p",
+            "Review this project’s file permissions.",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let requests = peer.join().unwrap();
+    assert_guide_routing(&requests[0]);
+    let first = &requests[0]["tools"];
+    let loader = first
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["function"]["name"] == "use_tools")
+        .unwrap();
+    let routes = loader["function"]["description"].as_str().unwrap();
+    for id in [
+        "security_guidance",
+        "frontend_design",
+        "project_repair",
+        "linting",
+        "documentation",
+    ] {
+        assert!(routes.contains(id), "{routes}");
+    }
+    assert!(!routes.contains("preview"));
+    assert!(
+        !first
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["function"]["name"] == "read_guide")
+    );
+    let reader = requests[1]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["function"]["name"] == "read_guide")
+        .unwrap();
+    assert!(
+        reader["function"]["parameters"]["properties"]["id"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("security_guidance"))
+    );
+    assert!(
+        requests[2]["messages"]
+            .to_string()
+            .contains("# Security guidance")
+    );
+    assert!(!requests[2]["tools"].to_string().contains("write_file"));
+}
+
+#[test]
+fn disabled_guide_access_removes_routes_and_instructions() {
+    for denied in ["read_guide", "use_tools"] {
+        let (tmp, mut client, socket) = fixture();
+        let config = tmp.path().join("config/jarvis");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("config.toml"),
+            format!("[boundaries.classes]\n{denied}='deny'\n"),
+        )
+        .unwrap();
+        let peer = serve(
+            socket,
+            vec![json!({"role":"assistant","content":"Here is the plan."})],
+        );
+        let output = client
+            .args(["--agent", "-p", "Describe the project."])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let requests = peer.join().unwrap();
+        let request = requests[0].to_string();
+        assert!(!request.contains("security_guidance"));
+        assert!(!request.contains("read_guide"));
+        assert!(!request.contains(denied));
+    }
+}
+
+fn assert_guide_routing(request: &Value) {
+    let system = &request["messages"][0];
+    assert_eq!(system["role"], "system");
+    let prompt = system["content"].as_str().unwrap();
+    for name in [
+        "use_tools",
+        "read_guide",
+        "security_guidance",
+        "frontend_design",
+        "project_repair",
+    ] {
+        assert!(prompt.contains(name), "missing route for {name}");
+    }
+}
+
+#[test]
+fn untrusted_editor_has_no_project_guides() {
+    let (tmp, mut client, socket) = fixture();
+    let other = tmp.path().join("untrusted");
+    fs::create_dir(&other).unwrap();
+    client.current_dir(&other);
+    let peer = serve(
+        socket,
+        vec![json!({"role":"assistant","content":"No project access."})],
+    );
+    editor_turn(client);
+    let requests = peer.join().unwrap();
+    assert_eq!(requests.len(), 1);
+    let request = requests[0].to_string();
+    assert!(!request.contains("security_guidance"));
+    assert!(!request.contains("read_guide"));
 }

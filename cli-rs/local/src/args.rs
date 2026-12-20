@@ -77,6 +77,7 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
                 Some(
                     "project_repair"
                         | "linting"
+                        | "security_guidance"
                         | "frontend_design"
                         | "documentation"
                         | "rendered_ui"
