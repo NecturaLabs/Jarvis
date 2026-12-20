@@ -1,5 +1,5 @@
 #!/bin/sh
-# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/bdf4dab0da7d1148d5cef9c558cf36b0bd1ee853
+# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/d5c7364758c9f9eec269b9b7f9b2637975fb2ed4
 set -eu
 umask 077
 case "$(uname -s):$(uname -m)" in
@@ -47,6 +47,11 @@ case "${settings}" in
   *'"source":"none"'*) "${work}/jarvis" server '@@API@@' ;;
 esac
 printf '%s\n' "${expected}" > "${work}/receipt"
+{
+  if [ -f "${dest}" ]; then digest "${dest}"; fi
+  printf '%s\n' "${expected}"
+} > "${work}/pending"
+mv -f "${work}/pending" "${receipt}"
 mv -f "${work}/jarvis" "${dest}"
 mv -f "${work}/receipt" "${receipt}"
 if [ "$(command -v jarvis || true)" != "${dest}" ]; then

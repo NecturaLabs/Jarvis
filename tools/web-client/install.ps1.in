@@ -1,4 +1,4 @@
-# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/bdf4dab0da7d1148d5cef9c558cf36b0bd1ee853
+# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/d5c7364758c9f9eec269b9b7f9b2637975fb2ed4
 $ErrorActionPreference = 'Stop'
 $target = switch ((Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture) {
     9 { 'x86_64-pc-windows-msvc' }
@@ -48,8 +48,14 @@ try {
         & $tmp server '@@API@@'
         if ($LASTEXITCODE -ne 0) { throw 'Could not configure Jarvis.' }
     }
-    Set-Content -LiteralPath $tempReceipt -Value $expected -Encoding Ascii
+    $pending = @($expected)
+    if (Test-Path -LiteralPath $dest) {
+        $pending = @((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant(), $expected)
+    }
+    Set-Content -LiteralPath $tempReceipt -Value $pending -Encoding Ascii
+    Move-Item -LiteralPath $tempReceipt -Destination $receipt -Force
     Move-Item -LiteralPath $tmp -Destination $dest -Force
+    Set-Content -LiteralPath $tempReceipt -Value $expected -Encoding Ascii
     Move-Item -LiteralPath $tempReceipt -Destination $receipt -Force
 } finally {
     if (Test-Path -LiteralPath $tempReceipt) { Remove-Item -LiteralPath $tempReceipt }

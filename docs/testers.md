@@ -42,6 +42,9 @@ Run `jarvis update` to check for a newer Web build and install it. Open a new
 session to use the update. Your settings, sign-in and conversations stay in place.
 If an older build tells you to reinstall, close Jarvis and rerun the install
 command from **CLI & ACP**.
+On Windows, if an interruption during replacement leaves the command
+unavailable, rerun that installer. It checks the previous executable against
+the installation receipt before restoring it.
 
 The client stores its config and sessions under `jarvis/`. The host uses `jarvis-host/`.
 Run `jarvis server` to see the selected endpoint, `jarvis server URL` to set it or

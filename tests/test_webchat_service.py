@@ -3752,7 +3752,13 @@ def test_site_offers_one_installer_for_the_gateway_client(
         assert "cargo install" not in installer
         assert "@@" not in installer
         assert "sha256" in installer.lower()
+    unix = (tmp_path / "install.sh").read_text()
+    assert unix.index('mv -f "${work}/pending"') < unix.index('mv -f "${work}/jarvis"')
     windows = (tmp_path / "install.ps1").read_text()
+    assert windows.index("Move-Item -LiteralPath $tempReceipt") < windows.index(
+        "Move-Item -LiteralPath $tmp "
+    )
+    assert windows.index("Move-Item -LiteralPath $previous") < windows.index("Invoke-WebRequest")
     assert "ReparsePoint" in windows
     assert "Set-Content -LiteralPath $receipt " not in windows
     assert "Move-Item -LiteralPath $tempReceipt -Destination $receipt" in windows
