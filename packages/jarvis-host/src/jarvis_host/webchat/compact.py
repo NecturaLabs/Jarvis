@@ -308,7 +308,6 @@ def _commit_compaction(
         }, HTTPStatus.CONFLICT
     return {
         "compacted": True,
-        "summary": summary,
         "folded": planned.fold_count,
         "before": before_tokens,
         "after": after_tokens,

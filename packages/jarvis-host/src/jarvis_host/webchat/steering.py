@@ -12,6 +12,7 @@ import threading
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from jarvis.config import EFFORTS
 from jarvis_host.webchat.store import chat_id
@@ -29,17 +30,19 @@ class Steering:
     """One request's added words: how many went to its worker and how many the agent took."""
 
     words: list[str] = field(default_factory=list[str])
+    ids: list[str] = field(default_factory=list[str])
     sent: int = 0
     taken: int = 0
     closed: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def add(self, text: str) -> bool:
+    def add(self, text: str, key: str = "") -> bool:
         """Keep `text` for the worker; False once the request ended or holds `MAX_STEERS`."""
         with self._lock:
             if self.closed or len(self.words) >= MAX_STEERS:
                 return False
             self.words.append(text)
+            self.ids.append(key or uuid4().hex)
             return True
 
     def pending(self) -> list[str]:
@@ -60,6 +63,14 @@ class Steering:
                 return None
             self.taken = count
             return count
+
+    def waiting(self) -> list[dict[str, str]]:
+        """Preserve identity when unread words fall back to the message queue."""
+        with self._lock:
+            return [
+                {"id": self.ids[i], "text": self.words[i]}
+                for i in range(self.taken, len(self.words))
+            ]
 
     def left(self) -> tuple[str, ...]:
         """Return the words the agent never took: they wait first in the chat's queue."""

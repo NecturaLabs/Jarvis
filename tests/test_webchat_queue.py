@@ -891,7 +891,8 @@ def test_interrupt_compact_uses_lease_once_before_other_messages(
     assert len(calls) == 1
     assert "decisions" in calls[0]
     assert worker.words == ["First", "/compact literal"]
-    assert _chat(origin, chat)["compact_summary"] == "Checked summary."
+    assert "compact_summary" not in _chat(origin, chat)
+    assert (chats.memory_summary(chat) or {}).get("summary") == "Checked summary."
 
 
 def test_compact_command_does_not_change_type_on_edit_or_restart(tmp_path: Path) -> None:
@@ -928,3 +929,18 @@ def test_late_compaction_cannot_overwrite_a_new_turn(
     _, status = compact_chat(service, chats, "local", {"chat": chat})
     assert status == 409
     assert chats.memory_summary(chat) is None
+
+
+def test_identical_steers_have_distinct_ids_until_dispatch(
+    site: tuple[ChatService, _Worker, str],
+) -> None:
+    service, worker, origin = site
+    chat = _start(origin, "Long.", "a" * 32)
+    _until(worker.running.is_set)
+    body = {"identified": True, "chat": chat, "message": "Again."}
+    ids = [_post(origin, "/api/steer", body).json()["id"] for _ in range(2)]
+    assert len(set(ids)) == 2
+    assert [row["id"] for row in _chat(origin, chat)["steers"]] == ids
+    service.stop_profile("local")
+    _until(lambda: len(_chat(origin, chat)["queue"]["items"]) == 2)
+    assert [row["id"] for row in _chat(origin, chat)["queue"]["items"]] == ids

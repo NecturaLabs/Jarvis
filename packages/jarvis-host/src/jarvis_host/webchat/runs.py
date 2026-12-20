@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, BinaryIO, Self
 from jarvis.posixutil import O_DIRECTORY, O_NOFOLLOW, flock_exclusive
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Callable, Generator, Iterator
     from pathlib import Path
 
     from jarvis_host.webchat.steps import StepTrace
@@ -129,6 +129,7 @@ class Run:
         self.words = words  # what the request said, for a page that did not send it
         self.started_at = time.time() if started_at is None else started_at
         self.file = file
+        self.steers: Callable[[], list[dict[str, str]]] = list
         self.seq = 0
         self._reserved = 0
         self.finished = False  # a terminal event was made: the request is over

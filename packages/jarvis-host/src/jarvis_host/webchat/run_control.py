@@ -77,7 +77,7 @@ class Ended:
     chats: Chats
     alive: Callable[[], bool] | None
     run: Run
-    left: tuple[str, ...]
+    left: list[dict[str, str]]
     session: str
 
 
@@ -136,7 +136,9 @@ def chat_detail(
     if found is None:  # a new chat's first request is not saved until it ends
         if run is None and not queue["items"]:
             return None
-        shown = {"running": run.info()} if run is not None else {}
+        shown: dict[str, object] = {"running": run.info()} if run is not None else {}
+        if run is not None and (waiting := run.steers()):
+            shown["steers"] = waiting
         return {
             "id": key,
             "title": run.title if run else "",
@@ -154,8 +156,8 @@ def chat_detail(
         detail["context"] = context
     if run is not None:
         detail["running"] = run.info(chat=False)
-    if summary := history.memory_summary(key):
-        detail["compact_summary"] = summary.get("summary", "")
+    if run is not None and (waiting := run.steers()):
+        detail["steers"] = waiting
     detail["queue"] = queue
     return detail
 
@@ -255,7 +257,13 @@ def go_on(  # ruff: ignore[too-many-parameters] - the run's end and how its word
     root, chat, outcome = ended.chats.file.parent, ended.run.chat, ended.run.outcome
     for words in reversed(ended.left):
         item = Queued(
-            words, speak=speak, opus=opus, effort=effort, web_owner=web_owner, session=ended.session
+            words["text"],
+            id=words["id"],
+            speak=speak,
+            opus=opus,
+            effort=effort,
+            web_owner=web_owner,
+            session=ended.session,
         )
         _put_back(service, root, chat, item)
     sent = service.queues.finished(root, ended.run.request)
@@ -386,13 +394,19 @@ def _steer(service: ChatService, chats: Chats, body: dict[str, object], sender: 
         return {"error": WORDS}, HTTPStatus.BAD_REQUEST
     profile = chats.file.parent.name
     chat = _run_chat(service, profile, *named)
-    if service.steer(profile, named[0], words, named[1]):
-        return {"steered": True}, HTTPStatus.OK
+    entry = _queued(words, body, sender)
+    if service.steer(profile, named[0], entry, named[1]):
+        if body.get("identified") is True and (run := service.run_of(profile, chat or named[1])):
+            run.emit("steers", items=run.steers())
+        return {
+            "steered": True,
+            **({"id": entry.id} if body.get("identified") is True else {}),
+        }, HTTPStatus.OK
     chat = chat or named[1]
     if not chat:
         return {"steered": False}, HTTPStatus.OK
     try:
-        service.queues.add(chats.file.parent, chat, _queued(words, body, sender), front=True)
+        service.queues.add(chats.file.parent, chat, entry, front=True)
     except QueueFullError:
         return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
     view = _tell(service, chats, chat)

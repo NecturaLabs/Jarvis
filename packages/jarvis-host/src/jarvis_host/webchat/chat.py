@@ -19,7 +19,7 @@ from jarvis_host.webchat import run_meta
 from jarvis_host.webchat.images import ImageUploadError, WebImages
 from jarvis_host.webchat.preview import accepted_tail, persona_prompt, preview_reply, visible_answer
 from jarvis_host.webchat.proof import INTERRUPTED
-from jarvis_host.webchat.queue import Queues
+from jarvis_host.webchat.queue import Queued, Queues
 from jarvis_host.webchat.runs import ProfileLease, Run, runs_folder, write_private
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.store import MAX_TURNS
@@ -580,14 +580,8 @@ class ChatService:
         kept.extend((named, at) for named, at in live if named != request)
         return any(named == request for named, _at in live)
 
-    def steer(self, profile: str, request: str, words: str, chat: str = "") -> bool:
-        """Add `words` to the request this profile names, before its next model call.
-
-        A page that does not know the request's ID names the chat its run is going on in. A
-        request still in line takes them before its first model call. False when they cannot
-        join it: the request ended or was stopped, it runs without the agent (no sandbox), or it
-        holds as many added words as it may.
-        """
+    def steer(self, profile: str, request: str, words: str | Queued, chat: str = "") -> bool:
+        """Offer words only to the active worker in their issuing browser session."""
         with self._turn:
             ticket = self._active.get(profile) or next(
                 (waiting for waiting in self._line if waiting.profile == profile), None
@@ -601,6 +595,8 @@ class ChatService:
                 or ticket.stop.is_set()
             ):
                 return False
+            if isinstance(words, Queued):
+                return words.session == ticket.session and ticket.steering.add(words.text, words.id)
             return ticket.steering.add(words)
 
     def stop_profile(self, profile: str) -> None:
@@ -764,6 +760,7 @@ class ChatService:
         thread = threading.Thread(
             target=self._drive, args=(job, request), name="jarvis-web-run", daemon=True
         )
+        job.run.steers = job.ticket.steering.waiting
         with self._turn:
             self._runs[job.run.profile] = job
             self._drivers = [t for t in self._drivers if t.is_alive()]
@@ -824,7 +821,7 @@ class ChatService:
                 or ticket.signed_out
                 or (request.alive is not None and not request.alive())
             )
-            left = () if gone else ticket.steering.left()
+            left = [] if gone else ticket.steering.waiting()
             ended = Ended(request.chats, request.alive, job.run, left, ticket.session)
             go_on(
                 self,

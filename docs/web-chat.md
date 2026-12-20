@@ -553,6 +553,10 @@ read, and messages kept over a restart, which records no session; revoking a pro
 queue file. A page following a chat whose queue is about to send waits up to five seconds for that
 run. Deleting a chat deletes its queue. A queued command has `kind: "compact"`.
 Entries without a kind are messages, including text beginning with a slash.
+Set `identified: true` on a steer to receive its ID and a `steers` event.
+A chat detail response lists unread steers. If the turn ends first, the same ID
+identifies the queued message. Manual compaction reports counts or a reason and
+keeps the summary private on the server.
 The server rechecks the account limit and the original browser session before dispatch.
 After a restart, resend entries whose browser session can no longer be verified.
 

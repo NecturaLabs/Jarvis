@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web preserves each steer’s identity if it has to wait for the next turn.
+  The summary used for compaction stays on the server.
+
 - Terminal, one-shot and editor sessions distinguish search, listing and file cursors.
   Three inspection batches without new evidence now lead to a report of findings and gaps.
   Editor read receipts show the same source numbers as the answer.
