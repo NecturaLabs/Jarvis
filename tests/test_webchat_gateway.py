@@ -40,6 +40,7 @@ from jarvis.efforts import Routing
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.operations import request_scope
 from jarvis.voice_client.ws import GatewayWebSocket, UpgradeRefusedError, build_ws_url
+from jarvis.web.page import Page, PageReader
 from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
 from jarvis_host.webchat import gateway_socket, listen
@@ -1439,3 +1440,22 @@ def test_chat_socket_binary_and_upstream_error_paths(
             assert frames[-1] == {"type": "interrupted", "id": 1}
         finally:
             sock.close()
+
+
+def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(
+    served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def challenge(_self: PageReader, url: str, **_kwargs: object) -> Page:
+        return Page(
+            url,
+            "Client Challenge",
+            "A required part couldn't load. Disable any ad blockers. Private details.",
+        )
+
+    monkeypatch.setattr(PageReader, "read", challenge)
+    with served.cli() as client:
+        reply = client.post("/gateway/v1/web/read", json={"url": "https://example.org/news"}).json()
+        assert not reply["ok"]
+        assert reply["reason"] == "challenge"
+        assert "Private details" not in str(reply)
+        assert "ad blockers" not in str(reply)

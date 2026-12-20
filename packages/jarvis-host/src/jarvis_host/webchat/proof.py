@@ -23,7 +23,7 @@ from jarvis.operations import (
     UncertainOutcomeError,
     current_request,
 )
-from jarvis.policy import Origin
+from jarvis.policy import Origin, action_hash
 from jarvis.transcript import SESSION_ID
 from jarvis_host.notes import BOUND as NOTE_DROPS
 from jarvis_host.web.inspection import EXPECT, Observation
@@ -250,8 +250,8 @@ _WEB_HELP = {
         "Time or date for a specified place. Ask if missing. Never search. Call twice for both."
     ),
     "weather": ("Weather for the user's specified location. Ask if no place was given."),
-    "web_search": "Find current facts with keywords and year. Set read to fetch top results.",
-    "web_read": "Read page text by URL or search result.",
+    "web_search": "Search with keywords. Set read to fetch top results. Credit snippets as such.",
+    "web_read": "Open by URL or result. After a challenge use another source.",
     "reddit_search": (
         "Find Reddit discussions. Restrict subreddit only when named. Read via reddit_read."
     ),
@@ -263,12 +263,14 @@ _WEB_HELP = {
         "Read scripted pages by URL or current link ref. Returns text and refs. Part starts at 1."
     ),
     "browser_screenshot": "Inspect one screen. Private captures stay internal. Part 1 is the top.",
-    "list_dir": "List workspace names first. Use relative paths and . for root.",
+    "list_dir": "List workspace names. Use relative paths and . for root.",
     "set_owner_details": "Update only the signed-in user's profile details on request.",
     "calculate": (
         "Calculate from inputs or prior results. No commas. % means percent. Use mod for remainder."
     ),
-    "read_skill": "Read relevant skill once before work. Continue by part from 1.",
+    "read_skill": (
+        "Read one matching skill. Batch independent reads, then wait for the text before working."
+    ),
     "set_persona": (
         "Only when asked, change style or spoken language until reset. Omit unchanged "
         "settings. Empty resets. Written language follows request."
@@ -319,7 +321,6 @@ _BRIEF_ARGS = {
     "time_now",
     "image_search",
     "browser_screenshot",
-    "read_skill",
     "set_persona",
     "think_harder",
 }
@@ -381,6 +382,7 @@ class Proof:
         self._bash_denied_words: str | None = None
         self._overflow_here = False
         self._wrote_files = False
+        self._rejected_edit: tuple[str, str, str] | None = None
         self.file = (
             paths.xdg_state_home() / "jarvis" / "checks" / f"{session}.json"
             if SESSION_ID.fullmatch(session)
@@ -494,7 +496,12 @@ class Proof:
             or (event == "tool_call" and entry.get("not_run") is True)
         )
         if refused:
-            self._refused("")
+            attempt = self._rejected_edit
+            self._rejected_edit = None
+            if attempt and event == "tool_call" and entry.get("action") == attempt[0]:
+                self._refused(attempt[1], attempt[2])
+            else:
+                self._refused("")
         if self.record.checkpoint and (refused or event in {"tool_call", "steer", "steered"}):
             # Until this step saves its provenance, an earlier snapshot is unsafe to replay.
             self.record.checkpoint = ""
@@ -643,8 +650,9 @@ class Proof:
                 desc += " 256 KiB UTF-8. Start part=1, same target, more=true until last."
             if op.name == "write_file":
                 desc = (
-                    "New file: create (default). To edit, read the matching passage and supply "
-                    "unique literal find and new content. Review removals before replace."
+                    "New file: create (default). For a change, read the passage and use mode=edit "
+                    "with unique literal find and ONLY its replacement in content. "
+                    "mode=replace is a whole-file rewrite requiring review. Never give it find."
                 )
                 props["as_read"] = {
                     "type": "boolean",
@@ -652,7 +660,7 @@ class Proof:
                 }
                 op = replace(
                     op,
-                    prepare=partial(self.edits.prepare, op),
+                    prepare=partial(self._prepare_edit, op),
                     first_note="Append adds text. Replace needs the exact review code.",
                 )
                 props["restore"] = {
@@ -788,9 +796,25 @@ class Proof:
                 self._save()
             raise
 
-    def _refused(self, path: str) -> None:
+    def _prepare_edit(self, op: Operation, args: dict[str, Any]) -> dict[str, Any]:
+        """Keep pre-dispatch validation failures distinct from permission decisions.
+
+        Raises:
+            OperationRefusedError: the original edit check rejected this preparation.
+        """
+        self._rejected_edit = None
+        try:
+            return self.edits.prepare(op, args)
+        except OperationRefusedError as exc:
+            if exc.category in {"invalid", "ambiguous", "stale", "exists", "incomplete"}:
+                self._rejected_edit = (action_hash(op.name, args), args["path"], exc.category)
+            raise
+
+    def _refused(self, path: str, category: str = "") -> None:
         rec = self.record
         target = digest(str(self.edits.root / path)) if path else ""
+        if category:
+            target = f"{category}:{target}"
         if len(rec.refused_targets) >= MAX_RECEIPTS:
             rec.unresolved = True
         elif target not in rec.refused_targets:
@@ -801,9 +825,10 @@ class Proof:
         key = str(self.edits.root / path)
         self.outputs.add(key)
         rec = self.record
-        if digest(key) in rec.refused_targets:
-            rec.refused_targets.remove(digest(key))
-            rec.write_refused = bool(rec.refused_targets)
+        rec.refused_targets = [
+            item for item in rec.refused_targets if item.rsplit(":", 1)[-1] != digest(key)
+        ]
+        rec.write_refused = bool(rec.refused_targets)
 
     def _attempt(self, op: Operation, args: dict[str, Any]) -> Result:
         name = op.name
@@ -1244,7 +1269,11 @@ class Proof:
         if self._overflow_here:
             notes.append("Some checks from this request remain unresolved. See Steps.")
         if rec.write_refused:
-            notes.append("A file change was refused; the operation failed only on its own.")
+            reasons = {item.partition(":")[0] for item in rec.refused_targets if ":" in item}
+            if reasons:
+                notes.append("An edit did not run (" + ", ".join(sorted(reasons)) + ").")
+            if not reasons or any(":" not in item for item in rec.refused_targets):
+                notes.append("A file change was refused. Check Steps for the reason.")
         if rec.reviews:
             notes.append("Replacement review is pending. Commands have read-only workspace access.")
         return notes

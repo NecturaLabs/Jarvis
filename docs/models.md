@@ -351,6 +351,59 @@ level wrapped a raw answer in Markdown. Another produced an extra end marker. Th
 now states that the whole answer must work as a source file. Score generated code
 separately from tool choices. A passing run does not guarantee future passes.
 
+### Web and native guide selection
+
+On 2026-12-20 the reference PC ran Qwen4-35B-A3B V3 0.75 (Q6_K GGUF,
+Q8_0 engram) on Strata engine 0.1.85, HIP, with a 65,536-token window.
+The [selection benchmark](playbook/guide-evaluation.md) used the Web worker
+and the native CLI with a loopback gateway. Each trial used a fresh synthetic
+profile. The server was already warm. The short trials used effort `none`
+and a budget of 12 agent responses. We counted a guide only when all its
+pages were available before the first dependent action.
+
+The screen used 72 tasks per condition, once each. Twenty-nine tasks needed
+at least one guide. Task success includes the independent file checks.
+
+| Client and condition | All required guides in time, out of 29 | Tasks passed, out of 72 | Median seconds | p95 seconds |
+|---|---:|---:|---:|---:|
+| Web baseline | 10 | 72 | 2.39 | 8.14 |
+| Web revised descriptions | 14 | 71 | 2.33 | 8.40 |
+| Native baseline | 8 | 65 | 1.53 | 9.07 |
+| Native revised descriptions | 3 | 64 | 1.44 | 9.84 |
+| Native descriptions and direct reader | 5 | 63 | 1.24 | 6.72 |
+
+With revised descriptions, the native reader went from 3 to 5 timely sets
+when offered directly, below the baseline of 8. With more explicit
+instructions about combining guides, the same 29 positive cases reached
+17 on Web and 14 on native. One design brief in development asked for a
+redesign and a ten-word description. One native trial created a file.
+A Web trial reported creating an artifact. The scorer flags both because
+the expected result was text only. Another trial duplicated
+surrounding code during an edit. Both clients now check for that mistake.
+
+A separate JSON selector on 24 validation cases improved timely sets from
+2 to 11 of 16 on Web and from 3 to 12 on native. Task passes fell from 23 to
+22 on Web and from 20 to 15 on native. Five Web and three native selections
+returned HTTP 502. The extra call also applied to simple questions. Neither
+client uses that selector. The backend validates structured output after
+generation, so a requested schema does not guarantee a valid selection.
+
+A local ranking experiment compared lexical matching, a 24-dimensional
+latent semantic index, a hybrid, reranking and hierarchical retrieval.
+Thresholds were fitted on 96 development cases. On 24 validation cases the
+best guide F1 scores were 0.29 on Web and 0.52 on native. The indexes held
+217,248 and 164,840 bytes of arrays respectively. Median query times were
+94 and 90 microseconds. These measurements exclude Python objects and
+setup. Neither client hides guides based on those scores.
+
+On a separate 30-case research check, Web passed 21 baseline cases and 24
+with the candidate. Native passed 16 and 19. The rubric checks whether a
+lookup ran, answer content, attribution and unwanted changes. Web proposed one
+duplicate search at baseline and four with the candidate. Native proposed
+seven and zero. Web used 728,907 and 1,068,318 reported tokens, native 595,717
+and 555,317. These totals include cached input. The tests use fixed search
+results and cannot establish the accuracy of answers on the open web.
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as

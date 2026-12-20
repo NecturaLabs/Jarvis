@@ -2845,3 +2845,225 @@ def test_web_hides_unavailable_security_skill(denied: str, monkeypatch: pytest.M
     worker.answer(_model(calls), [], "Describe the project.", lambda _: None)
     assert "security-guidance" not in _system(calls[0])
     assert "security-guidance" not in str(_tools(calls[0]))
+
+
+def test_web_reader_keeps_page_hints_and_delivers_each_selected_guide(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path / "project")
+    calls: list[dict[str, Any]] = []
+    worker.answer(
+        _model(
+            calls,
+            ("read_skill", {"name": "security-guidance"}),
+            ("read_skill", {"name": "frontend-design"}),
+        ),
+        [],
+        "Design a sign-in form that accepts a password.",
+        lambda _: None,
+        workspace_shell=True,
+    )
+    first, second, third = calls
+    args = _tools(first)["read_skill"]["parameters"]["properties"]
+    assert args["part"]["minimum"] == 1
+    assert args["part"]["description"]
+    assert args["name"]["description"]
+    assert all(name in _system(first) for name in args["name"]["enum"])
+    assert "# Security guidance" in second["messages"][-1]["content"]
+    assert "# Frontend design" in third["messages"][-1]["content"]
+    assert _tools(first) == _tools(third)
+
+
+def test_web_skill_continuation_is_local_to_the_eligible_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "first"
+    _workspace(monkeypatch, root)
+    calls: list[dict[str, Any]] = []
+    worker.answer(
+        _model(
+            calls,
+            ("read_skill", {"name": "security-guidance"}),
+            ("read_skill", {"name": "security-guidance", "part": 2}),
+        ),
+        [],
+        "Review file permissions.",
+        lambda _: None,
+        limits={"chat": {"tool_text_chars": 800}},
+    )
+    assert "read on with part 2" in calls[1]["messages"][-1]["content"]
+    assert "(Part 2 of " in calls[2]["messages"][-1]["content"]
+    assert _tools(calls[0]) == _tools(calls[2])
+    _workspace(monkeypatch, tmp_path / "other")
+    cfg = config.Config()
+    cfg.boundaries.classes["read_file"] = "deny"
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    other: list[dict[str, Any]] = []
+    worker.answer(
+        _model(other, ("read_skill", {"name": "security-guidance", "part": 2})),
+        [],
+        "Review the project.",
+        lambda _: None,
+    )
+    assert "security-guidance" not in _system(other[0])
+    assert "security-guidance" not in str(_tools(other[0]))
+    assert "(Part 2 of " not in str(other)
+    assert "# Security guidance" not in str(other)
+
+
+def test_web_reassesses_guides_after_steering_without_replacing_authority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    _workspace(monkeypatch, root)
+    inbox = worker.SteerInbox()
+
+    def changed(row: dict[str, object]) -> None:
+        if row.get("kind") == "tool_done" and row.get("step_id") == 1:
+            inbox.put("Stop the redesign. Only review the upload handler for security.")
+
+    calls: list[dict[str, Any]] = []
+    worker.answer(
+        _model(
+            calls,
+            ("read_skill", {"name": "frontend-design"}),
+            ("read_skill", {"name": "security-guidance"}),
+        ),
+        [],
+        "Redesign the header.",
+        lambda _: None,
+        on_step=changed,
+        steers=inbox,
+    )
+    assert "Stop the redesign" in str(calls[1]["messages"])
+    assert "# Security guidance" in calls[-1]["messages"][-1]["content"]
+    assert _tools(calls[0]) == _tools(calls[-1])
+    assert not list(root.iterdir())
+
+
+def test_web_preview_checks_do_not_require_permission_to_read_skills(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = config.Config()
+    cfg.boundaries.classes["read_skill"] = "deny"
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    monkeypatch.setattr("jarvis_host.app.shutil.which", lambda _: "/bin/browser")
+    calls: list[dict[str, Any]] = []
+    worker.answer(_model(calls), [], "Check the controls.", lambda _: None)
+    assert {"browser_preview", "browser_act"} <= _tools(calls[0]).keys()
+    assert "read_skill" not in _tools(calls[0])
+    assert "rendered-ui" not in _system(calls[0])
+    assert "requested controls separately" in _system(calls[0])
+
+
+@pytest.mark.parametrize(
+    ("before", "find", "replacement"),
+    [
+        ("def add(a, b):\n    return a - b\n", "return a - b", "return a + b"),
+        ("enabled = False\nkeep = True\n", "enabled = False", "enabled = True"),
+        ("fn sample() {\n    old();\n}\n", "old();", "new();"),
+        ("old\nkeep", "old\n", "new\n"),
+        ("keep\nold", "\nold", "\nnew"),
+    ],
+)
+def test_web_rejects_an_entire_file_as_a_fragment_then_accepts_a_narrow_fix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: str, find: str, replacement: str
+) -> None:
+    root = tmp_path / "project"
+    _workspace(monkeypatch, root)
+    target = root / "code"
+    target.write_text(before, encoding="utf-8")
+    after = before.replace(find, replacement)
+    calls: list[dict[str, Any]] = []
+    args: dict[str, object] = {
+        "path": "code",
+        "mode": "edit",
+        "find": find,
+        "content": after.rstrip() if before.startswith("fn ") else after,
+    }
+    model = _model(
+        calls,
+        ("read_file", {"path": "code"}),
+        ("write_file", args),
+        ("write_file", {**args, "content": replacement}),
+    )
+    reply = worker.answer(model, [], "Fix the addition in code.", lambda _: None)
+    assert "file change was refused" not in reply
+    assert target.read_text(encoding="utf-8") == after
+    assert "only the replacement" in calls[2]["messages"][-1]["content"]
+
+
+def test_web_correction_does_not_hide_another_unresolved_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    _workspace(monkeypatch, root)
+    for file in ("first", "second"):
+        (root / file).write_text("old line", encoding="utf-8")
+    bad = {"mode": "replace", "find": "old", "content": "new"}
+    model = _model(
+        [],
+        ("read_file", {"path": "first"}),
+        ("read_file", {"path": "second"}),
+        ("write_file", {**bad, "path": "first"}),
+        ("write_file", {**bad, "path": "second"}),
+        ("write_file", {**bad, "mode": "edit", "path": "first"}),
+    )
+    reply = worker.answer(model, [], "Fix first and second.", lambda _: None)
+    assert (root / "first").read_text(encoding="utf-8") == "new line"
+    assert (root / "second").read_text(encoding="utf-8") == "old line"
+    assert "invalid" in reply.lower()
+
+
+def test_workspace_vote_does_not_request_a_copy_of_a_long_nonpublic_brief(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    votes: list[dict[str, Any]] = []
+    words = "Implement a local app. No commands. " + "Keep layout and behavior. " * 50
+    model = _model(
+        [],
+        ("write_file", {"path": "app.js", "content": "let a=1"}),
+        decision="FILES",
+        decisions=votes,
+    )
+    worker.answer(model, [], words, lambda _: None, workspace_shell=True)
+    (vote,) = votes
+    field = vote["tools"][0]["function"]["parameters"]["properties"]["public_request"]
+    assert "only" in field["description"].lower()
+    assert "public" in field["description"].lower()
+    assert "omit public_request" in vote["messages"][0]["content"].lower()
+    assert json.loads(vote["messages"][-1]["content"]) == {"request": words}
+    assert vote["max_tokens"] == 160
+
+
+@pytest.mark.parametrize("mode", ["create", "edit"])
+def test_existing_target_or_missing_inspection_is_recoverable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    file = tmp_path / "item"
+    file.write_text("old line", encoding="utf-8")
+    args: dict[str, object] = {"path": "item", "mode": "edit", "content": "new", "find": "old"}
+    first: dict[str, object] = (
+        args if mode == "edit" else {"path": "item", "mode": "create", "content": "new"}
+    )
+    model = _model([], ("write_file", first), ("read_file", {"path": "item"}), ("write_file", args))
+    reply = worker.answer(model, [], "Change old to new in item.", lambda _: None)
+    assert file.read_text(encoding="utf-8") == "new line"
+    assert "file change was refused" not in reply
+
+
+def test_web_explicit_first_page_is_the_same_guide_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    calls: list[dict[str, Any]] = []
+    model = _model(
+        calls,
+        ("read_skill", {"name": "security-guidance"}),
+        ("read_skill", {"name": "security-guidance", "part": 1}),
+    )
+    worker.answer(model, [], "Review authentication.", lambda _: None, workspace_shell=True)
+    assert "# Security guidance" in calls[1]["messages"][-1]["content"]
+    assert "already made" in calls[2]["messages"][-1]["content"]

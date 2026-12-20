@@ -228,3 +228,24 @@ fn standalone_updates_use_the_install_command() {
             .contains("rerun the install command")
     );
 }
+
+#[test]
+fn a_direct_reader_alone_does_not_leave_an_empty_loader() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("config/jarvis")).unwrap();
+    let mut config = String::from("[boundaries.classes]\n");
+    let catalog: serde_json::Value =
+        serde_json::from_str(include_str!("../contracts/catalog.json")).unwrap();
+    for tool in catalog["tools"].as_array().unwrap() {
+        let name = tool["schema"]["function"]["name"].as_str().unwrap();
+        if tool["group"] != "core" && name != "read_guide" {
+            config.push_str(&format!("{name}='deny'\n"));
+        }
+    }
+    std::fs::write(dir.join("config/jarvis/config.toml"), config).unwrap();
+    let list = run(dir, &["tools"], 0);
+    let names = list["tools"].as_array().unwrap();
+    assert!(names.contains(&json!("read_guide")));
+    assert!(!names.contains(&json!("use_tools")));
+}

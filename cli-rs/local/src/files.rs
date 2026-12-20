@@ -509,6 +509,22 @@ impl Local {
                         "Use one unique exact find smaller than the file. For replacement use mode=write with a reason and review.",
                     ));
                 }
+                let (prefix, suffix) = s.split_once(find).unwrap();
+                let repeats_lines = (!prefix.trim().is_empty()
+                    && (prefix.contains('\n') || find.starts_with('\n')))
+                    || (!suffix.trim().is_empty()
+                        && (suffix.contains('\n') || find.ends_with('\n')));
+                let suffix = suffix.trim_end();
+                let candidate = content.trim_end();
+                if repeats_lines
+                    && candidate.starts_with(prefix)
+                    && candidate.ends_with(suffix)
+                    && candidate.len() >= prefix.len() + suffix.len()
+                {
+                    return Err(Error::invalid(
+                        "Content repeats the surrounding file. Send only the replacement for find.",
+                    ));
+                }
                 s.replacen(find, content, 1)
             }
             _ => {

@@ -71,7 +71,7 @@
         "type": "function",
         "function": {
           "name": "read_guide",
-          "description": "For frontend_design choose target by framework and platform, default web. Use apple only for Apple targets or an explicit Apple-inspired brief.",
+          "description": "Read one built-in guide. Batch matching reads and wait for the text before dependent work.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -84,7 +84,8 @@
                   "documentation",
                   "rendered_ui",
                   "security_guidance"
-                ]
+                ],
+                "description": "Choose by the work this step requires."
               },
               "target": {
                 "type": "string",
@@ -93,12 +94,14 @@
                   "react",
                   "apple",
                   "react_apple"
-                ]
+                ],
+                "description": "For frontend_design only. Default web. Select react, apple or react_apple for the requested framework and platform."
               },
               "offset": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 4096
+                "maximum": 4096,
+                "description": "Start at zero. Continue at the returned offset with the same id and target."
               }
             },
             "required": [
@@ -959,7 +962,7 @@
         "type": "function",
         "function": {
           "name": "web_search",
-          "description": "Search the web for current information, news and sources. Use short search terms. Use the results before searching again. For Reddit use reddit_search. Read a source with web_read by full URL.",
+          "description": "Search when asked or for changing, uncertain or consequential facts. Use results before searching again. Prefer the original paper or abstract. Credit snippets and secondary reports as such. For Reddit use reddit_search.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -991,7 +994,7 @@
         "type": "function",
         "function": {
           "name": "web_read",
-          "description": "Read a public web page by full URL. Optional find selects relevant passages. For Reddit post IDs use reddit_read.",
+          "description": "Read by full URL. Use find for passages, reddit_read for post IDs. Cite only opened pages. Use another source after a challenge or refusal.",
           "parameters": {
             "type": "object",
             "properties": {

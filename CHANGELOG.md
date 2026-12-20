@@ -8,6 +8,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web and the native CLI describe which guides apply together. In trusted
+  projects the CLI can request a guide on the first turn. Both existing
+  permission settings still apply.
+- Both clients recognize browser challenges and distinguish snippets from
+  opened pages. Jarvis can report which parts of a study it read.
+- Both clients flag edits that would insert a whole file into a fragment.
+  Web distinguishes invalid edits from permission refusals. The CLI can
+  reread a changed file, retry an edit that never started and check its
+  result. At the end of a saved turn it invalidates checks if the project
+  revision changed.
 - Jarvis Web and the CLI now include security guidance for coding and reviews.
   The CLI explains when to load each available tool group and project guide.
 

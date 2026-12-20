@@ -299,8 +299,8 @@ def test_coding_uses_the_same_model_with_workspace_shell_available_in_both_modes
     assert "web_search" in str(coding["tools"])
     assert "coding-workspace" in str(coding["messages"])
     assert "coding-workspace" in str(regular["messages"])
-    assert "  - rea:" in str(coding["messages"])
-    assert "  - rea:" in str(regular["messages"])
+    assert "  - read_skill rea:" in str(coding["messages"])
+    assert "  - read_skill rea:" in str(regular["messages"])
     assert "pc_power" not in str(coding["tools"])
     assert regular["tools"] == coding["tools"]
     assert "switch_model" not in str(regular["tools"])

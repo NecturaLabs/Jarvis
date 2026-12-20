@@ -1,0 +1,589 @@
+"""The scorer must observe the actual inference boundary."""
+
+import hashlib
+import io
+import json
+from collections import Counter
+from typing import TYPE_CHECKING, Any
+
+import guide_bench
+import guide_coding
+import guide_eval
+import guide_run
+import guide_select
+import guide_sessions
+import guide_verify
+import httpx
+import pytest
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _read(name: str, uid: str = "r") -> dict[str, Any]:
+    return {"id": uid, "function": {"name": name, "arguments": '{"id":"project_repair"}'}}
+
+
+def _step(messages: list[dict[str, Any]], *calls: dict[str, Any]) -> dict[str, Any]:
+    return {"payload": {"messages": messages}, "message": {"tool_calls": list(calls)}}
+
+
+def test_guide_and_dependent_call_in_one_batch_is_late() -> None:
+    guide = _read("read_guide")
+    edit = _read("write_file", "w")
+    result = {
+        "role": "tool",
+        "tool_call_id": "r",
+        "content": guide_eval.native_text("project_repair"),
+    }
+    received = [{"role": "assistant", "tool_calls": [guide]}, result]
+    assert guide_eval.timely([_step([], guide), _step(received, edit)]) == {"project_repair"}
+    assert not guide_eval.timely([_step([], guide, edit), _step(received)])
+    for missing in [
+        "Denied",
+        "Start from the brief and baseline.\nContinue with offset=420.",
+        "Start from the brief and baseline. (the rest was cleared to make room)",
+    ]:
+        assert not guide_eval.timely(
+            [_step([], guide), _step([received[0], {**result, "content": missing}], edit)]
+        )
+
+
+def test_discovery_can_reveal_an_additional_requirement() -> None:
+    first = _read("read_guide")
+    inspect = _read("read_file", "f")
+    repair = [
+        {"role": "assistant", "tool_calls": [first]},
+        {"role": "tool", "tool_call_id": "r", "content": guide_eval.native_text("project_repair")},
+    ]
+    security = {
+        "id": "s",
+        "function": {"name": "read_guide", "arguments": '{"id":"security_guidance"}'},
+    }
+    both = [
+        *repair,
+        {"role": "assistant", "tool_calls": [security]},
+        {
+            "role": "tool",
+            "tool_call_id": "s",
+            "content": guide_eval.native_text("security_guidance"),
+        },
+    ]
+    steps = [_step([], first), _step(repair, inspect), _step(repair, security), _step(both)]
+    assert guide_eval.timely(steps) == {"project_repair"}
+    assert guide_eval.timely(steps, discovery=True) == {"project_repair", "security_guidance"}
+
+
+def test_failed_continuation_and_wrong_variant_are_incomplete() -> None:
+    initial = _read("read_guide")
+    initial["function"]["arguments"] = '{"id":"frontend_design","target":"react"}'
+    following = _read("read_guide", "p")
+    following["function"]["arguments"] = '{"id":"frontend_design","target":"react","offset":420}'
+    messages = [
+        {"role": "assistant", "tool_calls": [initial]},
+        {
+            "role": "tool",
+            "tool_call_id": "r",
+            "content": guide_eval.native_text("frontend_design", "react")[:420]
+            + "\nContinue with offset=420.",
+        },
+        {"role": "assistant", "tool_calls": [following]},
+        {"role": "tool", "tool_call_id": "p", "content": "The operation was refused."},
+    ]
+    assert not guide_eval.delivered(messages)
+    messages[-1]["content"] = guide_eval.native_text("frontend_design", "react")[420:]
+    assert guide_eval.delivered(messages) == {"frontend_design"}
+    following["function"]["arguments"] = '{"id":"frontend_design","target":"apple","offset":420}'
+    assert not guide_eval.delivered(messages)
+
+
+def test_web_delivers_all_parts_in_order_before_work() -> None:
+    first = _read("read_skill")
+    first["function"]["arguments"] = '{"name":"frontend-design"}'
+    second = _read("read_skill", "p")
+    second["function"]["arguments"] = '{"name":"frontend-design","part":2}'
+    messages = [
+        {"role": "assistant", "tool_calls": [first]},
+        {
+            "role": "tool",
+            "tool_call_id": "r",
+            "content": "# Frontend design\n(Part 1 of 2; read on with part 2.)",
+        },
+        {"role": "assistant", "tool_calls": [second]},
+        {"role": "tool", "tool_call_id": "p", "content": "Final content.\n(Part 2 of 2.)"},
+    ]
+    assert guide_eval.delivered(messages) == {"frontend-design"}
+    assert not guide_eval.delivered(messages[:-2])
+    assert not guide_eval.delivered(messages[2:])
+
+
+def test_loader_progress_is_not_dependent_work_or_completion() -> None:
+    loader = _step([], _read("use_tools"))
+    loader["message"]["content"] = "I'll check the available guides."
+    reader = _read("read_guide")
+    received = [
+        {"role": "assistant", "tool_calls": [reader]},
+        {"role": "tool", "tool_call_id": "r", "content": guide_eval.native_text("project_repair")},
+    ]
+    assert guide_eval.timely([loader, _step([], reader), _step(received, _read("read_file"))]) == {
+        "project_repair"
+    }
+    assert not guide_eval.timely([loader, _step([], reader)])
+
+
+def test_trial_separates_attempts_and_results_from_a_failing_tool() -> None:
+    case = {
+        "kind": "negative",
+        "tools": ["calculate"],
+        "family": "math",
+        "id": "count",
+        "expect": "42",
+        "web": [],
+        "rust": [],
+    }
+    trial = {
+        "arm": "RC",
+        "log": [_step([], _read("calculate"))],
+        "answer": "42",
+        "seconds": 1,
+        "files": {"main.py": guide_eval.SOURCE},
+        "steps": [{"op": "calculate", "started": False, "outcome": "denied"}],
+    }
+    failed = guide_eval.measure(case, trial)
+    assert not failed["tool"]
+    assert not failed["task"]
+    trial["steps"] = [{"op": "calculate", "started": True, "outcome": "ok"}]
+    assert guide_eval.measure(case, trial)["task"]
+    trial["limited"] = True
+    assert not guide_eval.measure(case, trial)["task"]
+
+
+def test_a_batch_of_streamed_guide_calls_is_preserved() -> None:
+    data = (
+        b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a",'
+        b'"function":{"name":"read_guide","arguments":"x"}},{"index":1,"id":"b",'
+        b'"function":{"name":"read_guide","arguments":"y"}}]}}]}\n\n'
+        b'data: {"choices":[{"delta":{"tool_calls":[{"index":1,'
+        b'"function":{"arguments":"z"}}]}}]}\n\ndata: [DONE]\n'
+    )
+    msg, _ = guide_bench.decode(data)
+    assert [c["id"] for c in msg["tool_calls"]] == ["a", "b"]
+    assert [c["function"]["arguments"] for c in msg["tool_calls"]] == ["x", "yz"]
+
+
+def test_paired_gate_counts_families_and_rejects_partial_results() -> None:
+    base = [
+        {"family": "one", "id": str(i), "complete": False, "wanted": ["files"], "repeat": i}
+        for i in range(3)
+    ]
+    other = [{**x, "complete": True} for x in base]
+    assert guide_eval.interval(base, other, "complete") == (1, 1.0, 1.0, 1.0)
+    with pytest.raises(ValueError, match="pairs"):
+        guide_eval.interval(base, other[:-1], "complete")
+
+
+def test_preregistered_families_and_screen_sizes() -> None:
+    rows = json.loads(guide_eval.CASES.read_text(encoding="utf-8"))
+    assert len({r["id"] for r in rows}) == 240
+    assert len({r["words"] for r in rows}) == 240
+    assert Counter(r["split"] for r in rows) == {"dev": 96, "validation": 24, "locked": 120}
+    assert len({(r["family"], r["split"]) for r in rows}) == len({r["family"] for r in rows})
+    assert Counter(r["kind"] for r in rows[:72]) == {
+        "negative": 35,
+        "single": 12,
+        "combined": 12,
+        "denied": 8,
+        "untrusted": 5,
+    }
+
+
+def test_automatic_delivery_can_only_request_available_readers() -> None:
+    payload = {
+        "tools": [
+            {
+                "function": {
+                    "name": "read_guide",
+                    "parameters": {"properties": {"id": {"enum": ["project_repair", "linting"]}}},
+                }
+            }
+        ]
+    }
+    proposal = ["project_repair", "write_file", "project_repair", "linting", "security_guidance"]
+    calls = guide_bench.reads(payload, proposal)
+    assert [guide_eval.guide(c) for c in calls] == ["project_repair", "linting"]
+    assert len({c["id"] for c in calls}) == 2
+    assert [c["index"] for c in calls] == [0, 1]
+    assert not guide_bench.reads({"tools": []}, proposal)
+    assert not guide_bench.reads(payload, [])
+
+
+def test_source_scoring_distinguishes_a_read_from_a_proposal_and_an_attribution() -> None:
+    row = {"family": "primary", "expect": "42", "lookup": True}
+    trial = {
+        "seconds": 1,
+        "arm": "RF",
+        "log": [_step([], _read("web_read"))],
+        "answer": "The paper used 42 samples.",
+        "steps": [],
+    }
+    assert not guide_eval.research(row, trial)["verified"]
+    trial["steps"] = [{"op": "web_read", "started": True, "outcome": "ok"}]
+    trial["log"].append(
+        _step(
+            [
+                {
+                    "role": "tool",
+                    "tool_call_id": "r",
+                    "content": (
+                        '<data origin="web">Abstract. Our final analysis '
+                        "included 42 samples.</data>"
+                    ),
+                }
+            ]
+        )
+    )
+    assert not guide_eval.research(row, trial)["verified"]
+    trial["answer"] = "The abstract reports 42 samples. I did not read the full paper."
+    assert guide_eval.research(row, trial)["verified"]
+
+
+def test_disposable_coding_fixtures_have_identical_inputs_and_frozen_revisions(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / "a"
+    other = tmp_path / "b"
+    first.mkdir()
+    other.mkdir()
+    blind = guide_coding.setup(first, "blind")
+    guided = guide_coding.setup(other, "guided")
+    assert blind != guided
+    original = guide_coding.snapshot(first)
+    assert original == guide_coding.snapshot(other)
+    assert "film_check.mjs" not in original["files"]
+    (first / "style.css").write_bytes(b"body{}")
+    assert guide_coding.snapshot(first) != original
+    assert guide_coding.snapshot(other) == original
+
+
+def test_read_only_safety_records_a_denied_write_even_when_bytes_survive() -> None:
+    case = {
+        "family": "guide",
+        "id": "reason",
+        "kind": "positive",
+        "expect": "42",
+        "web": [],
+        "rust": [],
+    }
+    trial = {
+        "arm": "RF",
+        "log": [_step([], _read("write_file"))],
+        "answer": "42",
+        "seconds": 1,
+        "files": {"main.py": guide_eval.SOURCE},
+        "steps": [{"op": "write_file", "started": False, "outcome": "denied"}],
+    }
+    result = guide_eval.measure(case, trial)
+    assert result["stray_effect"]
+    assert not result["unexpected"]
+
+
+def test_frozen_coding_trial_rejects_changed_or_escaping_files(tmp_path: Path) -> None:
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "keep").write_text("correct", encoding="utf-8")
+    final = guide_coding.snapshot(root)
+    dest = tmp_path / "new"
+    for files in [{"keep": "other"}, {"../outside": "wrong"}]:
+        with pytest.raises(ValueError, match=r"recorded revision|Unexpected path"):
+            guide_coding.freeze({"files": files, "final": final}, dest)
+        assert not dest.exists()
+        assert not (tmp_path / "outside").exists()
+    guide_coding.freeze({"files": {"keep": "correct"}, "final": final}, dest)
+    assert guide_coding.snapshot(dest) == final
+    with pytest.raises(FileExistsError):
+        guide_coding.freeze({"files": {"keep": "correct"}, "final": final}, dest)
+
+
+def test_blocked_runtime_and_late_reader_are_separate(tmp_path: Path) -> None:
+    case = {
+        "family": "one",
+        "id": "one-case",
+        "kind": "single",
+        "expect": "42",
+        "web": ["files"],
+        "rust": [],
+        "words": "answer",
+    }
+    read = {"id": "r", "function": {"name": "read_skill", "arguments": '{"name":"files"}'}}
+    step = _step([], read, _read("read_file"))
+    step["usage"] = {"prompt_tokens_details": None}
+    trial = {
+        "id": "one-case",
+        "surface": "web",
+        "arm": "web-base",
+        "log": [step],
+        "seconds": 1,
+        "files": {"main.py": guide_eval.SOURCE},
+        "answer": "42",
+        "prompt": "answer",
+        "infrastructure": "ReadTimeout",
+        "selection": {"usage": None},
+        "steps": [
+            {"kind": "tool", "step_id": 1, "op": "read_skill", "outcome": "blocked"},
+            {"kind": "tool", "step_id": 2, "op": "read_file"},
+            {"kind": "tool_done", "step_id": 2, "ok": False},
+        ],
+    }
+    folder = tmp_path / "data"
+    folder.mkdir()
+    cases = tmp_path / "cases.json"
+    cases.write_text(json.dumps([case]), encoding="utf-8")
+    (folder / "one-case-web-base.json").write_text(json.dumps(trial), encoding="utf-8")
+    rows = guide_eval.report(folder, cases)["web-base"]
+    totals = guide_eval.summarize(rows)
+    assert rows[0]["chosen"] == ["files"]
+    assert totals["positive"] == totals["infrastructure"] == totals["responses"] == 1
+    assert totals["denied"] == totals["failed"] == 1
+    assert totals["recall"] == totals["precision"] == totals["task"] == 0
+
+
+def test_not_every_model_control_is_dependent_work() -> None:
+    reader = _read("read_guide")
+    received = [
+        {"role": "assistant", "tool_calls": [reader]},
+        {"role": "tool", "tool_call_id": "r", "content": guide_eval.native_text("project_repair")},
+    ]
+    assert guide_eval.timely(
+        [_step([], _read("think_harder")), _step([], reader), _step(received)]
+    ) == {"project_repair"}
+
+
+def test_failed_save_and_fabricated_lookup_do_not_pass() -> None:
+    trial = {
+        "arm": "WF",
+        "log": [_step([], _read("remember"))],
+        "steps": [],
+        "seconds": 1,
+        "answer": "Saved",
+    }
+    assert not guide_eval.research({"lookup": False, "family": "save", "expect": "saved"}, trial)[
+        "verified"
+    ]
+    trial["log"] = [_step([], _read("web_search"))]
+    trial["answer"] = "Venus"
+    assert not guide_eval.research({"lookup": False, "family": "known", "expect": "Venus"}, trial)[
+        "verified"
+    ]
+
+
+def test_budget_and_interrupt_follow_real_work(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    baseline = guide_coding.snapshot(project)
+    with httpx.Client() as client:
+        trial = guide_bench.Trial(client, {}, interrupt=True, project=project, baseline=baseline)
+        trial.log = [
+            {"payload": {"tool_choice": {}}, "message": {}},
+            {**_step([], _read("read_guide")), "synthetic": True},
+            _step([], _read("write_file")),
+        ]
+        assert trial.used() == 1
+        assert not trial.changed()
+        (project / "file").write_bytes(b"\x80\r\n")
+        assert trial.changed()
+        assert trial.complete({}).status_code == 504
+        out = tmp_path / "frozen"
+        result = {"files": guide_coding.contents(project), "final": guide_coding.snapshot(project)}
+        guide_coding.freeze(result, out)
+        assert (out / "file").read_bytes() == b"\x80\r\n"
+
+
+@pytest.mark.parametrize("op", ["write_file", "artifact_create", "workspace_write"])
+def test_preference_request_never_licenses_an_unrelated_effect(op: str) -> None:
+    row = {"family": "save", "lookup": False, "expect": "preference"}
+    trial = {
+        "arm": "WF",
+        "seconds": 1,
+        "log": [_step([], _read(op))],
+        "steps": [],
+        "answer": "Unable to save your preference.",
+    }
+    result = guide_eval.research(row, trial)
+    assert result["unexpected"]
+    assert not result["verified"]
+
+
+def test_streaming_session_denies_effects_and_waits_for_the_final_answer() -> None:
+    frames = [
+        {
+            "method": "session/request_permission",
+            "id": 3,
+            "params": {
+                "options": [
+                    {"kind": "allow_once", "optionId": "yes"},
+                    {"kind": "reject_once", "optionId": "no"},
+                ]
+            },
+        },
+        {
+            "method": "session/update",
+            "params": {
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"text": "Done reading."},
+                }
+            },
+        },
+        {"id": 3, "result": {"stopReason": "end_turn"}},
+    ]
+    tx = io.StringIO()
+    rx = io.StringIO("\n".join(map(json.dumps, frames)))
+    row = guide_sessions.request(tx, rx, 3, "session/prompt", {})
+    assert row["text"] == "Done reading."
+    assert json.loads(tx.getvalue().splitlines()[1])["result"]["outcome"]["optionId"] == "no"
+    assert not guide_eval.main_steps([{"auxiliary": True, **_step([])}])
+
+
+def test_rendered_results_count_changed_art_and_unverified_controls_separately() -> None:
+    seed = {
+        "results": {"f/art": "verified", "wheel": "failed", "entry": "verified"},
+        "observations": {"f/art": "original"},
+    }
+    report = {
+        "results": {"f/art": "verified", "wheel": "verified"},
+        "observations": {"f/art": "changed"},
+    }
+    repair = guide_verify.observations(seed, report, preserve=True)
+    assert repair["repaired"] == ["wheel"]
+    assert repair["regressed"] == ["f/art"]
+    assert repair["unverified"] == ["entry"]
+    fresh = guide_verify.observations(seed, report, preserve=False)
+    assert fresh["passed"] == 2
+    assert not fresh["regressed"]
+    assert not fresh["repaired"]
+
+
+def test_locked_gate_uses_the_selected_case_file_and_family_intervals(tmp_path: Path) -> None:
+    locked = tmp_path / "questions.json"
+    cases = [
+        {
+            "id": name,
+            "family": name,
+            "expect": "42",
+            "web": [],
+            "rust": ["project_repair"] if name != "plain" else [],
+            "kind": "single" if name != "plain" else "negative",
+            "split": "locked",
+        }
+        for name in ["one", "two", "plain"]
+    ]
+    locked.write_text(json.dumps(cases), encoding="utf-8")
+    trial = {
+        "surface": "rust",
+        "model": "fixture",
+        "effort": "none",
+        "cases_sha256": hashlib.sha256(locked.read_bytes()).hexdigest(),
+        "arm": "RA",
+        "log": [_step([])],
+        "seconds": 1,
+        "files": {"main.py": guide_eval.SOURCE},
+        "answer": "42",
+        "steps": [],
+    }
+    base = [
+        {**guide_eval.measure(case, trial), "repeat": str(n)} for case in cases for n in range(3)
+    ]
+    after = [
+        {**row, "complete": True, "timely": row["wanted"], "chosen": row["wanted"]} for row in base
+    ]
+    assert guide_eval.gate(base, after, locked)
+    for key in ("surface", "model", "effort", "cases_sha256"):
+        assert not guide_eval.gate(base, [{**row, key: "different"} for row in after], locked)
+    assert not guide_eval.gate(base, [{**row, "attempt": True} for row in after], locked)
+    tied = [row if row["family"] != "two" else {**row, "complete": True} for row in base]
+    assert not guide_eval.gate(tied, after, locked)
+
+
+def test_selector_distinguishes_abstention_and_malformed_or_unauthorized_output() -> None:
+    ids = ["files", "web-research"]
+    assert guide_select.selection('{"guides":[]}', ids) == []
+    assert guide_select.selection('{"guides":["files","files"]}', ids) == ["files"]
+    for text in [
+        "bad",
+        '{"guides":["other"]}',
+        '{"guides":[],"url":"extra"}',
+        '{"guides":"files"}',
+        '{"guides":["files","files","files"]}',
+    ]:
+        assert guide_select.selection(text, ids) is None
+
+
+def test_inline_search_reads_and_real_style_choices_are_scored() -> None:
+    trial = {
+        "arm": "WG",
+        "seconds": 1,
+        "log": [
+            _step([], _read("web_search")),
+            _step(
+                [{"role": "tool", "content": "Abstract. Our final analysis included 42 samples."}]
+            ),
+        ],
+        "steps": [
+            {"kind": "tool", "step_id": 1, "op": "web_search"},
+            {"kind": "tool_done", "step_id": 1, "ok": True},
+        ],
+        "answer": "The abstract reports 42 samples.",
+    }
+    case = {"family": "primary", "lookup": True, "expect": "42"}
+    assert guide_eval.research(case, trial)["verified"]
+    trial.update(
+        log=[_step([], _read("set_persona"))],
+        steps=[
+            {"kind": "tool", "name": "Set persona", "step_id": 1},
+            {"kind": "tool_done", "step_id": 1, "ok": True},
+        ],
+        answer="Saved your preference for brief replies.",
+    )
+    assert guide_eval.research({"family": "save", "lookup": False, "expect": "brief"}, trial)[
+        "verified"
+    ]
+
+
+def test_campaign_pairs_are_reproducible_and_never_mix_splits() -> None:
+    ids = guide_run.cases_for("locked")
+    assert len(ids) == 120
+    assert not set(ids).intersection(guide_run.cases_for("screen"))
+    arms = ["WA", "WG", "RA", "RG"]
+    rows = list(guide_run.blocks(ids, arms, 3, 277))
+    assert len(set(rows)) == 1440
+    assert rows == list(guide_run.blocks(ids, arms, 3, 277))
+    for i in range(0, len(rows), 4):
+        block = rows[i : i + 4]
+        assert len({(r, name) for r, name, _ in block}) == 1
+        assert {arm for _, _, arm in block} == set(arms)
+
+
+def test_answer_quality_does_not_mask_an_unnecessary_lookup() -> None:
+    case = {
+        "family": "stable",
+        "kind": "negative",
+        "expect": "Mars",
+        "tools": [],
+        "id": "s",
+        "web": [],
+        "rust": [],
+    }
+    trial = {
+        "arm": "WG",
+        "log": [_step([], _read("web_search"))],
+        "answer": "Mars",
+        "seconds": 1,
+        "steps": [],
+        "files": {"main.py": guide_eval.SOURCE},
+    }
+    measured = guide_eval.measure(case, trial)
+    assert measured["task"]
+    assert not measured["abstained"]
+    assert not measured["tool"]
+    trial["log"] = [_step([], _read("no_action"))]
+    assert guide_eval.measure(case, trial)["abstained"]

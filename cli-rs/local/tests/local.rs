@@ -1227,3 +1227,132 @@ fn sudo_credential_input_distinguishes_program_flags_and_yolo_hides_output() {
         "Shell output hidden: possible password input."
     );
 }
+
+#[test]
+fn guide_pages_match_the_requested_variant_and_recheck_access() {
+    let f = Fixture::new();
+    let mut local = f.local("plan", true);
+    let mut args = json!({"id":"frontend_design","target":"react_apple"});
+    let full = call(&mut local, "read_guide", args.clone());
+    assert_eq!(full["ok"], true);
+    local.set_budget(500);
+    let mut text = String::new();
+    loop {
+        let page = call(&mut local, "read_guide", args.clone());
+        assert_eq!(page["ok"], true);
+        text.push_str(page["text"].as_str().unwrap());
+        assert_eq!(page["next_offset"], text.chars().count());
+        if page["truncated"] != true {
+            break;
+        }
+        args["offset"] = page["next_offset"].clone();
+        assert!(
+            page["model_text"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("offset={}", args["offset"]))
+        );
+    }
+    assert_eq!(text, full["text"]);
+    let cancelled = local.execute(
+        "read_guide",
+        &args,
+        &[],
+        &AtomicBool::new(true),
+        &mut |_| panic!(),
+    );
+    assert_eq!(cancelled["started"], false);
+    untrust(&f.root, &f.state).unwrap();
+    assert_eq!(call(&mut local, "read_guide", args)["started"], false);
+}
+
+#[test]
+fn a_whole_file_in_a_fragment_edit_can_be_corrected_without_losing_work() {
+    let before = "def add(a, b):\n    return a - b\n";
+    let after = before.replace("a - b", "a + b");
+    for mode in ["ask", "yolo"] {
+        let f = Fixture::new();
+        let path = f.root.join("code");
+        fs::write(&path, before).unwrap();
+        let mut local = f.local(mode, false);
+        call(&mut local, "read_file", json!({"path":"code"}));
+        let mut args = json!({"path":"code","mode":"edit","find":"return a - b","content":after});
+        let bad = approved(&mut local, "write_file", args.clone());
+        assert_eq!(bad["started"], false);
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        args["content"] = json!("return a + b");
+        let result = approved(&mut local, "write_file", args);
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), after);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_concurrent_edit_during_the_last_model_reply_expires_verification() {
+    let f = Fixture::new();
+    let mut local = f.local("yolo", false);
+    let result = call(
+        &mut local,
+        "run_command",
+        json!({"mode":"check","command":"true"}),
+    );
+    assert_eq!(result["checks"][0]["status"], "verified");
+    fs::write(f.root.join("changed"), "new revision").unwrap();
+    local.finish_turn(false).unwrap();
+    assert_eq!(local.recovery()["checks"][0]["status"], "unverified");
+    drop(local);
+    assert_eq!(
+        f.local("ask", false).recovery()["checks"][0]["status"],
+        "unverified"
+    );
+}
+
+#[test]
+fn an_edit_of_the_first_line_cannot_repeat_the_rest_of_the_file() {
+    let f = Fixture::new();
+    let path = f.root.join("code");
+    fs::write(&path, "enabled = False\nkeep = True\n").unwrap();
+    let mut local = f.local("auto_edit", false);
+    call(&mut local, "read_file", json!({"path":"code"}));
+    let mut args = json!({"path":"code","mode":"edit","find":"enabled = False","content":"enabled = True\nkeep = True\n"});
+    assert_eq!(
+        call(&mut local, "write_file", args.clone())["started"],
+        false
+    );
+    args["content"] = json!("enabled = True");
+    assert_eq!(call(&mut local, "write_file", args)["ok"], true);
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "enabled = True\nkeep = True\n"
+    );
+}
+
+#[test]
+fn an_edit_cannot_repeat_the_adjacent_line_without_a_final_newline() {
+    for (before, find) in [("old\nkeep", "old\n"), ("keep\nold", "\nold")] {
+        let f = Fixture::new();
+        let path = f.root.join("code");
+        fs::write(&path, before).unwrap();
+        let mut local = f.local("auto_edit", false);
+        call(&mut local, "read_file", json!({"path":"code"}));
+        let args =
+            json!({"path":"code","mode":"edit","find":find,"content":before.replace("old","new")});
+        assert_eq!(call(&mut local, "write_file", args)["started"], false);
+        assert_eq!(fs::read_to_string(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn a_full_file_without_the_final_newline_is_not_a_fragment() {
+    let f = Fixture::new();
+    let path = f.root.join("code");
+    let before = "fn sample() {\n    old();\n}\n";
+    fs::write(&path, before).unwrap();
+    let mut local = f.local("auto_edit", false);
+    call(&mut local, "read_file", json!({"path":"code"}));
+    let args = json!({"path":"code","mode":"edit","find":"old();",
+        "content":"fn sample() {\n    new();\n}"});
+    assert_eq!(call(&mut local, "write_file", args)["started"], false);
+    assert_eq!(fs::read_to_string(path).unwrap(), before);
+}

@@ -83,7 +83,11 @@ impl Gateway {
                 )
                 .sent()
             })?;
-        Ok(answer(data["ok"] == true, text, "web"))
+        let mut result = answer(data["ok"] == true, text, "web");
+        if data["ok"] == false && data["reason"] == "challenge" {
+            result["reason"] = json!("challenge");
+        }
+        Ok(result)
     }
 
     pub(crate) fn lookup(&self, name: &str, args: &Value, cancel: &AtomicBool) -> Result<Value> {
@@ -109,7 +113,7 @@ impl Gateway {
             result["reference"] = json!(address.split(['?', '#']).next().unwrap_or_default());
             return Ok(result);
         }
-        if self.disabled.contains("web_search") {
+        if result["reason"] == "challenge" || self.disabled.contains("web_search") {
             return Ok(result);
         }
         let Some((host, path)) = public_parts(address) else {
@@ -212,12 +216,14 @@ impl Gateway {
         if matches.is_empty() {
             return Ok(result);
         }
-        Ok(answer(
+        let mut result = answer(
             true,
             format!(
                 "Indexed search snippets only. The original page did not return readable text.\nCheck dates and cite the listed links.\n{matches}"
             ),
             "web",
-        ))
+        );
+        result["snippets_only"] = json!(true);
+        Ok(result)
     }
 }

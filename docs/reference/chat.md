@@ -170,12 +170,25 @@ Use `jarvis --read-only` for planning or review. This also works with `-p` and
 `jarvis acp --read-only`. The agent can inspect trusted project files but cannot
 write them, launch commands or previews, or change a remote workspace.
 
-The client lists optional groups in `use_tools`. In a project session it can load
-`guides` and call `read_guide` for a focused repair, frontend design, a rendered UI
-audit, linting, documentation or security guidance. Before working on permissions,
-secrets, untrusted input, file handling or network access, Jarvis is prompted to
-read `security_guidance`. The guide also works in read-only reviews. It ships
-inside the CLI and needs no host plugins or external review service.
+The native client offers `read_guide` from the first request with trusted
+project access. Denying either `read_guide` or `use_tools` hides the reader
+and its instructions. The remaining optional groups still use `use_tools`.
+A guide can inform a read-only plan even if a command or preview it describes
+is unavailable. Reading a guide grants no access to those tools.
+
+Jarvis can combine guides for repairs, design, rendered UI checks, linting,
+documentation and security. A repair to an upload handler calls for both
+`project_repair` and `security_guidance`. Editing a file alone does not imply
+a change to file handling. The client checks each call independently.
+Reading a guide supplies instructions and cannot prove a change happened.
+If the conversation loses or shortens a guide page, the client allows one
+reread of that page. File writes and other actions keep their duplicate checks.
+
+If a file changes after inspection, the CLI lets Jarvis read its current
+contents before proposing the edit again. A refusal or an uncertain outcome
+does not qualify for this retry. A successful edit allows a new read for
+verification. A later file change invalidates checks that covered the old
+revision.
 
 The linting guide starts with the project's
 own scripts and installed tools for formatting, linting, type checking and tests.

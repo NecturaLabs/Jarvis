@@ -324,6 +324,18 @@ def _web_guide(skill: Skill) -> str:
     body = skill.body.replace("the owner", "the user").replace("The owner", "The user")
     if skill.name == "coding-workspace":
         return files("jarvis").joinpath("prompts/workspace-web.md").read_text(encoding="utf-8")
+    if skill.name == "web-research":
+        return (
+            "# Researching on the web\n\n"
+            "Batch independent searches using short queries. Use the links in the results. "
+            "Read the best primary source and check the date "
+            "and scope of its evidence. For a study, seek the paper or abstract. An abstract "
+            "does not establish what the full text says. If only a report or snippet is "
+            "available, attribute it explicitly and qualify what remains unverified. "
+            "Keep same-name people or organizations separate unless a source connects them. "
+            "Use a different source after a challenge. Stop when another search adds no evidence. "
+            "Cite each claim where you use it. Report dates, version differences and disagreements."
+        )
     return body
 
 
@@ -360,6 +372,40 @@ def doctor_notes(folder: Path | None = None) -> list[str]:
     if len(skipped) > MAX_SKIPPED_NOTES:
         shown.append(f"note {len(skipped) - MAX_SKIPPED_NOTES} more skill files left out")
     return [*notes, *shown]
+
+
+_WEB_PURPOSES = {
+    "coding-workspace": "Build, debug, fix or verify workspace code, including focused repairs.",
+    "security-guidance": (
+        "Implement or review code handling access, secrets, untrusted input, file I/O or "
+        "network requests. Editing a file alone does not qualify."
+    ),
+    "frontend-design": "Design a new interface or redesign one. Skip for a focused bug fix.",
+    "rendered-ui": "Verify a rendered interface, its controls or keyboard behavior.",
+    "files": "Find, read or edit workspace documents outside coding tasks.",
+    "web-research": "Investigate a question across sources and cite the evidence.",
+}
+
+
+def web_purpose(skill: Skill) -> str:
+    """Describe what a shipped guide covers on Web."""
+    return _WEB_PURPOSES.get(skill.name, skill.description)
+
+
+def web_section(skills: tuple[Skill, ...]) -> str:
+    """Use only routes that survived the worker's prerequisite checks."""
+    if not skills:
+        return ""
+    routes = "\n".join(f"  - read_skill {skill.name}: {web_purpose(skill)}" for skill in skills)
+    return (
+        "- For matching tasks, start with read_skill for ALL matches together, even for "
+        "a short review or plan. Skip unrelated skills.\n"
+        f"{routes}\n"
+        "- Skills: include both the task and any security aspect. Call only the readers in "
+        "this batch. Wait for all parts before dependent "
+        "work. Discover only what you need to decide. Reassess after discoveries or a change "
+        "of goal. Reread missing guidance if context was lost."
+    )
 
 
 def prompt_section(skills: tuple[Skill, ...]) -> str:

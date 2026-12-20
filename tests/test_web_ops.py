@@ -3206,3 +3206,96 @@ def test_a_page_and_a_search_tell_zone_times_on_the_owners_clock() -> None:
         assert "11:00 AM PST is 8:00 PM" in result.note
         assert "It is now 3:05 PM" in result.note
     assert "owner's clock" not in plain.note
+
+
+@pytest.mark.parametrize(
+    ("title", "message"),
+    [
+        (
+            "Client Challenge",
+            "A required part of this site couldn't load. Please disable any ad blockers.",
+        ),
+        ("Just a moment...", "Verifying you are human. Enable JavaScript and cookies to continue."),
+        (
+            "Attention Required! | Cloudflare",
+            "Sorry, you have been blocked. Cloudflare Ray ID: synthetic",
+        ),
+    ],
+)
+def test_challenge_is_not_a_source_and_is_not_retried(title: str, message: str) -> None:
+    net = Net()
+    net.bodies["kettles.example"] = (
+        f"<html><title>{title}</title><main><h1>{title}</h1><p>{message}</p></main></html>".encode()
+    )
+    ops = _ops(net, browser_offered=True)
+    ops.check_sources = True
+    ops.browse = browsing = Browsing()
+    _run(ops, "web_search", query="kettle")
+    for _ in range(2):
+        with pytest.raises(OperationError, match="browser challenge") as issue:
+            _run(ops, "web_read", result=1)
+        assert "browser_open" not in str(issue.value)
+        assert message not in str(issue.value)
+    assert not browsing.asked
+    assert net.hosts().count("kettles.example") == 1
+    ops.reset()
+    net.bodies["kettles.example"] = (
+        b"<html><title>Client Challenge</title><article><p>This genuine article "
+        b"explains how to test a product. It does not ask readers to change their settings."
+        b"</p></article></html>"
+    )
+    _run(ops, "web_search", query="kettle")
+    article = _run(ops, "web_read", url=KETTLES)
+    assert article.origin is Origin.WEB
+    assert "genuine article" in article.text
+
+
+@pytest.mark.parametrize("rendered", [False, True])
+def test_search_never_caches_challenge_text_from_prefetch_or_browser(*, rendered: bool) -> None:
+    net, found = Net(), Found()
+    challenge = "A required part couldn't load. Disable any ad blockers."
+    net.bodies["kettles.example"] = (
+        NO_TEXT
+        if rendered
+        else f"<html><title>Client Challenge</title><p>{challenge}</p></html>".encode()
+    )
+    ops = _ops(net, found=found, ahead=1)
+    ops.check_sources = True
+    browsed = []
+
+    def browse(url: str) -> PageRead:
+        browsed.append(url)
+        return PageRead(url, "Client Challenge", challenge)
+
+    ops.browse = browse
+    listed = _run(ops, "web_search", query="kettle", read=1)
+    _read_ahead(found)
+    assert listed.origin is Origin.WEB
+    assert challenge not in listed.text
+    for _ in range(2):
+        with pytest.raises(OperationError, match="browser challenge") as error:
+            _run(ops, "web_read", result=1)
+        assert challenge not in str(error.value)
+        assert error.value.origin is Origin.WEB
+    assert KETTLES not in found.read
+    assert len(browsed) == int(rendered)
+    assert net.hosts().count("kettles.example") == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_challenge_after_redirect_also_blocks_the_destination_and_browser(*, reverse: bool) -> None:
+    net = Net()
+    net.moved["redirect.example"] = KETTLES
+    net.bodies["kettles.example"] = (
+        b"<html><title>Just a moment...</title><p>Verifying you are human. "
+        b"Enable JavaScript and cookies to continue.</p></html>"
+    )
+    ops = _ops(net, browser_offered=True)
+    ops.check_sources = True
+    urls = ("https://redirect.example/", KETTLES, KETTLES + "#a")
+    for url in reversed(urls) if reverse else urls:
+        with pytest.raises(OperationError, match="browser challenge"):
+            _run(ops, "web_read", url=url)
+    assert net.hosts().count("kettles.example") == 1
+    with pytest.raises(OperationError, match="browser challenge"):
+        ops.admit("https://KETTLES.example:443/descale#fragment")

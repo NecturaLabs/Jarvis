@@ -57,7 +57,15 @@ from jarvis_host.web.forecast import (
     utc_offset,
     weather_result,
 )
-from jarvis_host.web.found import REMEMBERED, Ahead, Found, Listing, Numbered
+from jarvis_host.web.found import (
+    REMEMBERED,
+    SOURCE_NOTE,
+    Ahead,
+    ChallengeError,
+    Found,
+    Listing,
+    Numbered,
+)
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
 from jarvis_host.web.outgoing import refusal
 from jarvis_host.web.passages import best
@@ -278,16 +286,11 @@ class WebOps:
     ) -> None:
         """Use the clients given; `clock` and `local_zone` are for tests (default: this PC's).
 
-        With `shown`, where the chat's pictures are kept, the pictures operations are offered too.
-        With `found`, the results are those of the channel's other modes (`Found`).
-        `browser_offered` says the channel offers `browser_open` (the registry sets it once it has
-        its tools), which a page that builds its text with scripts is pointed to. A `spoken`
-        channel's web and Reddit look-ups take the model's line about its work, and its searches
-        a depth (`Operation.narrated`, `Operation.deepens`, #120); `deepens` offers the depth to a
-        written channel too, where a thorough look may go on for hours. `owner` gives the owner's
-        details as they are set now (`OwnerDetails.details`; the config's when not given), which
-        no search may carry once outside text came in (`_may_send`); `memories` the text of the
-        long-term memories most like a query, which it may not quote then either.
+        `shown` enables pictures. Modes of one channel share `found`. Offer browser
+        fallback when `browser_offered` is set. Spoken lookups can be narrated and
+        deepened. Written searches also accept a depth when `deepens` is set.
+        After outside text arrives, `_may_send` protects the current owner details
+        and memories matching a query.
         """
         super().__init__()
         self._clock_config = config.clock
@@ -304,6 +307,8 @@ class WebOps:
         self._finding_home = threading.Lock()  # weather look-ups run side by side: geocode once
         self._shown = shown
         self._found = found or Found()
+        self.check_sources = False
+        self.check_page = self._found.check_page
         self.browser_offered = browser_offered
         self._spoken = spoken
         self._deepens = spoken or deepens
@@ -322,6 +327,7 @@ class WebOps:
             self._found.listings.clear()
             self._found.blocked.clear()
             self._found.unreadable.clear()
+            self._found.challenges.clear()
             self._found.browsed.clear()
             self._found.browser_blocked.clear()
             self._found.post_heads.clear()
@@ -343,15 +349,15 @@ class WebOps:
         try:
             return self._fetched(url)
         except PageError as exc:
-            if self.browse is None or not _browsable(exc):
+            if isinstance(exc, ChallengeError) or self.browse is None or not _browsable(exc):
                 raise
             return self._browsed(url, self.browse, exc)
 
     def _browsed(self, url: str, browse: Callable[[str], Page], failed: PageError) -> Page:
         """Return the page at `url` as the browser reads it, once per address in a conversation.
 
-        When the browser could not read it either, tried it before, or its site refused the
-        browser earlier in the conversation, `failed` is raised again.
+        Raises:
+            ChallengeError: a verification screen replaced the page.
         """
         host = _hostname(url)
         with self._found.lock:
@@ -360,7 +366,10 @@ class WebOps:
             self._found.browsed.append(url)
             conversation = self._found.conversation
         try:
-            page = browse(url)
+            page = self._found.source(browse(url), check=self.check_sources)
+        except ChallengeError as exc:
+            self._note_unreadable(url, host, exc, conversation)
+            raise
         except PageError as exc:
             log.info("the browser could not read a page either (%s)", exc.status or "no text")
             if exc.status == HTTPStatus.FORBIDDEN and host:
@@ -386,7 +395,9 @@ class WebOps:
                 raise PageError(REFUSED_EARLIER, status=HTTPStatus.FORBIDDEN)
             conversation = self._found.conversation
         try:
-            page = self._pages.read(url, refuse=self._refused)
+            page = self._found.source(
+                self._pages.read(url, refuse=self._page_refused), check=self.check_sources
+            )
         except PageError as exc:
             self._note_unreadable(url, host, exc, conversation)
             raise
@@ -404,12 +415,10 @@ class WebOps:
     def _read_already(self, url: str, wait: float = AHEAD_WAIT_S) -> Page | None:
         """Return the page at `url` when this conversation read it lately or is reading it ahead.
 
-        A read of a page being read ahead waits for that read (at most `wait`) instead of
-        asking the site twice, and fails as it failed when the site refused or the page had no
-        text (that `PageError` is raised again); after any other failure (a timeout, say) the read
-        tries itself.
+        Wait up to `wait` for a prefetch. Retry transient failures only.
         """
         with self._found.lock:
+            self._found.check_address(url)
             if (page := self._kept(url)) is not None:
                 return page
             ahead = self._found.ahead.get(url)
@@ -437,6 +446,7 @@ class WebOps:
                     self._kept(url) is not None
                     or url in found.ahead
                     or url in found.unreadable
+                    or canonical(url) in found.challenges
                     or host in found.blocked
                 ):
                     continue
@@ -454,7 +464,9 @@ class WebOps:
     def _fetch_ahead(self, url: str, ahead: Ahead, conversation: int) -> None:
         """Read `url` ahead and keep it as a read would (`_page`), then mark `ahead` done."""
         try:
-            page = self._pages.read(url, refuse=self._refused)
+            page = self._found.source(
+                self._pages.read(url, refuse=self._page_refused), check=self.check_sources
+            )
         except PageError as exc:
             self._note_unreadable(url, _hostname(url), exc, conversation)
             if exc.status == HTTPStatus.FORBIDDEN or isinstance(exc, NoTextError):
@@ -475,6 +487,13 @@ class WebOps:
             while len(self._found.read) > PAGES_KEPT:
                 self._found.read.popitem(last=False)
 
+    def _page_refused(self, url: str) -> bool:
+        """Check each redirect without extending a challenge to the whole site."""
+        with self._found.lock:
+            if self.check_sources:
+                self._found.check_address(url)
+            return _hostname(url) in self._found.blocked
+
     def _refused(self, url: str) -> bool:
         """Return whether the site of `url` answered 403 earlier in this conversation."""
         with self._found.lock:
@@ -491,6 +510,8 @@ class WebOps:
         with self._found.lock:
             if conversation != self._found.conversation:
                 return  # the conversation was forgotten while the page was read
+            if isinstance(exc, ChallengeError):
+                self._found.challenge(url, exc.url)
             if url not in self._found.unreadable:
                 self._found.unreadable.append(url)
             if exc.status == HTTPStatus.FORBIDDEN and host and host not in self._found.blocked:
@@ -811,11 +832,10 @@ class WebOps:
     def admit(self, url: str) -> str:
         """Return the address to open for `url`, and remember it for follow-ups.
 
-        Any web address may be opened. When `url` is another spelling (`canonical`) of one a
-        search returned or a call opened, that spelling is given back, so a page is read once
-        and named the same way. Which hosts and ports may be reached is checked where the page
-        is fetched (`check_url`, the browser's proxy), not here.
+        Reuse known spellings. Fetchers enforce network access independently.
         """
+        if self.check_sources:
+            self._found.admit(url)
         known = self._remembered(url)
         if known is not None:
             return known
@@ -905,7 +925,12 @@ class WebOps:
         `url`: two searches may return one address.
         """
         msg = f"the page could not be read: {exc}"
-        if self.browser_offered and self.browse is None and isinstance(exc, NoTextError):
+        if (
+            self.browser_offered
+            and self.browse is None
+            and isinstance(exc, NoTextError)
+            and not isinstance(exc, ChallengeError)
+        ):
             msg += "; it may build its text with scripts, and browser_open can show it"
         if exc.status != HTTPStatus.FORBIDDEN and not isinstance(exc, NoTextError):
             return msg, {}
@@ -1304,7 +1329,7 @@ class WebOps:
                 self.web_search,
                 kept=_stays,
                 side_effect=False,
-                first_note=SEARCH_NOTE,
+                first_note=SOURCE_NOTE if self.check_sources else SEARCH_NOTE,
                 concurrent=True,
                 slow=True,
                 narrated=self._spoken,

@@ -275,6 +275,11 @@ impl Local {
                 "list_files" | "search_files" | "read_file" | "write_file" | "run_command"
             )
     }
+    /// Opaque key for associating successful reads with the same local target.
+    /// Resolving a key does not authorize reading or changing the file.
+    pub fn revision_key(&self, path: &str) -> Option<String> {
+        self.resolve(path).ok().map(|p| digest(self.label(&p)))
+    }
     /// Revoke a read baseline if the caller dropped or further shortened this page.
     pub fn discard_read(&mut self, path: &str) {
         if let Ok(path) = self.resolve(path) {

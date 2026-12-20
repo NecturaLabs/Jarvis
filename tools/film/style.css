@@ -1,0 +1,14 @@
+* { box-sizing: border-box }
+body { margin:0; background:#fff8e7; color:#172133; font:16px system-ui; overflow:hidden }
+main { margin:auto; max-width:1100px; padding:20px }
+button, select { font:inherit; color:inherit; background:none; padding:8px; border:1px solid; cursor:pointer }
+nav { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:2rem }
+[aria-pressed=true] { color:#fff8e7; background:#172133 }
+section { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:24px }
+article { min-width:0 }
+article button { display:block; width:100%; padding:0; border:none }
+[data-title], h2 { font:bold 28px Georgia; white-space:nowrap; overflow:hidden; text-align:left }
+svg { width:100%; display:block }
+[data-backdrop] { position:fixed; inset:0; background:#0009; display:grid; place-items:center }
+[role=dialog] { background:#fff8e7; padding:18px; width:min(90vw,360px); max-height:90vh; overflow:auto }
+[role=dialog] svg { max-height:45vh }

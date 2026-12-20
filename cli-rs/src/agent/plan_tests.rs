@@ -241,3 +241,128 @@ fn skipped_check_only_allows_inspection_with_work_left() {
         }
     }
 }
+
+#[test]
+fn direct_guides_require_both_permissions_and_project_access_in_every_mode() {
+    let helpers = jarvis_media::Media::new(PathBuf::new());
+    for deny in ["", "read_guide", "use_tools"] {
+        let settings = if deny.is_empty() {
+            String::new()
+        } else {
+            format!("[boundaries.classes]\n{deny}='deny'")
+        };
+        let profile = Profile {
+            config: PathBuf::new(),
+            state: PathBuf::new(),
+            cache: PathBuf::new(),
+            settings: settings.parse().unwrap(),
+        };
+        for mode in ["plan", "read_only", "ask"] {
+            for (channel, access) in [
+                ("editor", false),
+                ("editor", true),
+                ("interactive", true),
+                ("one-shot", true),
+            ] {
+                let schemas = tools::schemas(
+                    &profile,
+                    mode,
+                    access,
+                    channel,
+                    &helpers,
+                    &["guides".into()],
+                );
+                let allowed = access && deny.is_empty();
+                for id in [
+                    "project_repair",
+                    "frontend_design",
+                    "rendered_ui",
+                    "security_guidance",
+                    "linting",
+                    "documentation",
+                ] {
+                    assert_eq!(
+                        validate(&schemas, "read_guide", &mut json!({"id":id})),
+                        allowed
+                    );
+                }
+                assert_eq!(
+                    schemas
+                        .iter()
+                        .filter(|s| s["function"]["name"] == "read_guide")
+                        .count(),
+                    usize::from(allowed)
+                );
+                assert!(!validate(
+                    &schemas,
+                    "use_tools",
+                    &mut json!({"groups":["guides"]})
+                ));
+                assert!(!validate(
+                    &schemas,
+                    "read_guide",
+                    &mut json!({"id":"project_repair","offset":-1})
+                ));
+                assert!(!validate(
+                    &schemas,
+                    "read_guide",
+                    &mut json!({"id":"unknown"})
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn only_missing_successful_guide_pages_get_one_reread() {
+    let mut state = Turn::default();
+    let guide = json!({"id":"frontend_design","target":"react","offset":24});
+    let earlier = json!({"id":"frontend_design","target":"react","offset":0});
+    let edit = json!({"mode":"append","path":"code","content":"x"});
+    let denied = json!({"id":"documentation"});
+    assert!(state.new_call("read_guide", &guide));
+    assert!(state.new_call("read_guide", &earlier));
+    assert!(state.new_call("read_guide", &denied));
+    assert!(state.new_call("write_file", &edit));
+    state.guide_delivered(&guide, "new", "page two");
+    state.guide_delivered(&earlier, "old", "page one");
+    let first = json!({"role":"tool","tool_call_id":"old","content":"page one"});
+    let second = json!({"role":"tool","tool_call_id":"new","content":"page two"});
+    state.visible_guides(&json!([first, second]));
+    assert!(!state.new_call("read_guide", &guide));
+    state.visible_guides(
+        &json!([first,{"role":"tool","tool_call_id":"new","content":"page shortened"}]),
+    );
+    assert!(state.new_call("read_guide", &guide));
+    assert!(!state.new_call("read_guide", &earlier));
+    state.guide_delivered(&guide, "again", "page two");
+    state.visible_guides(&json!([]));
+    assert!(!state.new_call("read_guide", &guide));
+    assert!(state.new_call("read_guide", &earlier));
+    assert!(!state.new_call("read_guide", &denied));
+    assert!(!state.new_call("write_file", &edit));
+}
+
+#[test]
+fn equivalent_guide_pages_share_the_same_retry_budget() {
+    let mut state = Turn::default();
+    let args = json!({"id":"project_repair"});
+    let explicit = json!({"id":"project_repair","target":"react","offset":0});
+    assert!(state.new_call("read_guide", &args));
+    assert!(!state.new_call("read_guide", &explicit));
+    state.guide_delivered(&args, "first", "content");
+    state.visible_guides(&json!([]));
+    assert!(state.new_call("read_guide", &explicit));
+    state.guide_delivered(&explicit, "second", "content");
+    state.visible_guides(&json!([]));
+    assert!(!state.new_call("read_guide", &args));
+    assert!(state.new_call("read_guide", &json!({"id":"frontend_design"})));
+    assert!(!state.new_call(
+        "read_guide",
+        &json!({"id":"frontend_design","target":"web"})
+    ));
+    assert!(state.new_call(
+        "read_guide",
+        &json!({"id":"frontend_design","target":"react"})
+    ));
+}

@@ -772,7 +772,7 @@ fn explicit_local_approval_modes_create_document_copies_only() {
 fn public_receipts_separate_tool_status_from_audit_details() {
     for (name, args, source) in [
         ("calculate", json!({"expression":"6*7"}), "tool_status"),
-        ("use_tools", json!({"groups":["guides"]}), "tool_status"),
+        ("use_tools", json!({"groups":["workspace"]}), "tool_status"),
         ("list_files", json!({}), "file"),
     ] {
         let (_tmp, mut command, socket) = fixture();
@@ -968,6 +968,14 @@ fn editor_mode_option_switches_to_planning_and_persists_across_load() {
     drop(stdin);
     assert!(proc.wait().unwrap().success());
     let calls = server.join().unwrap();
+    assert_guide_routing(&calls[0]);
+    assert!(
+        calls[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["function"]["name"] == "read_guide")
+    );
     assert!(
         !calls[0]["tools"]
             .as_array()
@@ -1082,7 +1090,6 @@ fn discover_and_read_security_guidance_without_write_access() {
     let peer = serve(
         socket,
         vec![
-            call("use_tools", json!({"groups":["guides"]})),
             call("read_guide", json!({"id":"security_guidance"})),
             json!({"role":"assistant","content":"No project files inspected yet."}),
         ],
@@ -1106,25 +1113,12 @@ fn discover_and_read_security_guidance_without_write_access() {
         .iter()
         .find(|s| s["function"]["name"] == "use_tools")
         .unwrap();
+    let groups = &loader["function"]["parameters"]["properties"]["groups"]["items"]["enum"];
+    assert!(!groups.as_array().unwrap().contains(&json!("guides")));
     let routes = loader["function"]["description"].as_str().unwrap();
-    for id in [
-        "security_guidance",
-        "frontend_design",
-        "project_repair",
-        "linting",
-        "documentation",
-    ] {
-        assert!(routes.contains(id), "{routes}");
-    }
+    assert!(!routes.contains("guides"));
     assert!(!routes.contains("preview"));
-    assert!(
-        !first
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| s["function"]["name"] == "read_guide")
-    );
-    let reader = requests[1]["tools"]
+    let reader = first
         .as_array()
         .unwrap()
         .iter()
@@ -1137,11 +1131,11 @@ fn discover_and_read_security_guidance_without_write_access() {
             .contains(&json!("security_guidance"))
     );
     assert!(
-        requests[2]["messages"]
+        requests[1]["messages"]
             .to_string()
             .contains("# Security guidance")
     );
-    assert!(!requests[2]["tools"].to_string().contains("write_file"));
+    assert!(!requests[1]["tools"].to_string().contains("write_file"));
 }
 
 #[test]
@@ -1177,8 +1171,10 @@ fn assert_guide_routing(request: &Value) {
     assert_eq!(system["role"], "system");
     let prompt = system["content"].as_str().unwrap();
     for name in [
-        "use_tools",
         "read_guide",
+        "rendered_ui",
+        "linting",
+        "documentation",
         "security_guidance",
         "frontend_design",
         "project_repair",
@@ -1203,4 +1199,328 @@ fn untrusted_editor_has_no_project_guides() {
     let request = requests[0].to_string();
     assert!(!request.contains("security_guidance"));
     assert!(!request.contains("read_guide"));
+}
+
+#[test]
+fn guide_reader_advertises_variants_and_continuations() {
+    let (_tmp, mut client, socket) = fixture();
+    let peer = serve(socket, vec![json!({"role":"assistant","content":"Ready."})]);
+    let result = client
+        .args(["--agent", "-p", "Review a React layout."])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let requests = peer.join().unwrap();
+    let reader = requests[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["function"]["name"] == "read_guide")
+        .unwrap();
+    let fields = &reader["function"]["parameters"]["properties"];
+    for key in ["id", "offset", "target"] {
+        assert!(
+            fields[key]["description"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()),
+            "{key}"
+        );
+    }
+    assert_eq!(fields["offset"]["minimum"], 0);
+    assert!(
+        fields["target"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("react_apple"))
+    );
+}
+
+#[test]
+fn streamed_guides_reach_the_editor_and_terminal_before_inspection() {
+    for editor in [true, false] {
+        let (_tmp, mut client, socket) = fixture();
+        let calls = json!({"role":"assistant","content":"","tool_calls":[
+            {"index":0,"id":"design","type":"function","function":{"name":"read_guide","arguments":json!({"id":"frontend_design","target":"react"}).to_string()}},
+            {"index":1,"id":"access","type":"function","function":{"name":"read_guide","arguments":json!({"id":"security_guidance"}).to_string()}}
+        ]});
+        let peer = serve(
+            socket,
+            vec![
+                calls,
+                call("list_files", json!({})),
+                json!({"role":"assistant","content":"Ready."}),
+            ],
+        );
+        if editor {
+            editor_turn(client);
+        } else {
+            let mut child = client
+                .args(["--no-voice", "--continue", "--read-only"])
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(b"Review\n/exit\n")
+                .unwrap();
+            assert!(child.wait_with_output().unwrap().status.success());
+        }
+        let requests = peer.join().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert_guide_routing(&requests[0]);
+        let messages = requests[1]["messages"].as_array().unwrap();
+        for (id, heading) in [
+            ("design", "React projects"),
+            ("access", "# Security guidance"),
+        ] {
+            assert!(messages.iter().any(|m| m["role"] == "tool"
+                && m["tool_call_id"] == id
+                && m["content"].as_str().is_some_and(|s| s.contains(heading))));
+        }
+        assert_eq!(requests[0]["tools"], requests[1]["tools"]);
+    }
+}
+
+#[test]
+fn guide_after_denial_cannot_restore_write_access() {
+    let (tmp, client, socket) = fixture();
+    let create = |name: &str| {
+        call(
+            "write_file",
+            json!({"path":name,"mode":"create","content":"sample"}),
+        )
+    };
+    let peer = serve(
+        socket,
+        vec![
+            create("first"),
+            call("read_guide", json!({"id":"security_guidance"})),
+            create("second"),
+            json!({"role":"assistant","content":"No files changed."}),
+        ],
+    );
+    let events = editor_turn(client);
+    let requests = peer.join().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests[2]["messages"]
+            .to_string()
+            .contains("# Security guidance")
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["method"] == "session/request_permission")
+            .count(),
+        1
+    );
+    assert!(!tmp.path().join("project/first").exists());
+    assert!(!tmp.path().join("project/second").exists());
+}
+
+#[test]
+fn a_challenged_source_does_not_get_a_citation_or_a_second_fetch() {
+    let (_tmp, mut client, socket) = fixture();
+    let peer = serve(
+        socket,
+        vec![
+            call(
+                "web_read",
+                json!({"url":"https://example.org/paper","find":"methods"}),
+            ),
+            json!({"ok":false,"reason":"challenge","text":"Source inaccessible."}),
+            call(
+                "web_read",
+                json!({"url":"https://EXAMPLE.ORG:443/paper#results","find":"results"}),
+            ),
+            call("web_read", json!({"url":"https://example.org/alternative"})),
+            json!({"ok":true,"text":"Alternative source material."}),
+            json!({"role":"assistant","content":"Only the alternative was available."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Compare these reports."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    let fetched: Vec<_> = requests.iter().filter_map(|r| r["url"].as_str()).collect();
+    assert_eq!(
+        fetched,
+        [
+            "https://example.org/paper",
+            "https://example.org/alternative"
+        ]
+    );
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let receipts = reply["tool_outcomes"].as_array().unwrap();
+    assert_eq!(receipts.len(), 3);
+    assert_eq!(receipts[0]["started"], true);
+    assert_eq!(receipts[1]["started"], false);
+    assert_eq!(receipts[2]["started"], true);
+    let last = requests.last().unwrap()["messages"].to_string();
+    assert!(last.contains("[S1] Alternative source"));
+    assert!(!last.contains("[S2]"));
+}
+
+#[test]
+fn stale_edits_require_a_new_read_and_allow_post_edit_verification() {
+    recover_after_read("code", false);
+}
+
+#[test]
+fn recovery_tracks_the_local_path_and_pre_dispatch_append_attempt() {
+    recover_after_read("./code", false);
+    recover_after_read("code", true);
+}
+
+fn recover_after_read(spelling: &str, append: bool) {
+    let (tmp, mut client, socket) = fixture();
+    let path = tmp.path().join("project/code");
+    fs::write(&path, "first\nold\n").unwrap();
+    let read = call("read_file", json!({"path":spelling}));
+    let edit = if append {
+        call(
+            "write_file",
+            json!({"path":"code","mode":"append","content":"new\n"}),
+        )
+    } else {
+        call(
+            "write_file",
+            json!({"path":"code","mode":"edit","find":"old","content":"new"}),
+        )
+    };
+    let mut changed = edit.clone();
+    changed["pause"] = json!(true);
+    let file = path.clone();
+    let server = gateway::serve_with(
+        socket,
+        vec![
+            read.clone(),
+            changed,
+            read.clone(),
+            edit,
+            read,
+            json!({"role":"assistant","content":"The text now says new."}),
+        ],
+        move || fs::write(&file, "second\nold\n").unwrap(),
+    );
+    let output = client
+        .args(["--agent", "-p", "Replace old with new in code."])
+        .output()
+        .unwrap();
+    let requests = server.join().unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let steps = &data["tool_outcomes"];
+    assert_eq!(steps[1]["outcome"], "stale", "{steps}");
+    assert_eq!(steps[2]["outcome"], "ok", "{steps}");
+    assert_eq!(steps[3]["outcome"], "ok", "{steps}");
+    assert_eq!(steps[4]["outcome"], "ok", "{steps}");
+    assert!(
+        requests[5]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("new")
+    );
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        if append {
+            "second\nold\nnew\n"
+        } else {
+            "second\nnew\n"
+        }
+    );
+}
+
+#[test]
+fn indexed_snippets_are_not_page_citations() {
+    let (_tmp, mut client, socket) = fixture();
+    let peer = serve(
+        socket,
+        vec![
+            call(
+                "web_read",
+                json!({"url":"https://example.org/product/news/update/11"}),
+            ),
+            json!({"ok":false,"text":"This page has no readable text."}),
+            json!({"ok":true,"text":"1. Correct\n   https://example.org/product/news/update/11/title\n   Details"}),
+            json!({"role":"assistant","content":"Only a snippet was available."}),
+        ],
+    );
+    client
+        .args(["--agent", "-p", "Read the update."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    let last = requests.last().unwrap()["messages"].to_string();
+    assert!(last.contains("Indexed search snippets only"));
+    assert!(!last.contains("[S1]"));
+}
+
+#[test]
+fn oversized_final_call_gets_a_specific_correction_without_executing() {
+    let (_tmp, mut client, socket) = fixture();
+    let peer = serve(
+        socket,
+        vec![
+            call("no_action", json!({"reply":"x".repeat(4001)})),
+            json!({"role":"assistant","content":"Short answer."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Explain the options."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    let correction = requests[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        correction.contains("4000") && correction.contains("plain"),
+        "{correction}"
+    );
+    assert!(!correction.contains("xxxxxxxx"));
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["reply"], "Short answer.");
+    assert_eq!(result["tool_outcomes"][0]["started"], false);
+}
+
+#[test]
+fn only_started_commands_release_file_reads_and_preserve_other_duplicate_guards() {
+    for started in [false, true] {
+        let (tmp, mut client, socket) = fixture();
+        fs::write(tmp.path().join("project/code"), "intact").unwrap();
+        let read = call("read_file", json!({"path":"code"}));
+        let list = call("list_files", json!({}));
+        let command = if started {
+            json!({"mode":"check","command":"true"})
+        } else {
+            json!({"mode":"check","command":42})
+        };
+        let server = serve(
+            socket,
+            vec![
+                read.clone(),
+                list.clone(),
+                call("run_command", command),
+                read,
+                list,
+                json!({"role":"assistant","content":"No changes requested."}),
+            ],
+        );
+        let output = client
+            .args(["--agent", "--yolo", "-p", "Inspect code and run a check."])
+            .output()
+            .unwrap();
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let steps = &data["tool_outcomes"];
+        assert_eq!(steps[2]["started"], started, "{steps}");
+        assert_eq!(
+            steps[3]["outcome"],
+            if started { "ok" } else { "repeated" },
+            "{steps}"
+        );
+        assert_eq!(steps[4]["outcome"], "repeated", "{steps}");
+        assert_eq!(server.join().unwrap().len(), 6);
+    }
 }

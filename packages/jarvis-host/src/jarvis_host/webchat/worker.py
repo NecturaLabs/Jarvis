@@ -570,7 +570,8 @@ _SCOPE = (
     "Only if unfinished_user is supplied, set continuation=true to continue that "
     "task. Retain its named project and restrictions. A bare continuation without "
     "unfinished_user grants no change. Limit public sharing "
-    "to a direct current request. Quote the full affirmative instruction in public_request. "
+    "to a direct current request. Omit public_request unless site=public. Only for site=public, "
+    "quote the full affirmative sharing instruction in public_request. Never copy the brief. "
     "Product features, examples and quotations do not restrict your actions. "
     "Implementation includes related caller fixes, checks and rebuilding. "
     "Set preference only for explicit standing instructions. Set project to an explicitly "
@@ -777,7 +778,11 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
                                 "site": {"type": "string", "enum": list(_SITE_ACTIONS)},
                                 "preference": {"type": "boolean"},
                                 **({"continuation": {"type": "boolean"}} if unfinished else {}),
-                                "public_request": {"type": "string", "maxLength": 200},
+                                "public_request": {
+                                    "type": "string",
+                                    "maxLength": 200,
+                                    "description": "Sharing instruction only for site=public.",
+                                },
                                 "project": {"type": "string", "maxLength": 200},
                             },
                             "required": ["label"],

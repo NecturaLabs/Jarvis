@@ -1,0 +1,5 @@
+{
+  "name": "lowlight-programme",
+  "private": true,
+  "scripts": {"build": "vite build"}
+}

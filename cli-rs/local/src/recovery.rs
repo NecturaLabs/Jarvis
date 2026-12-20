@@ -470,6 +470,7 @@ impl Local {
         if interrupted {
             self.journal.invalidate();
         } else {
+            self.refresh_checks();
             self.journal.data.snapshot.clear();
         }
         self.journal.data.recovering = interrupted;

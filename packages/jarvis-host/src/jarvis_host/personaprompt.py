@@ -227,24 +227,12 @@ def undo_rule(*, web: bool, offered: frozenset[str] | None) -> str:
     return "- To undo an action, do the opposite action when there is one."
 
 
-def _web_task(offered: frozenset[str] | None) -> str:
-    design = {"read_skill", "read_file", "write_file"}
-    route = (
-        "- For a new UI or redesign, read_skill frontend-design before planning or writing.\n"
-        if offered is None or design <= offered
-        else ""
-    )
+def _web_task() -> str:
     return (
-        "- Questions, plans, ideas and reviews are read-only unless "
-        "a change or saved result was requested. "
-        "For review only, inspect and report.\n"
-        "- Finish the authorized goal within this profile and its permissions. "
-        "Preserve unrelated work. "
-        "Use safe defaults and state material assumptions. "
-        "Ask only if the answer changes scope or outcome. "
-        "If blocked, finish independent work.\n"
-        "- Verify outcomes separately. Report failed, blocked or unverified checks.\n"
-        + route.rstrip()
+        "- Questions, plans, ideas, advice, comparisons and reviews are read-only unless a "
+        "change or save was requested. For review only, inspect and report. Preserve unrelated "
+        "work. State assumptions. Clarify only material gaps. "
+        "Finish independent work. Report failed, blocked or unverified checks."
     )
 
 
@@ -253,7 +241,7 @@ def channel_prompt_fill(
 ) -> dict[str, str]:
     """Return channel-specific template substitutions that leave desktop prompts byte-identical."""
     return {
-        "task_rule": _web_task(offered)
+        "task_rule": _web_task()
         if web
         else (
             "- When the request maps to a tool, call it. Never ask for permission or whether to do "
