@@ -274,19 +274,14 @@ impl Reading {
 }
 
 fn append_meters(row: &mut Row, meters: &[Reading], mut room: usize) {
-    // Align changing percentages in three-digit slots when the extra cells fit.
-    let spare = |m: &Reading| 4usize.saturating_sub(m.percent.len());
-    let Some((last, rest)) = meters.split_last() else {
-        return;
-    };
-    let stable = take(&mut room, rest.iter().map(spare).sum());
+    let double = take(&mut room, meters.len().saturating_sub(1));
     let mut pad = room + 1;
-    for m in rest.iter().chain([last]) {
+    for m in meters {
         row.push(&" ".repeat(pad), Ink::Plain);
         row.push(&m.label, Ink::Plain);
         row.push(" ", Ink::Plain);
         row.push(&m.percent, m.ink);
-        pad = 1 + if stable { spare(m) } else { 0 };
+        pad = 1 + usize::from(double);
     }
 }
 
@@ -616,11 +611,15 @@ fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize, compact: 
         column - 2
     };
     let track = track.min(w.saturating_sub(second.width + 2));
-    if let Some(ratio) = ratio
-        && data["plain"] != true
-        && track >= 4
-    {
-        meter(&mut line, ratio, track, ink);
+    if data["plain"] != true && track >= 4 && (ratio.is_some() || data["usage"]["tier"] == "T0") {
+        if let Some(ratio) = ratio {
+            meter(&mut line, ratio, track, ink);
+        } else {
+            let left = (track - 1) / 2;
+            line.push(&"─".repeat(left), Ink::Muted);
+            line.push("∞", Ink::Plain);
+            line.push(&"─".repeat(track - left - 1), Ink::Muted);
+        }
         line.push("  ", Ink::Muted);
     } else {
         let indent = if ratio.is_none() && !compact {

@@ -26,7 +26,7 @@ does not grant permission to run every command in it.
 - Press ↓ to focus a setting, → to open it and Esc to return. In Config,
   press / to search and Ctrl+U to clear the query. Usage scrolls by limit.
   Each meter shows the amount and percentage used. For usage without a limit,
-  you’ll see the amount and “Unlimited”. Reset times use your
+  T0 shows the amount and “Unlimited” beside a neutral ∞ track when space permits. Reset times use your
   local clock and include the weekday for the next six days.
 - For a long approval, use Page Down to read the entire action. Resizing
   restarts the review. A click or shortcut selects a choice. Only Enter

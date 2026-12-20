@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The terminal aligns resource readings on the right with equal gaps. Unlimited T0 usage windows show a neutral ∞ track when space permits.
+
 - Jarvis Web and the Rust CLI share `/compact [focus]` to fold earlier turns into a
   structured summary (goals, decisions, files, errors and fixes, next steps) without removing
   visible turns, carrying active tasks and touched files forward. The CLI adds a per-session
