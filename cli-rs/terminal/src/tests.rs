@@ -2904,6 +2904,7 @@ fn busy_commands_and_duplicate_messages_keep_their_ids_and_draft() {
     rx.try_iter().for_each(drop);
     app.paste("/com");
     assert!(app.suggestions.iter().any(|s| s.0 == "/compact"));
+    assert!(!app.follow_label().contains("Unknown"));
     key(&mut app, K::Tab);
     enter(&mut app, "dates");
     let compact = rx.try_recv().unwrap();
@@ -2974,4 +2975,43 @@ fn compact_now_and_background_stop_are_individually_bound() {
     );
     app.receive(json!({"type":"job","session_id":"fixture","id":"second","state":"unverified","name":"Export check"}));
     assert!(screen(&mut app, 80, 22).join("\n").contains("unverified"));
+}
+
+#[test]
+fn stale_queue_envelopes_cannot_clear_the_current_session() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "review");
+    app.paste("current item");
+    ctrl(&mut app, 'q');
+    for items in [
+        json!([]),
+        json!([{"id":"foreign","session_id":"other","text":"MARKER"}]),
+    ] {
+        app.receive(json!({"type":"pending","session_id":"other","items":items}));
+        let body = screen(&mut app, 60, 16).join("\n");
+        assert!(
+            body.contains("current item") && !body.contains("MARKER"),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn estimated_progress_counts_once_and_resets_on_a_new_generation() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "review");
+    for n in [13, 37, 37] {
+        app.receive(json!({"type":"progress","phase":"generating","estimated_tokens":n}));
+        assert!(
+            screen(&mut app, 60, 16)
+                .join("\n")
+                .contains(&format!("~{n} tokens"))
+        );
+    }
+    app.receive(json!({"type":"delta","accepted":true,"text":"Checked"}));
+    let body = screen(&mut app, 60, 16).join("\n");
+    assert_eq!(body.matches("tokens").count(), 1);
+    assert!(body.contains("~37 tokens"));
+    app.receive(json!({"type":"progress","phase":"generating"}));
+    assert!(!screen(&mut app, 60, 16).join("\n").contains("tokens"));
 }

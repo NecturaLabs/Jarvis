@@ -260,6 +260,7 @@ pub(crate) struct Busy {
     pub changed: Instant,
     pub cancelled: bool,
     pub chars: usize,
+    estimated_tokens: Option<u64>,
     pub steps: usize,
     pub phase: &'static str,
     first: Option<Instant>,
@@ -271,6 +272,7 @@ impl Busy {
             changed: Instant::now(),
             cancelled: false,
             chars: 0,
+            estimated_tokens: None,
             steps: 0,
             phase: "Thinking",
             first: None,
@@ -294,8 +296,11 @@ impl Busy {
                 if self.steps == 1 { "" } else { "s" }
             ));
         }
-        if self.chars > 0 {
-            parts.push(format!("~{} tokens", self.chars.div_ceil(4)));
+        let tokens = self
+            .estimated_tokens
+            .unwrap_or(self.chars.div_ceil(4) as u64);
+        if tokens > 0 {
+            parts.push(format!("~{tokens} tokens"));
         }
         if quiet < 10
             && let Some(rate) = self.rate()
@@ -571,6 +576,13 @@ impl App {
             "progress" | "tool_start" => {
                 let b = self.begin();
                 b.changed = Instant::now();
+                if let Some(tokens) = event["estimated_tokens"].as_u64() {
+                    b.estimated_tokens = Some(tokens);
+                } else if event["phase"] == "generating" {
+                    b.estimated_tokens = None;
+                    b.first = None;
+                    b.chars = 0;
+                }
                 b.phase = match field(&event, "phase") {
                     "checking" => "Checking the answer",
                     "compacting" => "Compacting",
@@ -1084,6 +1096,13 @@ impl App {
         if !self.can_follow() {
             let expanded = self.draft.expand();
             if expanded.starts_with('/') {
+                if self
+                    .suggestions
+                    .get(self.selected)
+                    .is_some_and(|s| s.0 != expanded)
+                {
+                    return "Tab complete · Esc dismiss".into();
+                }
                 if expanded.split_whitespace().next() == Some("/compact") {
                     return "Enter queue · Ctrl+Enter interrupt and compact".into();
                 }
