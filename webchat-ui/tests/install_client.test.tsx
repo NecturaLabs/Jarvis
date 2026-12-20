@@ -1,27 +1,27 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { InstallClient, loginCommand } from "../src/components/InstallClient";
+import { InstallClient, installCommand } from "../src/components/InstallClient";
 
-test("site offers only the pinned Rust CLI install and sign-in command", () => {
+test("site offers a single native install command and first-run instructions", () => {
   const html = renderToStaticMarkup(
     <InstallClient origin="https://chat.example.org" gateway="https://api.example.org" />
   );
   expect(html).toContain("Install CLI &amp; ACP");
   expect(html.match(/aria-label="Copy install command"/g)).toHaveLength(1);
-  expect(html.match(/aria-label="Copy sign-in command"/g)).toHaveLength(1);
-  expect(html).toMatch(/cargo install --locked --git https:\/\/github\.com\/NecturaLabs\/Jarvis\.git --rev [0-9a-f]{40} jarvis-rs/);
-  expect(html).toContain("jarvis-rs login --server https://api.example.org");
-  expect(html).toContain(">jarvis-rs</span> in your project folder.");
-  expect(html).toContain(">jarvis-rs acp</span>");
-  expect(html).not.toMatch(/install\.sh|install\.ps1|Python 3\.14|uv tool|jarvis update|jarvis-rs migrate|--yolo/);
-  expect(loginCommand("https://api.example.org")).toBe("jarvis-rs login --server https://api.example.org");
+  expect(html).toContain("https://chat.example.org/install.sh");
+  expect(html).toContain(">jarvis</code>");
+  expect(html).toContain(">jarvis acp</code>");
+  expect(html).toContain("first time");
+  expect(html).not.toMatch(/sign-in command|login --server|jarvis-rs|cargo install|Python 3.14|uv tool|jarvis update|--yolo/);
+  expect(installCommand("https://chat.example.org", true)).toContain("https://chat.example.org/install.ps1");
+  expect(installCommand("https://chat.example.org", false)).toContain('curl --disable -fsSL --proto "=https"');
 });
 
 test("never offer a missing or unsafe installer", () => {
   for (const url of ["", "javascript:bad", "http://example.org", "https://a;bad", "https://a/x?t=bad"]) {
     expect(renderToStaticMarkup(<InstallClient origin={url} gateway="https://api.example.org" />)).toBe("");
     expect(renderToStaticMarkup(<InstallClient origin="https://chat.example.org" gateway={url} />)).toBe("");
-    expect(loginCommand(url)).toBe("");
+    for (const windows of [true, false]) expect(installCommand(url, windows)).toBe("");
   }
 });
 

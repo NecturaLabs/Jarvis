@@ -3689,15 +3689,49 @@ def test_opening_a_quiet_chat_restores_its_transcript(site: tuple[Server, str]) 
     assert not kept.with_name(f"{session}{COLD_SUFFIX}").exists()
 
 
-def test_site_offers_one_installer_for_the_gateway_client(tmp_path: Path) -> None:
+def test_site_offers_one_installer_for_the_gateway_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tool = runpy.run_path(str(Path(__file__).parents[1] / "tools" / "webchat_site.py"))
     page, api = "https://chat.example.com", "https://api.example.com"
-    tool["build"](api, tmp_path, page=page)
+    client = tmp_path / "fixtures"
+    client.mkdir()
+    pins = {}
+    for target in tool["TARGETS"]:
+        pins[target] = hashlib.sha256(target.encode()).hexdigest()
+        name = f"jarvis-{target}" + (".exe" if target.endswith("-msvc") else "")
+        (client / name).write_bytes(target.encode())
+    for template in tool["CLIENT"].glob("*.in"):
+        (client / template.name).write_bytes(template.read_bytes())
+    (client / "sha256.json").write_text(json.dumps(pins))
+    monkeypatch.setitem(tool["build"].__globals__, "CLIENT", client)
+    tool["build"](api, tmp_path, page=page, client_dir=client)
+    assert len(list((tmp_path / "cli").glob("*/*"))) == 6
+    for target, digest in pins.items():
+        suffix = "ps1" if target.endswith("-msvc") else "sh"
+        assert digest in (tmp_path / f"install.{suffix}").read_text()
+    monkeypatch.setitem(
+        tool["build"].__globals__, "_binary", lambda _page, path: (tmp_path / path).read_bytes()
+    )
+    tool["build"](api, tmp_path / "rebuilt", page=page)
+    next(client.glob("jarvis-*")).write_bytes(b"wrong")
+    with pytest.raises(ValueError, match="SHA256 mismatch"):
+        tool["build"](api, tmp_path / "bad", page=page, client_dir=client)
     assert f'name="jarvis-install" content="{page}"' in (tmp_path / "index.html").read_text()
     assert not list(tmp_path.rglob("jarvis-*.whl"))
     assert not (tmp_path / "cli" / "latest.json").exists()
-    assert not (tmp_path / "install.sh").exists()
-    assert not (tmp_path / "install.ps1").exists()
+    for script in ("install.sh", "install.ps1"):
+        installer = (tmp_path / script).read_text()
+        assert api in installer
+        assert page in installer
+        assert "jarvis-rs" not in installer
+        assert "cargo install" not in installer
+        assert "@@" not in installer
+        assert "sha256" in installer.lower()
+    windows = (tmp_path / "install.ps1").read_text()
+    assert "ReparsePoint" in windows
+    assert "Set-Content -LiteralPath $receipt " not in windows
+    assert "Move-Item -LiteralPath $tempReceipt -Destination $receipt" in windows
     for bad in ("https://example.com';echo", "https://example.com/other", "https://a\nls"):
         with pytest.raises(ValueError, match="HTTPS origin"):
             tool["build"](api, tmp_path, page=bad)

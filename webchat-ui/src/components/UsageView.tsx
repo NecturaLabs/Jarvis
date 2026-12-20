@@ -81,8 +81,17 @@ export function UsageBars({ usage, now }: { usage: Usage; now: number }) {
   );
 }
 
-/** Settings > Usage: the account's tier and bars, the same numbers `jarvis usage` shows. */
-export function UsageSection() {
+export function UsageView({ owner }: { owner: boolean }) {
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="mx-auto max-w-[43rem] px-4 py-6 sm:px-6 sm:py-10">
+        {owner ? <AccountsSection /> : <UsageSection />}
+      </div>
+    </div>
+  );
+}
+
+function UsageSection() {
   const [usage, setUsage] = React.useState<Usage | null>(null);
   const [error, setError] = React.useState("");
   React.useEffect(() => {
@@ -95,11 +104,11 @@ export function UsageSection() {
     };
   }, []);
   return (
-    <section aria-labelledby="usage-title" className="mt-4 rounded-xl border border-border bg-subtle px-4 py-3">
-      <div className="mb-3 flex items-baseline justify-between gap-2">
-        <h3 id="usage-title" className="text-xs font-semibold text-muted-foreground">
-          Usage
-        </h3>
+    <section aria-labelledby="usage-title" className="grid gap-5">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 id="usage-title" className="font-display text-xl font-semibold tracking-tight">
+          Your limits
+        </h2>
         {usage ? <span className="text-xs text-muted-foreground">Tier {usage.tier}</span> : null}
       </div>
       {usage ? (
@@ -109,10 +118,10 @@ export function UsageSection() {
           {error}
         </p>
       ) : (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <p role="status" className="text-sm text-muted-foreground">Loading usage…</p>
       )}
-      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-        The web chat and computers signed in with <code>jarvis login</code> share these limits.
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        Web chat and your linked computers share these limits.
       </p>
     </section>
   );
@@ -170,7 +179,7 @@ function ResetUsage({ row, busy, act }: { row: AccountRow | null; busy: boolean;
         className="m-auto max-h-[90dvh] w-[min(24rem,calc(100%-2rem))] overscroll-contain rounded-xl border border-border bg-surface p-5 text-foreground shadow-dialog backdrop:bg-[var(--scrim)]"
         onKeyDown={(event) => event.stopPropagation()}
       >
-        <h4 id={title} className="text-base font-semibold wrap-anywhere">Reset usage for {scope}?</h4>
+        <h3 id={title} className="text-base font-semibold wrap-anywhere">Reset usage for {scope}?</h3>
         <p className="mt-2 text-sm text-muted-foreground">
           This clears the selected counters across web chat and linked computers. Tiers, pauses and usage history stay the same.
         </p>
@@ -215,7 +224,7 @@ function AccountItem({
 }) {
   const profile = row.profile;
   return (
-    <li className="grid gap-3 px-4 py-3">
+    <li className="grid min-w-0 grid-cols-1 gap-3 py-5 first:pt-0">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">
@@ -257,7 +266,7 @@ function AccountItem({
       {row.computers.length ? (
         <ul className="grid gap-1">
           {row.computers.map((computer) => (
-            <li key={computer.id} className="flex items-center justify-between gap-2 text-xs">
+            <li key={computer.id} className="flex min-w-0 items-center justify-between gap-2 text-xs">
               <span className="truncate">{describeDevice(computer)}</span>
               <Button
                 size="sm"
@@ -276,7 +285,7 @@ function AccountItem({
 }
 
 /** The owner's Accounts page: every account's tier, bars and computers. Never its files or chats. */
-export function AccountsSection() {
+function AccountsSection() {
   const [data, setData] = React.useState<Accounts | null>(null);
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -303,18 +312,20 @@ export function AccountsSection() {
   };
   const now = Date.now() / 1000;
   return (
-    <section aria-labelledby="accounts-title" className="mt-3.5 overflow-hidden rounded-xl border border-border bg-subtle">
-      <div className="border-b border-border bg-surface/60 px-4 py-3">
+    <section aria-labelledby="accounts-title" className="grid grid-cols-1 gap-4">
+      <div className="border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 id="accounts-title" className="text-sm font-semibold">Accounts</h3>
+          <h2 id="accounts-title" className="font-display text-xl font-semibold tracking-tight">Account limits</h2>
           {data?.accounts.length ? <ResetUsage row={null} busy={busy} act={act} /> : null}
         </div>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
           Tiers, usage and linked computers. Every change is recorded.
         </p>
       </div>
       {data === null && !error ? (
-        <p className="px-4 py-3 text-sm text-muted-foreground">Loading…</p>
+        <p role="status" className="text-sm text-muted-foreground">Loading accounts…</p>
+      ) : data?.accounts.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No accounts yet.</p>
       ) : (
         <ul className="divide-y divide-border">
           {(data?.accounts ?? []).map((row) => (

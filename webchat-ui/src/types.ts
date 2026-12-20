@@ -37,7 +37,7 @@ export interface RunInfo {
   /** When it began, in Unix seconds. */
   started_at: number;
 }
-export type ActiveView = "chat" | "install" | "files" | "artifacts" | "sites" | "memory" | "voices";
+export type ActiveView = "chat" | "install" | "usage" | "files" | "artifacts" | "sites" | "memory" | "voices";
 
 /** One hosted workspace site as returned by `/api/sites`. */
 export interface SiteItem {

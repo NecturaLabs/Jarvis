@@ -39,7 +39,6 @@ import {
 } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { DevicesSection } from "@/components/DevicesView";
-import { AccountsSection, UsageSection } from "@/components/UsageView";
 import { approvalsOf, PROVIDER_NAME } from "@/lib/access";
 import { failureText } from "@/lib/connection";
 import {
@@ -1142,7 +1141,6 @@ export function WhitelistDialog({
                   </form>
                 </details>
               ) : null}
-              <AccountsSection />
             </>
           ) : (
             <div className="flex flex-col items-start gap-3 rounded-xl border border-border bg-subtle p-4">
@@ -1570,7 +1568,6 @@ export function ProfileSettingsDialog({
               </div>
             </form>
           )}
-          {data ? <UsageSection /> : null}
         </div>
       </DialogContent>
     </Dialog>

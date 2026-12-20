@@ -47,23 +47,22 @@ the session and start another. Check both names in `/resume` after the delay.
    For a Google account replace `--allow <id>` with `--allow-google <email>`.
 3. Have them open the web chat once, sign in and accept the current terms of use.
 4. Set a tier if different from T1 (default):
-   `uv run python -m jarvis.webchat --state-dir <dir> --tier T2 <account>` or use **Whitelist & users > Accounts**.
+   `uv run python -m jarvis.webchat --state-dir <dir> --tier T2 <account>` or use **Usage**.
 5. Point them to **CLI & ACP** in the desktop sidebar. For a separate tagged
    build, share its release installer.
 
 ## Verify the service installer
 
-Build the site with its public `--page` and backend `--api` origins. The site enables the
-**CLI & ACP** view for the Rust client (`jarvis-rs`) pinned in
-`webchat-ui/src/components/InstallClient.tsx` and publishes no Python CLI wheel,
-`install.sh`/`install.ps1`, or `cli/latest.json` auto-update feed. Check a fresh sign-in
-against the configured gateway. A different gateway must leave that sign-in alone.
+Build the site with its public `--page` and backend `--api` origins. From **CLI & ACP**,
+run the command for each platform in a fresh profile. Run `jarvis`, approve the matching
+device code, then reopen it and check that it skips sign-in. Check `jarvis acp` from an
+editor. A second installation must preserve the selected gateway and sign-in.
 
 ## Monitor usage and cache hits
 
 - Print every account's tier and token use, followed by Strata's cache hit rate
   `uv run python -m jarvis.webchat --state-dir <dir> --usage`.
-- In the web chat, open **Whitelist & users > Accounts** to inspect bars, change tiers, reset token
+- In the web chat, open **Usage** to inspect bars, change tiers, reset token
   or transfer windows, pause/unpause an account, or revoke signed-in computers.
 - When several testers run concurrently, raise `strata.conversation_cache_slots` so each active
   conversation keeps its prompt cache.
@@ -104,11 +103,18 @@ the served template. To check the mapping, run
 
 ## Publish a CLI build
 
-The Python CLI is decommissioned from site publishing and auto-updates; only native Rust
-builds (`cli-rs/distribution/`) receive updates going forward. For the site's Cargo
-install view, update the pinned commit in `webchat-ui/src/components/InstallClient.tsx`,
-rebuild `webchat-ui`, and build Jarvis Web with the production page and gateway origins.
-The tag workflow only checks package isolation. It publishes no CLI files.
+The **Web client binaries** workflow builds the native client on each supported
+platform. Download all six `web-*` artifacts from the same checked commit with
+`gh run download <run> --pattern 'web-*' --dir <folder>`. Put the six executables
+in one directory. Record their SHA-256 digests by target in
+the installer templates’ `sha256.json` file and the corresponding source commit in the installer
+templates. Keep the Windows `.exe` suffix on disk only.
+
+Build with `python3 tools/webchat_site.py --page <site> --api <gateway> --client-dir <binaries> --out <site-folder>`.
+Publish that folder to the site for a new client build. Each later automated web
+build downloads the pinned files from the live site and verifies them again.
+If a file is missing or changed, the build fails. Restore it from the matching
+workflow artifacts with `--client-dir`. Never use the disposable distribution test archives.
 
 ## Check a CLI repair
 

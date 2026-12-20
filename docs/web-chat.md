@@ -100,19 +100,16 @@ when an email or ID does not match).
 Owner accounts—including secondary providers linked to an owner's profile—can only be changed from
 the server CLI, and Google emails remain hashed on disk.
 
-### Usage and the owner's Accounts list
+### Usage
 
-**Profile settings > Usage** shows your own five-hour and weekly use as bars, with the time each
-resets; the web chat and `jarvis` on a tester's computer count toward the same limits. An owner's
-account (T0) shows no limit.
+Open **Usage** in the sidebar. Testers see their five-hour and weekly use,
+transfer limits and reset times. Web chat and linked computers share those limits.
 
-Owners also get an **Accounts** list in **Whitelist & users**: each account's tier, its use in both
-windows, when it was last active and how many computers are signed in. From there an owner can change a
+Owners see each account’s tier, its five-hour and weekly use, when it was last active and how many computers are signed in. From there an owner can change a
 tier, reset an account's use, pause it (its web chat and its computers are refused until it is
-resumed) or sign out all its computers. Every change is recorded in the account audit log. The
-list never shows anyone's chats or workspace files. Both are `/api/usage` and `/api/accounts`; the
-changes are `POST /api/accounts/tier`, `/reset`, `/reset-all`, `/pause` and `/unlink`, owner-only (HTTP 404
-otherwise).
+resumed) or sign out individual computers with **Unlink**. Every change is recorded in the account audit log. The
+list never shows anyone's chats or workspace files. The page reads `/api/usage` for testers and `/api/accounts` for owners.
+Only owners can make changes with `POST /api/accounts/tier`, `/reset`, `/reset-all`, `/pause` and `/unlink`. Other users receive HTTP 404.
 
 Choose **Reset usage** on an account or **Reset usage for everyone** above the list. Select all
 counters or just the five-hour, weekly, upload or download counter, then confirm. A bulk reset covers
@@ -362,11 +359,10 @@ reached through a tunnel on its own HTTPS name under the same site (for example 
 chat.example.com and the backend at chat-api.example.com). Then the sign-in cookie keeps
 working across both names. Build the page with
 `python3 tools/webchat_site.py --api <backend origin> --page <page origin> --out <folder>`.
-The CLI & ACP page offers the pinned Cargo build of the Rust client (`jarvis-rs`)
-and uses the site's configured gateway for the sign-in command. Update the pinned
-revision in `webchat-ui/src/components/InstallClient.tsx` when changing the build.
-The site build does not publish Python CLI wheels, Python installer scripts, or the
-legacy Python `cli/latest.json` update feed.
+The CLI & ACP page offers one command for the selected operating system. The
+[site build](playbook/testers.md#publish-a-cli-build) verifies and bundles all six
+native clients. On a new site, pass `--client-dir <folder>` with those binaries.
+Later builds can fetch the pinned files from the live page with curl.
 
 Netlify supplies the public page origin automatically. Without a page origin the build
 omits the installer view. Deploy the folder and start the backend with --origin <backend origin> and

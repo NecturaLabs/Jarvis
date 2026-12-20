@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -101,26 +102,81 @@ def _copy_voice_demos(out: Path) -> str:
     return digest.hexdigest()[:8]
 
 
-def _installers(api: str, page: str) -> str:
-    """Enable the site's Rust CLI install view. Only interpolate HTTPS origins.
+CLIENT = Path(__file__).with_name("web-client")
+TARGETS = tuple(
+    f"{arch}-{platform}"
+    for arch in ("aarch64", "x86_64")
+    for platform in ("unknown-linux-musl", "apple-darwin", "pc-windows-msvc")
+)
+
+
+def _binary(page: str, path: Path) -> bytes:
+    """Carry pinned files forward from the live site on automatic rebuilds."""
+    return subprocess.run(
+        [
+            "curl",
+            "--disable",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--max-filesize",
+            "67108864",
+            "--retry",
+            "2",
+            f"{page}/{path.as_posix()}",
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+        timeout=180,
+    ).stdout
+
+
+def _installers(api: str, page: str, out: Path, client_dir: Path | None) -> str:
+    """Bundle the six verified binaries and generate the two platform installers.
 
     Raises:
-        ValueError: an origin is unsafe in an HTML attribute.
+        ValueError: an origin or client digest is invalid.
     """
     for value in (api, page):
         if not re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]+)?", value):
             raise ValueError("Expected a plain HTTPS origin for the client installer.")
+    pins = json.loads((CLIENT / "sha256.json").read_text(encoding="utf-8"))
+    lines: dict[str, list[str]] = {"sh": [], "ps1": []}
+    for target in TARGETS:
+        expected = pins[target]
+        if not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise ValueError(f"Invalid SHA256 for {target}")
+        windows = target.endswith("-msvc")
+        name = f"jarvis-{target}" + (".exe" if windows else "")
+        path = Path("cli") / expected / name
+        data = (client_dir / name).read_bytes() if client_dir else _binary(page, path)
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"SHA256 mismatch for {name}")
+        (out / path).parent.mkdir(parents=True, exist_ok=True)
+        (out / path).write_bytes(data)
+        if windows:
+            lines["ps1"].append(f"'{target}' = '{expected}'")
+        else:
+            lines["sh"].append(f"{target}) expected={expected} ;;")
+    for suffix, entries in lines.items():
+        script = (CLIENT / f"install.{suffix}.in").read_text(encoding="utf-8")
+        script = script.replace("@@PAGE@@", page).replace("@@API@@", api)
+        (out / f"install.{suffix}").write_text(
+            script.replace("@@HASHES@@", "\n  ".join(entries)), encoding="utf-8"
+        )
     return f'<meta name="jarvis-install" content="{page}">'
 
 
-def build(api: str, out: Path, *, page: str = "") -> None:
+def build(api: str, out: Path, *, page: str = "", client_dir: Path | None = None) -> None:
     """Write the page, pointed at `api`, with content-hashed assets and host settings into `out`.
 
     Raises:
         SystemExit: the page has no place to name the backend.
     """
     out.mkdir(parents=True, exist_ok=True)
-    client = _installers(api, page) if page else ""
+    client = _installers(api, page, out, client_dir) if page else ""
     hashed: dict[str, str] = {}
     for name in LEAF_ASSETS:
         data = (UI / name).read_bytes()
@@ -183,6 +239,8 @@ def build(api: str, out: Path, *, page: str = "") -> None:
         "  Permissions-Policy: microphone=(self), camera=(), geolocation=(), payment=(), usb=()\n"
         "  Cache-Control: no-cache\n"
         f"{immutable_rules}"
+        "\n/install.ps1\n  Content-Type: text/plain; charset=utf-8\n"
+        "/install.sh\n  Content-Type: text/plain; charset=utf-8\n"
         "\n/voice-demos/*\n"
         "  Cache-Control: public, max-age=86400\n",
         "utf-8",
@@ -201,8 +259,9 @@ def main() -> None:
         default=os.environ.get("URL") if os.environ.get("NETLIFY") else None,
         help="Public site origin for the CLI and ACP installers (automatic on Netlify).",
     )
+    parser.add_argument("--client-dir", type=Path, help="Folder with all six native binaries")
     args = parser.parse_args()
-    build(args.api, args.out, page=args.page or "")
+    build(args.api, args.out, page=args.page or "", client_dir=args.client_dir)
     print(f"Wrote the page for {args.api} to {args.out}")
 
 

@@ -19,54 +19,28 @@ work, cleans up its own partial changes as needed and follows your latest direct
    For Google, pass the email address in place of the ID.
    They must sign in to the web chat once and accept the terms.
 3. Optionally give them a tier (T1 is the default): `jarvisctl webchat tier --state-dir … T2 <id>`, or
-   use the Accounts page.
-4. Build the site with the public page and gateway origins. This publishes the installer,
-   wheel and update metadata together.
+   open **Usage** in the sidebar.
+4. [Build the site](playbook/testers.md#publish-a-cli-build) with the public page and gateway origins.
 
 ## What the tester does
 
-On a desktop, sign in to Jarvis Web and open **CLI & ACP** in the sidebar. Copy the
-command for your operating system and run it in a terminal. The installer gets uv if
-needed, verifies the client download and connects to the same gateway as the page.
-Open the link in your terminal, check that the browser shows the same code and select
-**Allow**. If sign-in fails, the CLI stays installed. Use the retry command it prints.
-Running the installer again checks an existing sign-in before opening a new one.
+On a desktop, open **CLI & ACP** in Jarvis Web. Choose your system and run the
+command in a terminal. It verifies the native client for Linux, macOS or Windows
+on x64 or ARM64 and sets the gateway if you haven’t chosen one.
 
-Run `jarvis` in your project folder. If the terminal cannot find it, add the directory
-printed by the installer to your PATH and restart your terminal and editor. You can also
-set the editor’s command to the full executable path and pass `acp` as a separate argument.
+Open a new terminal and run `jarvis` in your project folder. On first use, open
+the link, check that the browser shows the code from the terminal and select
+**Allow**. If you’re already signed in, Jarvis opens your chat directly.
+For an editor, sign in from the terminal first, then use `jarvis` with the argument `acp`.
 
-On Linux x64 the initial download is about 20 MB and uses about 60 MiB on disk,
-excluding uv, Python 3.14 and their caches. Text chat, ACP and local document tools
-work without voice packages. The first recording or playback downloads sounddevice.
-On Linux, install your distribution’s PortAudio runtime first. Wake listening also
-downloads NumPy, ONNX Runtime and the voice activity detector. Allow about 130 MiB
-more for voice packages. Wake listening needs Apple Silicon with macOS 14 or newer,
-64-bit Windows on x64 or ARM64, or Linux x64 or ARM64 with glibc 2.28 or newer.
-You can still use push-to-talk and playback without ONNX Runtime.
+If your shell can’t find `jarvis`, add the directory printed by the installer to
+PATH and restart your terminal and editor. You can also use the full executable
+path in your editor. If another installation owns the same file, move it or
+uninstall it with its original package manager before installing this build.
 
-Keep uv on PATH for voice downloads and updates. The installer retains the verified
-wheel in the Jarvis data directory so uv can find its installation source.
-If you only use ACP, run `jarvis update` to check for updates.
-
-The CLI installed from Jarvis Web checks for a newer build when you open a chat and
-every hour afterward. Jarvis downloads the
-wheel from Jarvis Web and checks its SHA-256 checksum. When the version line says
-“restart to update” or “restart CLI”, close and reopen Jarvis. Your sign-in and
-conversations stay in place.
-
-Manual and automatic updates install to a separate directory. Jarvis checks the
-candidate in a fresh interpreter before switching the next launch to it. Open
-sessions keep their current build. Later updates remove unused releases that
-track open sessions and reuse dependencies when the locked versions match.
-To enable cleanup on an older installation, rerun the installer after closing all sessions. If interrupted, reopen Jarvis and run
-`jarvis update` to check again. The first upgrade from a client that predates
-this protection still uses that client's installer.
-
-If your client lacks automatic updates, run the current installation command from
-**CLI & ACP** on Jarvis Web once. To change gateways,
-run `jarvis logout` first. If the site does not host an installer, ask the operator for
-a tester build and run `jarvis login` after installing it.
+To update, close Jarvis and rerun the command from **CLI & ACP**. This keeps
+your settings, sign-in and conversations. The standalone client has no automatic
+update feed.
 
 The client stores its config and sessions under `jarvis/`. The host uses `jarvis-host/`.
 Run `jarvis server` to see the selected endpoint, `jarvis server URL` to set it or
@@ -90,7 +64,7 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis model` / `jarvis tools` | inspect the served model or list tools |
 | `jarvis archive PATH.zip` | export local session files, history and the audit log |
 | `jarvis forget --everything` | clear those files while keeping the sign-in |
-| `jarvis update` | Check Jarvis Web and install a newer CLI build now. |
+| `jarvis update` | Show whether this installation supports managed updates. |
 | `jarvis uninstall` | Print removal instructions. |
 | `jarvis uninstall --yes` | Clear the local sign-in. Add `--purge-state` to also delete saved sessions and cached voice detection data. |
 
@@ -251,8 +225,8 @@ time set by the account's first use. The web chat and the CLI share an account's
 the web chat warn; over a limit the call is refused with the reset time. Your account is T0. The values are in
 the web chat's config (`[testers]`, see [configuration.md](configuration.md#testers-tester-accounts-and-their-limits)).
 
-The tester sees their use under **Profile settings > Usage** in the web chat. You see every account in
-**Whitelist & users > Accounts**, where you can change a tier, reset or pause an account, or sign out its
+The tester sees their use under **Usage** in the web chat. You see every account in
+**Usage**, where you can change a tier, reset or pause an account, or sign out its
 computers; the server's `--usage` flag prints the same list and Strata's cache hit rate. When several
 testers use Jarvis at once, raise `strata.conversation_cache_slots` so each conversation keeps its cache.
 
@@ -265,8 +239,8 @@ conversations stay separate: only the account, sign-in, limits and workspace fil
 Workspace ZIPs omit entries with backslashes or colons in their names because Windows treats them as
 path separators, drive names or alternate data streams.
 
-In **Whitelist & users > Accounts**, the owner can reset one account or everyone, for all four
-counters or one window. See [usage resets and server commands](web-chat.md#usage-and-the-owners-accounts-list).
+In **Usage**, the owner can reset one account or everyone, for all four
+counters or one window. See [usage resets and server commands](web-chat.md#usage).
 
 ## Workspace artifacts and sharing
 
@@ -291,13 +265,13 @@ from the Artifacts tab if you want people to see it.
 
 ## Taking access away
 
-- One computer: the tester's Devices list in the web chat, your Accounts page, or the tester's `jarvis logout`.
+- One computer: the tester's Devices list in the web chat, your Usage page, or the tester's `jarvis logout`.
 - An account: `--revoke` as for the web chat. All its computers stop at once.
 - Everyone: a new version of the terms pauses every computer until its owner accepts.
 
 ## Editor sessions
 
-Install the CLI. If you haven’t signed in, run `jarvis login` in a terminal. Start a local ACP provider with
+Install the CLI and run `jarvis` in a terminal to sign in. Start a local ACP provider with
 `jarvis acp`. Existing `jarvis acp --coding` commands work unchanged. The editor
 supplies the absolute project folder. To grant local file access, open `jarvis`
 in that exact folder, trust it and start a new thread. Losing trust stops access.

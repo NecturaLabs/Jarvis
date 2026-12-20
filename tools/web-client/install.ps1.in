@@ -1,0 +1,51 @@
+# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/bdf4dab0da7d1148d5cef9c558cf36b0bd1ee853
+$ErrorActionPreference = 'Stop'
+$target = switch ((Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture) {
+    9 { 'x86_64-pc-windows-msvc' }
+    12 { 'aarch64-pc-windows-msvc' }
+    default { throw 'Jarvis requires Windows on x64 or ARM64.' }
+}
+$hashes = @{
+    @@HASHES@@
+}
+$expected = $hashes[$target]
+$bin = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis\bin'
+$dest = Join-Path $bin 'jarvis.exe'
+$receipt = Join-Path $bin '.jarvis.sha256'
+[void](New-Item -ItemType Directory -Force -Path $bin)
+foreach ($path in @($dest, $receipt)) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.PSIsContainer -or $item.LinkType -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        throw "Move the existing link or directory at $path first."
+    }
+}
+if ((Test-Path -LiteralPath $dest) -and
+    (!(Test-Path -LiteralPath $receipt) -or
+     (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ne (Get-Content -LiteralPath $receipt -Raw).Trim())) {
+    throw "Another installation owns $dest. Move it or uninstall it first."
+}
+$tmp = Join-Path $bin ("jarvis-" + [guid]::NewGuid() + ".exe")
+$tempReceipt = "$tmp.sha256"
+try {
+    Invoke-WebRequest -MaximumRedirection 0 -UseBasicParsing -Uri "@@PAGE@@/cli/$expected/jarvis-$target.exe" -OutFile $tmp
+    if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $expected) {
+        throw 'Jarvis download failed SHA256 verification.'
+    }
+    $settings = & $tmp --agent server | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or !$settings.ok) { throw 'Could not read Jarvis settings.' }
+    if ($settings.source -eq 'none') {
+        & $tmp server '@@API@@'
+        if ($LASTEXITCODE -ne 0) { throw 'Could not configure Jarvis.' }
+    }
+    Set-Content -LiteralPath $tempReceipt -Value $expected -Encoding Ascii
+    Move-Item -LiteralPath $tmp -Destination $dest -Force
+    Move-Item -LiteralPath $tempReceipt -Destination $receipt -Force
+} finally {
+    if (Test-Path -LiteralPath $tempReceipt) { Remove-Item -LiteralPath $tempReceipt }
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp }
+}
+$path = [Environment]::GetEnvironmentVariable('Path', 'User')
+if (($path -split ';') -notcontains $bin) {
+    [Environment]::SetEnvironmentVariable('Path', "$bin;$path", 'User')
+}
+Write-Output "Installed $dest. Restart your terminal and editor, then run jarvis."

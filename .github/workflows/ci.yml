@@ -295,3 +295,25 @@ jobs:
           & $jarvis trust --agent
           $env:PYTHONPATH = "tools"
           & $py -m pytest -q -o addopts="" tests/test_tester_build.py
+
+      - name: Check the native installer preserves existing files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'native-test'
+          $bin = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis\bin'
+          [void](New-Item -ItemType Directory -Path $bin -Force)
+          $original = Join-Path $env:LOCALAPPDATA 'original'
+          Set-Content -LiteralPath $original -Value 'preserve'
+          $receipt = Join-Path $bin '.jarvis.sha256'
+          [void](New-Item -ItemType HardLink -Path $receipt -Target $original)
+          $template = Get-Content -Raw tools/web-client/install.ps1.in
+          $install = [scriptblock]::Create($template.Replace('@@HASHES@@', "'x86_64-pc-windows-msvc' = 'fixture'"))
+          function Invoke-WebRequest { throw 'Unexpected download' }
+          try {
+            & $install
+            throw 'Installer accepted a linked receipt'
+          } catch {
+            if ($_.Exception.Message -notlike 'Move the existing link*') { throw }
+          }
+          if ((Get-Content -LiteralPath $original) -ne 'preserve') { throw 'Installer changed a linked file' }

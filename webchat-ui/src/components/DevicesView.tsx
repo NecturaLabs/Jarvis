@@ -73,7 +73,7 @@ export function DevicesSection() {
           Devices
         </h3>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          Computers signed in with <code>jarvis login</code>. They share this account’s usage limits.
+          Linked computers share this account’s usage limits.
         </p>
       </div>
       {devices === null && !error ? (
@@ -163,7 +163,7 @@ export function DeviceApprovalDialog({
         <DialogHeader>
           <DialogTitle>Sign in a computer</DialogTitle>
           <DialogDescription>
-            Allow only a computer you are signing in yourself, with <code>jarvis login</code>, right now.
+            Select Allow only if you started this sign-in and the code matches your terminal.
           </DialogDescription>
         </DialogHeader>
         {done ? (

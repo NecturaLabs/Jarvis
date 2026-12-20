@@ -3,6 +3,7 @@ import {
   Accessibility,
   Activity,
   Contrast,
+  Gauge,
   Link2,
   LogOut,
   Moon,
@@ -36,6 +37,8 @@ interface SidebarProps {
   onOpenChat: (id: string) => void;
   onRequestRenameChat: (chat: ChatListItem) => void;
   onRequestDeleteChats: (ids: string[], title?: string) => void;
+  usageActive: boolean;
+  onOpenUsage: () => void;
   installActive?: boolean;
   onOpenInstall?: () => void;
   onOpenSettings: () => void;
@@ -66,6 +69,8 @@ export function Sidebar({
   onOpenChat,
   onRequestRenameChat,
   onRequestDeleteChats,
+  usageActive,
+  onOpenUsage,
   installActive,
   onOpenInstall,
   onOpenSettings,
@@ -166,9 +171,10 @@ export function Sidebar({
   const showConnections = Boolean(
     profile.sandbox && (profile.spotify !== false || hasLoginProviders),
   );
+  const showUsage = !profile.local;
   const showWhitelist = Boolean(profile.owner && !profile.local);
   const mobileUtilityOdd =
-    ((profile.sandbox ? 1 : 0) + (showConnections ? 1 : 0) + (showWhitelist ? 1 : 0) + 2) % 2 === 1;
+    ((profile.sandbox ? 1 : 0) + (showConnections ? 1 : 0) + (showWhitelist ? 1 : 0) + (showUsage ? 1 : 0) + 2) % 2 === 1;
 
   return (
     <>
@@ -200,7 +206,7 @@ export function Sidebar({
           }
         }}
         className={cn(
-          "flex min-h-0 flex-col gap-2 overflow-hidden bg-background px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.65rem,env(safe-area-inset-bottom))] lg:gap-2.5 lg:py-3",
+          "flex min-h-0 flex-col gap-2 overflow-x-hidden overflow-y-auto bg-background px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.65rem,env(safe-area-inset-bottom))] lg:gap-2.5 lg:py-3",
           // Mobile & tablet off-canvas drawer (svh avoids jump when mobile Safari address bar resizes)
           "fixed inset-y-0 left-0 z-40 h-svh max-h-dvh w-[min(18.5rem,84dvw)] border-r border-border transition-transform duration-200 ease-out",
           drawerOpen
@@ -434,6 +440,21 @@ export function Sidebar({
               >
                 <Link2 className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
                 <span className="truncate">Connections</span>
+              </button>
+            ) : null}
+
+            {showUsage ? (
+              <button
+                type="button"
+                aria-current={usageActive ? "page" : undefined}
+                onClick={onOpenUsage}
+                className={cn(
+                  "flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 px-2.5 text-left text-[0.78rem] font-medium transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:text-[0.83rem]",
+                  usageActive ? "bg-active text-foreground" : "bg-surface/50 text-muted-foreground lg:bg-transparent",
+                )}
+              >
+                <Gauge className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
+                <span className="truncate">Usage</span>
               </button>
             ) : null}
 

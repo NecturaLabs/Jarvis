@@ -92,7 +92,7 @@ the tester's files never leave their computer except as the conversation they ch
 - **Hourly workspace transfer limits.** Non-T0 accounts have configurable hourly workspace transfer
   limits under `[testers]`: 2 GB/hour for uploads plus Jarvis workspace writes
   (`upload_bytes_per_hour`) and 10 GB/hour for downloads (`download_bytes_per_hour`). T0 is unlimited.
-  Both appear as usage bars beside token usage in **Profile settings > Usage**, **Accounts**,
+  Both appear as usage bars beside token usage in **Usage**,
   `jarvis usage` and `/usage`.
 - **CLI workspace files, separate sessions.** Signed-in computers may list, read, create, update,
   rename, download and delete files in their own account's workspace via `/gateway/v1/workspace/*`

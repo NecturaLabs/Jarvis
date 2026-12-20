@@ -1,0 +1,56 @@
+#!/bin/sh
+# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/bdf4dab0da7d1148d5cef9c558cf36b0bd1ee853
+set -eu
+umask 077
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64) target=x86_64-unknown-linux-musl ;;
+  Linux:aarch64 | Linux:arm64) target=aarch64-unknown-linux-musl ;;
+  Darwin:x86_64) target=x86_64-apple-darwin ;;
+  Darwin:arm64) target=aarch64-apple-darwin ;;
+  *) echo "Jarvis requires Linux or macOS on x64 or ARM64." >&2; exit 1 ;;
+esac
+case "${target}" in
+  @@HASHES@@
+esac
+digest() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum < "$1" | cut -d ' ' -f 1
+  else
+    shasum -a 256 < "$1" | cut -d ' ' -f 1
+  fi
+}
+bin="${HOME}/.local/bin"
+dest="${bin}/jarvis"
+receipt="${bin}/.jarvis.sha256"
+mkdir -p "${bin}"
+if [ -L "${dest}" ] || [ -L "${receipt}" ] || [ -d "${receipt}" ]; then
+  echo "Move or uninstall the existing Jarvis link or directory in ${bin} first." >&2
+  exit 1
+fi
+if [ -e "${dest}" ] && {
+  [ ! -f "${dest}" ] || [ ! -f "${receipt}" ] ||
+    [ "$(digest "${dest}")" != "$(cat "${receipt}")" ]
+}; then
+  echo "Another installation owns ${dest}. Move it or uninstall it first." >&2
+  exit 1
+fi
+work=$(mktemp -d "${bin}/.jarvis.XXXXXXXX")
+trap 'rm -rf "${work}"' EXIT
+curl --disable -fsSL --proto '=https' --retry 2 -o "${work}/jarvis" "@@PAGE@@/cli/${expected}/jarvis-${target}"
+if [ "$(digest "${work}/jarvis")" != "${expected}" ]; then
+  echo "Jarvis download failed SHA256 verification." >&2
+  exit 1
+fi
+chmod 700 "${work}/jarvis"
+settings=$("${work}/jarvis" --agent server)
+case "${settings}" in
+  *'"source":"none"'*) "${work}/jarvis" server '@@API@@' ;;
+esac
+printf '%s\n' "${expected}" > "${work}/receipt"
+mv -f "${work}/jarvis" "${dest}"
+mv -f "${work}/receipt" "${receipt}"
+if [ "$(command -v jarvis || true)" != "${dest}" ]; then
+  echo 'Add this line to your shell profile, then restart your terminal and editor:'
+  echo "export PATH=\"\$HOME/.local/bin:\$PATH\""
+fi
+echo "Installed ${dest}. Run jarvis in your project folder."

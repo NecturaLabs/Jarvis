@@ -1,4 +1,5 @@
 import * as React from "react";
+import { UsageView } from "@/components/UsageView";
 import { InstallClient, hasInstaller } from "@/components/InstallClient";
 import { ChatView } from "@/components/ChatView";
 import { DeviceApprovalDialog } from "@/components/DevicesView";
@@ -655,7 +656,8 @@ export function App() {
     }
   }, []);
 
-  const headerHeading = activeView === "install" ? "CLI & ACP" :
+  const headerHeading = activeView === "usage" ? "Usage" :
+    activeView === "install" ? "CLI & ACP" :
     activeView === "files"
       ? "Workspace files"
       : activeView === "artifacts"
@@ -692,7 +694,9 @@ export function App() {
     }
 
     let baseTitle: string;
-    if (activeView === "install") {
+    if (activeView === "usage") {
+      baseTitle = "Usage · Jarvis";
+    } else if (activeView === "install") {
       baseTitle = "CLI & ACP · Jarvis";
     } else if (activeView === "files") {
       baseTitle = selectedFile?.name
@@ -3178,6 +3182,11 @@ export function App() {
           setDeleteError("");
           setDeleteDialog({ ids, title });
         }}
+        usageActive={activeView === "usage"}
+        onOpenUsage={() => {
+          closeDrawer();
+          changeView("usage");
+        }}
         installActive={activeView === "install"}
         onOpenInstall={showInstaller ? () => changeView("install") : undefined}
         onOpenSettings={() => void openSettings()}
@@ -3277,6 +3286,10 @@ export function App() {
               inputRef={inputRef}
             />
           </TimeFormatContext.Provider>
+        ) : null}
+
+        {activeView === "usage" && !profile.local ? (
+          <UsageView key={profile.subject} owner={Boolean(profile.owner)} />
         ) : null}
 
         {activeView === "install" && showInstaller ? <InstallClient /> : null}
