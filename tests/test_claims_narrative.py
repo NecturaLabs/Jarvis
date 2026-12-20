@@ -11,8 +11,10 @@ import pytest
 from test_agent import Clock, ScriptedModel
 
 from jarvis.agent import UNDONE, Agent, Hooks, claimed_deeds, claims_action
+from jarvis.agent.calls import web_stagnant_and_hint
+from jarvis.agent.turn import Cues, TurnState
 from jarvis.audit import AuditLog
-from jarvis.operations import Registry
+from jarvis.operations import Registry, Result
 from jarvis_host.app import no_action_operation
 
 CHECKERS = (
@@ -120,3 +122,35 @@ def test_a_history_answer_after_no_action_is_not_replaced() -> None:
     events = [e["event"] for e in audit.events]
     assert "claimed_without_action" not in events
     assert "claim_replaced" not in events
+
+
+def test_passive_general_verification_prose_is_not_a_claim() -> None:
+    prose = "Yes, a password is a secret. How a password is stored and verified uses salted hashes."
+    assert not claims_action(prose)
+    assert claims_action("Found the typo and fixed it.")
+    assert claims_action("I found it and verified it.")
+
+
+def test_web_search_stagnation_and_unread_url_hint() -> None:
+    turn = TurnState(messages=[], started=0.0, cues=Cues(Hooks(), 1.0))
+    res1 = Result("Results for 'q1':\n1. Field News\n   https://example.org/news\n   Snippet.")
+    res2 = Result("Results for 'q2':\n1. Field News\n   https://example.org/news\n   Snippet.")
+    assert web_stagnant_and_hint(turn, "web_search", {"query": "q1"}, res1) == (False, "")
+    stagnant, hint = web_stagnant_and_hint(turn, "web_search", {"query": "q2"}, res2)
+    assert stagnant
+    assert "web_read" in hint
+    failed = Result("Could not open.", ok=False)
+    stagnant, hint = web_stagnant_and_hint(
+        turn, "web_read", {"url": "https://guessed.example/x"}, failed
+    )
+    assert not stagnant
+    assert "search results" in hint
+    stagnant, hint = web_stagnant_and_hint(
+        turn, "web_read", {"url": "https://guessed.example/x"}, failed
+    )
+    assert stagnant
+    assert "search results" in hint
+    assert web_stagnant_and_hint(
+        turn, "web_read", {"url": "https://example.org/news"}, Result("Body text.")
+    ) == (False, "")
+    assert web_stagnant_and_hint(turn, "web_search", {"query": "q3"}, res2) == (True, "")

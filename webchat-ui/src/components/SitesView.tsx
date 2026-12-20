@@ -16,6 +16,14 @@ interface SitesViewProps {
 
 const field = "jarvis-field w-full min-w-0 rounded-lg border px-3 min-h-11 text-base";
 const reason = (e: unknown) => e instanceof Error ? e.message : "Could not reach Sites.";
+const TTL_OPTIONS = [
+  { hours: 1, label: "1 hour" },
+  { hours: 6, label: "6 hours" },
+  { hours: 12, label: "12 hours (default)" },
+  { hours: 24, label: "24 hours (1 day)" },
+  { hours: 48, label: "48 hours (2 days)" },
+  { hours: 72, label: "72 hours (3 days max)" },
+];
 
 export function SiteLink({url, visibility, manage}: {url: string; visibility: SiteVisibility; manage?: () => void}) {
   const [notice, setNotice] = React.useState("");
@@ -73,7 +81,7 @@ export function HostedResult({receipt, read = call}: {receipt: SiteReceipt; read
     };
   }, [read, receipt.url]);
   if (error) return <p role="alert">{error}</p>;
-  if (current === null) return <p role="status">This site is no longer available.</p>;
+  if (current === null) return <p role="status">This site has expired or is no longer live. Open Sites to resume serving.</p>;
   if (!current || current.url !== receipt.url) return <p role="status">Checking site…</p>;
   return <div className="space-y-2">
     <p>Live · {current.visibility} · revision {current.revision}</p>
@@ -125,11 +133,13 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
   const [path, setPath] = React.useState("");
   const [title, setTitle] = React.useState("");
   const [visibility, setVisibility] = React.useState<SiteVisibility>("private");
+  const [ttlHours, setTtlHours] = React.useState(12);
+  const [resumeHours, setResumeHours] = React.useState<Record<string, number>>({});
   const [errors, setErrors] = React.useState<Record<string,string>>({});
   const [notice, setNotice] = React.useState("");
   const [review, setReview] = React.useState<{ site: SiteItem; stop: boolean } | null>(null);
   const [busy, setBusy] = React.useState("");
-  const dirty = creating && Boolean(path || title || visibility !== "private");
+  const dirty = creating && Boolean(path || title || visibility !== "private" || ttlHours !== 12);
   React.useEffect(() => {
     onDirtyChange?.(dirty || Boolean(busy));
   }, [dirty, busy, onDirtyChange]);
@@ -167,6 +177,7 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
     setTitle("");
     setErrors(prev => ({ ...prev, new: "" }));
     setVisibility("private");
+    setTtlHours(12);
     opener.current?.focus();
   }
 
@@ -211,12 +222,17 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
         {transfer.resets && " Resets " + dateFmt.format(transfer.resets * 1000) + "."}
       </p>}
       {creating && <form ref={form} className="grid gap-4 border-b border-border py-5 text-sm"
-        onSubmit={e => { e.preventDefault(); void save("create", {path:path.trim(),title:title.trim(),visibility}); }}
+        onSubmit={e => { e.preventDefault(); void save("create", {path:path.trim(),title:title.trim(),visibility,ttl_hours:ttlHours}); }}
         onKeyDown={e => { if (e.key === "Escape" && !busy) close(); }}>
         <fieldset disabled={!!busy} className="grid min-w-0 gap-4">
           <FolderPicker api={api} path={path} change={setPath}/>
           <label className="grid gap-1">Title (optional)
             <input name="title" dir="auto" maxLength={200} autoComplete="off" value={title} onChange={e => setTitle(e.target.value)} className={field}/>
+          </label>
+          <label className="grid gap-1">Serve for
+            <select aria-label="Serving duration" name="ttl_hours" value={ttlHours} onChange={e => setTtlHours(Number(e.target.value))} className={field}>
+              {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
+            </select>
           </label>
           <div>
             <label className="flex min-h-11 items-center gap-3"><input type="radio" name="visibility" value="private" checked={visibility==="private"} onChange={() => setVisibility("private")}/>Private · Only you when signed in</label>
@@ -240,12 +256,24 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
         {items.map(item => {
           const shared = item.visibility === "public";
           const Audience = shared ? Globe : Lock;
+          const duration = resumeHours[item.id] ?? 12;
+          const statusText = item.live
+            ? (item.expires_at ? `Live · expires ${dateFmt.format(item.expires_at * 1000)}` : "Live")
+            : item.expired
+              ? `Expired · ${item.expires_at ? dateFmt.format(item.expires_at * 1000) : "serving paused"}`
+              : "Needs verification";
           return <li id={"site-"+item.id} key={item.id} className="space-y-3 py-5 text-sm [overflow-wrap:anywhere]">
             <h3 dir="auto" className="text-lg font-semibold">{item.title}</h3>
             <p className="flex items-center gap-2"><Audience size={16} aria-hidden="true"/>{shared ? "Public · Anyone with the link" : "Private · Only you"}</p>
             <p dir="ltr" className="font-mono text-sm">{item.path}</p>
-            <p>{item.live ? "Live" : "Needs verification"} · {dateFmt.format((item.updated_at || item.created_at)*1000)} · {item.views_today.toLocaleString()} {item.views_today === 1 ? "page visit" : "page visits"} today (UTC)</p>
+            <p>{statusText} · {dateFmt.format((item.updated_at || item.created_at)*1000)} · {item.views_today.toLocaleString()} {item.views_today === 1 ? "page visit" : "page visits"} today (UTC)</p>
             {item.live ? <SiteLink url={(API || window.location.origin)+item.url} visibility={item.visibility}/> :
+              item.expired ? <div className="flex flex-wrap items-center gap-2">
+                <select aria-label="Resume serving duration" value={duration} onChange={e => setResumeHours(prev => ({ ...prev, [item.id]: Number(e.target.value) }))} className={field + " w-auto"}>
+                  {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
+                </select>
+                <Button disabled={!!busy} onClick={() => void save("update", { action: "resume", ttl_hours: duration }, item)}>Resume serving</Button>
+              </div> :
               <p>Check the output folder and choose Update from Files to restore this link.</p>}
             <details>
               <summary className="flex min-h-11 cursor-pointer items-center font-semibold">Manage site ▾</summary>
@@ -254,10 +282,18 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
                   <input key={item.title} aria-label="Site title" dir="auto" maxLength={200} name="title" required defaultValue={item.title} className={field+" flex-1 basis-48"}/>
                   <Button type="submit" variant="secondary">Rename</Button>
                 </form>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select aria-label="Extend serving duration" value={duration} onChange={e => setResumeHours(prev => ({ ...prev, [item.id]: Number(e.target.value) }))} className={field + " w-auto"}>
+                    {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
+                  </select>
+                  <Button variant="secondary" onClick={() => void save("update", { action: "resume", ttl_hours: duration }, item)}>
+                    {item.expired ? "Resume serving" : "Extend serving"}
+                  </Button>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="secondary" onClick={() => shared ? void save("update", { visibility: "private" }, item) : setReview({site: item, stop: false})}>{shared ? "Make private" : "Make public"}</Button>
-                  <Button variant="secondary" onClick={() => void save("update",{action:"release"},item)}>Update from Files</Button>
-                  {item.rollback && <Button variant="secondary" onClick={() => void save("update",{action:"rollback"},item)}>Restore previous version</Button>}
+                  <Button variant="secondary" onClick={() => void save("update",{action:"release",ttl_hours:duration},item)}>Update from Files</Button>
+                  {item.rollback && <Button variant="secondary" onClick={() => void save("update",{action:"rollback",ttl_hours:duration},item)}>Restore previous version</Button>}
                   {onEdit && <Button variant="secondary" onClick={() => onEdit(item.path)}>Edit with Jarvis</Button>}
                   <Button variant="destructive-outline" onClick={() => setReview({site: item, stop: true})}>Stop hosting</Button>
                 </div>

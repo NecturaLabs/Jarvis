@@ -50,4 +50,17 @@ describe("the hosted sites view", () => {
     expect(await src("components/MobileNav.tsx")).toContain('id: "sites"');
     expect(await src("App.tsx")).toContain('activeView === "sites"');
   });
+
+  test("the sites view supports serving duration (12h default, 3d max) and resuming expired sites", async () => {
+    const src = (path: string) => Bun.file(new URL("../src/" + path, import.meta.url)).text();
+    const sitesSrc = await src("components/SitesView.tsx");
+    expect(sitesSrc).toContain("12 hours (default)");
+    expect(sitesSrc).toContain("72 hours (3 days max)");
+    expect(sitesSrc).toContain("Resume serving");
+    expect(sitesSrc).toContain("Extend serving");
+    expect(sitesSrc).toContain('action: "resume"');
+    expect(sitesSrc).toContain("ttl_hours");
+    expect(await src("types.ts")).toContain("expired?: boolean;");
+    expect(await src("types.ts")).toContain("expires_at?: number;");
+  });
 });

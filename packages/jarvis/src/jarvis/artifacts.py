@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from importlib.resources import files
 from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis.files import write_atomic_bytes
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
 ARTIFACTS_DIR = "artifacts"
 CATEGORIES: tuple[str, ...] = ("research", "plans", "code", "html", "notes")
 KINDS: tuple[str, ...] = ("markdown", "html", "code")
+ARTIFACT_TEMPLATES: tuple[str, ...] = ("report", "plan")
 MAX_ARTIFACT_BYTES = 256 * 1024
 MAX_LIST = 200
 _SLUG_MAX = 80
@@ -70,6 +72,22 @@ def slugify(title: str) -> str:
     cleaned = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-z0-9]+", "-", cleaned.lower()).strip("-")
     return slug[:_SLUG_MAX].rstrip("-") or "untitled"
+
+
+def load_artifact_template(kind: str) -> str:
+    """Return the shipped light/dark one-page sidebar HTML starter template.
+
+    Raises:
+        ValueError: `kind` is not one of `ARTIFACT_TEMPLATES`.
+    """
+    if kind not in ARTIFACT_TEMPLATES:
+        msg = f"Template must be one of {list(ARTIFACT_TEMPLATES)}."
+        raise ValueError(msg)
+    return (
+        files("jarvis.prompts")
+        .joinpath("templates", f"artifact-{kind}.html")
+        .read_text(encoding="utf-8")
+    )
 
 
 def artifact_extension(kind: str, language: str = "") -> str:

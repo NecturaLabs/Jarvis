@@ -25,6 +25,12 @@ if TYPE_CHECKING:
 SITE_ID = r"[A-Za-z0-9_-]{16,48}"
 VISIBILITY = frozenset({"public", "private"})
 BAD_VISIBILITY = "Visibility must be public or private."
+DEFAULT_TTL_HOURS = 12
+MIN_TTL_HOURS = 1
+MAX_TTL_HOURS = 72
+BAD_TTL = (
+    f"Serving duration must be between {MIN_TTL_HOURS} and {MAX_TTL_HOURS} hours (3 days max)."
+)
 NOT_FOUND = "Site not found."
 
 MAX_STORAGE = 256 * 1024 * 1024
@@ -54,6 +60,7 @@ _SCHEMA = (
         title      TEXT NOT NULL,
         visibility TEXT NOT NULL,
         created    REAL NOT NULL,
+        expires    REAL NOT NULL DEFAULT 0,
         UNIQUE(profile, rel)
     )""",
     "CREATE INDEX IF NOT EXISTS site_owner ON site(profile)",
@@ -88,6 +95,25 @@ class Site:
     previous: int = 0
     revision: int = 0
     updated: float = 0.0
+    expires: float = 0.0
+
+    def expired(self, now: float | None = None) -> bool:
+        """Whether this site's serving window has elapsed."""
+        return self.expires > 0 and (time() if now is None else now) >= self.expires
+
+
+def validate_ttl_hours(value: object) -> float:
+    """Validate serving duration in hours (1 to 72).
+
+    Raises:
+        SiteError: `value` is not a finite number inside [1, 72].
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise SiteError(BAD_TTL)
+    hours = float(value)
+    if not (MIN_TTL_HOURS <= hours <= MAX_TTL_HOURS):
+        raise SiteError(BAD_TTL)
+    return hours
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +166,9 @@ class SiteStore:
             db.execute("PRAGMA foreign_keys=ON")
             for stmt in _SCHEMA:
                 db.execute(stmt)
+            cols = {row["name"] for row in db.execute("PRAGMA table_info(site)").fetchall()}
+            if "expires" not in cols:
+                db.execute("ALTER TABLE site ADD COLUMN expires REAL NOT NULL DEFAULT 0")
             db.execute("BEGIN IMMEDIATE")
             try:
                 yield db
@@ -160,17 +189,20 @@ class SiteStore:
         files: dict[str, bytes] | None = None,
         cancelled: Callable[[], bool] | None = None,
         new_only: bool = False,
+        ttl_hours: float | None = None,
     ) -> Site:
         """Register a workspace folder, or return the existing site for `(profile, rel)`.
 
         Raises:
             SiteConflictError: the folder already has a different site.
-            SiteError: `visibility` is not public or private.
+            SiteError: `visibility` is not public or private, or `ttl_hours` is out of range.
         """
         if visibility not in VISIBILITY:
             raise SiteError(BAD_VISIBILITY)
+        ttl = validate_ttl_hours(DEFAULT_TTL_HOURS if ttl_hours is None else ttl_hours)
         site_id = secrets.token_urlsafe(24)
         created = time()
+        expires = created + ttl * 3600
         with self._open() as db:
             existing = db.execute(
                 _SELECT + " WHERE profile = ? AND rel = ?",
@@ -182,15 +214,16 @@ class SiteStore:
                     raise SiteConflictError(msg)
                 return _row_to_site(existing)
             db.execute(
-                "INSERT INTO site VALUES (?, ?, ?, ?, ?, ?)",
-                (site_id, profile, rel, title, visibility, created),
+                "INSERT INTO site (site_id, profile, rel, title, visibility, created, expires) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (site_id, profile, rel, title, visibility, created, expires),
             )
-            initial = Site(site_id, profile, rel, title, visibility, created)
+            initial = Site(site_id, profile, rel, title, visibility, created, expires=expires)
             if files is None:
                 return initial
             return self._switch(db, initial, files, rollback=False, cancelled=cancelled)
 
-    def _switch(
+    def _switch(  # ruff: ignore[too-many-parameters] - internal state transition options
         self,
         db: sqlite3.Connection,
         current: Site,
@@ -198,6 +231,7 @@ class SiteStore:
         *,
         rollback: bool,
         cancelled: Callable[[], bool] | None,
+        resume: bool = False,
     ) -> Site:
         key = current.site_id
         revision = current.revision + 1
@@ -237,11 +271,9 @@ class SiteStore:
             ).fetchone()
             if not live or not live[0] or (files and live[0] != files["index.html"]):
                 raise SiteError("Release verification failed.")
-            if self.verify and (
-                files
-                or rollback
-                or (current.visibility == "private" and row.visibility == "public")
-            ):
+            published = current.visibility == "private" and row.visibility == "public"
+            needs_verify = bool(files or rollback or resume) or published
+            if self.verify and needs_verify:
                 self.verify(row, live[0], db)
         if cancelled and cancelled():
             raise SiteError("Hosting cancelled.")
@@ -302,13 +334,15 @@ class SiteStore:
         expected: int | None = None,
         files: dict[str, bytes] | None = None,
         rollback: bool = False,
+        resume: bool = False,
+        ttl_hours: float | None = None,
         cancelled: Callable[[], bool] | None = None,
     ) -> Site:
-        """Change a site's visibility or title.
+        """Change a site's visibility, title, release or serving duration.
 
         Raises:
             SiteConflictError: another update won.
-            SiteError: the site does not exist, or `visibility` is invalid.
+            SiteError: the site does not exist, or an argument is invalid.
         """
         with self._open() as db:
             current = db.execute(_SELECT + " WHERE site_id = ?", (site_id,)).fetchone()
@@ -316,6 +350,8 @@ class SiteStore:
                 raise SiteError(NOT_FOUND)
             if expected is not None and current["revision"] != expected:
                 raise SiteConflictError("This site changed. Refresh before updating.")
+            if resume and not current["version"]:
+                raise SiteError("This site has no verified release to resume.")
             if visibility is not None:
                 if visibility not in VISIBILITY:
                     raise SiteError(BAD_VISIBILITY)
@@ -324,8 +360,19 @@ class SiteStore:
                 )
             if title is not None:
                 db.execute("UPDATE site SET title = ? WHERE site_id = ?", (title, site_id))
+            if resume or files is not None or rollback or ttl_hours is not None:
+                ttl = validate_ttl_hours(DEFAULT_TTL_HOURS if ttl_hours is None else ttl_hours)
+                db.execute(
+                    "UPDATE site SET expires = ? WHERE site_id = ?",
+                    (time() + ttl * 3600, site_id),
+                )
             return self._switch(
-                db, _row_to_site(current), files, rollback=rollback, cancelled=cancelled
+                db,
+                _row_to_site(current),
+                files,
+                rollback=rollback,
+                resume=resume,
+                cancelled=cancelled,
             )
 
     def delete(
@@ -383,4 +430,5 @@ def _row_to_site(row: sqlite3.Row) -> Site:
         row["previous"],
         row["revision"],
         row["updated"],
+        float(row["expires"]),
     )

@@ -4,6 +4,7 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
+from jarvis.artifacts import ARTIFACT_TEMPLATES, load_artifact_template
 from jarvis.operations import (
     FileReference,
     Operation,
@@ -13,7 +14,14 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis_host.webchat.site_build import collect, fingerprint
-from jarvis_host.webchat.site_store import SITE_ID
+from jarvis_host.webchat.site_store import (
+    DEFAULT_TTL_HOURS,
+    MAX_TTL_HOURS,
+    MIN_TTL_HOURS,
+    SITE_ID,
+    SiteError,
+    validate_ttl_hours,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,8 +44,9 @@ class SiteTools:
         """Offer a closed set of server operations without accepting account identifiers."""
         return Operation(
             "site_manage",
-            "List or inspect Sites. Stage one final build after all checks. "
-            "Use build only once the whole task is complete. The server confirms delivery.",
+            "List/inspect Sites, load report/plan sidebar HTML (template), stage final build "
+            f"after checks, or resume expired site ({DEFAULT_TTL_HOURS}h default, "
+            f"{MAX_TTL_HOURS}h max).",
             {
                 "type": "object",
                 "properties": {
@@ -46,7 +55,9 @@ class SiteTools:
                         "enum": [
                             "list",
                             "inspect",
+                            "template",
                             "build",
+                            "resume",
                             "rename",
                             "private",
                             "public",
@@ -54,9 +65,15 @@ class SiteTools:
                             "stop",
                         ],
                     },
+                    "template": {"type": "string", "enum": list(ARTIFACT_TEMPLATES)},
                     "id": {"type": "string", "pattern": SITE_ID},
                     "path": {"type": "string", "maxLength": 512, "minLength": 1},
                     "title": {"type": "string", "maxLength": 200, "minLength": 1},
+                    "ttl_hours": {
+                        "type": "number",
+                        "minimum": MIN_TTL_HOURS,
+                        "maximum": MAX_TTL_HOURS,
+                    },
                 },
                 "required": ["action"],
                 "additionalProperties": False,
@@ -64,7 +81,7 @@ class SiteTools:
             self.run,
             targets=(),
             audit_text=False,
-            hashed=frozenset({"title", "path"}),
+            hashed=frozenset({"title", "path", "ttl_hours"}),
             side_effect=True,
             spoken_summary=lambda args: f"manage site {args.get('id', '')}",
         )
@@ -86,6 +103,11 @@ class SiteTools:
                     for row in self.rows
                 ),
             )
+        if action == "template":
+            kind = args.get("template")
+            if not isinstance(kind, str) or kind not in ARTIFACT_TEMPLATES:
+                raise OperationRefusedError(f"Choose template: {', '.join(ARTIFACT_TEMPLATES)}.")
+            return Result(load_artifact_template(kind))
         row = next((r for r in self.rows if r["id"] == args.get("id")), None)
         if row is None and (action != "build" or "id" in args):
             raise OperationRefusedError("List Sites and use the matching site ID.")
@@ -111,44 +133,63 @@ class SiteTools:
             raise OperationRefusedError("The requested task does not include this Sites change.")
         return self._stage(args, row, intent or "")
 
+    @staticmethod
+    def _stage_ttl(args: dict[str, Any], plan: dict[str, object]) -> None:
+        if "ttl_hours" not in args:
+            return
+        try:
+            plan["ttl_hours"] = validate_ttl_hours(args["ttl_hours"])
+        except SiteError as exc:
+            raise OperationRefusedError(str(exc)) from exc
+
+    def _stage_build(
+        self, args: dict[str, Any], row: dict[str, Any] | None, intent: str
+    ) -> tuple[dict[str, Any] | None, dict[str, object]]:
+        proof = self.proof
+        path = (
+            str(args.get("path") or (row or {}).get("path", ""))
+            .removeprefix("/workspace/")
+            .removeprefix("./")
+            .rstrip("/")
+            .removesuffix("/index.html")
+        )
+        if row and row["path"] != path:
+            raise OperationRefusedError("Use the site's own output folder.")
+        row = next((r for r in self.rows if r["path"] == path), None)
+        if not path or not proof.in_project(path) or not proof.preview_ready(path):
+            raise OperationRefusedError(
+                "Open the final build with browser_preview and resolve failed checks first."
+            )
+        try:
+            build = fingerprint(collect(proof.edits.root, path))
+        except (ValueError, OSError) as exc:
+            raise OperationRefusedError(str(exc)) from exc
+        if not proof.preview_content:
+            raise OperationRefusedError("Fix preview errors and check the final build again.")
+        if not proof.preview_ready(path) or proof.preview_content != build:
+            raise OperationRefusedError("The output changed. Reopen the final build.")
+        plan: dict[str, object] = {"action": "build", "path": path, "build": build}
+        if not row:
+            plan.update(
+                visibility="public" if intent == "public" else "private",
+                title=args.get("title", path),
+            )
+        self._stage_ttl(args, plan)
+        return row, plan
+
     def _stage(self, args: dict[str, Any], row: dict[str, Any] | None, intent: str) -> Result:
         proof = self.proof
         action = args["action"]
         if action == "build":
-            path = (
-                str(args.get("path") or (row or {}).get("path", ""))
-                .removeprefix("/workspace/")
-                .removeprefix("./")
-                .rstrip("/")
-                .removesuffix("/index.html")
-            )
-            if row and row["path"] != path:
-                raise OperationRefusedError("Use the site's own output folder.")
-            row = next((r for r in self.rows if r["path"] == path), None)
-            if not path or not proof.in_project(path) or not proof.preview_ready(path):
-                raise OperationRefusedError(
-                    "Open the final build with browser_preview and resolve failed checks first."
-                )
-            try:
-                build = fingerprint(collect(proof.edits.root, path))
-            except (ValueError, OSError) as exc:
-                raise OperationRefusedError(str(exc)) from exc
-            if not proof.preview_content:
-                raise OperationRefusedError("Fix preview errors and check the final build again.")
-            if not proof.preview_ready(path) or proof.preview_content != build:
-                raise OperationRefusedError("The output changed. Reopen the final build.")
-            plan: dict[str, object] = {"action": "build", "path": path, "build": build}
-            if not row:
-                plan.update(
-                    visibility="public" if intent == "public" else "private",
-                    title=args.get("title", path),
-                )
+            row, plan = self._stage_build(args, row, intent)
         else:
             plan = {"action": action}
             if action == "rename":
                 if not args.get("title"):
                     raise OperationRefusedError("Supply the requested title.")
                 plan["title"] = args["title"]
+            elif action == "resume":
+                self._stage_ttl(args, plan)
         words = self._bind(row, plan)
         self.bound = (proof.generation, words, intent)
         self.proposal = plan

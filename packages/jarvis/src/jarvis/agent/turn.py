@@ -198,6 +198,10 @@ class TurnState:
     # An action call's id(), with its hash.
     asked: dict[int, str] = field(default_factory=dict[int, str])
     unbound: set[str] = field(default_factory=set[str])  # calls whose target check refused once
+    web_evidence: set[str] = field(default_factory=set[str])
+    search_urls: set[str] = field(default_factory=set[str])
+    opened_urls: set[str] = field(default_factory=set[str])
+    web_stagnant_calls: set[int] = field(default_factory=set[int])
     actions: list[str] = field(default_factory=list[str])
 
     looked: list[str] = field(default_factory=list[str])  # each look-up and what it asked for

@@ -1,0 +1,17 @@
+<!-- htmlhint tagname-lowercase:true,attr-value-double-quotes:true,attr-no-duplication:true,id-unique:true,tag-pair:true,title-require:true,alt-require:true,inline-style-disabled:true -->
+<!-- Editing guide
+  Copy this starter to index.html. Replace all examples with verified request data.
+  Sync title, nav strong, h1 and footer. Remove sections and nav links you do not need.
+  Keep style and script blocks intact. Stay under 240 KiB.
+  Keep stable IDs and tabindex. Match nav links to sections. Use &nbsp; before units.
+  Use inline assets, local fragments and no storage.
+  Use h2 for sections and h3 for subdivisions.
+  Convert Markdown to semantic HTML. Escape source text.
+  Preserve inline formatting, nested lists, tasks, quotes, alt text and footnotes.
+  Keep .scroll around tables. Match td data-label to each column heading.
+  Copy figure.snippet for each code fence. Update the language, aria-label and code.
+  Wrap escaped tokens in spans with kw, str, num, fn, type, attr or cmt classes.
+  Check both themes, 320px, 200% text, print and Tab order.
+  Check fragments. Pass rules to HTMLHint first with
+  sed '1{h;d;};2G' file.html | htmlhint stdin
+-->

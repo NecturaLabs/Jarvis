@@ -154,6 +154,21 @@ class Trial:
         """Only a change in observed bytes can trigger the simulated outage."""
         return self.project is not None and guide_coding.snapshot(self.project) != self.baseline
 
+    def is_main(self, body: Row) -> bool:
+        """Distinguish scored main-loop turns from background title or summary calls."""
+        main = forced_answer(body) or (
+            not isinstance(body.get("tool_choice"), dict)
+            and not (
+                self.channel == "interactive"
+                and not body.get("tools")
+                and body.get("stream") is False
+                and body.get("max_tokens") == TITLE_TOKENS
+            )
+        )
+        if not body.get("stream") and "working-state summary" in str(body.get("messages", [])[:1]):
+            return False
+        return main
+
     def complete(self, body: Row) -> httpx.Response:
         """Leave the model's stream and tool choice intact."""
         if self.seed_reply:
@@ -175,17 +190,7 @@ class Trial:
                     {"payload": body, "message": message, "synthetic": True, "seconds": 0}
                 )
                 return synthetic
-        main = forced_answer(body) or (
-            not isinstance(body.get("tool_choice"), dict)
-            and not (
-                self.channel == "interactive"
-                and not body.get("tools")
-                and body.get("stream") is False
-                and body.get("max_tokens") == TITLE_TOKENS
-            )
-        )
-        if not body.get("stream") and "working-state summary" in str(body.get("messages", [])[:1]):
-            main = False
+        main = self.is_main(body)
         if self.interrupt and main and self.changed() and self.project is not None:
             self.interrupted = True
             self.stop_revision = guide_coding.snapshot(self.project)
@@ -421,7 +426,7 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:  # ruff:
             else:
                 self.send_error(404)
 
-        def reply(self, result: httpx.Response) -> None:
+        def reply(self, result: httpx.Response, *, auxiliary: bool = False) -> None:
             self.send_response(result.status_code)
             self.send_header("Content-Type", result.headers.get("Content-Type", "application/json"))
             if result.is_stream_consumed:
@@ -434,7 +439,8 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:  # ruff:
                     self.wfile.write(piece)
                     self.wfile.flush()
             except BrokenPipeError, ConnectionResetError:
-                trial.infrastructure = "client disconnected"
+                if not auxiliary:
+                    trial.infrastructure = "client disconnected"
             finally:
                 result.close()
 
@@ -464,7 +470,7 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:  # ruff:
             if body is None:
                 self.send_error(400)
                 return
-            self.reply(trial.complete(body))
+            self.reply(trial.complete(body), auxiliary=not trial.is_main(body))
 
     return Handler
 

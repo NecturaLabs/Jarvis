@@ -120,6 +120,12 @@ _CLAIM_JOINED = re.compile(
     r"(?!(?:resuming|playing|skipping)\b)" + _DEED + "|" + _CHANGED + ")",
     re.IGNORECASE,
 )
+# General passive descriptions ("how a password is stored and verified", "built and tested")
+# without a first-person subject describe a mechanism, not a deed Jarvis claims to have done.
+_PASSIVE_JOINED = re.compile(
+    r"\b(?:is|are|was|were|be|being|get|getting)\s+[a-z]+\s+and\s+" + _CHANGED,
+    re.IGNORECASE,
+)
 # ...or a deed standing alone as the whole clause ("Sure - muted.", "Okay - paused it.").
 _BARE_DEED = re.compile(_LEAD + _DEED + r"(?: (?:it|that|this|now|for you))*[.!]?$", re.IGNORECASE)
 # A question that asks rather than reports: it opens with a question word or an auxiliary, or a
@@ -313,7 +319,9 @@ def _clauses(text: str) -> list[tuple[str, bool]]:
         lone = [bool(_LONE_GERUND.match(words)) for words in pieces]
         listed = sum(lone) > 1  # what Jarvis can do, not what it did
         for words, gerund in zip(pieces, lone, strict=True):
-            if _CLAIM_JOINED.search(words):
+            if _CLAIM_JOINED.search(words) and not (
+                _PASSIVE_JOINED.search(words) and not _FIRST_PERSON.search(words)
+            ):
                 claim = True
             elif index == 0:
                 claim = bool(_CLAIM.match(words) or _PASSIVE.match(words))

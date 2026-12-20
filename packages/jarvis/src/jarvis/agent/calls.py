@@ -1,10 +1,13 @@
 """The `Agent` layer that runs the calls of one model message and records what each did."""
 
 import contextvars
+import hashlib
+import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit, urlunsplit
 
 from jarvis import wording
 from jarvis.agent.claims import asked_args, call_outcome
@@ -61,8 +64,75 @@ _NOT_LOOK_UPS = frozenset(
     {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE, "ask_owner"}
 )
 _WAYS_TO_GO_ON = frozenset({THINK_HARDER, SWITCH_MODEL, USE_TOOLS})
+_WEB_LOOKUPS = frozenset({"web_search", "web_read", "reddit_search", "reddit_read"})
 MAX_DISCOVERIES = 8
 MAX_REPEATED_MESSAGES = 2  # messages in a row of repeated calls alone before the model must answer
+
+
+def _normalized_url(raw: str) -> str:
+    stripped = raw.strip()
+    try:
+        parts = urlsplit(stripped)
+        if parts.scheme and parts.netloc:
+            return urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
+    except ValueError:
+        pass
+    return stripped
+
+
+def _web_failed_stagnant(turn: TurnState, name: str, args: dict[str, Any]) -> tuple[bool, str]:
+    hint = ""
+    if name == "web_read" and isinstance(url_raw := args.get("url"), str) and url_raw.strip():
+        target = _normalized_url(url_raw)
+        turn.opened_urls.add(target)
+        if target not in turn.search_urls and (turn.search_urls - turn.opened_urls):
+            hint = (
+                "Note: that URL was not in the search results. "
+                "Open a returned URL from web_search with web_read instead of guessing links."
+            )
+    err_key = hashlib.sha256(
+        f"{name}\0err\0{json.dumps(args, sort_keys=True, ensure_ascii=False)}".encode()
+    ).hexdigest()
+    stagnant = err_key in turn.web_evidence
+    turn.web_evidence.add(err_key)
+    return stagnant, hint
+
+
+def web_stagnant_and_hint(
+    turn: TurnState, name: str, args: dict[str, Any], result: Result
+) -> tuple[bool, str]:
+    """Track web lookup evidence, detect repeated search results, and hint unread result URLs."""
+    if name not in _WEB_LOOKUPS:
+        return False, ""
+    if not result.ok:
+        return _web_failed_stagnant(turn, name, args)
+    if name in {"web_search", "reddit_search"}:
+        text = result.text
+        if name == "web_search":
+            for line in text.splitlines():
+                candidate = line.strip()
+                if candidate.startswith(("http://", "https://")):
+                    turn.search_urls.add(_normalized_url(candidate))
+        body = text.split("\n", 1)[1] if text.startswith("Results for ") and "\n" in text else text
+        key = hashlib.sha256(f"{name}\0{body}".encode()).hexdigest()
+        stagnant = key in turn.web_evidence
+        turn.web_evidence.add(key)
+        if stagnant and name == "web_search" and (turn.search_urls - turn.opened_urls):
+            return (
+                True,
+                (
+                    "Note: this search returned the same results as before. "
+                    "Open an unread URL from the search results with web_read "
+                    "instead of repeating web_search."
+                ),
+            )
+        return stagnant, ""
+    if name == "web_read" and isinstance(url_raw := args.get("url"), str) and url_raw.strip():
+        turn.opened_urls.add(_normalized_url(url_raw))
+    key = hashlib.sha256(f"{name}\0{result.text}".encode()).hexdigest()
+    stagnant = key in turn.web_evidence
+    turn.web_evidence.add(key)
+    return stagnant, ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,9 +237,11 @@ class AgentCalls(AgentGate):
                 results.append(self._record(call, waits, turn, tried=False))
         # A repeat is told to use the result it already has, and the request goes on; a model that
         # only repeats calls again after reading that is stuck, and may only answer.
-        no_change = results and all(
-            r is REPEATED or (turn.client and r.reason in {"outside_target", "outside_effect"})
-            for r in results
+        no_change = bool(results) and all(
+            r is REPEATED
+            or id(call) in turn.web_stagnant_calls
+            or (turn.client and r.reason in {"outside_target", "outside_effect"})
+            for call, r in zip(calls, results, strict=False)
         )
         turn.repeated = turn.repeated + 1 if no_change else 0
         turn.stuck = turn.repeated >= MAX_REPEATED_MESSAGES
@@ -384,8 +456,21 @@ class AgentCalls(AgentGate):
             tally(turn, name if op is not None else _UNKNOWN, result, known=op is not None)
             turn.clean = not turn.spoiled and (turn.clean or (op is not None and result.ok))
         cut = self._part_note(name, used=result.ok) if call is turn.part else ""
+        web_hint = ""
+        if self._registry.web_root and name in _WEB_LOOKUPS and result is not REPEATED:
+            try:
+                parsed = self._arguments(obj(call.get("function")))
+            except ValueError, RecursionError:
+                parsed = {}
+            stagnant, web_hint = web_stagnant_and_hint(
+                turn, name, parsed if isinstance(parsed, dict) else {}, result
+            )
+            if stagnant:
+                turn.web_stagnant_calls.add(id(call))
         note = "".join(
-            f"\n{line}" for line in (result.note, self._essentials(op, result), cut) if line
+            f"\n{line}"
+            for line in (result.note, self._essentials(op, result), cut, web_hint)
+            if line
         )
         guide = turn.web_actions.get(id(call)) if name == "read_skill" and result.ok else None
         body = self._tool_body(turn, call, op, result, note)

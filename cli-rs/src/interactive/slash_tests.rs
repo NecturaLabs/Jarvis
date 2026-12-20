@@ -587,6 +587,19 @@ fn system_prompt_includes_clock_format_cleanup_and_inline_script_guidance() -> R
     Ok(())
 }
 
+#[test]
+fn system_prompt_is_stable_across_sessions() -> Result<()> {
+    let first = Chat::new()?;
+    let second = Chat::new()?;
+    let p1 = first.rt.system_prompt_for_test();
+    let p2 = second.rt.system_prompt_for_test();
+    assert_eq!(p1, p2);
+    if let Some(dir) = first.rt.local.scratch_dir() {
+        assert!(!p1.contains(&dir.display().to_string()));
+    }
+    Ok(())
+}
+
 fn assert_context(rt: &Runtime, status: &Value) {
     let schemas = crate::tools::schemas(
         &rt.p,

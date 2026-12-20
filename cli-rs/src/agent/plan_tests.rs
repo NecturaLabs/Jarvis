@@ -450,3 +450,76 @@ fn searching_after_a_partial_read_or_revision_change_can_still_add_evidence() {
     assert!(!turn.stagnant("read_file", &json!({}), &full));
     assert!(!turn.stagnant("search_files", &json!({}), &result("new")));
 }
+
+#[test]
+fn web_lookup_stagnation_tracks_failures_and_repeated_results() {
+    let mut turn = Turn::default();
+    let failed = json!({"ok":false,"started":true,"reason":"failed","text":"Could not open"});
+    assert!(!turn.stagnant("web_read", &json!({"url":"https://example.org/a"}), &failed));
+    assert!(turn.stagnant("web_read", &json!({"url":"https://example.org/a"}), &failed));
+    assert!(!turn.stagnant("web_search", &json!({"query":"a"}), &failed));
+    assert!(turn.stagnant("web_search", &json!({"query":"a"}), &failed));
+    let first = json!({"ok":true,"text":"1. Result\n   https://example.org/ref"});
+    let second = json!({"ok":true,"text":"1. Other\n   https://example.org/other"});
+    assert!(!turn.stagnant("web_search", &json!({"query":"a"}), &first));
+    assert!(turn.stagnant("web_search", &json!({"query":"b"}), &first));
+    assert!(!turn.stagnant("web_search", &json!({"query":"c"}), &second));
+    let page = json!({"ok":true,"text":"Venus is the second planet."});
+    assert!(!turn.stagnant("web_read", &json!({"url":"https://example.org/ref"}), &page));
+    assert!(turn.stagnant(
+        "web_read",
+        &json!({"url":"https://example.org/ref","find":"Venus"}),
+        &page
+    ));
+    let header_a =
+        json!({"ok":true,"text":"Results for 'query one':\n1. News\n   https://example.org/news"});
+    let header_b =
+        json!({"ok":true,"text":"Results for 'query two':\n1. News\n   https://example.org/news"});
+    assert!(!turn.stagnant("web_search", &json!({"query":"query one"}), &header_a));
+    assert!(turn.stagnant("web_search", &json!({"query":"query two"}), &header_b));
+    assert!(turn.stagnant(
+        "run_command",
+        &json!({"command":"python main.py"}),
+        &json!({"ok":false,"started":false,"reason":"denied"})
+    ));
+}
+
+#[test]
+fn duplicate_web_search_and_guessed_urls_hint_unread_search_results() {
+    let mut turn = Turn::default();
+    let res = json!({
+        "ok": true,
+        "text": "Results for 'q1':\n1. Field News (example.org)\n   https://example.org/news\n   Snippet."
+    });
+    assert_eq!(
+        turn.web_retry_hint("web_search", &json!({"query":"q1"}), &res, false),
+        None
+    );
+    assert!(
+        turn.web_retry_hint("web_search", &json!({"query":"q2"}), &res, true)
+            .is_some()
+    );
+    let failed = json!({"ok":false,"started":true,"reason":"failed","text":"Could not open."});
+    assert!(
+        turn.web_retry_hint(
+            "web_read",
+            &json!({"url":"https://guessed.example/nope"}),
+            &failed,
+            true
+        )
+        .is_some()
+    );
+    assert_eq!(
+        turn.web_retry_hint(
+            "web_read",
+            &json!({"url":"https://example.org/news"}),
+            &json!({"ok":true,"text":"Body"}),
+            false
+        ),
+        None
+    );
+    assert_eq!(
+        turn.web_retry_hint("web_search", &json!({"query":"q3"}), &res, true),
+        None
+    );
+}

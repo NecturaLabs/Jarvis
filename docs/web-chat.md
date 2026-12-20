@@ -213,10 +213,19 @@ The read-only viewer supports a smaller set of formats than the editor preview.
 
 ### Hosted sites
 
-Ask Jarvis to build a website. The reply includes a private **Open site** link after
-verification. Only you can open it while signed in. To share with anyone who has the link,
-request public sharing or choose **Make public** in **Sites**. A review or code sample
+Ask Jarvis to build a website, or ask for a detailed research report or plan in browser chat
+(which defaults to a private one-page sidebar-navigation site artifact built from Jarvis's
+shipped light/dark `report` and `plan` starter templates; ask for a `.md`
+file explicitly when you want plain Markdown instead). The reply includes a private **Open site**
+link after verification. Only you can open it while signed in. To share with anyone who has
+the link, request public sharing or choose **Make public** in **Sites**. A review or code sample
 does not create a site. A draft stays in Files.
+
+Each hosted site is served for **12 hours** by default, up to a maximum of **3 days (72 hours)**.
+You can choose the serving duration (`1h` to `72h`) when creating, extending or resuming a site.
+Once a site expires, its link returns 404 while keeping your workspace files and stored releases
+intact. Tell Jarvis to serve the site again or choose **Resume serving** in **Sites** to bring
+it back online.
 
 Ask for changes by title or folder. Visitors keep the last release while Jarvis works.
 A completed, verified build replaces it at the same address and keeps its audience.
@@ -225,10 +234,10 @@ choose **Sites → New site** and select the output folder containing `index.htm
 Use relative links and local assets. Bundle server-dependent features separately.
 The internal preview and its screenshots are private to the worker.
 
-**Manage site** lets you rename the site, change visibility, update from Files,
-restore the preceding release or stop hosting. Restore keeps the current audience.
-Stopping breaks the link and keeps your source files. If a release fails, check
-the folder and its entry page, then retry. Refresh before changing an outdated row.
+**Manage site** lets you rename the site, extend or resume serving (up to 72 hours), change
+visibility, update from Files, restore the preceding release or stop hosting. Restore keeps the
+current audience. Stopping breaks the link and keeps your source files. If a release fails,
+check the folder and its entry page, then retry. Refresh before changing an outdated row.
 
 The server stores the current and preceding releases in `sites.sqlite3`. It copies
 linked static assets and embeds dependencies so sandboxed pages can load without

@@ -1,0 +1,35 @@
+#risks tbody th { color: var(--rose) }
+#phases ol { list-style: none; padding: 0; border: 1px solid var(--edge); border-radius: .75rem }
+#phases ol > li { margin: 0; max-width: none }
+#phases ol > li + li { border-top: 1px solid var(--strong-rule) }
+summary {
+  display: flex; align-items: center; gap: .75rem; padding: 1rem; cursor: pointer;
+  font-weight: 650; list-style: none; border-radius: .75rem; flex-wrap: wrap;
+}
+summary::-webkit-details-marker { display: none }
+summary:hover { color: var(--accent) }
+summary > span:first-child { flex: 1 1 14rem }
+details[open] summary svg { transform: rotate(180deg) }
+.badge[data-state="Complete"] { color: var(--str) }
+.badge[data-state="Planned"] { color: var(--secondary) }
+.tasks { margin: 0; padding: 0 1rem 1rem; list-style: none }
+.tasks li { display: grid; grid-template-columns: 3.25em 1fr; gap: .5em }
+.tasks span { color: var(--muted); font-size: .875em; font-weight: 600; line-height: 1.85 }
+@media screen {
+  @container (width < 28rem) {
+    summary { display: grid; grid-template-columns: 1fr auto; gap: .5rem }
+    summary .badge { width: fit-content }
+    summary svg { grid-area: 1 / 2 }
+    .tasks li { display: block }
+    .tasks span, #files code { display: block; width: fit-content; max-width: 100% }
+    #files code { margin-bottom: .375rem }
+  }
+}
+@media print {
+  #phases ol { border: 0 }
+  summary { padding: .4rem 0; gap: .25rem }
+  summary svg { display: none }
+  .tasks { padding: 0 0 .4rem }
+  .tasks li + li { margin-top: .125rem }
+  details::details-content { content-visibility: visible }
+}

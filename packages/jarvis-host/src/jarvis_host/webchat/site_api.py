@@ -19,7 +19,15 @@ from urllib.parse import quote, unquote
 from jarvis_host.webchat import workspace_api
 from jarvis_host.webchat.artifact_api import ViewReply
 from jarvis_host.webchat.site_build import collect, fingerprint
-from jarvis_host.webchat.site_store import SITE_ID, VISIBILITY, Site, SiteConflictError, SiteError
+from jarvis_host.webchat.site_store import (
+    DEFAULT_TTL_HOURS,
+    SITE_ID,
+    VISIBILITY,
+    Site,
+    SiteConflictError,
+    SiteError,
+    validate_ttl_hours,
+)
 from jarvis_host.webchat.workspaces import (
     WorkspaceError,
     list_dir,
@@ -95,6 +103,7 @@ def _site_csp(site: ServerSite, site_id: str) -> str:
 def _entry(site: ServerSite, record: Site, views: int | None = None) -> dict[str, object]:
     """One site record as the web chat's Sites list entry."""
     store = store_for(site)
+    expired = record.expired()
     return {
         "id": record.site_id,
         "title": record.title,
@@ -106,7 +115,9 @@ def _entry(site: ServerSite, record: Site, views: int | None = None) -> dict[str
         "version": record.version,
         "rollback": bool(record.previous),
         "updated_at": record.updated,
-        "live": bool(record.version),
+        "live": bool(record.version) and not expired,
+        "expired": expired,
+        "expires_at": record.expires,
         "created_at": record.created,
     }
 
@@ -136,6 +147,17 @@ def _host_rel(body: dict[str, object]) -> str | workspace_api.Answer:
     if not rel or any(part.startswith(".") for part in rel.split("/")):
         return _error(HTTPStatus.BAD_REQUEST, "A path is required.")
     return rel
+
+
+def _ttl_hours(
+    body: dict[str, object], *, default: float | None = DEFAULT_TTL_HOURS
+) -> float | workspace_api.Answer | None:
+    if "ttl_hours" not in body or body["ttl_hours"] is None:
+        return default
+    try:
+        return validate_ttl_hours(body["ttl_hours"])
+    except SiteError as exc:
+        return _error(HTTPStatus.BAD_REQUEST, str(exc))
 
 
 def _visibility(body: dict[str, object]) -> str | workspace_api.Answer:
@@ -212,6 +234,27 @@ def _candidate(
     return files
 
 
+def _parse_create(
+    site: ServerSite, profile: str, body: dict[str, object]
+) -> tuple[str, str, str, float | None] | workspace_api.Answer:
+    rel = _host_rel(body)
+    if isinstance(rel, workspace_api.Answer):
+        return rel
+    if not _folder_exists(site, profile, rel):
+        return _error(HTTPStatus.NOT_FOUND, "That folder is not in the workspace.")
+    visibility = _visibility(body)
+    if isinstance(visibility, workspace_api.Answer):
+        return visibility
+    ttl = _ttl_hours(body)
+    if isinstance(ttl, workspace_api.Answer):
+        return ttl
+    raw_title = body.get("title")
+    title = (
+        raw_title.strip()[:_TITLE_MAX] if isinstance(raw_title, str) and raw_title.strip() else rel
+    )
+    return rel, title, visibility, ttl
+
+
 def create_site(
     site: ServerSite,
     profile: str,
@@ -220,27 +263,21 @@ def create_site(
     cancelled: Callable[[], bool] | None = None,
 ) -> workspace_api.Answer:
     """Host a workspace folder at an unguessable link."""
-    rel = _host_rel(body)
-    if isinstance(rel, workspace_api.Answer):
-        return rel
-    if not _folder_exists(site, profile, rel):
-        return _error(HTTPStatus.NOT_FOUND, "That folder is not in the workspace.")
-    title = body.get("title")
-    if not isinstance(title, str) or not title.strip():
-        title = rel
-    visibility = _visibility(body)
-    if isinstance(visibility, workspace_api.Answer):
-        return visibility
+    parsed = _parse_create(site, profile, body)
+    if isinstance(parsed, workspace_api.Answer):
+        return parsed
+    rel, title, visibility, ttl = parsed
     try:
         files = _candidate(site, profile, rel, body)
         record = _releases(site).create(
             profile=profile,
             rel=rel,
-            title=title.strip()[:_TITLE_MAX],
+            title=title,
             visibility=visibility,
             files=files,
             cancelled=cancelled,
             new_only="build" in body,
+            ttl_hours=ttl,
         )
     except (SiteConflictError, TransferLimitError) as exc:
         status = (
@@ -283,12 +320,33 @@ def update_site(
     if (
         visibility == "public"
         and visibility != owned.visibility
-        and (os.getenv("JARVIS_DISABLE_SITE_RELEASES") or not owned.version)
+        and (os.getenv("JARVIS_DISABLE_SITE_RELEASES") or not owned.version or owned.expired())
     ):
         return _error(
-            HTTPStatus.BAD_REQUEST, "Public sharing requires an enabled, verified release."
+            HTTPStatus.BAD_REQUEST,
+            "Resume serving before making an expired site public."
+            if owned.expired()
+            else "Public sharing requires an enabled, verified release.",
         )
     return _apply(site, owned, body, title, visibility, cancelled=cancelled)
+
+
+def _parse_apply(
+    owned: Site, body: dict[str, object], title: str, visibility: str
+) -> tuple[str, float | None] | workspace_api.Answer:
+    action = body.get("action", "edit")
+    if not isinstance(action, str) or action not in {"edit", "release", "rollback", "resume"}:
+        return _error(HTTPStatus.BAD_REQUEST, "Unknown action.")
+    if body.get("revision", owned.revision) != owned.revision:
+        return _error(HTTPStatus.CONFLICT, "This site changed. Refresh before updating.")
+    if action != "edit" and (visibility != owned.visibility or title != owned.title):
+        return _error(HTTPStatus.BAD_REQUEST, "Change visibility or title separately.")
+    ttl = _ttl_hours(body, default=DEFAULT_TTL_HOURS if action == "resume" else None)
+    if isinstance(ttl, workspace_api.Answer):
+        return ttl
+    if action == "resume" and os.getenv("JARVIS_DISABLE_SITE_RELEASES"):
+        return _error(HTTPStatus.BAD_REQUEST, "New releases are disabled.")
+    return action, ttl
 
 
 def _apply(  # ruff: ignore[too-many-parameters] - guarded update and cancellation
@@ -300,14 +358,11 @@ def _apply(  # ruff: ignore[too-many-parameters] - guarded update and cancellati
     *,
     cancelled: Callable[[], bool] | None,
 ) -> workspace_api.Answer:
+    parsed = _parse_apply(owned, body, title, visibility)
+    if isinstance(parsed, workspace_api.Answer):
+        return parsed
+    action, ttl = parsed
     profile = owned.profile
-    action = body.get("action", "edit")
-    if not isinstance(action, str) or action not in {"edit", "release", "rollback"}:
-        return _error(HTTPStatus.BAD_REQUEST, "Unknown action.")
-    if body.get("revision", owned.revision) != owned.revision:
-        return _error(HTTPStatus.CONFLICT, "This site changed. Refresh before updating.")
-    if action != "edit" and (visibility != owned.visibility or title != owned.title):
-        return _error(HTTPStatus.BAD_REQUEST, "Change visibility or title separately.")
     try:
         files = _candidate(site, profile, owned.rel, body) if action == "release" else None
         record = _releases(site).update(
@@ -317,6 +372,8 @@ def _apply(  # ruff: ignore[too-many-parameters] - guarded update and cancellati
             expected=owned.revision,
             files=files,
             rollback=action == "rollback",
+            resume=action == "resume",
+            ttl_hours=ttl,
             cancelled=cancelled,
         )
     except (SiteConflictError, TransferLimitError) as exc:
@@ -392,7 +449,7 @@ def public_get(site: ServerSite, path: str, *, web_user: Identity | None) -> Vie
     if not _SITE_ID.fullmatch(site_id):
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
     record = store_for(site).get(site_id)
-    if record is None or not record.version:
+    if record is None or not record.version or record.expired():
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
     if record.visibility == "private" and (web_user is None or web_user.profile != record.profile):
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
@@ -494,6 +551,12 @@ def _chat_action(
         if not key:
             return create_site(site, profile, plan, cancelled=cancelled)
         target.update(action="release", build=plan["build"])
+        if "ttl_hours" in plan:
+            target["ttl_hours"] = plan["ttl_hours"]
+    elif action == "resume":
+        target["action"] = "resume"
+        if "ttl_hours" in plan:
+            target["ttl_hours"] = plan["ttl_hours"]
     elif action == "stop":
         return delete_site(site, profile, target, cancelled=cancelled)
     elif action == "rename":

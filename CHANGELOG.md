@@ -8,6 +8,23 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Hosted sites expire after 12 hours by default (configurable from 1 hour up to 3 days / 72 hours).
+  Expired links return 404 while keeping workspace files and stored releases intact, and can be
+  brought back online by asking Jarvis (`site_manage` `resume`) or using **Resume serving** in
+  **Sites**.
+- Detailed research reports and plans now default to a local `.md` file on the user's computer in
+  the CLI (with explicit private Jarvis Web artifacts on request) and to a private one-page
+  sidebar-navigation hosted site artifact in Jarvis Web (with explicit `.md` files on request).
+  Jarvis Web ships consistent light/dark `report` and `plan` one-page sidebar HTML starter
+  templates accessible via `site_manage` (`action="template"`).
+- Improved live benchmark reliability across both the Rust CLI and Jarvis Web: removed the
+  per-session random `TMPDIR` literal from the native system prompt to restore Strata prefix-cache
+  reuse across sessions, added web-lookup stagnation detection and unread-URL hints (`web_search`,
+  `web_read`, `reddit_search`, `reddit_read`), added `[S-number]` citation verification against
+  opened sources, allowed a second answer-guard correction turn, exempted third-person passive
+  verification prose from deed-claim false positives, and isolated auxiliary title-generation
+  disconnects in `tools/guide_bench.py`.
+
 - On phones, tinted bubbles on the right distinguish your messages from replies in neutral
   bubbles on the left. Keyboard focus underlines the effort label after you close Chat options.
 

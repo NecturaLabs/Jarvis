@@ -14,6 +14,7 @@ macro_rules! pattern {
 pub struct Guard {
     worked: bool,
     wins: usize,
+    sources: usize,
     uncertain: bool,
     missed: HashSet<(String, String)>,
     port: Option<u16>,
@@ -38,6 +39,12 @@ impl Guard {
             && result["uncertain"] != true
             && (name != "run_command" || result["exit_code"] == 0);
         self.worked |= ok;
+        if matches!(name, "read_file" | "web_read" | "reddit_read")
+            && ok
+            && result["snippets_only"] != true
+        {
+            self.sources += 1;
+        }
         if spec["effect"] != true && name != "preview_inspect" {
             return;
         }
@@ -123,6 +130,18 @@ impl Guard {
             );
         }
         let prose = code().replace_all(words, "`code`");
+        if let Some(bad) = invalid_citation(&prose, self.sources) {
+            return Err(if self.sources == 0 {
+                format!(
+                    "You cited [S{bad}], but no file or page was opened in this turn. Look up and read a source first, or answer without [S-number] citations."
+                )
+            } else {
+                format!(
+                    "You cited [S{bad}], which is outside the opened sources ([S1]..[S{}]). Cite only sources actually opened in this turn.",
+                    self.sources
+                )
+            });
+        }
         let unresolved = self.uncertain || !self.missed.is_empty();
         let report = if unresolved {
             prose.into_owned()
@@ -142,6 +161,13 @@ impl Guard {
         }
         Ok(())
     }
+}
+
+fn invalid_citation(prose: &str, opened: usize) -> Option<usize> {
+    pattern!(r"\[S(\d+)\]")
+        .captures_iter(prose)
+        .filter_map(|cap| cap[1].parse::<usize>().ok())
+        .find(|&n| n == 0 || n > opened)
 }
 
 fn verification_claim(report: &str, deeds: usize) -> bool {
@@ -475,15 +501,15 @@ fn clause_deeds(words: &str, dash: bool, bare: bool) -> usize {
             .is_match(&words[m.get(0).unwrap().end()..])
     });
     let opens = direct || (!dash && passive(words));
-    let joined = pattern!(&format!(
-        concat!(
-            r"(?i)\b(?:and|so|then|but)(?: then)? (?:(?:i've|i have|i) ",
-            r"(?:just |now |also |then )?(?:{}|{})|patched|fixed|edited|updated|",
-            r"verified|tested|installed|renamed)\b"
-        ),
-        PAST, ACTIVE
+    let joined_subject = pattern!(&format!(
+        r"(?i)\b(?:and|so|then|but)(?: then)? (?:i've|i have|i) (?:just |now |also |then )?(?:{PAST}|{ACTIVE})\b"
     ));
-    if !(opens || joined.is_match(words)) || describes_prior_work(words) {
+    let joined_bare = pattern!(
+        r"(?i)\b(?:and|so|then|but)(?: then)? (?:patched|fixed|edited|updated|verified|tested|installed|renamed)\b"
+    );
+    let first_person = pattern!(r"(?i)\b(?:i|we|i've|we've|i'm|we're)\b").is_match(words);
+    let joined = joined_subject.is_match(words) || (first_person && joined_bare.is_match(words));
+    if !(opens || joined) || describes_prior_work(words) {
         return 0;
     }
     let more = pattern!(&format!(
@@ -732,5 +758,43 @@ mod tests {
                 .unwrap()
                 .contains("4123")
         );
+    }
+
+    #[test]
+    fn unopened_source_citations_are_rejected() {
+        let mut guard = Guard::default();
+        assert!(guard.review("Venus is second [S1].").is_err());
+        assert!(guard.preview("Venus is second [S1].").is_none());
+        assert_eq!(
+            guard.review("Literal `[S1]` stays.").unwrap(),
+            "Literal `[S1]` stays."
+        );
+        assert_eq!(guard.review("```\n[S1]\n```").unwrap(), "```\n[S1]\n```");
+        guard.observe(
+            "web_read",
+            &json!({"url":"https://example.org/snippets"}),
+            &json!({"ok":true,"snippets_only":true}),
+        );
+        assert!(guard.review("From snippets [S1].").is_err());
+        guard.observe(
+            "web_read",
+            &json!({"url":"https://example.org/page"}),
+            &json!({"ok":true}),
+        );
+        assert_eq!(
+            guard.review("Venus is second [S1].").unwrap(),
+            "Venus is second [S1]."
+        );
+        assert!(guard.review("Venus [S2].").is_err());
+        assert!(guard.review("Venus [S0].").is_err());
+    }
+
+    #[test]
+    fn general_prose_about_verification_without_first_person_is_preserved() {
+        let guard = Guard::default();
+        let prose = "Yes, a password is a secret.\n\nIn summary, how a password is stored and verified uses salted hashes.";
+        assert_eq!(guard.review(prose).unwrap(), prose);
+        assert!(guard.review("I found it and fixed it.").is_err());
+        assert!(guard.review("I verified it.").is_err());
     }
 }

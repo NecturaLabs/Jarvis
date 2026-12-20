@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
 import pytest
 
 from jarvis import config_testers
+from jarvis.artifacts import ARTIFACT_TEMPLATES, MAX_ARTIFACT_BYTES, load_artifact_template
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis.operations import OperationRefusedError
 from jarvis_host.webchat import site_api
 from jarvis_host.webchat.artifact_store import ArtifactStore
 from jarvis_host.webchat.auth import (
@@ -33,6 +36,7 @@ from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import SITE_ID, SiteError, SiteStore
+from jarvis_host.webchat.site_tools import SiteTools
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -868,3 +872,178 @@ def test_frozen_site_keeps_inventory_if_the_account_storage_limit_is_reached(
         store.update(old.site_id, files={"index.html": b""})
     assert store.asset(old, "index.html") == b"a"
     assert store.list_for("user") == (old,)
+
+
+def _expire_site(db_path: Path, site_id: str) -> None:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            "UPDATE site SET expires = ? WHERE site_id = ?",
+            (time.time() - 60, site_id),
+        )
+
+
+def test_site_expiration_defaults_limits_and_resume_routes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sites serve 12h by default (max 72h), 404 once expired, and resume via API."""
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner, srv.page() as guest:
+        account = srv.store.session(srv.owner_cookie)
+        assert account
+        folder = srv.workspaces.mount(account.profile) / "report-site"
+        folder.mkdir()
+        (folder / "index.html").write_text("<h1>Report</h1>", encoding="utf-8")
+        for bad in (0, -2, 72.5, 168, True, "12"):
+            assert (
+                owner.post(
+                    "/api/sites/create", json={"path": "report-site", "ttl_hours": bad}
+                ).status_code
+                == 400
+            )
+        row = owner.post(
+            "/api/sites/create", json={"path": "report-site", "title": "Report"}
+        ).json()["site"]
+        assert row["live"] is True
+        assert row["expired"] is False
+        assert 11.9 * 3600 <= row["expires_at"] - row["created_at"] <= 12.1 * 3600
+        assert owner.get(row["url"]).status_code == 200
+        assert guest.get(row["url"]).status_code == 404
+
+        _expire_site(srv.site.site_store().db_path, row["id"])
+        listed = owner.get("/api/sites").json()["sites"][0]
+        assert listed["expired"] is True
+        assert listed["live"] is False
+        assert owner.get(row["url"]).status_code == 404
+        assert guest.get(row["url"]).status_code == 404
+        assert (folder / "index.html").read_text(encoding="utf-8") == "<h1>Report</h1>"
+
+        pub_expired = owner.post(
+            "/api/sites/update",
+            json={"id": row["id"], "revision": listed["revision"], "visibility": "public"},
+        )
+        assert pub_expired.status_code == 400
+        assert "Resume serving" in pub_expired.json()["error"]
+
+        monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
+        assert (
+            owner.post(
+                "/api/sites/update",
+                json={"id": row["id"], "revision": listed["revision"], "action": "resume"},
+            ).status_code
+            == 400
+        )
+        monkeypatch.delenv("JARVIS_DISABLE_SITE_RELEASES")
+        assert (
+            owner.post(
+                "/api/sites/update",
+                json={
+                    "id": row["id"],
+                    "revision": listed["revision"],
+                    "action": "resume",
+                    "ttl_hours": 96,
+                },
+            ).status_code
+            == 400
+        )
+
+        before_resume = time.time()
+        live = owner.post(
+            "/api/sites/update",
+            json={
+                "id": row["id"],
+                "revision": listed["revision"],
+                "action": "resume",
+                "ttl_hours": 72,
+            },
+        ).json()["site"]
+        assert live["live"] is True
+        assert live["expired"] is False
+        assert 71.9 * 3600 <= live["expires_at"] - before_resume <= 72.1 * 3600
+        assert owner.get(row["url"]).text == "<h1>Report</h1>"
+
+
+def test_site_resume_via_chat_relay(tmp_path: Path) -> None:
+    """Jarvis can resume an expired hosted site through the chat relay with custom duration."""
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner:
+        account = srv.store.session(srv.owner_cookie)
+        assert account
+        folder = srv.workspaces.mount(account.profile) / "plan-site"
+        folder.mkdir()
+        (folder / "index.html").write_text("<h1>Plan</h1>", encoding="utf-8")
+        row = owner.post("/api/sites/create", json={"path": "plan-site", "title": "Plan"}).json()[
+            "site"
+        ]
+        _expire_site(srv.site.site_store().db_path, row["id"])
+        assert owner.get(row["url"]).status_code == 404
+        relay = srv.site.chat.hosting
+        assert relay
+        turn = WebTurn(run_id="resume-via-chat")
+        turn.sites = relay.inventory(account.profile, turn)
+        assert turn.sites[0]["expired"] is True
+        turn.site_change = {
+            "action": "resume",
+            "id": row["id"],
+            "revision": turn.sites[0]["revision"],
+            "ttl_hours": 24,
+        }
+        receipt = relay.finish(turn, account.profile, "Resumed.", lambda: False)
+        assert srv.origin + row["url"] in receipt
+        assert owner.get(row["url"]).text == "<h1>Plan</h1>"
+        refreshed = owner.get("/api/sites").json()["sites"][0]
+        assert refreshed["live"] is True
+        assert refreshed["expired"] is False
+        assert 23.8 * 3600 <= refreshed["expires_at"] - time.time() <= 24.1 * 3600
+
+
+def test_site_store_migrates_legacy_db_without_expires_column(tmp_path: Path) -> None:
+    """An existing sites.sqlite3 without an `expires` column upgrades cleanly on open."""
+    db_path = tmp_path / "legacy-sites.sqlite3"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE site ("
+        "site_id TEXT PRIMARY KEY, profile TEXT NOT NULL, rel TEXT NOT NULL, "
+        "title TEXT NOT NULL, visibility TEXT NOT NULL, created REAL NOT NULL, "
+        "UNIQUE(profile, rel))"
+    )
+    conn.execute(
+        "INSERT INTO site VALUES ('legacy_site_id_1234', 'p1', 'demo', 'Legacy', 'private', 100.0)"
+    )
+    conn.commit()
+    conn.close()
+
+    store = SiteStore(db_path)
+    row = store.get("legacy_site_id_1234")
+    assert row is not None
+    assert not row.expires
+    assert row.expired() is False
+    created = store.create(
+        profile="p1", rel="fresh", title="Fresh", visibility="private", ttl_hours=6
+    )
+    assert 5.9 * 3600 <= created.expires - created.created <= 6.1 * 3600
+
+
+def test_artifact_templates_load_and_site_manage_serves_them() -> None:
+    """Shipped report and plan templates are CSP-safe and offered via site_manage."""
+    for kind in ARTIFACT_TEMPLATES:
+        html = load_artifact_template(kind)
+        assert html.lstrip().lower().startswith("<!doctype html>")
+        assert len(html.encode("utf-8")) < MAX_ARTIFACT_BYTES
+        assert "localStorage" not in html
+        assert "sessionStorage" not in html
+        assert "https://" not in html
+        assert "http://" not in html
+        assert "#0f1012" in html
+        assert "#151619" in html
+        assert "<nav" in html
+        assert "aria-label" in html
+    with pytest.raises(ValueError, match="Template must be"):
+        load_artifact_template("unknown")
+
+    tools = SiteTools(cast("Any", object()), [])
+    op = tools.operation()
+    assert "template" in op.parameters["properties"]["action"]["enum"]
+    for kind in ARTIFACT_TEMPLATES:
+        res = tools.run({"action": "template", "template": kind})
+        assert res.ok
+        assert res.text.lstrip().lower().startswith("<!doctype html>")
+    with pytest.raises(OperationRefusedError, match="Choose template"):
+        tools.run({"action": "template", "template": "bogus"})

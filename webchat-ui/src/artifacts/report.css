@@ -1,0 +1,12 @@
+.highlights { margin: 1.5rem 0 0; padding: 1.25rem 0 0; border: 0; border-top: 1px solid var(--strong-rule) }
+@container (min-width: 32rem) {
+  .highlights div + div { padding-inline-start: 1.5rem; border-inline-start: 1px solid var(--strong-rule) }
+}
+.highlights dd { color: light-dark(var(--ink), var(--secondary)); font: 650 1.6rem var(--display) }
+.highlights div:first-child dd { color: light-dark(var(--ink), var(--accent)) }
+.highlights div:last-child dd { color: var(--rose) }
+#evidence .preferred { background: var(--wash) }
+.preferred small { display: block; color: var(--accent); font-size: .875rem }
+@media print {
+  #methods { break-inside: avoid }
+}

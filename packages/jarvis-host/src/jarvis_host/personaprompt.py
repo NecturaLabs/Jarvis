@@ -255,8 +255,9 @@ def channel_prompt_fill(
             else "- Search with the owner's words, fixing obvious mishearings or typos of names."
         ),
         "artifact_rule": (
-            "Save requested documents with artifact_create unless the user "
-            "wants an answer or review only."
+            "For detailed reports or plans, build a private sidebar HTML site from the "
+            "report/plan template (save with artifact_create); write .md only if asked. "
+            "Answer quick lookups directly."
             if web
             else "For research reports, plans, standalone HTML pages or reusable code, "
             "save an artifact with artifact_create by default (sorted under "

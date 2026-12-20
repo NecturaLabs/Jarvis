@@ -1,0 +1,599 @@
+<!doctype html>
+<!-- htmlhint tagname-lowercase:true,attr-value-double-quotes:true,attr-no-duplication:true,id-unique:true,tag-pair:true,title-require:true,alt-require:true,inline-style-disabled:true -->
+<!-- Editing guide
+  Copy this starter to index.html. Replace all examples with verified request data.
+  Sync title, nav strong, h1 and footer. Remove sections and nav links you do not need.
+  Keep style and script blocks intact. Stay under 240 KiB.
+  Keep stable IDs and tabindex. Match nav links to sections. Use &nbsp; before units.
+  Use inline assets, local fragments and no storage.
+  Use h2 for sections and h3 for subdivisions.
+  Convert Markdown to semantic HTML. Escape source text.
+  Preserve inline formatting, nested lists, tasks, quotes, alt text and footnotes.
+  Keep .scroll around tables. Match td data-label to each column heading.
+  Copy figure.snippet for each code fence. Update the language, aria-label and code.
+  Wrap escaped tokens in spans with kw, str, num, fn, type, attr or cmt classes.
+  Check both themes, 320px, 200% text, print and Tab order.
+  Check fragments. Pass rules to HTMLHint first with
+  sed '1{h;d;};2G' file.html | htmlhint stdin
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>An offline reading list · Implementation plan</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --rail: light-dark(#f3f1eb, #0f1012);
+  --surface: light-dark(#fdfbf6, #151619);
+  --subtle: light-dark(#f2efe8, #1b1c20);
+  --elevated: light-dark(#fffefa, #222329);
+  --code-bg: light-dark(#f4f1eb, #0f1012);
+  --ink: light-dark(#252421, #ececef);
+  --muted: light-dark(#65625b, #a4a6ad);
+  --rule: light-dark(#e6e2d9, #24262b);
+  --strong-rule: light-dark(#d5d1c7, #343740);
+  --edge: light-dark(#837f76, #787a81);
+  --current-edge: light-dark(#875537, #71add2);
+  --radius: min(.5rem, 10px);
+  --accent: light-dark(#874427, #82cbf6);
+  --secondary: light-dark(#504961, #adb8ff);
+  --amber: light-dark(#795119, #d9a54a);
+  --rose: light-dark(#903b37, #f49cbb);
+  --wash: light-dark(#f4f0e7, color-mix(in srgb, var(--accent) 9%, var(--surface)));
+  --selected: light-dark(#ebe6dc, var(--wash));
+  --display: "Schibsted Grotesk", system-ui, sans-serif;
+  --sans: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --kw: light-dark(#4b50b0, #adb8ff);
+  --str: light-dark(#116f42, #7bd4a4);
+  --num: light-dark(#974c01, #f3b17a);
+  --fn: light-dark(#006495, #82cbf6);
+  --type: light-dark(#006b70, #7bdad9);
+  --attr: light-dark(#a22c5e, #f49cbb);
+  --cmt: light-dark(#5d5f69, #9698a0);
+  --gap: clamp(16px, 5vw, 3rem);
+  scrollbar-color: var(--edge) var(--rail);
+  scroll-behavior: smooth;
+}
+:root[data-theme="light"] { color-scheme: light }
+:root[data-theme="dark"] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+@media screen { :root { container-type: inline-size } }
+body {
+  margin: 0; isolation: isolate;
+  background: var(--surface); color: var(--ink);
+  font: 1rem/1.6 var(--sans); overflow-wrap: anywhere;
+}
+.paper {
+  position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1;
+  pointer-events: none; opacity: .055;
+}
+:root[data-theme="dark"] .paper { opacity: .035 }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .paper { opacity: .035 }
+}
+@media print, (forced-colors: active), (prefers-contrast: more) {
+  .paper { display: none }
+}
+::selection { color: var(--surface); background: var(--secondary) }
+#evidence td, dd, #index { font-variant-numeric: tabular-nums }
+a { color: var(--accent); text-underline-offset: .2em }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+main:focus-visible, section:focus-visible { outline: none }
+main:focus-visible h1, section:focus-visible > :first-child {
+  outline: 2px solid var(--accent); outline-offset: 4px; border-radius: .125rem;
+}
+main :is(a, pre, .scroll, li[id]) { scroll-margin-block: 1rem }
+main a:hover { color: var(--ink); text-decoration-thickness: 2px }
+.skip { position: fixed; left: .5rem; top: -100vh; padding: .5rem; background: var(--surface) }
+.skip:focus { top: .5rem; z-index: 2 }
+main { width: 100%; max-width: 56rem; margin: 0 auto; padding-inline: var(--gap) }
+aside { background: var(--rail); align-self: start; padding: .5rem var(--gap); border-bottom: 1px solid var(--strong-rule) }
+header { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem }
+.brand { display: flex; align-items: center; gap: .6rem; margin-right: auto; font-weight: 700 }
+svg { color: var(--muted); flex: none }
+button, a { touch-action: manipulation; -webkit-tap-highlight-color: transparent }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .375em;
+  min-height: 44px; padding: .5em .8em; font: 600 .875rem/1.35 var(--sans);
+  color: var(--ink); background: var(--surface); border: 1px solid var(--edge);
+  border-radius: var(--radius); cursor: pointer;
+}
+button svg { color: inherit }
+#theme { min-width: 44px; padding: .5em; color: var(--muted) }
+#theme[aria-pressed="true"] .lucide-moon, #theme[aria-pressed="false"] .lucide-sun { display: none }
+#theme { background: transparent; border-color: transparent }
+.brand { font: 680 1.125rem/1.25 var(--display); letter-spacing: -.025em }
+.brand .label { border-inline-start: 1px solid var(--edge); padding-inline-start: .65rem; letter-spacing: normal }
+.brand svg, .lead svg, nav [aria-current] svg { color: var(--accent) }
+header { padding-bottom: .5rem; border-bottom: 1px solid var(--strong-rule) }
+#sheet {
+  margin: 0; width: min(23rem, 96vw); max-width: none; height: 100dvh; max-height: none;
+  background: var(--rail); color: var(--ink); border: 0; border-right: 1px solid var(--edge);
+  padding: 1rem; overflow: auto; overscroll-behavior: contain; scroll-padding-block: 1rem;
+}
+#sheet::backdrop { background: rgb(12 13 15 / 40%) }
+#sheet[open] { display: flex; align-items: start }
+#sheet nav { width: 100%; padding-top: .5rem }
+#sheet nav strong { display: block; padding-inline-end: 3.25rem; min-height: 2.75rem; margin-bottom: .75rem }
+#close { position: absolute; right: 1rem; top: 1rem; width: 44px; padding: 0 }
+html:has(#sheet[open]) { overflow: hidden }
+nav { padding-block: 1rem .5rem }
+nav strong { display: block; margin-bottom: 1.5rem; font: 600 1.125rem/1.35 var(--display) }
+progress {
+  appearance: none; width: 100%; height: 4px; margin: .5rem 0 1rem; display: block;
+  border: 0; border-radius: 4px; overflow: hidden; background: var(--strong-rule);
+}
+[hidden] { display: none }
+progress::-webkit-progress-bar { background: var(--strong-rule) }
+progress::-webkit-progress-value { background: var(--accent) }
+progress::-moz-progress-bar { background: var(--accent) }
+nav ol { margin-top: .75rem; padding: 0; list-style: none; display: grid; gap: .375rem }
+nav a {
+  display: flex; align-items: baseline; gap: .75em; min-height: 44px;
+  padding: .7em .8em; font: 500 .9375rem/1.4 var(--sans); text-decoration: none;
+  color: var(--muted); border: 1px solid transparent; border-radius: var(--radius);
+  text-wrap: pretty; scroll-margin-block: .5rem;
+}
+nav a svg { align-self: center }
+nav [aria-current] {
+  color: var(--ink); background: var(--selected); border-color: var(--current-edge);
+  font-weight: 650;
+}
+nav [aria-current]::after {
+  content: ""; width: 6px; height: 6px; background: var(--accent); flex: none;
+  border-radius: 50%; align-self: center; margin-inline-start: auto;
+}
+@media (hover: hover) {
+  nav a:not([aria-current]):hover { color: var(--ink); background: var(--elevated) }
+  button:hover, #theme:hover { background: var(--elevated); color: var(--ink); border-color: var(--accent) }
+}
+button:active, nav a:active { background: var(--selected); border-color: var(--accent) }
+nav a:focus-visible { outline-offset: -2px; border-color: transparent }
+@media (forced-colors: active) {
+  nav [aria-current] { border-color: Highlight; text-decoration: underline }
+}
+.label, dt, footer { color: var(--muted); font: 500 .875rem/1.45 var(--sans) }
+section { padding-block: clamp(1.5rem, 4vw, 2.25rem); scroll-margin-top: .5rem }
+section + section, footer { border-top: 1px solid var(--rule) }
+h1, h2, h3, p, ol, ul, dl { margin: 0 }
+h1 {
+  font-size: clamp(2rem, 1.35rem + 2vw, 3.125rem); font-weight: 680; line-height: 1.12;
+  letter-spacing: -.032em; margin-bottom: 1.25rem;
+}
+h1, h2, h3, nav strong { font-family: var(--display); text-wrap: balance }
+h2 { font-size: clamp(1.375rem, 1.125rem + .8vw, 1.875rem); letter-spacing: -.022em; line-height: 1.25 }
+h3 { font-size: 1.1875rem; line-height: 1.35; letter-spacing: -.012em; margin-top: 1.5rem }
+p, ol, ul { margin-top: .8rem }
+main p, main li { max-width: 70ch }
+p, li, dd, th, td { text-wrap: pretty }
+ol, ul { padding-left: 1.5rem }
+main li + li { margin-top: .55rem }
+li::marker { color: var(--accent); font-weight: 700 }
+.meta, .highlights { display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; margin-bottom: 1.5rem;
+  border-bottom: 1px solid var(--rule); padding-bottom: 1.5rem }
+.meta div, .highlights div { flex: 1 1 8rem }
+.status dd { color: var(--amber) }
+dd { margin: .25rem 0 0; font-weight: 600; font-size: .9375rem; line-height: 1.45 }
+.lead {
+  display: flex; align-items: flex-start; gap: .8rem;
+  padding: clamp(1rem, 3vw, 1.25rem); background: var(--wash); border: 1px solid var(--edge);
+  font-size: clamp(1.0625rem, 1rem + .15vw, 1.125rem); margin: 1rem 0; border-radius: .75rem;
+}
+
+.lead p { margin: 0 }
+.lead svg { margin-top: .2em }
+.lead strong { color: var(--accent) }
+.badge {
+  display: inline-flex; gap: .45em; align-items: center; font: 600 .8125rem/1.4 var(--sans);
+  color: var(--amber); background: color-mix(in srgb, currentColor 7%, var(--surface));
+  border-radius: 2rem; padding: .2em .7em; border: 1px solid color-mix(in srgb, currentColor 45%, var(--surface));
+}
+.badge::before { content: ""; width: .5em; height: .5em; background: currentColor; border-radius: 50%; flex: none }
+.snippet { background: var(--code-bg); border: 1px solid var(--edge); border-radius: .75rem }
+.snippet figcaption { display: flex; align-items: center; gap: .5em; padding: .25rem .5rem .25rem 1rem;
+  border-bottom: 1px solid var(--strong-rule); min-height: 3rem; font-weight: 600; flex-wrap: wrap }
+.select-code { margin-inline-start: auto; border-color: transparent; background: transparent }
+.snippet pre { border: 0; margin: 0; background: transparent }
+@container (width < 24rem) {
+  .lead svg, .select-code svg { display: none }
+  .snippet figcaption { padding: .5rem }
+}
+.scroll {
+  overflow-x: auto; margin-top: 1.25rem; border: 1px solid var(--edge);
+  border-radius: var(--radius); background: var(--elevated);
+}
+table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 36rem; font-size: .9375rem; line-height: 1.5 }
+th, td { text-align: left; padding: .8rem; border-bottom: 1px solid var(--rule); vertical-align: top }
+thead { background: var(--subtle) }
+thead th { border-color: var(--strong-rule) }
+tbody tr:last-child > * { border-bottom: 0 }
+tbody th { width: 24% }
+.scroll:focus-visible { outline-offset: 2px }
+/* Markdown rendered as HTML */
+h4, h5, h6 { margin: 1.25rem 0 .5rem; line-height: 1.4; text-wrap: balance }
+h4 { font-size: 1.0625rem }
+h5, h6 { font-size: 1rem }
+h6, figcaption, .footnotes { color: var(--muted) }
+hr { border: 0; border-top: 1px solid var(--strong-rule); margin: 2rem 0 }
+mark { color: var(--ink); background: var(--selected) }
+figure, blockquote, pre { margin: 1.25rem 0 }
+img { max-width: 100%; height: auto }
+figcaption, .footnotes { font-size: .9rem }
+blockquote { border-inline-start: 3px solid var(--secondary); padding-inline-start: 1rem }
+code, kbd { font: .9em/1.5 var(--mono); color: var(--secondary); background: var(--code-bg);
+  border-radius: .25rem; padding: .1em .3em; box-decoration-break: clone }
+kbd { border: 1px solid var(--strong-rule) }
+pre {
+  overflow: auto; padding: 1rem; color: var(--ink); background: var(--code-bg);
+  border: 1px solid var(--edge); border-radius: var(--radius); font: .9375rem/1.6 var(--mono);
+  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; text-align: left;
+}
+pre code { font: inherit; color: inherit; padding: 0; background: none }
+.kw { color: var(--kw); font-weight: 600 }
+.str { color: var(--str) }
+.num { color: var(--num) }
+.fn { color: var(--fn) }
+.type { color: var(--type) }
+.attr { color: var(--attr) }
+.cmt { color: var(--cmt) }
+footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: 1rem 0 }
+footer a { display: inline-flex; align-items: center; min-height: 44px }
+@media screen {
+  .scroll { container-type: inline-size }
+  @container (width < 36rem) {
+    table { display: block; min-width: 0 }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%) }
+    tbody, tbody tr { display: block }
+    tbody tr { padding: .875rem }
+    tbody tr + tr { border-top: 1px solid var(--strong-rule) }
+    tbody th, tbody td { display: block; width: auto; padding: 0; border: 0 }
+    td[data-label] { margin-top: .5rem; display: flex; flex-wrap: wrap; gap: .15em .75em; justify-content: space-between }
+    td[data-label]::before { content: attr(data-label); content: attr(data-label) / ""; color: var(--muted) }
+  }
+  @container (min-width: 56rem) {
+    body { display: grid; grid-template-columns: 18rem minmax(0, 1fr) }
+    aside {
+      position: sticky; top: 0; height: 100dvh; overflow: auto; scroll-padding-block: .75rem;
+      padding: 1.25rem; border: 0; border-right: 1px solid var(--strong-rule);
+    }
+    nav { padding-top: 1.5rem }
+    section:first-child { padding-top: var(--gap) }
+    @media (max-height: 36rem) {
+      aside { padding-block: .75rem }
+      nav { padding-block: .75rem }
+      nav strong { margin-bottom: .5rem }
+    }
+  }
+  @container (width < 56rem) {
+    header { padding-bottom: 0; border: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      #sheet[open] { animation: reveal .18s ease-out }
+    }
+  }
+  @container (width < 24rem) {
+    .brand .label { display: none }
+  }
+  @container (width < 32rem) {
+    .meta, .highlights { gap: .875rem 1rem }
+    .meta { padding-bottom: 1.125rem; margin-bottom: 1.25rem }
+    .meta div, .highlights div { flex-basis: 7rem }
+    .meta .status { flex-basis: 100% }
+  }
+  @container (width < 19rem) {
+    #sheet nav strong { padding: 0; margin-top: 3rem }
+    header { gap: .25rem }
+    .brand svg, #menu svg, nav a svg, nav [aria-current]::after { display: none }
+    nav a { padding: .5em .375em }
+    main ol, main ul { padding-inline-start: 1.125em }
+    #menu { padding-inline: .5em }
+    .lead { padding: .75rem }
+    h1 { font-size: 1.625rem }
+    h2 { font-size: 1.25rem }
+  }
+}
+@keyframes reveal { from { opacity: .6; transform: translateX(-1rem) } }
+@media (prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto }
+}
+@media print {
+  :root, :root[data-theme] { color-scheme: light; --surface: white; --ink: black }
+  aside, #sheet, .skip, footer { display: none }
+  main { padding: 0 2px; font-size: 10.5pt; line-height: 1.4 }
+  main::before { content: attr(data-kind); color: var(--muted) }
+  @page { margin: 13mm }
+  section { padding-block: .75rem }
+  p, li { orphans: 3; widows: 3 }
+  h2 { font-size: 16pt }
+  h3 { margin-top: .75rem; font-size: 12pt }
+  p, ul, ol { margin-top: .4rem }
+  .meta, .scroll, .lead, pre { margin-block: .6rem }
+  .meta, .lead, pre { padding-block: .6rem }
+  main li + li { margin-top: .3rem }
+  .scroll, dl { break-inside: avoid }
+  h1 { font-size: 28pt }
+  h1, h2, h3 { break-after: avoid }
+  tr, .lead, li { break-inside: avoid }
+  .scroll, pre { overflow: visible; border-radius: 0 }
+  .scroll { border: 0 }
+  table, .snippet { border: 2.25pt solid var(--edge) }
+  .select-code, .lead svg, .snippet figcaption { display: none }
+  .snippet { margin-block: .5rem; border-radius: 0 }
+  pre { font-size: 9pt }
+  pre, figure, blockquote { break-inside: avoid }
+  table { min-width: 0; font-size: 9pt; table-layout: fixed }
+  th, td { padding: .4rem }
+}
+#risks tbody th { color: var(--rose) }
+#phases ol { list-style: none; padding: 0; border: 1px solid var(--edge); border-radius: .75rem }
+#phases ol > li { margin: 0; max-width: none }
+#phases ol > li + li { border-top: 1px solid var(--strong-rule) }
+summary {
+  display: flex; align-items: center; gap: .75rem; padding: 1rem; cursor: pointer;
+  font-weight: 650; list-style: none; border-radius: .75rem; flex-wrap: wrap;
+}
+summary::-webkit-details-marker { display: none }
+summary:hover { color: var(--accent) }
+summary > span:first-child { flex: 1 1 14rem }
+details[open] summary svg { transform: rotate(180deg) }
+.badge[data-state="Complete"] { color: var(--str) }
+.badge[data-state="Planned"] { color: var(--secondary) }
+.tasks { margin: 0; padding: 0 1rem 1rem; list-style: none }
+.tasks li { display: grid; grid-template-columns: 3.25em 1fr; gap: .5em }
+.tasks span { color: var(--muted); font-size: .875em; font-weight: 600; line-height: 1.85 }
+@media screen {
+  @container (width < 28rem) {
+    summary { display: grid; grid-template-columns: 1fr auto; gap: .5rem }
+    summary .badge { width: fit-content }
+    summary svg { grid-area: 1 / 2 }
+    .tasks li { display: block }
+    .tasks span, #files code { display: block; width: fit-content; max-width: 100% }
+    #files code { margin-bottom: .375rem }
+  }
+}
+@media print {
+  #phases ol { border: 0 }
+  summary { padding: .4rem 0; gap: .25rem }
+  summary svg { display: none }
+  .tasks { padding: 0 0 .4rem }
+  .tasks li + li { margin-top: .125rem }
+  details::details-content { content-visibility: visible }
+}
+</style>
+</head>
+<body id="top">
+<svg class="paper" aria-hidden="true" focusable="false"><defs><filter id="grain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency=".72" numOctaves="3" stitchTiles="stitch"></feTurbulence><feColorMatrix type="saturate" values="0"></feColorMatrix></filter><pattern id="paper" width="160" height="160" patternUnits="userSpaceOnUse"><rect width="160" height="160" filter="url(#grain)"></rect></pattern></defs><rect width="100%" height="100%" fill="url(#paper)"></rect></svg><a class="skip" href="#content">Skip to content</a>
+<aside>
+<header><span class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-book-open" aria-hidden="true"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg>Jarvis <span class="label">Plan</span></span>
+  <button hidden="" id="theme" aria-label="Dark theme" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-moon" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-sun" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg></button>
+  <button hidden="" id="menu" aria-expanded="false" aria-controls="sections" aria-haspopup="dialog"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-list" aria-hidden="true"><path d="M3 12h.01"></path><path d="M3 18h.01"></path><path d="M3 6h.01"></path><path d="M8 12h13"></path><path d="M8 18h13"></path><path d="M8 6h13"></path></svg> Sections</button>
+</header><dialog id="sheet" aria-label="Sections">
+  <button id="close" aria-label="Close sections"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button></dialog>
+<nav id="sections" aria-label="Sections"><strong>An offline reading list</strong><span class="label" id="index">Contents</span><progress hidden="" aria-label="Section progress"></progress>
+<ol>
+  <li><a href="#overview"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-target" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>Objective &amp; scope</a></li>
+  <li><a href="#design"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-layers" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"></path></svg>Architecture</a></li>
+  <li><a href="#phases"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-list-tree" aria-hidden="true"><path d="M21 12h-8"></path><path d="M21 6H8"></path><path d="M21 18h-8"></path><path d="M3 6v4c0 1.1.9 2 2 2h3"></path><path d="M3 10v6c0 1.1.9 2 2 2h3"></path></svg>Execution phases</a></li>
+  <li><a href="#files"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-files" aria-hidden="true"><path d="M20 7h-3a2 2 0 0 1-2-2V2"></path><path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z"></path><path d="M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8"></path></svg>Deliverables</a></li>
+  <li><a href="#risks"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-shield-alert" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>Risks</a></li>
+  <li><a href="#verification"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-clipboard-check" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="m9 14 2 2 4-4"></path></svg>Verification</a></li>
+  <li><a href="#decisions"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-help" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path></svg>Open decisions</a></li>
+</ol>
+</nav>
+</aside>
+<main id="content" tabindex="-1" data-kind="Implementation plan">
+
+<section tabindex="-1" id="overview" aria-labelledby="title">
+  <h1 id="title">An offline reading list</h1>
+<dl class="meta">
+  <div class="status"><dt>Status</dt><dd><span class="badge">In design</span></dd></div>
+  <div><dt>Target</dt><dd>First release</dd></div>
+  <div><dt>Owner</dt><dd>Reader team</dd></div>
+</dl>
+  <h2>Objective &amp; scope</h2>
+  <div class="lead"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-check" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>
+  <p><strong>Goal.</strong> Let readers save an article, close the app and reopen the complete text without a connection.</p></div>
+  <p><strong>In scope.</strong> Save plain text, show when it was captured and remove a saved copy on request.</p>
+  <p><strong>Non-goals.</strong> Image downloads, background refresh and sync between devices can wait until we know how readers use the list.</p>
+</section>
+
+<section tabindex="-1" id="design">
+  <h2>Architecture &amp; design decisions</h2>
+  <h3>Keep the index and text together</h3>
+  <p>Write the title, source, capture time and plain text in one local transaction. Show “Saved” only after the write succeeds. A failed refresh leaves the previous copy intact.</p>
+<figure class="snippet"><figcaption><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-braces" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"></path><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"></path></svg>TypeScript
+  <button hidden="" class="select-code"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-scan-text" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><path d="M7 8h8"></path><path d="M7 12h10"></path><path d="M7 16h6"></path></svg>Select code</button></figcaption>
+  <pre aria-label="TypeScript"><code class="language-typescript"><span class="kw">type</span> <span class="type">SavedArticle</span> = {
+  <span class="attr">title</span>: <span class="type">string</span>;
+  <span class="attr">source</span>: <span class="type">string</span>;
+  <span class="attr">capturedAtUTC</span>: <span class="type">string</span>;
+  <span class="attr">text</span>: <span class="type">string</span>;
+};</code></pre>
+</figure>
+  <h3>Read locally first</h3>
+  <p>Open the stored version immediately. A separate refresh action replaces it on success. Readers can always see the age of the copy.</p>
+</section>
+
+<section tabindex="-1" id="phases">
+  <h2>Phased execution plan</h2>
+<ol>
+  <li>
+<details open=""><summary><span>Define the record</span><span class="badge" data-state="Complete">Complete</span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></summary>
+<ul class="tasks">
+  <li><span>Done</span> Document required fields and the record key.</li>
+  <li><span>Done</span> Prepare short, long and empty article fixtures.</li>
+</ul>
+</details></li>
+  <li>
+<details open=""><summary><span>Build the save and read path</span><span class="badge" data-state="In progress">In progress</span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></summary>
+<ul class="tasks">
+  <li><span>Done</span> Read saved text after a restart.</li>
+  <li><span>To do</span> Connect the save control and surface write failures.</li>
+  <li><span>To do</span> Verify that removing a copy also removes its index entry.</li>
+</ul>
+</details></li>
+  <li>
+<details open=""><summary><span>Release to a trial group</span><span class="badge" data-state="Planned">Planned</span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></summary>
+<ul class="tasks">
+  <li><span>To do</span> Pass the offline checks below on both phone and desktop.</li>
+  <li><span>To do</span> Confirm that disabling new saves preserves existing copies.</li>
+</ul>
+</details></li>
+</ol>
+</section>
+
+<section tabindex="-1" id="files">
+  <h2>Deliverables &amp; file map</h2>
+<ul>
+  <li><code>reader/<wbr/>store.ts</code> Save, list and remove records in one local database.</li>
+  <li><code>reader/<wbr/>library.ts</code> Render the reading list, capture time and recovery actions.</li>
+  <li><code>tests/<wbr/>offline.<wbr/>spec.ts</code> Exercise restart, interrupted refresh and removal.</li>
+</ul>
+</section>
+
+<section tabindex="-1" id="risks">
+  <h2>Risks &amp; mitigations</h2>
+  <div class="scroll" tabindex="0" role="region" aria-label="Risks and mitigations">
+<table aria-label="Risks and mitigations">
+<thead>
+  <tr><th scope="col">Risk</th><th scope="col">Signal</th><th scope="col">Mitigation</th></tr>
+</thead>
+<tbody>
+  <tr><th scope="row">Full storage</th><td data-label="Signal">Write rejected</td><td data-label="Mitigation">Keep the last copy and offer to manage space.</td></tr>
+  <tr><th scope="row">Missing text</th><td data-label="Signal">Empty article body</td><td data-label="Mitigation">Reject the save and explain which content can be saved.</td></tr>
+  <tr><th scope="row">Stale article</th><td data-label="Signal">Source has changed</td><td data-label="Mitigation">Show the capture date and offer a manual refresh.</td></tr>
+</tbody>
+</table></div>
+</section>
+
+<section tabindex="-1" id="verification">
+  <h2>Verification &amp; acceptance criteria</h2>
+<ol>
+  <li>Save a long article. Restart offline and compare every paragraph to the fixture. Expect an exact match and zero network requests.</li>
+  <li>Interrupt a refresh during the write. Reopen the article and verify that the original text and date still match.</li>
+  <li>Remove a copy by keyboard. Restart and confirm the entry is absent and focus returns to the list.</li>
+</ol>
+</section>
+
+<section tabindex="-1" id="decisions">
+  <h2>Open decisions</h2>
+  <p><strong>How much storage should the list reserve?</strong> Before the trial, the reader team will measure the largest fixture on the smallest supported device and propose a limit.</p>
+</section>
+<footer>Jarvis / Implementation plan <a href="#top">Back to top</a>
+</footer>
+</main>
+<script>
+const root = document.documentElement;
+const theme = document.querySelector('#theme');
+const dark = matchMedia('(prefers-color-scheme: dark)');
+function syncTheme() {
+  const active = root.dataset.theme ? root.dataset.theme === 'dark' : dark.matches;
+  theme.setAttribute('aria-pressed', active);
+  theme.title = active ? 'Switch to light theme' : 'Switch to dark theme';
+}
+theme.onclick = () => {
+  root.dataset.theme = theme.getAttribute('aria-pressed') === 'true' ? 'light' : 'dark';
+  syncTheme();
+};
+dark.addEventListener('change', syncTheme);
+syncTheme();
+theme.hidden = false;
+
+const menu = document.querySelector('#menu');
+const nav = document.querySelector('nav');
+const rail = document.querySelector('aside');
+const links = [...nav.querySelectorAll('a')];
+const sections = links.map(link => document.getElementById(decodeURIComponent(link.hash.slice(1))));
+const index = document.querySelector('#index');
+const progress = nav.querySelector('progress');
+progress.max = links.length;
+progress.hidden = false;
+
+const sheet = document.querySelector('#sheet');
+const closeButton = document.querySelector('#close');
+function closeSheet() {
+  sheet.close();
+  menu.setAttribute('aria-expanded', 'false');
+}
+menu.onclick = () => {
+  sheet.showModal();
+  menu.setAttribute('aria-expanded', 'true');
+  closeButton.focus();
+};
+sheet.oncancel = closeSheet;
+sheet.onclick = event => {
+  if (event.clientX > sheet.getBoundingClientRect().right) closeSheet();
+};
+closeButton.onclick = closeSheet;
+nav.onclick = event => {
+  if (sheet.open && event.target.closest('a') && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    closeSheet();
+  }
+};
+for (const button of document.querySelectorAll('.select-code')) {
+  button.hidden = false;
+  button.onclick = () => {
+    const code = button.closest('figure').querySelector('code');
+    window.getSelection().selectAllChildren(code);
+  };
+}
+
+function revealCurrent(link) {
+  if (!menu.hidden || rail.contains(document.activeElement)) return;
+  const {top, bottom} = link.getBoundingClientRect();
+  if (top < 8 || bottom > rail.clientHeight - 8) {
+    rail.scrollTop += top - Math.max(8, (rail.clientHeight - (bottom - top)) / 2);
+  }
+}
+
+function track() {
+  const atEnd = scrollY > 0 && innerHeight + scrollY >= root.scrollHeight - 2;
+  let i = sections.findLastIndex(section => section.getBoundingClientRect().top <= innerHeight * .25);
+  if (atEnd) {
+    const target = sections.indexOf(document.querySelector(':target')?.closest('section'));
+    i = target >= 0 && sections[target].getBoundingClientRect().top >= -2 ? target : links.length - 1;
+  }
+  i = Math.max(0, i);
+  if (links[i].hasAttribute('aria-current')) return;
+  nav.querySelector('[aria-current]')?.removeAttribute('aria-current');
+  links[i].setAttribute('aria-current', 'location');
+  progress.value = i + 1;
+  index.textContent = 'Section ' + (i + 1) + ' of ' + links.length;
+  requestAnimationFrame(() => revealCurrent(links[i]));
+}
+
+// Follow the CSS layout, including when only the reader's font size changes.
+let sidebar;
+function layout() {
+  const wide = getComputedStyle(rail).position === 'sticky';
+  if (wide !== sidebar) {
+    sidebar = wide;
+    const focused = document.activeElement;
+    menu.hidden = wide;
+    if (sheet.open) closeSheet();
+    (wide ? rail : sheet).append(nav);
+    if (!wide && nav.contains(focused)) menu.focus();
+    if (wide && (focused === menu || sheet.contains(focused) || nav.contains(focused))) {
+      (nav.querySelector('[aria-current]') || links[0]).focus();
+    }
+  }
+  track();
+  if (wide) revealCurrent(nav.querySelector('[aria-current]'));
+}
+const size = new ResizeObserver(layout);
+size.observe(rail);
+size.observe(document.querySelector('main'));
+layout();
+let frame;
+function schedule() {
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(track);
+}
+addEventListener('scroll', schedule);
+addEventListener('resize', schedule);
+addEventListener('hashchange', schedule);
+</script>
+</body>
+</html>

@@ -45,5 +45,9 @@ order and focus. Respect the system setting for reduced motion.
 
 Use movement only to explain a change. Respect prefers-reduced-motion and provide a
 way through every interaction without animation or hover.
+- [[site_manage]] For detailed research reports or implementation plans, start from the
+  shipped one-page sidebar starter template with
+  `site_manage(action="template", template="report" | "plan")` so artifacts stay
+  consistently designed without reinventing layout chrome.
 - [[browser_preview,browser_act]] Use the rendered-ui guide to check the built page with
   browser_preview and browser_act. Compare the results to the original request.

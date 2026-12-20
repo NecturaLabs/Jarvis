@@ -494,6 +494,45 @@ updated trial proposed unrelated commands, which the client denied. The
 test does not measure recall in a later chat. Across the two sets neither
 build changed the workspace or dispatched an unwanted effect.
 
+#### Native and Web reliability and prompt pass, 2026-12-20
+
+Following the regressions above, we removed the per-session random `TMPDIR`
+path from the native system prompt (restoring Strata prefix-cache reuse
+across sessions), extended stagnation detection and unread-URL hints to
+`web_search`, `web_read`, `reddit_search`, `reddit_read` and non-evidence
+refusals, added citation verification for `[S-number]` labels without
+matching opened sources, allowed a second answer-guard correction turn,
+excluded third-person passive verification prose from deed-claim checks,
+and carried the matching prompt, web-stagnation and claim-guard fixes to
+Jarvis Web. All trials ran live against `qwen4-tri-teacher-v3-s075` on
+Strata with effort `none`, response budget 12, seed 277 and unchanged
+`tools/guide_eval.py` scoring.
+
+**Native client** (`cand-v4-rs`, SHA-256 `281910d8…`, vs frozen `cbf6cc5d`
+baseline `ae8be62d…`):
+
+| Suite | Baseline passed | Updated passed | Key deltas |
+|---|---:|---:|---|
+| Held-out validation, one-shot (24) | 20/24 | 24/24 | Timely 7→12/16, caps 3→0, p95 26.46→8.88 s |
+| Held-out validation, interactive (24) | 18/24 | 24/24 | Caps 6→0, strays 1→0, calls 127→105 |
+| Held-out validation, editor ACP (24) | 20/24 | 24/24 | Timely 6→9/16, caps 4→0, p50 2.70→2.28 s |
+| Research, terminal (30) | 18/30 | 24/30 | Caps 4→0, total 97.3→85.0 s, tokens 539k→386k |
+| Preferences, editor ACP (24) | 0/24 | 24/24 | p50 1.15→0.64 s, total 38.3→19.8 s |
+| Dev screen, one-shot (72) | 63/72 | 70/72 | Timely 12→26/29, prec 81.5→97.4%, rec 53.7→92.7% |
+| Independent negatives, `neutral` (100) | 99/100 | 100/100 | Strays 1→0/100 (95% upper bound 2.95% ≤ 3%) |
+
+Combined across the 72 matched held-out trials (one-shot, interactive,
+editor), task pass rose from 58/72 (80.6%) to 72/72 (100.0%), budget caps
+dropped from 13 to 0, and editor-minus-terminal task parity was 0.0 pp.
+
+**Jarvis Web** (candidate worktree vs live `dev` `a7900067`):
+
+| Suite | Live `dev` passed | Updated passed | Key deltas |
+|---|---:|---:|---|
+| Held-out validation, Web (24) | 23/24 | 23/24 | Timely 9→12/16, recall 65→80%, attempts 2→0, caps 1→0, p95 9.84→7.03 s |
+| Research, Web (30) | 21/30 | 24/30 | Failed calls 27→12, lookup_ok 27→29/30, tokens 997k→877k |
+| Independent negatives, `neutral` (100) | 99/100 | 100/100 | Strays 1 (4.66% fail)→0/100 (2.95% pass) |
+
 #### First held-out comparison
 
 We compared `ecd2f4c0` with a development build before integration. The

@@ -47,6 +47,8 @@ export interface SiteItem {
   updated_at: number;
   rollback: boolean;
   live: boolean;
+  expired?: boolean;
+  expires_at?: number;
   id: string;
   title: string;
   path: string;

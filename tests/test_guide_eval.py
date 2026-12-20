@@ -1266,3 +1266,36 @@ def test_negative_gate_requires_independent_pairs_and_the_same_binary() -> None:
     assert not guide_eval.negatives({"RA": arms["RA"][:90], "RG": arms["RG"][:90]}, recipe)[
         "passed"
     ]
+
+
+def test_auxiliary_disconnect_does_not_poison_main_trial() -> None:
+    models = {"data": [{"id": "m", "context_length": 4096, "status": {"value": "loaded"}}]}
+    trial = guide_bench.Trial(
+        httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={}))),
+        models,
+        channel="interactive",
+    )
+    handler_cls = guide_bench.handler(trial, "ticket")
+    inst: Any = object.__new__(handler_cls)
+
+    def _noop(*_a: object, **_kw: object) -> None:
+        return None
+
+    inst.send_response = _noop
+    inst.send_header = _noop
+    inst.end_headers = _noop
+
+    class BrokenWriter:
+        @staticmethod
+        def write(_data: bytes) -> int:
+            raise BrokenPipeError
+
+        @staticmethod
+        def flush() -> None:
+            pass
+
+    inst.wfile = BrokenWriter()
+    inst.reply(httpx.Response(200, json={"ok": True}), auxiliary=True)
+    assert not trial.infrastructure
+    inst.reply(httpx.Response(200, json={"ok": True}), auxiliary=False)
+    assert trial.infrastructure == "client disconnected"
