@@ -821,11 +821,11 @@ impl Runtime {
                 rejected_batch &= result["started"] != true
                     && result["dispatched"] != true
                     && result["uncertain"] != true
-                    && (matches!(
+                    && result["ok"] != true
+                    && matches!(
                         result["reason"].as_str(),
-                        Some("duplicate" | "repeated" | "invalid_arguments")
-                    ) || matches!(name, "write_file" | "read_guide" | "calculate")
-                        && result["reason"] == "invalid");
+                        Some("duplicate" | "repeated" | "invalid_arguments" | "invalid")
+                    );
                 guard.observe(name, &args, &result);
                 let ok = result["ok"] == true;
                 if ok && tools::lookup(name).is_some_and(|s| s["effect"] == true) {
@@ -975,6 +975,10 @@ impl Runtime {
     ) -> Result<Value> {
         if (t.denied || self.local.edit_denied()) && Turn::blocked_after_denial(name) {
             return Ok(denial("edit_denied"));
+        }
+        // A batch can still contain calls from before the last failed search.
+        if t.search_exhausted(name) {
+            return Ok(denial("search_retries_exhausted"));
         }
         if name == "use_tools" {
             t.loaded.extend(
@@ -1135,7 +1139,9 @@ impl Runtime {
                 return Ok(json!({"ok":false,"started":false,"reason":"challenge",
                     "text":"This page required browser verification. Use a different source."}));
             }
-            let result = self.gateway.execute(name, args, cancel);
+            let result = self
+                .gateway
+                .read_with_search_filter(args, cancel, |tool| !t.search_exhausted(tool));
             if result["reason"] == "challenge" {
                 t.challenges.insert(address);
             }
@@ -1401,6 +1407,7 @@ struct Turn {
     stop: Option<String>,
     inspection_only: bool,
     rejected_batches: u8,
+    blocked_searches: HashMap<String, u8>,
 }
 
 fn picture_message(words: &str, pictures: &[String]) -> Value {
@@ -1546,6 +1553,14 @@ impl Turn {
     }
     fn observe(&mut self, name: &str, result: &Value, fresh: bool, last: bool) {
         self.note_progress(name, result["ok"] == true, fresh);
+        if fresh && matches!(name, "web_search" | "reddit_search") {
+            if result["ok"] == true {
+                self.blocked_searches.remove(name);
+            } else if result["reason"] == "blocked" && result["dispatched"] == true {
+                let count = self.blocked_searches.entry(name.to_owned()).or_default();
+                *count = count.saturating_add(1);
+            }
+        }
         if name == "run_command" && result["ends"] == true && result["ok"] != true {
             if result["reason"] == "shell_check" && self.pending > 0 && !last {
                 self.inspection_only = true;
@@ -1555,11 +1570,15 @@ impl Turn {
             }
         }
     }
+    fn search_exhausted(&self, name: &str) -> bool {
+        self.blocked_searches.get(name).is_some_and(|n| *n >= 3)
+    }
     fn report_only(&self) -> bool {
         self.rejected_batches >= 3
     }
     fn steered(&mut self) {
         self.rejected_batches = 0;
+        self.blocked_searches.clear();
         self.edit_requested = None;
     }
     fn vetoed(&self, name: &str) -> bool {
@@ -1577,7 +1596,10 @@ impl Turn {
             || name.starts_with("reddit_")
     }
     fn offered(&self, name: &str) -> bool {
-        if self.vetoed(name) || self.denied && Self::blocked_after_denial(name) {
+        if self.search_exhausted(name)
+            || self.vetoed(name)
+            || self.denied && Self::blocked_after_denial(name)
+        {
             return false;
         }
         !self.inspection_only

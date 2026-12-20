@@ -392,3 +392,28 @@ fn steering_resets_scope_without_resetting_a_real_denial() {
     assert!(!turn.offered("write_file"));
     assert!(!turn.offered("run_command"));
 }
+
+#[test]
+fn blocked_searches_stop_without_blocking_independent_work() {
+    let mut turn = Turn::default();
+    let blocked = json!({"ok":false,"reason":"blocked","dispatched":true});
+    for _ in 0..2 {
+        turn.observe("web_search", &blocked, true, false);
+    }
+    assert!(turn.offered("web_search"));
+    turn.observe("web_search", &json!({"ok":true}), true, false);
+    for _ in 0..2 {
+        turn.observe("web_search", &blocked, true, false);
+    }
+    assert!(turn.offered("web_search"));
+    turn.observe("web_search", &blocked, true, false);
+    assert!(!turn.offered("web_search"));
+    assert!(turn.offered("read_file"));
+    assert!(turn.offered("web_read"));
+    assert!(!turn.report_only());
+    turn.steered();
+    assert!(turn.offered("web_search"));
+    turn.denied = true;
+    turn.steered();
+    assert!(!turn.offered("web_search"));
+}

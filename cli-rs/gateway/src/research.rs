@@ -90,7 +90,13 @@ impl Gateway {
         Ok(result)
     }
 
-    pub(crate) fn lookup(&self, name: &str, args: &Value, cancel: &AtomicBool) -> Result<Value> {
+    pub(crate) fn lookup(
+        &self,
+        name: &str,
+        args: &Value,
+        cancel: &AtomicBool,
+        available: &dyn Fn(&str) -> bool,
+    ) -> Result<Value> {
         let route = match name {
             "web_search" => SEARCH,
             "reddit_search" => "/gateway/v1/reddit/search",
@@ -113,7 +119,10 @@ impl Gateway {
             result["reference"] = json!(address.split(['?', '#']).next().unwrap_or_default());
             return Ok(result);
         }
-        if result["reason"] == "challenge" || self.disabled.contains("web_search") {
+        if !available("web_search")
+            || result["reason"] == "challenge"
+            || self.disabled.contains("web_search")
+        {
             return Ok(result);
         }
         let Some((host, path)) = public_parts(address) else {
@@ -123,7 +132,8 @@ impl Gateway {
         if matches!(
             host.as_str(),
             "reddit.com" | "old.reddit.com" | "www.reddit.com" | "m.reddit.com"
-        ) && !self.disabled.contains("reddit_search")
+        ) && available("reddit_search")
+            && !self.disabled.contains("reddit_search")
             && let Some(parts) = REDDIT.captures(path)
             && [
                 "Could not complete the web lookup.",

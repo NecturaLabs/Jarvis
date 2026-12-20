@@ -1841,3 +1841,130 @@ fn consecutive_invalid_calculations_end_with_a_report() {
     }
     assert!(requests[3]["tools"].is_null());
 }
+
+#[test]
+fn three_missing_folders_end_with_a_report() {
+    let (_tmp, mut client, socket) = fixture();
+    let missing = |path: &str| call("list_files", json!({"path":path}));
+    let peer = serve(
+        socket,
+        vec![
+            missing("one"),
+            missing("two"),
+            missing("three"),
+            json!({"role":"assistant","content":"I could not locate the requested folder."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Locate the project samples."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let receipts = data["tool_outcomes"].as_array().unwrap();
+    assert_eq!(receipts.len(), 3);
+    for receipt in receipts {
+        assert_eq!(receipt["reason"], "invalid");
+        assert_eq!(receipt["started"], false);
+    }
+    assert!(requests[3]["tools"].is_null());
+}
+
+#[test]
+fn exhausted_search_is_not_restarted_by_page_fallback() {
+    let (_tmp, mut client, socket) = fixture();
+    let mut batch = call("web_search", json!({"query":"first"}));
+    for (n, query) in ["second", "third", "fourth"].iter().enumerate() {
+        let mut extra = call("web_search", json!({"query":query}));
+        extra["tool_calls"][0]["id"] = json!(format!("other_{n}"));
+        batch["tool_calls"]
+            .as_array_mut()
+            .unwrap()
+            .push(extra["tool_calls"][0].clone());
+    }
+    let peer = serve(
+        socket,
+        vec![
+            batch,
+            json!({}),
+            json!({}),
+            json!({}),
+            call("web_read", json!({"url":"https://example.org/blog"})),
+            json!({"ok":false,"text":"This page has no readable text."}),
+            json!({"role":"assistant","content":"Search was blocked and the page had no readable text."}),
+        ],
+    );
+    let output = client
+        .args([
+            "--agent",
+            "-p",
+            "Search for recent posts and check https://example.org/blog",
+        ])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    assert_eq!(
+        requests.iter().filter(|r| r["query"].is_string()).count(),
+        3
+    );
+    let offered = requests[4]["tools"].as_array().unwrap();
+    assert!(offered.iter().any(|s| s["function"]["name"] == "web_read"));
+    assert!(
+        !offered
+            .iter()
+            .any(|s| s["function"]["name"] == "web_search")
+    );
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let receipts = data["tool_outcomes"].as_array().unwrap();
+    assert_eq!(receipts[3]["reason"], "search_retries_exhausted");
+    assert_eq!(receipts[3]["started"], false);
+    assert_eq!(receipts[4]["op"], "web_read");
+}
+
+#[test]
+fn exhausted_reddit_search_preserves_unrelated_page_fallback() {
+    let (_tmp, mut client, socket) = fixture();
+    let search = |q: &str| call("reddit_search", json!({"query":q}));
+    let peer = serve(
+        socket,
+        vec![
+            search("first"),
+            json!({}),
+            search("second"),
+            json!({}),
+            search("third"),
+            json!({}),
+            call(
+                "web_read",
+                json!({"url":"https://www.reddit.com/r/example/"}),
+            ),
+            json!({"ok":false,"text":"This page has no readable text."}),
+            call("web_read", json!({"url":"https://example.org/blog"})),
+            json!({"ok":false,"text":"This page has no readable text."}),
+            json!({"ok":true,"text":"1. News\n   https://example.org/blog/news\n   Latest update."}),
+            json!({"role":"assistant","content":"The blog returned snippets. Reddit was unavailable."}),
+        ],
+    );
+    let output = client
+        .args([
+            "--agent",
+            "-p",
+            "Check Reddit and the blog for recent posts.",
+        ])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    assert!(requests.iter().any(|r| {
+        r["query"]
+            .as_str()
+            .is_some_and(|q| q.starts_with("site:example.org/blog"))
+    }));
+    assert_eq!(
+        requests.iter().filter(|r| r["query"].is_string()).count(),
+        4
+    );
+    let messages = requests.last().unwrap()["messages"].to_string();
+    assert!(messages.contains("Indexed search snippets only."));
+    assert!(messages.contains("Latest update."));
+    assert!(output.status.success());
+}

@@ -464,13 +464,19 @@ Native missed the median latency target.
 | No guide required, 180 | 1.52 → 1.45 | 0.87 → 0.94 |
 | Simple answers within that group, 144 | 1.60 → 1.57 | 0.79 → 0.90 |
 
+For simple answers, native p95 rose from 2.52 to 4.33 seconds and Web
+p95 fell from 4.32 to 4.29. On tasks requiring guides, native p95 fell
+from 7.56 to 7.28 seconds and Web p95 rose from 5.32 to 7.20.
+
 Web made 8 then 12 scope checks. Its reported token totals rose from
 7.66 to 8.42 million including cached input of 6.93 and 7.67 million.
 Native used 4.78 and 4.83 million, including 4.34 and 4.35 million cached.
 The Web fixture put the workspace under the synthetic home. The model used
 the resulting home-relative path in 3 baseline and 25 candidate trials.
-In 14 candidate trials the next model input included a path rejection. This
-confounds timing and denial counts. Later trials mount a fresh `/workspace`.
+The model saw path rejections in 3 baseline and 24 candidate trials.
+The candidate had 16 rejections while listing or searching in 14 trials
+and 10 more while reading files in 10 other trials. This affects both
+timing and denial counts. Later trials mount a fresh `/workspace`.
 
 Of 100 unrelated questions, Web proposed guides on 14 at baseline and
 17 with the candidate. Both revisions proposed no tools beyond the answer

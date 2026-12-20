@@ -58,6 +58,26 @@ impl Gateway {
     /// Execute one already authorized, schema-validated remote operation.
     /// Outside content is returned verbatim with its origin for the agent to delimit.
     pub fn execute(&mut self, name: &str, args: &Value, cancel: &AtomicBool) -> Value {
+        self.execute_inner(name, args, cancel, &|_| true)
+    }
+
+    /// Restrict optional searches after a failed page read. Disabled tools stay disabled.
+    pub fn read_with_search_filter(
+        &mut self,
+        args: &Value,
+        cancel: &AtomicBool,
+        available: impl Fn(&str) -> bool,
+    ) -> Value {
+        self.execute_inner("web_read", args, cancel, &available)
+    }
+
+    fn execute_inner(
+        &mut self,
+        name: &str,
+        args: &Value,
+        cancel: &AtomicBool,
+        available: &dyn Fn(&str) -> bool,
+    ) -> Value {
         let origin = if name.starts_with("spotify_") {
             "spotify"
         } else if name.starts_with("web_") || name.starts_with("reddit_") {
@@ -86,7 +106,7 @@ impl Gateway {
         } else {
             match name {
                 "web_search" | "web_read" | "reddit_search" | "reddit_read" => {
-                    self.lookup(name, args, cancel)
+                    self.lookup(name, args, cancel, available)
                 }
                 "workspace_list" | "workspace_read" | "workspace_write" | "workspace_delete"
                 | "artifact_create" | "artifact_update" | "artifact_list" | "artifact_delete" => {
