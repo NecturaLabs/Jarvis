@@ -750,3 +750,109 @@ def test_waiting_steer_blocks_the_final_change(tmp_path: Path) -> None:
         assert steering.left() == ("Draft only.",)
         assert not steering.add("More")
         assert not turn.site
+
+
+def test_chat_management_preserves_url_and_checks_access_after_each_change(tmp_path: Path) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner, srv.page() as guest:
+        account = srv.store.session(srv.owner_cookie)
+        assert account
+        root = srv.workspaces.mount(account.profile)
+        folder = root / "example"
+        folder.mkdir()
+        index = folder / "index.html"
+        index.write_text("first")
+        row = owner.post("/api/sites/create", json={"path": "example"}).json()["site"]
+        url = row["url"]
+        relay = srv.site.chat.hosting
+        assert relay
+
+        def apply(action: str, **data: object) -> WebTurn:
+            turn = WebTurn(run_id=action)
+            turn.sites = relay.inventory(account.profile, turn)
+            turn.site_change = {
+                "action": action,
+                "id": row["id"],
+                "revision": turn.sites[0]["revision"],
+                **data,
+            }
+            text = relay.finish(turn, account.profile, "Done.", lambda: False)
+            if action == "stop":
+                assert "Hosting stopped" in text
+            else:
+                assert srv.origin + url in text
+                assert turn.site["url"] == url
+            return turn
+
+        assert apply("public").site["visibility"] == "public"
+        assert guest.get(url).text == "first"
+        index.write_text("second")
+        assert (
+            apply("build", path="example", build=fingerprint(collect(root, "example"))).site[
+                "revision"
+            ]
+            == 3
+        )
+        assert guest.get(url).text == "second"
+        assert apply("private").site["visibility"] == "private"
+        assert guest.get(url).status_code == 404
+        assert apply("rollback").site["visibility"] == "private"
+        assert owner.get(url).text == "first"
+        assert not apply("stop").site
+        assert owner.get(url).status_code == 404
+        assert index.read_text() == "second"
+
+
+def test_failed_or_ambiguous_relay_has_no_receipt_or_effect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner:
+        account = srv.store.session(srv.owner_cookie)
+        other = srv.store.session(srv.other_cookie)
+        assert account
+        assert other
+        folder = srv.workspaces.mount(account.profile) / "site"
+        folder.mkdir()
+        (folder / "index.html").write_text("ok")
+        row = owner.post("/api/sites/create", json={"path": "site"}).json()["site"]
+        relay = srv.site.chat.hosting
+        assert relay
+        rows = relay.inventory(account.profile)
+        target = {"id": row["id"], "revision": row["revision"]}
+        for proposal in (
+            {"action": "stop"},
+            {"action": "rollback", **target},
+            {"action": "build", "path": "other", "build": "unknown", **target},
+            {"action": "private", **target, "revision": 0},
+            {"action": "unknown", **target},
+            {"action": "rename", "title": "   ", **target},
+        ):
+            turn = WebTurn(sites=rows, site_change=dict[str, object](proposal))
+            assert "Open site" not in relay.finish(turn, account.profile, "", lambda: False)
+            assert not turn.site
+        blocked = WebTurn(sites=rows, site_change={"action": "public", **target})
+        assert "no change" in relay.finish(blocked, other.profile, "", lambda: False)
+        blocked.todos = [{"status": "pending", "text": "One more check"}]
+        assert "remain open" in relay.finish(blocked, account.profile, "", lambda: False)
+        blocked.todos = []
+        monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
+        assert "no change" in relay.finish(blocked, account.profile, "", lambda: False)
+        assert not blocked.site
+        assert relay.inventory(account.profile) == rows
+        assert owner.post("/api/sites/update", json={"action": "release", **target}).is_error
+        assert owner.get(row["url"]).text == "ok"
+
+
+def test_frozen_site_keeps_inventory_if_the_account_storage_limit_is_reached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SiteStore(tmp_path / "sites.sqlite3")
+    old = store.create(
+        profile="user", title="Demo", rel="dist", files={"index.html": b"a"}, visibility="private"
+    )
+    monkeypatch.setattr("jarvis_host.webchat.site_store.MAX_STORAGE", 2)
+    with pytest.raises(SiteError, match="storage is full"):
+        store.update(old.site_id, files={"index.html": b"new"})
+    with pytest.raises(SiteError, match="nonempty"):
+        store.update(old.site_id, files={"index.html": b""})
+    assert store.asset(old, "index.html") == b"a"
+    assert store.list_for("user") == (old,)

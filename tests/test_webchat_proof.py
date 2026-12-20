@@ -1161,3 +1161,47 @@ def test_rejected_document_tool_does_not_block_a_verified_html_edit(tmp_path: Pa
         page = Observation("visible", Origin.WEB, build="b" * 64)
         _invoke(turn, _result("browser_preview", page), path="demo")
         assert turn.preview_ready("demo")
+
+
+def test_site_inventory_and_explicit_target_management(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    row = {"id": "a" * 32, "path": "demo", "title": "Garden", "revision": 1}
+    tools = SiteTools(turn, [row])
+    assert json.loads(tools.run({"action": "list"}).text) == [row]
+    assert json.loads(tools.run({"action": "inspect", "id": row["id"]}).text) == row
+    with pytest.raises(OperationRefusedError, match="matching site"):
+        tools.run({"action": "inspect", "id": "b" * 32})
+    change = {"action": "rename", "id": row["id"]}
+    with pytest.raises(OperationRefusedError, match="direct user"):
+        tools.run(change)
+    turn.change_check = lambda _: "CHANGE"
+    turn.task.update(words="Rename Garden to Spring.", scope="CHANGE", site="rename")
+    with request_scope(foreign=False, words=turn.task["words"]):
+        with pytest.raises(OperationRefusedError, match="title"):
+            tools.run(change)
+        assert tools.run({**change, "title": "Spring"}).ok
+    assert tools.finish() == {**change, "title": "Spring", "revision": 1}
+
+
+def test_staged_existing_build_needs_the_same_bytes_and_the_same_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    index = folder / "index.html"
+    index.write_text("one")
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    row = {"id": "a" * 32, "path": "demo", "title": "Garden", "revision": 1}
+    tools = SiteTools(turn, [row])
+    change = {"action": "build", "id": row["id"]}
+    page = Observation("visible", Origin.WEB, build="a" * 64)
+    _invoke(turn, _result("browser_preview", page), path="demo")
+    turn.task.update(words="Update Garden.", scope="CHANGE", site="build")
+    with request_scope(foreign=False, words=turn.task["words"]):
+        with pytest.raises(OperationRefusedError, match="own output"):
+            tools.run({**change, "path": "other"})
+        assert tools.run(change).ok
+        assert tools.finish()["revision"] == 1
+        index.write_text("changed since verification")
+        assert not tools.finish()
+        with pytest.raises(OperationRefusedError, match="Open the final build"):
+            tools.run(change)

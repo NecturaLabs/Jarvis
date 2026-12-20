@@ -33,8 +33,9 @@ from jarvis_host.notes import NotesStore
 from jarvis_host.pc.files import FileOps
 from jarvis_host.web.browser import Browser
 from jarvis_host.web.browserops import BrowserOps
+from jarvis_host.web.found import Found
 from jarvis_host.web.inspection import Observation
-from jarvis_host.webchat import sandbox, shell, worker
+from jarvis_host.webchat import download, sandbox, shell, worker
 from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.steps import OperationSteps
@@ -2743,3 +2744,64 @@ def test_expired_preview_reopens_for_observation_but_never_replays_an_action(
         assert opened == ["web", "demo", "demo"]
     finally:
         tools.reset()
+
+
+@pytest.mark.parametrize("problem", ["missing", "redirect", "cancelled", "http", "invalid"])
+def test_workspace_download_failure_leaves_no_partial_file_or_account_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
+) -> None:
+    url = "https://example.org/start"
+    contacted: list[str] = []
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        assert "cookie" not in req.headers
+        contacted.append(str(req.url))
+        if problem == "redirect":
+            return httpx.Response(302, headers={"location": "/again", "set-cookie": "demo=one"})
+        return httpx.Response(404 if problem == "http" else 200, content=b"test")
+
+    monkeypatch.setattr(
+        "jarvis.web.guard.public_client", lambda: httpx.Client(transport=httpx.MockTransport(reply))
+    )
+    found = Found()
+    op = download.operation(tmp_path, found)
+    dest = tmp_path / "example.txt"
+    attempt: dict[str, object] = {"path": str(dest), "url": url}
+    if problem == "missing":
+        attempt = {"path": "example.txt", "result": 5}
+    if problem == "invalid":
+        attempt["result"] = 1
+    with pytest.raises(OperationError):
+        op.run(attempt)
+    with (
+        request_scope(
+            foreign=False, words=f"Download {url}", cancelled=lambda: problem == "cancelled"
+        ),
+        pytest.raises(OperationError),
+    ):
+        op.run(attempt)
+    assert not dest.exists()
+    assert bool(contacted) == (problem in {"redirect", "http"})
+
+
+def test_numbered_public_download_handles_a_redirect_and_an_absolute_destination(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://example.org/start"
+
+    def reply(req: httpx.Request) -> httpx.Response:
+        assert "cookie" not in req.headers
+        if req.url.path == "/start":
+            return httpx.Response(302, headers={"location": "/sample", "set-cookie": "demo=one"})
+        return httpx.Response(200, content=b"example")
+
+    monkeypatch.setattr(
+        "jarvis.web.guard.public_client", lambda: httpx.Client(transport=httpx.MockTransport(reply))
+    )
+    found = Found()
+    found.listed.items[1] = url
+    op = download.operation(tmp_path, found)
+    dest = tmp_path / "example.txt"
+    with request_scope(foreign=False, words="Download the first result."):
+        assert op.run({"path": str(dest), "result": 1}).ok
+    assert dest.read_bytes() == b"example"
