@@ -1,4 +1,4 @@
-# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/c34f6009a3eebb22dea6e0aa86fc779a2ce274cd
+# GPL-3.0-or-later source: https://github.com/NecturaLabs/Jarvis/tree/42244d745b75852e532e9d8460e0b75fa1da9d05
 $ErrorActionPreference = 'Stop'
 $target = switch ((Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture) {
     9 { 'x86_64-pc-windows-msvc' }
