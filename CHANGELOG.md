@@ -50,8 +50,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   and sizes. Memory puts search and saved instructions together. Speak replies
   moved to Speech, where unsaved voice choices survive a change of tab.
 - Owners can open Whitelist and Usage from the top navigation. Whitelist
-  shows a searchable list of people. Expand a row to copy IDs or review access
-  before revoking it. CLI & ACP walks through installation and first sign-in.
+  shows a searchable list of people. Expand a row to see available timestamps,
+  copy IDs or review access before revoking it. CLI & ACP walks through installation and first sign-in.
 
 - In Jarvis Web, Files can filter a folder, sort by name, size or date and switch between
   list and grid. Markdown opens in Preview. The tab reuses previews for matching file revisions.

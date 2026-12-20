@@ -32,10 +32,10 @@ function ApprovalId({ approval, name }: { approval: AccessApproval; name: string
     }
   };
   return (
-    <div className="grid min-w-0 gap-1">
+    <div className="approval-id min-w-0">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 items-center gap-2">
-        <code title={approval.id} className="min-w-0 select-all text-sm tabular-nums wrap-anywhere">
+      <div className="flex min-w-0 items-center gap-1">
+        <code title={approval.id} className="min-w-0 select-all text-xs tabular-nums wrap-anywhere">
           {approval.provider === "google" && approval.id.length > 22
             ? `${approval.id.slice(0, 10)}…${approval.id.slice(-6)}` : approval.id}
         </code>
@@ -44,7 +44,7 @@ function ApprovalId({ approval, name }: { approval: AccessApproval; name: string
           {result === "copied" ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
         </button>
       </div>
-      <div className="grid min-w-0 gap-1">
+      <div className={result === "blocked" ? "col-span-full grid min-w-0 gap-1" : "sr-only"}>
         {result === "blocked" && <input ref={value} readOnly value={approval.id} aria-label={label}
           className="jarvis-field min-h-10 w-full min-w-0 rounded-lg border px-2.5 font-mono text-sm text-foreground"
           onFocus={event => event.target.select()} />}
@@ -85,6 +85,11 @@ export function AccessRow({ entry, recentLabels, now, busy, onRemove }: {
   const account = entry.label || remembered;
   const name = account || `${PROVIDER_NAME[entry.provider]} ${entry.active ? "account" : "invite"} · …${entry.id.slice(-4)}`;
   const methods = entry.linked_providers?.length ? entry.linked_providers : approvals.map(a => a.provider);
+  const dates: [string, number | null][] = [["Invited", entry.invited_at]];
+  if (entry.active) {
+    dates.push(["Joined", entry.joined_at], ["Last seen", entry.last_seen_at]);
+    if (entry.last_activity_at) dates.push([entry.last_activity || "Last activity", entry.last_activity_at]);
+  }
   const access = entry.owner ? "Owner" : entry.active ? "Active" : "Pending";
   const collapse = () => {
     setConfirming(false);
@@ -136,26 +141,25 @@ export function AccessRow({ entry, recentLabels, now, busy, onRemove }: {
         <ChevronDown className="size-4 justify-self-end text-muted-foreground" aria-hidden="true" />
       </button>
       {expanded && (
-        <div id={id} className="grid min-w-0 grid-cols-1 gap-4 rounded-xl bg-subtle px-4 py-4 mb-3">
-          <dl className="person-dates grid gap-x-5 gap-y-2 text-sm tabular-nums">
-            {([["Invited", entry.invited_at], ["Joined", entry.joined_at], ["Last seen", entry.last_seen_at],
-              [entry.last_activity || "Last activity", entry.last_activity_at]] as const).map(([label, date], index) => (
+        <div id={id} className="person-details" data-pending={!entry.active || undefined}>
+          <dl className="person-dates text-sm tabular-nums">
+            {dates.map(([label, date], index) => (
               <div key={index} className="min-w-0">
                 <dt className="text-xs text-muted-foreground wrap-anywhere">{label}</dt>
-                <dd className="mt-0.5"><Stamp at={date} empty={entry.active || !index ? "Unknown" : "Not yet"} /></dd>
+                <dd><Stamp at={date} empty="Unknown" /></dd>
               </div>
             ))}
           </dl>
-          <div className="person-ids grid min-w-0 gap-x-5">
+          <div className="person-ids">
             {approvals.map(a => <ApprovalId key={a.provider + a.id} approval={a} name={name} />)}
           </div>
-          {!entry.owner && <div className="person-review flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+          {!entry.owner && <div className="person-review flex flex-wrap items-center justify-end gap-2" data-confirming={confirming || undefined}>
             {confirming && <p role="alert" className="min-w-0 flex-1 basis-72 text-sm wrap-anywhere">
               Revoke access for <strong>{name}</strong>? This removes {approvals.length > 1 ? "all linked approvals" : "the approval"}
               {entry.active ? " and ends all sessions." : "."}
             </p>}
-            <Button type="button" ref={remove} variant={confirming ? "destructive" : "destructive-outline"}
-              className="min-h-10 pointer-coarse:min-h-11" disabled={busy}
+            <Button type="button" ref={remove} variant={confirming ? "destructive" : "ghost"}
+              className="min-h-9 px-2.5 pointer-coarse:min-h-11" disabled={busy}
               onClick={() => {
                 if (confirming) void onRemove(entry, name).then(ok => { if (ok) setConfirming(false); });
                 else setConfirming(true);

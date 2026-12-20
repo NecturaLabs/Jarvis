@@ -97,7 +97,8 @@ On a phone, look for the shield at the top of the screen. Bookmark `?view=whitel
 to return to the page. Choose **Add person** to approve a Google email or Discord ID.
 
 Search by name or ID, or filter by active and pending accounts. Expand a row to see
-the invitation, first sign-in, last visit and activity times or to copy an approval ID.
+the invitation and available sign-in and activity times, or copy an approval ID.
+Pending invites show the invitation time until the person signs in.
 Review the account before revoking access, including when you enter the email for a
 pending invite.
 A person is listed once however they are let in: a Google email and a Discord ID whose sign-ins
