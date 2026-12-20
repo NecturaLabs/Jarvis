@@ -178,7 +178,7 @@ export function ComposerAction({ busy, empty, label, onStop, onSend }: {
   return (
     <Button variant={stop ? "destructive" : "default"} size="icon-touch"
       aria-label={stop ? "Stop reply" : label} title={stop ? "Stop reply (Esc)" : label}
-      className="rounded-full md:size-9.5" onClick={stop ? onStop : onSend}>
+      className="rounded-full" onClick={stop ? onStop : onSend}>
       {stop ? <Square className="size-3.5 fill-current" aria-hidden="true" />
         : <ArrowUp className="size-5" aria-hidden="true" />}
     </Button>
@@ -297,7 +297,7 @@ export const MessageRow = React.memo(function MessageRow({
   if (msg.role === "user") {
     return (
       <li className="flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
-        <div className="min-w-0 rounded-[1.25rem] border border-user-bubble-border bg-user-bubble px-3.5 py-2 md:rounded-2xl md:px-4 md:py-3 text-[0.96rem] leading-relaxed text-foreground">
+        <div className="min-w-0 rounded-[1.25rem] border border-user-bubble-border bg-user-bubble px-3.5 py-2 text-[0.96rem] leading-relaxed text-foreground">
           <span className="sr-only">You: </span>
           {msg.thumbs?.length ? (
             <div className="mb-2 flex flex-wrap gap-2">
@@ -839,7 +839,7 @@ export function ChatView({
   React.useLayoutEffect(() => {
     const box = inputRef.current;
     const row = box?.parentElement;
-    if (!box || !row || !isMobileLayout) return;
+    if (!box || !row) return;
     const fit = () => {
       row.removeAttribute("data-expanded");
       if (!box.value) return;
@@ -1004,10 +1004,7 @@ export function ChatView({
             }}
             data-dragging={dragOver || undefined}
             dir={inputDir}
-            className={cn(
-              "composer-field grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-2xl border px-3 py-2 shadow-field transition-[border-color,box-shadow,background-color] duration-150 sm:ps-3.5 sm:pe-2",
-              isCenteredEmpty ? "sm:py-2.5 md:ps-4 md:pe-2.5" : "sm:py-2",
-            )}
+            className="composer-field chat-composer grid grid-cols-[minmax(0,1fr)] gap-1.5 border shadow-field"
           >
             {pendingImages.length > 0 ? (
               <div className="flex flex-wrap gap-2 pb-0.5">
@@ -1089,7 +1086,7 @@ export function ChatView({
                   lineBreak.current = false;
                   window.setTimeout(() => setSlashDismissed(true), 120);
                 }}
-                className="composer-textarea min-w-0 flex-[1_1_10rem] max-h-[24dvh] resize-none overflow-y-auto border-0 bg-transparent text-base leading-snug text-foreground placeholder:text-muted-foreground focus:outline-none md:text-[0.95rem] md:leading-normal"
+                className="composer-textarea min-w-0 flex-[1_1_10rem] max-h-[24dvh] resize-none overflow-y-auto border-0 bg-transparent text-base leading-snug text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
 
               <input
@@ -1257,7 +1254,7 @@ export function ChatView({
             <ol
               ref={messageListRef}
               aria-label="Messages"
-              className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-3.5 p-0 pb-3 md:gap-7 md:pt-2"
+              className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-3.5 p-0 pb-3 md:pt-2"
             >
               {messages.slice(start).map((msg, i) => (
                 <MessageRow

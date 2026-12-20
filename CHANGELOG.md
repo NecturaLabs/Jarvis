@@ -8,8 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- On phones, tinted bubbles on the right distinguish your messages from replies in neutral
-  bubbles on the left. Keyboard focus underlines the effort label after you close Chat options.
+- Jarvis Web shows your messages in tinted bubbles on the right and replies in neutral
+  bubbles on the left. Long drafts expand above the controls
+  without moving Send on any screen size.
+  On phones, keyboard focus underlines the effort label after you close Chat options.
+- **Compact** and **New chat** in the context panel now have visible borders and backgrounds.
 
 - The guide benchmark can pair terminal, one-shot and editor trials on the
   same tasks. It records first checked text and separates time spent on
@@ -17,8 +20,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The desktop Web header keeps workspace tabs on one row. Account limits
   remain in **Usage** after the removal of the status button.
 - On phones, switch tabs from the side menu during a conversation. Owners
-  can find **Whitelist** and **Usage** at the bottom. Longer drafts expand
-  above the round buttons without moving Send.
+  can find **Whitelist** and **Usage** at the bottom.
 - Web keeps a prioritized steer tied to the browser session that issued it.
   After a restart, Send now authorizes just the selected restored message.
 - New Web chats open with one greeting based on local time. On phones, tap

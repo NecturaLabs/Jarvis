@@ -725,7 +725,7 @@ header: copy and playback are icon buttons at its bottom left, after its text. T
 finished and the measured speed in tokens per second, for example `9:20 PM · 91.2 TPS`.
 Hover over the time for the full date and elapsed time. Saved replies show only the figures
 recorded for that reply.
-On phones, your prompts appear in tinted bubbles on the right and replies in neutral bubbles on the left.
+Your prompts appear in tinted bubbles on the right and replies in neutral bubbles on the left.
 Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
 date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
 saved before send times were kept show only the button. The thinking and timing lines read in the
@@ -968,7 +968,7 @@ chat carries on under the current settings.
 **Chat**, **Memory** and **Speech** appear on every profile. Profiles with a workspace
 also have **Files** and **Sites**. Find **Artifacts** inside **Files**. On phones, the tabs move from
 the bottom bar into the side menu when you open a conversation. The menu also holds recent
-chats and account controls. When a draft wraps, it fills the width above the buttons. Tap the name and effort level below it, such as **Jarvis High**, to open **Chat options**. Tap the conversation
+chats and account controls. When a draft wraps on a phone, tap the name and effort level below it, such as **Jarvis High**, to open **Chat options**. Tap the conversation
 title to read it in full. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
@@ -991,7 +991,8 @@ does while replying (**Steer** to add to the reply by default, or **Queue** to s
 **Time format** for messages, file changes, sites and refresh times (**12-hour**, `4:54 PM`, by default, or **24-hour**,
 `16:54`), higher contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
 **Browser notifications** for replies that finish in a background tab. While a prompt runs, the
-browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text. The **+** button on the left attaches
+browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text.
+When a draft wraps, it fills the width above the buttons. Desktop keeps the effort and voice controls on the bottom row. The **+** button on the left attaches
 an image when the model supports images. On the right, choose effort, **Dictate** or
 **Start voice**. Press Enter or the Send key on the phone keyboard to send a message.
 Shift+Enter inserts a new line.
