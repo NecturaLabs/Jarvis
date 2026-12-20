@@ -141,11 +141,7 @@ class Limits:
         return cls(_budgets(cfg.chat), _budgets(cfg.coding.chat), shell_s)
 
     def worker_s(self) -> float:
-        """Return how long a worker may run: the longest it can work in each mode, plus a margin.
-
-        A request that starts in normal mode may be moved to coding mode, which begins anew with
-        its own time, so the two add up.
-        """
+        """Bound the single Web turn by its longest configured budget and cleanup margin."""
         day = 86_400.0
 
         def longest(budgets: dict[str, float | int | str | None], *names: str) -> float:
@@ -156,8 +152,10 @@ class Limits:
             )
 
         return (
-            longest(self.chat, "max_seconds", "thorough_seconds")
-            + longest(self.coding, "max_seconds")
+            max(
+                longest(self.chat, "max_seconds", "thorough_seconds"),
+                longest(self.coding, "max_seconds"),
+            )
             + WORKER_MARGIN_S
         )
 
@@ -211,8 +209,7 @@ class Sandbox:
         the request, so no copy of them is written where the sandbox can reach before the
         agent's transcript keeps one. `effort` is the thinking effort the request starts at
         ("" for the config's). Words added to `steering` while it runs go to the worker as they
-        come; `steered` hears how many the agent has taken. The request starts in the chat's mode
-        (`web_turn.mode`), which the worker reports when the model switches it; `mode` hears that.
+        come. `steered` hears how many the agent has taken.
         The worker asks `turns` for the model before each model call and gives it back after
         (None: it has the model whenever it asks); `model_wait` hears when the request waits long
         for one. `context`, `compacted`, `todos` and `checkpoint` hear what the worker reports of
@@ -242,11 +239,11 @@ class Sandbox:
                 **({"summary": prior} if prior is not None else {}),
                 "words": words,
                 "shell": True,
+                "sites": web_turn.sites if web_turn else [],
                 "spotify": self.spotify_client_id,
                 "search_url": self.search_url,
                 "web_state": web_turn.previous if web_turn is not None else "",
                 "web_owner": web_turn is not None and web_turn.web_owner,
-                "mode": web_turn.mode if web_turn is not None else "normal",
                 "session": session,
                 "run_id": web_turn.run_id if web_turn else "",
                 "recovering": web_turn is not None and web_turn.recovering,
@@ -552,6 +549,9 @@ def clean_step(raw: object) -> dict[str, object] | None:
     return clean
 
 
+MAX_SITE_CHANGE = 4096
+
+
 def _long_event(event: dict[str, object]) -> bool:
     """Whether an event may be longer than `MAX_EVENT`: a picture, a checkpoint or a reply."""
     keys = set(event)
@@ -716,6 +716,9 @@ class WorkerEvents:
                 self.web_turn.summary = summary
         if self.stats is not None:
             self.stats.update(clean_stats(event.get("stats")))
+        change = event.get("site_change")
+        if self.web_turn and isinstance(change, dict) and len(json.dumps(change)) < MAX_SITE_CHANGE:
+            self.web_turn.site_change = change
         return str(event["done"])
 
     def _step(self, raw: object) -> None:

@@ -753,7 +753,7 @@ export function WhitelistDialog({
                         ? "tester@example.com"
                         : "Discord user ID (e.g. 123456789012345678)"
                     }
-                    className="text-field min-h-10 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
+                    className="jarvis-field min-h-10 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
                   />
                   <Button type="submit" disabled={submitting || !account.trim()} className="min-h-10 shrink-0">
                     <Plus className="size-4" aria-hidden="true" />
@@ -1121,7 +1121,7 @@ export function WhitelistDialog({
                           if (revokeHint) setRevokeHint("");
                         }}
                         placeholder="name@example.com"
-                        className="text-field min-h-10 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-9 sm:text-xs"
+                        className="jarvis-field min-h-10 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-9 sm:text-xs"
                       />
                       <Button
                         type="submit"
@@ -1522,7 +1522,7 @@ export function ProfileSettingsDialog({
                     if (status.tone === "ok") setStatus({ text: "", tone: "" });
                   }}
                   dir="auto"
-                  className="text-field min-h-24 w-full resize-y rounded-lg border px-3 py-2 text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
+                  className="jarvis-field min-h-24 w-full resize-y rounded-lg border px-3 py-2 text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
                 />
               </div>
 
@@ -2114,7 +2114,7 @@ export function RenameFileDialog({
               spellCheck={false}
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              className="text-field min-h-10 w-full rounded-lg border px-3 font-mono text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
+              className="jarvis-field min-h-10 w-full rounded-lg border px-3 font-mono text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
             />
           </div>
           {errorText ? (

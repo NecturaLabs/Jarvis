@@ -3,11 +3,8 @@ import type { EffortLevel } from "@/types";
 /** Least to most thinking, as the server's `chat.thinking` takes them. */
 export const EFFORT_LEVELS: readonly EffortLevel[] = ["none", "low", "medium", "high"];
 
-/**
- * Where a new chat starts. Chosen by measurement on the running model (docs/models.md, "Thinking
- * in the web chat", 2026-12-08); each chat then keeps its own choice.
- */
-export const DEFAULT_EFFORT: EffortLevel = "low";
+/** Existing chats keep their saved choice. */
+export const DEFAULT_EFFORT: EffortLevel = "high";
 
 export const EFFORT_LABELS: Record<EffortLevel, string> = {
   none: "Off",

@@ -169,7 +169,7 @@ The same device credentials protect the following routes under `/gateway/v1/`.
 In Files, use Upload to add a PDF, DOCX or XLSX file of up to 16 MiB to the
 current folder. Uploads go to your server workspace, count toward the upload
 limit and never replace an existing file. Use Ask Jarvis on the file to request
-a separate edited copy. Download it from Files. Both chat modes can make
+a separate edited copy. Download it from Files. Jarvis can make
 simple forms and change fields. The same [format limits](reference/chat.md#local-document-copies)
 apply as in the CLI. PDF pattern removal requires the host's Poppler tools.
 Review the copy for missed values before sharing. Tool cards omit the document
@@ -182,9 +182,39 @@ and share artifacts as `private`, `public` (`/a/<id>`), or per-artifact `whiteli
 user IDs). Whitelisted visitors authenticate through an isolated view-only sign-in (`/artifact-auth/…`)
 kept separate from `access.sqlite3` and Jarvis web chat approval.
 
-Each sandboxed account also has a **Sites** view backed by `sites.sqlite3` in the web chat state directory.
-Owners can host a workspace folder as a link, then share it as `public` (`/sites/<id>/`) or private.
+Jarvis can save an artifact in parts. The complete text must fit in 256 KiB of UTF-8.
+An interrupted upload leaves the previous copy intact.
 
+### Hosted sites
+
+Ask Jarvis to build a website. The reply includes a private **Open site** link after
+verification. Only you can open it while signed in. To share with anyone who has the link,
+request public sharing or choose **Make public** in **Sites**. A review or code sample
+does not create a site. A draft stays in Files.
+
+Ask for changes by title or folder. Visitors keep the last release while Jarvis works.
+A completed, verified build replaces it at the same address and keeps its audience.
+Ask for a draft if you want to decide when to update the link. You can also choose a
+folder in **Files** or **Sites**, then select the output folder containing `index.html`.
+Use relative links and local assets. Bundle server-dependent features separately.
+The internal preview and its screenshots are private to the worker.
+
+**Manage site** lets you rename the site, change visibility, update from Files,
+restore the preceding release or stop hosting. Restore keeps the current audience.
+Stopping breaks the link and keeps your source files. If a release fails, check
+the folder and its entry page, then retry. Refresh before changing an outdated row.
+
+The server stores the current and preceding releases in `sites.sqlite3`. It copies
+linked static assets and embeds dependencies so sandboxed pages can load without
+access to account cookies. The limits are 1,000 files, 20 MiB per source file,
+64 MiB per build and 256 MiB of retained builds per account. Each HTML page served
+counts as a visit. Visits reset at midnight UTC. All bytes served count toward
+the hosting account’s hourly download allowance.
+
+Existing links retain their IDs and audiences. The service snapshots an older folder
+when it first serves or inventories the site. Incompatible folders need an explicit
+update from Files. Set `JARVIS_DISABLE_SITE_RELEASES=1` to suspend new releases and
+public sharing while retaining access, rollback, privacy and stop controls.
 
 ## Profiles and tools
 
@@ -197,25 +227,20 @@ admitted links, post IDs, and image IDs with that chat, not with the whole profi
 messages do not get permission to open just because they appear in the conversation. Jarvis still
 checks the destination before every fetch.
 
-Jarvis moves a chat into coding mode by itself when a request is programming work, and back once the
-conversation has moved off it ([ADR 0051](adr/0051-webchat-switches-coding-mode-itself.md)); there is no
-switch to set. A new chat starts in normal mode, and each chat keeps its own: the header shows a **Coding**
-mark while the open chat is in it. `[coding.chat] auto = false` keeps every chat in normal mode. Coding
-mode adds the programming prompt and a larger reasoning and
-tool budget, and verifies code with available lint, type, build, test, and preview checks before
-finalizing output. It uses the same loaded model. You can ask either mode to run an existing
-script in your isolated workspace. Authorizing the script allows its workspace outputs, not
-separate file edits. For script-only requests and turns that start in normal mode, Bash runs without
-network access after reading workspace files or command output; commands proposed from that output
-keep write access. Directory listings
-and silent successful commands report only structural metadata, so they do not trigger this limit.
-The intent check interprets the request; it is not exact-command authentication. Use
-`read-only` or `no workspace writes` in your request if the command must not write.
-Commands have limits for time (300 seconds by default;
-`--command-seconds` sets it, 1 to 3600), output and memory. A command is refused when the request
-itself read outside text before it (a web page, search results, a picture); what earlier requests of
-the chat read does not count. In isolated workspace chat, automatic recall leaves out memories
-saved while reading outside text. Explicit memory search still returns them as outside text.
+Every Web chat has one workspace and one set of tools, including older conversations.
+The effort you choose applies throughout the chat. Ask for a review to leave files
+alone, or request an implementation to include related edits, tests and rebuilds.
+Running an existing script allows its workspace outputs. Request separate edits if
+you need those too. Explicit limits such as “no workspace writes” still apply.
+The worker checks what you requested. Material it reads cannot grant permission.
+
+Commands run for up to 300 seconds by default (`--command-seconds`, 1 to 3600).
+After research, file reads or command output, Jarvis can still run local checks
+and builds. Commands using outside content lose network access. To bring a public
+file into the workspace, Jarvis can download a supplied URL or a search result
+to a new file. Automatic recall omits memories saved while reading outside text.
+Explicit memory search returns them as outside text.
+
 Proxy-aware commands such as curl can use public HTTP and HTTPS through a per-command proxy,
 with a shared 128 MiB transfer limit across its connections. The command has its own network
 namespace and the proxy refuses private, loopback and LAN destinations. Commands, and Jarvis in
@@ -232,7 +257,7 @@ last from one command to the next, and before a command runs, at most every 10 m
 clears whatever went unused for a day and then the oldest while it holds more than 2 GiB. The
 Files tab, edits and downloads leave it out.
 
-If the host has [REA](configuration.md#rea) installed, ask Jarvis in Coding mode
+If the host has [REA](configuration.md#rea) installed, ask Jarvis
 to inspect a build in your workspace. Jarvis mounts REA read-only and runs it
 in the same sandbox as other Bash commands.
 
@@ -240,7 +265,7 @@ Bubblewrap, the systemd user manager, mkfs.ext4 and fuse2fs are required for iso
 When agent-browser and Chromium are installed, each request can use a headless browser with a
 fresh temporary profile. Pass `--agent-browser` if the executable is outside the service's
 PATH. Public browsing (`browser_open` and `browser_screenshot`) is read-only under Jarvis's web
-destination checks and closes when the turn ends; in Coding mode, `browser_preview` and
+destination checks and closes when the turn ends. Local tools `browser_preview` and
 `browser_act` can also open and interact with local HTML/CSS/JS builds inside `/workspace`.
 
 Questions, plans, ideas and reviews stay in chat unless you request a change or a saved
@@ -251,13 +276,12 @@ A separate guide covers testing the rendered page when preview controls are avai
 
 With listing and search enabled, use `search_files` in `inventory` mode with path `.`
 for a bounded recursive list of searchable files. A partial inventory can omit matches.
-A switch to Coding carries short excerpts as file data. The worker can reuse complete
+The worker can reuse complete
 reads in the same request. Restarting a worker requires fresh reads and a new preview.
 
-Run short build and test commands before opening the static preview. A command that
-exceeds 8 KiB of output stops. For a verbose build, redirect its output to a scratch file,
-save the exit status, print a short tail and exit with that status. Closing stdout early
-does not end the time limit or disable Stop.
+Jarvis keeps the beginning and end of verbose command output within an 8 KiB
+display budget. It continues to drain output up to the 64 MiB safety limit.
+Closing stdout early does not end the time limit or disable Stop.
 
 Open the output directory, including its assets. The worker checks the files against a
 manifest on every request. The folder can contain up to 10,000 entries and 128 MiB of
@@ -269,9 +293,8 @@ wheel deltas, a viewport size, reload or an observation. A check compares the re
 condition with page geometry, focus or dialog state. Page errors and failed resources appear
 with the observation. A passing command proves only its exit status. A page load cannot
 establish that a control works or that a backend accepted a transaction. A screenshot alone
-does not establish that the model inspected the picture. After outside research or a preview,
-a blocked rebuild and any remaining failures belong in the reply. A new user request can
-run the build and repeat those checks.
+does not establish that the model inspected the picture. After a repair, Jarvis can rebuild and repeat checks in the same request.
+The reply should identify any checks still missing or failing.
 
 The manifest identifies the served bytes. An external rebuild and a successful worker
 command provide separate evidence. Observations include a bounded sample of visible labels
@@ -315,8 +338,8 @@ mark. Use Download for other formats. The Files tab also supports revision-check
 All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
 in a delivered page of the current file. Appending, replacing or deleting an existing file still
 requires a complete read. When the model first proposes a write or
-command, the worker checks the request with the same model. The model returns a scope label only;
-the check cannot use workspace tools and does not see file contents or web results. It uses a
+command, the worker checks the request with the same model. The model identifies the permitted actions, named project and any explicit request for sharing.
+The check cannot use workspace tools and does not see file contents or web results. It uses a
 temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
 action. Each check counts toward usage. An incomplete intent check blocks the action. A diagnostic follow-up can run without writes
 or network access, unless the request rules out commands.
@@ -468,10 +491,10 @@ private whenever its work holds such text. A follow-up therefore answers from a 
 request read instead of searching and reading it again; the remembered conversation's room
 (`[chat] memory_tokens`) leaves out the oldest work first, as everywhere.
 
-The worker's time limit follows the longest budget the request may reach (`[chat]`
-`max_seconds` and `thorough_seconds`, then `[coding.chat]` `max_seconds`, which a request moved
-into coding mode begins anew) plus two minutes. The same `[chat]` and `[coding.chat]` budgets that
-the desktop uses apply to every profile; the profile's own copy of them is ignored.
+The server sets a single worker deadline using the longest of `[chat]`’s
+`max_seconds` and `thorough_seconds` and `[coding.chat]`’s `max_seconds`, plus
+two minutes for cleanup. The worker uses long-task budgets for fields left at
+their chat defaults. The profile cannot change the server’s limits.
 
 ### Restarts
 
@@ -720,10 +743,8 @@ keyboard, open the panel with Enter, Space, Up or Down, set the level with the a
 End, and close it with Enter, Escape or Tab; a click on the button closes it too. On a phone the
 panel sits on the message box, as wide as the box; in a short window it leaves out the line on what
 the level does. It sets how hard Jarvis thinks at the start of each request in that chat, as
-`client.effort` does in the terminal, and Jarvis may still think harder on a hard request. In coding
-mode, the browser's default **Low** never downgrades coding mode below its own configured effort
-(**Medium**), while **Off** stays off and **High** raises it further. Each chat keeps its own effort,
-including one chosen while a reply runs; a new chat starts at **Low**, chosen by measurement (see
+`client.effort` does in the terminal, and Jarvis may still think harder on a hard request. Each chat keeps its own effort,
+including one chosen while a reply runs; a new chat starts at **High** (see
 [Thinking in the web chat](models.md#thinking-in-the-web-chat)). Long web chats keep their full
 unfolded history and persist cross-turn conversation summaries across workers so earlier turns are not
 truncated or re-summarized on every follow-up.
@@ -819,7 +840,7 @@ The browser interface adapts across phones (down to 320px width and short landsc
 tablets, and desktops: below 1024px the sidebar moves into a slide-over drawer so tablets avoid
 compressed multi-column layouts; below 768px the header tracks the active view, navigation moves
 to a compact four-tab bottom bar, empty chats dock the composer to the bottom above thumb-zone
-starter cards, **Chat options** in the header holds the spoken-reply switch and says when the chat is in coding mode,
+starter cards, **Chat options** in the header holds the spoken-reply switch,
 dialogs open as scrollable bottom sheets with sticky headers, and **Voices** uses
 a grouped audition-first list with a sticky save bar. Charts support tap-to-inspect tooltips and
 stacked legends on narrow viewports, while tables and diagrams scroll horizontally without

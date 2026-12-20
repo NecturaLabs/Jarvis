@@ -36,8 +36,8 @@ describe("waiting for a first model turn", () => {
     expect(play([{ type: "queued", place: 0 }]).queuedPlace).toBe(1);
   });
 
-  test("ping, mode and steered do not clear it", () => {
-    const state = play([{ type: "queued", place: 2 }, { type: "ping" }, { type: "mode", mode: "coding" }]);
+  test("ping and steered do not clear it", () => {
+    const state = play([{ type: "queued", place: 2 }, { type: "ping" }, { type: "steered", count: 1 }]);
     expect(state.queuedPlace).toBe(2);
   });
 });

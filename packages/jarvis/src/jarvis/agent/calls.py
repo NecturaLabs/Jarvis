@@ -260,7 +260,7 @@ class AgentCalls(AgentGate):
                 result.ok
                 and result.file_report
                 and result.origin is Origin.FILE
-                and name in {"list_dir", "search_files", READ_FILE}
+                and name in {"list_dir", "search_files", READ_FILE, "site_manage"}
                 and delivered == result.text
                 and result.look is None
             )

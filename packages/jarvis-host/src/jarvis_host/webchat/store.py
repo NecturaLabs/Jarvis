@@ -38,6 +38,7 @@ class Message(TypedDict):
     role: str
     content: str
     sent: NotRequired[int]  # a request's: when it was sent, Unix milliseconds
+    site: NotRequired[dict[str, object]]
     reply_images: NotRequired[list[ReplyImage]]
     steps: NotRequired[list[StepRow]]
     todos: NotRequired[list[dict[str, str]]]  # the todo list the reply ended with
@@ -97,10 +98,12 @@ _MEMORY = (
 )
 
 
-def _kept_turns(db: sqlite3.Connection, key: str) -> dict[int, dict[str, Any]]:
+def _kept_turns(
+    db: sqlite3.Connection, key: str, query: str = _MEMORY
+) -> dict[int, dict[str, Any]]:
     """Read the turn each reply's worker kept, by turn; a damaged one reads as none."""
     found: dict[int, dict[str, Any]] = {}
-    for seq, snapshot in db.execute(_MEMORY, (key,)):
+    for seq, snapshot in db.execute(query, (key,)):
         try:
             kept = json.loads(snapshot)
         except ValueError:
@@ -176,6 +179,10 @@ class Chats:
                         FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                     );
                     CREATE TABLE IF NOT EXISTS turn_todos (
+                        turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
+                        FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS turn_site (
                         turn INTEGER PRIMARY KEY, snapshot TEXT NOT NULL,
                         FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                     );
@@ -293,6 +300,16 @@ class Chats:
             images: dict[int, list[ReplyImage]] = {}
             activity: dict[int, list[StepRow]] = {}
             todos: dict[int, list[dict[str, str]]] = {}
+            sites = (
+                _kept_turns(
+                    db,
+                    key,
+                    "SELECT s.turn,s.snapshot FROM turn_site s "
+                    "JOIN turn t ON t.seq=s.turn WHERE t.chat=?",
+                )
+                if with_images
+                else {}
+            )
             sent: dict[int, int] = {}
             memory = _kept_turns(db, key) if with_memory else {}
             stopped = _stopped_turns(db, key)
@@ -322,6 +339,8 @@ class Chats:
                     answer["reply_images"] = images[seq]
                 if seq in activity:
                     answer["steps"] = activity[seq]
+                if seq in sites:
+                    answer["site"] = sites[seq]
                 if seq in todos:
                     answer["todos"] = todos[seq]
                 _mark(answer, memory.get(seq), stopped=seq in stopped)
@@ -502,7 +521,8 @@ class Chats:
         activity: str = "",
         effort: str = "",
         sent: int = 0,
-        mode: str = "normal",
+        mode: str = "",
+        site: dict[str, object] | None = None,
         todos: Sequence[dict[str, str]] = (),
         memory: dict[str, Any] | None = None,
         summary: dict[str, Any] | None = None,
@@ -518,8 +538,7 @@ class Chats:
         `stopped` marks a request the owner stopped: its reply is what it made before that.
 
         `effort`, the one the turn ran at, becomes the chat's thinking effort when it has none
-        yet: one chosen while the turn ran (`set_effort`) stays. `mode` is the one the turn ended
-        in, which the chat's next request starts in.
+        yet. Legacy imports may include `mode`. New Web requests ignore it.
         """
         with self._open() as db:
             db.execute(
@@ -542,11 +561,7 @@ class Chats:
                     "INSERT INTO chat_effort VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",
                     (key, effort),
                 )
-            db.execute(
-                "INSERT INTO chat_mode VALUES (?, ?) "
-                "ON CONFLICT(chat) DO UPDATE SET mode = excluded.mode",
-                (key, "coding" if mode == "coding" else "normal"),
-            )
+            _legacy_mode(db, key, mode)
             if (measured := _measured(context)) is not None:
                 db.execute(
                     "INSERT INTO chat_context VALUES (?, ?, ?) ON CONFLICT(chat) "
@@ -563,6 +578,7 @@ class Chats:
                 "INSERT INTO turn(chat, message, reply) VALUES (?, ?, ?)", (key, message, reply)
             ).lastrowid
             _keep_turn_extras(db, turn, activity=activity, todos=todos, sent=sent)
+            _save_site(db, turn, site, stopped=stopped)
             if stopped:
                 db.execute("INSERT INTO turn_stopped VALUES (?)", (turn,))
             if memory is not None:
@@ -617,6 +633,21 @@ def _stopped_turns(db: sqlite3.Connection, key: str) -> set[int]:
             (key,),
         )
     }
+
+
+def _legacy_mode(db: sqlite3.Connection, key: str, mode: str) -> None:
+    if mode:
+        db.execute(
+            "INSERT OR REPLACE INTO chat_mode VALUES (?,?)",
+            (key, "coding" if mode == "coding" else "normal"),
+        )
+
+
+def _save_site(
+    db: sqlite3.Connection, turn: int | None, site: dict[str, object] | None, *, stopped: bool
+) -> None:
+    if site and not stopped:
+        db.execute("INSERT INTO turn_site VALUES (?,?)", (turn, json.dumps(site)))
 
 
 def _keep_turn_extras(

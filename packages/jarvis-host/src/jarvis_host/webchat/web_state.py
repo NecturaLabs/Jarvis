@@ -141,7 +141,7 @@ class WebTurn:
     recovering: bool = False
     current: str | None = None
     web_owner: bool = False  # wording only; never part of the persisted link state
-    mode: str = "normal"  # the chat's mode: what the request starts in, then what it ended in
+    mode: str = "normal"  # Read legacy mode records without switching.
     images: list[Picture] = field(default_factory=list[Picture])
     steps: StepTrace = field(default_factory=StepTrace)
     todos: list[dict[str, str]] = field(
@@ -150,6 +150,9 @@ class WebTurn:
     memory: dict[str, Any] | None = None  # the turn the worker kept (`turn_memory`)
     prior_summary: dict[str, Any] | None = None  # persisted cross-turn summary loaded before turn
     summary: dict[str, Any] | None = None  # updated cross-turn summary from the worker
+    sites: list[dict[str, object]] = field(default_factory=list)
+    site: dict[str, object] = field(default_factory=dict)
+    site_change: dict[str, object] = field(default_factory=dict)
     partial: str = ""  # the reply as far as it was written: kept when the request is stopped
 
 

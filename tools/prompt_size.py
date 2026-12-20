@@ -224,6 +224,7 @@ def web_sizes(base: config.Config, *, everything: bool = True) -> list[Sizes]:
             offering_everything() if everything else contextlib.nullcontext(),
             mock.patch.object(config, "load", return_value=base),
             mock.patch.object(worker, "web_files", return_value=settings),
+            mock.patch.object(app.TranscriptSearch, "index", return_value=app.Index()),
         ):
             model = StrataModel(
                 config.ModelConfig(base_url="http://127.0.0.1:9999/v1", model="fixture"),
@@ -231,6 +232,7 @@ def web_sizes(base: config.Config, *, everything: bool = True) -> list[Sizes]:
                 transport=httpx.MockTransport(reply),
             )
             for mode in ("normal", "coding"):
+                # Compare legacy entry flags with identical, empty history on each call.
                 captured.clear()
                 worker.answer(model, [], "Hello", lambda _: None, mode=mode, workspace_shell=True)
                 body = captured[0]

@@ -74,6 +74,7 @@ interface FilesViewProps {
   onRequestRename: (file: WorkspaceFileData) => void;
   onUploadDocument: (body: Awaited<ReturnType<typeof documentUpload>>) => Promise<void>;
   onSaveFile: (file: WorkspaceFileData, content: string) => Promise<void>;
+  onHost?: (path: string) => void;
   onAskJarvis: (path: string) => void;
   onOpenLightbox: (state: LightboxState) => void;
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
@@ -99,6 +100,7 @@ export function FilesView({
   onRequestRename,
   onUploadDocument,
   onSaveFile,
+  onHost,
   onAskJarvis,
   onOpenLightbox,
   onExpandVisual,
@@ -618,6 +620,7 @@ export function FilesView({
                       ) : null}
                     </button>
 
+                    {isDir && onHost && <button type="button" className="min-h-11 min-w-11 px-2 text-sm hover:bg-hover" onClick={() => guardUnsaved(() => onHost(entry.path))}>Host</button>}
                     <button
                       type="button"
                       title={isDir ? `Download ${entry.name}.zip` : `Download ${entry.name}`}

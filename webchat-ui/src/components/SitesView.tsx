@@ -1,335 +1,263 @@
 import * as React from "react";
-import {
-  Check,
-  Copy,
-  ExternalLink,
-  Globe,
-  Lock,
-  Plus,
-  RotateCw,
-  Trash2,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { API } from "@/lib/api";
-import { cn } from "@/lib/utils";
-import type { SiteItem, SiteVisibility } from "@/types";
+import { Copy, ExternalLink, Globe, Lock, Plus, RotateCw } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { API, call, formatBytes } from "@/lib/api";
+import type { SiteItem, SiteReceipt, SiteVisibility, WorkspaceDirData } from "@/types";
 
 interface SitesViewProps {
   api: (path: string, body?: unknown) => Promise<Response>;
+  initialPath?: string;
+  selected?: string;
+  onEdit?: (path: string) => void;
 }
 
-const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const field = "jarvis-field w-full min-w-0 rounded-lg border px-3 min-h-11 text-base";
+const reason = (e: unknown) => e instanceof Error ? e.message : "Could not reach Sites.";
 
-function fullUrl(site: SiteItem): string {
-  return `${API || window.location.origin}${site.url}`;
-}
-
-export function SitesView({ api }: SitesViewProps) {
-  const [items, setItems] = React.useState<SiteItem[]>([]);
-  const [loadingList, setLoadingList] = React.useState(true);
-  const [listError, setListError] = React.useState("");
-  const [creating, setCreating] = React.useState(false);
-  const [newPath, setNewPath] = React.useState("");
-  const [newTitle, setNewTitle] = React.useState("");
-  const [newVisibility, setNewVisibility] = React.useState<SiteVisibility>("public");
-  const [createError, setCreateError] = React.useState("");
-  const [saving, setSaving] = React.useState(false);
-  const [busyId, setBusyId] = React.useState("");
-  const [copiedId, setCopiedId] = React.useState("");
-
-  const loadList = React.useCallback(async () => {
-    setLoadingList(true);
-    setListError("");
+export function SiteLink({url, visibility, manage}: {url: string; visibility: SiteVisibility; manage?: () => void}) {
+  const [notice, setNotice] = React.useState("");
+  const input = React.useRef<HTMLInputElement>(null);
+  async function copy() {
     try {
-      const res = await api("/api/sites");
-      const data = (await res.json()) as { sites?: SiteItem[] };
-      setItems(Array.isArray(data.sites) ? data.sites : []);
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : "Could not load sites.");
-    } finally {
-      setLoadingList(false);
+      await navigator.clipboard.writeText(url);
+      setNotice("Link copied");
+    } catch {
+      input.current?.focus();
+      input.current?.select();
+      setNotice("Copy the selected link manually.");
     }
+  }
+  return <div className="grid min-w-0 gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <a href={url} target="_blank" rel="noopener noreferrer" className={buttonVariants()}>
+        <ExternalLink size={16} aria-hidden="true" />Open {visibility} site
+      </a>
+      <Button variant="secondary" onClick={() => void copy()}><Copy size={16} aria-hidden="true"/>Copy link</Button>
+      {manage && <Button variant="ghost" onClick={manage}>Manage</Button>}
+    </div>
+    <input ref={input} dir="ltr" aria-label="Site link" readOnly value={url} onFocus={e => e.target.select()} className={field + " font-mono"}/>
+    <span role="status" className="text-sm empty:hidden">{notice}</span>
+  </div>;
+}
+
+export function HostedResult({receipt, read = call}: {receipt: SiteReceipt; read?: typeof call}) {
+  const [current, setCurrent] = React.useState<SiteItem | null>();
+  const [error, setError] = React.useState("");
+  React.useEffect(() => {
+    const controller = new AbortController();
+    let sequence = 0;
+    const refresh = async () => {
+      const request = ++sequence;
+      try {
+        const response = await read("/api/sites", {signal: controller.signal});
+        if (!response.ok) throw new Error("Could not check this link.");
+        const {sites} = await response.json() as {sites: SiteItem[]};
+        if (!controller.signal.aborted && request === sequence) {
+          setCurrent(sites.find(item => item.url === receipt.url && item.live) ?? null);
+          setError("");
+        }
+      } catch {
+        if (!controller.signal.aborted && request === sequence) setError("Could not check this link. Open Sites to refresh.");
+      }
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refresh);
+    };
+  }, [read, receipt.url]);
+  if (error) return <p role="alert">{error}</p>;
+  if (current === null) return <p role="status">This site is no longer available.</p>;
+  if (!current || current.url !== receipt.url) return <p role="status">Checking site…</p>;
+  return <div className="space-y-2">
+    <p>Live · {current.visibility} · revision {current.revision}</p>
+    <SiteLink url={(API || window.location.origin) + receipt.url} visibility={current.visibility}
+      manage={() => window.dispatchEvent(new CustomEvent("manage-site", {detail: receipt.url}))}/>
+  </div>;
+}
+
+function FolderPicker({api, path, change}: {api: SitesViewProps["api"]; path: string; change: (path: string) => void}) {
+  const [dir, setDir] = React.useState<WorkspaceDirData | null>(null);
+  const [error, setError] = React.useState("");
+  React.useEffect(() => {
+    let active = true;
+    setError("");
+    setDir(null);
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await api("/api/files" + (path ? "?path=" + encodeURIComponent(path) : ""));
+        const data = await response.json();
+        if (!response.ok || !data.entries) throw new Error(data.error || "Folder unavailable.");
+        if (active) setDir(data);
+      } catch (e) { if (active) setError(reason(e)); }
+    }, 180);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [api, path]);
+  const folders = dir?.entries.filter(e => e.kind === "dir" && !e.name.startsWith(".") && e.name !== "node_modules") ?? [];
+  return <div className="space-y-2 text-sm">
+    <label className="grid gap-1">Workspace folder
+      <input name="path" required spellCheck={false} autoComplete="off" dir="ltr" value={path} onChange={e => change(e.target.value)} className={field} placeholder="projects/example/dist…"/>
+    </label>
+    <div className="flex flex-wrap gap-1">
+      {path && <Button variant="ghost" onClick={() => change(path.split("/").slice(0,-1).join("/"))}>Up a folder</Button>}
+      {!!folders.length && <select aria-label="Browse folders" className={field} value="" onChange={e => change(e.target.value)}>
+        <option disabled value="">Choose a folder…</option>
+        {folders.map(e => <option key={e.path} value={e.path}>{e.name}{["dist","build","out"].includes(e.name) ? " (build output)" : ""}</option>)}
+      </select>}
+    </div>
+    <p role="status" className="[overflow-wrap:anywhere]">{error || (!dir ? "Checking folder…" : dir.entries.some(e => e.name === "index.html" && e.kind === "file") ?
+      "Entry page found · " + path + "/index.html" : "Choose the build folder containing index.html.")}</p>
+  </div>;
+}
+
+export function SitesView({ api, initialPath = "", selected, onEdit }: SitesViewProps) {
+  const [transfer, setTransfer] = React.useState<{remaining: number | null; resets: number | null}>();
+  const [items, setItems] = React.useState<SiteItem[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [creating, setCreating] = React.useState(Boolean(initialPath));
+  const [path, setPath] = React.useState(initialPath);
+  const [title, setTitle] = React.useState("");
+  const [visibility, setVisibility] = React.useState<SiteVisibility>("private");
+  const [errors, setErrors] = React.useState<Record<string,string>>({});
+  const [notice, setNotice] = React.useState("");
+  const [busy, setBusy] = React.useState("");
+  const sequence = React.useRef(0);
+  const locked = React.useRef(false);
+  const opener = React.useRef<HTMLButtonElement>(null);
+  const form = React.useRef<HTMLFormElement>(null);
+
+  const load = React.useCallback(async () => {
+    const id = ++sequence.current;
+    setLoading(true);
+    try {
+      const response = await api("/api/sites");
+      const data = await response.json();
+      if (!response.ok || !Array.isArray(data.sites)) throw new Error(data.error || "Could not load sites.");
+      if (sequence.current === id) { setItems(data.sites); setTransfer(data.download); setErrors({}); }
+    } catch (e) {
+      if (sequence.current === id) setErrors(prev => ({...prev, list: reason(e)}));
+    } finally { if (sequence.current === id) setLoading(false); }
   }, [api]);
+  React.useEffect(() => { void load(); return () => { sequence.current++; }; }, [load]);
+  React.useEffect(() => { if (creating) form.current?.querySelector("input")?.focus(); }, [creating]);
 
   React.useEffect(() => {
-    void loadList();
-  }, [loadList]);
+    if (!selected || loading) return;
+    const row = document.getElementById("site-" + items.find(item => item.url === selected)?.id);
+    if (!row) return;
+    row.querySelector("details")?.setAttribute("open", "");
+    row.querySelector("summary")?.focus();
+  }, [selected, loading]);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPath.trim() || saving) return;
-    setSaving(true);
-    setCreateError("");
+  function close() {
+    setCreating(false);
+    setVisibility("private");
+    opener.current?.focus();
+  }
+
+  async function save(route: "create" | "update" | "delete", body: Record<string, unknown>, site?: SiteItem) {
+    if (locked.current) return;
+    const key = site?.id ?? "new";
+    locked.current = true;
+    setBusy(key);
+    setNotice("");
+    setErrors(prev => ({...prev, [key]: ""}));
+    const id = ++sequence.current;
+    setLoading(false);
     try {
-      const res = await api("/api/sites/create", {
-        path: newPath.trim(),
-        title: newTitle.trim(),
-        visibility: newVisibility,
-      });
-      const data = (await res.json()) as { site: SiteItem };
-      setItems((prev) => [data.site, ...prev.filter((s) => s.id !== data.site.id)]);
-      setCreating(false);
-      setNewPath("");
-      setNewTitle("");
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : "Could not host the site.");
-    } finally {
-      setSaving(false);
-    }
-  };
+      const url = { create: "/api/sites/create", update: "/api/sites/update", delete: "/api/sites/delete" }[route];
+      const response = await api(url, { ...body, ...(site && { id: site.id, revision: site.revision }) });
+      const data = await response.json();
+      if (!response.ok || (route === "delete" ? !data.deleted : !data.site)) throw new Error(data.error || "Refresh to check the current release.");
+      if (id !== sequence.current) return;
+      setItems(prev => route === "create" ? [data.site, ...prev.filter(s => s.id !== data.site.id)] :
+        route === "delete" ? prev.filter(s => s.id !== key) : prev.map(s => s.id === key ? data.site : s));
+      setNotice(route === "delete" ? "Hosting stopped. Your files are unchanged." : "Saved · " + data.site.visibility + " · revision " + data.site.revision);
+      if (route === "create") { close(); setPath(""); setTitle(""); }
+      if (route !== "update") requestAnimationFrame(() => opener.current?.focus());
+    } catch (e) {
+      if (id === sequence.current) setErrors(prev => ({...prev, [key]: reason(e)}));
+    } finally { locked.current = false; setBusy(""); }
+  }
 
-  const handleVisibility = async (site: SiteItem) => {
-    if (busyId) return;
-    setBusyId(site.id);
-    setListError("");
-    try {
-      const res = await api("/api/sites/update", {
-        id: site.id,
-        visibility: site.visibility === "public" ? "private" : "public",
-      });
-      const data = (await res.json()) as { site: SiteItem };
-      setItems((prev) => prev.map((s) => (s.id === site.id ? data.site : s)));
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : "Could not update the site.");
-    } finally {
-      setBusyId("");
-    }
-  };
-
-  const handleDelete = async (site: SiteItem) => {
-    if (busyId) return;
-    setBusyId(site.id);
-    setListError("");
-    try {
-      await api("/api/sites/delete", { id: site.id });
-      setItems((prev) => prev.filter((s) => s.id !== site.id));
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : "Could not stop hosting the site.");
-    } finally {
-      setBusyId("");
-    }
-  };
-
-  const handleCopy = async (site: SiteItem) => {
-    try {
-      await navigator.clipboard.writeText(fullUrl(site));
-      setCopiedId(site.id);
-      window.setTimeout(() => setCopiedId(""), 1800);
-    } catch {
-      // Clipboard may be restricted in non-HTTPS contexts
-    }
-  };
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
-      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          Hosted sites
-        </span>
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => void loadList()}
-            aria-label="Refresh sites"
-            title="Refresh sites"
-            className="size-8"
-          >
-            <RotateCw className={cn("size-3.5", loadingList && "animate-spin")} />
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              setCreating(true);
-              setCreateError("");
-            }}
-            className="h-8 gap-1 px-2.5 text-xs"
-          >
-            <Plus className="size-3.5" aria-hidden="true" />
-            <span>New site</span>
-          </Button>
-        </div>
-      </div>
-      {creating ? (
-        <form
-          onSubmit={(e) => void handleCreate(e)}
-          className="space-y-3 border-b border-border bg-subtle px-4 py-3"
-        >
-          {createError ? (
-            <p className="rounded-lg border border-destructive/40 bg-surface px-3 py-2 text-xs text-destructive">
-              {createError}
-            </p>
-          ) : null}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="grid gap-1 text-xs font-medium">
-              <span>Workspace folder</span>
-              <input
-                type="text"
-                required
-                value={newPath}
-                onChange={(e) => setNewPath(e.target.value)}
-                placeholder="projects/my-site"
-                className="text-field h-9 rounded-lg border px-3 text-sm"
-              />
-            </label>
-            <label className="grid gap-1 text-xs font-medium">
-              <span>Title (optional)</span>
-              <input
-                type="text"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="My site"
-                className="text-field h-9 rounded-lg border px-3 text-sm"
-              />
-            </label>
-            <label className="grid gap-1 text-xs font-medium">
-              <span>Visibility</span>
-              <select
-                value={newVisibility}
-                onChange={(e) => setNewVisibility(e.target.value as SiteVisibility)}
-                className="text-field h-9 rounded-lg border px-2 text-sm"
-              >
-                <option value="public">Public — anyone with the link</option>
-                <option value="private">Private — only signed-in me</option>
-              </select>
-            </label>
+  return <section aria-label="Sites" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface text-foreground">
+    <div className="mx-auto max-w-3xl px-3 pb-10 sm:px-6">
+      <header className="flex flex-wrap items-center gap-2 border-b border-border py-3">
+        <h2 className="me-auto text-lg font-semibold">Hosted sites</h2>
+        <Button variant="ghost" size="icon-touch" onClick={() => void load()} disabled={loading || !!busy} aria-label="Refresh sites">
+          <RotateCw size={16} aria-hidden="true" />
+        </Button>
+        <Button ref={opener} aria-expanded={creating} disabled={!!busy} onClick={() => creating ? close() : setCreating(true)}>
+          <Plus size={16} aria-hidden="true"/><span>New site</span>
+        </Button>
+      </header>
+      {transfer?.remaining != null && <p role={transfer.remaining ? "status" : "alert"} className="pt-3 text-sm">
+        {transfer.remaining ? formatBytes(transfer.remaining) + " of hourly transfer left." : "Transfer limit reached. Site downloads are paused."}
+        {transfer.resets && " Resets " + dateFmt.format(transfer.resets * 1000) + "."}
+      </p>}
+      {creating && <form ref={form} className="grid gap-4 border-b border-border py-5 text-sm"
+        onSubmit={e => { e.preventDefault(); void save("create", {path:path.trim(),title:title.trim(),visibility}); }}
+        onKeyDown={e => { if (e.key === "Escape" && !busy) close(); }}>
+        <fieldset disabled={!!busy} className="grid min-w-0 gap-4">
+          <FolderPicker api={api} path={path} change={setPath}/>
+          <label className="grid gap-1">Title (optional)
+            <input name="title" dir="auto" maxLength={200} autoComplete="off" value={title} onChange={e => setTitle(e.target.value)} className={field}/>
+          </label>
+          <div>
+            <label className="flex min-h-11 items-center gap-3"><input type="radio" name="visibility" value="private" checked={visibility==="private"} onChange={() => setVisibility("private")}/>Private · Only you when signed in</label>
+            <label className="flex min-h-11 items-center gap-3"><input type="radio" name="visibility" value="public" checked={visibility==="public"} onChange={() => setVisibility("public")}/>Public · Anyone with the link</label>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Sites are served at an unguessable link on this page’s address. Public sites open for
-            anyone with the link; private sites stay behind sign-in.
-          </p>
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setCreating(false)}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={saving || !newPath.trim()}>
-              {saving ? "Creating…" : "Host site"}
-            </Button>
+          <p>Hosting saves a copy of the page and its linked assets. Later file edits stay in your workspace until you update the site.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit">{busy==="new" ? "Checking build…" : visibility==="private" ? "Create private site" : "Publish publicly"}</Button>
+            <Button variant="ghost" onClick={close}>Cancel</Button>
           </div>
-        </form>
-      ) : null}
-
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {listError && !loadingList ? (
-          <div className="flex flex-col items-center gap-2 p-8 text-center">
-            <p className="text-sm text-destructive">{listError}</p>
-            <Button type="button" variant="secondary" size="sm" onClick={() => void loadList()}>
-              Try again
-            </Button>
-          </div>
-        ) : loadingList ? (
-          <div className="p-6 text-xs text-muted-foreground">Loading hosted sites…</div>
-        ) : items.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-sm text-muted-foreground">
-            <p className="font-medium text-foreground">No hosted sites yet</p>
-            <p className="mt-1 max-w-sm text-xs">
-              Host a workspace folder as a web page. Jarvis will give it an unguessable link you
-              can open, share, or stop sharing anytime.
-            </p>
-          </div>
-        ) : (
-          <ul className="divide-y divide-border">
-            {items.map((item) => {
-              const views = `${item.views_today.toLocaleString()} view${
-                item.views_today === 1 ? "" : "s"
-              } today`;
-              return (
-                <li key={item.id} className="space-y-2 px-3 py-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
-                      <p className="truncate font-mono text-[11px] text-muted-foreground">
-                        {item.path}
-                      </p>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                      {item.visibility === "public" ? (
-                        <Globe className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        <Lock className="size-3.5" aria-hidden="true" />
-                      )}
-                      <span>{item.visibility === "public" ? "Public" : "Private"}</span>
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {views} · hosted {dateFmt.format(new Date(item.created_at * 1000))}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <input
-                      type="text"
-                      readOnly
-                      value={fullUrl(item)}
-                      aria-label={`Share link for ${item.title}`}
-                      className="text-field h-8 min-w-0 flex-1 rounded-lg border px-2.5 font-mono text-xs"
-                    />
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => void handleCopy(item)}
-                      className="h-8 gap-1 px-2.5 text-xs"
-                    >
-                      {copiedId === item.id ? (
-                        <Check className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        <Copy className="size-3.5" aria-hidden="true" />
-                      )}
-                      <span>{copiedId === item.id ? "Copied" : "Copy link"}</span>
-                    </Button>
-                    <a
-                      href={fullUrl(item)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-hover"
-                    >
-                      <ExternalLink className="size-3.5" aria-hidden="true" />
-                      <span>Open</span>
-                    </a>
-                    <button
-                      type="button"
-                      disabled={busyId === item.id}
-                      onClick={() => void handleVisibility(item)}
-                      className={cn(
-                        "inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors disabled:opacity-60",
-                        item.visibility === "public"
-                          ? "border-accent-border bg-accent-tint text-foreground"
-                          : "border-border bg-surface text-muted-foreground hover:bg-hover hover:text-foreground",
-                      )}
-                    >
-                      {item.visibility === "public" ? (
-                        <Globe className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        <Lock className="size-3.5" aria-hidden="true" />
-                      )}
-                      <span>{item.visibility === "public" ? "Make private" : "Make public"}</span>
-                    </button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      disabled={busyId === item.id}
-                      onClick={() => void handleDelete(item)}
-                      aria-label={`Stop hosting ${item.title}`}
-                      title={`Stop hosting ${item.title}`}
-                      className="size-8 text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+        </fieldset>
+        {errors.new && <p role="alert" className="text-error-text">{errors.new}</p>}
+      </form>}
+      <p role="status" className="py-3 text-sm empty:hidden">{loading ? "Loading hosted sites…" : notice}</p>
+      {errors.list && <p role="alert">{errors.list} <Button variant="secondary" onClick={() => void load()}>Try again</Button></p>}
+      {!items.length && !loading && !errors.list && !creating && <div className="py-12 text-center">
+        <h3 className="font-semibold">No hosted sites yet</h3>
+        <p className="mx-auto mt-2 max-w-md text-sm">Ask Jarvis to build a website in chat, or choose New site to host a folder from Files. Your link starts private.</p>
+      </div>}
+      <ul className="divide-y divide-border">
+        {items.map(item => {
+          const shared = item.visibility === "public";
+          const Audience = shared ? Globe : Lock;
+          return <li id={"site-"+item.id} key={item.id} className="space-y-3 py-5 text-sm [overflow-wrap:anywhere]">
+            <h3 dir="auto" className="text-lg font-semibold">{item.title}</h3>
+            <p className="flex items-center gap-2"><Audience size={16} aria-hidden="true"/>{shared ? "Public · Anyone with the link" : "Private · Only you"}</p>
+            <p dir="ltr" className="font-mono text-sm">{item.path}</p>
+            <p>{item.live ? "Live" : "Needs verification"} · {dateFmt.format((item.updated_at || item.created_at)*1000)} · {item.views_today.toLocaleString()} page visits today (UTC)</p>
+            {item.live ? <SiteLink url={(API || window.location.origin)+item.url} visibility={item.visibility}/> :
+              <p>Check the output folder and choose Update from Files to restore this link.</p>}
+            <details>
+              <summary className="flex min-h-11 cursor-pointer items-center font-semibold">Manage site ▾</summary>
+              <fieldset disabled={!!busy} className="grid min-w-0 gap-3">
+                <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void save("update",{title:new FormData(e.currentTarget).get("title")},item); }}>
+                  <input key={item.title} aria-label="Site title" dir="auto" maxLength={200} name="title" required defaultValue={item.title} className={field+" flex-1 basis-48"}/>
+                  <Button type="submit" variant="secondary">Rename</Button>
+                </form>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" onClick={() => void save("update",{visibility:shared?"private":"public"},item)}>{shared ? "Make private" : "Make public"}</Button>
+                  <Button variant="secondary" onClick={() => void save("update",{action:"release"},item)}>Update from Files</Button>
+                  {item.rollback && <Button variant="secondary" onClick={() => void save("update",{action:"rollback"},item)}>Restore previous version</Button>}
+                  {onEdit && <Button variant="secondary" onClick={() => onEdit(item.path)}>Edit with Jarvis</Button>}
+                  <Button variant="destructive-outline" onClick={() => {
+                    if (window.confirm("Stop hosting “"+item.title+"”? The link will stop working. Your files will remain in Files.")) void save("delete",{},item);
+                  }}>Stop hosting</Button>
+                </div>
+              </fieldset>
+            </details>
+            {busy===item.id && <p role="status">Updating site…</p>}
+            {errors[item.id] && <p role="alert" className="text-error-text">{errors[item.id]} Refresh to check the current release.</p>}
+          </li>;
+        })}
+      </ul>
+      {!!items.length && <p className="text-sm">Page visits reset at midnight UTC. All downloads, including assets, count toward your hourly transfer allowance.</p>}
     </div>
-  );
+  </section>;
 }

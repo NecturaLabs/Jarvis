@@ -16,6 +16,7 @@ from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis_host.webchat import site_api
 from jarvis_host.webchat.artifact_store import ArtifactStore
 from jarvis_host.webchat.auth import (
     SESSION_COOKIE,
@@ -26,11 +27,17 @@ from jarvis_host.webchat.auth import (
     Identity,
 )
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.preview import persona_prompt
+from jarvis_host.webchat.run_control import chat_detail
 from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import SITE_ID, SiteError, SiteStore
+from jarvis_host.webchat.steering import Steering
+from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import UsageStore
+from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.workspaces import Workspaces
 
 if TYPE_CHECKING:
@@ -221,14 +228,14 @@ def test_owner_crud_and_cross_profile_isolation(tmp_path: Path) -> None:
             assert created.status_code == 200
             body = created.json()["site"]
             site_id = body["id"]
-            assert body["visibility"] == "public"
+            assert body["visibility"] == "private"
             assert body["path"] == "demo-site"
             assert body["url"] == f"/sites/{site_id}/"
             assert body["views_today"] == 0
             assert isinstance(body["created_at"], float)
             assert body["created_at"] > 0
             assert (tmp_path / "sites.sqlite3").stat().st_mode & 0o777 == 0o600
-            again = owner.post("/api/sites/create", json={"path": "demo-site/"})
+            again = owner.post("/api/sites/create", json={"path": "demo-site/", "title": "Demo"})
             assert again.json()["site"]["id"] == site_id
             listed = owner.get("/api/sites").json()["sites"]
             assert [row["id"] for row in listed] == [site_id]
@@ -271,19 +278,22 @@ def test_owner_crud_and_cross_profile_isolation(tmp_path: Path) -> None:
             assert other.get("/api/sites").json()["sites"] == []
 
 
-def test_public_site_serves_files_and_listing(tmp_path: Path) -> None:
-    """A public site serves its index, assets and a listing, with 404s outside it."""
+def test_public_site_serves_only_linked_assets(tmp_path: Path) -> None:
+    """A public site serves its index and referenced assets, with 404s outside it."""
     with _running(tmp_path) as srv:
         owner_identity = srv.store.session(srv.owner_cookie)
         assert owner_identity is not None
         folder = srv.workspaces.mount(owner_identity.profile) / "portfolio"
         (folder / "assets").mkdir(parents=True, exist_ok=True)
-        (folder / "index.html").write_text("<h1>Welcome</h1>", encoding="utf-8")
+        (folder / "index.html").write_text(
+            '<link rel="stylesheet" href="style.css"><h1>Welcome</h1>', encoding="utf-8"
+        )
         (folder / "style.css").write_text("body{}", encoding="utf-8")
         (folder / "assets" / "notes.txt").write_text("secret notes", encoding="utf-8")
         with srv.page(srv.owner_cookie) as owner:
             created = owner.post(
-                "/api/sites/create", json={"path": "portfolio", "title": "Portfolio"}
+                "/api/sites/create",
+                json={"path": "portfolio", "visibility": "public", "title": "Portfolio"},
             )
             assert created.status_code == 200
             site_id = created.json()["site"]["id"]
@@ -296,19 +306,11 @@ def test_public_site_serves_files_and_listing(tmp_path: Path) -> None:
             assert css.status_code == 200
             assert css.headers["content-type"].startswith("text/css")
             notes = anon.get(f"/sites/{site_id}/assets/notes.txt")
-            assert notes.status_code == 200
-            assert notes.text == "secret notes"
+            assert notes.status_code == 404
             assert anon.get(f"/sites/{site_id}/missing.txt").status_code == 404
-            redirect = anon.get(f"/sites/{site_id}/assets", follow_redirects=False)
-            assert redirect.status_code == 301
-            assert redirect.headers["location"] == f"/sites/{site_id}/assets/"
-            listing = anon.get(f"/sites/{site_id}/assets/")
-            assert listing.status_code == 200
-            assert listing.headers["content-type"].startswith("text/html")
-            assert "notes.txt" in listing.text
+            assert anon.get(f"/sites/{site_id}/assets/").status_code == 404
             assert anon.get("/sites/nope-not-valid/").status_code == 404
-        # Only 200 OK responses count as views (4 here), not 301s or 404s.
-        assert srv.site.site_store().views_today(site_id) == 4
+        assert srv.site.site_store().views_today(site_id) == 1
 
 
 def test_public_site_csp_redirects_and_escaping(tmp_path: Path) -> None:
@@ -319,12 +321,16 @@ def test_public_site_csp_redirects_and_escaping(tmp_path: Path) -> None:
         root = srv.workspaces.mount(owner_identity.profile)
         folder = root / "demo"
         (folder / "docs").mkdir(parents=True, exist_ok=True)
-        (folder / "index.html").write_text("<h1>Hi</h1>", encoding="utf-8")
+        (folder / "index.html").write_text(
+            '<a href="docs/">Docs</a><img src="my%20photo.png">', encoding="utf-8"
+        )
         (folder / "docs" / "index.html").write_text("<h2>Docs</h2>", encoding="utf-8")
-        (folder / "my notes.txt").write_text("spaced notes", encoding="utf-8")
+        (folder / "my photo.png").write_text("spaced notes", encoding="utf-8")
         (root / "outside.txt").write_text("do not leak", encoding="utf-8")
         with srv.page(srv.owner_cookie) as owner:
-            site_id = owner.post("/api/sites/create", json={"path": "demo"}).json()["site"]["id"]
+            site_id = owner.post(
+                "/api/sites/create", json={"path": "demo", "visibility": "public"}
+            ).json()["site"]["id"]
         with srv.page() as anon:
             root_redir = anon.get(f"/sites/{site_id}", follow_redirects=False)
             assert root_redir.status_code == 301
@@ -337,17 +343,13 @@ def test_public_site_csp_redirects_and_escaping(tmp_path: Path) -> None:
             assert csp.startswith("sandbox ")
             assert "allow-same-origin" not in csp
             assert f"/sites/{site_id}/" in csp
-            spaced = anon.get(f"/sites/{site_id}/my%20notes.txt")
+            spaced = anon.get(f"/sites/{site_id}/my%20photo.png")
             assert spaced.status_code == 200
             assert spaced.text == "spaced notes"
             assert anon.get(f"/sites/{site_id}/%2e%2e/outside.txt").status_code == 404
             (folder / "empty").mkdir()
             listing = anon.get(f"/sites/{site_id}/empty/")
-            assert listing.status_code == 200
-            assert listing.headers["content-type"].startswith("text/html")
-            listing_csp = listing.headers["content-security-policy"]
-            assert listing_csp.startswith("sandbox;")
-            assert "allow-scripts" not in listing_csp
+            assert listing.status_code == 404
 
 
 def test_public_site_enforces_download_quota(tmp_path: Path) -> None:
@@ -357,14 +359,20 @@ def test_public_site_enforces_download_quota(tmp_path: Path) -> None:
         assert other_identity is not None
         folder = srv.workspaces.mount(other_identity.profile) / "big"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "index.html").write_text("x" * 600, encoding="utf-8")
+        (folder / "index.html").write_text(
+            '<a href="extra.html">More</a>' + "x" * 450, encoding="utf-8"
+        )
+        (folder / "extra.html").write_text("z" * 50)
         with srv.page(srv.other_cookie) as other:
-            created = other.post("/api/sites/create", json={"path": "big", "title": "Big"})
+            created = other.post(
+                "/api/sites/create", json={"path": "big", "visibility": "public", "title": "Big"}
+            )
             assert created.status_code == 200
             site_id = created.json()["site"]["id"]
         with srv.page() as anon:
+            assert anon.get(f"/sites/{site_id}/extra.html").status_code == 200
             assert anon.get(f"/sites/{site_id}/").status_code == 429
-        assert srv.site.site_store().views_today(site_id) == 0
+        assert srv.site.site_store().views_today(site_id) == 1
 
 
 def test_private_site_requires_owner(tmp_path: Path) -> None:
@@ -399,3 +407,346 @@ def test_private_site_requires_owner(tmp_path: Path) -> None:
             assert owner.post("/api/sites/delete", json={"id": site_id}).status_code == 200
             assert anon.get(f"/sites/{site_id}/").status_code == 404
             assert owner.get(f"/sites/{site_id}/").status_code == 404
+
+
+def test_release_is_private_atomic_and_reversible(tmp_path: Path) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as client, srv.page() as guest:
+        user = srv.store.session(srv.owner_cookie)
+        assert user
+        folder = srv.workspaces.mount(user.profile) / "web"
+        folder.mkdir()
+        index = folder / "index.html"
+        index.write_text("first")
+        row = client.post("/api/sites/create", json={"path": "web"}).json()["site"]
+        url = row["url"]
+        assert row["visibility"] == "private"
+        assert guest.get(url).status_code == 404
+        index.write_text("second")
+        assert client.get(url).text == "first"
+        target = {"id": row["id"], "revision": row["revision"]}
+        updated = client.post("/api/sites/update", json={**target, "action": "release"}).json()[
+            "site"
+        ]
+        assert updated["url"] == url
+        assert client.get(url).text == "second"
+        assert (
+            client.post("/api/sites/update", json={**target, "visibility": "public"}).status_code
+            == 409
+        )
+        index.write_text('<script src="absent.js"></script>')
+        current = {"id": row["id"], "revision": updated["revision"]}
+        assert client.post("/api/sites/update", json={**current, "action": "release"}).is_error
+        assert client.get(url).text == "second"
+        assert client.post("/api/sites/update", json={**current, "action": "rollback"}).is_success
+        assert client.get(url).text == "first"
+        assert guest.get(url).status_code == 404
+
+
+def test_duplicate_folder_reports_existing_audience(tmp_path: Path) -> None:
+    store = SiteStore(tmp_path / "sites.sqlite3")
+    original = store.create(profile="a", rel="web", title="First", visibility="public")
+    with pytest.raises(SiteError, match="public"):
+        store.create(profile="a", rel="web", title="Second", visibility="private")
+    assert store.get(original.site_id) == original
+
+
+@pytest.mark.parametrize("visibility", ["private", "public"])
+def test_chat_delivery_uses_only_verified_assets_and_stays_at_the_same_url(
+    tmp_path: Path, visibility: str
+) -> None:
+
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner, srv.page() as guest:
+        user = srv.store.session(srv.owner_cookie)
+        assert user
+        root = srv.workspaces.mount(user.profile)
+        folder = root / "demo"
+        folder.mkdir()
+        index = folder / "index.html"
+        index.write_text('<script type="module" src="main.js"></script>')
+        (folder / "main.js").write_text('import "./lib.js"')
+        (folder / "lib.js").write_text('document.title="Ready"')
+        plan: dict[str, object] = {
+            "action": "build",
+            "path": "demo",
+            "build": fingerprint(collect(root, "demo")),
+            "visibility": visibility,
+        }
+        receipt = site_api.finish_chat(srv.site, user.profile, [], plan, lambda: False)
+        rows = site_api.inventory(srv.site, user.profile)
+        row = rows[0]
+        url = str(row["url"])
+        assert srv.origin + url in receipt
+        assert "data:text/javascript;base64," in owner.get(url).text
+        assert guest.get(url).status_code == (200 if visibility == "public" else 404)
+        index.write_text("intermediate")
+        assert "intermediate" not in owner.get(url).text
+        plan.update(id=row["id"])
+        plan2 = {**plan, "revision": row["revision"], "build": fingerprint(collect(root, "demo"))}
+        index.write_text("complete")
+        assert "no change" in site_api.finish_chat(
+            srv.site, user.profile, rows, plan2, lambda: False
+        )
+        plan2["build"] = fingerprint(collect(root, "demo"))
+        assert not site_api.finish_chat(srv.site, user.profile, rows, plan2, lambda: True)
+        assert "complete" not in owner.get(url).text
+        assert srv.origin + url in site_api.finish_chat(
+            srv.site, user.profile, rows, plan2, lambda: False
+        )
+        assert "no change" in site_api.finish_chat(
+            srv.site, user.profile, rows, plan2, lambda: False
+        )
+        assert owner.get(url).text == "complete"
+        assert site_api.inventory(srv.site, user.profile)[0]["visibility"] == visibility
+        assert site_api.inventory(srv.site, user.profile)[0]["revision"] == 2
+
+
+def test_inventory_freezes_legacy_links_before_workspace_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    with _running(tmp_path) as srv, srv.page() as guest:
+        user = srv.store.session(srv.owner_cookie)
+        assert user
+        folder = srv.workspaces.mount(user.profile) / "old"
+        folder.mkdir()
+        index = folder / "index.html"
+        index.write_text("original")
+        old = srv.site.site_store().create(
+            profile=user.profile, rel="old", title="Demo", visibility="public"
+        )
+        monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
+        assert site_api.inventory(srv.site, user.profile)[0]["live"]
+        index.write_text("draft")
+        assert guest.get(f"/sites/{old.site_id}/").text == "original"
+
+
+def test_restored_chat_only_shows_structured_server_receipts(tmp_path: Path) -> None:
+
+    with _running(tmp_path) as srv:
+        chats = Chats(tmp_path / "chat.sqlite3")
+        key = "a" * 32
+        chat = srv.site.chat
+        chats.add(
+            key,
+            "Example",
+            "Build",
+            "[Open site](https://example.com/sites/fiction/) · public · revision 1",
+            1,
+            mode="coding",
+        )
+        detail = chat_detail(chat, chats, key)
+        assert detail
+        assert "mode" not in detail
+        link: dict[str, object] = {
+            "url": "/sites/abcdefghijklmnop/",
+            "visibility": "private",
+            "revision": 1,
+        }
+        chats.add(key, "Example", "Build", "Done", 2, site=link)
+        _, messages = chats.get(key, with_images=True) or ("", [])
+        assert "site" not in messages[1]
+        assert messages[3]["site"] == link
+
+
+def test_legacy_link_recovers_after_an_unavailable_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _running(tmp_path) as srv, srv.page() as guest:
+        user = srv.store.session(srv.owner_cookie)
+        assert user
+        folder = srv.workspaces.mount(user.profile) / "legacy"
+        folder.mkdir()
+        (folder / "index.html").write_text("original")
+        row = srv.site.site_store().create(
+            profile=user.profile, rel="legacy", title="Old", visibility="public"
+        )
+
+        def unavailable(*_: object) -> None:
+            raise OSError
+
+        with monkeypatch.context() as patch:
+            patch.setattr(FakeWorkspaces, "mount", unavailable)
+            assert not site_api.inventory(srv.site, user.profile)[0]["live"]
+        assert guest.get(f"/sites/{row.site_id}/").text == "original"
+
+
+def test_site_release_refuses_an_inaccessible_candidate_and_keeps_last_good_version(
+    tmp_path: Path,
+) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.other_cookie) as client:
+        account = srv.store.session(srv.other_cookie)
+        assert account
+        folder = srv.workspaces.mount(account.profile) / "demo"
+        folder.mkdir()
+        (folder / "index.html").write_text("ok")
+        row = client.post("/api/sites/create", json={"path": "demo"}).json()["site"]
+        (folder / "index.html").write_text("z" * 600)
+        result = client.post(
+            "/api/sites/update",
+            json={"id": row["id"], "action": "release", "revision": row["revision"]},
+        )
+        assert result.status_code == 429
+        assert client.get(row["url"]).text == "ok"
+
+
+def test_resumed_release_uses_original_inventory_and_does_not_repeat(tmp_path: Path) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as client:
+        account = srv.store.session(srv.owner_cookie)
+        assert account
+        folder = srv.workspaces.mount(account.profile) / "demo"
+        folder.mkdir()
+        (folder / "index.html").write_text("old")
+        row = client.post("/api/sites/create", json={"path": "demo"}).json()["site"]
+        relay = srv.site.chat.hosting
+        assert relay
+        turn = WebTurn(run_id="fixed")
+        turn.sites = relay.inventory(account.profile, turn)
+        turn.site_change = {
+            "id": row["id"],
+            "action": "rename",
+            "revision": row["revision"],
+            "title": "Changed",
+        }
+        assert "Open site" in relay.finish(turn, account.profile, "", lambda: False)
+        resumed = WebTurn(run_id="fixed", recovering=True)
+        resumed.sites = relay.inventory(account.profile, resumed)
+        assert resumed.sites == turn.sites
+        resumed.site_change = {"id": row["id"], "action": "stop", "revision": row["revision"] + 1}
+        assert "Open site" not in relay.finish(resumed, account.profile, "", lambda: False)
+        assert client.get(row["url"]).text == "old"
+        assert site_api.inventory(srv.site, account.profile)[0]["revision"] == 2
+
+
+def test_nested_build_embeds_fonts_modules_and_styles_without_exposing_source(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "build"
+    assets = root / "assets"
+    assets.mkdir(parents=True)
+    (root / "index.html").write_text(
+        '<link rel="stylesheet" href="assets/style.css">'
+        "<style>img{background:url(assets/dot.png)}</style>"
+        '<script type="module">import "./assets/main.mjs"</script>'
+        '<img alt="dot" src="assets/dot.png" srcset="assets/dot.png 1x, assets/dot.png 2x">'
+        '<a href="https://example.org/">External</a>'
+    )
+    (assets / "main.mjs").write_text('import {paint} from "./paint.js";paint()')
+    (assets / "paint.js").write_text("export function paint(){}")
+    (assets / "style.css").write_text('@font-face{font-family:Example;src:url("regular.woff2")}')
+    (assets / "regular.woff2").write_bytes(b"font")
+    (assets / "dot.png").write_bytes(b"dot")
+    (root / "draft.html").write_text("not in build")
+    files = collect(tmp_path, "build")
+    assert "draft.html" not in files
+    page = files["index.html"]
+    assert b"data:text/css;base64," in page
+    assert b"data:text/javascript;base64," in page
+    assert b"data:image/png;base64," in page
+    assert b"https://example.org/" in page
+    assert b"assets/" not in page
+    assert fingerprint(files) == fingerprint(collect(tmp_path, "build"))
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        '<base href="/">',
+        '<form action="/submit"></form>',
+        '<link rel="stylesheet" href="/styles.css">',
+        '<script src="absent.js"></script>',
+        '<script>fetch("./data.json").then(draw)</script>',
+        '<img src="https://example.org/picture.jpg">',
+        '<script type="module" src="cycle.js"></script>',
+    ],
+)
+def test_unsupported_static_builds_stay_in_files(tmp_path: Path, entry: str) -> None:
+    root = tmp_path / "demo"
+    root.mkdir()
+    (root / "index.html").write_text(entry)
+    (root / "cycle.js").write_text('import "./cycle.js"')
+    with pytest.raises(SiteError):
+        collect(tmp_path, "demo")
+
+
+def test_store_cancellation_preserves_current_and_previous_versions(tmp_path: Path) -> None:
+    store = SiteStore(tmp_path / "sites.sqlite3")
+    one = store.create(
+        profile="demo",
+        rel="site",
+        title="Example",
+        visibility="public",
+        files={"index.html": b"one"},
+    )
+    two = store.update(one.site_id, files={"index.html": b"two"})
+    with pytest.raises(SiteError, match="cancelled"):
+        store.update(one.site_id, files={"index.html": b"three"}, cancelled=lambda: True)
+    with pytest.raises(SiteError, match="cancellation"):
+        store.delete(one.site_id, cancelled=lambda: True)
+    assert store.get(one.site_id) == two
+    assert store.asset(two, "index.html") == b"two"
+    private = store.update(one.site_id, visibility="private")
+    restored = store.update(one.site_id, rollback=True, expected=private.revision)
+    assert store.asset(restored, "index.html") == b"one"
+    assert restored.visibility == "private"
+
+
+def test_unavailable_legacy_build_cannot_publish_a_later_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _running(tmp_path) as srv, srv.page() as guest:
+        user = srv.store.session(srv.owner_cookie)
+        assert user
+        folder = srv.workspaces.mount(user.profile) / "old"
+        folder.mkdir()
+        old = srv.site.site_store().create(
+            profile=user.profile, rel="old", title="Old", visibility="public"
+        )
+        assert not site_api.inventory(srv.site, user.profile)[0]["live"]
+        (folder / "index.html").write_text("private draft")
+        monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
+        assert guest.get(f"/sites/{old.site_id}/").status_code == 404
+
+
+def test_tool_free_preview_does_not_include_tool_instructions(tmp_path: Path) -> None:
+    prompt = persona_prompt(tmp_path)
+    assert "[[" not in prompt
+    assert "{artifact_rule}" not in prompt
+
+
+def test_actual_serving_failure_rolls_back_before_readers_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as client:
+        account = srv.store.session(srv.owner_cookie)
+        assert account
+        folder = srv.workspaces.mount(account.profile) / "demo"
+        folder.mkdir()
+        (folder / "index.html").write_text("working")
+        row = client.post("/api/sites/create", json={"path": "demo"}).json()["site"]
+        (folder / "index.html").write_text("not served")
+        with monkeypatch.context() as patch:
+            patch.setattr(site_api, "public_get", lambda *_args, **_opts: None)
+            result = client.post(
+                "/api/sites/update", json={"id": row["id"], "action": "release", "revision": 1}
+            )
+            assert result.is_error
+        assert client.get(row["url"]).text == "working"
+        assert site_api.inventory(srv.site, account.profile)[0]["revision"] == 1
+
+
+def test_waiting_steer_blocks_the_final_change(tmp_path: Path) -> None:
+    with _running(tmp_path) as srv:
+        account = srv.store.session(srv.owner_cookie)
+        assert account
+        relay = srv.site.chat.hosting
+        assert relay
+        steering = Steering()
+        turn = WebTurn(run_id="editing")
+        turn.sites = relay.inventory(account.profile, turn)
+        assert steering.add("Draft only.")
+        assert "waiting" in relay.finish(
+            turn, account.profile, "OK", lambda: False, steering=steering
+        )
+        assert steering.left() == ("Draft only.",)
+        assert not steering.add("More")
+        assert not turn.site

@@ -26,6 +26,7 @@ from jarvis_host.pc.files import FileOps
 from jarvis_host.web.inspection import Observation, commands, compare
 from jarvis_host.webchat import edits, proof, shell
 from jarvis_host.webchat.proof import Proof
+from jarvis_host.webchat.site_tools import SiteTools
 
 
 def _turn(root: Path, run: str = "a", resume: dict[str, object] | None = None) -> Proof:
@@ -442,7 +443,7 @@ def test_scope_blocked_build_is_visible_on_next_eligible_request(tmp_path: Path)
     ):
         _invoke(turn, _result("run_command", Result("unexpected")), command="build")
     assert any(c.kind == "command" and c.state == "blocked" for c in turn.record.checks)
-    assert "Name what you want Bash to do" in turn.finish("Not run.")
+    assert "The task scope excluded that command" in turn.finish("Not run.")
     assert "build" in _turn(tmp_path, "b").guidance()
 
 
@@ -679,6 +680,7 @@ def test_script_scope_keeps_followup_local_and_pending_review_read_only(
         "Run bash build.sh, but don't allow any writes.",
         "Run bash build.sh, but do not modify any workspace files.",
         "Run bash build.sh, but don't change any files.",
+        "Run the build, but don't edit files.",
         "תריץ bash build.sh לקריאה בלבד",
         "תריץ bash build.sh ללא כתיבה",
     ],
@@ -879,3 +881,283 @@ def test_commands_keep_write_access_after_arbitrary_prose(tmp_path: Path) -> Non
         {"command": "cp note.txt copy.txt", "local_only": True},
         {"command": "cp note.txt copy.txt; echo done", "local_only": True},
     ]
+
+
+@pytest.mark.parametrize("length", [200, 201, 131072])
+def test_web_artifact_content_budget(tmp_path: Path, length: int) -> None:
+    turn = _turn(tmp_path)
+    ops = turn.registry(Registry(ArtifactOps.operations_for(tmp_path)))
+    create, update = ops.get("artifact_create"), ops.get("artifact_update")
+    assert create
+    assert update
+    content = "א" * length
+    rel = "artifacts/html/page.html"
+    with request_scope(foreign=False, words="Create and edit the page"):
+        create.run(
+            validate_args(
+                create, {"title": "Page", "category": "html", "kind": "html", "content": content}
+            )
+        )
+        assert (tmp_path / rel).read_text() == content
+        validate_args(update, {"path": rel, "content": content})
+        with pytest.raises(OperationRefusedError):
+            update.run(validate_args(update, {"path": rel, "content": "א" * 131073}))
+        assert (tmp_path / rel).read_text() == content
+
+
+def test_web_artifact_parts_are_atomic(tmp_path: Path) -> None:
+    op = (
+        _turn(tmp_path)
+        .registry(Registry(ArtifactOps.operations_for(tmp_path)))
+        .get("artifact_create")
+    )
+    assert op
+    path = tmp_path / "artifacts/html/page.html"
+    with request_scope(foreign=False, words="Build a read-only dashboard"):
+
+        def send(part: int, text: str, *, more: bool) -> None:
+            op.run(
+                validate_args(
+                    op,
+                    {
+                        "title": "Page",
+                        "category": "html",
+                        "kind": "html",
+                        "content": text,
+                        "part": part,
+                        "more": more,
+                    },
+                )
+            )
+
+        send(1, "<p>", more=True)
+        assert not path.exists()
+        with pytest.raises(OperationRefusedError):
+            send(3, "</p>", more=False)
+        send(2, "שלום</p>", more=False)
+        assert path.read_text() == "<p>שלום</p>"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Build a read-only dashboard",
+        "Implement a read-only API and run tests",
+        "Make the dashboard read-only.",
+        "Display 'no writes' in the header.",
+        'Display "no writes" in the header',
+        "בנה לוח לקריאה בלבד עם תפריט",
+    ],
+)
+def test_web_product_descriptions_do_not_restrict_edits(tmp_path: Path, words: str) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    with request_scope(foreign=False, words=words):
+        files = FileOps(turn.edits.boundary, max_chars=1600)
+        op = next(op for op in files.operations() if op.name == "write_file")
+        _invoke(turn, op, path="ui.html", content="saved")
+        assert (tmp_path / "ui.html").read_text() == "saved"
+
+
+def test_preview_survives_unrelated_churn(tmp_path: Path) -> None:
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    (folder / "index.html").write_text("ok")
+    turn = _turn(tmp_path)
+    page = Observation("page", Origin.WEB, build="a" * 64)
+    _invoke(turn, _result("browser_preview", page), path="demo")
+    (tmp_path / "unrelated").write_text("changed")
+    assert _invoke(turn, _result("browser_act", page)).ok
+
+
+@pytest.mark.parametrize("words", ["Review only.", "Don't edit files.", "לסקירה בלבד"])
+def test_review_only_blocks_even_a_mistaken_change_verdict(tmp_path: Path, words: str) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    files = FileOps(turn.edits.boundary, max_chars=1600)
+    op = next(op for op in files.operations() if op.name == "write_file")
+    with request_scope(foreign=False, words=words), pytest.raises(OperationRefusedError):
+        _invoke(turn, op, path="review.html", content="unexpected")
+    assert not (tmp_path / "review.html").exists()
+
+
+def test_repaired_entry_page_can_be_verified_after_a_failed_load(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    (tmp_path / "demo").mkdir()
+    index = tmp_path / "demo/index.html"
+    index.write_text("missing asset")
+    failed = Observation("missing", Origin.WEB, build="a" * 64, ok=False)
+    _invoke(turn, _result("browser_preview", failed), path="demo")
+    index.write_text("repaired")
+    success = Observation("visible", Origin.WEB, build="b" * 64)
+    _invoke(turn, _result("browser_preview", success), path="demo")
+    assert turn.preview_ready("demo")
+    assert "Failed checks" not in turn.finish("Repaired")
+
+
+def test_verbose_command_keeps_the_process_receipt(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    result = Result("Exit status 0.\n… clipped …", Origin.SHELL, exit_code=0, truncated=True)
+    with request_scope(foreign=False, words="Build it"):
+        _invoke(turn, _result("run_command", result), command="build")
+    assert turn.record.checks[-1].state == "verified"
+
+
+def test_steering_retires_the_exact_staged_change(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    row = {"id": "a" * 32, "title": "Garden", "path": "demo", "revision": 1}
+    tools = SiteTools(turn, [row])
+    turn.change_check = lambda _: "CHANGE"
+    turn.task.update(scope="CHANGE", site="public", words="Make Garden public.")
+    with request_scope(foreign=False, words=turn.task["words"]):
+        tools.run({"action": "public", "id": row["id"]})
+        assert tools.finish()
+        turn.event({"event": "steer"}, 2)
+        turn.task.update(
+            scope="CHANGE", site="none", words="Keep it private, change the title text."
+        )
+        turn.event({"event": "web_answer_complete"}, 3)
+        output: dict[str, object] = {}
+        tools.deliver("Done", output)
+        assert not output
+
+
+@pytest.mark.parametrize("target", ["Gardenia", "archive/demo", "archive/Garden"])
+def test_explicit_site_target_never_falls_back_to_a_namesake(tmp_path: Path, target: str) -> None:
+    turn = _turn(tmp_path)
+    row = {"id": "a" * 32, "title": "Garden", "path": "demo", "revision": 1}
+    tools = SiteTools(turn, [row])
+    turn.change_check = lambda _: "CHANGE"
+    turn.task.update(scope="CHANGE", site="stop", words=f"Stop hosting {target}.")
+    with (
+        request_scope(foreign=False, words=turn.task["words"]),
+        pytest.raises(OperationRefusedError),
+    ):
+        tools.run({"action": "stop", "id": row["id"]})
+
+
+def test_web_multipart_update_review_and_concurrent_change(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    ops = turn.registry(Registry(ArtifactOps.operations_for(tmp_path)))
+    create = ops.get("artifact_create")
+    update = ops.get("artifact_update")
+    assert create
+    assert update
+    path = "artifacts/html/example.html"
+    with request_scope(foreign=False, words="Create and update the page."):
+        create.run({"category": "html", "kind": "html", "title": "Example", "content": "old"})
+        update.run({"path": path, "part": 1, "content": "<main>", "more": True})
+        last = {"path": path, "part": 2, "content": "New</main>", "more": False}
+        with pytest.raises(OperationRefusedError, match="review="):
+            update.run(last)
+        assert (tmp_path / path).read_text() == "old"
+        code = next(iter(turn.record.reviews.values()))
+        update.run({**last, "review": code})
+        assert (tmp_path / path).read_text() == "<main>New</main>"
+        update.run({"path": path, "part": 1, "content": "partial", "more": True})
+        (tmp_path / path).write_text("competing edit")
+        with pytest.raises(OperationRefusedError):
+            update.run(last)
+        assert (tmp_path / path).read_text() == "competing edit"
+
+
+def test_retested_control_on_repaired_output_keeps_history_but_unblocks_delivery(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "demo"
+    directory.mkdir()
+    turn = _turn(tmp_path)
+    for build, ok in (("a", False), ("b", True)):
+        (directory / "index.html").write_text(build)
+        page = Observation("page", Origin.WEB, build=build * 64)
+        _invoke(turn, _result("browser_preview", page), path="demo")
+        result = Observation(
+            "check",
+            Origin.WEB,
+            build=page.build,
+            ok=ok,
+            check="fits",
+            viewport=(390, 844),
+            initial="before" if not ok else "repaired",
+        )
+        _invoke(turn, _result("browser_act", result), action="observe", expect="fits")
+    assert turn.preview_ready("demo")
+    assert turn.record.checks[-1].previous_failure
+
+
+def test_only_an_unfinished_matching_task_can_supply_context(tmp_path: Path) -> None:
+    first = _turn(tmp_path)
+    first.task.update(scope="FILES", words="Check this page.", project="demo", site="none")
+    first.active = True
+    first.record.write_refused = True
+    first.finish("Could not save.")
+    second = _turn(tmp_path, "b")
+    assert second.unfinished("Check this page.")
+    assert not second.unfinished("Unrelated")
+    second.complete = True
+    second.active = True
+    second.finish("Done.")
+    assert not _turn(tmp_path, "c").unfinished("Check this page.")
+
+
+def test_steer_discards_incomplete_artifact_and_keeps_replacement_separate(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    op = turn.registry(Registry(ArtifactOps.operations_for(tmp_path))).get("artifact_create")
+    assert op
+    args = {"title": "Demo", "category": "html", "kind": "html"}
+    with request_scope(foreign=False, words="Create a page"):
+        op.run({**args, "part": 1, "content": "abandoned", "more": True})
+        turn.event({"event": "steer"}, 2)
+        op.run({**args, "part": 1, "content": "new", "more": False})
+    assert (tmp_path / "artifacts/html/demo.html").read_text() == "new"
+
+
+def test_continued_goal_keeps_the_project_for_files_and_commands(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    (tmp_path / "demo").mkdir()
+    turn.task.update(
+        scope="CHANGE", words="Continue.", project="demo", constraints="Work only in demo."
+    )
+    assert turn.project() == "demo"
+    assert turn.in_project("demo/ui.js")
+    assert not turn.in_project("sibling/ui.js")
+
+
+def test_corrected_edit_retires_the_failure_for_that_path(tmp_path: Path) -> None:
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    target = folder / "index.html"
+    target.write_text("a a")
+    turn = _turn(tmp_path)
+    ops = turn.registry(Registry(FileOps(turn.edits.boundary, max_chars=2000).operations()))
+    read, write = ops.get("read_file"), ops.get("write_file")
+    assert read
+    assert write
+    with request_scope(foreign=False, words="Fix demo/index.html"):
+        read_result = read.run({"path": "demo/index.html"})
+        assert read_result.delivered
+        read_result.delivered(inert(read_result.text))
+        with pytest.raises(OperationError):
+            write.run({"mode": "edit", "find": "a", "content": "b", "path": "demo/index.html"})
+        good = {"mode": "edit", "find": "a a", "content": "b", "path": "demo/index.html"}
+        assert write.prepare
+        write.run(write.prepare(good))
+        page = Observation("visible", Origin.WEB, build="a" * 64)
+        _invoke(turn, _result("browser_preview", page), path="demo")
+        assert target.read_text() == "b"
+        assert turn.preview_ready("demo")
+
+
+def test_rejected_document_tool_does_not_block_a_verified_html_edit(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.event({"event": "tool_rejected", "op": "edit_document", "arg": "output"}, 1)
+    op = next(
+        item
+        for item in FileOps(turn.edits.boundary, max_chars=2000).operations()
+        if item.name == "write_file"
+    )
+    with request_scope(foreign=False, words="Build demo"):
+        _invoke(turn, op, path="demo/index.html", content="Demo")
+        page = Observation("visible", Origin.WEB, build="b" * 64)
+        _invoke(turn, _result("browser_preview", page), path="demo")
+        assert turn.preview_ready("demo")

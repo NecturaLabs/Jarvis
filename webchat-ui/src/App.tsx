@@ -196,6 +196,7 @@ function toChatMessages(
     role: m.role,
     content: m.content,
     thumbs: m.images?.length ? m.images : undefined,
+    site: m.role === "assistant" && !m.stopped ? m.site : undefined,
     replyImages: m.role === "assistant" && Array.isArray(m.reply_images) ? m.reply_images : undefined,
     steps: m.role === "assistant" && Array.isArray(m.steps) ? m.steps : undefined,
     todos: m.role === "assistant" && Array.isArray(m.todos) && m.todos.length ? normalizeTodos(m.todos) : undefined,
@@ -255,7 +256,7 @@ function deriveStatus(s: ServiceStatus | null): {
   return { state: "unknown", label: "Checking…", detail: "Checking Jarvis…" };
 }
 
-/** Drop the old Coding switch's saved choices: Jarvis keeps each chat's mode itself now. */
+/** Drop the old Coding switch's saved choices: all Web chats share one workspace experience. */
 function forgetCodingSwitch() {
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const key = localStorage.key(i);
@@ -403,6 +404,8 @@ export function App() {
   const [dictatedSend, setDictatedSend] = React.useState<{ action?: BusySendMode } | null>(null);
 
   // Files tab state
+  const [sitePath, setSitePath] = React.useState("");
+  const [manageSite, setManageSite] = React.useState("");
   const [filesPath, setFilesPath] = React.useState("");
   const [dirData, setDirData] = React.useState<WorkspaceDirData | null>(null);
   const [loadingDir, setLoadingDir] = React.useState(false);
@@ -1115,6 +1118,23 @@ export function App() {
       const nextSubj = next.subject ?? null;
       if (activeSubjectRef.current !== null && nextSubj !== activeSubjectRef.current) {
         sessionEpochRef.current += 1;
+        setSitePath("");
+        setManageSite("");
+        setInputValue("");
+        setPendingImages([]);
+        setSelectedFile(null);
+        setDirData(null);
+        setFilesPath("");
+        setOpeningFilePath("");
+        setLoadingFile(false);
+        setLoadingDir(false);
+        setFileError("");
+        setFilesError("");
+        setDownloadNote("");
+        setRenamingFile(null);
+        setMobileFileDetail(false);
+        setActiveView("chat");
+        closeLightbox();
         titlePollsRef.current.clear();
         setRenameDialog(null);
         chatCacheRef.current.clear();
@@ -1455,6 +1475,17 @@ export function App() {
       // keep existing settingsData if transient
     }
   }, [api]);
+
+  React.useEffect(() => {
+    const manage = (event: Event) => {
+      if (!profile?.sandbox || !(event instanceof CustomEvent)) return;
+      setManageSite(event.detail);
+      setActiveView("sites");
+    };
+    window.addEventListener("manage-site", manage);
+    if (activeView !== "sites") { setSitePath(""); setManageSite(""); }
+    return () => window.removeEventListener("manage-site", manage);
+  }, [profile?.sandbox, activeView]);
 
   const changeView = React.useCallback(
     (next: ActiveView) => {
@@ -2565,8 +2596,6 @@ export function App() {
             pieces.restart();
           }
           driver.saidMore = false;
-        } else if (event.type === "mode") {
-          // The chat's mode is Jarvis's own to switch; the page shows nothing of it.
         } else if (event.type === "waiting") {
           setStatusText("Waiting for the model to start…");
         } else if (event.type === "started" && event.id) {
@@ -2647,6 +2676,7 @@ export function App() {
                         steps: m.steps && settleOperations(m.steps),
                         turn: resolvedTurn,
                         timings: event.timings,
+                        site: event.site,
                         replyImages: Array.isArray(event.reply_images) ? event.reply_images : undefined,
                       }
                     : m,
@@ -3295,7 +3325,7 @@ export function App() {
         {activeView === "install" && showInstaller ? <InstallClient /> : null}
 
         {activeView === "files" ? (
-          <FilesView
+          <FilesView key={profile?.subject}
             dirData={dirData}
             loadingDir={loadingDir}
             currentPath={filesPath}
@@ -3338,6 +3368,7 @@ export function App() {
                 : "";
               if (filesPath === dir) void loadWorkspaceDir(dir);
             }}
+            onHost={(path) => { setSitePath(path); changeView("sites"); }}
             onAskJarvis={(path) => {
               setActiveView("chat");
               setInputValue(`Look at ${path} in my workspace: `);
@@ -3352,7 +3383,11 @@ export function App() {
           <ArtifactsView api={api} onExpandVisual={expandVisual} />
         ) : null}
 
-        {activeView === "sites" ? <SitesView api={api} /> : null}
+        {activeView === "sites" ? <SitesView key={profile?.subject} api={api} initialPath={sitePath} selected={manageSite} onEdit={path => {
+          changeView("chat");
+          restoreWords("Update the site built from " + JSON.stringify(path) + ". ");
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }} /> : null}
 
         {activeView === "memory" ? (
           <MemoryView

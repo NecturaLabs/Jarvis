@@ -83,7 +83,12 @@ def _carried(turn: TurnState, before: TurnState | None, web_cap: int) -> None:
     turn.private = turn.private or before.private
     turn.outside = turn.outside or before.outside
     for words in before.steered:
-        turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
+        turn.messages.append(
+            {
+                "role": "user",
+                "content": f"{STEERED.replace('owner', 'user') if web_cap else STEERED} {words}",
+            }
+        )
         turn.steered.append(words)
     for line in before.overheard:
         turn.messages.append({"role": "user", "content": line})
@@ -399,7 +404,9 @@ class Agent(AgentSteps):
             else text
         )
         content: str | list[dict[str, Any]] = (
-            picture_content(words, pictures) if pictures else words
+            picture_content(words, pictures, web=bool(self._registry.web_root))
+            if pictures
+            else words
         )
         hit = (
             None
@@ -578,7 +585,8 @@ class Agent(AgentSteps):
         work = kept_work(turn.messages[turn.first + 1 :]) if full else []
         # Typed words the kept work holds stay there, so the request reads as the model read it.
         held = {str(m["content"]) for m in work if m.get("role") == "user"}
-        steered = [line for words in turn.steered if (line := f"{STEERED} {words}") not in held]
+        label = STEERED.replace("owner", "user") if self._registry.web_root else STEERED
+        steered = [line for words in turn.steered if (line := f"{label} {words}") not in held]
         overheard = [line for line in turn.overheard if line not in held]
         noted = [line for note in turn.noted if (line := f"{NOTED} {note}") not in held]
         asked = "\n".join([asked, *steered, *overheard, *noted])

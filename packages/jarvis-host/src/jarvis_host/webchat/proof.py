@@ -11,6 +11,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from jarvis import paths
+from jarvis.artifacts import MAX_ARTIFACT_BYTES
 from jarvis.files import write_atomic
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
@@ -34,6 +35,7 @@ from jarvis_host.webchat.edits import (
     fully_delivered,
     scan,
 )
+from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steps import CATEGORIES
 from jarvis_host.webchat.verification import LABEL, without_echoes
 
@@ -46,13 +48,22 @@ if TYPE_CHECKING:
 
 
 _EXPLICIT_READ_ONLY = re.compile(
-    r"\b(?:read[\s\-\u2010\u2011\u2013]+only|"
+    r"\b(?:review only|plan only|just answer|"
+    r"(?:(?<!\S)(?:mounted|workspace|mode|strictly|stay|remain|use)\s+|(?<!\w)(?<!\w ))"
+    r"read[\s\-\u2010\u2011\u2013]+only(?=\s*(?:[.,!;:]|$|workspace|mode))|"
     r"(?:no|without)\s+(?:any\s+)?(?:workspace\s+)?writes?|"
     r"(?:do\s+not|don['\u2019]t|must\s+not|never)\s+(?:allow\s+)?"
     r"(?:any\s+)?(?:workspace\s+)?writ(?:e|es|ing)|"
     r"(?:do\s+not|don['\u2019]t)\s+(?:modify|change|edit)\s+"
-    r"any\s+(?:workspace\s+)?files)\b"
-    r"|לקריאה\s+בלבד|ללא\s+כתיבה|בלי\s+כתיבה|אל\s+תכתוב",
+    r"(?:any\s+)?(?:workspace\s+)?files)\b"
+    r"|לסקירה בלבד|לקריאה\s+בלבד(?=\s*(?:[.,!;:]|$))|ללא\s+כתיבה|בלי\s+כתיבה|אל\s+תכתוב",
+    re.IGNORECASE,
+)
+
+
+_DRAFT_ONLY = re.compile(
+    r"\b(?:(?:draft|code)[ -]only|(?:do not|don['\u2019]t|never) (?:host|publish|deploy|share)|"
+    r"no (?:publishing|deployment|hosting))\b|טיוטה בלבד|אל תפרסם",
     re.IGNORECASE,
 )
 
@@ -67,7 +78,15 @@ _NO_SHELL = re.compile(
 )
 
 
-_NOTE_LEAD = re.compile(r"^\s*(?:please\s+)?remember\s+(?:that\s+)?", re.IGNORECASE)
+def instruction_text(words: str) -> str:
+    """Leave quotations out of explicit restrictions and sharing evidence."""
+    words = re.sub(r"(?<!\w)'[^'\n]*'(?!\w)", " ", words)
+    return re.sub(r'“[^”]*”|"[^"]*"|\u2018[^\u2019]*\u2019', " ", words)
+
+
+_NOTE_LEAD = re.compile(
+    r"^\s*(?:(?:please\s+)?remember\s+(?:that\s+)?|(?:זכור|תזכור)\s+(?:ש)?)", re.IGNORECASE
+)
 _NOTE_TARGET = r"(?:saved |standing )?(?:note|instruction)\s*#?([0-9]{1,3})"
 _REMOVE_NOTE = re.compile(
     r"(?:please\s+)?(?:forget|remove|delete) " + _NOTE_TARGET + r"(?:,? please)?[.!]?",
@@ -88,6 +107,13 @@ def _instruction_is_bound(words: str, args: dict[str, Any]) -> bool:
     note = _note_text(str(args.get("note", "")))
     remove = int(args.get("remove", 0))
     words = words.strip()
+    if matched := re.fullmatch(
+        r"(?:מחק|הסר|שכח|בטל|החלף|עדכן)\s+(?:את\s+)?(?:ה?הוראה|העדפה|כלל)\s*#?(\d{1,3})(?:\s*(?::|ב-|ל-)\s*(.+))?[.!]?",
+        words,
+    ):
+        if not matched[2]:
+            return not args.get("note") and remove == int(matched[1])
+        return bool(note and remove == int(matched[1]) and note == _note_text(matched[2]))
     if matched := _REMOVE_NOTE.fullmatch(words):
         return not args.get("note") and remove == int(matched[1])
     if matched := _REPLACE_NOTE.fullmatch(words):
@@ -112,18 +138,27 @@ def _script_saw_untrusted_output(request: Request) -> bool:
         return True
     seen = [heard for heard in request.heard_text if heard.origin == file]
     return not seen or any(
-        not heard.listing or heard.prose or any(ref.source != "list_dir" for ref in heard.entries)
+        not heard.listing
+        or heard.prose
+        or any(ref.source not in {"list_dir", "site_manage"} for ref in heard.entries)
         for heard in seen
     )
 
 
-WRITERS = DOCUMENTS | {"write_file", "artifact_create", "artifact_delete", "artifact_update"}
+WRITERS = DOCUMENTS | {
+    "workspace_download",
+    "write_file",
+    "artifact_create",
+    "artifact_delete",
+    "artifact_update",
+}
 CHECKS = {"run_command", "browser_preview", "browser_act", "browser_screenshot"}
 TRANSIENT = {"switch_model", "todo_write", "think_harder", "no_action", "browser_act"}
 INTERRUPTED = (
     "This run was interrupted. I couldn't reconcile the last action with its checkpoint. "
     "I stopped without repeating it. Inspect the workspace before continuing."
 )
+MAX_PARTS = 64
 MAX_CHECKS = 32
 MAX_RECEIPTS = 256
 MAX_RECORD = 65536
@@ -157,6 +192,7 @@ class Record(BaseModel):
     version: Literal[2] = 2
     run: str
     task: str
+    unfinished_goal: str = ""
     pending: str = ""
     unresolved: bool = False
     effects: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
@@ -170,6 +206,8 @@ class Record(BaseModel):
     stale_builds: list[str] = Field(default_factory=list, max_length=MAX_CHECKS)
     checkpoint: str = ""
     write_refused: bool = False
+    refused_targets: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
+    prior_project: str = Field(default="", max_length=512)
     reviews: dict[str, str] = Field(default_factory=dict, max_length=MAX_COPIES)
 
 
@@ -180,6 +218,10 @@ def _binding(rec: Record) -> dict[str, object]:
         "effects": len(rec.effects),
         "digest": digest(rec.model_dump(exclude={"checkpoint"})),
     }
+
+
+def _capture_key(args: dict[str, Any]) -> str:
+    return digest({key: value for key, value in args.items() if key != "private_preview"})
 
 
 def _signature(op: Operation, args: dict[str, Any]) -> str:
@@ -200,15 +242,14 @@ def _signature(op: Operation, args: dict[str, Any]) -> str:
     return digest([op.name, fields])
 
 
-# Both Web modes send the entire catalogue. Keep dispatch and validation identical
+# Web sends the entire catalogue. Keep dispatch and validation identical
 # while describing workspace paths once and avoiding desktop or voice examples.
 _WEB_HELP = {
+    "browser_preview": "Inspect a local static build folder or page. This is an internal preview.",
     "time_now": (
-        "Current local time or date, optionally by place. Never search. Call twice for both."
+        "Time or date for a specified place. Ask if missing. Never search. Call twice for both."
     ),
-    "weather": (
-        "Weather here or elsewhere. Local hour, next occurrence by default. Details only if asked."
-    ),
+    "weather": ("Weather for the user's specified location. Ask if no place was given."),
     "web_search": "Find current facts with keywords and year. Set read to fetch top results.",
     "web_read": "Read page text by URL or search result.",
     "reddit_search": (
@@ -221,14 +262,11 @@ _WEB_HELP = {
     "browser_open": (
         "Read scripted pages by URL or current link ref. Returns text and refs. Part starts at 1."
     ),
-    "browser_screenshot": "Show one screen of the open page. Part 1 is the top.",
+    "browser_screenshot": "Inspect one screen. Private captures stay internal. Part 1 is the top.",
     "list_dir": "List workspace names first. Use relative paths and . for root.",
-    "run_command": (
-        "Workspace Bash. Keep exact commands unchanged; finish requested steps. Respect read-only."
-    ),
+    "set_owner_details": "Update only the signed-in user's profile details on request.",
     "calculate": (
-        "Exact arithmetic on supplied or retrieved numbers only. No commas. % means "
-        "percent. Use mod for remainder."
+        "Calculate from inputs or prior results. No commas. % means percent. Use mod for remainder."
     ),
     "read_skill": "Read relevant skill once before work. Continue by part from 1.",
     "set_persona": (
@@ -236,7 +274,7 @@ _WEB_HELP = {
         "settings. Empty resets. Written language follows request."
     ),
     "remember": (
-        "Save lasting instructions about how to respond. Use a short third-person note. "
+        "Save lasting instructions about how to respond. Copy the user's instruction verbatim. "
         "Remove by latest note number only on request or replacement. Facts go to "
         "memory_save."
     ),
@@ -271,6 +309,7 @@ _WEB_HELP = {
     ),
 }
 _WEB_ARGS = {
+    "remember": {"note": "Use the exact standing instruction from the user. Do not paraphrase."},
     "set_persona": {
         "language": "Speech only on request. es fr hi it ja pt-br zh. Empty for English."
     },
@@ -287,24 +326,33 @@ _BRIEF_ARGS = {
 
 
 def _web_help(op: Operation) -> Operation:
-    if op.name not in _BRIEF_ARGS and op.name not in _WEB_HELP:
-        return op
     params = op.parameters
-    if op.name in _BRIEF_ARGS:
+    if "properties" in params:
         props = {}
         for key, spec in params["properties"].items():
             prop = dict(spec)
             if hint := _WEB_ARGS.get(op.name, {}).get(key):
                 prop["description"] = hint
-            else:
+            elif op.name in _BRIEF_ARGS:
                 prop.pop("description", None)
+            elif "description" in prop:
+                prop["description"] = (
+                    prop["description"]
+                    .replace("the owner", "the user")
+                    .replace("The owner", "The user")
+                )
             props[key] = prop
         params = {**params, "properties": props}
-    return replace(op, description=_WEB_HELP.get(op.name, op.description), parameters=params)
+    description = (
+        _WEB_HELP.get(op.name, op.description)
+        .replace("the owner", "the user")
+        .replace("The owner", "The user")
+    )
+    return replace(op, description=description, parameters=params)
 
 
 class Proof:
-    """One Web request, including mode switches, shares one bounded record and read set."""
+    """One Web request shares one bounded record and read set."""
 
     def __init__(  # ruff: ignore[too-many-parameters] - isolated profile, run identity and recovery state
         self,
@@ -321,6 +369,13 @@ class Proof:
     ) -> None:
         """Read only this chat's state, with no preimages or browser handles restored."""
         self.edits = Edits(root, boundary)
+        self.complete = False
+        self.generation = 0
+        self.outputs: set[str] = set()
+        self.preview_content = ""
+        self.task: dict[str, str] = {}
+        self._captures: dict[str, int] = {}
+        self._parts: tuple[str, int, str] | None = None
         self.change_check = change_check
         self.strict_shell_sources = strict_shell_sources
         self._bash_denied_words: str | None = None
@@ -337,6 +392,9 @@ class Proof:
         self.active = False
         self.preview_stamp = self.preview_build = ""
         self.preview_path = ""
+        self._prior_task = ""
+        self._prior_goal = ""
+        self.prior_project = ""
         self._load(resume, recovering=recovering)
         self.edits.reviews = self.record.reviews
 
@@ -368,6 +426,9 @@ class Proof:
             self.replayed = set(prior.effects)
             self.active = bool(prior.effects or prior.checks)
         else:
+            if not prior.pending:
+                self._prior_task, self._prior_goal = prior.task, prior.unfinished_goal
+                self.prior_project = prior.prior_project
             self.record.checks = [c for c in prior.checks if c.state != "verified"]
             self.record.unresolved = prior.unresolved
             self.record.builds = prior.builds
@@ -380,6 +441,23 @@ class Proof:
                 check.build or check.revision != scan(self.edits.root).stamp
             ):
                 check.state = "unverified"
+
+    def unfinished(self, previous: str) -> str:
+        """Match an unfinished task only to the immediately preceding user turn in this chat."""
+        return self._prior_goal if previous and digest(previous) == self._prior_task else ""
+
+    def _remember_goal(self) -> None:
+        rec = self.record
+        failed = any(c.run == rec.run and c.state in {"blocked", "failed"} for c in rec.checks)
+        if words := self.task.get("words"):
+            rec.task = digest(words)
+        if self.task.get("scope") in {"CHANGE", "SHELL", "FILES", "COMMAND"} and (
+            any((not self.complete, failed, rec.reviews, rec.write_refused, self._parts))
+        ):
+            rec.unfinished_goal = self.task.get("goal", rec.task)
+            rec.prior_project = self.project()
+        else:
+            rec.unfinished_goal = ""
 
     def _save(self) -> None:
         if self.file is None:
@@ -406,18 +484,26 @@ class Proof:
         """Count one terminal audit event per attempt, independent of detail delivery."""
         event = entry.get("event")
         self.record.step = step
+        if event == "web_answer_complete":
+            self.complete = True
+        elif event in {"steer", "steered", "tool_call", "tool_stopped", "tool_uncertain"}:
+            self.complete = False
         refused = entry.get("op") in WRITERS and (
             event in {"tool_denied", "action_limit"}
-            or event == "tool_rejected"
+            or (event == "tool_rejected" and entry.get("op") not in DOCUMENTS)
             or (event == "tool_call" and entry.get("not_run") is True)
         )
         if refused:
-            self.record.write_refused = True
+            self._refused("")
         if self.record.checkpoint and (refused or event in {"tool_call", "steer", "steered"}):
             # Until this step saves its provenance, an earlier snapshot is unsafe to replay.
             self.record.checkpoint = ""
             self._save()
         code = entry.get("outcome")
+        if event in {"steer", "steered"}:
+            self._parts = None
+            self.generation += 1
+            self.task.clear()
         if event == "tool_outcome" and isinstance(code, str) and code in CATEGORIES:
             counts = self.record.counters
             counts[code] = counts.get(code, 0) + 1
@@ -483,7 +569,33 @@ class Proof:
             return False
         return op.offered is None or op.offered()
 
+    @staticmethod
+    def _present(op: Operation, args: dict[str, Any]) -> Result:
+        result = op.run(args)
+        if result.picture:
+            return replace(
+                result,
+                note="Capture ready for the chat relay. Attachment and viewing are unconfirmed.",
+            )
+        if op.name == "set_persona" and result.ok and "language" in args:
+            return replace(
+                result, text="Saved speech settings. Written language follows the request."
+            )
+        return result
+
+    def _refresh_capture(self, args: dict[str, Any]) -> bool:
+        return self._captures.get(_capture_key(args)) != self.record.sequence
+
     def _operation(self, op: Operation, *, inventory: bool) -> Operation:
+        if op.name in {"show_image", "browser_screenshot", "set_persona"}:
+            op = replace(op, run=partial(self._present, op))
+        if op.name == "site_manage":
+            return op
+        if op.name == "browser_screenshot":
+            op = replace(op, refresh=self._refresh_capture)
+        return self._guard(op, inventory=inventory)
+
+    def _guard(self, op: Operation, *, inventory: bool) -> Operation:
         if op.name == "list_dir":
             return replace(
                 op,
@@ -524,6 +636,11 @@ class Proof:
             else:
                 props["review"] = {"type": "string", "pattern": "[0-9a-f]{16}"}
                 desc += " Read all parts. Inspect removals and return the review code."
+            if op.name.startswith("artifact_"):
+                props["content"] = {**props["content"], "maxLength": MAX_ARTIFACT_BYTES}
+                props["part"] = {"type": "integer", "minimum": 1, "maximum": MAX_PARTS}
+                props["more"] = {"type": "boolean"}
+                desc += " 256 KiB UTF-8. Start part=1, same target, more=true until last."
             if op.name == "write_file":
                 desc = (
                     "New file: create (default). To edit, read the matching passage and supply "
@@ -553,6 +670,43 @@ class Proof:
         offered = partial(self._bash_offered, op) if op.name == "run_command" else op.offered
         return replace(op, run=partial(self._call, op), offered=offered, concurrent=False)
 
+    def _limits(self, request: Request) -> str:
+        return instruction_text(self.task.get("constraints", "") + "\n" + request.words)
+
+    def read_only(self) -> bool:
+        """Explicit user restrictions also apply to hosted releases."""
+        words = instruction_text(
+            self.task.get("constraints", "") + "\n" + self.task.get("words", "")
+        )
+        return bool(_EXPLICIT_READ_ONLY.search(words) or _DRAFT_ONLY.search(words))
+
+    def project(self) -> str:
+        """Keep an explicitly named folder, never a file suggested by the model."""
+        root = self.edits.root
+        project = self.task.get("project", "").strip().removeprefix("./").rstrip("/")
+        if self.task.get("constraints") and self.prior_project:
+            project = self.prior_project
+        base = root / project
+        if not project or not base.is_relative_to(root) or ".." in base.parts or base == root:
+            return ""
+        if (
+            project not in self.task.get("words", "") + "\n" + self.task.get("constraints", "")
+            or base.is_file()
+        ):
+            return ""
+        if not base.exists() and base.suffix:
+            return ""
+        return str(base.relative_to(root))
+
+    def in_project(self, value: str) -> bool:
+        """Compare the bound absolute path and the user's project in one namespace."""
+        root = self.edits.root
+        return (root / value).is_relative_to(root / self.project())
+
+    def changed_output(self, path: str) -> bool:
+        """A fresh build may use the entry file this request produced."""
+        return str(self.edits.root / path / "index.html") in self.outputs
+
     def _checked(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Keep independent command and file restrictions for the current request.
 
@@ -563,11 +717,18 @@ class Proof:
         if request is None:
             raise OperationRefusedError("There is no current request.")
         scope = self.change_check(request) if self.change_check else "CHANGE"
-        explicit_read_only = _EXPLICIT_READ_ONLY.search(request.words)
+        explicit_read_only = _EXPLICIT_READ_ONLY.search(self._limits(request))
         if name == "run_command":
             return self._checked_command(request, scope, args)
+        destination = "output" if name in DOCUMENTS else "path"
+        if destination in args and not self.in_project(str(args[destination])):
+            raise OperationRefusedError(
+                "This file is outside the requested project.", category="target"
+            )
         if name in DOCUMENTS and self.record.reviews:
             raise OperationRefusedError("Resolve the pending replacement first.")
+        if name == "workspace_download" and not explicit_read_only and scope == "SHELL":
+            return args
         if name in WRITERS and not explicit_read_only and scope in {"FILES", "CHANGE"}:
             return args
         msg = "This action is outside the workspace permission granted. Report what remains."
@@ -576,7 +737,7 @@ class Proof:
     def _checked_command(
         self, request: Request, scope: str, args: dict[str, Any]
     ) -> dict[str, Any]:
-        if not _NO_SHELL.search(request.words):
+        if not _NO_SHELL.search(self._limits(request)):
             if scope == "LOCAL_CHECK":
                 return {**args, "read_only": True, "local_only": True}
             if scope in {"COMMAND", "CHANGE", "SHELL"}:
@@ -600,10 +761,17 @@ class Proof:
 
     def _command_mode(self, request: Request, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
-        if scope == "COMMAND" or _EXPLICIT_READ_ONLY.search(request.words) or self.record.reviews:
+        if (
+            scope == "COMMAND"
+            or _EXPLICIT_READ_ONLY.search(self._limits(request))
+            or self.record.reviews
+        ):
             checked["read_only"] = True
-        if (scope == "SHELL" or self.strict_shell_sources) and _script_saw_untrusted_output(
-            request
+        if project := self.project():
+            checked["project"] = project
+        if request.outside & {"web", "picture", "transcript", "spotify"} or (
+            (scope == "SHELL" or self.strict_shell_sources)
+            and _script_saw_untrusted_output(request)
         ):
             checked["local_only"] = True
         return checked
@@ -615,16 +783,42 @@ class Proof:
             return self._attempt(op, args)
         except OperationError as exc:
             if op.name in WRITERS and not isinstance(exc, ReviewRequiredError):
-                self.record.write_refused = True
+                self._refused(str(args.get("path", "")))
                 self.record.checkpoint = ""
                 self._save()
             raise
 
-    def _attempt(self, op: Operation, args: dict[str, Any]) -> Result:
+    def _refused(self, path: str) -> None:
         rec = self.record
+        target = digest(str(self.edits.root / path)) if path else ""
+        if len(rec.refused_targets) >= MAX_RECEIPTS:
+            rec.unresolved = True
+        elif target not in rec.refused_targets:
+            rec.refused_targets.append(target)
+        rec.write_refused = True
+
+    def _written(self, path: str) -> None:
+        key = str(self.edits.root / path)
+        self.outputs.add(key)
+        rec = self.record
+        if digest(key) in rec.refused_targets:
+            rec.refused_targets.remove(digest(key))
+            rec.write_refused = bool(rec.refused_targets)
+
+    def _attempt(self, op: Operation, args: dict[str, Any]) -> Result:
         name = op.name
         if name in WRITERS or name == "run_command":
             args = self._checked(name, args)
+        if name in {"artifact_create", "artifact_update"} and ("part" in args or "more" in args):
+            assembled = self._assemble(name, args)
+            if assembled is None:
+                return Result(f"Buffered part {args['part']} for this request. Nothing saved yet.")
+            args = assembled
+        return self._dispatch(op, args)
+
+    def _dispatch(self, op: Operation, args: dict[str, Any]) -> Result:
+        rec = self.record
+        name = op.name
         effect = op.side_effect and name not in TRANSIENT
         signature = _signature(op, args)
         if effect:
@@ -657,8 +851,31 @@ class Proof:
             raise
         if name in CHECKS:
             result = self._observe(name, args, result)
+        if name == "browser_screenshot" and result.ok:
+            self._captures[_capture_key(args)] = self.record.sequence
         self._complete_effect(signature if effect else "")
         return result
+
+    def _assemble(self, name: str, args: dict[str, Any]) -> dict[str, Any] | None:
+        key = digest(
+            [
+                name,
+                {k: v for k, v in args.items() if k not in {"part", "more", "content", "review"}},
+            ]
+        )
+        part = args.get("part")
+        prior, expected, text = self._parts or (key, 1, "")
+        if part != expected or prior != key:
+            raise OperationRefusedError(f"Send part {expected} for the same artifact.")
+        text += args["content"]
+        if len(text.encode()) > MAX_ARTIFACT_BYTES or "\x00" in text:
+            raise OperationRefusedError("Use at most 256 KiB of UTF-8 text without nulls.")
+        if args.get("more"):
+            if part == MAX_PARTS:
+                raise OperationRefusedError("Part 64 must finish the artifact.")
+            self._parts = (key, expected + 1, text)
+            return None
+        return {**args, "content": text}
 
     def _apply_instruction(self, op: Operation, args: dict[str, Any]) -> Result:
         request = current_request()
@@ -673,7 +890,9 @@ class Proof:
             or request.outside - REMEMBERED_ORIGINS
         ):
             raise OperationRefusedError(message)
-        if self.change_check is None or self.change_check(request) != "PREFERENCE":
+        if self.change_check is None or (
+            self.change_check(request) != "PREFERENCE" and self.task.get("preference") != "yes"
+        ):
             raise OperationRefusedError(message)
         if not _instruction_is_bound(request.words, args):
             raise OperationRefusedError(
@@ -703,12 +922,67 @@ class Proof:
             msg = "The action ran but its receipt was lost. Inspect the workspace before retrying."
             raise UncertainOutcomeError(msg) from exc
 
+    def _candidate_digest(self) -> str:
+        folder = (
+            self.preview_path.removeprefix("/workspace/")
+            .removeprefix("./")
+            .rstrip("/")
+            .removesuffix("/index.html")
+        )
+        try:
+            return fingerprint(collect(self.edits.root, folder))
+        except ValueError, OSError:
+            return ""
+
+    def _preview_revision(self) -> str:
+        root = self.edits.root
+        path = root / self.preview_path
+        if not path.is_relative_to(root) or ".." in path.parts or path.resolve() != path:
+            return ""
+        if path.is_file():
+            path = path.parent
+        return scan(path if path.is_dir() else root).stamp
+
+    def preview_ready(self, path: str) -> bool:
+        """Only the last rendered output and its delivered checks support a release."""
+        page = self.edits.root / self.preview_path
+        folder = self.edits.root / path
+        checks = [c for c in self.record.checks if c.run == self.record.run]
+        return bool(
+            page in {folder, folder / "index.html"}
+            and self.preview_build
+            and self.preview_stamp
+            and self.preview_stamp == self._preview_revision()
+            and any(
+                c.kind == "page" and c.build == self.preview_build and c.state == "verified"
+                for c in checks
+            )
+            and not any(c.state in {"failed", "blocked"} for c in checks)
+            and not self.record.write_refused
+            and not self.record.unresolved
+            and not self._parts
+        )
+
+    def _unrelated_write(self, args: dict[str, Any]) -> bool:
+        if not self.preview_stamp or self.preview_stamp != self._preview_revision():
+            return False
+        root = self.edits.root
+        page = root / self.preview_path
+        output = page.parent if page.is_file() else page
+        target = root / str(args.get("path", ""))
+        return not target.is_relative_to(output) and target.parent != root
+
     def _perform(self, op: Operation, args: dict[str, Any]) -> Result:
         name = op.name
         root = self.edits.root
         if name in WRITERS:
             result = self.edits.write(op, args)
-            self._invalidate()
+            if result.ok and "path" in args:
+                self._written(str(args["path"]))
+            if "part" in args:
+                self._parts = None
+            if not self._unrelated_write(args):
+                self._invalidate()
             self.record.revision = scan(root).stamp
             self.active = True
             self._wrote_files = True
@@ -716,27 +990,46 @@ class Proof:
         if name == "run_command":
             return self._perform_command(op, args)
         if name == "browser_preview":
-            self.preview_stamp = self.preview_build = ""
-            stamp = scan(root).stamp
-            if self.record.revision and stamp != self.record.revision:
-                self._invalidate()
-            page = op.run(args)
-            if isinstance(page, Observation) and page.build in self.record.stale_builds:
-                msg = "This is the old build. Rebuild and retest on the next eligible request."
-                raise OperationRefusedError(msg)
-            if isinstance(page, Observation) and page.ok and stamp and stamp == scan(root).stamp:
-                self.preview_stamp, self.preview_build = stamp, page.build
-                self.preview_path = str(args.get("path", ""))
-                self.record.builds = list(dict.fromkeys([*self.record.builds, page.build]))[
-                    -MAX_CHECKS:
-                ]
-            return page
+            return self._open_preview(op, args)
         preview = name == "browser_act" or (
             name == "browser_screenshot" and args.get("private_preview")
         )
-        if preview and (not self.preview_stamp or self.preview_stamp != scan(root).stamp):
+        if preview and (not self.preview_stamp or self.preview_stamp != self._preview_revision()):
+            self._invalidate()
             raise OperationRefusedError("The workspace changed. Reopen the current build.")
         return op.run(args)
+
+    def _open_preview(self, op: Operation, args: dict[str, Any]) -> Result:
+        root = self.edits.root
+        self.preview_stamp = self.preview_build = ""
+        self.preview_path = str(args.get("path", ""))
+        self.preview_content = self._candidate_digest()
+        stamp = self._preview_revision()
+        if self.record.revision and scan(root).stamp != self.record.revision:
+            self._invalidate()
+        page = op.run(args)
+        if isinstance(page, Observation) and page.ok and page.measured:
+            try:
+                diagnostics = json.loads(page.measured)
+            except ValueError:
+                diagnostics = {}
+            if isinstance(diagnostics, dict) and diagnostics.get("errors"):
+                self.preview_content = ""
+        if isinstance(page, Observation) and page.build in self.record.stale_builds:
+            msg = "This is the old build. Rebuild and retest before finishing."
+            raise OperationRefusedError(msg)
+        if (
+            isinstance(page, Observation)
+            and page.ok
+            and stamp
+            and stamp == self._preview_revision()
+        ):
+            self.preview_stamp, self.preview_build = stamp, page.build
+            self.preview_path = str(args.get("path", ""))
+            self.record.builds = list(dict.fromkeys([*self.record.builds, page.build]))[
+                -MAX_CHECKS:
+            ]
+        return page
 
     def _perform_command(self, op: Operation, args: dict[str, Any]) -> Result:
         root = self.edits.root
@@ -745,6 +1038,11 @@ class Proof:
             result = op.run(dict(args))
         finally:
             after = scan(root)
+            self.outputs.update(
+                str(root / k)
+                for k, v in after.files.items()
+                if k.endswith("index.html") and before.files.get(k) != v
+            )
             if not before.stamp or before.stamp != after.stamp:
                 self._invalidate()
         # Keep pure runner receipts free of filesystem-controlled names as well.
@@ -766,6 +1064,19 @@ class Proof:
             if check.state == "verified":
                 check.state = "unverified"
 
+    @staticmethod
+    def _case_build(kind: str, result: Result | None, build: str) -> str:
+        if kind == "page":
+            return ""
+        if (
+            kind == "interaction"
+            and isinstance(result, Observation)
+            and result.initial
+            and all(result.viewport)
+        ):
+            return ""
+        return build
+
     def _add(
         self,
         name: str,
@@ -777,7 +1088,8 @@ class Proof:
         rec.sequence += 1
         self.active = True
         current = scan(self.edits.root).stamp
-        if rec.revision and rec.revision != current and name != "browser_preview":
+        observed = self.preview_stamp if name.startswith("browser_") else current
+        if rec.revision and rec.revision != current and not name.startswith("browser_"):
             self._invalidate()
         rec.revision = current
         kind = {
@@ -799,11 +1111,15 @@ class Proof:
             [
                 kind,
                 expect,
-                build,
-                result.initial if isinstance(result, Observation) else "",
+                # Retest the same action on repaired output only with a known starting
+                # state and viewport. Without that evidence the build must match too.
+                self._case_build(kind, result, build),
+                result.initial
+                if kind != "page" and expect != "fits" and isinstance(result, Observation)
+                else "",
                 self.preview_path if kind == "interaction" else "",
                 str(args.get("page", "")).split("/", 3)[-1],
-                result.viewport if isinstance(result, Observation) else (),
+                result.viewport if kind != "page" and isinstance(result, Observation) else (),
                 {
                     k: args[k]
                     for k in (
@@ -837,7 +1153,7 @@ class Proof:
             expected=expect,
             actual=actual,
             state=state,
-            revision=rec.revision,
+            revision=observed,
             build=build,
             previous_failure=failed.actual if failed else "",
         )
@@ -867,7 +1183,9 @@ class Proof:
         def delivered(body: str) -> None:
             if result.delivered:
                 result.delivered(body)
-            if result.truncated or not fully_delivered(result, body) or not check.revision:
+            if not check.revision or not fully_delivered(result, body):
+                return
+            if result.truncated and (name != "run_command" or result.exit_code != 0):
                 return
             command_ok = name == "run_command" and result.text.startswith("Exit status 0.\n")
             page_ok = (
@@ -904,18 +1222,23 @@ class Proof:
         clean = without_echoes(reply)
         notes = self._notes()
         rec = self.record
-        if self.active or rec.pending or rec.reviews or rec.write_refused:
-            if not rec.revision or scan(self.edits.root).stamp != rec.revision:
+        self._remember_goal()
+        if self.active or rec.pending or rec.reviews or rec.write_refused or self._prior_goal:
+            if (not rec.revision or scan(self.edits.root).stamp != rec.revision) and not (
+                self.preview_stamp and self.preview_stamp == self._preview_revision()
+            ):
                 self._invalidate()
                 notes = self._notes()
             self._save()
         if not notes:
-            return clean if clean or clean == reply else "See Steps for command details."
+            return clean if clean or clean == reply else "No further result was available."
         return LABEL + " ".join(notes) + ("\n\n" + clean if clean else "")
 
     def _warnings(self) -> list[str]:
         rec = self.record
         notes: list[str] = []
+        if self._parts:
+            notes.append("An artifact was incomplete and was not saved.")
         if rec.pending:
             notes.append("The last action has an uncertain outcome. Inspect it before continuing.")
         if self._overflow_here:
@@ -966,11 +1289,20 @@ class Proof:
         attempted = any(c.kind == "command" and c.state == "failed" for c in current)
         refused = [c for c in current if c.kind == "command" and c.state == "blocked"]
         if attempted:
-            notes.append("A command failed or stopped. See Steps for details.")
+            notes.append("A command failed or stopped.")
+            notes.extend(
+                check.actual
+                for check in current
+                if check.kind == "command"
+                and check.state == "failed"
+                and re.fullmatch(
+                    r"Exit status -?\d+\.|Command (?:timed out|stopped)\.", check.actual
+                )
+            )
         if refused:
-            notes.append("A command did not start. See Steps for the reason.")
+            notes.append("A command did not start.")
             if any(c.actual == "scope_check_incomplete" for c in refused):
-                notes.append("Jarvis could not finish checking the request. Try the request again.")
+                notes.append("Jarvis could not finish checking the request.")
             elif any(c.actual == "scope" for c in refused):
-                notes.append("Name what you want Bash to do in your next message.")
+                notes.append("The task scope excluded that command.")
         return notes

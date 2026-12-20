@@ -302,9 +302,8 @@ def test_coding_uses_the_same_model_with_workspace_shell_available_in_both_modes
     assert "  - rea:" in str(coding["messages"])
     assert "  - rea:" in str(regular["messages"])
     assert "pc_power" not in str(coding["tools"])
-    # Jarvis switches a chat's mode itself: into coding mode from normal, and back out of it.
-    assert '"enum": ["coding"]' in json.dumps(regular["tools"])
-    assert '"enum": ["normal"]' in json.dumps(coding["tools"])
+    assert regular["tools"] == coding["tools"]
+    assert "switch_model" not in str(regular["tools"])
 
 
 def test_spotify_flow_binds_to_the_signed_in_profile(
@@ -363,7 +362,7 @@ def test_the_worker_distinguishes_the_browser_audience_without_changing_tools() 
     assert "The user types to you in a browser chat" in str(tester["messages"])
     assert "Distinguish that workspace from the computer" in str(tester["messages"])
     assert "The person chatting is the Jarvis operator" in str(operator["messages"])
-    assert "The owner types to you in a browser chat" in str(operator["messages"])
+    assert "The user types to you in a browser chat" in str(operator["messages"])
 
 
 def test_web_file_guide_names_only_the_workspace() -> None:
@@ -422,8 +421,8 @@ def test_worker_offers_isolated_headless_browser_and_closes_on_turn_end(
     answer(model, [], "Hello", lambda _text: None, found=found)
 
     assert {"browser_open", "browser_screenshot"} <= set(seen_tools)
-    assert "browser_act" not in seen_tools
-    assert "browser_preview" not in seen_tools
+    assert "browser_act" in seen_tools
+    assert "browser_preview" in seen_tools
     assert closed, "browser session must be closed deterministically at turn end"
     assert "https://example.com/article" in found.urls
 

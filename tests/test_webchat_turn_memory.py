@@ -407,3 +407,12 @@ def test_sandbox_limits_forward_thinking_reply_and_format_settings() -> None:
     assert chat.thinking_raised_tokens == 6144
     assert chat.response_format == "normal"
     assert coding.thinking_raised_tokens == 12288
+
+
+def test_calculation_accepts_a_derived_operand_from_the_same_request() -> None:
+    calls: list[dict[str, Any]] = []
+    model = _model(
+        calls, ("calculate", {"expression": "17 * 23"}), ("calculate", {"expression": "391 + 7"})
+    )
+    worker.answer(model, [], "Multiply 17 by 23 and add 7.", lambda _: None)
+    assert any("398" in text for text in _tool_results(calls[-1]))

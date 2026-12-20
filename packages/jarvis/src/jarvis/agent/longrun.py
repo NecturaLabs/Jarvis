@@ -62,7 +62,12 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SNAPSHOT_VERSION = 1
-_WORDS = (STEERED, NOTED, HEARD_STEERED)  # what starts a line the owner or PC audio added
+_WORDS = (
+    STEERED,
+    STEERED.replace("owner", "user"),
+    NOTED,
+    HEARD_STEERED,
+)  # what starts a line the owner or PC audio added
 _MARKS = {Status.COMPLETED.value: "x", Status.IN_PROGRESS.value: ">", Status.PENDING.value: " "}
 RESUMED = (
     "Jarvis was restarted while you worked, so your messages were lost; the files you wrote are "
@@ -124,7 +129,10 @@ def _is_note(message: Mapping[str, Any]) -> bool:
     return (
         message.get("role") == "user"
         and isinstance(content, str)
-        and (content.startswith(COMPACTED_HEAD) or content == CARRY_ON)
+        and (
+            content.startswith((COMPACTED_HEAD, COMPACTED_HEAD.replace("owner", "user")))
+            or content == CARRY_ON
+        )
     )
 
 
@@ -406,7 +414,10 @@ class AgentLongRun(AgentUsage):
             # and todo text remain outside data. Host bookkeeping is not a new source.
             outside = [summary, *(str(row.get("content", "")) for row in turn.todo_rows)]
             turn.request.saw(origin, "\n".join(outside if self._registry.web_root else parts))
-        return {"role": "user", "content": f"{COMPACTED_HEAD}\n{body}"}
+        header = (
+            COMPACTED_HEAD.replace("owner", "user") if self._registry.web_root else COMPACTED_HEAD
+        )
+        return {"role": "user", "content": f"{header}\n{body}"}
 
     @staticmethod
     def _rendered(message: Mapping[str, Any]) -> str:
@@ -677,12 +688,18 @@ class AgentLongRun(AgentUsage):
             turn.lookups = int(budget["lookups"])
             turn.model_calls = int(budget["model_calls"])
             turn.steps_used = int(budget["steps"])
+        label = STEERED.replace("owner", "user") if self._registry.web_root else STEERED
         for words in _strings(snapshot.get("steers")):
             if words.strip():
                 turn.steered.append(words)
                 if turn.request is not None:
                     turn.request.added(words)
-                turn.messages.append({"role": "user", "content": f"{STEERED} {words}"})
+                turn.messages.append(
+                    {
+                        "role": "user",
+                        "content": f"{label} {words}",
+                    }
+                )
         self._restore_marks(turn, snapshot.get("provenance"))
         if self._registry.web_root:
             marks = obj(snapshot.get("provenance"))

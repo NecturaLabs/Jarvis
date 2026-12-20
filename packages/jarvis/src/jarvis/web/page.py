@@ -21,7 +21,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from jarvis.web import structured
+from jarvis.web import guard, structured
 from jarvis.web.guard import WITHIN, UnknownCompressionError, inflater
 
 if TYPE_CHECKING:
@@ -821,3 +821,30 @@ class PageReader:
             msg = "that address is not a web page"
             raise PageError(msg)
         return _Body(str(resp.url), raw, kind, resp.charset_encoding or ""), "", resp.status_code
+
+
+def public_download(url: str, limit: int, *, cancelled: Callable[[], bool]) -> bytes:
+    """Download a public resource with checked redirects and no cookies.
+
+    Raises:
+        PageError: interrupted, too large or unavailable.
+    """
+    try:
+        return _public_file(url, limit, cancelled)
+    except httpx.HTTPError, ValueError:
+        raise PageError("Download unavailable.") from None
+
+
+def _public_file(url: str, limit: int, cancelled: Callable[[], bool]) -> bytes:
+    with guard.public_client() as client:
+        for _ in range(MAX_REDIRECTS + 1):
+            if cancelled():
+                raise PageError("Download stopped.")
+            client.cookies.clear()
+            with client.stream("GET", check_url(url)) as response:
+                if response.is_redirect and "location" in response.headers:
+                    url = urljoin(url, response.headers["location"])
+                    continue
+                response.raise_for_status()
+                return guard.read_capped(response, limit)
+    raise PageError("Too many redirects.")

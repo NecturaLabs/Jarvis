@@ -38,6 +38,7 @@ describe("thinking effort", () => {
   });
 
   test("a new chat, or one saved before efforts were kept, starts at the default", () => {
+    expect(DEFAULT_EFFORT).toBe("high");
     for (const saved of [undefined, null, "", "auto", "extreme", 3]) {
       expect(chatEffort(saved)).toBe(DEFAULT_EFFORT);
     }

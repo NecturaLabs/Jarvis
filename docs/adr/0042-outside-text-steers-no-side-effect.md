@@ -1,6 +1,6 @@
 # ADR: Refuse a side effect that outside text steered
 
-**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output. Amended 2026-12-15 for local command sources.
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output. Amended 2026-12-15 for local command sources. Amended by [ADR 0066](0066-web-workspace.md).
 **Date:** 2026-12-03
 **Amends:** [ADR 0041](0041-nothing-asks-before-an-action.md)
 

@@ -108,10 +108,13 @@ def with_pictures(text: str, pictures: Sequence[Picture]) -> str:
     return f"{text} (with {'a picture' if len(pictures) == 1 else 'pictures'}: {names})"
 
 
-def picture_content(text: str, pictures: Sequence[Picture]) -> list[dict[str, Any]]:
+def picture_content(
+    text: str, pictures: Sequence[Picture], *, web: bool = False
+) -> list[dict[str, Any]]:
     """Return a request's message content: the pictures, then the words and a note on them."""
     shared = "a picture" if len(pictures) == 1 else f"{len(pictures)} pictures"
-    note = PICTURE_NOTE.format(shared=shared, names=_names(pictures))
+    template = PICTURE_NOTE.replace("The owner", "The user") if web else PICTURE_NOTE
+    note = template.format(shared=shared, names=_names(pictures))
     return [
         *({"type": "image_url", "image_url": {"url": p.data_url()}} for p in pictures),
         {"type": "text", "text": f"{text}\n\n{note}"},

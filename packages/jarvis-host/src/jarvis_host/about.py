@@ -369,25 +369,21 @@ def web_facts(
     """Return safe, container-scoped facts for browser chat without host paths or overrides."""
     model_name = reported_model or config.model.model
     reader = "with picture support" if config.strata.remote_pictures else "without picture support"
-    shell_state = (
-        "on (Bash in /workspace, 30 second limit, public HTTP/HTTPS egress only)"
-        if coding and workspace_shell
-        else "available in coding mode"
-    )
+    del coding  # Legacy callers share the same Web capabilities.
+    from jarvis_host.webchat import shell as web_shell  # ruff: ignore[import-outside-top-level] - Web only
+
+    shell_state = web_shell.capabilities() if workspace_shell else "off"
     plain = [
         (
             f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software, "
             "local model served by Strata, no hosted model."
         ),
-        (
-            f"This conversation: browser chat; replies are written; mode: "
-            f"{'coding' if coding else 'normal'}."
-        ),
+        "This conversation: browser chat. Replies are written.",
         f"Model: {model_name}, served by Strata, {reader}.",
         _voice_line(config),
         (
             "Files: reads and writes only inside this profile's /workspace. "
-            f"Workspace shell: {shell_state}."
+            f"Workspace shell: {shell_state}. Sites hosts static releases, private by default."
         ),
         (
             f"Limits here: {limits.max_steps} model calls and {limits.max_tool_calls} tool calls "

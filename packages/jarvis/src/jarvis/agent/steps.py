@@ -273,7 +273,8 @@ class AgentSteps(AgentCalls):
         if owner:
             if turn.foreign:
                 self._take_over(turn, steer)
-            line = f"{STEERED} {words}"
+            label = STEERED.replace("owner", "user") if self._registry.web_root else STEERED
+            line = f"{label} {words}"
             turn.steered.append(words)
             if turn.request is not None:
                 turn.request.added(words)  # the owner's own: an address in them is theirs

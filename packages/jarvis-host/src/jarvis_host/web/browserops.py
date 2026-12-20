@@ -193,6 +193,7 @@ class BrowserOps:
         self._generation = 0
         self._serial = 0
         self._references: dict[str, str] = {}
+        self._preview_path = ""
         self._preview: Browser | None = None  # the open preview, while the model works in it
         self._preview_origin = ""  # its server's scheme and host, while it is open
 
@@ -203,6 +204,7 @@ class BrowserOps:
 
     def _end_preview(self) -> None:
         """Close the open preview, if any, and drive the web session again."""
+        self._preview_path = ""
         preview, self._preview = self._preview, None
         self._preview_origin = ""
         self._references.clear()
@@ -316,6 +318,7 @@ class BrowserOps:
             raise OperationError(msg)
         self._end_preview()
         session, address = self._start_preview(str(args["path"]))
+        self._preview_path = str(args["path"])
         self._preview = self._browser = session
         self._preview_origin = _origin(address)
         try:
@@ -328,12 +331,27 @@ class BrowserOps:
             self._end_preview()
         return result
 
+    def _refresh_preview(self) -> None:
+        """Reopen an idle private page only for fresh observations, never to replay an action.
+
+        Raises:
+            OperationError: the private build is no longer available.
+        """
+        if (
+            self._act_preview_only
+            and self._preview
+            and self._preview_path
+            and self._preview.view is None
+        ) and not self.preview({"path": self._preview_path}).ok:
+            raise OperationError("The current preview could not be reopened.")
+
     def screenshot(self, args: dict[str, Any]) -> Result:
         """Show the owner one screen of the open page in the chat.
 
         Raises:
             OperationError: no page is open, or the picture could not be taken, read or kept.
         """
+        self._refresh_preview()
         view = self._browser.view
         if self._shown is None:
             msg = "pictures can only be shown in the chat window"
@@ -388,6 +406,8 @@ class BrowserOps:
                 typed into an element that takes none.
         """
         self._check_act_allowed()
+        if args.get("action") == "observe":
+            self._refresh_preview()
         view = self._browser.view
         if self._act_preview_only:
             commands = inspection.commands(args)

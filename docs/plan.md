@@ -60,9 +60,11 @@ is token-budgeted and summarized (plan: about 10 turns), speech allows 8 model c
 trailing silence ends an utterance (plan: 1.0 s). Kokoro is the default voice; Piper is still supported
 behind the same speech setting, as the Piper-licence risk below asked.
 
-Web workers check a static build against an asset manifest, keep per-chat action receipts
-and bind edits to the revision read. They distinguish file names from file contents,
-carry recent discoveries into Coding and keep unresolved checks visible across requests. See [Web profiles](web-chat.md#profiles-and-tools)
+Web chats share one tool set and task budget. Each profile has an isolated workspace.
+The worker binds edits to verified reads and keeps action receipts and unresolved checks.
+The server delivers a verified website at a private link by default. A finished update
+preserves the link and its audience ([ADR 0066](adr/0066-web-workspace.md)).
+See [Web profiles](web-chat.md#profiles-and-tools)
 and [restart behavior](web-chat.md#restarts).
 
 ## Owner requirements (fixed)

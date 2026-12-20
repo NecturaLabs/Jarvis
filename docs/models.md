@@ -228,7 +228,7 @@ two runs each (160 requests per effort), all tools, the chat's limits (512 think
 | `high` (`xhigh`) | 90.0% (81.5% to 94.8%) | 0 | 11 | 2.39 | 2.25 / 6.37 s | 0 | 16 of 16 | 4.5 / 8.5 s |
 
 Again no effort was more accurate: every share lies inside the others' intervals, and all four solved every
-word problem. `low` stays the default, the owner's middle ground of quality and speed: of the thinking
+word problem. The Web default changed to `high` on 2026-12-20 by user choice. The previous choice was `low`. Of the thinking
 efforts it is the quickest and makes the fewest extra calls, and against `none` it needs a third fewer
 model calls a request. The 512-token cap was reached in 3 of 640 tool requests and once in the word
 problems, and in 18 of 366 live chat requests that thought at `low` (2026-12-08 to 12-09), so the chat's

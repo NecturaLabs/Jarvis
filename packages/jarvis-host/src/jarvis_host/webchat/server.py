@@ -21,7 +21,6 @@ from jarvis_host.webchat import (
     admin,
     artifact_api,
     gateway,
-    gateway_research,
     gateway_socket,
     gateway_spotify,
     gateway_voice,
@@ -29,6 +28,7 @@ from jarvis_host.webchat import (
     listen,
     run_control,
     site_api,
+    site_relay,
     wake_listen,
     workspace_api,
 )
@@ -59,6 +59,7 @@ from jarvis_host.webchat.device_api import (
     page_reply,
 )
 from jarvis_host.webchat.devices import DeviceStore
+from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.hardware import HARDWARE
 from jarvis_host.webchat.http_base import HttpHandler
 from jarvis_host.webchat.images import (
@@ -130,10 +131,7 @@ class Site:
     artifacts: ArtifactStore | None = None  # artifact sharing & view-only sessions, ADR 0061
     sites: SiteStore | None = None  # hosted workspace sites, ADR 0061
     testers: TestersConfig = field(default_factory=TestersConfig)
-
-    research: gateway_research.ResearchGateway = field(
-        default_factory=gateway_research.ResearchGateway
-    )
+    research: ResearchGateway = field(default_factory=ResearchGateway)
 
     @property
     def auth_store(self) -> AuthStore | None:
@@ -160,7 +158,7 @@ class Site:
         return self.artifacts or ArtifactStore(self.root / "artifacts.sqlite3")
 
     def site_store(self) -> SiteStore:
-        """Return the hosted-site metadata beside the site's other state when none was given."""
+        """Return the shared hosting store."""
         return self.sites or SiteStore(self.root / "sites.sqlite3")
 
 
@@ -180,6 +178,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, port: int, site: Site, *, bind: bool = True) -> None:
         """Bind the site's local port with a bounded number of connections."""
         self.site = site
+        site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
         self._connections = threading.BoundedSemaphore(32 + MAX_DICTATIONS + MAX_WAKE_SESSIONS)
         super().__init__(("127.0.0.1", port), Handler, bind_and_activate=bind)

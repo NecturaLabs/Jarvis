@@ -108,6 +108,18 @@ def _open_dir(root: Path, parts: list[str]) -> int:
     return fd
 
 
+def project_fd(root: Path, rel: str) -> int:
+    """Open a named, non-hidden project directory. The caller closes the descriptor.
+
+    Raises:
+        ValueError: the requested directory is hidden or not below the root.
+    """
+    parts = _clean_parts(root, rel)
+    if not parts or any(part.startswith(".") for part in parts):
+        raise ValueError
+    return _open_dir(root, parts)
+
+
 def list_dir(root: Path, rel: str = "") -> dict[str, object]:
     """List regular files and subdirectories inside `root` without following symlinks."""
     parts = _clean_parts(root, rel)
@@ -548,7 +560,7 @@ def delete_file(
     return {"deleted": "/".join(parts)}
 
 
-def _read_regular_fd(parent_fd: int, name: str, limit: int) -> bytes:
+def _read_regular_fd(parent_fd: int, name: str, limit: int, *, single_link: bool = False) -> bytes:
     """Read one regular file inside `parent_fd` without following symlinks, up to `limit` bytes.
 
     Raises:
@@ -562,7 +574,7 @@ def _read_regular_fd(parent_fd: int, name: str, limit: int) -> bytes:
     )
     try:
         info = os.fstat(file_fd)
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or (single_link and info.st_nlink != 1):
             raise OSError
         if info.st_size > limit:
             raise WorkspaceTooLargeError
@@ -583,7 +595,7 @@ def _read_regular_fd(parent_fd: int, name: str, limit: int) -> bytes:
 
 
 def download_file(
-    root: Path, rel: str, *, max_bytes: int = MAX_DOWNLOAD_BYTES
+    root: Path, rel: str, *, max_bytes: int = MAX_DOWNLOAD_BYTES, single_link: bool = False
 ) -> tuple[str, bytes]:
     """Read a single regular file inside `root` for download without following symlinks.
 
@@ -595,7 +607,7 @@ def download_file(
         raise ValueError
     parent_fd = _open_dir(root, parts[:-1])
     try:
-        return parts[-1], _read_regular_fd(parent_fd, parts[-1], max_bytes)
+        return parts[-1], _read_regular_fd(parent_fd, parts[-1], max_bytes, single_link=single_link)
     finally:
         os.close(parent_fd)
 

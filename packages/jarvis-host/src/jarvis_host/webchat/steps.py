@@ -42,6 +42,8 @@ _HOST = re.compile(r"[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9-]*\Z")
 _RESULT = re.compile(r"Search result #[1-9][0-9]{0,3}\Z")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]")  # bidi overrides too
 _LABELS = {
+    "workspace_download": ("write", "Downloading to Files"),
+    "site_manage": ("other", "Managing site"),
     "web_search": ("search", "Searching the web"),
     "reddit_search": ("search", "Searching Reddit"),
     "image_search": ("search", "Searching for images"),
@@ -132,6 +134,7 @@ _OTHER = ("other", "Using a tool")
 _HIDDEN = frozenset({"no_action", "think_harder", "stay_quiet", "todo_write"})
 _RESULTS = {
     "tool_failed": "failed",
+    "tool_blocked": "blocked",
     "tool_stopped": "stopped",
     "tool_uncertain": "unconfirmed",
     "action_limit": "blocked",

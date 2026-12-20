@@ -127,7 +127,9 @@ def test_steered_words_reach_the_model_as_the_owners_added_words() -> None:
     inbox = worker.SteerInbox()
     inbox.put("Answer in one word.")
     worker.answer(_model(payloads), [], "How is the weather?", lambda _t: None, steers=inbox)
-    assert f"{STEERED} Answer in one word." in json.dumps(payloads[0]["messages"])
+    assert f"{STEERED.replace('owner', 'user')} Answer in one word." in json.dumps(
+        payloads[0]["messages"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -159,11 +161,11 @@ def test_the_chosen_effort_is_what_the_model_is_asked_to_think_at() -> None:
     chosen, default, coding_floor, coding_off, coding_high = payloads
     assert chosen["reasoning_effort"] == "high"
     assert chosen["reasoning_budget_tokens"] == 4096
-    assert default["reasoning_effort"] == ChatConfig().thinking
-    assert coding_floor["reasoning_effort"] == "medium"
+    assert default["reasoning_effort"] == "high"
+    assert coding_floor["reasoning_effort"] == "low"
     assert coding_off["reasoning_effort"] == "none"
     assert coding_high["reasoning_effort"] == "high"
-    assert coding_high["reasoning_budget_tokens"] == 8192
+    assert coding_high["reasoning_budget_tokens"] == 4096
 
 
 def test_the_worker_reads_its_request_line_then_steers(

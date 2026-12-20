@@ -350,6 +350,12 @@ class AgentBase:
         if self._index is not None and self._index[0] == session:
             return
         index = self._earlier(session)
+        if self._registry.web_root and index.text:
+            _, tag, body = index.text.partition('<data origin="transcript">')
+            index = Index(
+                "\n\nEarlier chats by tag. Use only on explicit reference.\n" + tag + body,
+                index.sessions,
+            )
         changed = self._index is None or self._index[1].text != index.text
         self._index = (session, index)
         if changed:

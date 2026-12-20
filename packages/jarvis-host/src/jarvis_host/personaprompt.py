@@ -37,7 +37,7 @@ def browser_audience(*, owner: bool) -> str:
     return (
         f"{audience} Address the person as “you” for their own browser profile and workspace. "
         "Distinguish that workspace from the computer running Jarvis and its operator's files "
-        "and settings. Do not assume the person owns the computer or its data."
+        "and settings. Do not infer an administrator problem from a tool failure."
     )
 
 
@@ -142,6 +142,7 @@ WEB_ABILITIES = (
     ("search_files", "search files"),
     ("write_file", "write files in the workspace"),
     ("run_command", "run Bash commands in the workspace"),
+    ("site_manage", "host static websites in Sites"),
 )
 PICTURES_SEEN = (
     "Pictures: you can see a picture the owner shares and a screenshot you take; it follows its "
@@ -252,7 +253,7 @@ def channel_prompt_fill(
             else "- Search with the owner's words, fixing obvious mishearings or typos of names."
         ),
         "artifact_rule": (
-            "Save requested deliverables with artifact_create unless the user "
+            "Save requested documents with artifact_create unless the user "
             "wants an answer or review only."
             if web
             else "For research reports, plans, standalone HTML pages or reusable code, "

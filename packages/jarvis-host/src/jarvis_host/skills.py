@@ -315,9 +315,24 @@ def available(
     return (*found, *(skill for skill in extra if skill.name not in taken))
 
 
+def _web_guide(skill: Skill) -> str:
+    body = skill.body.replace("the owner", "the user").replace("The owner", "The user")
+    if skill.name == "coding-workspace":
+        return files("jarvis").joinpath("prompts/workspace-web.md").read_text(encoding="utf-8")
+    return body
+
+
 def guides(extra: tuple[Skill, ...], *, web: bool) -> tuple[Skill, ...]:
     """Web reads only shipped guides. Other channels keep their enabled extensions."""
-    return shipped() if web else available(extra=extra)
+    if web:
+        return tuple(
+            replace(
+                skill,
+                body=_web_guide(skill),
+            )
+            for skill in shipped()
+        )
+    return available(extra=extra)
 
 
 def filtered(

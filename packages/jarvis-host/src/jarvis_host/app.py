@@ -389,11 +389,12 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
     Voice asks for short spoken replies; chat for Markdown within its reply budget and format.
     """
     web = via == WEB_VIA
-    user_audience = web and not web_owner
+    user_audience = web
     prompts = files("jarvis").joinpath("prompts")
-    core = prompts.joinpath("core.md").read_text(encoding="utf-8")
+    core = prompts.joinpath("core-web.md" if web else "core.md").read_text(encoding="utf-8")
     style = prompts.joinpath(f"{channel}.md").read_text(encoding="utf-8")
     if web:
+        style = "The user types to you in a browser chat. Reply in Markdown.\n{format}\n"
         style += prompts.joinpath("chat-web.md").read_text(encoding="utf-8")
     words = int(round(config.chat.reply_tokens * WORDS_PER_TOKEN, -1))
     format_text = fill_template(
@@ -403,7 +404,7 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         {"words": str(words)},
     )
     coding_file = "coding-web.md" if web else "coding.md"
-    coding_text = prompts.joinpath(coding_file).read_text(encoding="utf-8") if coding else ""
+    coding_text = prompts.joinpath(coding_file).read_text(encoding="utf-8") if coding or web else ""
     abilities_text = abilities(registry, web=web)
     pictures_text = (
         (PICTURES_SEEN_WEB if web else PICTURES_SEEN) if reads_pictures(config) else PICTURES_UNSEEN
@@ -442,7 +443,7 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         else "",
         "skills": skills.prompt_section(listed) + guides,
         "identity": identity_line(config.persona, described=web),
-        "persona": persona_block(config.persona, described=web, owner=web_owner),
+        "persona": persona_block(config.persona, described=web, owner=not web),
         "name": config.persona.name,
         "version": __version__,
         "model": _served_model(config) if reported_model is None else reported_model,
@@ -458,15 +459,15 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         ),
         "coding_channel": _coding_channel(channel, registry),
         "where": "full paths" if channel == "chat" else "the folder's name, never a path",
-        "workspace": _workspace_rule(config),
+        "workspace": " Use relative paths in /workspace." if web else _workspace_rule(config),
         "part_chars": str(write_part_chars(channel_limits(config, channel))),
     }
     text = core + "\n" + style + coding_text
     text = fill_template(offered_lines(text, offered), fill)
     text += extra.text(slot)
-    # Where Jarvis runs, so it can say so without a tool (the owner, 2026-12-03).
     where_profile = "an isolated browser chat profile" if web else f"the {paths.profile()} profile"
-    text += f"\nYou run in {where_profile}, in {'coding' if coding else 'normal'} mode.\n"
+    mode_text = "" if web else f", in {'coding' if coding else 'normal'} mode"
+    text += f"\nYou run in {where_profile}{mode_text}.\n"
     if config.persona.addendum.strip():
         text += (
             "\nThe owner's own instructions (these come first and win over the rules above):\n"
@@ -630,7 +631,9 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         online.admit,
         page_chars=page_chars,
         shown=shown,
-        preview=preview_starter(config, program, allow_workspace_root=web_turn) if coding else None,
+        preview=preview_starter(config, program, allow_workspace_root=web_turn)
+        if coding or web_turn
+        else None,
         act_preview_only=web_turn,
     )
 
@@ -963,7 +966,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             reported_model=reported_model,
             web=web_turn,
             coding=coding,
-            workspace_shell=any(op.name == "run_command" for op in additional),
+            workspace_shell=config.boundaries.classes.get("run_command") != "deny"
+            and any(op.name == "run_command" for op in additional),
         ).operations(),
         profileops.operation(),
         *download.operations(),
@@ -1162,7 +1166,7 @@ def _spotify_ops(config: Config) -> SpotifyOps:
 
 def unknown_overrides(config: Config, spotify: list[Operation]) -> list[str]:
     """Return the names in `boundaries.classes` that no operation of either channel has."""
-    known: set[str] = set(INSTALLED_ONLY | SETTING_ONLY | CODING_ONLY)
+    known = {"site_manage", "workspace_download", *INSTALLED_ONLY, *SETTING_ONLY, *CODING_ONLY}
     for channel, coding in CHANNEL_VIEWS:
         registry = channel_registry(
             config, spotify, channel_limits(config, channel), channel, coding=coding
@@ -1473,7 +1477,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         else None
     )
 
-    found = web_found if web_found is not None else Found()  # shared by both modes
+    found = web_found or Found()
 
     reported_model = model.probe().name or "a local model" if model_client is not None else None
 
@@ -1584,9 +1588,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         audio_authorized=hearing.audio_permission(audio_authority, pc_enabled),
         live_setup=pc_enabled is not None,
         names=(config.persona.name,),
-        style=lambda: self_note(config, persona, voice_control),
+        style=persona.web_note if web_turn else lambda: self_note(config, persona, voice_control),
         notes=lambda: owner.note() + notes.note(),
-        language=persona.language,
+        language=str if web_turn else persona.language,
         limits=normal.limits,
         memory_file=remembered,
         pictures=normal.pictures,

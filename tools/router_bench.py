@@ -907,6 +907,8 @@ STUBS: dict[str, Stub] = {
     "artifact_update": _of(
         lambda a: f"Updated artifact {a.get('path', 'artifacts/notes/doc.md')}."
     ),
+    "site_manage": _say("No hosted sites."),
+    "workspace_download": _say("Saved the download in Files."),
     "artifact_list": _say(
         "- artifacts/plans/postgres-migration.md (markdown, 1,024 bytes)", Origin.FILE
     ),

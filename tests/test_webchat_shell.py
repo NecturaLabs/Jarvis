@@ -494,3 +494,38 @@ def test_local_only_followup_has_no_host_proxy_or_credentials(
     assert not any("egress" in arg for arg in argv)
     assert argv[argv.index("/workspace") - 1] == "--bind"
     assert argv[-5:] == ["/usr/bin/bash", "--noprofile", "--norc", "-c", "ls"]
+
+
+def test_verbose_command_drains_output_and_keeps_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    chunks = iter([b"x" * 16384, b"finished", b""])
+    monkeypatch.setattr(shell.select, "select", lambda r, *_: (r, [], []))
+    monkeypatch.setattr(shell.os, "read", lambda *_: next(chunks))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    monkeypatch.setattr(shell.subprocess, "Popen", _Process)
+    with request_scope(foreign=False, words="Build the site"):
+        result = shell.operation().run({"command": "build", "read_only": True, "local_only": True})
+    assert result.ok
+    assert result.truncated
+    assert result.exit_code == 0
+    assert result.text.endswith("finished")
+
+
+def test_project_commands_keep_the_rest_of_the_workspace_read_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "demo").mkdir()
+    monkeypatch.setattr(shell, "WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(shell.os.path, "ismount", lambda _: True)
+    lines: list[list[str]] = []
+
+    def launch(argv: list[str], **kwargs: object) -> _Process:
+        lines.append(argv)
+        return _Process(argv, **kwargs)
+
+    monkeypatch.setattr(shell.subprocess, "Popen", launch)
+    with request_scope(foreign=False, words="Build demo."):
+        shell.operation().run({"command": "build", "local_only": True, "project": "demo"})
+    argv = lines[0]
+    pos = argv.index(str(tmp_path))
+    assert argv[pos - 1] == "--ro-bind"
+    assert argv[argv.index(str(tmp_path / "demo")) - 2] == "--bind-fd"

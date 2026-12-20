@@ -418,7 +418,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => setCreating(false)}
+                  onClick={() =>  { setCreating(false); setMobileDetail(false); }}
                 >
                   Cancel
                 </Button>
@@ -442,7 +442,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     placeholder="Release checklist"
-                    className="text-field h-9 rounded-lg border px-3 text-sm"
+                    className="jarvis-field min-w-0 h-11 rounded-lg border px-3 text-sm"
                   />
                 </label>
                 <label className="grid gap-1 text-xs font-medium">
@@ -450,7 +450,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   <select
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value as ArtifactCategory)}
-                    className="text-field h-9 rounded-lg border px-2.5 text-xs"
+                    className="jarvis-field min-w-0 h-11 rounded-lg border px-2.5 text-xs"
                   >
                     {CATEGORIES.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -464,7 +464,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   <select
                     value={newKind}
                     onChange={(e) => setNewKind(e.target.value as ArtifactKind)}
-                    className="text-field h-9 rounded-lg border px-2.5 text-xs"
+                    className="jarvis-field min-w-0 h-11 rounded-lg border px-2.5 text-xs"
                   >
                     <option value="markdown">Markdown</option>
                     <option value="html">HTML (sandboxed)</option>
@@ -479,7 +479,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                       value={newLang}
                       onChange={(e) => setNewLang(e.target.value)}
                       placeholder="python, ts, sh…"
-                      className="text-field h-9 rounded-lg border px-2.5 text-xs"
+                      className="jarvis-field min-w-0 h-11 rounded-lg border px-2.5 text-xs"
                     />
                   </label>
                 ) : null}
@@ -490,7 +490,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   value={newContent}
                   onChange={(e) => setNewContent(e.target.value)}
                   rows={16}
-                  className="text-field rounded-lg border p-3 font-mono text-xs leading-relaxed"
+                  className="jarvis-field rounded-lg border p-3 font-mono text-xs leading-relaxed"
                   placeholder="Write markdown, HTML, or code…"
                 />
               </label>
@@ -634,7 +634,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                       readOnly
                       value={shareFullUrl}
                       aria-label="Read-only share link"
-                      className="text-field h-8 min-w-0 flex-1 rounded-lg border px-2.5 font-mono text-xs"
+                      className="jarvis-field h-8 min-w-0 flex-1 rounded-lg border px-2.5 font-mono text-xs"
                     />
                     <Button
                       type="button"
@@ -673,7 +673,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                           setEntryProvider(e.target.value as "google" | "discord")
                         }
                         aria-label="Account provider"
-                        className="text-field h-8 rounded-lg border px-2 text-xs"
+                        className="jarvis-field h-8 rounded-lg border px-2 text-xs"
                       >
                         <option value="google">Google email</option>
                         <option value="discord">Discord ID</option>
@@ -685,7 +685,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                         placeholder={
                           entryProvider === "google" ? "person@example.com" : "123456789012345678"
                         }
-                        className="text-field h-8 min-w-0 flex-1 rounded-lg border px-2.5 text-xs"
+                        className="jarvis-field h-8 min-w-0 flex-1 rounded-lg border px-2.5 text-xs"
                       />
                       <Button
                         type="submit"
@@ -736,7 +736,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   onChange={(e) => setDraft(e.target.value)}
                   rows={24}
                   aria-label="Artifact content"
-                  className="text-field min-h-[24rem] w-full rounded-lg border p-3 font-mono text-xs leading-relaxed"
+                  className="jarvis-field min-h-[24rem] w-full rounded-lg border p-3 font-mono text-xs leading-relaxed"
                 />
               ) : selected.kind === "markdown" ? (
                 <div className="mx-auto max-w-3xl">

@@ -1,7 +1,6 @@
 # Architecture
 
-[Plan](plan.md) and [ADRs](adr/). The voice service owns the mic.
-Strata hosts inference. Policy gates typed operations.
+[Plan](plan.md) and [ADRs](adr/). Policy gates typed operations.
 
 ```text
  jarvis.service (jarvisctl run)                          jarvis-strata.service
@@ -160,7 +159,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `strataupdate.py` | Keeping local Strata current with its own commands (ADR 0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
 | `loadbar.py` | The progress line while the model loads. | Read the journal; guess a time. |
-| `modes.py`, `agentmodes.py` | Coding mode: saved, switched (ADR 0017), per web chat (0051). | Run `systemctl`; run two models. |
+| `modes.py`, `agentmodes.py` | Desktop coding mode (ADR 0017). | Run `systemctl`; run two models. |
 | `efforts.py` | Jarvis's efforts sent as the model's own (#158). | Name a model. |
 | `control.py`, `mutes.py` | The control socket, same-user only; input mutes. | Take a command outside its list. |
 | `recording.py` | `voice_record`: keeps Jarvis's own speech on request. | Record the mic or PC audio. |
@@ -239,7 +238,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `writes.py`, `auth.py`, `chat.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `listen.py`, `dictation.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `coldstore.py` | Speech, images, terms, cold chats | |
-| `webchat/`: `devices.py`, `device_api.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py` | Tester sign-in, gateway, limits, artifacts, sites | [Testers](testers.md) |
+| `webchat/`: `devices.py`, `device_api.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py` | Tester sign-in, gateway, limits, artifacts, sites | [Testers](testers.md) |
 | `client/`: `build_info.py`, `creds.py`, `trust.py`, `client.py`, `gate.py`, `runtime.py`, `cli.py` | Tester CLI and gateway | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |

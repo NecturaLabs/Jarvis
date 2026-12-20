@@ -34,7 +34,18 @@ SYSTEM = (
 )
 # The preview draws replies as the signed-in chat does, so it gets the same rules for charts,
 # diagrams, math and lyrics.
-WEB_RULES = files("jarvis").joinpath("prompts", "chat-web.md").read_text(encoding="utf-8").strip()
+WEB_RULES = (
+    "\n".join(
+        line
+        for line in files("jarvis")
+        .joinpath("prompts", "chat-web.md")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if "[[" not in line
+    )
+    .split("- Sidebar:")[0]
+    .strip()
+)
 
 
 def preview_prompt(persona: str, reported: str | None) -> str:
@@ -118,6 +129,7 @@ def persona_prompt(root: Path, *, web_owner: bool = False) -> str:
     agent's browser prompt (`jarvis_host.personaprompt.persona_block`). The voice the profile saved
     decides how Jarvis refers to itself. Settings that can't be read are the default ones.
     """
+    del web_owner  # Administrative roles do not change the audience.
     try:
         saved = config.load(settings_path(root))
     except config.ConfigError, OSError:
@@ -127,9 +139,9 @@ def persona_prompt(root: Path, *, web_owner: bool = False) -> str:
         for part in (
             identity_line(saved.persona, described=True),
             SYSTEM,
-            browser_audience(owner=web_owner),
+            browser_audience(owner=False),
             WEB_RULES,
-            persona_block(saved.persona, described=True, owner=web_owner),
+            persona_block(saved.persona, described=True, owner=False),
             voice_note(
                 voices.gender(
                     saved.audio.voice,

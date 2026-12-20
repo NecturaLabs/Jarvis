@@ -23,7 +23,7 @@ from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat import seccomp
 from jarvis_host.webchat.usrview import no_hardware
-from jarvis_host.webchat.workspaces import open_tmp
+from jarvis_host.webchat.workspaces import open_tmp, project_fd
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -191,17 +191,21 @@ def limit() -> int:
     return _limit
 
 
+def capabilities() -> str:
+    """Describe the active Web command runner."""
+    return (
+        f"Bash in /workspace, {_limit} seconds, 8 KiB shown, 64 MiB output limit. "
+        "Check programs with command -v. /tmp persists across writable commands. "
+        "Public HTTP/HTTPS via proxy only, offline after outside data or file contents. "
+        "Respect read-only limits. No background servers."
+    )
+
+
 def operation() -> Operation:
     """Offer Bash only through the workspace sandbox."""
     return Operation(
         "run_command",
-        f"Run Bash in the profile's /workspace for up to {_limit} seconds. "
-        "The command can read and write this workspace and use installed programs. "
-        "/tmp is this workspace's scratch folder: it lasts from one command to the next, and "  # ruff: ignore[hardcoded-temp-file] - tells the model where the sandbox's /tmp is
-        "what goes unused for a day is cleared. Put temporary files there, not in the workspace. "
-        "Commands such as curl can reach public HTTP/HTTPS addresses (ports 80 and 443) "
-        "through the egress proxy; loopback, LAN and private addresses stay blocked, and "
-        "the command exits with its child processes.",
+        capabilities(),
         {
             "type": "object",
             "properties": {"command": {"type": "string", "minLength": 1, "maxLength": 4096}},
@@ -222,6 +226,7 @@ def _command_line(
     *,
     tmp_fd: int | None,
     filter_fd: int,
+    project: tuple[int, str] | None = None,
 ) -> list[str]:
     egress_mounts: list[str] = []
     egress_launch: list[str] = []
@@ -272,9 +277,10 @@ def _command_line(
         "--tmpfs",
         "/run",
         *egress_mounts,
-        "--bind" if tmp_fd is not None else "--ro-bind",
+        "--bind" if tmp_fd is not None and not project else "--ro-bind",
         WORKSPACE,
         WORKSPACE,
+        *(["--bind-fd", str(project[0]), str(Path(WORKSPACE) / project[1])] if project else []),
         "--chdir",
         WORKSPACE,
         "--setenv",
@@ -352,7 +358,7 @@ def _run(args: dict[str, Any]) -> Result:
     refuse_unless_owner(
         request,
         "run a Bash command",
-        allowed_outside=_ALLOWED_OUTSIDE,
+        allowed_outside=None if args.get("local_only") else _ALLOWED_OUTSIDE,
         allow_overlap=False,
     )
     if not os.path.ismount(WORKSPACE):
@@ -368,9 +374,28 @@ def _run(args: dict[str, Any]) -> Result:
         msg = "This workspace's /tmp folder could not be prepared."
         raise OperationError(msg, category="blocked") from exc
     try:
-        if args.get("local_only"):
-            return _run_in(str(args["command"]), request, tmp_fd, local_only=True)
-        return _run_in(str(args["command"]), request, tmp_fd)
+        with contextlib.ExitStack() as stack:
+            project = None
+            if rel := args.get("project"):
+                try:
+                    fd = project_fd(Path(WORKSPACE), rel)
+                except ValueError, OSError:
+                    raise OperationError(
+                        "Create the project files before running its build."
+                    ) from None
+                stack.callback(os.close, fd)
+                project = (fd, rel)
+            if project is None:
+                return _run_in(
+                    str(args["command"]), request, tmp_fd, local_only=bool(args.get("local_only"))
+                )
+            return _run_in(
+                str(args["command"]),
+                request,
+                tmp_fd,
+                local_only=bool(args.get("local_only")),
+                project=project,
+            )
     finally:
         os.close(tmp_fd)
 
@@ -393,7 +418,12 @@ def _egress() -> Generator[tuple[Path, Path, Path]]:
 
 
 def _run_in(
-    command: str, request: Request | None, tmp_fd: int | None, *, local_only: bool = False
+    command: str,
+    request: Request | None,
+    tmp_fd: int | None,
+    *,
+    local_only: bool = False,
+    project: tuple[int, str] | None = None,
 ) -> Result:
     """Run Bash with the profile mount; local-only calls get no proxy or credentials.
 
@@ -403,12 +433,18 @@ def _run_in(
     with contextlib.nullcontext(None) if local_only else _egress() as egress:
         filter_fd = _filter_fd()
         try:
-            line = _command_line(command, egress, tmp_fd=tmp_fd, filter_fd=filter_fd)
+            line = _command_line(
+                command, egress, tmp_fd=tmp_fd, filter_fd=filter_fd, project=project
+            )
             if request is not None and (request.cancelled() or request.time_left() <= 0):
                 raise OperationError("The request ended before Bash started.", category="blocked")
             with subprocess.Popen(
                 line,
-                pass_fds=(tmp_fd, filter_fd) if tmp_fd is not None else (filter_fd,),
+                pass_fds=tuple(
+                    fd
+                    for fd in (tmp_fd, filter_fd, project[0] if project else None)
+                    if fd is not None
+                ),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -422,11 +458,23 @@ def _exit_category(code: int) -> str:
     return "ok" if code == 0 else "exit"
 
 
+def _display(output: bytearray, total: int) -> str:
+    if total <= MAX_OUTPUT:
+        return output.decode(errors="replace")
+    half = MAX_OUTPUT // 2
+    return (
+        output[:half].decode(errors="replace")
+        + "\n[… output clipped …]\n"
+        + output[half:].decode(errors="replace")
+    )
+
+
 def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result:
     if process.stdout is None:
         msg = "The command could not open an output pipe."
         raise OperationError(msg)
     output = bytearray()
+    total = 0
     category = "timeout"
     stop = "Command timed out."
     eof = False
@@ -445,20 +493,22 @@ def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result
                 continue
             if not select.select([process.stdout], [], [], 0.1)[0]:
                 continue
-            chunk = os.read(process.stdout.fileno(), MAX_OUTPUT + 1 - len(output))
-            output.extend(chunk)
+            chunk = os.read(process.stdout.fileno(), 65536)
             if not chunk:
                 eof = True
                 continue
-            if len(output) > MAX_OUTPUT:
+            total += len(chunk)
+            output.extend(chunk)
+            del output[MAX_OUTPUT // 2 : -MAX_OUTPUT // 2]
+            if total > 64 * 1024 * 1024:
                 category = "cutoff"
-                stop = "Command stopped at the output limit."
+                stop = "Command stopped after 64 MiB of output."
                 break
     finally:
         if stop and process.poll() is None:
             process.kill()
         code = process.wait(timeout=2)
-    words = output[:MAX_OUTPUT].decode("utf-8", errors="replace")
+    words = _display(output, total)
     summary = stop or f"Exit status {code}."
     category = category if stop else _exit_category(code)
     ok = code == 0 and not stop
@@ -471,5 +521,5 @@ def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result
         origin=Origin.TOOL_STATUS if ok and not output else Origin.SHELL,
         exit_code=code,
         category=category,
-        truncated=category == "cutoff",
+        truncated=total > MAX_OUTPUT,
     )

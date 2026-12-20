@@ -173,13 +173,21 @@ def _schedule_refused(origin: str) -> Result:
     )
 
 
-def _came_from(origin: str, *, target: bool) -> Result:
+def _came_from(origin: str, *, target: bool, web: bool = False) -> Result:
     """Return the refusal of a call that outside text of `origin` steered (ADR 0042).
 
     With `target` what the call acts on was in that text; else it is an effect (power, a volume
     level) the owner's request did not run before the text came in. A statement, never a question.
     """
     source = _SOURCES.get(origin, "outside text")
+    if web:
+        return Result(
+            "Refused: the requested target or effect came from outside data.",
+            ok=False,
+            source=origin,
+            category="target",
+            reason="outside_target" if target else "outside_effect",
+        )
     what = "what this call acts on" if target else "this effect"
     return Result(
         wording.line(
@@ -321,6 +329,12 @@ class AgentGate(AgentWords):
             return None
         group = self._registry.group_for(op.name)
         self._audit.record("tool_not_offered", op=op.name, group=group or "none")
+        if self._registry.web_root and op.name == "run_command":
+            return Result(
+                "Bash did not start. The workspace decision still applies.",
+                ok=False,
+                category="scope",
+            )
         if group is None or (op.offered is not None and not op.offered()):
             return Result(_NO_SUCH_TOOL, ok=False)
         return Result(
@@ -924,15 +938,17 @@ class AgentGate(AgentWords):
                 self._audit.record(
                     "tool_rejected", op=op.name, reason=NOT_GROUNDED, arg=key, origin=origin
                 )
-                return _came_from(origin, target=True)
+                return _came_from(origin, target=True, web=bool(self._registry.web_root))
         if job:
             return self._job_refused(op, str(args.get("text", "")), request)
         # A call that names no target to compare (power, a volume, a memory's number, a reminder's
         # number) is also refused after the text of an earlier session was read (live reading the
         # sandbox's): nobody's words there ordered it. A memory recalled as outside text is no
         # such reading, and a change after it still runs (ADR 0041).
-        session = not op.target_args and any(
-            heard.origin == Origin.TRANSCRIPT.value for heard in request.heard_text
+        session = (
+            not (self._registry.web_root and op.name == "run_command")
+            and not op.target_args
+            and any(heard.origin == Origin.TRANSCRIPT.value for heard in request.heard_text)
         )
         if (
             (op.name in BY_EFFECT or session)
@@ -941,7 +957,7 @@ class AgentGate(AgentWords):
         ):
             origin = request.first_outside[0] if op.name in BY_EFFECT else Origin.TRANSCRIPT.value
             self._audit.record("tool_rejected", op=op.name, reason=AFTER_OUTSIDE, origin=origin)
-            return _came_from(origin, target=False)
+            return _came_from(origin, target=False, web=bool(self._registry.web_root))
         return None
 
     def _job_refused(self, op: Operation, text: str, request: Request) -> Result | None:
@@ -1106,7 +1122,13 @@ class AgentGate(AgentWords):
             )
         except OperationError as exc:
             self._audit.record(
-                "tool_failed", op=op.name, action=digest, error=str(exc)[:MAX_AUDIT_TEXT]
+                "tool_blocked"
+                if self._registry.web_root
+                and (isinstance(exc, OperationRefusedError) or exc.category == "blocked")
+                else "tool_failed",
+                op=op.name,
+                action=digest,
+                error=str(exc)[:MAX_AUDIT_TEXT],
             )
             log.warning("%s failed: %s", op.name, exc)
             prefix = wording.REFUSED if isinstance(exc, OperationRefusedError) else wording.FAILED

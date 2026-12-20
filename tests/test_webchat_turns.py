@@ -551,11 +551,12 @@ def test_the_worker_time_follows_the_longest_budget_a_request_may_reach() -> Non
     longest = max(
         getattr(config.chat, "max_seconds", 0) or 0,
         getattr(config.chat, "thorough_seconds", 0) or 0,
-    ) + (config.coding.chat.max_seconds or 0)
+        config.coding.chat.max_seconds or 0,
+    )
     assert limits.worker_s() == pytest.approx(longest + WORKER_MARGIN_S)
     assert limits.request()["shell_s"] == 180
     bigger = Limits({"max_seconds": 100.0}, {"max_seconds": 40000.0}, 60)
-    assert bigger.worker_s() == pytest.approx(100 + 40000 + WORKER_MARGIN_S)
+    assert bigger.worker_s() == pytest.approx(40000 + WORKER_MARGIN_S)
     unbounded = Limits({"max_seconds": None}, {"max_seconds": 10.0})
     assert unbounded.worker_s() >= 86_400  # no ceiling set: a day, not forever
 

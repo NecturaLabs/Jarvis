@@ -151,11 +151,9 @@ Jarvis is pre-1.0 software; see [Status](#status).
   [screenshots of an isolated page](docs/reference/chat.md#local-edits-and-checks)
   at desktop and phone widths. With Bun installed it can serve a public static
   folder on loopback, check the address and leave the site up until chat closes.
-- **Web workspace checks.** In Coding mode, Jarvis can build a static page and check its
-  scrolling, keyboard focus and layout in an isolated [preview](docs/web-chat.md#profiles-and-tools).
-  It reports which checks failed or still need a fresh build. When requesting a repair,
-  name the exact workspace path if you know it. A file mentioned in an import or in
-  another file’s instructions can otherwise remain blocked.
+- **Web workspace and Sites.** Ask for a website in chat. Jarvis can edit, build and
+  check the page in an isolated workspace and return a [private link](docs/web-chat.md#hosted-sites).
+  Completed updates keep the address and audience. Ask for a draft to keep changes in Files.
 - **Browser:** through [agent-browser](https://github.com/vercel-labs/agent-browser), which the installer requires, the chat opens
   pages that need a real browser (built by scripts, or used through a search box), reads them and shows you a
   picture of one. It runs headless with its own throwaway profile, reaches only public addresses, and asks

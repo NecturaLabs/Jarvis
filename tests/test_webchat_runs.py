@@ -856,7 +856,7 @@ def test_a_stopped_request_keeps_its_words_partial_reply_and_steps_for_the_next(
     _until(lambda: service.run_of("mine") is None and len(sandbox.words) == 2)
     told = sandbox.histories[1][-1]["content"]
     assert told.startswith("Checkers is older than")
-    assert told.endswith(STOPPED)
+    assert told.endswith(STOPPED.replace("owner", "user"))
 
 
 def test_a_run_cut_before_its_files_were_named_by_request_is_still_resumed(

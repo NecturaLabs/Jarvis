@@ -220,7 +220,8 @@ class AgentMemory(AgentBase):
         transcript = [str(m["content"]) for m in memory.summary_messages()[:1]]
         for turn in folded:
             request, reply = turn.messages(work=False)
-            transcript.append(f"Owner: {request['content']}\nAssistant: {reply['content']}")
+            label = "User" if self._registry.web_root else "Owner"
+            transcript.append(f"{label}: {request['content']}\nAssistant: {reply['content']}")
         try:
             return self._summary_call(
                 SUMMARY_PROMPT.format(words=SUMMARY_TOKENS * 2 // 3),
@@ -244,6 +245,8 @@ class AgentMemory(AgentBase):
         Raises:
             ModelCancelledError: The request was stopped while it waited for the turn.
         """
+        if self._registry.web_root:
+            system = system.replace("the owner", "the user")
         self._primed = ""  # the server's cache now holds the summary's prompt
         try:
             with self._model_turn():

@@ -15,7 +15,6 @@ from jarvis.agent.constants import MAINTENANCE, STOPPED
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
-from jarvis_host.modes import MODES
 from jarvis_host.webchat.images import ImageUploadError, WebImages
 from jarvis_host.webchat.preview import (
     persona_prompt,
@@ -54,6 +53,7 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
     from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.site_relay import SiteRelay
     from jarvis_host.webchat.speech import Speech, StreamSpeaker
     from jarvis_host.webchat.store import Chats, Message
 
@@ -253,6 +253,7 @@ class ChatService:
     # Told of the tokens each request spent, by profile, for its usage limits (ADR 0061)
     on_spent: Callable[[str, Spent], object] | None = None
     on_workspace_written: Callable[[str, int], object] | None = None
+    hosting: SiteRelay | None = None
     draining: bool = False
 
     def model_status(self, *, max_age_s: float = 2.0) -> ModelStatus:
@@ -987,8 +988,7 @@ class ChatService:
         The chat's transcript session is the one it was saved with, or a new one; a spoken
         request's `clip` is kept with it. `waited` is the time the request spent in line.
         `effort` is the thinking effort the request starts at ("" for the config's). The request
-        starts in the chat's mode; when the model switches it the page hears `mode`, and the turn
-        keeps the mode it ended in. Words added while it runs (`steer`) that the agent took are
+        uses one workspace. Words added while it runs (`steer`) that the agent took are
         kept with the request, each as a paragraph of its own. Returns the thread still speaking
         the reply (to `send` too with `speak`, as Opus with `opus`), so the model's turn ends first.
         A new chat takes `new_key` as its ID when it has one. A run a restart cut (`resume`)
@@ -1004,6 +1004,7 @@ class ChatService:
         )
         if resume and resume.sent_ms > 0:
             sent = resume.sent_ms
+        effort = effort or (chats.effort(key) if key else "") or "high"
         title, saved = previous or (provisional_title(display_words), [])
         history = _as_read(saved)
         session = chats.session(key) if key else (session_id or new_session_id())
@@ -1061,7 +1062,7 @@ class ChatService:
             reply = self._finish_reply(reply, cancelled, send, stream_speaker)
             if reply is None:
                 return None
-            extra: dict[str, object] = {"mode": web_turn.mode}
+            extra: dict[str, object] = {"site": web_turn.site} if web_turn.site else {}
             if steered:
                 extra["steered"] = len(steered)
             stamp = time.time_ns()
@@ -1080,7 +1081,7 @@ class ChatService:
                 todos=web_turn.todos,
                 effort=effort,
                 sent=sent,
-                mode=web_turn.mode,
+                site=web_turn.site,
                 memory=web_turn.memory,
                 summary=web_turn.summary,
                 context=stats.get("context"),
@@ -1155,7 +1156,6 @@ class ChatService:
             todos=web_turn.todos,
             effort=kept.effort,
             sent=kept.sent,
-            mode=web_turn.mode,
             stopped=True,
         )
         return True
@@ -1163,19 +1163,15 @@ class ChatService:
     def _web_turn(
         self, chats: Chats, key: str | None, *, web_owner: bool, resume: Resume | None
     ) -> WebTurn:
-        """Return the web state a request starts with: the chat's, in the mode it was in."""
+        """Return the web state a request starts with: the chat's saved links and memory."""
         ticket = self._running(chats)
-        web_turn = WebTurn(
+        return WebTurn(
             chats.web_state(key) if key and self.sandbox is not None else "",
             web_owner=web_owner,
             recovering=resume is not None,
             run_id=ticket.request if ticket else "",
-            mode=chats.mode(key) if key else "normal",
             prior_summary=chats.memory_summary(key) if key and self.sandbox is not None else None,
         )
-        if resume and resume.checkpoint and resume.checkpoint.get("mode") in MODES:
-            web_turn.mode = str(resume.checkpoint["mode"])
-        return web_turn
 
     def _make_speaker(
         self,
@@ -1423,7 +1419,9 @@ class ChatService:
 
         workspaces = getattr(sandbox, "workspaces", None)
         with meter_written(workspaces, chats.file.parent.name, self.on_workspace_written):
-            return sandbox.reply(
+            profile = chats.file.parent.name
+            web_turn.sites = self.hosting.inventory(profile, web_turn) if self.hosting else []
+            reply = sandbox.reply(
                 chats.file.parent,
                 self.model,
                 history,
@@ -1439,7 +1437,6 @@ class ChatService:
                 effort=effort,
                 steering=steering,
                 steered=lambda count: send("steered", count=count),
-                mode=lambda mode: send("mode", mode=mode),
                 turns=self.turns(ticket) if ticket is not None else None,
                 model_wait=model_wait,
                 context=lambda info: send("context", **info),
@@ -1449,6 +1446,9 @@ class ChatService:
                 resume=resume.checkpoint if resume is not None else None,
                 window=self.model_status().context,
             )
+            if self.hosting and web_turn.site_change:
+                return self.hosting.finish(web_turn, profile, reply, cancelled, steering=steering)
+            return reply
 
     def _preview(  # ruff: ignore[too-many-parameters] - preview generation with optional images
         self,
@@ -1483,7 +1483,7 @@ class ChatService:
 def _as_read(history: list[Message]) -> list[Message]:
     """Return the conversation as the model reads it: a stopped reply says it was stopped."""
     return [
-        {**line, "content": f"{line['content']}\n\n{STOPPED}".strip()}
+        {**line, "content": f"{line['content']}\n\n{STOPPED.replace('owner', 'user')}".strip()}
         if line.get("stopped")
         else line
         for line in history

@@ -66,6 +66,16 @@ _UNCONFIRMED = "I could not confirm that claim. Only the recorded checks establi
 class AgentWords(AgentLongRun):
     """Cutting a reply or a call that is too long, and the words a request ends on."""
 
+    def _reminder(self, text: str) -> str:
+        if not self._registry.web_root:
+            return text
+        return (
+            text.replace("The owner has not seen your last reply, so give", "Give")
+            .replace("The owner has not seen your last reply.", "Give a full answer in chat.")
+            .replace("the owner", "the user")
+            .replace("The owner", "The user")
+        )
+
     def _carry_on(self, turn: TurnState, text: str, *, written: bool = False) -> bool:
         """Send the model back to its open tasks after words alone; True when it was.
 
@@ -93,11 +103,10 @@ class AgentWords(AgentLongRun):
             )
         if not written:
             turn.messages.append({"role": "assistant", "content": text})
-        turn.messages.append({"role": "user", "content": reminder})
+        turn.messages.append({"role": "user", "content": self._reminder(reminder)})
         return True
 
-    @staticmethod
-    def _unworded(turn: TurnState, reminder: str) -> str | None:
+    def _unworded(self, turn: TurnState, reminder: str) -> str | None:
         """Return what to say for an answer with no words to speak, or None after asking once.
 
         That is a reply call without words (left alone, the forced reply after a repeat could
@@ -108,7 +117,7 @@ class AgentWords(AgentLongRun):
         if turn.last or turn.wordless:
             return too_many_steps(turn) if turn.last else nothing_said(turn)
         turn.wordless = True
-        turn.messages.append({"role": "user", "content": reminder})
+        turn.messages.append({"role": "user", "content": self._reminder(reminder)})
         return None
 
     @staticmethod
@@ -245,8 +254,7 @@ class AgentWords(AgentLongRun):
         answer = own_words(result.spoken.strip()).strip() if result.ok else ""
         return answer or None
 
-    @staticmethod
-    def _wordless(turn: TurnState) -> str | None:
+    def _wordless(self, turn: TurnState) -> str | None:
         """Return what to say for an answer without words, or None after asking for words once.
 
         After an action whose result was `ok` it is "Done."; otherwise the model is asked once to
@@ -261,7 +269,10 @@ class AgentWords(AgentLongRun):
             return nothing_said(turn)
         turn.wordless = True
         turn.messages.extend(
-            ({"role": "assistant", "content": ""}, {"role": "user", "content": WORDS_REMINDER})
+            (
+                {"role": "assistant", "content": ""},
+                {"role": "user", "content": self._reminder(WORDS_REMINDER)},
+            )
         )
         return None
 
@@ -300,6 +311,14 @@ class AgentWords(AgentLongRun):
         if self._sent_to_look(turn, reply):
             return None
         checked = self._claim_checked(turn, reply, lines)
+        if (
+            self._registry.web_root
+            and checked
+            and not cut
+            and not turn.open_tasks
+            and not (turn.uncertain or turn.stopped)
+        ):
+            self._audit.record("web_answer_complete")
         if (
             checked is not None
             and self._registry.client
@@ -350,12 +369,14 @@ class AgentWords(AgentLongRun):
         else:
             reminder = NO_ACTION_REMINDER
         turn.messages.extend(
-            ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
+            (
+                {"role": "assistant", "content": reply},
+                {"role": "user", "content": self._reminder(reminder)},
+            )
         )
         return None
 
-    @staticmethod
-    def _scope_report(turn: TurnState, reply: str) -> str | None:
+    def _scope_report(self, turn: TurnState, reply: str) -> str | None:
         if turn.nudged or turn.last:
             return _UNCONFIRMED
         turn.nudged = True
@@ -369,7 +390,7 @@ class AgentWords(AgentLongRun):
         turn.messages.extend(
             (
                 {"role": "assistant", "content": reply},
-                {"role": "user", "content": reminder},
+                {"role": "user", "content": self._reminder(reminder)},
             )
         )
         return None
@@ -382,7 +403,10 @@ class AgentWords(AgentLongRun):
         turn.unlooked = True
         self._audit.record("reply_unlooked", text=reply[:MAX_AUDIT_TEXT])
         turn.messages.extend(
-            ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
+            (
+                {"role": "assistant", "content": reply},
+                {"role": "user", "content": self._reminder(reminder)},
+            )
         )
         return True
 
@@ -430,6 +454,9 @@ class AgentWords(AgentLongRun):
             else MORE_THAN_DONE_REMINDER.format(done=", ".join(sorted(turn.won)))
         )
         turn.messages.extend(
-            ({"role": "assistant", "content": reply}, {"role": "user", "content": reminder})
+            (
+                {"role": "assistant", "content": reply},
+                {"role": "user", "content": self._reminder(reminder)},
+            )
         )
         return None

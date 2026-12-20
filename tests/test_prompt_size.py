@@ -187,12 +187,13 @@ def test_web_measurement_uses_each_workers_actual_request(
     normal, coding = json.loads(capsys.readouterr().out)
     assert normal["channel"] == "web-normal"
     assert coding["channel"] == "web-coding"
-    assert coding["tool_count"] > normal["tool_count"] > 0
-    assert coding["system_prompt"] > normal["system_prompt"] > 0
-    assert coding["tools"] > normal["tools"] > 0
+    assert coding["tool_count"] == normal["tool_count"] > 0
+    assert coding["system_prompt"] == normal["system_prompt"] > 0
+    assert 0 < coding["tools"] <= 8000
+    assert 0 < normal["tools"] <= 8000
     # Synthetic default Web worker with the full catalogue. Keep details on demand.
     assert normal["first_call"] <= 10221
-    assert coding["first_call"] <= 11850
+    assert coding["first_call"] == normal["first_call"]
 
 
 def test_client_size_counts_only_loaded_groups(capsys: pytest.CaptureFixture[str]) -> None:

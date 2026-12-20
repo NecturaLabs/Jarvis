@@ -90,8 +90,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--command-seconds",
         type=int,
-        default=180,
-        help="seconds one workspace shell command may run (1 to 3600; default 180)",
+        default=300,
+        help="seconds one workspace shell command may run (1 to 3600; default 300)",
     )
     parser.add_argument(
         "--https",

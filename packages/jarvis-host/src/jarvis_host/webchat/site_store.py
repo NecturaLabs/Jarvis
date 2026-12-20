@@ -9,6 +9,7 @@ view.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import secrets
 import sqlite3
 from contextlib import contextmanager, suppress
@@ -17,7 +18,7 @@ from time import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
 
@@ -26,7 +27,26 @@ VISIBILITY = frozenset({"public", "private"})
 BAD_VISIBILITY = "Visibility must be public or private."
 NOT_FOUND = "Site not found."
 
+MAX_STORAGE = 256 * 1024 * 1024
+_SELECT = """SELECT site.*, coalesce(head.version,0) AS version,
+    coalesce(head.previous,0) AS previous, coalesce(head.revision,0) AS revision,
+    coalesce(head.updated,0) AS updated
+    FROM site LEFT JOIN head USING(site_id)"""
 _SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS site_turn(
+        profile TEXT NOT NULL, run TEXT NOT NULL, started REAL NOT NULL,
+        snapshot TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(profile,run)
+    )""",
+    """CREATE TABLE IF NOT EXISTS head (
+        site_id TEXT PRIMARY KEY REFERENCES site(site_id) ON DELETE CASCADE,
+        version INTEGER NOT NULL, previous INTEGER NOT NULL, revision INTEGER NOT NULL,
+        updated REAL NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS asset (
+        site_id TEXT REFERENCES site(site_id) ON DELETE CASCADE,
+        version INTEGER NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL,
+        PRIMARY KEY(site_id, version, path)
+    )""",
     """CREATE TABLE IF NOT EXISTS site (
         site_id    TEXT PRIMARY KEY,
         profile    TEXT NOT NULL,
@@ -50,6 +70,10 @@ class SiteError(ValueError):
     """The requested site cannot be found or changed."""
 
 
+class SiteConflictError(SiteError):
+    """The existing site differs from the requested one."""
+
+
 @dataclass(frozen=True, slots=True)
 class Site:
     """One hosted folder and its sharing mode."""
@@ -60,6 +84,10 @@ class Site:
     title: str
     visibility: str
     created: float = 0.0
+    version: int = 0
+    previous: int = 0
+    revision: int = 0
+    updated: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,9 +95,41 @@ class SiteStore:
     """Persistent site records and per-day view counts (standard-library sqlite)."""
 
     db_path: Path
+    verify: Callable[[Site, bytes, sqlite3.Connection], None] | None = None
+    probe: sqlite3.Connection | None = None
+
+    def start(
+        self, profile: str, run: str, rows: list[dict[str, object]], *, recovering: bool
+    ) -> list[dict[str, object]]:
+        """Pin the starting inventory outside the worker. Missing recovery state cannot publish."""
+        with self._open() as db:
+            db.execute("DELETE FROM site_turn WHERE started < ?", (time() - 7 * 86400,))
+            if not recovering:
+                db.execute(
+                    "INSERT OR IGNORE INTO site_turn VALUES (?,?,?,?,0)",
+                    (profile, run, time(), json.dumps(rows)),
+                )
+            row = db.execute(
+                "SELECT snapshot FROM site_turn WHERE profile=? AND run=?", (profile, run)
+            ).fetchone()
+            return json.loads(row[0]) if row else []
+
+    def claim(self, profile: str, run: str) -> bool:
+        """Reserve one attempt before applying it. Recovery cannot repeat an uncertain effect."""
+        with self._open() as db:
+            return (
+                db.execute(
+                    "UPDATE site_turn SET claimed=1 WHERE profile=? AND run=? AND claimed=0",
+                    (profile, run),
+                ).rowcount
+                == 1
+            )
 
     @contextmanager
     def _open(self) -> Generator[sqlite3.Connection]:
+        if self.probe is not None:
+            yield self.probe
+            return
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
         db.row_factory = sqlite3.Row
@@ -90,10 +150,21 @@ class SiteStore:
         finally:
             db.close()
 
-    def create(self, *, profile: str, rel: str, title: str, visibility: str) -> Site:
+    def create(  # ruff: ignore[too-many-parameters] - keyword-only release options
+        self,
+        *,
+        profile: str,
+        rel: str,
+        title: str,
+        visibility: str,
+        files: dict[str, bytes] | None = None,
+        cancelled: Callable[[], bool] | None = None,
+        new_only: bool = False,
+    ) -> Site:
         """Register a workspace folder, or return the existing site for `(profile, rel)`.
 
         Raises:
+            SiteConflictError: the folder already has a different site.
             SiteError: `visibility` is not public or private.
         """
         if visibility not in VISIBILITY:
@@ -102,29 +173,113 @@ class SiteStore:
         created = time()
         with self._open() as db:
             existing = db.execute(
-                "SELECT * FROM site WHERE profile = ? AND rel = ?",
+                _SELECT + " WHERE profile = ? AND rel = ?",
                 (profile, rel),
             ).fetchone()
             if existing is not None:
+                if new_only or existing["visibility"] != visibility or existing["title"] != title:
+                    msg = f"Folder already has a {existing['visibility']} site. Manage it in Sites."
+                    raise SiteConflictError(msg)
                 return _row_to_site(existing)
             db.execute(
                 "INSERT INTO site VALUES (?, ?, ?, ?, ?, ?)",
                 (site_id, profile, rel, title, visibility, created),
             )
-        return Site(site_id, profile, rel, title, visibility, created)
+            initial = Site(site_id, profile, rel, title, visibility, created)
+            if files is None:
+                return initial
+            return self._switch(db, initial, files, rollback=False, cancelled=cancelled)
+
+    def _switch(
+        self,
+        db: sqlite3.Connection,
+        current: Site,
+        files: dict[str, bytes] | None,
+        *,
+        rollback: bool,
+        cancelled: Callable[[], bool] | None,
+    ) -> Site:
+        key = current.site_id
+        revision = current.revision + 1
+        version, previous = current.version, current.previous
+        updated = current.updated
+        if rollback:
+            if not previous:
+                raise SiteError("There is no earlier release.")
+            version, previous = previous, version
+            updated = time()
+        elif files is not None:
+            if not files.get("index.html"):
+                raise SiteError("The build needs a nonempty index.html.")
+            previous, version = version, revision
+            db.execute("DELETE FROM asset WHERE site_id=? AND version<>?", (key, previous))
+            used = db.execute(
+                "SELECT coalesce(sum(length(data)),0) FROM asset JOIN site USING(site_id) "
+                "WHERE profile=?",
+                (current.profile,),
+            ).fetchone()[0]
+            if used + sum(map(len, files.values())) > MAX_STORAGE:
+                raise SiteError("Sites storage is full (256 MiB). Remove an unused site first.")
+            db.executemany(
+                "INSERT INTO asset VALUES (?,?,?,?)",
+                ((key, version, path, data) for path, data in files.items()),
+            )
+            updated = time()
+        db.execute(
+            "INSERT OR REPLACE INTO head VALUES (?,?,?,?,?)",
+            (key, version, previous, revision, updated),
+        )
+        row = _row_to_site(db.execute(_SELECT + " WHERE site_id=?", (key,)).fetchone())
+        if version:
+            live = db.execute(
+                "SELECT data FROM asset WHERE site_id=? AND version=? AND path='index.html'",
+                (key, row.version),
+            ).fetchone()
+            if not live or not live[0] or (files and live[0] != files["index.html"]):
+                raise SiteError("Release verification failed.")
+            if self.verify and (
+                files
+                or rollback
+                or (current.visibility == "private" and row.visibility == "public")
+            ):
+                self.verify(row, live[0], db)
+        if cancelled and cancelled():
+            raise SiteError("Hosting cancelled.")
+        return row
+
+    def asset(self, record: Site, path: str) -> bytes | None:
+        """Serve only a release that still has the checked audience and revision."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT data FROM asset JOIN head USING(site_id,version) "
+                "WHERE site_id=? AND revision=? AND path=?",
+                (record.site_id, record.revision, path),
+            ).fetchone()
+            return row[0] if row else None
+
+    def counts(self, profile: str) -> dict[str, int]:
+        """Daily page requests for all sites in one account."""
+        with self._open() as db:
+            return dict(
+                db.execute(
+                    "SELECT site_id,views FROM site_view JOIN site USING(site_id) "
+                    "WHERE profile=? AND day=?",
+                    (profile, _today()),
+                )
+            )
 
     def list_for(self, profile: str) -> tuple[Site, ...]:
         """Every site the account hosts, oldest first."""
         with self._open() as db:
             rows = db.execute(
-                "SELECT * FROM site WHERE profile = ? ORDER BY created", (profile,)
+                _SELECT + " WHERE profile = ? ORDER BY created", (profile,)
             ).fetchall()
         return tuple(_row_to_site(row) for row in rows)
 
     def get(self, site_id: str) -> Site | None:
         """One site by its link identifier, or None."""
         with self._open() as db:
-            row = db.execute("SELECT * FROM site WHERE site_id = ?", (site_id,)).fetchone()
+            row = db.execute(_SELECT + " WHERE site_id = ?", (site_id,)).fetchone()
         return None if row is None else _row_to_site(row)
 
     def owner(self, profile: str, site_id: str) -> Site:
@@ -138,18 +293,29 @@ class SiteStore:
             raise SiteError(NOT_FOUND)
         return site
 
-    def update(
-        self, site_id: str, *, visibility: str | None = None, title: str | None = None
+    def update(  # ruff: ignore[too-many-parameters] - keyword-only release options
+        self,
+        site_id: str,
+        *,
+        visibility: str | None = None,
+        title: str | None = None,
+        expected: int | None = None,
+        files: dict[str, bytes] | None = None,
+        rollback: bool = False,
+        cancelled: Callable[[], bool] | None = None,
     ) -> Site:
         """Change a site's visibility or title.
 
         Raises:
+            SiteConflictError: another update won.
             SiteError: the site does not exist, or `visibility` is invalid.
         """
         with self._open() as db:
-            current = db.execute("SELECT * FROM site WHERE site_id = ?", (site_id,)).fetchone()
+            current = db.execute(_SELECT + " WHERE site_id = ?", (site_id,)).fetchone()
             if current is None:
                 raise SiteError(NOT_FOUND)
+            if expected is not None and current["revision"] != expected:
+                raise SiteConflictError("This site changed. Refresh before updating.")
             if visibility is not None:
                 if visibility not in VISIBILITY:
                     raise SiteError(BAD_VISIBILITY)
@@ -158,23 +324,38 @@ class SiteStore:
                 )
             if title is not None:
                 db.execute("UPDATE site SET title = ? WHERE site_id = ?", (title, site_id))
-            row = db.execute("SELECT * FROM site WHERE site_id = ?", (site_id,)).fetchone()
-        return _row_to_site(row)
+            return self._switch(
+                db, _row_to_site(current), files, rollback=rollback, cancelled=cancelled
+            )
 
-    def delete(self, site_id: str) -> None:
-        """Forget a site and its view counts."""
+    def delete(
+        self,
+        site_id: str,
+        *,
+        expected: int | None = None,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> None:
+        """Forget a site, its releases and its view counts.
+
+        Raises:
+            SiteConflictError: another update won.
+        """
         with self._open() as db:
-            db.execute("DELETE FROM site_view WHERE site_id = ?", (site_id,))
+            row = db.execute(_SELECT + " WHERE site_id=?", (site_id,)).fetchone()
+            if expected is not None and (not row or row["revision"] != expected):
+                raise SiteConflictError("This site changed. Refresh before stopping.")
             db.execute("DELETE FROM site WHERE site_id = ?", (site_id,))
+            if cancelled and cancelled():
+                raise SiteConflictError("Hosting cancellation received.")
 
     def note_view(self, site_id: str) -> None:
         """Count one visit for today."""
         with self._open() as db:
             db.execute(
-                "INSERT INTO site_view VALUES (?, ?, 1)"
+                "INSERT INTO site_view SELECT site_id, ?, 1 FROM site WHERE site_id=?"
                 " ON CONFLICT(site_id, day)"
                 " DO UPDATE SET views = views + 1",
-                (site_id, _today()),
+                (_today(), site_id),
             )
 
     def views_today(self, site_id: str) -> int:
@@ -198,4 +379,8 @@ def _row_to_site(row: sqlite3.Row) -> Site:
         row["title"],
         row["visibility"],
         float(row["created"]),
+        row["version"],
+        row["previous"],
+        row["revision"],
+        row["updated"],
     )

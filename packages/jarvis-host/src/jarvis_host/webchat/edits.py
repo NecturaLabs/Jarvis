@@ -222,7 +222,7 @@ def _encoded(old: bytes, content: str, *, append: bool) -> tuple[str, bytes]:
 
 @dataclass(slots=True)
 class Edits:
-    """One instance spans both modes of the same worker. No content survives the turn."""
+    """One instance spans a single worker request. No content survives the turn."""
 
     root: Path
     boundary: Boundary
@@ -502,6 +502,10 @@ class Edits:
             raise UncertainOutcomeError(msg) from exc
 
     def _write(self, op: Operation, args: dict[str, Any]) -> Result:
+        if op.name == "workspace_download":
+            target = self._writable(args["path"])
+            self._check_name(target)
+            return op.run(args)
         if op.name in DOCUMENTS:
             self._document_request = current_request()
             try:

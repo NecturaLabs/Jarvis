@@ -41,6 +41,10 @@ export type ActiveView = "chat" | "install" | "usage" | "files" | "artifacts" | 
 
 /** One hosted workspace site as returned by `/api/sites`. */
 export interface SiteItem {
+  revision: number;
+  updated_at: number;
+  rollback: boolean;
+  live: boolean;
   id: string;
   title: string;
   path: string;
@@ -180,6 +184,7 @@ export interface ChatMessage {
   stopped?: boolean;
   /** When a request was sent, in Unix milliseconds. */
   sent?: number;
+  site?: SiteReceipt;
   replyImages?: ReplyImageRef[];
   timings?: TurnTimings | null;
   streaming?: boolean;
@@ -190,14 +195,12 @@ export interface ChatMessage {
   systemRows?: [string, string][];
 }
 
-export type ChatMode = "normal" | "coding";
+export type SiteReceipt = Pick<SiteItem, "url" | "visibility" | "revision">;
 
 export interface ChatDetail {
   id: string;
   title: string;
   effort?: EffortLevel;
-  /** The mode Jarvis keeps this chat in; it switches by itself. */
-  mode?: ChatMode;
   /** Set while a run goes on in this chat: the page follows it from where it left off. */
   running?: { started_at: number; seq: number; request?: string; message?: string };
   /** The context window use the chat's last request measured, for the meter on opening it. */
@@ -210,6 +213,7 @@ export interface ChatDetail {
     stopped?: boolean;
     sent?: number;
     images?: string[];
+    site?: SiteReceipt;
     reply_images?: ReplyImageRef[];
     steps?: StepItem[];
     todos?: TodoItem[];
@@ -438,7 +442,6 @@ export interface StreamEvent {
     | "audio"
     | "done"
     | "steered"
-    | "mode"
     | "stopped"
     | "error"
     | "ping"
@@ -451,7 +454,6 @@ export interface StreamEvent {
     | "run";
   place?: number;
   count?: number;
-  mode?: ChatMode;
   steered?: number;
   id?: string;
   title?: string;
@@ -459,6 +461,7 @@ export interface StreamEvent {
   turn?: number;
   timings?: TurnTimings;
   context?: ContextState;
+  site?: SiteReceipt;
   reply_images?: ReplyImageRef[];
   title_pending?: boolean;
   error?: string;

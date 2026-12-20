@@ -77,7 +77,7 @@ export function RenameChatDialog({
                 setValue(event.target.value);
                 setError("");
               }}
-              className="text-field min-h-10 w-full rounded-lg border px-3 text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
+              className="jarvis-field min-h-10 w-full rounded-lg border px-3 text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
             />
           </div>
           {error ? <p id={errorId} role="alert" className="break-words text-sm text-error-text">{error}</p> : null}

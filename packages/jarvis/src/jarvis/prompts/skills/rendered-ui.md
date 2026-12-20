@@ -22,6 +22,6 @@ and scrolling after close. Check the next Enter still works after a toggle.
   Inspect it only with vision available.
 
 Keep failures visible through edits. Reopen directly served files after a change.
-For compiled output, report the blocked rebuild and retest. On the next eligible user
-request, rebuild and repeat the failed case and preservation checks. Report missing
+For compiled output, rebuild and repeat the failed case and preservation checks. Report missing
 capabilities and stale results. Never share a preview address.
+- [[site_manage]] Verify the final build before hosting. Keep intermediate captures private.

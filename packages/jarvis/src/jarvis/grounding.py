@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
-    from jarvis.operations import Request
+    from jarvis.operations import Heard, Request
 
 # Characters (in plain form) a value needs before it is compared: a shorter one is in any text.
 MIN_VALUE = 4
@@ -331,6 +331,39 @@ def _named_path(words: str, path: str) -> bool:
     )
 
 
+def _imported_target(heard: Heard, target: PurePosixPath, request: Request) -> bool:
+    """Allow a structural dependency only after independently listing and reading it."""
+    if str(target) not in request.inspections or len(heard.entries) != 1:
+        return False
+    source = heard.entries[0]
+    if source.source != "read_file" or source.path not in request.inspections or not heard.prose:
+        return False
+    if not any(
+        ref.path == str(target) and ref.source == "list_dir"
+        for entry in request.heard_text
+        for ref in entry.entries
+    ):
+        return False
+    if re.search(r"(?:^|\s)\S+/[^/\s]+\.\w+", request.words):
+        return False
+    dependency = (
+        target.relative_to(PurePosixPath(source.path).parent)
+        if target.is_relative_to(PurePosixPath(source.path).parent)
+        else None
+    )
+    if not dependency:
+        return False
+    pattern = (
+        r"""\s*import\s+(?:[\w{}, *]+\s+from\s+)?['"]\./"""
+        + re.escape(str(dependency))
+        + r"""['"];?\s*"""
+    )
+    mentions = [
+        line for line in heard.prose.splitlines() if target.name.casefold() in line.casefold()
+    ]
+    return bool(mentions) and all(re.fullmatch(pattern, line) for line in mentions)
+
+
 def workspace_source(value: str, root: str, request: Request) -> str:
     """Compare a Web target with the outside words and every *other* structural name."""
     target = PurePosixPath(root) / value
@@ -340,6 +373,8 @@ def workspace_source(value: str, root: str, request: Request) -> str:
     if any(_named_path(request.words, name) for name in (relative, "./" + relative, str(target))):
         return ""
     for heard in request.heard_text:
-        if heard.mentions_path(root, str(target), relative):
+        if heard.mentions_path(root, str(target), relative) and not _imported_target(
+            heard, target, request
+        ):
             return heard.origin
     return ""

@@ -1,6 +1,6 @@
 # ADR: The web chat has no Coding switch; Jarvis moves each chat into coding mode and back itself
 
-**Status:** proposed
+**Status:** proposed Amended by [ADR 0066](0066-web-workspace.md).
 **Date:** 2026-12-09
 **Amends:** [ADR 0017](0017-coding-mode.md)
 

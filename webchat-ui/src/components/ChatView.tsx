@@ -22,6 +22,7 @@ import { TodoList } from "@/components/TodoList";
 import { replyTodos, runTodos } from "@/lib/todos";
 import { OtherRunNotice } from "@/components/OtherRunNotice";
 import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
+import { HostedResult } from "@/components/SitesView";
 import { ReplyContent } from "@/components/ReplyContent";
 import { ReplyImages } from "@/components/ReplyImages";
 import type { LiveRun } from "@/components/StepLog";
@@ -343,6 +344,8 @@ export const MessageRow = React.memo(function MessageRow({
   }
 
   const turn = msg.turn;
+  const site = !msg.streaming && !msg.stopped && msg.site && /^\/sites\/[A-Za-z0-9_-]{16,48}\/$/.test(msg.site.url)
+    ? msg.site : null;
   const finished = !msg.streaming && turn !== undefined;
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
   const stopped = finished && msg.stopped === true;
@@ -358,7 +361,7 @@ export const MessageRow = React.memo(function MessageRow({
     <li className="min-w-0">
       <span className="sr-only" translate="no">{assistantName}: </span>
       <ReplyContent
-        content={msg.content}
+        content={site ? msg.content.replace(/\n\n\[Open site\]\([^\n]*\) · (private|public) · revision \d+$/, "") : msg.content}
         streaming={msg.streaming}
         responseMode={responseMode}
         reduceMotion={reduceMotion}
@@ -369,6 +372,7 @@ export const MessageRow = React.memo(function MessageRow({
         onExpandVisual={onExpandVisual}
       />
 
+      {site && <HostedResult receipt={site} />}
       {msg.replyImages?.length ? (
         <ReplyImages images={msg.replyImages} onOpen={onOpenLightbox} />
       ) : null}

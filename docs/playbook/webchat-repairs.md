@@ -10,8 +10,8 @@ It cannot estimate how often a model chooses the right calls.
    file. Keep a second, already correct project and a non-UI repair as controls.
    Prepare separate briefs for review only, repair without hints and repair naming an
    exact target. Use an independent clean copy for every trial.
-2. Capture the offered tool names and assembled request sizes in both modes. Check
-   disabled tools and a switch after reading. Run the affected non-local tests for
+2. Capture the offered tool names and assembled request sizes for both legacy mode values.
+   Expect identical tools and budgets. Check disabled tools and a resumed chat. Run the affected non-local tests for
    the worker, proof, wire, shell and outside refusals. Measure both initial requests
    with `uv run python tools/prompt_size.py --channel web --json`.
 3. Pair each permitted edit with a namesake, an instruction in a comment or search
@@ -31,7 +31,7 @@ It cannot estimate how often a model chooses the right calls.
    opener. Check wheel and Page Down independently, scrolling inside a dialog,
    background lock and scrolling again after closing. Recheck working features.
 6. Keep the short screen of 12 steps and 120 seconds separate from trials using the
-   configured Web limits. Record actual limits per mode, total calls across switches,
+   configured Web limits. Record actual limits per request, total calls including intent checks,
    workspace intent decisions and finish reasons (one retry on a truncated response), elapsed time and
    token usage. A decision
    already included in metered usage counts once. Keep the model, effort, tools and

@@ -1062,16 +1062,24 @@ main[tabindex="-1"]:focus-visible { outline: none; }
 
 
 /* Calm, Canopy-aligned boundaries and interactive states for the message composer. */
+.jarvis-field {
+  color: var(--ink);
+  min-width: 0;
+}
+.jarvis-field:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 .composer-field,
-.text-field {
+.jarvis-field {
   background-color: var(--field);
   border-color: var(--strong-rule);
   transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease), background-color 150ms var(--ease);
 }
-:is(.composer-field, .text-field):not(:focus-within, :focus, [data-dragging]):hover {
+:is(.composer-field, .jarvis-field):not(:focus-within, :focus, [data-dragging]):hover {
   border-color: color-mix(in srgb, var(--strong-rule) 65%, var(--muted) 35%);
 }
-:is(.composer-field, .text-field):is(:focus-within, :focus, [data-dragging]) {
+:is(.composer-field, .jarvis-field):is(:focus-within, :focus, [data-dragging]) {
   border-color: color-mix(in srgb, var(--strong-rule) 35%, var(--muted) 65%);
   box-shadow: 0 0 0 3px var(--accent-tint);
   outline: none;
@@ -1107,7 +1115,7 @@ main[tabindex="-1"]:focus-visible { outline: none; }
   opacity: 0.55;
   cursor: default;
 }
-:root[data-contrast="high"] :is(.composer-field, .text-field, .composer-control) {
+:root[data-contrast="high"] :is(.composer-field, .jarvis-field, .composer-control) {
   border-color: var(--strong-rule);
 }
 

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from test_pc_windows import FakeDesktop
+from test_webchat_auto_coding import workspace_tool_names
 
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
@@ -155,6 +156,7 @@ def test_every_group_member_is_an_operation_somewhere(
             coding=coding,
         ).names()
     }
+    known.update(workspace_tool_names() & {"site_manage", "workspace_download"})
     named = {name for group in (CORE, *GROUPS) for name in group.tools}
 
     assert named == known
