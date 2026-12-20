@@ -1,6 +1,23 @@
 """`[testers]` configuration: tier token limits and gateway caps (ADR 0061)."""
 
+from pathlib import Path
+
 from pydantic import BaseModel, ConfigDict, Field
+
+
+def check_client_temp_dir(value: str) -> str:
+    """Validate optional `[client] temp_dir`: empty or an absolute path without NUL bytes.
+
+    Raises:
+        ValueError: the path is relative or contains NUL bytes.
+    """
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    if "\0" in cleaned or not Path(cleaned).is_absolute():
+        msg = "client.temp_dir must be an absolute path"
+        raise ValueError(msg)
+    return cleaned
 
 
 class _Section(BaseModel):

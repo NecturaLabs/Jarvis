@@ -308,12 +308,61 @@ class Boundary:
                 return False
         return True
 
+    def _tool_result_path(self, raw: str) -> Path | None:
+        """Map `/tmp/tool-results/<session>/<file>` to `<workspace>/.tmp/tool-results/...`.
+
+        Refuses any symlink along `.tmp`, `tool-results`, or the child components and requires
+        the resolved path to stay inside both the canonical workspace and `read_roots`.
+        """
+        max_depth = 2
+        cleaned = raw.strip()
+        prefix = "/tmp/tool-results/"  # ruff: ignore[hardcoded-temp-file] - sandboxed scratch path
+        if self.workspace is None or not cleaned.startswith(prefix):
+            return None
+        rel = cleaned[len(prefix) :]
+        parts = [part for part in rel.split("/") if part]
+        if (
+            not parts
+            or len(parts) > max_depth
+            or any(
+                part in {".", ".."}
+                or part.startswith(".")
+                or not all(ch.isalnum() or ch in "._-" for ch in part)
+                for part in parts
+            )
+        ):
+            return None
+        ws = Path(os.path.realpath(self.workspace))
+        cur = ws
+        for segment in (".tmp", "tool-results", *parts):
+            cur /= segment
+            if cur.is_symlink():
+                return None
+        base = ws / ".tmp" / "tool-results"
+        target = Path(os.path.realpath(cur))
+        if (
+            target != cur
+            or not target.is_relative_to(base)
+            or target == base
+            or not inside_roots(target, self.read_roots)
+        ):
+            return None
+        return target
+
     def readable(self, raw: str, *, folder: bool = False) -> Path:
         """Return the resolved path to read, or to list when `folder`.
 
         Raises:
             FileBoundaryError: it is outside the read roots, private, or hidden and not opened.
         """
+        if not folder and (persisted := self._tool_result_path(raw)) is not None:
+            if self.secret(persisted):
+                msg = (
+                    f"{self.show(persisted)} is private (keys, tokens or logins), "
+                    "so it was not read."
+                )
+                raise FileBoundaryError(msg)
+            return persisted
         path = self._resolve(raw)
         if not inside_roots(path, self.read_roots):
             msg = f"{self.show(path)} is outside the folders that may be read."
@@ -342,6 +391,9 @@ class Boundary:
         if path == self.workspace:
             msg = f"{self.show(path)} is the workspace folder, not a file."
             raise FileRefusalError(msg)
+        if self.workspace is not None and path.is_relative_to(self.workspace / ".tmp"):
+            msg = f"{self.show(path)} is internal scratch storage, so it cannot be written."
+            raise FileBoundaryError(msg)
         roots = [root for root in self.write_roots if path.is_relative_to(root) and path != root]
         if not roots:
             msg = f"{self.show(path)} is outside the folders that may be written to."

@@ -24,12 +24,16 @@ ptt_key = "c-g"
 wake_enabled = false
 speak_replies = false
 effort = "high"
+temp_dir = ""
 ```
 
 An empty URL selects the release default. Use `jarvis server URL` to override it and
 `jarvis server --reset` to clear the override. The address applies to the next login.
 `ptt_key` takes a prompt_toolkit key name such as `c-g` or `f4`. Press it once to start
 dictation and again to stop. `effort` sets the initial terminal effort selection.
+`temp_dir` optionally overrides the base directory used for each CLI session's private
+scratch folder (`TMPDIR` and saved `<persisted-output>` files); leave it empty to use
+`JARVIS_TMPDIR` or the system temp directory.
 The gateway maps that level to the active model just as host chat does. The CLI uses
 `[coding] temperature` for sampling. Its default, `"model"`, leaves sampling to Strata.
 Under `[chat]`, `while_working = "steer"` lets Enter guide a running CLI request.

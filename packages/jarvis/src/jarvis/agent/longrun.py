@@ -9,10 +9,15 @@ is, and a snapshot is handed out now and then to carry the work on in a new proc
 (`Hooks.checkpoint`, `Agent.handle(..., resume=...)`).
 """
 
+import contextlib
 import copy
 import hashlib
 import json
 import logging
+import os
+import re
+import secrets
+import stat
 from typing import TYPE_CHECKING, Any
 
 from jarvis.agent.claims import WRAPPED, asked_args
@@ -77,6 +82,90 @@ FRESH = "Nothing of your work was kept: read the request again and begin with th
 
 
 _CLEAR_NOTE = " (the rest was cleared to make room)"
+_MIN_PERSIST_PREVIEW = 96
+_SAFE_PART = re.compile(r"[^A-Za-z0-9_-]+")
+_MAX_PERSIST_BYTES = 16 * 1024 * 1024
+
+
+def _open_private_dir(parent_fd: int, name: str) -> int:
+    """Open or create a private 0700 subdirectory without following symlinks."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        fd = os.open(name, flags, dir_fd=parent_fd)
+    except FileNotFoundError:
+        os.mkdir(name, 0o700, dir_fd=parent_fd)
+        fd = os.open(name, flags, dir_fd=parent_fd)
+    os.fchmod(fd, 0o700)
+    return fd
+
+
+def _reuse_persisted(session_fd: int, filename: str) -> bool:
+    """Return whether `filename` already exists as an owner-private regular single-link file."""
+    try:
+        st = os.stat(filename, dir_fd=session_fd, follow_symlinks=False)
+    except OSError:
+        return False
+    return (
+        stat.S_ISREG(st.st_mode)
+        and st.st_nlink == 1
+        and st.st_uid == os.getuid()
+        and (st.st_mode & 0o077) == 0
+    )
+
+
+def _write_persisted_file(root_fd: int, session: str, call_id: str, text: str) -> str:
+    tmp_fd = results_fd = session_fd = -1
+    try:
+        tmp_fd = _open_private_dir(root_fd, ".tmp")
+        results_fd = _open_private_dir(tmp_fd, "tool-results")
+        safe_session = _SAFE_PART.sub("", session)[:48] or "session"
+        session_fd = _open_private_dir(results_fd, safe_session)
+        stem = _SAFE_PART.sub("", call_id)[:32] or "tool"
+        raw = text.encode("utf-8", errors="replace")[:_MAX_PERSIST_BYTES]
+        digest = hashlib.sha256(f"{call_id}:{len(raw)}".encode() + raw).hexdigest()[:12]
+        filename = f"{stem}-{digest}.txt"
+        if not _reuse_persisted(session_fd, filename):
+            stage = f".stage-{secrets.token_hex(8)}"
+            out_fd = os.open(
+                stage,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o600,
+                dir_fd=session_fd,
+            )
+            try:
+                os.fchmod(out_fd, 0o600)
+                view = memoryview(raw)
+                while view:
+                    written = os.write(out_fd, view)
+                    view = view[written:]
+            except BaseException:
+                os.close(out_fd)
+                with contextlib.suppress(OSError):
+                    os.unlink(stage, dir_fd=session_fd)
+                raise
+            os.close(out_fd)
+            os.replace(stage, filename, src_dir_fd=session_fd, dst_dir_fd=session_fd)
+        return f"/tmp/tool-results/{safe_session}/{filename}"  # ruff: ignore[hardcoded-temp-file] - sandboxed scratch path
+    finally:
+        for fd in (session_fd, results_fd, tmp_fd):
+            if fd >= 0:
+                os.close(fd)
+
+
+def persist_web_output(
+    web_root: str | os.PathLike[str], session: str, call_id: str, text: str
+) -> str | None:
+    """Save a cleared Web tool output into `<web_root>/.tmp/tool-results/<session>/`."""
+    try:
+        root_fd = os.open(web_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        return _write_persisted_file(root_fd, session, call_id, text)
+    except OSError:
+        return None
+    finally:
+        os.close(root_fd)
 
 
 def _excerpt(text: str, limit: int) -> str:
@@ -178,6 +267,42 @@ def _heard(row: dict[str, Any]) -> Heard:
             return Heard(origin, text)
         refs.append(FileReference(*ref))
     return Heard(origin, text, bool(row.get("listing")), tuple(refs), row["prose"])
+
+
+def clear_tool_result(
+    text: str,
+    *,
+    web_root: str | os.PathLike[str] | None = None,
+    session: str = "",
+    call_id: str = "",
+) -> str | None:
+    """Return a strictly shorter cleared/persisted tool output, or `None` if already compact.
+
+    Already-cleared or already-persisted results are skipped so prefix caches and original paths
+    stay intact.
+    """
+    if len(text) <= CLEARED_KEEP or "<persisted-output " in text or text.endswith(_CLEAR_NOTE):
+        return None
+    saved_path = (
+        persist_web_output(web_root, session or "session", call_id or "tool", text)
+        if web_root
+        else None
+    )
+    if saved_path:
+        note = (
+            f'\n<persisted-output path="{saved_path}">'
+            f"Full output saved to {saved_path}; use read_file to inspect."
+            "</persisted-output>"
+        )
+        preview_room = min(CLEARED_KEEP, len(text) - len(note) - 16)
+        replacement = (
+            _short_result(text, preview_room) + note
+            if preview_room >= _MIN_PERSIST_PREVIEW
+            else _short_result(text, CLEARED_KEEP - len(_CLEAR_NOTE)) + _CLEAR_NOTE
+        )
+    else:
+        replacement = _short_result(text, CLEARED_KEEP - len(_CLEAR_NOTE)) + _CLEAR_NOTE
+    return replacement if len(replacement) < len(text) else None
 
 
 class AgentLongRun(AgentUsage):
@@ -465,7 +590,7 @@ class AgentLongRun(AgentUsage):
         """
         summary, calls = turn.summary, 0
         lines = [line for message in folded if (line := self._rendered(message))]
-        words = WORK_SUMMARY_TOKENS * 2 // 3
+        words = max(120, WORK_SUMMARY_TOKENS * 3 // 5)
         if turn.summary_failed:
             return summary, True, 0
         for piece in self._chunks(lines):
@@ -623,17 +748,25 @@ class AgentLongRun(AgentUsage):
     def _clear_results(self, turn: TurnState, stop: int, used: int, limit: int) -> int:
         """Clear the oldest tool results before message `stop` until the call fits; return its size.
 
-        Each keeps both ends, including the closing data tag and any final status.
+        Each keeps both ends, including the closing data tag and any final status. Already-cleared
+        or already-persisted results are skipped so prefix caches and original paths stay intact.
         """
-        for message in turn.messages[turn.first : stop]:
+        for idx, message in enumerate(turn.messages[turn.first : stop]):
             if used <= limit:
                 break
-            text = message_text(message)
-            if message.get("role") != "tool" or len(text) <= CLEARED_KEEP:
+            if message.get("role") != "tool":
                 continue
-            kept = _short_result(text, CLEARED_KEEP - len(_CLEAR_NOTE))
-            message["content"] = kept + _CLEAR_NOTE
-            used -= tokens(text) - tokens(message["content"])
+            text = message_text(message)
+            replacement = clear_tool_result(
+                text,
+                web_root=self._registry.web_root or None,
+                session=turn.session or self._memory.session or "session",
+                call_id=str(message.get("tool_call_id") or f"tool-{idx}"),
+            )
+            if replacement is None:
+                continue
+            message["content"] = replacement
+            used -= tokens(text) - tokens(replacement)
             self._audit.record("result_cleared", chars=len(text))
         return used
 

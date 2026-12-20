@@ -1,0 +1,404 @@
+"""Manual `/compact [focus]` for Jarvis Web, aligned with the Rust CLI compaction contract."""
+
+import json
+import threading
+import time
+from dataclasses import dataclass
+from http import HTTPStatus
+from itertools import starmap
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from jarvis.agent.constants import SUMMARY_PROMPT, SUMMARY_TOKENS
+from jarvis.agent.content import message_text
+from jarvis.agent.memory import summary_chunks
+from jarvis.memory import tokens as estimate_tokens
+from jarvis.model import ModelCancelledError, ModelError
+from jarvis_host.webchat.chat import (
+    ChatBusyError,
+    ChatDrainingError,
+    ChatElsewhereError,
+    ChatStoppedError,
+)
+from jarvis_host.webchat.runs import ProfileLease, runs_folder
+from jarvis_host.webchat.store import chat_id, save_compaction, turn_seqs
+from jarvis_host.webchat.turn_memory import remembered_turn
+from jarvis_host.webchat.usage import Spent
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis_host.webchat.chat import ChatService
+    from jarvis_host.webchat.server import Site
+    from jarvis_host.webchat.store import Chats, Message
+
+MIN_PREFIX = 2048
+MIN_SAVINGS = 256
+MAX_FOCUS_CHARS = 500
+SUMMARY_TIMEOUT_S = 90.0
+DEFAULT_WINDOW = 24576
+KEEP_RECENT_PAIR = 2
+KEEP_RECENT_PAIR_MIN = 3
+_FILE_MUTATIONS = frozenset({"write_file", "edit_file", "delete_file", "rename_file"})
+_VALID_TODO_STATUSES = frozenset({"pending", "in_progress", "completed"})
+
+
+@dataclass(frozen=True, slots=True)
+class CompactOptions:
+    """Optional session binding and liveness check for `compact_chat`."""
+
+    session: str = ""
+    alive: Callable[[], bool] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Slot:
+    ticket: Any
+    lease: ProfileLease
+    stop: threading.Event
+
+
+@dataclass(frozen=True, slots=True)
+class _Plan:
+    key: str
+    focus: str
+    messages: list[Message]
+    prior: dict[str, Any] | None
+    upto_seq: int
+    fold_count: int
+    formatted: list[str]
+    kept_tokens: int
+
+
+def _clean_focus(raw: object) -> str:
+    return " ".join(raw.split())[:MAX_FOCUS_CHARS] if isinstance(raw, str) else ""
+
+
+def _format_turn(user: Message, assistant: Message) -> str:
+    turn = remembered_turn(user, assistant)
+    parts: list[str] = []
+    if turn.request.strip():
+        parts.append(f"User: {turn.request.strip()}")
+    if turn.actions.strip():
+        parts.append(f"[Actions: {turn.actions.strip()}]")
+    if turn.looked.strip():
+        parts.append(f"[Looked up: {turn.looked.strip()}]")
+    if turn.reply.strip():
+        parts.append(f"Assistant: {turn.reply.strip()}")
+    return "\n".join(parts)
+
+
+def _clean_todos(rows: object) -> list[dict[str, str]]:
+    if not isinstance(rows, list):
+        return []
+    return [
+        {"status": str(row["status"]), "content": str(row["content"])[:200]}
+        for row in rows[:40]
+        if isinstance(row, dict)
+        and row.get("status") in _VALID_TODO_STATUSES
+        and isinstance(row.get("content"), str)
+        and row["content"].strip()
+    ]
+
+
+def _touched_from_memory(memory: object, touched: list[str]) -> None:
+    if not isinstance(memory, dict):
+        return
+    for item in memory.get("work") or ():
+        if not isinstance(item, dict):
+            continue
+        for call in item.get("tool_calls") or ():
+            fn = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(fn, dict) or fn.get("name") not in _FILE_MUTATIONS:
+                continue
+            try:
+                args = json.loads(str(fn.get("arguments", "")))
+            except ValueError:
+                continue
+            path = args.get("path") if isinstance(args, dict) else None
+            if isinstance(path, str) and path.strip():
+                cleaned = path.strip()[:256]
+                if cleaned in touched:
+                    touched.remove(cleaned)
+                touched.append(cleaned)
+
+
+def _extract_rehydration(
+    messages: list[Message], prior: dict[str, Any] | None
+) -> dict[str, object]:
+    """Collect the latest active todos and recently touched file paths from saved chat turns."""
+    todos = _clean_todos(prior.get("todos")) if isinstance(prior, dict) else []
+    touched = (
+        [str(p) for p in prior.get("touched", []) if isinstance(p, str) and p]
+        if isinstance(prior, dict)
+        else []
+    )
+    for assistant in messages[1::2]:
+        if updated := _clean_todos(assistant.get("todos")):
+            todos = updated
+        _touched_from_memory(assistant.get("memory"), touched)
+    extra: dict[str, object] = {}
+    if todos:
+        extra["todos"] = todos
+    if touched:
+        extra["touched"] = touched[-50:]
+    return extra
+
+
+def _summarize_chunk(
+    service: ChatService,
+    base_system: str,
+    body: str,
+    cancelled: Callable[[], bool],
+    spent: list[Spent],
+) -> str | None:
+    for stricter in (False, True):
+        if cancelled():
+            return None
+        system = (
+            f"{base_system} Be even more concise: stay strictly under "
+            f"{max(60, SUMMARY_TOKENS * 3 // 10)} words and keep only essential facts."
+            if stricter
+            else base_system
+        )
+        message = service.model.chat(
+            [{"role": "system", "content": system}, {"role": "user", "content": body}],
+            [],
+            timeout_s=SUMMARY_TIMEOUT_S,
+            max_tokens=SUMMARY_TOKENS,
+            thinking=None,
+            cancelled=cancelled,
+        )
+        spent[0] += Spent.from_usage(message.get("usage"))
+        text = message_text(message).strip()
+        if message.get("finish_reason") == "length":
+            continue
+        if text:
+            return text
+    return None
+
+
+def _summarize_web(
+    service: ChatService,
+    planned: _Plan,
+    cancelled: Callable[[], bool],
+    spent: list[Spent],
+) -> str | None:
+    """Run the structured compaction call with one concise retry on length."""
+    window = service.model_status().context or DEFAULT_WINDOW
+    room = max(1, window - 2 * SUMMARY_TOKENS - 600)
+    if room < SUMMARY_TOKENS:
+        return None
+    previous = str(planned.prior.get("summary", "")) if planned.prior else ""
+    summary = previous.strip()
+    escaped_focus = planned.focus.replace("<", "&lt;").replace(">", "&gt;")
+    focus_line = (
+        f"User focus (prioritize keeping details relevant to this): {escaped_focus}\n"
+        if planned.focus
+        else ""
+    )
+    prev_cost = min(len(summary) + 3 * (summary.count("<") + summary.count(">")), room)
+    chunk_room = max(256, room * 2 - prev_cost - len(focus_line))
+    words = max(80, SUMMARY_TOKENS * 3 // 5)
+    base_system = (
+        SUMMARY_PROMPT.format(words=words).replace("the owner", "the user").replace("owner", "user")
+    )
+    for chunk in summary_chunks(planned.formatted, chunk_room):
+        inner = (
+            f"Previous notes:\n{summary}\n\nConversation data:\n{chunk}"
+            if summary
+            else f"Conversation data:\n{chunk}"
+        )
+        escaped = inner.replace("<", "&lt;").replace(">", "&gt;")
+        body = f'{focus_line}<data origin="memory">{escaped}</data>'
+        got = _summarize_chunk(service, base_system, body, cancelled, spent)
+        if not got:
+            return None
+        summary = got
+    return summary or None
+
+
+def _plan_compaction(
+    history: Chats, key: str, focus: str
+) -> _Plan | tuple[dict[str, object], HTTPStatus]:
+    found = history.get(key, with_images=True, with_memory=True)
+    if found is None:
+        return {"error": "This chat could not be found."}, HTTPStatus.NOT_FOUND
+    _, messages = found
+    seqs = turn_seqs(history, key)
+    pairs = list(zip(messages[::2], messages[1::2], strict=True))
+    if len(seqs) != len(pairs):
+        return {"error": "Chat changed while preparing compaction."}, HTTPStatus.CONFLICT
+    prior = history.memory_summary(key)
+    boundary = int(prior["folded"]) if prior else 0
+    active = pairs[boundary:]
+    active_seqs = seqs[boundary:]
+    if len(active) <= 1:
+        return {
+            "compacted": False,
+            "reason": "Nothing to compact. The latest exchange stays intact.",
+        }, HTTPStatus.OK
+    keep_recent = KEEP_RECENT_PAIR if len(active) >= KEEP_RECENT_PAIR_MIN else 1
+    if (
+        keep_recent == KEEP_RECENT_PAIR
+        and sum(len(item) for item in starmap(_format_turn, active[:-KEEP_RECENT_PAIR]))
+        < MIN_PREFIX
+    ):
+        keep_recent = 1
+    fold_pairs = active[:-keep_recent]
+    formatted = list(starmap(_format_turn, fold_pairs))
+    if sum(len(item) for item in formatted) < MIN_PREFIX:
+        return {
+            "compacted": False,
+            "reason": "There is too little older context to save space by compacting.",
+        }, HTTPStatus.OK
+    kept_tokens = sum(estimate_tokens(_format_turn(u, a)) for u, a in active[-keep_recent:])
+    return _Plan(
+        key=key,
+        focus=focus,
+        messages=messages,
+        prior=prior,
+        upto_seq=active_seqs[len(fold_pairs) - 1],
+        fold_count=len(fold_pairs),
+        formatted=formatted,
+        kept_tokens=kept_tokens,
+    )
+
+
+def _commit_compaction(
+    service: ChatService,
+    history: Chats,
+    planned: _Plan,
+    summary: str | None,
+) -> tuple[dict[str, object], HTTPStatus]:
+    if not summary:
+        return {
+            "error": "Jarvis couldn't produce a complete summary. History is unchanged.",
+        }, HTTPStatus.BAD_GATEWAY
+    previous = str(planned.prior.get("summary", "")) if planned.prior else ""
+    raw_chars = sum(len(item) for item in planned.formatted)
+    if len(summary) + MIN_SAVINGS >= len(previous) + raw_chars:
+        return {
+            "compacted": False,
+            "reason": "Compacting wouldn't save enough space yet. History is unchanged.",
+        }, HTTPStatus.OK
+    window = service.model_status().context or DEFAULT_WINDOW
+    before_tokens = (
+        estimate_tokens(previous)
+        + sum(estimate_tokens(item) for item in planned.formatted)
+        + planned.kept_tokens
+    )
+    after_tokens = estimate_tokens(summary) + planned.kept_tokens
+    context = {"used": after_tokens, "window": window, "estimated": True}
+    payload: dict[str, Any] = {
+        "summary": summary,
+        "outside": True,
+        "private": True,
+        **_extract_rehydration(planned.messages, planned.prior),
+    }
+    if not save_compaction(history, planned.key, planned.upto_seq, payload, context=context):
+        return {
+            "error": "Chat changed before compaction could be saved. History is unchanged.",
+        }, HTTPStatus.CONFLICT
+    return {
+        "compacted": True,
+        "folded": planned.fold_count,
+        "before": before_tokens,
+        "after": after_tokens,
+        "context": context,
+    }, HTTPStatus.OK
+
+
+def compact_request(
+    site: Site,
+    history: Chats,
+    profile: str,
+    body: dict[str, object],
+    session: str = "",
+) -> tuple[dict[str, object], HTTPStatus]:
+    """Enforce account limits, then compact a chat for `POST /api/chats/compact`."""
+    if refused := site.usage_store().usage(profile).refusal(time.time(), clock_time=False):
+        return {"error": refused, "limit": True}, HTTPStatus.TOO_MANY_REQUESTS
+    store = site.auth_store
+    if store is not None:
+        store.touch_activity(profile, "Compacted a chat")
+    alive = None if store is None else lambda: store.approved(profile)
+    return compact_chat(
+        site.chat, history, profile, body, CompactOptions(session=session, alive=alive)
+    )
+
+
+def _acquire_slot(
+    service: ChatService,
+    history: Chats,
+    profile: str,
+    key: str,
+    session: str,
+) -> _Slot | tuple[dict[str, object], HTTPStatus]:
+    stop = threading.Event()
+    try:
+        ticket = service.admit(profile, uuid4().hex, stop, session=session, chat=key)
+    except ChatBusyError, ChatElsewhereError:
+        return {
+            "error": "Wait for the current reply to finish before compacting.",
+        }, HTTPStatus.CONFLICT
+    except ChatDrainingError:
+        return {
+            "error": "Jarvis is restarting. Try compacting again in a moment.",
+        }, HTTPStatus.SERVICE_UNAVAILABLE
+    except ChatStoppedError:
+        return {"error": "Compaction was cancelled."}, HTTPStatus.CONFLICT
+    lease = ProfileLease()
+    try:
+        lease.acquire(runs_folder(history.file.parent))
+    except BlockingIOError:
+        service._leave(ticket)  # ruff: ignore[private-member-access] - matching ChatService cleanup path
+        return {
+            "error": "Wait for the current reply to finish before compacting.",
+        }, HTTPStatus.CONFLICT
+    except BaseException:
+        service._leave(ticket)  # ruff: ignore[private-member-access] - never strand ticket in queue
+        raise
+    return _Slot(ticket=ticket, lease=lease, stop=stop)
+
+
+def compact_chat(
+    service: ChatService,
+    history: Chats,
+    profile: str,
+    body: dict[str, object],
+    options: CompactOptions | None = None,
+) -> tuple[dict[str, object], HTTPStatus]:
+    """Manually compact older turns of a Web chat under the profile lease and model queue."""
+    opts = options or CompactOptions()
+    try:
+        key = chat_id(body.get("chat"))
+    except ValueError, TypeError:
+        return {"error": "Invalid chat."}, HTTPStatus.BAD_REQUEST
+    focus = _clean_focus(body.get("focus", ""))
+    acquired = _acquire_slot(service, history, profile, key, opts.session)
+    if not isinstance(acquired, _Slot):
+        return acquired
+    ticket, lease, stop = acquired.ticket, acquired.lease, acquired.stop
+    spent = [Spent()]
+
+    def cancelled() -> bool:
+        return stop.is_set() or (opts.alive is not None and not opts.alive())
+
+    try:
+        with service.seated(ticket, waiting=lambda _place: cancelled()):
+            planned = _plan_compaction(history, key, focus)
+            if not isinstance(planned, _Plan):
+                return planned
+            summary = _summarize_web(service, planned, cancelled, spent)
+            return _commit_compaction(service, history, planned, summary)
+    except ChatStoppedError:
+        return {"error": "Compaction was cancelled."}, HTTPStatus.CONFLICT
+    except ModelError, ModelCancelledError:
+        return {
+            "error": "Jarvis couldn't summarize this chat right now. History is unchanged.",
+        }, HTTPStatus.SERVICE_UNAVAILABLE
+    finally:
+        lease.release()
+        if service.on_spent is not None and (spent[0].prompt or spent[0].completion):
+            service.on_spent(profile, spent[0])

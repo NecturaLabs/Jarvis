@@ -272,6 +272,54 @@ impl Local {
         #[cfg(unix)]
         s.into_owned()
     }
+    fn normalize_platform_alias(path: &Path) -> PathBuf {
+        #[cfg(target_os = "macos")]
+        {
+            for alias in ["/tmp", "/var", "/etc"] {
+                if let Ok(rest) = path.strip_prefix(alias) {
+                    return Path::new("/private")
+                        .join(alias.trim_start_matches('/'))
+                        .join(rest);
+                }
+            }
+        }
+        path.to_path_buf()
+    }
+    pub(crate) fn in_scratch(&self, path: &Path) -> bool {
+        let Some((dir, expected)) = &self.scratch else {
+            return false;
+        };
+        let normalized = Self::normalize_platform_alias(path);
+        let lexical = under(&normalized, dir)
+            && Dir::open(dir, false)
+                .and_then(|d| d.identity())
+                .is_ok_and(|cur| cur == *expected);
+        if lexical {
+            return true;
+        }
+        normalized
+            .ancestors()
+            .any(|anc| Dir::open(anc, false).and_then(|d| d.identity()).ok() == Some(*expected))
+    }
+    pub(crate) fn in_tool_results(&self, path: &Path) -> bool {
+        let Some((dir, _)) = &self.scratch else {
+            return false;
+        };
+        if !self.in_scratch(path) {
+            return false;
+        }
+        let normalized = Self::normalize_platform_alias(path);
+        let results_dir = dir.join(crate::scratch::TOOL_RESULTS);
+        if under(&normalized, &results_dir) {
+            return true;
+        }
+        let Ok(expected_results) = Dir::open(&results_dir, false).and_then(|d| d.identity()) else {
+            return false;
+        };
+        normalized.ancestors().any(|anc| {
+            Dir::open(anc, false).and_then(|d| d.identity()).ok() == Some(expected_results)
+        })
+    }
     pub(crate) fn resolve(&self, raw: &str) -> Result<PathBuf> {
         let path = Path::new(raw.trim());
         if path.as_os_str().is_empty()
@@ -284,7 +332,11 @@ impl Local {
                 "Choose a local path outside agent configuration.",
             ));
         }
+        let scratch_candidate = path.is_absolute()
+            && !path.components().any(|c| matches!(c, Component::ParentDir))
+            && absolute(path).is_ok_and(|candidate| self.in_scratch(&candidate));
         if self.editor
+            && !scratch_candidate
             && (path.has_root()
                 || path
                     .components()

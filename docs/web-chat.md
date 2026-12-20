@@ -779,9 +779,14 @@ The context meter (below the composer, in chat options and via `/context`) moves
 writes, from the last figure the server reported plus the tokens streamed so far, at most once a
 second. It always shows one figure. A chat opened again shows the figure its last request
 reported, including whether it was an estimate. The server saves that figure (`context` in `GET /api/chat`); a chat saved
-before that was kept shows a guess from its words, marked `~`. When Jarvis compacts a long run's context by itself, the
-meter drops to the new size and the step log adds one line, such as `Compacted 118k to 22k
-tokens`. A run that was cut by a restart and picked up again adds a line saying so.
+before that was kept shows a guess from its words, marked `~`. Users can also run `/compact [focus]`
+(`POST /api/chats/compact`) between replies to fold earlier turns into a structured summary
+(keeping active tasks and touched files in the prompt) without removing visible turns from the chat.
+When a long run clears old tool outputs to make room, Jarvis saves them in the workspace's
+`.tmp/tool-results/` folder (exposed read-only to `read_file` at `/tmp/tool-results/` via
+`<persisted-output>`). When it compacts the run's context, the meter drops to the new size and the
+step log adds one line, such as `Compacted 118k to 22k tokens`. A run that was cut by a restart and
+picked up again adds a line saying so.
 
 The run's todo list shows above the working line as a compact checklist: the task being done is
 marked and reads as what Jarvis is doing (`Running the tests`), finished tasks are struck

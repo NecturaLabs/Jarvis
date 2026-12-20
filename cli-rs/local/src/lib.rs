@@ -9,6 +9,7 @@ mod instructions;
 mod process;
 mod provenance;
 mod recovery;
+mod scratch;
 mod storage;
 mod trust;
 
@@ -205,6 +206,7 @@ pub struct Local {
     one_shot: bool,
     directories: HashMap<PathBuf, Identity>,
     journal: recovery::Journal,
+    scratch: Option<(PathBuf, Identity)>,
     turn: Turn,
     timeout: Duration,
     budget: usize,
@@ -242,6 +244,7 @@ impl Local {
             one_shot: false,
             directories: HashMap::new(),
             journal,
+            scratch: None,
             turn: Turn::default(),
             timeout: Duration::from_secs(180),
             budget: 20000,
@@ -294,6 +297,25 @@ impl Local {
     }
     pub fn set_budget(&mut self, chars: usize) {
         self.budget = chars.clamp(256, SCAN);
+    }
+    /// Bind a private 0700 per-session scratch directory for commands and persisted outputs.
+    pub fn bind_scratch(
+        &mut self,
+        base: &std::path::Path,
+        session: &str,
+    ) -> std::result::Result<PathBuf, String> {
+        let bound = scratch::bind(base, session)?;
+        let path = bound.0.clone();
+        self.scratch = Some(bound);
+        Ok(path)
+    }
+    pub fn scratch_dir(&self) -> Option<&std::path::Path> {
+        self.scratch.as_ref().map(|(path, _)| path.as_path())
+    }
+    /// Save an oversized or microcompacted tool result into `<scratch>/tool-results/`.
+    pub fn persist_tool_output(&self, call_id: &str, content: &str) -> Option<PathBuf> {
+        let (dir, id) = self.scratch.as_ref()?;
+        scratch::persist_output(dir, *id, call_id, content)
     }
     pub fn begin_turn(&mut self) {
         self.turn = Turn::default();
@@ -469,6 +491,13 @@ impl Local {
             self.dispatch(name, args, cancel, approve)
                 .unwrap_or_else(Error::value)
         };
+        if out["persisted_output"] == true
+            && let Some(text) = out["text"].as_str()
+            && !text.is_empty()
+        {
+            self.turn.numbers.add(text);
+            self.turn.outside.insert(text.to_owned());
+        }
         let outcome = out["category"].as_str().unwrap_or("ok").to_owned();
         let reason = out["reason"].as_str().unwrap_or(&outcome).to_owned();
         if name == "write_file" && (outcome == "denied" || reason == "review_required") {

@@ -6,19 +6,25 @@ Without it a follow-up had only the earlier reply's words and searched or read a
 """
 
 import contextlib
+import hashlib
 import json
+import os
 import threading
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
 
+from jarvis.agent.longrun import clear_tool_result, persist_web_output
 from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
 from jarvis.memory import STEERED, Turn, saved_turn
 from jarvis.model import StrataModel
+from jarvis_host.pc.boundary import Boundary, FileBoundaryError
 from jarvis_host.webchat import worker
 from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.compact import compact_chat
+from jarvis_host.webchat.runs import ProfileLease
 from jarvis_host.webchat.sandbox import Limits, WorkerEvents
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.turn_memory import (
@@ -27,6 +33,7 @@ from jarvis_host.webchat.turn_memory import (
     clean_turn_memory,
     sent_memory,
     snapshot_turn,
+    trim_tail_boundary,
 )
 from jarvis_host.webchat.web_state import WebTurn
 
@@ -523,3 +530,262 @@ def test_exact_context_survives_stopped_successor(tmp_path: Path) -> None:
     assert chats.context("c") == context
     chats.add("c", "title", "q2", "r2", 2, request="b" * 32, stopped=True)
     assert chats.context("c") == context
+
+
+def test_web_manual_compact_focus_length_retry_and_rehydration(tmp_path: Path) -> None:
+    calls: list[dict[str, Any]] = []
+    cid = "a" * 32
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "fixture", "status": {"value": "loaded"}, "context": 16384}]},
+            )
+        payload = json.loads(request.content)
+        calls.append(payload)
+        if len(calls) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": "cut off"},
+                            "finish_reason": "length",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 200, "completion_tokens": 50},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "- Goal & Requests: fix auth\n- Files & Changes: app.py",
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 210, "completion_tokens": 30},
+            },
+        )
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    spent_log: list[object] = []
+    service = ChatService(model, on_spent=lambda _p, spent: spent_log.append(spent))
+    chats = Chats(tmp_path / "chat.sqlite3")
+    work = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"id": "c1", "function": {"name": "write_file", "arguments": '{"path":"app.py"}'}}
+            ],
+        }
+    ]
+    chats.add(
+        cid,
+        "Auth work",
+        "Investigate auth " * 200,
+        "Found token bug in app.py",
+        1,
+        todos=[{"status": "in_progress", "content": "Fix token check"}],
+        memory={"request": "Investigate auth", "reply": "Found token bug", "work": work},
+    )
+    chats.add(cid, "Auth work", "Recent 1", "Reply 1", 2)
+    chats.add(cid, "Auth work", "Recent 2", "Reply 2", 3)
+
+    body, status = compact_chat(
+        service, chats, "profile-1", {"chat": cid, "focus": "keep token fix"}
+    )
+    assert status == 200
+    assert body["compacted"] is True
+    assert body["folded"] == 1
+    assert len(calls) == 2
+    assert "keep token fix" in str(calls[0]["messages"][1]["content"])
+    assert "Be even more concise" in str(calls[1]["messages"][0]["content"])
+    saved = chats.memory_summary(cid)
+    assert saved is not None
+    assert saved["folded"] == 1
+    assert saved.get("touched") == ["app.py"]
+    assert saved.get("todos") == [{"status": "in_progress", "content": "Fix token check"}]
+    found = chats.get(cid)
+    assert found is not None
+    assert len(found[1]) == 6  # visible history stays non-destructive
+    assert len(spent_log) == 1
+
+
+def test_web_persisted_tool_output_and_readonly_boundary(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret_target = outside / "note.txt"
+    secret_target.write_text("secret outside", encoding="utf-8")
+
+    saved_ref = persist_web_output(workspace, "sess1234", "call-99", "line1\nfull log output")
+    assert saved_ref is not None
+    prefix = "/tmp/tool-results/sess1234/"  # ruff: ignore[hardcoded-temp-file] - sandboxed path
+    assert saved_ref.startswith(prefix)
+    # Content-addressed persistence returns the identical path on repeated calls.
+    assert (
+        persist_web_output(workspace, "sess1234", "call-99", "line1\nfull log output") == saved_ref
+    )
+    boundary = Boundary(
+        home=tmp_path,
+        read_roots=(workspace,),
+        write_roots=(workspace,),
+        workspace=workspace,
+    )
+    resolved = boundary.readable(saved_ref)
+    assert resolved.read_text(encoding="utf-8") == "line1\nfull log output"
+    # Writing via either virtual or workspace-relative .tmp path is refused.
+    for target in (
+        saved_ref,
+        ".tmp/tool-results/sess1234/out.txt",
+        str(workspace / ".tmp" / "tool-results" / "sess1234" / "out.txt"),
+    ):
+        with pytest.raises(FileBoundaryError):
+            boundary.writable(target)
+    # Symlinked .tmp/tool-results pointing outside read_roots is refused.
+    evil_ws = tmp_path / "evil_ws"
+    (evil_ws / ".tmp").mkdir(parents=True)
+    (evil_ws / ".tmp" / "tool-results").symlink_to(outside)
+    evil_boundary = Boundary(
+        home=tmp_path,
+        read_roots=(evil_ws,),
+        write_roots=(evil_ws,),
+        workspace=evil_ws,
+    )
+    with pytest.raises(FileBoundaryError):
+        evil_boundary.readable(
+            "/tmp/tool-results/note.txt"  # ruff: ignore[hardcoded-temp-file] - sandboxed path
+        )
+
+
+def test_persist_web_output_defends_against_hardlink_and_fifo(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    session_dir = workspace / ".tmp" / "tool-results" / "sess1"
+    session_dir.mkdir(parents=True)
+    raw = b"new output bytes"
+    digest = hashlib.sha256(f"c1:{len(raw)}".encode() + raw).hexdigest()[:12]
+    target_name = f"c1-{digest}.txt"
+    victim = workspace / "victim.txt"
+    victim.write_text("original victim", encoding="utf-8")
+    os.link(victim, session_dir / target_name)
+
+    saved = persist_web_output(workspace, "sess1", "c1", raw.decode())
+    assert saved is not None
+    assert victim.read_text(encoding="utf-8") == "original victim"
+    assert (session_dir / target_name).read_text(encoding="utf-8") == "new output bytes"
+
+    # Pre-existing FIFO at target_name must be replaced atomically without blocking.
+    raw2 = b"fifo output bytes"
+    digest2 = hashlib.sha256(f"c2:{len(raw2)}".encode() + raw2).hexdigest()[:12]
+    fifo_path = session_dir / f"c2-{digest2}.txt"
+    os.mkfifo(fifo_path)
+    saved2 = persist_web_output(workspace, "sess1", "c2", raw2.decode())
+    assert saved2 is not None
+    assert fifo_path.read_text(encoding="utf-8") == "fifo output bytes"
+
+
+def test_web_clear_results_is_idempotent_and_strictly_shrinks(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    big = f'<data origin="shell">{"x" * 2000}</data>'
+    first = clear_tool_result(big, web_root=workspace, session="sess9", call_id="t1")
+    assert first is not None
+    assert "<persisted-output path=" in first
+    assert len(first) < len(big)
+    assert clear_tool_result(first, web_root=workspace, session="sess9", call_id="t1") is None
+
+
+def test_web_compact_lease_error_cleans_queue_and_partial_failure_meters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = "b" * 32
+    chats = Chats(tmp_path / "chat.sqlite3")
+    chats.add(cid, "Title", "old " * 800, "answer", 1)
+    chats.add(cid, "Title", "latest", "ok", 2)
+
+    def fail_acquire(_self: object, _folder: object) -> None:
+        msg = "disk full"
+        raise OSError(msg)
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(lambda _r: httpx.Response(500)),
+    )
+    service = ChatService(model)
+    monkeypatch.setattr(ProfileLease, "acquire", fail_acquire)
+    with pytest.raises(OSError, match="disk full"):
+        compact_chat(service, chats, "prof1", {"chat": cid})
+    assert not service.holds("prof1")
+
+
+def test_web_compact_meters_partial_chunks_on_failure(tmp_path: Path) -> None:
+    cid = "c" * 32
+    calls = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        if request.url.path.endswith("/models"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "fixture", "status": {"value": "loaded"}, "context_length": 4096}
+                    ]
+                },
+            )
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"role": "assistant", "content": "partial"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 300, "completion_tokens": 40},
+                },
+            )
+        return httpx.Response(500, json={"error": "boom"})
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    spent_log: list[Any] = []
+    service = ChatService(model, on_spent=lambda _p, spent: spent_log.append(spent))
+    chats = Chats(tmp_path / "chat.sqlite3")
+    chats.add(cid, "Title", "chunk1 " * 700, "reply1 " * 700, 1)
+    chats.add(cid, "Title", "chunk2 " * 700, "reply2 " * 700, 2)
+    chats.add(cid, "Title", "recent1", "ok1", 3)
+    chats.add(cid, "Title", "recent2", "ok2", 4)
+
+    body, status = compact_chat(service, chats, "prof2", {"chat": cid})
+    assert status == 503
+    assert "error" in body
+    assert calls >= 2
+    assert len(spent_log) == 1
+    assert spent_log[0].prompt == 300
+    assert spent_log[0].completion == 40
+    assert chats.memory_summary(cid) is None
+
+
+def test_trim_tail_boundary_never_cuts_mid_word() -> None:
+    text = "First line.\nSecond line with important context.\nThird line kept."
+    trimmed = trim_tail_boundary(text, 40)
+    assert trimmed == "important context.\nThird line kept."

@@ -80,16 +80,29 @@ Memory listings use the local calendar date. The JSON fields `saved`,
 `changed` and `used` stay in UTC. The client and gateway use Jiff 1.1.1
 under the MIT license for these time conversions.
 
-`/compact` summarizes earlier turns and keeps the latest exchange intact.
-Only one terminal can compact a session at a time. Wait for the current
-request to finish. Jarvis skips small exchanges and declines a second attempt
-on unchanged history. Incomplete summaries leave history intact. Before
-replacing older turns it saves a private copy in
-`sessions/<session-id>.before-compact` until the next compaction or purge.
+`/compact [focus]` summarizes earlier turns into a structured summary (goals,
+decisions, files, errors and fixes, next steps), keeping the latest one or two
+turns active for the model while older turns stay in session history behind a
+compaction boundary. Optional focus words guide what the summary prioritizes,
+and active tasks and touched files are included with the summary. Only one
+terminal can compact a session at a time. Wait for the current request to
+finish. Jarvis skips small exchanges, retries once concisely if a summary hits
+the token cap, and declines a repeated identical attempt on unchanged history.
+Incomplete summaries leave history intact. Before advancing the boundary it
+saves a private copy in `sessions/<session-id>.before-compact` until the next
+compaction or purge.
+
+Each session also creates a private `0700` scratch folder under `[client] temp_dir`,
+`JARVIS_TMPDIR`, or the system temp directory (`TMPDIR`), exported as `TMPDIR`
+to local commands and swept after 24 hours. Tool outputs over 20,000 characters,
+or trimmed to fit context, are saved under `<scratch>/tool-results/` (read-only
+to file tools) with a `<persisted-output>` reference so the model can inspect
+them with `read_file`.
 
 Long requests can summarize earlier tool work in the prompt. The saved turn
 keeps its work separately. At the 32 MiB save limit the oldest tool details
-go first. If dialogue alone exceeds the limit the previous save stays readable.
+go first, followed by already-summarized turns if needed. If dialogue alone
+exceeds the limit the previous save stays readable.
 After a conflict use `/resume` to load the newer copy. The meter uses the
 selected model’s window and updates during a request. A length limit on plain
 text can trigger up to three continuations with tools disabled.

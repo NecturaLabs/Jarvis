@@ -8,6 +8,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Jarvis Web and the Rust CLI share `/compact [focus]` to fold earlier turns into a
+  structured summary (goals, decisions, files, errors and fixes, next steps) without removing
+  visible turns, carrying active tasks and touched files forward. The CLI adds a per-session
+  scratch folder (`[client] temp_dir`, `JARVIS_TMPDIR`, or `TMPDIR`) for commands and saved
+  tool outputs; Web saves cleared tool outputs under the workspace's `.tmp/tool-results/` for
+  `read_file`.
+
 - Jarvis Web and the CLI now include security guidance for coding and reviews.
   The CLI explains when to load each available tool group and project guide.
 
@@ -929,6 +936,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web fallback reply playback now uses the finished request ID and reply text
+  directly instead of reading them from the animating message list, fixing missing-reply
+  lookups and audio cache misses.
 - The CLI declines overlapping and repeated compactions. An incomplete summary
   leaves the conversation intact. Long requests can make room for more work,
   and a notice during a streamed reply keeps the text already shown.

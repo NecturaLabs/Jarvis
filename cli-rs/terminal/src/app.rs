@@ -34,7 +34,7 @@ const COMMANDS: [(&str, &str); 21] = [
     ("/recovery", "Show pending and uncertain actions"),
     ("/sources", "Inspect read snapshots"),
     ("/steps", "Inspect tool results"),
-    ("/compact", "Summarize earlier turns"),
+    ("/compact", "Summarize earlier turns (optional focus)"),
     ("/context", "Show context usage"),
     ("/followups", "Set Enter while working (steer or queue)"),
     ("/time-format", "Set the clock (12h or 24h)"),

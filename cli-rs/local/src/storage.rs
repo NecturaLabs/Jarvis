@@ -214,6 +214,18 @@ impl Dir {
         })
     }
 
+    /// Verify that the open directory handle is owned by the current user.
+    pub fn owned_by_user(&self) -> io::Result<bool> {
+        #[cfg(unix)]
+        {
+            Ok(at::fstat(&self.file)?.st_uid == rustix::process::geteuid().as_raw())
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(true)
+        }
+    }
+
     /// Restrict a private profile directory through the already checked handle.
     pub fn restrict(&self) -> io::Result<()> {
         #[cfg(unix)]

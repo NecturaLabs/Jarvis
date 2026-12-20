@@ -40,9 +40,11 @@ from jarvis_host.webchat.site_tools import SiteTools
 from jarvis_host.webchat.steps import COMPACTING, OperationSteps
 from jarvis_host.webchat.turn_memory import (
     clean_summary,
+    format_rehydration,
     remembered_turn,
     snapshot_summary,
     snapshot_turn,
+    trim_tail_boundary,
 )
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.verification import without_echoes
@@ -1095,7 +1097,9 @@ def _restore(
     cleaned = clean_summary(summary)
     had_summary = cleaned is not None and not cleaned.get("clear")
     if cleaned is not None and not cleaned.get("clear"):
-        agent.memory.summary = str(cleaned["summary"])
+        rehydrated = format_rehydration(cleaned)
+        base_summary = str(cleaned["summary"])
+        agent.memory.summary = f"{base_summary}\n\n{rehydrated}" if rehydrated else base_summary
         agent.memory.summary_outside = bool(cleaned["outside"])
         agent.memory.summary_private = bool(cleaned["private"])
     for user, assistant in zip(history[::2], history[1::2], strict=True):
@@ -1142,9 +1146,21 @@ def _keep_newest(
     previous = memory.summary if covered else str((prior or {}).get("summary", ""))
     missing = before[covered:removed]
     size = min(512, 5400 // len(missing))
-    excerpts = [f"Request: {t.request[:size]}\nReply: {t.reply[:size]}" for t in missing]
+    excerpts: list[str] = []
+    for turn in missing:
+        parts = [f"Request: {turn.request[:size]}"]
+        if turn.actions:
+            parts.append(f"Actions: {turn.actions[:200]}")
+        parts.append(f"Reply: {turn.reply[:size]}")
+        excerpts.append("\n".join(parts))
+    kept_previous = trim_tail_boundary(previous, 3000)
+    blocks = [
+        *([kept_previous] if kept_previous else []),
+        "Earlier exchanges (excerpts only):",
+        *excerpts,
+    ]
     remembered["summary"] = {
-        "summary": "\n".join([previous[-3000:], "Earlier exchanges (excerpts only):", *excerpts]),
+        "summary": "\n".join(blocks),
         "folded": removed,
         "private": True,
         "outside": True,

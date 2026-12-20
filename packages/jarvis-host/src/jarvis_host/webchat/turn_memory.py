@@ -22,6 +22,19 @@ MAX_SUMMARY_CHARS = 16 * 1024  # characters of a persisted cross-turn conversati
 MAX_FOLDED_TURNS = 10_000
 
 
+def trim_tail_boundary(text: str, limit: int) -> str:
+    """Keep up to `limit` trailing characters, advancing to a clean line or word boundary."""
+    stripped = text.strip()
+    if len(stripped) <= limit:
+        return stripped
+    tail = stripped[-limit:]
+    for sep in ("\n\n", "\n", ". ", " "):
+        at = tail.find(sep)
+        if 0 < at < len(tail) // 2:
+            return tail[at + len(sep) :].lstrip()
+    return tail.lstrip()
+
+
 def _size(memory: dict[str, Any]) -> int:
     return len(json.dumps(memory, ensure_ascii=False).encode())
 
@@ -143,6 +156,50 @@ def snapshot_summary(
     }
 
 
+def _clean_rehydration(raw: dict[str, Any]) -> dict[str, Any]:
+    """Validate optional rehydrated task rows and touched file paths kept alongside a summary."""
+    extra: dict[str, Any] = {}
+    if isinstance(todos := raw.get("todos"), list):
+        kept_todos = [
+            {"status": str(row["status"]), "content": str(row["content"])[:200]}
+            for row in todos[:40]
+            if isinstance(row, dict)
+            and row.get("status") in {"pending", "in_progress", "completed"}
+            and isinstance(row.get("content"), str)
+            and row["content"].strip()
+        ]
+        if kept_todos:
+            extra["todos"] = kept_todos
+    if isinstance(touched := raw.get("touched"), list):
+        kept_touched = [
+            item.strip()[:256] for item in touched[:50] if isinstance(item, str) and item.strip()
+        ]
+        if kept_touched:
+            extra["touched"] = kept_touched
+    return extra
+
+
+def format_rehydration(raw: dict[str, Any] | None) -> str:
+    """Format persisted active tasks and touched file paths for prompt rehydration."""
+    if not isinstance(raw, dict):
+        return ""
+    marks = {"completed": "x", "in_progress": ">", "pending": " "}
+    sections: list[str] = []
+    if (todos := raw.get("todos")) and isinstance(todos, list):
+        lines = [
+            f"- [{marks.get(str(row.get('status')), ' ')}] {row.get('content', '')}"
+            for row in todos
+            if isinstance(row, dict) and row.get("content")
+        ]
+        if lines:
+            sections.append("Active tasks:\n" + "\n".join(lines))
+    if (touched := raw.get("touched")) and isinstance(touched, list):
+        names = [str(item) for item in touched if isinstance(item, str) and item]
+        if names:
+            sections.append("Touched files: " + ", ".join(names))
+    return "\n\n".join(sections)
+
+
 def clean_summary(raw: object) -> dict[str, Any] | None:
     """Return a bounded, valid cross-turn summary payload from a worker or database."""
     if not isinstance(raw, dict):
@@ -169,4 +226,5 @@ def clean_summary(raw: object) -> dict[str, Any] | None:
         "outside": outside,
         "private": private,
         "folded": folded,
+        **_clean_rehydration(raw),
     }

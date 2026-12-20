@@ -303,6 +303,14 @@ impl Local {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(dir) = self.scratch_dir() {
+            cmd.env("TMPDIR", dir);
+            #[cfg(windows)]
+            {
+                cmd.env("TEMP", dir);
+                cmd.env("TMP", dir);
+            }
+        }
         if self.editor {
             for (k, _) in std::env::vars_os() {
                 let key = k.to_string_lossy().to_ascii_uppercase();

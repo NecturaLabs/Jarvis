@@ -58,6 +58,27 @@ export function rememberKeptAudio(kept: Map<string, Blob>, key: string, audio: B
   }
 }
 
+export type SpeakTarget = {
+  request?: string;
+  reply?: string;
+};
+
+/**
+ * Resolve the stable request ID and reply text for `/api/speak`, preferring explicit
+ * completion data over `messages` so fallback playback works before the reveal animation settles.
+ */
+export function resolveSpeakTarget(
+  messages: ReadonlyArray<{ role: string; turn?: number; request?: string; content: string }>,
+  turn: number,
+  override?: SpeakTarget,
+): { request: string | undefined; reply: string } {
+  const selected = messages.find((m) => m.role === "assistant" && m.turn === turn);
+  return {
+    request: override?.request ?? selected?.request,
+    reply: override?.reply ?? selected?.content ?? "",
+  };
+}
+
 /**
  * Follows the numbers of a running reply's pieces of speech (from 0, without a gap), which the
  * server sends once: a page that was away meanwhile missed some.

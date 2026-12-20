@@ -131,7 +131,12 @@ impl Local {
             .filter(|s| !s.is_empty())
             .unwrap_or(".");
         let path = self.resolve(raw)?;
-        self.target(&path, cancel, approve)?;
+        if name == "write_file" && self.in_tool_results(&path) {
+            return Err(Error::denied("Persisted tool outputs are read-only."));
+        }
+        if !(name == "read_file" && self.in_scratch(&path)) {
+            self.target(&path, cancel, approve)?;
+        }
         self.check(cancel)?;
         let result = match name {
             "read_file" => self.read_page(&path, args),
@@ -220,6 +225,9 @@ impl Local {
         let mut result = json!({"ok":true,"text":page,"path":label,"origin":"file",
             "note":page_note(&info.revision,offset,more,true),"revision":info.revision,
             "next_offset":offset,"truncated":more,"reference":format!("{label} · line {line} · revision {}",&info.revision[..12])});
+        if self.in_tool_results(path) {
+            result["persisted_output"] = json!(true);
+        }
         if own {
             result["entries"] = json!([{"namespace":"local","source":"read_file","path":label,"revision":info.revision}]);
             result["prose"] = json!("");

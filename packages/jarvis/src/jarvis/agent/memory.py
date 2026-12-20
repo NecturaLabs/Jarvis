@@ -191,7 +191,7 @@ class AgentMemory(AgentBase):
         self._save_memory()
         return True
 
-    def compact(self, *, everything: bool = False) -> bool:
+    def compact(self, *, everything: bool = False, focus: str = "") -> bool:
         """Fold the older turns into the summary now; return whether anything was folded.
 
         With `everything`, all turns but the latest are folded, whatever the budget.
@@ -203,7 +203,7 @@ class AgentMemory(AgentBase):
             return False
         self._audit.record("memory_summarizing", turns=len(folded))
         with self._modes.answering():  # no mode switch restarts the model under the summary
-            summary = self._summarize(folded)
+            summary = self._summarize(folded, focus=focus)
         if summary is None:
             return False
         memory.fold(folded, summary)
@@ -211,44 +211,68 @@ class AgentMemory(AgentBase):
         self._audit.record("memory_summarized", turns=len(folded), tokens=memory.cost())
         return self._save_memory()  # the other side's newer conversation took the fold's place
 
-    def _summarize(self, folded: list[Turn], base: Conversation | None = None) -> str | None:
+    def _summarize(
+        self, folded: list[Turn], base: Conversation | None = None, *, focus: str = ""
+    ) -> str | None:
         """Ask the model for a summary of the old summary and `folded`; None when it fails.
 
         The old summary is `base`'s (a side's own view), else the conversation's.
         """
         memory = self._memory if base is None else base
-        transcript = [str(m["content"]) for m in memory.summary_messages()[:1]]
+        previous = memory.summary.strip()
+        transcript: list[str] = []
+        if previous and not self._registry.web_root:
+            transcript.extend(str(m["content"]) for m in memory.summary_messages()[:1])
         for turn in folded:
             request, reply = turn.messages(work=False)
             label = "User" if self._registry.web_root else "Owner"
             transcript.append(f"{label}: {request['content']}\nAssistant: {reply['content']}")
         try:
-            return self._summary_pieces(transcript)
+            return self._summary_pieces(
+                transcript,
+                previous=previous if self._registry.web_root else "",
+                focus=focus,
+            )
         except ModelCancelledError:
             return None  # stopped while it waited for the model's turn: it drops turns instead
 
-    def _summary_pieces(self, transcript: list[str]) -> str | None:
+    def _summary_pieces(
+        self, transcript: list[str], *, previous: str = "", focus: str = ""
+    ) -> str | None:
         text = "\n\n".join(transcript)
         room = max(1, int(self._limits.context_tokens / self._ratio) - 2 * SUMMARY_TOKENS - 600)
         if self._registry.web_root and room < SUMMARY_TOKENS:
             return None
+        summary = previous.strip()
+        clean_focus = " ".join(focus.split())[:500]
+        focus_line = (
+            f"User focus (prioritize keeping details relevant to this): "
+            f"{clean_focus.replace('<', '&lt;').replace('>', '&gt;')}\n"
+            if clean_focus
+            else ""
+        )
         pieces = [text]
         if self._registry.web_root:
-            pieces = _summary_chunks(transcript, room * 2)
-        summary = ""
+            prev_cost = min(len(summary) + 3 * (summary.count("<") + summary.count(">")), room)
+            chunk_room = max(256, room * 2 - prev_cost - len(focus_line))
+            pieces = summary_chunks(transcript, chunk_room)
+        words = max(80, SUMMARY_TOKENS * 3 // 5)
         for chunk in pieces:
             piece = chunk
             prefix = f"Previous summary:\n{summary}\n\n" if summary else ""
             if self._registry.web_root:
-                piece = (
-                    '<data origin="memory">'
-                    + (prefix + piece).replace("<", "&lt;").replace(">", "&gt;")
-                    + "</data>"
+                inner = (
+                    f"Previous notes:\n{summary}\n\nConversation data:\n{piece}"
+                    if summary
+                    else f"Conversation data:\n{piece}"
                 )
-                prefix = ""
+                escaped = inner.replace("<", "&lt;").replace(">", "&gt;")
+                body = f'{focus_line}<data origin="memory">{escaped}</data>'
+            else:
+                body = f"{focus_line}{prefix}{piece}"
             result = self._summary_call(
-                SUMMARY_PROMPT.format(words=SUMMARY_TOKENS * 2 // 3),
-                prefix + piece,
+                SUMMARY_PROMPT.format(words=words),
+                body,
                 tokens=SUMMARY_TOKENS,
             )
             if not result:
@@ -266,36 +290,46 @@ class AgentMemory(AgentBase):
         """Ask the model, with no tools, for a summary of `text`; None when it fails.
 
         The call runs inside the request's model turn (`Hooks.model_turn`) when one is in flight.
+        In Web, a length-truncated summary retries once with a stricter brevity instruction.
 
         Raises:
             ModelCancelledError: The request was stopped while it waited for the turn.
         """
         if self._registry.web_root:
-            system = system.replace("the owner", "the user")
-        self._primed = ""  # the server's cache now holds the summary's prompt
-        try:
-            with self._model_turn():
-                timeout = self._summary_timeout()
-                if timeout <= 0:
-                    return None
-                message = self._model.chat(
-                    [{"role": "system", "content": system}, {"role": "user", "content": text}],
-                    [],
-                    timeout_s=timeout,
-                    max_tokens=tokens,
-                )
-        except ModelCancelledError:
-            raise
-        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - a failed summary drops turns instead
-            self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
-            log.warning("the conversation could not be summarized: %s", exc)
-            return None
-        summary = message_text(message).strip()
-        if message.get("finish_reason") == "length":
-            if self._registry.web_root:
+            system = system.replace("the owner", "the user").replace("owner", "user")
+        attempts = (False, True) if self._registry.web_root else (False,)
+        for stricter in attempts:
+            prompt = (
+                f"{system} Be even more concise: stay strictly under "
+                f"{max(60, tokens * 3 // 10)} words and keep only essential facts."
+                if stricter
+                else system
+            )
+            self._primed = ""  # the server's cache now holds the summary's prompt
+            try:
+                with self._model_turn():
+                    timeout = self._summary_timeout()
+                    if timeout <= 0:
+                        return None
+                    message = self._model.chat(
+                        [{"role": "system", "content": prompt}, {"role": "user", "content": text}],
+                        [],
+                        timeout_s=timeout,
+                        max_tokens=tokens,
+                    )
+            except ModelCancelledError:
+                raise
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - a failed summary drops turns instead
+                self._audit.record("model_error", error=str(exc)[:MAX_AUDIT_TEXT])
+                log.warning("the conversation could not be summarized: %s", exc)
                 return None
-            summary = whole_sentences(summary)  # the cap cut it: keep what it finished saying
-        return summary or None
+            summary = message_text(message).strip()
+            if message.get("finish_reason") == "length":
+                if self._registry.web_root:
+                    continue
+                summary = whole_sentences(summary)  # the cap cut it: keep what it finished saying
+            return summary or None
+        return None
 
     def prime(self) -> bool:
         """Have the model read the prompt and the tools once, ahead of the first request.
@@ -605,7 +639,7 @@ class AgentMemory(AgentBase):
             self._save_memory()
 
 
-def _summary_chunks(turns: list[str], limit: int) -> list[str]:
+def summary_chunks(turns: list[str], limit: int) -> list[str]:
     """Prefer whole turns. Account for escaping when splitting one oversized turn."""
     chunks: list[str] = []
     part = ""

@@ -247,6 +247,22 @@ impl Profile {
     pub fn vad_path(&self) -> PathBuf {
         self.cache.join("vad").join("silero_vad.onnx")
     }
+    pub fn temp_dir(&self) -> PathBuf {
+        let configured = self
+            .setting("client", "temp_dir")
+            .and_then(Item::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute());
+        configured
+            .or_else(|| {
+                env::var_os("JARVIS_TMPDIR")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+            })
+            .unwrap_or_else(env::temp_dir)
+    }
 }
 
 // Normalize in memory only. A save edits a fresh document with the original formatting.
@@ -443,6 +459,23 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
             "literal_error",
             "Input should be 'none', 'low', 'medium' or 'high'",
         ));
+    }
+    if let Some(temp_dir) = client.get("temp_dir") {
+        let raw_dir = temp_dir.as_str().ok_or_else(|| {
+            validation(
+                "client.temp_dir",
+                "string_type",
+                "Input should be a valid string",
+            )
+        })?;
+        let trimmed = raw_dir.trim();
+        if !trimmed.is_empty() && (trimmed.contains('\0') || !Path::new(trimmed).is_absolute()) {
+            return Err(validation(
+                "client.temp_dir",
+                "value_error",
+                "Value error, client.temp_dir must be an absolute path",
+            ));
+        }
     }
     let Some(raw) = client.get("server_url") else {
         return Ok(None);

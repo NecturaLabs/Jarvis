@@ -16,7 +16,7 @@ from weakref import WeakValueDictionary
 from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, session_of
 from jarvis_host.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 from jarvis_host.webchat.steps import StepRow, read_trace
-from jarvis_host.webchat.turn_memory import clean_summary
+from jarvis_host.webchat.turn_memory import clean_summary, trim_tail_boundary
 from jarvis_host.webchat.verification import without_echoes
 from jarvis_host.webchat.wire import read_todos
 
@@ -812,11 +812,59 @@ def _remember_eviction(db: sqlite3.Connection, key: str) -> None:
     if old:
         with contextlib.suppress(ValueError, TypeError):
             previous = str((clean_summary(json.loads(old[1])) or {}).get("summary", ""))
-    note = f"{previous[-14000:]}\nEarlier exchange (excerpt): {row[1][:1000]}\n{row[2][:1000]}"
+    kept_prev = trim_tail_boundary(previous, 14000)
+    prefix = f"{kept_prev}\n" if kept_prev else ""
+    note = f"{prefix}Earlier exchange (excerpt): {row[1][:1000]}\n{row[2][:1000]}"
     db.execute(
         "INSERT OR REPLACE INTO chat_memory_summary VALUES (?,?,?)",
         (key, row[0], json.dumps({"summary": note, "outside": True, "private": True})),
     )
+
+
+def turn_seqs(chats: Chats, key: str) -> list[int]:
+    """Return the ordered SQLite sequence IDs of every turn currently saved in `key`."""
+    with chats._open() as db:  # ruff: ignore[private-member-access] - store module helper
+        return [
+            int(row[0])
+            for row in db.execute("SELECT seq FROM turn WHERE chat = ? ORDER BY seq", (key,))
+        ]
+
+
+def save_compaction(
+    chats: Chats,
+    key: str,
+    upto_seq: int,
+    summary: dict[str, Any],
+    *,
+    context: object = None,
+) -> bool:
+    """Persist a manual `/compact` boundary pinned by `upto_seq` without deleting visible turns."""
+    cleaned = clean_summary({**summary, "folded": 1})
+    if cleaned is None or cleaned.get("clear") or upto_seq <= 0:
+        return False
+    with chats._open() as db:  # ruff: ignore[private-member-access] - store module helper
+        exists = db.execute(
+            "SELECT 1 FROM turn WHERE chat = ? AND seq = ?", (key, upto_seq)
+        ).fetchone()
+        if exists is None:
+            return False
+        payload = {k: v for k, v in cleaned.items() if k != "folded"}
+        updated = db.execute(
+            "INSERT INTO chat_memory_summary VALUES (?, ?, ?) "
+            "ON CONFLICT(chat) DO UPDATE SET upto = excluded.upto, "
+            "snapshot = excluded.snapshot "
+            "WHERE excluded.upto >= chat_memory_summary.upto",
+            (key, upto_seq, json.dumps(payload, ensure_ascii=False)),
+        ).rowcount
+        if not updated:
+            return False
+        if (measured := _measured(context)) is not None:
+            db.execute(
+                "INSERT INTO chat_context VALUES (?, ?, ?) ON CONFLICT(chat) "
+                "DO UPDATE SET used = excluded.used, window = excluded.window",
+                (key, *measured),
+            )
+    return True
 
 
 def _save_summary(
@@ -838,11 +886,7 @@ def _save_summary(
     ).fetchone()
     if row is None:
         return
-    payload = {
-        "summary": cleaned["summary"],
-        "outside": cleaned["outside"],
-        "private": cleaned["private"],
-    }
+    payload = {k: v for k, v in cleaned.items() if k != "folded"}
     db.execute(
         "INSERT INTO chat_memory_summary VALUES (?, ?, ?) "
         "ON CONFLICT(chat) DO UPDATE SET upto = excluded.upto, snapshot = excluded.snapshot "

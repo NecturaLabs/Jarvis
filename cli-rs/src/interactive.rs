@@ -939,11 +939,11 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.notice(format!("Unconfirmed actions\nPending {} · uncertain {}\n{}\nPending means the final result is missing. An uncertain action may have run. Jarvis can inspect the result, clean up partial changes and retry as needed.",j["pending"],j["uncertain"],field(&j,"summary")));
             }
         }
-        "/compact" if rt.conv.turns().len() <= 1 => {
+        "/compact" if rt.conv.active_turns().len() <= 1 => {
             ui.notice("Nothing to compact. The latest exchange stays intact.");
         }
         "/compact" => {
-            if rt.compact(&cancel)? {
+            if rt.compact(arg, &cancel)? {
                 ui.status(rt, false);
                 ui.notice("Earlier turns summarized.");
             } else {

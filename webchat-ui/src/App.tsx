@@ -70,7 +70,14 @@ import { streamRun } from "@/lib/runFollow";
 import { initialRun, meterNow, reduceRun } from "@/lib/runState";
 import { tabTitle, waitingLine, type Unread } from "@/lib/runWords";
 import { addNote, compactionNote, resumedNote } from "@/lib/operationActivity";
-import { SpeechPieces, keptAudioKey, rememberKeptAudio, streamReplyAudio } from "@/lib/replyAudio";
+import {
+  SpeechPieces,
+  keptAudioKey,
+  rememberKeptAudio,
+  resolveSpeakTarget,
+  streamReplyAudio,
+  type SpeakTarget,
+} from "@/lib/replyAudio";
 import { serializeThemedSvg, slugFilename } from "@/lib/exportVisual";
 import {
   applyPrefs,
@@ -1761,6 +1768,7 @@ export function App() {
     const list: SlashCommand[] = [
       { name: "/help", about: "List available slash commands and shortcuts" },
       { name: "/new", about: "Start a new conversation" },
+      { name: "/compact", about: "Summarize earlier turns (optional focus)", hint: "[focus]" },
       { name: "/context", about: "Show current context window usage" },
       { name: "/status", about: "Refresh service status and last reply speed" },
       { name: "/memory", about: "Open saved memories" },
@@ -1883,6 +1891,64 @@ export function App() {
         const next = arg === "dark" || arg === "light" || arg === "system" ? arg : nextTheme(prefs.theme);
         updatePrefs({ ...prefs, theme: next });
         setStatusText(`Theme: ${next[0].toUpperCase()}${next.slice(1)}.`);
+        return;
+      }
+      if (cmd.name === "/compact") {
+        const targetChat = activeChatIdRef.current;
+        if (requestIdRef.current) {
+          setErrorText("Wait for the current reply to finish before compacting.");
+          return;
+        }
+        if (!targetChat) {
+          addSystemNote("Compaction", "Nothing to compact yet.");
+          return;
+        }
+        const focus = raw.trim().slice(parts[0].length).trim();
+        setStatusText("Summarizing earlier turns…");
+        try {
+          const res = await api("/api/chats/compact", {
+            chat: targetChat,
+            ...(focus ? { focus } : {}),
+          });
+          const data = (await res.json()) as {
+            compacted?: boolean;
+            folded?: number;
+            before?: number;
+            after?: number;
+            reason?: string;
+            context?: ContextState;
+          };
+          if (data.compacted) {
+            chatCacheRef.current.delete(targetChat);
+          }
+          if (activeChatIdRef.current !== targetChat) return;
+          if (data.compacted) {
+            if (data.context?.window) {
+              const nextContext = data.context;
+              setContextState((prev) => ({
+                ...nextContext,
+                estimated: true,
+                ...(prev?.turns !== undefined ? { turns: prev.turns } : {}),
+              }));
+            }
+            const beforeText = typeof data.before === "number" ? numberFormat.format(data.before) : "";
+            const afterText = typeof data.after === "number" ? numberFormat.format(data.after) : "";
+            const detail =
+              beforeText && afterText
+                ? `Summarized ${data.folded ?? 0} earlier turn${data.folded === 1 ? "" : "s"} (~${beforeText} → ~${afterText} tokens).`
+                : "Earlier turns summarized.";
+            addSystemNote("Compaction", detail);
+            setStatusText("Earlier turns summarized.");
+          } else {
+            addSystemNote("Compaction", data.reason || "There is too little older context to compact.");
+            setStatusText("");
+          }
+        } catch (err) {
+          setStatusText("");
+          if (!(err instanceof SessionEndedError)) {
+            setErrorText(failureText(err, "Could not compact this chat. History is unchanged."));
+          }
+        }
         return;
       }
       if (cmd.name === "/context") {
@@ -2107,7 +2173,7 @@ export function App() {
   }, [stopAudio]);
 
   const togglePlayTurn = React.useCallback(
-    async (turn: number) => {
+    async (turn: number, target?: SpeakTarget) => {
       const targetChat = activeChatIdRef.current;
       if (playingTurn === turn) {
         stopAudio();
@@ -2132,14 +2198,13 @@ export function App() {
       const abort = new AbortController();
       playAbortRef.current = abort;
       try {
-        const selected = messagesRef.current.find(m => m.role === "assistant" && m.turn === turn);
-        const reply = selected?.content ?? "";
+        const { request, reply } = resolveSpeakTarget(messagesRef.current, turn, target);
         const cacheKey = keptAudioKey(targetChat, turn, reply);
         let kept: Blob | null = (cacheKey && keptAudioRef.current.get(cacheKey)) || null;
         if (!kept) {
           const audio = (await playsOpus()) ? { audio: "opus" } : {};
           await streamReplyAudio(
-            () => api("/api/speak", { chat: targetChat, turn, request: selected?.request, stream: true, ...audio }, abort.signal),
+            () => api("/api/speak", { chat: targetChat, turn, request, stream: true, ...audio }, abort.signal),
             (data, whole, mime) => {
               if (whole) kept = new Blob([Uint8Array.from(window.atob(data), (c) => c.charCodeAt(0))], { type: mime });
               else player.enqueueBase64(data);
@@ -2696,6 +2761,7 @@ export function App() {
     let caughtUp: (() => void) | undefined;
     let completion: Promise<void> | undefined;
     let doneTurn: number | undefined;
+    let doneRequest: string | undefined;
     let doneText = "";
     let imagesTaken = false;
     let streamedAudioChunks = 0;
@@ -2809,7 +2875,7 @@ export function App() {
         sendSeqRef.current === sendSeq &&
         !waitsForRun(openQueue())
       ) {
-        void togglePlayTurn(doneTurn);
+        void togglePlayTurn(doneTurn, { request: doneRequest, reply: doneText });
       }
     };
 
@@ -2928,6 +2994,7 @@ export function App() {
           doneText = finalText;
           const resolvedTurn = priorAssistantCount;
           doneTurn = resolvedTurn;
+          doneRequest = event.request ?? followedRequest;
           if (streamPlayer?.isPlaying) setPlayingTurn(resolvedTurn);
           setLastTimings(event.timings || null);
           if (startedChat && sameSession()) {

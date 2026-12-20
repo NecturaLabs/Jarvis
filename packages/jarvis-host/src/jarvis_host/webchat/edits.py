@@ -342,8 +342,13 @@ class Edits:
         Raises:
             OperationRefusedError: the file changed during the read.
         """
-        path = self.boundary.readable(str(args["path"]))
-        if path != self.root / args["path"] or ".." in Path(args["path"]).parts:
+        raw = str(args["path"])
+        path = self.boundary.readable(raw)
+        scratch_prefix = "/tmp/tool-results/"  # ruff: ignore[hardcoded-temp-file] - sandboxed path
+        persisted_read = raw.strip().startswith(scratch_prefix) and path.is_relative_to(
+            self.root / ".tmp" / "tool-results"
+        )
+        if (not persisted_read and path != self.root / raw) or ".." in Path(raw).parts:
             msg = "Use the exact file path without links or parent traversal."
             raise OperationRefusedError(msg, category="target")
         revision = _revision(path)

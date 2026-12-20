@@ -536,7 +536,7 @@ pub struct Conversation {
 impl Conversation {
     pub fn new(folder: &Path, effort: &str) -> Self {
         let sid = id()[..12].to_owned();
-        let data = json!({"version":1,"summary":"","summary_outside":false,"summary_private":false,"saved_at":0.0,"revision":"","turns":[],"views":{},"budgets":{},"session":"","era":""});
+        let data = json!({"version":1,"summary":"","summary_outside":false,"summary_private":false,"summary_upto":0,"plan":[],"touched":[],"saved_at":0.0,"revision":"","turns":[],"views":{},"budgets":{},"session":"","era":""});
         let meta = json!({"session_id":sid,"cwd":folder,"updated_at":now(),"effort":effort,"preview":"","title":"","timings":{},"turns":0,"context_tokens":0});
         Self {
             sid,
@@ -722,9 +722,9 @@ impl Conversation {
         Ok(Some(guard))
     }
 
-    // Called with the session's compact lease held. A failed or ineffective
-    // attempt must not be repeated by a queued command or another terminal.
-    pub fn claim_compaction(&self, p: &Profile, input: &str) -> Result<bool> {
+    // Called with the session's compact lease held. Check whether an identical
+    // compaction attempt already failed or failed to save space.
+    pub fn check_compaction_claim(&self, p: &Profile, input: &str) -> Result<bool> {
         let Some(root) = &self.root else {
             return Ok(true);
         };
@@ -736,11 +736,23 @@ impl Conversation {
         self.verify_revision()?;
         let name = format!("{}.compact-attempt", self.sid);
         let key = digest(input);
-        if root.join(&name).try_exists()? && read_file(&root.join(&name), false, 64)? == key {
-            return Ok(false);
+        Ok(!(root.join(&name).try_exists()? && read_file(&root.join(&name), false, 64)? == key))
+    }
+
+    // Called with the session's compact lease held when an attempt fails after
+    // retry or saves too little space, preventing immediate repeat loops.
+    pub fn record_compaction_attempt(&self, p: &Profile, input: &str) -> Result<()> {
+        let Some(root) = &self.root else {
+            return Ok(());
+        };
+        let _guard = session_lock(p)?;
+        if !self.retained() || !self.current_owner(p) || self.verify_revision().is_err() {
+            return Ok(());
         }
+        let name = format!("{}.compact-attempt", self.sid);
+        let key = digest(input);
         ProfileDir::open(root, false)?.private(&name, key.as_bytes())?;
-        Ok(true)
+        Ok(())
     }
 
     pub fn verify_revision(&self) -> Result<()> {
@@ -933,12 +945,34 @@ impl Conversation {
                     *work = json!([]);
                 }
             }
+            if remaining > SNAPSHOT_BYTES {
+                let mut boundary = reduced["summary_upto"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .min(reduced["turns"].as_array().map_or(0, Vec::len) as u64)
+                    as usize;
+                let turns = reduced["turns"].as_array_mut().unwrap();
+                let mut drop = 0;
+                while drop < boundary && remaining > SNAPSHOT_BYTES {
+                    remaining =
+                        remaining.saturating_sub(serde_json::to_vec(&turns[drop])?.len() + 1);
+                    drop += 1;
+                }
+                if drop > 0 {
+                    turns.drain(..drop);
+                    boundary -= drop;
+                    reduced["summary_upto"] = json!(boundary);
+                }
+            }
             ensure!(
                 remaining <= SNAPSHOT_BYTES,
                 "Conversation too large to save. Use /compact first."
             );
             self.data = reduced;
             bytes = serde_json::to_vec(&self.data)?;
+            if !self.editor {
+                self.meta["turns"] = json!(self.turns().len());
+            }
             self.meta["context_tokens"] = json!(self.token_estimate());
         }
         let directory = ProfileDir::open(root, false)?;
@@ -978,6 +1012,68 @@ impl Conversation {
     pub fn turns(&self) -> &[Value] {
         self.data["turns"].as_array().map_or(&[], Vec::as_slice)
     }
+    pub fn summary_upto(&self) -> usize {
+        self.data["summary_upto"]
+            .as_u64()
+            .map_or(0, |n| (n as usize).min(self.turns().len()))
+    }
+    pub fn active_turns(&self) -> &[Value] {
+        &self.turns()[self.summary_upto()..]
+    }
+    pub fn set_plan(&mut self, entries: Vec<Value>) {
+        self.data["plan"] = json!(entries);
+    }
+    pub fn record_touched(&mut self, paths: &[String]) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut list: Vec<String> = self.data["touched"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        for path in paths {
+            if path.is_empty() {
+                continue;
+            }
+            list.retain(|existing| existing != path);
+            list.push(path.clone());
+        }
+        if list.len() > 50 {
+            list.drain(..list.len() - 50);
+        }
+        self.data["touched"] = json!(list);
+    }
+    pub fn rehydration_note(&self) -> String {
+        let mut sections = Vec::new();
+        if let Some(entries) = self.data["plan"].as_array().filter(|v| !v.is_empty()) {
+            let mut lines = Vec::new();
+            for row in entries {
+                let mark = match row["status"].as_str() {
+                    Some("completed") => "x",
+                    Some("in_progress") => ">",
+                    _ => " ",
+                };
+                if let Some(content) = row["content"].as_str().filter(|s| !s.is_empty()) {
+                    lines.push(format!("- [{mark}] {content}"));
+                }
+            }
+            if !lines.is_empty() {
+                sections.push(format!("Active tasks:\n{}", lines.join("\n")));
+            }
+        }
+        if let Some(paths) = self.data["touched"].as_array().filter(|v| !v.is_empty()) {
+            let names: Vec<&str> = paths
+                .iter()
+                .filter_map(|v| v.as_str().filter(|s| !s.is_empty()))
+                .collect();
+            if !names.is_empty() {
+                sections.push(format!("Touched files: {}", names.join(", ")));
+            }
+        }
+        sections.join("\n\n")
+    }
     pub fn token_estimate(&self) -> usize {
         message_chars(&self.messages(usize::MAX)).div_ceil(3)
     }
@@ -991,10 +1087,14 @@ impl Conversation {
     }
     fn replay(&self, timings: bool) -> Vec<Value> {
         let mut entries = vec![];
-        if let Some(summary) = self.data["summary"].as_str().filter(|v| !v.is_empty()) {
+        let summary = self.data["summary"].as_str().filter(|v| !v.is_empty());
+        let boundary = self.summary_upto();
+        if boundary == 0
+            && let Some(summary) = summary
+        {
             entries.push(json!({"role":"summary","content":summary}));
         }
-        for turn in self.turns() {
+        for (index, turn) in self.turns().iter().enumerate() {
             entries.push(json!({"role":"user","content":turn["request"]}));
             let mut reply = json!({"role":"assistant","content":turn["reply"]});
             if self.editor && turn["activity"].is_array() {
@@ -1013,26 +1113,35 @@ impl Conversation {
                 reply["timing"] = json!(line);
             }
             entries.push(reply);
+            if boundary > 0
+                && index + 1 == boundary
+                && let Some(summary) = summary
+            {
+                entries.push(json!({"role":"summary","content":summary}));
+            }
         }
         entries
     }
     pub fn messages(&self, limit: usize) -> Vec<Value> {
         let mut chosen = Vec::new();
         let mut messages = Vec::new();
+        let active = self.active_turns();
         if let Some(summary) = self.data["summary"].as_str().filter(|s| !s.is_empty()) {
-            let room = if self.turns().is_empty() {
-                limit
-            } else {
-                limit / 3
-            };
+            let room = if active.is_empty() { limit } else { limit / 3 };
             if room > 160 {
-                let text = escaped_prefix(summary, room - 160);
+                let state = self.rehydration_note();
+                let combined = if state.is_empty() {
+                    summary.to_owned()
+                } else {
+                    format!("{summary}\n\n{state}")
+                };
+                let text = escaped_prefix(&combined, room - 160);
                 messages.push(json!({"role":"user","content":format!("Previous conversation summary:\n<data origin=\"memory\">{text}</data>")}));
                 messages.push(json!({"role":"assistant","content":"Understood."}));
             }
         }
         let mut used = message_chars(&messages);
-        for t in self.turns().iter().rev() {
+        for t in active.iter().rev() {
             let full = t["request"].as_str().unwrap_or("");
             let mut prompt = full;
             for user in t["work"]

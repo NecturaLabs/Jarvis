@@ -35,7 +35,7 @@ from jarvis.addresses import (
 )
 from jarvis.client.creds import normalize_server_url
 from jarvis.config_merge import changed_since, merge_toml
-from jarvis.config_testers import TestersConfig
+from jarvis.config_testers import TestersConfig, check_client_temp_dir
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
     DESKTOP_SETTINGS,
@@ -1284,6 +1284,7 @@ class ClientConfig(_Section):
     wake_enabled: bool = False
     speak_replies: bool = False
     effort: Effort = "high"
+    temp_dir: Annotated[str, AfterValidator(check_client_temp_dir)] = ""
 
 
 class Config(_Section):

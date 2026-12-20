@@ -20,6 +20,7 @@ from jarvis_host.webchat import (
     accounts,
     admin,
     artifact_api,
+    compact,
     gateway,
     gateway_socket,
     gateway_spotify,
@@ -1067,6 +1068,11 @@ class Handler(HttpHandler):
             "/api/chats/rename": lambda: self._json(*rename_chat(self._history(profile), body)),
             "/api/chats/effort": lambda: self._json(
                 *chat_effort_reply(self._history(profile), body)
+            ),
+            "/api/chats/compact": lambda: self._json(
+                *compact.compact_request(
+                    site, self._history(profile), profile, body, self._session_key()
+                )
             ),
             "/api/chats/delete": lambda: self._json(
                 *run_control.delete_chat(site.chat, self._history(profile), profile, body)

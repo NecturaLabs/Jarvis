@@ -3,7 +3,7 @@ import { ServiceUnavailableError } from "../src/lib/connection";
 
 // The API module reads the page's meta tags when it loads.
 Object.defineProperty(globalThis, "document", { value: { querySelector: () => null }, configurable: true });
-const { SpeechPieces, KEPT_AUDIO_REPLIES, keptAudioKey, rememberKeptAudio, streamReplyAudio } = await import("../src/lib/replyAudio");
+const { SpeechPieces, KEPT_AUDIO_REPLIES, keptAudioKey, rememberKeptAudio, resolveSpeakTarget, streamReplyAudio } = await import("../src/lib/replyAudio");
 Reflect.deleteProperty(globalThis, "document");
 
 function stream(lines: object[], dropAfter?: number): Response {
@@ -109,4 +109,16 @@ describe("the pieces of a reply spoken as it runs", () => {
     expect(pieces.take(4)).toBe(true);
     expect(pieces.missed).toBe(false);
   });
+});
+
+test("fallback playback keeps stable request ID and reply text before messages finish updating", () => {
+  const pendingMessages = [{ role: "assistant", content: "Streaming..." }];
+  const target = resolveSpeakTarget(pendingMessages, 100, {
+    request: "req-100",
+    reply: "Final answer text.",
+  });
+  expect(target).toEqual({ request: "req-100", reply: "Final answer text." });
+  expect(keptAudioKey("chat-1", 100, target.reply)).toBe("chat-1:100:Final answer text.");
+  const savedMessages = [{ role: "assistant", turn: 2, request: "req-2", content: "Saved reply." }];
+  expect(resolveSpeakTarget(savedMessages, 2)).toEqual({ request: "req-2", reply: "Saved reply." });
 });
