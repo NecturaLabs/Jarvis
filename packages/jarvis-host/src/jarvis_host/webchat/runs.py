@@ -184,6 +184,10 @@ class Run:
         with self._lock:
             if self.closed or self._cut:
                 return
+            if _provisional(kind, values.get("accepted")):
+                # Keep the event number, but no payload can be replayed as prose.
+                kind = "progress"
+                values = {"phase": "generating"}
             if kind in LIVE_ONLY:
                 line = _line({"type": kind, **values})
             else:
@@ -345,6 +349,10 @@ def _line(payload: dict[str, object]) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode() + b"\n"
 
 
+def _provisional(kind: object, accepted: object) -> bool:
+    return kind == "draft" or (kind == "text" and accepted is not True)
+
+
 def _file_events(file: Path) -> Iterator[tuple[int, bytes]]:
     """Yield `(seq, line)` for each numbered event in a run's file, skipping damaged lines."""
     try:
@@ -361,9 +369,7 @@ def _file_events(file: Path) -> Iterator[tuple[int, bytes]]:
                 continue
             seq = event.get("seq") if isinstance(event, dict) else None
             if type(seq) is int and seq > 0:
-                if event.get("type") == "draft" or (
-                    event.get("type") == "text" and event.get("accepted") is not True
-                ):
+                if _provisional(event.get("type"), event.get("accepted")):
                     # Older journals contain replaceable text. Keep the sequence
                     # cursor even when no words are safe to replay.
                     yield seq, _line({"type": "progress", "phase": "generating", "seq": seq})

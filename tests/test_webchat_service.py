@@ -222,12 +222,17 @@ def test_the_page_gets_when_each_request_was_sent_and_the_prompt_does_not(
     after = time.time_ns() // 1_000_000
     shown = chats.get(started[0], with_images=True)
     assert shown is not None
-    old, _, new, _ = shown[1]
+    old, old_reply, new, new_reply = shown[1]
+    assert "sent" not in old_reply
+    assert "timings" not in old_reply
+    assert before <= new_reply["sent"] <= after
+    assert set(new_reply["timings"]) == {"reply_s"}
     assert "sent" not in old
     assert before - 2000 <= new["sent"] <= after - 2000
     prompt = chats.get(started[0])
     assert prompt is not None
     assert all("sent" not in message for message in prompt[1])
+    assert all("timings" not in message for message in prompt[1])
 
 
 def test_a_chat_saved_before_sessions_gets_one_and_unknown_chats_none(tmp_path: Path) -> None:
@@ -1283,6 +1288,7 @@ def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> N
             )
             me = client.get("/api/me?init=1").json()
             assert me["context_window"] == 32768
+            before = time.time_ns() // 1_000_000
             sent = client.post(
                 "/api/send",
                 json={"chat": None, "message": "Hello", "request": "b" * 32},
@@ -1291,6 +1297,18 @@ def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> N
             assert sent.status_code == 200
             done = [json.loads(line) for line in sent.text.splitlines() if line][-1]
             assert done["timings"]["tps"] == pytest.approx(60.0)
+            assert before <= done["sent"] <= time.time_ns() // 1_000_000
+            events = [json.loads(line) for line in sent.text.splitlines() if line]
+            chat = next(e["id"] for e in events if e["type"] == "started")
+            saved = client.get("/api/chat", params={"chat": chat}).json()["messages"][-1]
+            assert saved["sent"] == done["sent"]
+            assert saved["timings"] == {"tps": 60.0, "reply_s": done["timings"]["reply_s"]}
+            replay = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3").committed(
+                chat, "b" * 32
+            )
+            assert replay is not None
+            assert replay["sent"] == saved["sent"]
+            assert replay["timings"] == saved["timings"]
             assert done["context"] == {"used": 150, "window": 32768, "turns": 1}
             diag = client.get("/api/diagnostics").json()
             assert diag["model"]["context"] == 32768
@@ -3807,3 +3825,57 @@ def test_speech_uses_request_after_the_oldest_turn_is_evicted(site: tuple[Server
         assert code == status
         if code == 200:
             assert audio.endswith(b"|answer 99")
+
+
+def test_reply_measurements_are_private_to_the_turn_and_removed_on_delete(tmp_path: Path) -> None:
+    path = tmp_path / "profiles" / "fixture" / "chat.sqlite3"
+    chats = Chats(path)
+    key = "c" * 32
+    chats.add(
+        key,
+        "Title",
+        "One",
+        "First",
+        1_000_000_000,
+        request="a" * 32,
+        timings={"tps": 37.5, "reply_s": 2.75, "waited_s": 12.0},
+    )
+    chats.add(
+        key,
+        "Title",
+        "Two",
+        "Second",
+        2_000_000_000,
+        request="b" * 32,
+        timings={"tps": float("inf"), "reply_s": -1.0},
+    )
+    chats.add(
+        key,
+        "Title",
+        "Three",
+        "Partial",
+        3_000_000_000,
+        request="d" * 32,
+        timings={"tps": 70.0},
+        stopped=True,
+    )
+    restored = Chats(path)
+    shown = restored.get(key, with_images=True, identified=True, paged=True)
+    assert shown is not None
+    first, second, partial = shown[1][1::2]
+    assert first["timings"] == {"tps": 37.5, "reply_s": 2.75}
+    assert first["sent"] == 1000
+    assert second["sent"] == 2000
+    assert "timings" not in second
+    assert "sent" not in partial
+    assert "timings" not in partial
+    recovered = restored.committed(key, "a" * 32)
+    assert recovered is not None
+    assert recovered["timings"] == first["timings"]
+    assert recovered["sent"] == first["sent"]
+    prompt = restored.get(key, with_memory=True)
+    assert prompt is not None
+    assert all("timings" not in item and "sent" not in item for item in prompt[1])
+    assert restored.delete(key)
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert not db.execute("SELECT * FROM turn_completion").fetchall()

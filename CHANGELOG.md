@@ -20,6 +20,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The terminal and Web show progress while Jarvis checks the answer. Discarded
   drafts stay out of speech, saved partial replies, replay and terminal scrollback.
+  Web also filters legacy draft events before writing or broadcasting them.
+- New Web replies retain their completion time, duration and measured generation
+  speed across reloads and reconnects. Older replies keep their original data.
 - Send now prioritizes one queued message. Stop advances the queue after cancellation.
   Web lets you edit, remove or prioritize a steer until the worker takes it, and
   preserves its identity if it has to wait for the next turn.

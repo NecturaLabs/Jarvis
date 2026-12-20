@@ -80,7 +80,7 @@ def test_every_event_gets_its_number_in_order_and_audio_gets_none(
     run.emit("started", id="c" * 32, title="Hi")
     run.emit("audio", seq=4, data="AAAA")  # a piece of speech: heard now or never
     run.emit("draft", text="x")
-    assert [(e["type"], e["seq"]) for e in _events(run)] == [("started", 1), ("draft", 2)]
+    assert [(e["type"], e["seq"]) for e in _events(run)] == [("started", 1), ("progress", 2)]
     assert run.seq == 2
     assert run.title == "Hi"
 
@@ -1346,3 +1346,23 @@ def test_preview_only_commits_plain_prefix_and_hides_every_split_of_controls() -
         feed(Delta(text=raw[:index]))
         feed(Delta(text=raw[index:]))
         assert "".join(shown) == "Start. "
+
+
+def test_unaccepted_legacy_events_never_enter_live_or_in_memory_replay(
+    tmp_path: Path, make_run: Callable[..., Run]
+) -> None:
+    file = tmp_path / "run.ndjson"
+    run = make_run(file)
+    live = run.subscribe()
+    run.emit("draft", text="DISCARDED")
+    run.emit("text", text="DISCARDED")
+    run.emit("text", text="Checked.", accepted=True)
+    run.emit("done", text="Checked.")
+    run.close()
+    lines = [json.loads(raw) for raw in live.stream() if raw]
+    assert lines == _events(run)
+    assert [e["seq"] for e in lines] == [1, 2, 3, 4]
+    assert [e["type"] for e in lines] == ["progress", "progress", "text", "done"]
+    assert "DISCARDED" not in json.dumps(lines)
+    assert b"DISCARDED" not in file.read_bytes()
+    assert lines[2]["text"] == "Checked."

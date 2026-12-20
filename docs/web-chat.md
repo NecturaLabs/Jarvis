@@ -531,6 +531,12 @@ and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile
 to its profile: another profile's follow, stop or chat load finds nothing. A stream that falls more
 than 8 MiB behind is let go; the page follows again from the last number it read.
 
+For completed replies, `done.sent` is the completion time in Unix milliseconds.
+The assistant message in `GET /api/chat` and the recovered `done` event carry
+the same `sent` value and the measured `timings.reply_s` and `timings.tps`
+when available. Missing measurements and older reply times stay absent.
+The model receives none of these display fields.
+
 Messages typed to wait for a run are the server's too, kept per chat (ADR 0055) in
 `queues/<profile>.json` of the service's state folder (mode 0600), so every tab and device sees the
 same queue and the messages send with no page open. `POST /api/queue/add` queues a message in a chat
@@ -618,6 +624,8 @@ BlueTTS v3, switching to the configured fallback voice or a gender-matched insta
 a reply's language requires it). Speech uses only accepted text. While a tool or correction can still change the answer,
 the page shows activity. The tool-free preview can show plain text early.
 A stopped reply and a reconnect keep only accepted words and activity.
+The server replaces legacy drafts and unmarked text with progress before sending
+them to subscribers or writing the run log. Replaying an older log uses the same rule.
 Jarvis saves each spoken reply with its chat. **Play** starts at once either way: a kept reply plays whole
 (in a media element, which a phone keeps playing with its screen locked), and a reply still being
 spoken plays the sentences spoken so far, then each as it is spoken, without speaking anything

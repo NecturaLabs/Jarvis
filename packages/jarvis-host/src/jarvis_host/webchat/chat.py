@@ -1108,6 +1108,7 @@ class ChatService:
                 todos=web_turn.todos,
                 effort=effort,
                 sent=sent,
+                timings=timings,
                 site=web_turn.site,
                 request=web_turn.run_id,
                 memory=web_turn.memory,
@@ -1124,6 +1125,7 @@ class ChatService:
             send(
                 "done",
                 text=reply,
+                sent=stamp // 1_000_000,
                 timings=timings,
                 turn=min(len(history) // 2, MAX_TURNS - 1),
                 **({"request": web_turn.run_id} if web_turn.run_id else {}),
