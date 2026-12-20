@@ -2508,6 +2508,7 @@ def test_web_intent_receives_only_prior_user_context(
 @pytest.mark.parametrize("mode", ["normal", "coding"])
 @pytest.mark.parametrize("intent", ["build", "none"])
 @pytest.mark.parametrize(("stage", "complete"), [(True, True), (False, True), (True, False)])
+@pytest.mark.parametrize("extra_artifact", [False, True])
 def test_site_worker_proposes_only_the_final_verified_build(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2516,6 +2517,7 @@ def test_site_worker_proposes_only_the_final_verified_build(
     *,
     stage: bool,
     complete: bool,
+    extra_artifact: bool,
 ) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
@@ -2552,6 +2554,18 @@ def test_site_worker_proposes_only_the_final_verified_build(
     calls: list[dict[str, Any]] = []
     model = _model(
         calls,
+        *(
+            [
+                (
+                    "artifact_create",
+                    dict[str, object](
+                        title="Extra", category="notes", kind="markdown", content="extra"
+                    ),
+                )
+            ]
+            if extra_artifact and intent == "build"
+            else []
+        ),
         ("write_file", {"path": "demo/index.html", "content": "<h1>Example</h1>"}),
         ("browser_preview", {"path": "demo"}),
         *([("site_manage", dict[str, object](action="build", path="demo"))] if stage else []),
@@ -2569,6 +2583,7 @@ def test_site_worker_proposes_only_the_final_verified_build(
         remembered=sent,
     )
     assert (root / "demo/index.html").is_file()
+    assert not (root / "artifacts/notes/extra.md").exists()
     if intent == "none" or not stage or not complete:
         assert "site_change" not in sent
     else:
@@ -3362,3 +3377,43 @@ def test_continued_check_script_preserves_named_outputs_and_directory(
     assert (tmp_path / "total.py").read_text() == "ok"
     assert runs == [{"command": "python check.py"}]
     assert not (tmp_path / "other.py").exists()
+
+
+@pytest.mark.parametrize("site", ["build", "public"])
+@pytest.mark.parametrize("artifact", [None, False, True, "yes"])
+def test_site_intent_does_not_authorize_a_separate_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, artifact: object, site: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    fields: dict[str, object] = {"label": "CHANGE", "site": site}
+    if artifact is not None:
+        fields["also_artifact"] = artifact
+    model = _model(
+        [],
+        (
+            "artifact_create",
+            {"title": "Guide", "category": "notes", "kind": "markdown", "content": "Hello"},
+        ),
+        scope_reply=lambda: _project_vote(fields),
+    )
+    words = "Build the site."
+    if artifact is True:
+        words += " Also save Guide separately as a note."
+    worker.answer(model, [], words, lambda _: None)
+    assert (tmp_path / "artifacts/notes/guide.md").exists() is (artifact is True)
+
+
+@pytest.mark.parametrize("site", ["build", "public"])
+def test_site_only_scope_covers_file_writes_to_artifact_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    model = _model(
+        [],
+        ("write_file", {"path": "demo/index.html", "content": "ok"}),
+        ("write_file", {"path": "./artifacts/notes/guide.md", "content": "bad"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "site": site}),
+    )
+    worker.answer(model, [], "Build the site.", lambda _: None)
+    assert (tmp_path / "demo/index.html").read_text() == "ok"
+    assert not (tmp_path / "artifacts/notes/guide.md").exists()

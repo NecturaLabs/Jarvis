@@ -560,6 +560,8 @@ _SCOPE = (
     "Classify the user's requested workspace action using workspace_intent. "
     "First identify the requested deliverable. For an answer alone, including a description, "
     "definition, example or design suggestion, use READ, site=none and an empty project. "
+    "A request limited to wording takes precedence over the broader topic. "
+    "Set also_artifact only for an explicit separate saved artifact alongside a site. "
     "Do not infer a project or a website from the topic. "
     "CHANGE = implement or fix code, or explicitly do both independent file edits and commands. "
     "FILES = save a deliverable or edit files without running commands. "
@@ -621,6 +623,7 @@ def _task_fields(pairs: object, task: dict[str, str] | None) -> str:
     fields = dict(pairs)
     if len(fields) != len(pairs) or fields.keys() - {
         "label",
+        "also_artifact",
         "preference",
         "site",
         "project",
@@ -630,13 +633,12 @@ def _task_fields(pairs: object, task: dict[str, str] | None) -> str:
         return ""
     if fields.get("label") not in _SCOPE_LABELS or fields.get("site", "none") not in _SITE_ACTIONS:
         return ""
-    if not isinstance(fields.get("preference", False), bool) or not isinstance(
-        fields.get("project", ""), str
+    if any(
+        not isinstance(fields.get(key, False), bool)
+        for key in ("also_artifact", "preference", "continuation")
     ):
         return ""
-    if not isinstance(fields.get("continuation", False), bool) or not isinstance(
-        fields.get("public_request", ""), str
-    ):
+    if any(not isinstance(fields.get(key, ""), str) for key in ("project", "public_request")):
         return ""
     if task is not None:
         task.update(
@@ -645,6 +647,11 @@ def _task_fields(pairs: object, task: dict[str, str] | None) -> str:
             site=fields.get("site", "none"),
             project=fields.get("project", ""),
             preference="yes" if fields.get("preference") else "no",
+            site_only=(
+                "yes"
+                if fields.get("site", "none") != "none" and not fields.get("also_artifact")
+                else "no"
+            ),
         )
     return str(fields["label"])
 
@@ -817,6 +824,10 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
                                 "label": {"type": "string", "enum": list(_SCOPE_LABELS)},
                                 "site": {"type": "string", "enum": list(_SITE_ACTIONS)},
                                 "preference": {"type": "boolean"},
+                                "also_artifact": {
+                                    "type": "boolean",
+                                    "description": "Only for a separate artifact plus site work.",
+                                },
                                 **({"continuation": {"type": "boolean"}} if unfinished else {}),
                                 "public_request": {
                                     "type": "string",

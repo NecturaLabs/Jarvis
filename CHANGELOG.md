@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- A request to build a site no longer includes a separate saved artifact
+  by default. The native CLI stops retrying after three consecutive
+  batches containing only malformed calls, invalid file edits or duplicate
+  calls. Any guide read resets the count.
 - Before an automatic file edit in one-shot Ask or Auto-accept edits, the
   native CLI checks whether you asked for a change. Web checks the project
   folder against your request and relevant earlier instructions. A continued

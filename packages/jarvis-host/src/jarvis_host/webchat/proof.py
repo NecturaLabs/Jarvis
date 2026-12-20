@@ -356,6 +356,10 @@ def _web_help(op: Operation, *, guides: bool) -> Operation:
     return replace(op, description=description, parameters=params)
 
 
+class _ExtraArtifactError(OperationRefusedError):
+    """An out-of-scope artifact is independent of the requested site build."""
+
+
 class Proof:
     """One Web request shares one bounded record and read set."""
 
@@ -647,7 +651,10 @@ class Proof:
             desc = op.description
             if op.name == "artifact_create":
                 props.pop("overwrite", None)
-                desc = "Create a new requested artifact. Never save a review-only answer."
+                desc = (
+                    "Save a requested artifact. Use workspace files for sites and chat for "
+                    "descriptions."
+                )
             else:
                 props["review"] = {"type": "string", "pattern": "[0-9a-f]{16}"}
                 desc += " Read all parts. Inspect removals and return the review code."
@@ -763,6 +770,7 @@ class Proof:
 
         Raises:
             OperationRefusedError: no request for the proposed kind of change.
+            _ExtraArtifactError: a site request did not include an extra artifact.
         """
         request = current_request()
         if request is None:
@@ -775,6 +783,15 @@ class Proof:
         if destination in args and not self.in_project(str(args[destination])):
             raise OperationRefusedError(
                 "This file is outside the requested project.", category="target"
+            )
+        target = self.edits.root / str(args.get(destination, ""))
+        if self.task.get("site_only") == "yes" and (
+            name in {"artifact_create", "artifact_update", "artifact_delete"}
+            or target.is_relative_to(self.edits.root / "artifacts")
+        ):
+            raise _ExtraArtifactError(
+                "The site request did not include a separate artifact. Reply in chat.",
+                category="scope",
             )
         if name in DOCUMENTS and self.record.reviews:
             raise OperationRefusedError("Resolve the pending replacement first.")
@@ -839,7 +856,11 @@ class Proof:
         try:
             return self._attempt(op, args)
         except OperationError as exc:
-            if op.name in WRITERS and not isinstance(exc, ReviewRequiredError):
+            # Keep the refusal in the tool receipt. Only a refused change to the
+            # requested output should invalidate its later preview.
+            if op.name in WRITERS and not isinstance(
+                exc, (ReviewRequiredError, _ExtraArtifactError)
+            ):
                 self._refused(str(args.get("path", "")))
                 self.record.checkpoint = ""
                 self._save()

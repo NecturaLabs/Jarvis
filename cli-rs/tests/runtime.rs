@@ -1690,3 +1690,71 @@ fn truncated_file_proposals_do_not_request_a_vote() {
     assert_eq!(peer.join().unwrap().len(), 1);
     assert!(!tmp.path().join("project/new.txt").exists());
 }
+
+#[test]
+fn repeated_invalid_edits_end_in_a_report_without_retrying_forever() {
+    let (tmp, mut client, socket) = fixture();
+    let invalid = call(
+        "write_file",
+        json!({"path":"target","bad":"missing content"}),
+    );
+    let peer = serve(
+        socket,
+        vec![
+            invalid.clone(),
+            invalid.clone(),
+            invalid,
+            json!({"role":"assistant","content":"I could not make the edit."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Edit the target."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(requests[2]["tools"].is_array());
+    assert!(requests[3]["tools"].is_null());
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["tool_outcomes"].as_array().unwrap().len(), 3);
+    assert!(!tmp.path().join("project/target").exists());
+}
+
+#[test]
+fn three_invalid_local_edits_end_without_a_fourth_attempt() {
+    let (tmp, mut client, socket) = fixture();
+    let path = tmp.path().join("project/code");
+    fs::write(&path, "keep this").unwrap();
+    let edit = |find: &str| {
+        call(
+            "write_file",
+            json!({"path":"code","mode":"edit","find":find,"content":"new"}),
+        )
+    };
+    let peer = serve(
+        socket,
+        vec![
+            call("read_file", json!({"path":"code"})),
+            edit("missing one"),
+            call("edit_intent", json!({"intent":"edit"})),
+            edit("missing two"),
+            edit("missing three"),
+            json!({"role":"assistant","content":"The requested edit could not be applied."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Fix code."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    assert_eq!(requests.len(), 6);
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let receipts = data["tool_outcomes"].as_array().unwrap();
+    assert_eq!(receipts.len(), 4);
+    for r in &receipts[1..] {
+        assert_eq!(r["reason"], "invalid", "{r}");
+        assert_eq!(r["started"], false);
+    }
+    assert!(requests[5]["tools"].is_null());
+    assert_eq!(fs::read_to_string(path).unwrap(), "keep this");
+}

@@ -232,6 +232,10 @@ Interactive Auto-accept edits asks you to review the exact diff or command.
 All access and revision checks still apply. Use `--read-only` to exclude
 edits, service changes and commands.
 
+After three consecutive batches of malformed calls, invalid edits or
+duplicate calls, Jarvis stops retrying and reports what remains. A batch
+containing a guide read resets the count, as does steering.
+
 In Ask, whole-file replacement requires a reason and diff review. Auto-accept
 edits can replace a file after a complete current read. Both YOLO modes can
 replace a file without review. Jarvis checks whole-file replacements

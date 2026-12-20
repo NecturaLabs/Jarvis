@@ -306,7 +306,7 @@ impl Runtime {
                  - project_repair: diagnose or fix a bug. Skip for docs or a security review alone.\n\
                  - security_guidance: review or implement code handling authorization, secrets, external input, \
                  file I/O or network access. Editing a file or reading a website alone does not qualify.\n\
-                 - frontend_design: design or redesign UI, excluding focused repairs.\n\
+                 - frontend_design: design or redesign UI, excluding focused repairs. For a description, give only the text.\n\
                  - rendered_ui: test a running UI. linting: lint checks.\n\
                  - documentation: write or review project documentation.\n\
                  Combine security_guidance with project_repair or frontend_design whenever both apply. Skip guides for ordinary questions, calculations and web lookups. \
@@ -317,7 +317,7 @@ impl Runtime {
         }
         out.push_str(
             "\nAdvice, comparisons and requests for a description alone authorize no edits, \
-             preference changes or actions. Use calculate for arithmetic. Answer other known stable facts directly. Respect no-browse \
+             preference changes or actions. Use calculate when offered for requested arithmetic. Answer other known stable facts directly. Respect no-browse \
              limits. Search when requested or for changing, uncertain or consequential facts. \
              Disclose failed verification when requested or material. Otherwise omit irrelevant \
              lookup failures. Distinguish snippets, secondary reports, abstracts and full papers. \
@@ -546,6 +546,9 @@ impl Runtime {
                     .as_str()
                     .is_some_and(|name| state.offered(name))
             });
+            if state.report_only() {
+                schemas.clear();
+            }
             let body = window.request(self, &messages, &schemas, &continuation, cancel, ui)?;
             state.visible_guides(&body["messages"]);
             let request_timeout = self
@@ -676,7 +679,16 @@ impl Runtime {
             messages.push(assistant);
             self.local.begin_message();
             let mut screenshots = Vec::new();
+            if state.report_only() {
+                return self.finish(
+                    &request,
+                    &guard.fallback(),
+                    &messages[begin..messages.len() - 1],
+                    &state,
+                );
+            }
             let inspecting = state.inspection_only;
+            let mut rejected_batch = true;
             for call in tools {
                 ensure!(
                     !cancel.load(Ordering::Acquire),
@@ -806,6 +818,12 @@ impl Runtime {
                 if fresh {
                     state.file_revision(&self.local, name, &args, &result);
                 }
+                rejected_batch &= name != "read_guide"
+                    && result["started"] != true
+                    && (matches!(
+                        result["reason"].as_str(),
+                        Some("duplicate" | "repeated" | "invalid_arguments")
+                    ) || name == "write_file" && result["reason"] == "invalid");
                 guard.observe(name, &args, &result);
                 let ok = result["ok"] == true;
                 if ok && tools::lookup(name).is_some_and(|s| s["effect"] == true) {
@@ -877,6 +895,14 @@ impl Runtime {
                     state.guide_delivered(&args, uid, &content);
                 }
                 messages.push(json!({"role":"tool","tool_call_id":uid,"content":content}));
+            }
+            state.rejected_batches = if rejected_batch {
+                state.rejected_batches + 1
+            } else {
+                0
+            };
+            if state.report_only() {
+                messages.push(json!({"role":"user","content":"Repeated tool calls were invalid or duplicates. Stop retrying. Answer the request from available evidence and state any unresolved work."}));
             }
             if let Some(reply) = &state.stop {
                 return self.finish(&request, reply, &messages[begin..], &state);
@@ -1372,6 +1398,7 @@ struct Turn {
     reminders: u8,
     stop: Option<String>,
     inspection_only: bool,
+    rejected_batches: u8,
 }
 
 fn picture_message(words: &str, pictures: &[String]) -> Value {
@@ -1526,7 +1553,11 @@ impl Turn {
             }
         }
     }
+    fn report_only(&self) -> bool {
+        self.rejected_batches >= 3
+    }
     fn steered(&mut self) {
+        self.rejected_batches = 0;
         self.edit_requested = None;
     }
     fn vetoed(&self, name: &str) -> bool {
@@ -1605,7 +1636,12 @@ impl Turn {
         last: bool,
         messages: &mut Vec<Value>,
     ) -> bool {
-        if self.pending == 0 || last || self.stop.is_some() || self.reminded || self.reminders >= 5
+        if self.pending == 0
+            || last
+            || self.report_only()
+            || self.stop.is_some()
+            || self.reminded
+            || self.reminders >= 5
         {
             return false;
         }
