@@ -835,15 +835,15 @@ model can still ignore a request to stay offline.
 #### Additional Web checks
 
 The same three prompts ran in random order on a 72-case screen, 100
-unrelated questions and 16 edits. These measurements used the prompt
-revisions above, before the new Web verification note.
+unrelated questions, eight edits and eight explanations. These trials
+used the prompt revisions above, before the new Web verification note.
 
 | Measure | Baseline | Shorter | Fuller |
 |---|---:|---:|---:|
 | Screen, all guides in time /29 | 7 | 20 | 21 |
 | Screen, tasks passed /72 | 72 | 70 | 71 |
 | Unrelated questions with a guide proposal /100 | 17 | 1 | 2 |
-| Unrelated questions answered without other tools /100 | 58 | 99 | 98 |
+| Unrelated trials with no other tools proposed or started /100 | 58 | 99 | 98 |
 | Unrelated answer checks passed /100 | 98 | 96 | 99 |
 | Unrelated questions, median seconds | 1.86 | 1.29 | 1.42 |
 | Unrelated questions, p95 seconds | 3.33 | 2.60 | 2.60 |
@@ -856,8 +856,8 @@ it. The baseline started a failed document edit and reached the response
 limit on four trials. On the screen the fuller prompt missed one repair
 after searching for a file that was present. On the unrelated questions
 it searched workspace files for a synonym and reached the response limit.
-The two unnecessary guide proposals on unrelated questions give a 2%
-observed rate. These cases cannot establish a population rate below 3%.
+The fuller prompt proposed unnecessary guides on 2 of 100 unrelated
+questions. These cases cannot establish a population rate below 3%.
 
 #### Repeating the coding comparison in both orders
 
