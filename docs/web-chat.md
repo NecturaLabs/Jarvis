@@ -722,8 +722,8 @@ Scroll up to pause; choose **Resume scrolling** or return to the bottom to follo
 composer shows the context meter at the right on desktop after a chat starts. Open it
 to see tokens used and remaining, total capacity and the number of exchanges. Each bubble has a speaker label above it, **You** or **Jarvis**.
 Below the reply, the copy and playback row lines up with the Jarvis label. The same line shows when Jarvis
-finished, the measured speed in tokens per second and the total recorded thinking time,
-for example `9:20 PM · 91.2 TPS · Thought for 2.1s`.
+finished and the measured speed in tokens per second. Today’s replies show the time without
+a date and include the total recorded thinking time, for example `9:20 PM · 91.2 TPS · Thought for 2.1s`.
 The buttons and timing stay on one line. On narrow screens, scroll the timing details sideways. Hover over the time for the full date and elapsed time. Saved replies show only the figures
 recorded for that reply.
 Your prompts appear in blue bubbles on the right and replies in neutral bubbles on the left.
@@ -883,7 +883,7 @@ the tool's name and what it was called with, such as `Fetch(docs.python.org/3/wh
 the seconds it took, and a result line under it. A dot gives the outcome: green done, red failed,
 amber not run or not confirmed, grey and blinking while it runs. A command shows the first lines
 of its output and how many more there are. The line above the message box shows the current phase,
-elapsed time and tool count. After the reply, its thinking time appears below the bubble.
+elapsed time and tool count. Thinking time stays below the bubble until the local day changes.
 Open a group of successful file reads to inspect its individual results. A failure or uncertain
 outcome gets its own line. The chat displays only accepted answer text, never a provisional draft. When Jarvis can't answer because of the service
 (the model is down, or the page can't reach it), it says it is temporarily under maintenance and

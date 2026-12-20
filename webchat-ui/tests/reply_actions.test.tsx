@@ -122,7 +122,7 @@ test("a sent message ends with when it was sent, then its copy button at the bot
 
 test("the thinking and timing lines read in the reply's language, the request's until it has words", async () => {
   const hebrew = await renderRow({
-    id: "r", role: "assistant", turn: 0, content: "השעה עכשיו שש וארבעים וחמש בבוקר, יום רביעי.",
+    id: "r", role: "assistant", turn: 0, sent: Date.now(), content: "השעה עכשיו שש וארבעים וחמש בבוקר, יום רביעי.",
     timings: { reply_s: 2.4 }, steps: [{ step_id: 1, action: "thought", label: "Thinking", status: "done", text: "x", seconds: 1.2 }],
   });
   expect(hebrew).toContain("חשב במשך 1.2 שניות");
@@ -178,7 +178,7 @@ test("a completed reply shows its own clock and measured rate, even without dura
 
 test("only the answer belongs in the reply bubble, with controls outside and no thought expander", async () => {
   const message: ChatMessage = {
-    id: "answer", role: "assistant", turn: 0, content: "Dates use UTC.",
+    id: "answer", role: "assistant", turn: 0, sent: Date.now(), content: "Dates use UTC.",
     steps: [{ step_id: 1, action: "thought", label: "Thinking", status: "done", text: "Check dates.", seconds: 1.2 }],
   };
   const html = await renderRow(message);
@@ -201,4 +201,21 @@ test("only the answer belongs in the reply bubble, with controls outside and no 
   expect(html.indexOf("Dates use UTC.")).toBeGreaterThan(bubble);
   expect(html.indexOf('aria-label="Reply actions"')).toBeGreaterThan(html.indexOf("Dates use UTC."));
   expect(await renderRow({ ...message, streaming: true, content: "" })).not.toContain("reply-bubble");
+});
+
+test("only today's replies show thinking time, with a clock and no Today prefix", async () => {
+  const message: ChatMessage = {
+    id: "time", role: "assistant", turn: 2, content: "Done.", timings: { reply_s: 8, tps: 42.5 },
+    steps: [{ step_id: 1, action: "thought", label: "Thinking", status: "done", seconds: 1.2 }],
+  };
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const today = await renderRow({ ...message, sent: midnight });
+  expect(today).toContain("Thought for 1.2s");
+  expect(today).not.toContain("Today");
+  expect(today).not.toContain("Yesterday");
+  const yesterday = await renderRow({ ...message, sent: midnight - 1 });
+  expect(yesterday).toContain("Yesterday");
+  expect(yesterday).toContain("42.5\u00a0TPS");
+  expect(yesterday).not.toContain("Thought for");
+  expect(await renderRow(message)).not.toContain("Thought for");
 });

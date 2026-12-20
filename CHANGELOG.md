@@ -8,7 +8,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- Web shows total thinking time beside the timestamp and token rate below the reply.
+- Web shows thinking time beside the clock and token rate for today’s replies only.
   The expandable Thought row is gone. Fields and panels share neutral borders in both themes.
 
 - Jarvis Web labels rounded blue bubbles on the right **You** and neutral bubbles on the left **Jarvis**.

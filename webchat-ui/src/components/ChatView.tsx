@@ -32,6 +32,7 @@ import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
 import { composerLayout, keepsComposerFocus, wrapsInline } from "@/lib/composerFocus";
 import { ContextDisclosure } from "./StatusDetails";
 import { formatReplyTiming, replyRate, thoughtTiming } from "@/lib/replyTiming";
+import { useVisibleClock } from "@/lib/refreshable";
 import { sentTime, TimeFormatContext } from "@/lib/sentTime";
 import { TypedTexts } from "@/lib/typedTexts";
 import { cn, detectTextDir } from "@/lib/utils";
@@ -220,6 +221,7 @@ function SentTime({ at, duration }: { at: number; duration?: string }) {
 
 export const MessageRow = React.memo(function MessageRow({
   msg,
+  today = new Date().toDateString(),
   assistantName,
   speechEnabled,
   responseMode,
@@ -235,6 +237,7 @@ export const MessageRow = React.memo(function MessageRow({
   live,
 }: {
   msg: ChatMessage;
+  today?: string;
   assistantName: string;
   speechEnabled: boolean;
   responseMode: ResponseMode;
@@ -359,7 +362,7 @@ export const MessageRow = React.memo(function MessageRow({
   const completed = finished ? msg.sent : undefined;
   const rate = replyRate(msg.timings?.tps);
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
-  const thought = finished ? thoughtTiming(msg.steps, lang) : "";
+  const thought = completed && new Date(completed).toDateString() === today ? thoughtTiming(msg.steps, lang) : "";
   const stopped = finished && msg.stopped === true;
   const actions = finished && msg.content.trim() ? {
     copied,
@@ -495,6 +498,8 @@ export function ChatView({
   onExpandVisual,
   inputRef,
 }: ChatViewProps) {
+  // One clock for the chat. Memoized rows only need a new date when the local day changes.
+  const today = new Date(useVisibleClock() * 1000).toDateString();
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const messageListRef = React.useRef<HTMLOListElement | null>(null);
   const followRef = React.useRef(true);
@@ -1259,6 +1264,7 @@ export function ChatView({
                 <MessageRow
                   key={msg.id}
                   msg={msg}
+                  today={today}
                   asked={msg.role === "assistant" ? askedBefore[start + i] : undefined}
                   live={msg.streaming ? (liveRun ?? undefined) : undefined}
                   assistantName={assistantName}
