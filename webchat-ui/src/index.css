@@ -1439,17 +1439,17 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
 .empty-chat-stage h2, [role="dialog"] h2 { text-wrap: balance; }
 .composer-row > button, .composer-tools > button { border-radius: 999px; }
 .composer-row > button { color: var(--ink); }
-.composer-tools > button:not([aria-haspopup], [aria-pressed="true"], .bg-destructive) {
+.composer-tools > button:not([aria-haspopup], [aria-pressed="true"], .bg-destructive, .bg-primary) {
   border-color: transparent;
   background: transparent;
   color: var(--ink);
 }
-.composer-tools > button:not(:disabled, [aria-pressed="true"], .bg-destructive):hover {
+.composer-tools > button:not(:disabled, [aria-pressed="true"], .bg-destructive, .bg-primary):hover {
   background: var(--hover);
 }
 @media (max-width: 499px) {
   .composer-tools { justify-content: flex-end; }
-  .composer-row > textarea { flex-basis: calc(100% - 4rem); }
+  .composer-row > textarea { flex-basis: 0; min-inline-size: 6rem; }
 }
 
 /* The same folder becomes a compact navigator beside the preview. */

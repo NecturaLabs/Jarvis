@@ -726,15 +726,17 @@ been shown yet (Jarvis thinking, or writing a tool call), and once the answer's 
 the answer is finished and your words are sent next, first in the queue.
 **Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
 queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
-heard after the reply before it, not over it. Each queued message can be sent at once (**Steer now** while a reply runs, **Send
-now** otherwise), edited or removed, and ↑ in an empty box edits the last one. Steered words wait first in the
+heard after the reply before it. **Send now** interrupts the current reply and puts only the
+selected message first. Other messages and your draft stay in place. Edit or remove a waiting
+message in its row. Up in an empty box edits the last one. Steered words wait first in the
 queue if the reply ended before it read them, or if the server could not hand them to it. Words
 steered when no reply runs are sent as a new message, or, while the page still waits for its reply
 to end, go back to the box with `Jarvis is finishing its reply. Your message is back in the box.` A command (`/new`, `/theme`) typed
 while Jarvis replies is for the page, not for Jarvis, so it runs at once. Esc stops the reply from
 anywhere on the page, unless a dialog, a menu or another text field has focus and keeps its own
-Esc. **Accessibility** chooses what Enter does while Jarvis replies. In the box, **Queue** and
-**Steer** are written out on a phone too, next to **Stop**. While Jarvis works in another chat,
+Esc. **Accessibility** chooses what Enter does while Jarvis replies. On a phone, the box shows the
+chosen action and a square Stop button. Tap the waiting count to manage messages. Open **Chat
+options** in the header to change the action or thinking effort. While Jarvis works in another chat,
 nothing can join its reply. The Enter hint says **Queue**.
 
 The queue belongs to the server, not to the page: it is the same after a reload, in another tab and
@@ -745,7 +747,7 @@ Code.
 
 The queue is headed **Your next messages** and says when they send: `Sends when Jarvis finishes`,
 with the working time added once a run has gone on for a minute (`Sends when Jarvis finishes,
-working 42 min`). Steers stay under **Joins at the next step**. The working line
+working 42 min`). Steers say **Joins at the next step**. You can edit, remove or prioritize a steer until the worker takes it. The working line
 about waiting for the model uses other words, so the two are never mixed up.
 
 A queued message is edited in its row: the pencil, or ↑ in an empty box for the last one, turns the
@@ -760,7 +762,7 @@ message back at its place; changing chat or doing something else clears it. A hi
 says what changed (`Queued: …. 2 waiting.`, `Removed.`, `Sent now.`, `Message 2 edited.`). A chat
 that only holds a queue shows in the sidebar with the number waiting and opens to its queue. It
 cannot be renamed and takes its first words as its title, the same before and after a reload. When the server starts a waiting message the status line says `Sending: …. 1 waiting.`, and
-a **Steer now** that had to put the words back first says `Moved to next.` The other chat's title
+a change that moves a message to the front says `Moved to next.` The other chat's title
 in the `Jarvis is working in` line is cut with an ellipsis, whole on hover.
 
 When the browser cannot reach the server, a failed action says what is left: a stop says `Could not
@@ -775,8 +777,8 @@ from the empty chat into the conversation.
 After a reply failed, the queue is paused: it says `Paused: the last reply failed` in the warning
 colour and each message has **Send now**, which sends it and lets the rest go on behind it. A
 queued message whose reply failed is first in the paused queue again. A message you sent yourself
-whose reply failed before it made anything returns to the message box, ahead of what you typed
-meanwhile. **Undo** after removing the only message of a paused queue puts it back paused.
+whose reply failed before it made anything returns to the box if it is empty. If you have already
+typed a draft, the unsent request appears separately. **Undo** after removing the only message of a paused queue puts it back paused.
 
 ### A run that goes on
 
@@ -787,13 +789,13 @@ server cannot be reached, and shows no error. Opening a chat whose run is still 
 working line with its time (`Working, 42 min`) and follows it the same way. **Stop** still works
 while following. A reply you stop stays on the page with its steps, in its chat, and is marked
 **Stopped** under it, also when the chat is opened again; one stopped before it made anything is not
-kept and its words return to the message box, and the line above the box says `Stopped before Jarvis
+kept. If the box and queue are empty, its words return to the box and the line above it says `Stopped before Jarvis
 wrote anything. Your message is back in the box.` A stop starts the chat's next queued message, or
 else another chat's, and the line above the box says so: `Stopped. Sending your next message.` or
 `Stopped. Jarvis is now working in <chat title>.`; when the message that starts is in the chat you
 have open it says `Sending your next message.` instead. A stop with nothing to start clears an
 earlier `Sending your next message.` instead of leaving it. A steer the reply could not take (its
-answer had begun, or it was ending), or **Steer now** on a waiting message, says `Jarvis is finishing its
+answer had begun, or it was ending) says `Jarvis is finishing its
 reply. Your message goes next.`
 **Stop** from a tab or after a reload that did not
 start the run says `Nothing was running.` if the run had already ended. The page then asks the server
@@ -820,6 +822,10 @@ reported, including whether it was an estimate. The server saves that figure (`c
 before that was kept shows a guess from its words, marked `~`. Users can also run `/compact [focus]`
 (`POST /api/chats/compact`) between replies to fold earlier turns into a structured summary
 (keeping active tasks and touched files in the prompt) without removing visible turns from the chat.
+You can also choose **Compact** in **Context window**. On a phone, open **Chat options** to find it.
+During a reply, Enter queues the command. Ctrl+Enter (⌘+Enter on a Mac) or **Interrupt and compact**
+in the context panel stops the reply and compacts first. The page reports the outcome without
+displaying the private summary. Jarvis can still compact automatically.
 When a long run clears old tool outputs to make room, Jarvis saves them in the workspace's
 `.tmp/tool-results/` folder (exposed read-only to `read_file` at `/tmp/tool-results/` via
 `<persisted-output>`). When it compacts the run's context, the meter drops to the new size and the
@@ -837,9 +843,7 @@ Medium). It opens a small panel with a slider for the chat's **thinking effort**
 **Medium** or **High**, its track lit in segments up to the level like the button's bars, and under
 it one line on what the current level does. Drag the slider or click a level's name; from the
 keyboard, open the panel with Enter, Space, Up or Down, set the level with the arrow keys, Home or
-End, and close it with Enter, Escape or Tab; a click on the button closes it too. On a phone the
-panel sits on the message box, as wide as the box; in a short window it leaves out the line on what
-the level does. It sets how hard Jarvis thinks at the start of each request in that chat, as
+End, and close it with Enter, Escape or Tab; a click on the button closes it too. On a phone, choose the level directly in **Chat options**. It sets how hard Jarvis thinks at the start of each request in that chat, as
 `client.effort` does in the terminal, and Jarvis may still think harder on a hard request. Each chat keeps its own effort,
 including one chosen while a reply runs; a new chat starts at **High** (see
 [Thinking in the web chat](models.md#thinking-in-the-web-chat)). The chat shows the latest 100 exchanges. It loads the
@@ -856,8 +860,9 @@ the seconds it took, and a result line under it. A dot gives the outcome: green 
 amber not run or not confirmed, grey and blinking while it runs. A command shows the first lines
 of its output and how many more there are. One `Thought for 2.1s` row, with Jarvis's mark, comes
 first and holds all of the reply's thinking: each later thought is added to it, and its time is
-their total. While Jarvis thinks and nothing else shows yet, the working line
-says so, with how long it has been thinking. When Jarvis can't answer because of the service
+their total. The line above the composer shows the current phase, elapsed time and tool count.
+Open a group of successful file reads to inspect its individual results. A failure or uncertain
+outcome gets its own line. The chat displays only accepted answer text, never a provisional draft. When Jarvis can't answer because of the service
 (the model is down, or the page can't reach it), it says it is temporarily under maintenance and
 to try again later.
 

@@ -18,7 +18,7 @@ function readItems(raw: unknown): QueueItem[] {
   const items: QueueItem[] = [];
   for (const item of raw) {
     if (isRecord(item) && typeof item.id === "string" && typeof item.text === "string" && item.text.trim()) {
-      items.push({ id: item.id, text: item.text });
+      items.push({ id: item.id, text: item.text, ...(item.kind === "compact" ? { kind: "compact" } : {}) });
     }
   }
   return items;
@@ -38,7 +38,7 @@ export function queueFromEvent(event: Pick<StreamEvent, "items" | "held">): Queu
 
 export function sameQueue(a: QueueView, b: QueueView): boolean {
   return a.held === b.held && a.items.length === b.items.length &&
-    a.items.every((item, i) => item.id === b.items[i]!.id && item.text === b.items[i]!.text);
+    a.items.every((item, i) => item.kind === b.items[i]!.kind && item.id === b.items[i]!.id && item.text === b.items[i]!.text);
 }
 
 /** Whether the queue's first message goes out as soon as nothing runs: it has messages and is not held. */
@@ -64,11 +64,11 @@ export function followNext({ end, queue, unreadSteers }: { end: RunEnd; queue: Q
 export type BusyRoute = "command" | "steer" | "queue";
 
 /** What words typed while a reply runs do: a command runs at once, a run elsewhere is only waited for. */
-export function busyRoute({ isCommand, elsewhere, mode }: {
-  isCommand: boolean; elsewhere: boolean; mode: BusySendMode;
+export function busyRoute({ isCommand, elsewhere, mode, canSteer = true }: {
+  isCommand: boolean; elsewhere: boolean; mode: BusySendMode; canSteer?: boolean;
 }): BusyRoute {
   if (isCommand) return "command";
-  return elsewhere || mode === "queue" ? "queue" : "steer";
+  return !canSteer || elsewhere || mode === "queue" ? "queue" : "steer";
 }
 
 /** Where a queued message goes: the chat when known, else the running request's chat, else a new chat. */
@@ -85,14 +85,14 @@ function readRun(raw: unknown): RunRef | null {
 }
 
 export type SteerAnswer =
-  | { kind: "joined" }
+  | { kind: "joined"; id?: string }
   | { kind: "queued"; chat: string; queue: QueueView }
   | { kind: "send" };
 
 /** What `/api/steer` said: taken, put first in a chat's queue, or no run at all (send it as a new message). */
 export function steerAnswer(raw: unknown): SteerAnswer {
   if (!isRecord(raw)) return { kind: "send" };
-  if (raw.steered === true) return { kind: "joined" };
+  if (raw.steered === true) return { kind: "joined", ...(typeof raw.id === "string" ? { id: raw.id } : {}) };
   if (typeof raw.chat === "string" && raw.chat) return { kind: "queued", chat: raw.chat, queue: readQueue(raw.queue) };
   return { kind: "send" };
 }
@@ -110,6 +110,7 @@ export function addAnswer(raw: unknown): AddAnswer | null {
 }
 
 export type SendNowAnswer =
+  | { kind: "interrupted"; queue: QueueView }
   | { kind: "steered"; queue: QueueView }
   | { kind: "waits"; queue: QueueView }
   | { kind: "run"; run: RunRef; queue: QueueView };
@@ -119,6 +120,7 @@ export function sendNowAnswer(raw: unknown): SendNowAnswer {
   const queue = isRecord(raw) ? readQueue(raw.queue) : EMPTY_QUEUE;
   const run = isRecord(raw) ? readRun(raw.run) : null;
   if (run) return { kind: "run", run, queue };
+  if (isRecord(raw) && raw.interrupted === true) return { kind: "interrupted", queue };
   return { kind: isRecord(raw) && raw.steered === true ? "steered" : "waits", queue };
 }
 

@@ -5,6 +5,7 @@ import { contextFigure } from "@/lib/runWords";
 import { amountWords, share, usageTone, type UsageWindow } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import type { ContextState, ServiceStatus } from "@/types";
+import { Button } from "./ui/button";
 import { AccountUsage } from "./UsageView";
 
 export function serviceLabel(status: ServiceStatus | null) {
@@ -103,9 +104,9 @@ function Limit({ label, reading, bytes }: { label: string; reading: UsageWindow;
           {reading.limit !== null && <strong>{pct}% · </strong>}{amountWords(reading, bytes ? "bytes" : "tokens")}
         </span>
       </div>
-      {reading.limit !== null && <div className="detail-track" aria-hidden="true">
+      <div className="detail-track" aria-hidden="true">
         <div data-tone={tone} style={{width: pct + "%"}} />
-      </div>}
+      </div>
     </div>
   );
 }
@@ -151,8 +152,9 @@ export function StatusDetails({ status }: { status: ServiceStatus | null }) {
   );
 }
 
-export function ContextDisclosure({ state, busy, onNewChat }: {
+export function ContextDisclosure({ state, busy, onNewChat, onCompact, compacting }: {
   state: ContextState; busy: boolean; onNewChat: () => void;
+  onCompact: () => void; compacting?: boolean;
 }) {
   const { pct, level } = contextFigure(state);
   const remaining = Math.max(0, state.window - state.used);
@@ -178,9 +180,18 @@ export function ContextDisclosure({ state, busy, onNewChat }: {
         ))}
         {state.turns > 0 && <div className="flex justify-between"><dt className="text-muted-foreground">Exchanges</dt><dd>{state.turns}</dd></div>}
       </dl>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-        <p className="max-w-[26ch] flex-1 text-xs text-muted-foreground">Jarvis summarizes older messages as the chat fills up.</p>
-        <button type="button" disabled={busy} onClick={onNewChat} className="min-h-10 rounded-lg border border-border px-3 text-sm disabled:opacity-50">New chat</button>
+      <div className="grid gap-3 border-t border-border pt-3">
+        <p className="text-xs text-muted-foreground">Jarvis summarizes older messages as the chat fills up.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" className="grow font-medium text-foreground" disabled={compacting}
+            onClick={(event) => {
+              event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+              onCompact();
+            }}>
+            {compacting ? "Compacting…" : busy ? "Interrupt and compact" : "Compact"}
+          </Button>
+          <Button variant="outline" className="grow font-medium text-foreground" disabled={busy || compacting} onClick={onNewChat}>New chat</Button>
+        </div>
       </div>
     </Details>
   );

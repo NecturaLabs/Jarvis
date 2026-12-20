@@ -29,7 +29,7 @@ import {
   parseMermaid,
 } from "@/components/MermaidDiagram";
 import { Checkbox } from "@/components/ui/checkbox";
-import { RunStatus, StepLog, ThinkingStatus, type LiveRun } from "@/components/StepLog";
+import { StepLog, ThinkingStatus } from "@/components/StepLog";
 import { TodoList } from "@/components/TodoList";
 import type { ReplyLanguage } from "@/lib/replyLanguage";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -1388,7 +1388,7 @@ export const ReplyContent = React.memo(function ReplyContent({
   reduceMotion = false,
   steps,
   todos,
-  run,
+  activityDocked,
   lang = "en",
   onExpandVisual,
 }: {
@@ -1399,8 +1399,7 @@ export const ReplyContent = React.memo(function ReplyContent({
   steps?: StepItem[];
   /** The run's todo list as it stands. */
   todos?: TodoItem[];
-  /** What the run waits for and how long it has gone on, while it runs. */
-  run?: LiveRun;
+  activityDocked?: boolean;
   /** The reply's language, for the step log's own words. */
   lang?: ReplyLanguage;
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
@@ -1446,13 +1445,8 @@ export const ReplyContent = React.memo(function ReplyContent({
       <div className="grid min-w-0 gap-1 empty:hidden">
         {todos?.length ? <TodoList todos={todos} live={streaming} /> : null}
         {steps?.length ? <StepLog steps={steps} lang={lang} /> : null}
-        {streaming && visibleBlocks.length === 0 ? (
-          run ? (
-            <RunStatus live={run} stepRunning={Boolean(steps?.some((step) => step.status === "running"))} lang={lang} />
-          ) : !steps?.some((step) => step.status === "running") ? (
-            <ThinkingStatus lang={lang} />
-          ) : null
-        ) : null}
+        {streaming && !activityDocked && visibleBlocks.length === 0 && !steps?.some((step) => step.status === "running")
+          ? <ThinkingStatus lang={lang} /> : null}
       </div>
       {visibleBlocks.length > 0 ? (
         <BlockList

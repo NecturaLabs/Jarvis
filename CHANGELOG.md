@@ -8,6 +8,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web chat keeps drafts out of answers and shows elapsed time and grouped file reads.
+  Send now moves one message ahead of the queue. Compact from the context window or
+  queue `/compact` during a reply. On phones, tap the waiting count to manage messages
+  and open Chat options for thinking effort and follow-up preferences.
+
 - The live line can show estimated token counts before answer text arrives. The busy footer shows how to complete partial commands.
 - The terminal lists supervised background checks with individual stop controls and reports unverified results separately.
 - In a busy terminal, Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact` and Ctrl+Enter interrupts and compacts first.

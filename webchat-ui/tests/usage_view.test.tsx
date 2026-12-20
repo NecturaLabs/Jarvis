@@ -53,3 +53,14 @@ test("Personal Usage opens from the sidebar outside settings", async () => {
   expect(await source("components/Dialogs.tsx")).not.toMatch(/UsageSection|AccountsSection|UsageView/);
   expect(await source("App.tsx")).toContain('changeView("usage")');
 });
+
+test("unlimited usage has four regular empty meters and no reset", async () => {
+  const { UsageBars } = await import("../src/components/UsageView");
+  const reading = { used: 42000, limit: null, resets: 2000000000 };
+  const html = renderToStaticMarkup(<UsageBars now={1000000000} usage={{
+    tier:"T0", paused:false, five_hours:reading, week:reading, upload:reading, download:reading,
+  }} />);
+  expect(html.match(/aria-valuenow="0"/g)).toHaveLength(4);
+  expect(html.match(/no limit/g)).toHaveLength(4);
+  expect(html).not.toMatch(/∞|resets/i);
+});

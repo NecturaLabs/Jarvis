@@ -28,6 +28,11 @@ export interface RunState {
   run: { chat: string; title: string; started_at: number; request?: string } | null;
 }
 
+/** Legacy producers can still emit speculative prose. Only the final answer is safe there. */
+export function acceptedText(event: StreamEvent): string {
+  return event.type === "text" && event.accepted === true && typeof event.text === "string" ? event.text : "";
+}
+
 export function initialRun(): RunState {
   return {
     seq: 0, queuedPlace: null, modelBusySince: null, step: 0, streamed: 0,
@@ -65,6 +70,8 @@ export function reduceRun(state: RunState, event: StreamEvent, now: number): Run
     state = { ...state, compacting: null };
   }
   switch (event.type) {
+    case "progress":
+      return event.phase === "compacting" ? { ...state, compacting: "Compacting the conversation" } : state;
     case "queued": {
       const place = Number.isInteger(event.place) && (event.place ?? 0) > 0 ? event.place! : 1;
       return { ...state, queuedPlace: place };

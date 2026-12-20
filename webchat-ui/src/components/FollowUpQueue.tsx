@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, CornerDownRight, Pause, PencilLine, X } from "lucide-react";
+import { Check, ListPlus, CornerDownRight, Pause, PencilLine, X } from "lucide-react";
 import {
   editOutcome, focusAfter, leftAlone, leftLine, queueAnnouncement, startedLine, type EditTrigger, type QueueIntent,
 } from "@/lib/queueEdit";
@@ -13,6 +13,7 @@ const MAX_WORDS = 10_000;
 interface FollowUpQueueProps {
   /** The open chat's queue as the server keeps it. */
   queue: QueueView;
+  compact?: boolean;
   /** The open chat: a change of chat is not a change of the queue, so it is not announced. */
   chatId?: string;
   pendingSteers: string[];
@@ -52,10 +53,15 @@ const ICON_BUTTON = "queue-action hit-expand inline-grid size-7 shrink-0 place-i
  * waits for. A hidden status line says what changed, for a screen reader.
  */
 export function FollowUpQueue({
-  queue, chatId, pendingSteers, busy, workedSeconds, elsewhere, runningWords, editing = null,
+  queue, compact, chatId, pendingSteers, busy, workedSeconds, elsewhere, runningWords, editing = null,
   onSend, onEdit, onSave, onEditEnd, onRemove, onFocusComposer,
 }: FollowUpQueueProps) {
   const items = queue.items;
+  const [expanded, setExpanded] = React.useState(false);
+  const total = items.length + pendingSteers.length;
+  React.useEffect(() => { setExpanded(false); }, [chatId]);
+  React.useEffect(() => { if (!total) setExpanded(false); }, [total]);
+  React.useEffect(() => { if (editing) setExpanded(true); }, [editing]);
   const root = React.useRef<HTMLElement | null>(null);
   const intent = React.useRef<QueueIntent>("");
   const pending = React.useRef<{ kind: "remove" | "send"; id: string; ids: string[]; at: number } | null>(null);
@@ -155,10 +161,19 @@ export function FollowUpQueue({
   return (
     <>
       {status}
-      <section
+      {compact && (
+        <button type="button" disabled={Boolean(editing)} aria-expanded={expanded || Boolean(editing)}
+          onClick={() => { setExpanded(!expanded); }}
+          className={cn("ms-auto inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold hover:bg-hover",
+            paused ? "text-warn" : "text-muted-foreground hover:text-foreground")}>
+          <ListPlus className="size-4" aria-hidden="true" />
+          {expanded ? "Hide queue" : `${total} ${paused ? "paused" : "waiting"}`}
+        </button>
+      )}
+      {(!compact || expanded || editing) && <section
         ref={root}
         aria-label="Waiting messages"
-        className="@container mb-2 overflow-hidden rounded-xl border border-border bg-subtle text-xs"
+        className="@container mb-2 w-full max-h-[32dvh] overflow-y-auto overscroll-contain rounded-xl border border-border bg-subtle text-xs"
       >
         {pendingSteers.length ? (
           <>
@@ -197,7 +212,7 @@ export function FollowUpQueue({
                 <Pause className="size-3 shrink-0 fill-current" aria-hidden="true" />
                 <span>{pausedLine()}</span>
               </p>
-            ) : busy || elsewhere !== undefined ? (
+            ) : (busy || elsewhere !== undefined) && items.some(item => item.kind !== "steer") ? (
               <p
                 title={elsewhere !== undefined ? line : undefined}
                 className="m-0 line-clamp-2 break-words px-3 pb-1 text-xs text-muted-foreground"
@@ -223,7 +238,8 @@ export function FollowUpQueue({
                   ) : (
                     <>
                       <span dir="auto" title={item.text} className="line-clamp-2 min-w-0 break-words text-start text-foreground">
-                        {item.text}
+                        {item.kind === "steer" ? <strong>Joins at the next step · </strong> : null}
+                        {item.kind === "compact" ? <strong>Compact · </strong> : null}{item.text}
                       </span>
                       <div className={ACTIONS}>
                         {canSend ? (
@@ -231,11 +247,12 @@ export function FollowUpQueue({
                             type="button"
                             data-queue-action="send"
                             onClick={() => leave("send", item.id)}
-                            aria-label={busy ? `Steer now: ${item.text}` : `Send now: ${item.text}`}
+                            aria-label={`Send now: ${item.text}${busy ? " (interrupt current reply)" : ""}`}
+                            title={busy ? "Interrupt the current reply and send this item first" : undefined}
                             className="queue-action hit-expand-sm inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-2 font-semibold text-accent-text transition-colors hover:bg-hover"
                           >
                             <CornerDownRight className="size-3.5" aria-hidden="true" />
-                            <span>{busy ? "Steer now" : "Send now"}</span>
+                            <span>Send now</span>
                           </button>
                         ) : null}
                         <button
@@ -266,7 +283,7 @@ export function FollowUpQueue({
             </ol>
           </>
         ) : null}
-      </section>
+      </section>}
     </>
   );
 }

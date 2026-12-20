@@ -44,7 +44,7 @@ function Bar({
 }) {
   const full = share(window);
   const tone = usageTone(window);
-  const reset = resetWords(window.resets, now);
+  const reset = window.limit === null ? "" : resetWords(window.resets, now);
   return (
     <div className="grid gap-1">
       <div className="flex items-baseline justify-between gap-2 text-xs">

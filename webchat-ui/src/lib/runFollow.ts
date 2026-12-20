@@ -56,6 +56,8 @@ export async function streamRun(first: Response | null, options: StreamRunOption
   let last = 0;
   let numbered = false;
   let ended = false;
+  let stopped = false;
+  let cutReader: (() => void) | undefined;
   let linkLost = false;
   let drops = 0;
   let notThere = 0;
@@ -64,6 +66,8 @@ export async function streamRun(first: Response | null, options: StreamRunOption
 
   let expected = options.request;
   const deliver = (event: StreamEvent) => {
+    // Speech may trail a completed answer. Nothing follows a stop.
+    if (stopped || (ended && event.type !== "audio")) return;
     if (event.request && (event.type === "run" || event.type === "done" || event.type === "stopped")) {
       if (expected && expected !== event.request) throw new Error("This request ended. Reopen the chat to see its reply.");
       expected = event.request;
@@ -84,6 +88,10 @@ export async function streamRun(first: Response | null, options: StreamRunOption
       options.onLink?.("back");
     }
     drops = 0;
+    if (event.type === "stopped") {
+      stopped = true;
+      cutReader?.();
+    }
     if (ENDS.has(event.type)) ended = true;
     try {
       options.onEvent(event);
@@ -116,7 +124,10 @@ export async function streamRun(first: Response | null, options: StreamRunOption
     following = true;
     let cut: unknown;
     try {
-      await readReplyStream(response, deliver, options.onReader);
+      await readReplyStream(response, deliver, (cut) => {
+        cutReader = cut;
+        options.onReader?.(cut);
+      });
     } catch (error) {
       if (error instanceof NotThereYet) {
         response = null;

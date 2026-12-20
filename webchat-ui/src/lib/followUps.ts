@@ -13,3 +13,15 @@ export function settleSteers(steers: SteerNote[]): { taken: SteerNote[]; left: s
     left: steers.filter((steer) => !steer.taken).map((steer) => steer.text),
   };
 }
+
+/** A snapshot replaces only the unread inbox. Accepted notes already belong to the request. */
+export function pendingSteers(current: SteerNote[], items: {id: string; text: string}[]): SteerNote[] {
+  const taken = current.filter(note => note.taken);
+  const ids = new Set(taken.map(note => note.id));
+  for (const item of items) {
+    if (!item.id || ids.has(item.id)) continue;
+    ids.add(item.id);
+    taken.push({ id: item.id, text: item.text, taken: false });
+  }
+  return taken;
+}
