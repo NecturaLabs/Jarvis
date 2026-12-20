@@ -517,6 +517,22 @@ impl Local {
                         "Use one unique exact find smaller than the file. For replacement use mode=write with a reason and review.",
                     ));
                 }
+                let (prefix, suffix) = s.split_once(find).unwrap();
+                let repeats_lines = (!prefix.trim().is_empty()
+                    && (prefix.contains('\n') || find.starts_with('\n')))
+                    || (!suffix.trim().is_empty()
+                        && (suffix.contains('\n') || find.ends_with('\n')));
+                let suffix = suffix.trim_end();
+                let candidate = content.trim_end();
+                if repeats_lines
+                    && candidate.starts_with(prefix)
+                    && candidate.ends_with(suffix)
+                    && candidate.len() >= prefix.len() + suffix.len()
+                {
+                    return Err(Error::invalid(
+                        "Content repeats the surrounding file. Send only the replacement for find.",
+                    ));
+                }
                 s.replacen(find, content, 1)
             }
             _ => {
@@ -560,7 +576,7 @@ impl Local {
         normalized.as_object_mut().unwrap().remove("reason");
         let key = action_hash("write_file", &normalized);
         self.journal.ready(Some(&key), &label)?;
-        if review
+        if (review || self.turn.review_automatic)
             && approve(
                 json!({"kind":"edit","text":description,"path":label,"old":old,"new":after,
             "mode":normalized["mode"].as_str().unwrap_or("create"),"choices":["once","deny"]}),

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from jarvis import config
-from jarvis.client import creds, instructions, runtime, trust
+from jarvis.client import creds, runtime, trust
 
 
 def capture(root: Path) -> str:
@@ -39,8 +39,32 @@ def capture(root: Path) -> str:
             schema = op.tool_schema()
             if name == "read_guide":
                 # The native client embeds this guide independently of the legacy registry.
-                schema["function"]["parameters"]["properties"]["id"]["enum"].append(
-                    "security_guidance"
+                reader = schema["function"]
+                reader["description"] = (
+                    "Read one built-in guide. Batch matching reads and wait for the text "
+                    "before dependent work."
+                )
+                fields = reader["parameters"]["properties"]
+                fields["id"]["enum"].append("security_guidance")
+                fields["id"]["description"] = "Choose by the work this step requires."
+                fields["target"]["description"] = (
+                    "For frontend_design only. Default web. Select react, apple or react_apple "
+                    "for the requested framework and platform."
+                )
+                fields["offset"]["description"] = (
+                    "Start at zero. Continue at the returned offset with the same id and target."
+                )
+            elif name == "web_search":
+                schema["function"]["description"] = (
+                    "Search when asked or for changing, uncertain or consequential facts. "
+                    "Use results before searching again. Prefer the original paper or abstract. "
+                    "Credit snippets and secondary reports as such. For Reddit use reddit_search."
+                )
+            elif name == "web_read":
+                schema["function"]["description"] = (
+                    "Read by full URL. Use find for passages, reddit_read for post IDs. "
+                    "Cite only opened pages. "
+                    "Use another source after a challenge or refusal."
                 )
             exported.append(
                 {
@@ -52,12 +76,10 @@ def capture(root: Path) -> str:
                 }
             )
         client.agent.release_operations()
-        return (
-            json.dumps(
-                {"system": instructions.SYSTEM, "tools": exported}, indent=2, ensure_ascii=False
-            )
-            + "\n"
-        )
+        guide = Path(__file__).resolve().parents[1] / "local/guides/system.md"
+        system = guide.read_text(encoding="utf-8").rstrip()
+        catalog = {"system": system, "tools": exported}
+        return json.dumps(catalog, indent=2, ensure_ascii=False) + "\n"
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{Value, json};
 
 use crate::{
-    Gateway,
+    Gateway, SearchLimits,
     http::{Failure, Result},
 };
 
@@ -58,6 +58,26 @@ impl Gateway {
     /// Execute one already authorized, schema-validated remote operation.
     /// Outside content is returned verbatim with its origin for the agent to delimit.
     pub fn execute(&mut self, name: &str, args: &Value, cancel: &AtomicBool) -> Value {
+        self.execute_inner(name, args, cancel, &mut SearchLimits::default())
+    }
+
+    /// Restrict optional searches after a failed page read. Disabled tools stay disabled.
+    pub fn read_with_search_limits(
+        &mut self,
+        args: &Value,
+        cancel: &AtomicBool,
+        searches: &mut SearchLimits,
+    ) -> Value {
+        self.execute_inner("web_read", args, cancel, searches)
+    }
+
+    fn execute_inner(
+        &mut self,
+        name: &str,
+        args: &Value,
+        cancel: &AtomicBool,
+        searches: &mut SearchLimits,
+    ) -> Value {
         let origin = if name.starts_with("spotify_") {
             "spotify"
         } else if name.starts_with("web_") || name.starts_with("reddit_") {
@@ -86,7 +106,7 @@ impl Gateway {
         } else {
             match name {
                 "web_search" | "web_read" | "reddit_search" | "reddit_read" => {
-                    self.lookup(name, args, cancel)
+                    self.lookup(name, args, cancel, searches)
                 }
                 "workspace_list" | "workspace_read" | "workspace_write" | "workspace_delete"
                 | "artifact_create" | "artifact_update" | "artifact_list" | "artifact_delete" => {

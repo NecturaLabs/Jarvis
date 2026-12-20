@@ -14,7 +14,39 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   scratch folder (`[client] temp_dir`, `JARVIS_TMPDIR`, or `TMPDIR`) for commands and saved
   tool outputs; Web saves cleared tool outputs under the workspace's `.tmp/tool-results/` for
   `read_file`.
-
+- Web reports when it inspected files without recording an edit. A
+  failed save no longer counts as a successful change. An incomplete
+  request to read a file counts only if the read ran.
+- Web asks for security guidance alongside the design or coding guide
+  when a task involves credentials or access control. This also applies
+  to plans, short explanations and read-only reviews. Web asks for both
+  guides in one step before starting the work.
+- In one-shot Ask and Auto-accept edits, the native CLI checks whether
+  you explicitly requested a project file for a personal preference.
+- Web can answer a question directly on the first turn. It still offers
+  all the tools allowed for that profile.
+- A request to build a site no longer includes a separate saved artifact
+  by default. The native CLI stops retrying after three consecutive
+  batches of invalid or duplicate calls that never started. A successful
+  guide read resets the count.
+- Web and the native CLI pause a search tool after three failures in a row.
+  New instructions reset the count. Other permitted sources stay available.
+- Web asks once for a correction if the model returns a malformed answer
+  without taking any other action.
+- Before an automatic file edit in one-shot Ask or Auto-accept edits, the
+  native CLI checks whether you asked for a change. Web checks the project
+  folder against your request and relevant earlier instructions. A continued
+  task keeps its folder even when you refer to it indirectly.
+- Web and the native CLI describe which guides apply together. In trusted
+  projects the CLI can request a guide on the first turn. Both existing
+  permission settings still apply.
+- Both clients recognize browser challenges and distinguish snippets from
+  opened pages. Jarvis can report which parts of a study it read.
+- Both clients flag edits that would insert a whole file into a fragment.
+  Web distinguishes invalid edits from permission refusals. The CLI can
+  reread a changed file, retry an edit that never started and check its
+  result. At the end of a saved turn it invalidates checks if the project
+  revision changed.
 - Jarvis Web and the CLI now include security guidance for coding and reviews.
   The CLI explains when to load each available tool group and project guide.
 

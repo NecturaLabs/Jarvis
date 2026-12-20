@@ -401,7 +401,17 @@ impl Local {
         true
     }
 
-    fn simple(&self, script: &str) -> Option<Stage> {
+    /// Use the same validated command and operands as dispatch, without executing it.
+    pub fn automatic_file_command(&self, args: &Value) -> bool {
+        self.mode == Mode::Auto
+            && args["mode"] != "check"
+            && args["command"]
+                .as_str()
+                .and_then(|script| self.simple(script))
+                .is_some_and(|(_, writes)| writes)
+    }
+
+    fn simple(&self, script: &str) -> Option<(Stage, bool)> {
         if self.editor
             || !script
                 .bytes()
@@ -451,14 +461,14 @@ impl Local {
             }
             let mut argv = vec![path.to_str()?.into()];
             argv.extend(args.into_iter().map(String::from));
-            Some(Stage::Direct(argv))
+            Some((Stage::Direct(argv), write))
         }
         #[cfg(windows)]
         {
             if !args.iter().all(|arg| arg.split('/').all(trust::valid_name)) {
                 return None;
             }
-            Some(Stage::Shell(script.into()))
+            Some((Stage::Shell(script.into()), write))
         }
     }
 
@@ -483,7 +493,8 @@ impl Local {
             ));
         }
         let private = !check && credential_input(script);
-        let needs_preview = !self.mode.automatic() && !self.commands;
+        let needs_preview =
+            !self.mode.automatic() && (!self.commands || self.turn.review_automatic);
         if (check || self.editor || needs_preview) && credential_input(script) {
             return Err(Error::blocked(
                 "credential_input",
@@ -499,12 +510,15 @@ impl Local {
             )?;
         }
         let mut simple = false;
-        if !self.mode.automatic() && !self.commands {
-            if !check && let Some(stage) = self.simple(script) {
+        if needs_preview {
+            let mut review_write = false;
+            if !check && let Some((stage, writes)) = self.simple(script) {
                 stages = vec![stage];
                 simple = true;
-            } else {
-                let choices = if self.editor {
+                review_write = writes && self.turn.review_automatic;
+            }
+            if !simple || review_write {
+                let choices = if self.editor || self.turn.review_automatic {
                     vec!["once", "deny"]
                 } else {
                     vec!["once", "session", "deny"]
@@ -513,9 +527,12 @@ impl Local {
                     json!({"kind":"command","text":format!("Run local {mode} {script:?} outside a sandbox?"),"mode":mode,"command":script,"choices":choices}),
                 );
                 self.check(cancel)?;
-                if answer == "session" && !self.editor {
+                if answer == "session" && !self.editor && !self.turn.review_automatic {
                     self.commands = true;
                 } else if answer != "once" {
+                    if review_write {
+                        self.turn.edit_denied = true;
+                    }
                     if check {
                         self.journal.blocked(&key)?;
                     }
@@ -537,7 +554,7 @@ impl Local {
             return Err(e);
         }
         if simple {
-            let Some(stage) = self.simple(script) else {
+            let Some((stage, _)) = self.simple(script) else {
                 self.journal.finish("withheld", &[], false)?;
                 return Err(Error::stale());
             };

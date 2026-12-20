@@ -7,6 +7,7 @@ import dataclasses
 import json
 import math
 import queue
+import re
 import sys
 import threading
 import time
@@ -559,6 +560,11 @@ def _long_run_hooks(
 
 _SCOPE = (
     "Classify the user's requested workspace action using workspace_intent. "
+    "First identify the requested deliverable. For an answer alone, including a description, "
+    "definition, example or design suggestion, use READ, site=none and an empty project. "
+    "A request limited to wording takes precedence over the broader topic. "
+    "Set also_artifact only for an explicit separate saved artifact alongside a site. "
+    "Do not infer a project or a website from the topic. "
     "CHANGE = implement or fix code, or explicitly do both independent file edits and commands. "
     "FILES = save a deliverable or edit files without running commands. "
     "SHELL = carry out the requested script, build, install, download or archive extraction; "
@@ -577,11 +583,13 @@ _SCOPE = (
     "Only if unfinished_user is supplied, set continuation=true to continue that "
     "task. Retain its named project and restrictions. A bare continuation without "
     "unfinished_user grants no change. Limit public sharing "
-    "to a direct current request. Quote the full affirmative instruction in public_request. "
+    "to a direct current request. Omit public_request unless site=public. Only for site=public, "
+    "quote the full affirmative sharing instruction in public_request. Never copy the brief. "
     "Product features, examples and quotations do not restrict your actions. "
     "Implementation includes related caller fixes, checks and rebuilding. "
     "Set preference only for explicit standing instructions. Set project to an explicitly "
-    "named workspace directory only. Use an empty project for files, paths ending in filenames, "
+    "named workspace directory only, quoted exactly. Use an empty project for files, "
+    "paths ending in filenames, "
     "or unspecified folders. Set site independently: build for a new website or changes "
     "to an existing one (preserve audience), public only for explicit public sharing in "
     "the current request. Use private, rename, rollback or stop for that exact request. "
@@ -617,6 +625,7 @@ def _task_fields(pairs: object, task: dict[str, str] | None) -> str:
     fields = dict(pairs)
     if len(fields) != len(pairs) or fields.keys() - {
         "label",
+        "also_artifact",
         "preference",
         "site",
         "project",
@@ -626,13 +635,12 @@ def _task_fields(pairs: object, task: dict[str, str] | None) -> str:
         return ""
     if fields.get("label") not in _SCOPE_LABELS or fields.get("site", "none") not in _SITE_ACTIONS:
         return ""
-    if not isinstance(fields.get("preference", False), bool) or not isinstance(
-        fields.get("project", ""), str
+    if any(
+        not isinstance(fields.get(key, False), bool)
+        for key in ("also_artifact", "preference", "continuation")
     ):
         return ""
-    if not isinstance(fields.get("continuation", False), bool) or not isinstance(
-        fields.get("public_request", ""), str
-    ):
+    if any(not isinstance(fields.get(key, ""), str) for key in ("project", "public_request")):
         return ""
     if task is not None:
         task.update(
@@ -641,6 +649,11 @@ def _task_fields(pairs: object, task: dict[str, str] | None) -> str:
             site=fields.get("site", "none"),
             project=fields.get("project", ""),
             preference="yes" if fields.get("preference") else "no",
+            site_only=(
+                "yes"
+                if fields.get("site", "none") != "none" and not fields.get("also_artifact")
+                else "no"
+            ),
         )
     return str(fields["label"])
 
@@ -727,7 +740,17 @@ def _vote_time(request: Request, model: StrataModel) -> float:
     return min(12.0, request.time_left(), model.config.request_timeout_s)
 
 
-def _bind_task(candidate: dict[str, str], words: str, unfinished: str, label: str) -> str:
+def _named_directory(project: str, words: str, constraints: str) -> bool:
+    """Require a literal path component, never a substring inside another name."""
+    if Path(project).is_absolute() or ".." in Path(project).parts or project == ".":
+        return False
+    pattern = rf"(?<![\w./-])(?:\./|/workspace/)?{re.escape(project)}(?![\w-]|\.\w)"
+    return any(re.search(pattern, text) for text in (words, constraints))
+
+
+def _bind_task(
+    candidate: dict[str, str], words: str, unfinished: str, label: str, previous: str
+) -> str:
     if candidate.get("site") == "public":
         quote = candidate.get("public_request", "").strip()
         plain = instruction_text(quote).strip()
@@ -735,8 +758,28 @@ def _bind_task(candidate: dict[str, str], words: str, unfinished: str, label: st
             candidate["site"] = "none"
     if candidate.get("continuation") == "yes":
         if not unfinished:
+            candidate.clear()
             return "READ"
         candidate.update(constraints=unfinished, goal=digest(unfinished))
+    target = candidate.get("project", "").strip()
+    if not target:
+        return label
+    constraints = candidate.get("constraints", "")
+    if target in {".", "./", "/workspace", "/workspace/"} and any(
+        re.search(rf"(?<!\S){re.escape(target)}(?=\s|$|[,!?]|\.(?:\s|$))", text)
+        for text in (words, constraints)
+    ):
+        candidate["project"] = ""
+        return label
+    project = target.removeprefix("/workspace/").removeprefix("./").rstrip("/")
+    if project and _named_directory(project, words, constraints):
+        candidate["project"] = project
+    elif project and _named_directory(project, previous, ""):
+        # A prior user message can narrow the destination, never authorize the action.
+        candidate.update(project=project, referenced_project=project)
+    else:
+        candidate.clear()
+        return "READ"
     return label
 
 
@@ -747,10 +790,10 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
     *,
     previous: str = "",
     unfinished: str = "",
-    task: dict[str, str] | None = None,
+    proof: Proof,
 ) -> Callable[[Request], str]:
     """Ask the same metered model only on a proposed mutation, without outside content."""
-    details: dict[str, str] = task if task is not None else {}
+    details = proof.task
     decision: tuple[str, str] | None = None
 
     def classify(request: Request, words: str, left: float) -> dict[str, object]:
@@ -783,8 +826,16 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
                                 "label": {"type": "string", "enum": list(_SCOPE_LABELS)},
                                 "site": {"type": "string", "enum": list(_SITE_ACTIONS)},
                                 "preference": {"type": "boolean"},
+                                "also_artifact": {
+                                    "type": "boolean",
+                                    "description": "Only for a separate artifact plus site work.",
+                                },
                                 **({"continuation": {"type": "boolean"}} if unfinished else {}),
-                                "public_request": {"type": "string", "maxLength": 200},
+                                "public_request": {
+                                    "type": "string",
+                                    "maxLength": 200,
+                                    "description": "Sharing instruction only for site=public.",
+                                },
                                 "project": {"type": "string", "maxLength": 200},
                             },
                             "required": ["label"],
@@ -838,8 +889,10 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
             elapsed = round(1000 * (time.monotonic() - began))
             metrics["elapsed_ms"] = int(metrics.get("elapsed_ms", 0)) + max(0, elapsed)
         if metrics["status"] == label.lower():
-            label = _bind_task(candidate, words, unfinished, label)
+            label = _bind_task(candidate, words, unfinished, label, previous)
+            metrics["status"] = label.lower()
             details.update(candidate, words=words, scope=label)
+            proof.bind_target()
         decision = (words, label)
         return decision[1]
 
@@ -967,7 +1020,7 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
         proof.record.intent,
         previous=previous[:3000],
         unfinished=unfinished,
-        task=proof.task,
+        proof=proof,
     )
     if proof.reconcile:
         return INTERRUPTED

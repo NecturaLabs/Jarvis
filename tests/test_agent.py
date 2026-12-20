@@ -7170,3 +7170,28 @@ def test_downward_calibration_expands_budget_with_safety_floor() -> None:
     agent.handle("hi", NO_HOOKS)
 
     assert agent.context_use().memory_budget > before * 1.2
+
+
+@pytest.mark.parametrize(
+    ("web", "present", "denied", "required"),
+    [
+        (True, True, False, False),
+        (True, False, False, True),
+        (True, True, True, True),
+        (False, True, False, True),
+    ],
+)
+def test_first_plain_reply_is_optional_only_for_an_allowed_web_answer(
+    web: bool, present: bool, denied: bool, required: bool
+) -> None:
+    model = ScriptedModel([_say("Venus.")])
+    ops = [*calc_operations()]
+    if present:
+        ops.append(no_action_operation())
+    registry = Registry(ops)
+    if web:
+        registry.web_root = "/workspace"
+    classes = {"no_action": "deny"} if denied else {}
+    agent = Agent(model, registry, "system", AuditLog(None), classes)
+    agent.handle("Name the second planet.", NO_HOOKS)
+    assert model.required == [required]

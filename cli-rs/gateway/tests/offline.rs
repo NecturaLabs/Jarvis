@@ -839,6 +839,7 @@ fn research_filters_scope_and_spotify_uses_the_account_route() {
     let page=g.execute("web_read",&json!({"url":"https://example.org/product/news/update/11/private-slug?private=1#x","find":"private"}),&RUN);
     assert_eq!(page["ok"], true);
     assert!(page["text"].as_str().unwrap().contains("Correct"));
+    assert_eq!(page["snippets_only"], true);
     assert!(!page["text"].as_str().unwrap().contains("Wrong"));
     let thread = json!({"url":"https://old.reddit.com/r/Coffee/comments/abc/private?x=2"});
     let snippets = g.execute("web_read", &thread, &RUN);
@@ -1350,6 +1351,23 @@ fn chat_websocket_reuses_connection_compresses_large_requests_and_cancels_in_ban
         .unwrap();
     assert_eq!(r3["choices"][0]["message"]["content"], "recovered");
     peer.join().unwrap();
+}
+
+#[test]
+fn a_challenge_is_not_a_page_or_an_instruction_to_search_again() {
+    let (server, worker) = serve(1, |_, request, stream| {
+        assert!(request.route.ends_with("/web/read"));
+        reply(
+            stream,
+            json!({"ok":false,"reason":"challenge","text":"Page unavailable. Use another source."}),
+        );
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let result = g.execute("web_read", &json!({"url":"https://example.org/news"}), &RUN);
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["reason"], "challenge");
+    assert!(result.get("reference").is_none());
+    worker.join().unwrap();
 }
 
 #[test]

@@ -14,6 +14,7 @@ from jarvis.web.page import NoTextError, PageError
 from jarvis.web.reddit import reddit_thread
 from jarvis_host.app import web_ops
 from jarvis_host.web.arctic import RedditBusyError, RedditUnavailableError
+from jarvis_host.web.ops import ChallengeError
 from jarvis_host.web.searxng import SearchUnavailableError
 
 if TYPE_CHECKING:
@@ -54,6 +55,7 @@ class ResearchGateway:
         # Every request has its own result list. The client follows links by full URL or post ID.
         settings = self.research.model_copy(update={"read_ahead": 0, "read_first": 0})
         web = web_ops(Config(research=settings))
+        web.check_sources = True
         op = next(item for item in web.operations() if item.name == name)
         try:
             raw = exchange.read_json(max_bytes=_MAX_BODY)
@@ -75,6 +77,9 @@ class ResearchGateway:
                 {
                     "ok": False,
                     "text": _reason(exc),
+                    **(
+                        {"reason": "challenge"} if isinstance(exc.__cause__, ChallengeError) else {}
+                    ),
                 },
             )
             return
@@ -96,6 +101,8 @@ def _reason(exc: Exception) -> str:
 
 
 def _page_reason(cause: BaseException | None) -> str:
+    if isinstance(cause, ChallengeError):
+        return "A browser challenge replaced this page. It was not read. Use another source."
     if isinstance(cause, NoTextError):
         return "This page has no readable text. Try another source."
     if isinstance(cause, PageError):

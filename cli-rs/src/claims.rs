@@ -28,7 +28,10 @@ impl Guard {
         let Some(spec) = crate::tools::lookup(name) else {
             return;
         };
-        if matches!(name, "no_action" | "todo_write" | "use_tools") {
+        if matches!(
+            name,
+            "no_action" | "todo_write" | "use_tools" | "read_guide"
+        ) {
             return;
         }
         let ok = result["ok"] == true
@@ -529,6 +532,19 @@ fn describes_prior_work(words: &str) -> bool {
 mod tests {
     use super::Guard;
     use serde_json::json;
+
+    #[test]
+    fn guidance_alone_cannot_support_a_completion_lead() {
+        let mut guard = Guard::default();
+        guard.observe(
+            "read_guide",
+            &json!({"id":"project_repair"}),
+            &json!({"ok":true}),
+        );
+        assert!(guard.review("Done. Here are the next steps.").is_err());
+        assert!(guard.preview("Done. Here are the next steps.").is_none());
+        assert!(guard.review("I still need to inspect the project.").is_ok());
+    }
 
     #[test]
     fn failed_check_cannot_confirm_a_verified_claim() {

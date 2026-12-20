@@ -170,12 +170,25 @@ Use `jarvis --read-only` for planning or review. This also works with `-p` and
 `jarvis acp --read-only`. The agent can inspect trusted project files but cannot
 write them, launch commands or previews, or change a remote workspace.
 
-The client lists optional groups in `use_tools`. In a project session it can load
-`guides` and call `read_guide` for a focused repair, frontend design, a rendered UI
-audit, linting, documentation or security guidance. Before working on permissions,
-secrets, untrusted input, file handling or network access, Jarvis is prompted to
-read `security_guidance`. The guide also works in read-only reviews. It ships
-inside the CLI and needs no host plugins or external review service.
+The native client offers `read_guide` from the first request with trusted
+project access. Denying either `read_guide` or `use_tools` hides the reader
+and its instructions. The remaining optional groups still use `use_tools`.
+A guide can inform a read-only plan even if a command or preview it describes
+is unavailable. Reading a guide grants no access to those tools.
+
+Jarvis can combine guides for repairs, design, rendered UI checks, linting,
+documentation and security. A repair to an upload handler calls for both
+`project_repair` and `security_guidance`. Editing a file alone does not imply
+a change to file handling. The client checks each call independently.
+Reading a guide supplies instructions and cannot prove a change happened.
+If the conversation loses or shortens a guide page, the client allows one
+reread of that page. File writes and other actions keep their duplicate checks.
+
+If a file changes after inspection, the CLI lets Jarvis read its current
+contents before proposing the edit again. A refusal or an uncertain outcome
+does not qualify for this retry. A successful edit allows a new read for
+verification. A later file change invalidates checks that covered the old
+revision.
 
 The linting guide starts with the project's
 own scripts and installed tools for formatting, linting, type checking and tests.
@@ -203,6 +216,31 @@ edits Jarvis reads the current text or shows a diff for review. An exact edit
 needs a unique fragment. In Auto-accept edits and both YOLO modes, a match
 that spans the entire file follows the replacement rules. If a file changes during
 approval, read it again.
+
+A one-shot Ask request can create, append or make an exact edit without
+an interactive prompt. In that mode and in Auto-accept edits, the first
+valid `write_file` proposal triggers a short check with the same model.
+This also applies to simple file commands that Auto-accept edits would
+run automatically. The check counts toward model usage. It uses the current
+request and steering messages. A new steer invalidates its answer.
+When you supply both a prompt and piped input, only the prompt goes to
+the check. Name target files in the prompt because the CLI treats the pipe
+as outside data. With no prompt, the pipe supplies the request.
+
+A request to remember a personal preference applies to the conversation.
+The native CLI has no tool to save it as an account preference. The edit
+check distinguishes this request from one to write a project file.
+If the check cannot confirm an edit, one-shot Ask blocks the proposed change.
+Interactive Auto-accept edits asks you to review the exact diff or command.
+All access and revision checks still apply. Use `--read-only` to exclude
+edits, service changes and commands.
+
+After three consecutive batches of invalid or duplicate calls that never
+started, Jarvis reports what remains. A successful guide read resets the
+count, as does steering. After three failed searches through the same
+tool without a success in between, Jarvis stops using it until your next
+instruction. This includes searches made when a page has no readable text.
+An empty result counts as a success. Other permitted tools stay available.
 
 In Ask, whole-file replacement requires a reason and diff review. Auto-accept
 edits can replace a file after a complete current read. Both YOLO modes can

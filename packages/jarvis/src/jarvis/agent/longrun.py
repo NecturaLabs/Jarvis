@@ -641,6 +641,8 @@ class AgentLongRun(AgentUsage):
             self._audit.record("request_compacting", before=used)
         summary, dropped, asked = self._summarise(turn, folded)
         turn.summary = summary
+        for message in folded:
+            self._release_guide(turn, message)
         newest = [m for m in turn.messages[tail:] if not _is_note(m)]
         note = self._work_note(
             turn, summary, dropped=sum(1 for m in folded if m.get("tool_calls")) if dropped else 0
@@ -745,6 +747,13 @@ class AgentLongRun(AgentUsage):
             used = self._refit_history(turn, used, limit)
         turn.estimate = used
 
+    @staticmethod
+    def _release_guide(turn: TurnState, message: dict[str, Any]) -> None:
+        """Allow one fresh read per evicted Web guide page. Never release an action."""
+        if digest := turn.guide_pages.pop(id(message), None):
+            turn.evicted_guides.add(digest)
+            turn.seen.discard(digest)
+
     def _clear_results(self, turn: TurnState, stop: int, used: int, limit: int) -> int:
         """Clear the oldest tool results before message `stop` until the call fits; return its size.
 
@@ -765,6 +774,7 @@ class AgentLongRun(AgentUsage):
             )
             if replacement is None:
                 continue
+            self._release_guide(turn, message)
             message["content"] = replacement
             used -= tokens(text) - tokens(replacement)
             self._audit.record("result_cleared", chars=len(text))

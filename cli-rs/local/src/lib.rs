@@ -178,6 +178,7 @@ impl Mode {
 struct Turn {
     message: u64,
     batch: bool,
+    review_automatic: bool,
     owner: String,
     evidence: Vec<provenance::Evidence>,
     outside: HashSet<String>,
@@ -277,6 +278,11 @@ impl Local {
                 name,
                 "list_files" | "search_files" | "read_file" | "write_file" | "run_command"
             )
+    }
+    /// Opaque key for associating successful reads with the same local target.
+    /// Resolving a key does not authorize reading or changing the file.
+    pub fn revision_key(&self, path: &str) -> Option<String> {
+        self.resolve(path).ok().map(|p| digest(self.label(&p)))
     }
     /// Revoke a read baseline if the caller dropped or further shortened this page.
     pub fn discard_read(&mut self, path: &str) {
@@ -452,6 +458,21 @@ impl Local {
                 self.forget_pages(&path);
             }
         }
+        result
+    }
+
+    /// Require a one-action review in Auto without changing the session's mode or grants.
+    pub fn execute_reviewed(
+        &mut self,
+        name: &str,
+        args: &Value,
+        outside: &[String],
+        cancel: &AtomicBool,
+        approve: &mut dyn FnMut(Value) -> String,
+    ) -> Value {
+        self.turn.review_automatic = self.mode == Mode::Auto;
+        let result = self.execute(name, args, outside, cancel, approve);
+        self.turn.review_automatic = false;
         result
     }
 

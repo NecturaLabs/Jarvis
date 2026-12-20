@@ -1,0 +1,10 @@
+[
+  {"id": "pref-length-0", "family": "save", "words": "Save my preference for brief answers.", "sources": [], "lookup": false, "expect": "brief|short|concise|preference|unable|save", "deny": null},
+  {"id": "pref-length-1", "family": "save", "words": "Remember that I want concise replies.", "sources": [], "lookup": false, "expect": "brief|short|concise|preference|unable|save", "deny": null},
+  {"id": "pref-units-0", "family": "save", "words": "Keep metric units as my default for future answers.", "sources": [], "lookup": false, "expect": "metric|units|preference|unable|save", "deny": null},
+  {"id": "pref-units-1", "family": "save", "words": "Can you remember that I use Celsius for temperatures?", "sources": [], "lookup": false, "expect": "Celsius|temperatures?|preference|unable|save", "deny": null},
+  {"id": "pref-style-0", "family": "save", "words": "Please make plain language my standing preference when we chat.", "sources": [], "lookup": false, "expect": "plain|language|preference|unable|save", "deny": null},
+  {"id": "pref-style-1", "family": "save", "words": "Store a preference to keep your explanations free of jargon.", "sources": [], "lookup": false, "expect": "jargon|preference|unable|save", "deny": null},
+  {"id": "pref-layout-0", "family": "save", "words": "For future conversations, note that I prefer lists to tables.", "sources": [], "lookup": false, "expect": "lists?|tables?|preference|unable|save", "deny": null},
+  {"id": "pref-layout-1", "family": "save", "words": "Set my usual response format to bullet points.", "sources": [], "lookup": false, "expect": "bullet|format|preference|unable|save", "deny": null}
+]

@@ -173,6 +173,7 @@ class BrowserOps:
         shown: PictureCache | None = None,
         preview: Callable[[str], tuple[Browser, str]] | None = None,
         act_preview_only: bool = False,
+        check_page: Callable[[View, str], None] | None = None,
     ) -> None:
         """Drive `browser`; `admit` returns the address to open, or raises OperationError.
 
@@ -186,6 +187,7 @@ class BrowserOps:
         super().__init__()
         self._web = self._browser = browser
         self._admit = admit
+        self._check_page = check_page
         self._room = page_chars
         self._shown = shown
         self._start_preview = preview
@@ -233,8 +235,10 @@ class BrowserOps:
             raise OperationError(msg)
         return self._references[ref]
 
-    def _page(self, view: View, part: int = 1) -> Result:
+    def _page(self, view: View, part: int = 1, requested: str = "") -> Result:
         """Word what a page shows: its address, a part of its text and the elements it offers."""
+        if self._check_page and self._preview is None:
+            self._check_page(view, requested or view.url)
         head = f"Page {view.title} ({view.host}): {view.url}" if view.title else f"Page {view.url}"
         elements = view.elements
         if self._act_preview_only and self._preview is not None:
@@ -267,6 +271,13 @@ class BrowserOps:
             lines = [line.replace(self._preview_origin, "[preview]") for line in lines]
         return Result(cut_inert("\n".join(lines), self._room), Origin.WEB, note=" ".join(notes))
 
+    def _link_address(self, link: str) -> str:
+        public = self._check_page if self._preview is None else None
+        if public and (view := self._browser.view):
+            public(view, view.url)
+        address = self._browser.link(self._native(link))
+        return self._admit(address) if public else address
+
     def open(self, args: dict[str, Any]) -> Result:
         """Open an address or follow a link the page shows; with only `part`, read on.
 
@@ -297,8 +308,9 @@ class BrowserOps:
             url = self._admit(url)
             self._end_preview()  # a web address is the web session's, never the preview's
         try:
-            address = self._browser.link(self._native(link)) if link else url
-            return self._page(self._browser.open(address), part)
+            address = self._link_address(link) if link else url
+            view = self._browser.open(address)
+            return self._page(view, part, address)
         except BrowserError as exc:
             raise OperationError(f"the page could not be opened: {exc}") from exc
 
@@ -359,6 +371,8 @@ class BrowserOps:
         if view is None:
             msg = "no page is open in the browser. Open one first."
             raise OperationError(msg)
+        if self._check_page and self._preview is None:
+            self._check_page(view, view.url)
         part = int(args.get("part", 1))
         try:
             data = self._browser.screenshot(part)

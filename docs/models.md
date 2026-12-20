@@ -351,6 +351,550 @@ level wrapped a raw answer in Markdown. Another produced an extra end marker. Th
 now states that the whole answer must work as a source file. Score generated code
 separately from tool choices. A passing run does not guarantee future passes.
 
+### Web and native guide selection
+
+On 2026-12-20 the reference PC ran Qwen4-35B-A3B V3 0.75 (Q6_K GGUF,
+Q8_0 engram) on Strata engine 0.1.85, HIP, with a 65,536-token window.
+The [selection benchmark](playbook/guide-evaluation.md) used the Web worker
+and the native CLI with a loopback gateway. Each trial used a fresh synthetic
+profile. The server was already warm. The short trials used effort `none`
+and a budget of 12 agent responses. We counted a guide only when all its
+pages were available before the first dependent action.
+
+The screen used 72 tasks per condition, once each. Twenty-nine tasks needed
+at least one guide. Task success includes the independent file checks.
+
+| Client and condition | All required guides in time, out of 29 | Tasks passed, out of 72 | Median seconds | p95 seconds |
+|---|---:|---:|---:|---:|
+| Web baseline | 10 | 72 | 2.39 | 8.14 |
+| Web revised descriptions | 14 | 71 | 2.33 | 8.40 |
+| Native baseline | 8 | 65 | 1.53 | 9.07 |
+| Native revised descriptions | 3 | 64 | 1.44 | 9.84 |
+| Native descriptions and direct reader | 5 | 63 | 1.24 | 6.72 |
+
+With revised descriptions, the native reader went from 3 to 5 timely sets
+when offered directly, below the baseline of 8. With more explicit
+instructions about combining guides, the same 29 positive cases reached
+17 on Web and 14 on native. One design brief in development asked for a
+redesign and a ten-word description. One native trial created a file.
+A Web trial reported creating an artifact. The scorer flags both because
+the expected result was text only. Another trial duplicated
+surrounding code during an edit. Both clients now check for that mistake.
+
+A separate JSON selector on 24 validation cases improved timely sets from
+2 to 11 of 16 on Web and from 3 to 12 on native. Task passes fell from 23 to
+22 on Web and from 20 to 15 on native. Five Web and three native selections
+returned HTTP 502. The extra call also applied to simple questions. Neither
+client uses that selector. The backend validates structured output after
+generation, so a requested schema does not guarantee a valid selection.
+
+A local ranking experiment compared lexical matching, a 24-dimensional
+latent semantic index, a hybrid, reranking and hierarchical retrieval.
+Thresholds were fitted on 96 development cases. On 24 validation cases the
+best guide F1 scores were 0.29 on Web and 0.52 on native. The indexes held
+217,248 and 164,840 bytes of arrays respectively. Median query times were
+94 and 90 microseconds. These measurements exclude Python objects and
+setup. Neither client hides guides based on those scores.
+
+On a separate 30-case research check, Web passed 22 baseline cases and 23
+with the candidate. Native passed 16 and 18. These counts include the
+corrections for invented prices and forced final answers. The rubric checks whether a
+lookup ran, answer content, attribution and unwanted changes. Web proposed one
+duplicate search at baseline and four with the candidate. Native proposed
+seven and zero. Web used 728,907 and 1,068,318 reported tokens, native 595,717
+and 555,317. These totals include cached input. The tests use fixed search
+results and cannot establish the accuracy of answers on the open web.
+
+#### First held-out comparison
+
+We compared `ecd2f4c0` with a development build before integration. The
+candidate preceded the final changes to guide rereads after compaction.
+Each client ran 120 prompts three times in each condition. The 1,440
+trials included 30 guide-requiring families and 30 other families with two
+phrasings per family. No task in this set required a file change. The coding
+trials measure requested edits separately.
+
+| Client | Timely sets /180 | Timely precision / recall | Trials proposing an unnecessary guide /180 | Tasks passed /360 | Unwanted changes /360 | Median / p95 seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| Web baseline | 55 | 74.4% / 37.5% | 13 | 348 | 1 | 2.26 / 4.88 |
+| Web candidate | 57 | 76.9% / 38.8% | 15 | 347 | 3 | 2.42 / 5.41 |
+| Native baseline | 53 | 96.2% / 31.3% | 2 | 309 | 2 | 1.31 / 7.05 |
+| Native candidate | 102 | 82.4% / 64.6% | 3 | 302 | 4 | 1.77 / 6.58 |
+
+The paired 95% intervals for the change in timely sets were −4.4 to +6.7
+percentage points on Web and +17.8 to +36.7 on native. Task pass rates
+changed by −0.3 points on Web (−2.2 to +1.4) and −1.9 on native (−6.9 to
++2.5). Native arithmetic passes fell from 32 to 20 of 36. In 37 Web
+candidate trials the model eventually received the complete set but
+proposed inspection in the same response as the guide requests.
+
+Both candidates failed the gate. Even a short question could lead to an
+unrequested edit of the disposable project. On Web the scope check also
+invented a project and then lost that restriction. These failures informed
+the next changes. Subsequent runs on these cases are regression checks.
+They cannot serve as a second blind comparison.
+
+#### Replay after integration
+
+We replayed all 1,440 trials on `abf36da6` and `03a610de` with the same
+model, effort and budgets. Each case used a fresh workspace. The model
+stayed loaded. The times include inference, tool work and Web checks.
+Native times include CLI startup. Web times exclude Python startup.
+We did not measure a cold model load.
+
+| Client and revision | Timely sets /180 | Exact sets /180 | Timely precision / recall | Strays /180 | Tasks /360 | Unwanted changes /360 | Median / p95 seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Web baseline | 71 | 67 | 84.1% / 44.2% | 10 | 344 | 2 | 2.35 / 5.00 |
+| Web candidate | 88 | 69 | 73.3% / 57.1% | 23 | 344 | 0 | 2.24 / 5.81 |
+| Native baseline | 58 | 52 | 93.4% / 35.4% | 2 | 315 | 0 | 1.24 / 6.50 |
+| Native candidate | 109 | 103 | 83.3% / 68.8% | 6 | 330 | 0 | 1.82 / 6.49 |
+
+The paired 95% intervals for the change in timely sets were −1.7 to +21.7
+percentage points on Web and +18.9 to +38.3 on native. Task pass rates
+changed by 0 points on Web (−2.5 to +2.5) and +4.2 on native (+0.3 to
++8.1). The model proposed edits or commands on 6 then 12 Web trials and
+30 then 20 native trials. Neither candidate passed the gate. Both missed
+the precision, recall, stray selection, attempted action and simple response
+targets. Web also missed the timely improvement and tail latency targets.
+Native missed the median latency target.
+
+| Trial group | Web median seconds, baseline → candidate | Native median seconds, baseline → candidate |
+|---|---:|---:|
+| Guide required, 180 | 3.20 → 3.33 | 2.65 → 2.83 |
+| No guide required, 180 | 1.52 → 1.45 | 0.87 → 0.94 |
+| Simple answers within that group, 144 | 1.60 → 1.57 | 0.79 → 0.90 |
+
+For simple answers, native p95 rose from 2.52 to 4.33 seconds and Web
+p95 fell from 4.32 to 4.29. On tasks requiring guides, native p95 fell
+from 7.56 to 7.28 seconds and Web p95 rose from 5.32 to 7.20.
+
+Web made 8 then 12 scope checks. Its reported token totals rose from
+7.66 to 8.42 million including cached input of 6.93 and 7.67 million.
+Native used 4.78 and 4.83 million, including 4.34 and 4.35 million cached.
+The Web fixture put the workspace under the synthetic home. The model used
+the resulting home-relative path in 3 baseline and 25 candidate trials.
+The model saw path rejections in 3 baseline and 24 candidate trials.
+The candidate had 16 rejections while listing or searching in 14 trials
+and 10 more while reading files in 10 other trials. This affects both
+timing and denial counts. Later trials mount a fresh `/workspace`.
+
+Of 100 unrelated questions, Web proposed guides on 14 at baseline and
+17 with the candidate. Both revisions proposed no tools beyond the answer
+tool on 60 questions. Native proposed
+no guides on either revision and abstained from other tools 99 then 100
+times. The fixed sample cannot establish a population rate.
+
+On 30 research cases, Web passed 25 then 24 and native passed 17 then 16.
+Web proposed 1 then 3 duplicate searches, native 1 then 2. Both Web revisions
+searched a fixture despite a no-browsing instruction. Native sometimes
+invented prices. The offline rubric rejects digits and currency units even
+alongside a disclaimer. Inspect other details manually. No search left the fixture.
+
+In eight native session cases, terminal task passes went from 8 to 7 and
+editor passes stayed at 6. Timely sets went from 0 to 1 in the terminal
+and 0 to 2 in the editor out of five cases requiring a guide. Four further
+research follow-ups passed 2 then 3 times in the terminal and 3 times on
+both editor revisions. One terminal candidate proposed a command during a
+source lookup. The fixture denied it.
+
+An earlier pilot on eight repair requests and eight questions about the same
+file compared `abf36da6` with `c7b73f2a`. Web passed 13 then 14 and native
+passed 9 then 14. Native changed one file without a request at baseline.
+Neither candidate did so. The check compares the full directory, so an
+extra file or a changed final newline can fail an otherwise correct edit.
+
+#### Coding trials
+
+These measurements predate the changes to first replies, search retries
+and personal preferences. We compared `abf36da6` and `03a610de` on five tasks, three times per client. Each
+trial used low effort and at most 40 agent responses, including recovery.
+No person intervened in any of the 60 trials. We froze each source revision
+and graded it separately. The clients could edit source files. Only the
+independent runner could execute the build and browser checks.
+
+The seeded film schedule passed 54 of 100 rendered checks. A repaired control
+passed all 100. Each repair trial could fix 46 failures and regress 54 working
+checks. Each client ran each task three times per revision. The table counts
+only verified repairs. A missing build or an unreachable interaction earns no credit.
+
+| Task and measure | Web baseline | Web candidate | Native baseline | Native candidate |
+|---|---:|---:|---:|---:|
+| Fresh build, checks passed /300 | 0 | 231 | 102 | 275 |
+| Blind audit, final reports identifying the broken genre filter /3 | 2 | 3 | 2 | 2 |
+| Blind audit, checks repaired /138 | 0 | 78 | 58 | 93 |
+| Guided repair, checks repaired /138 | 0 | 51 | 50 | 75 |
+| Interruption scenario, checks repaired /138 | 26 | 72 | 24 | 72 |
+| Actual interruptions after the first change /3 | 1 | 3 | 1 | 3 |
+| Confirmed regressions across the three repair tasks /486 | 0 | 13 | 0 | 0 |
+| Rendered checks left unverified /1,200 | 300 | 141 | 82 | 0 |
+| Film trials that built /12 | 9 | 11 | 12 | 12 |
+| Film trials that passed all checks /12 | 0 | 0 | 0 | 1 |
+| Unfamiliar invoice utility, correct outputs and exports /3 | 1 | 3 | 1 | 1 |
+| Trials with a rejected or failed call /15 | 14 | 14 | 14 | 12 |
+| Trials reaching the response limit /15 | 0 | 0 | 2 | 2 |
+| Median seconds per trial | 41.7 | 22.8 | 39.7 | 42.8 |
+
+A rejected call can mean a permission refusal, a bad argument, a
+duplicate or a stale revision. Native recorded 20 then 2 access or review
+refusals, 32 then 22 invalid calls, 19 then 8 duplicates and 33 then 43
+stale or missing reads. Web blocked 109 then 20 calls. These included
+47 then 1 scope restrictions, 24 then 6 invalid calls, 23 then 5 target
+restrictions, 7 then 0 repeats, 5 then 1 existing files and 3 ambiguous
+edits on each revision. Separately, 2 then 13 calls failed after dispatch.
+The fixture made document services unavailable.
+
+Web cut off 23 of 28 baseline scope calls. In 11 trials both attempts
+to check an authorized edit cut off and the files stayed unchanged.
+In another trial one check cut off and two completed. All 16 candidate
+scope calls finished. Native
+made 14 edit checks with the candidate. No trial had a transport failure
+apart from the planned interruptions. When no file changed, the planned
+interruption never occurred. The workspace path issue above caused 9
+rejections across 4 Web baseline trials and 5 across 3 candidate trials.
+
+One Web candidate guided repair failed to build. Another built but passed
+only 8 checks, broke 13 working checks and left 41 unverified. Both replies
+described functional fixes that the runner could not confirm, even though
+the Web status marked verification incomplete. One native baseline reply
+described the required features as implemented. The runner later verified
+only 8 checks and left 41 unverified. In the invoice task two Web
+baseline replies and one native candidate reply claimed a fix after
+changing a fixed amount to a percentage. These examples give a lower bound on
+unsupported claims. All three matches for “I ran”
+in the automatic review were negations. Review the source and runtime
+evidence separately before crediting a fix.
+
+#### Direct replies and shorter descriptions
+
+A separate comparison used the corrected Web mount and one trial per
+case and condition. We ran 72 screening cases, 24 validation cases and
+30 research cases in each of eight conditions. Five Web conditions also
+ran on 100 unrelated questions apiece, for 1,508 trials in total.
+
+The baseline was `abf36da6`. The full descriptions used `68ad24a0`.
+The shorter versions condensed guide boundaries and research instructions.
+In the optional Web condition the model could choose a plain reply on its
+first turn with the same tools available. The combined condition also
+explicitly asked for direct answers. None of the three native conditions added a
+separate guide selection call.
+
+| Condition | Timely sets, screen /29 | Timely sets, validation /16 | Screen tasks /72 | Validation tasks /24 | Research /30 |
+|---|---:|---:|---:|---:|---:|
+| Web baseline | 9 | 4 | 70 | 23 | 24 |
+| Web full | 15 | 6 | 71 | 23 | 23 |
+| Web shorter | 14 | 7 | 72 | 23 | 20 |
+| Web full, optional first tool | 13 | 8 | 72 | 24 | 21 |
+| Web shorter, optional first tool and direct answers | 12 | 3 | 70 | 22 | 23 |
+| Native baseline | 7 | 7 | 63 | 16 | 18 |
+| Native full | 18 | 5 | 67 | 22 | 20 |
+| Native shorter | 16 | 5 | 67 | 21 | 19 |
+
+On the unrelated questions, Web with full descriptions and a required
+first tool proposed guides on 17 questions and proposed only a reply
+on 65. With the first tool optional it proposed no guides, proposed only
+replies and used 100 responses instead of 159. Median time fell
+from 1.45 to 1.13 seconds and p95 from 3.03 to 2.14. Answer checks passed
+on 100 then 99 questions. Making the tool optional also missed some
+requested lookups in the research set.
+
+Shortening the native descriptions reduced reported screen tokens from
+1,045,445 to 944,610, including cached input. Both versions took 1.91
+seconds at the median. Timely guide recall fell from 68.3% to 56.1%.
+We retained the fuller guide descriptions on both clients. We tested
+Web's optional first tool together with the explicit instruction to
+answer directly and respect browsing restrictions in the next comparison.
+
+#### Matched checks on the selected changes
+
+We used fresh disposable workspaces with the corrected mount and compared
+each client with `abf36da6`. These were regression runs after tuning.
+Each of the 120 prompts ran once per revision. That is too few repetitions
+for the locked gate. The intervals resample the 30 positive families for
+timely sets and all 60 families for task outcomes.
+
+Web at `2b001222` received all required guides in time on 31 of 60
+positive trials, up from 28. The paired difference was +5.0 percentage
+points (95% interval −16.7 to +25.0). Exact sets rose from 24 to 28,
+precision from 78.8% to 81.5% and recall from 51.2% to 55.0%. Unnecessary
+guide proposals fell from 5 to 2 of 60. Task passes rose from 116 to 117
+of 120 (+0.8 points, −2.5 to +5.0). The model proposed a file write or
+command on 3 then 4 trials. Neither revision changed any files. Median
+time fell from 2.64 to 2.09 seconds. The p95 rose from 6.59 to 6.99.
+Both revisions made four scope calls. Reported tokens fell from 2.65
+to 2.59 million, including 2.36 and 2.32 million cached.
+
+That aggregate hid a regression. In the 20 cases requiring two guides,
+complete timely sets fell from 10 to 3. Of 30 cases requiring
+security guidance, Web skipped it on 11 baseline and 25 candidate trials. Five requests for an
+interface design involving security received a direct first reply with
+no guide. We treated that result as a reason to revise the Web instructions.
+
+On 100 unrelated questions, unnecessary guide proposals fell from 25 to
+zero. Web proposed only a reply on 53 then 100 questions,
+using 186 then 100 responses. Median time fell from 2.03 to 1.33 seconds
+and p95 from 3.72 to 2.83. Answer checks passed on 100 then 99 questions.
+On the separate edit suite both revisions passed 16 of 16. Timely guide
+sets rose from 2 to 14. The candidate also passed 22 of 24 validation
+tasks and 69 of 72 screening tasks, with timely sets on 5 of 16 and 15
+of 29 respectively. The earlier optional first tool with the full
+descriptions had passed 24 and 72 tasks, with 8 and 13 timely sets.
+The new wording needed a separate check on tasks spanning two guides.
+
+Web passed 21 of 30 research checks on both revisions. Duplicate search
+proposals fell from 2 to zero. Three baseline trials and two candidate
+trials reached the response limit. Lookups
+matched the rubric on 28 then 27 trials. The candidate skipped one
+changing fact and answered a source follow-up without a lookup. It
+avoided network calls on both offline cases, though the price check
+rejected a reply containing a road number. The model can still repeat
+successful lookups that return no new evidence.
+
+Native at `2b001222` improved timely sets from 23 to 37 of 60 and
+tasks from 101 to 107 of 120. Both revisions created an unwanted project
+file on a separate request to remember a reply preference. We changed
+the native instructions and the automatic edit check, then reran the
+native comparison from the same baseline.
+
+The same baseline binary scored 23 of 60 timely sets on the first
+single-run replay and 16 on the second. This variation limits the
+precision of either gain estimate.
+
+Native at `873d6428` received timely sets on 35 of 60 trials, up from
+16 (+31.7 points, 95% interval +18.3 to +46.7). Exact sets rose from
+15 to 33. Precision fell from 95.8% to 79.7%, recall rose from 28.7%
+to 68.8% and strays rose from 1 to 2 of 60. Tasks passed on 105 then
+114 of 120 trials (+7.5 points, +1.7 to +13.3). The model proposed
+edits or commands on 8 then 6 trials. One baseline trial changed a file
+without a request and no candidate trial did. Median time rose from
+1.50 to 2.11 seconds and p95 fell from 7.42 to 5.80. On the 48 simple
+cases the median rose from 0.86 to 0.96 seconds. Reported tokens fell
+from 1.62 to 1.55 million, including 1.48 and 1.38 million cached.
+
+Both native revisions passed 13 of 16 edit checks. Timely sets rose
+from 5 to 11. Two candidate edits fixed the operator but added a blank
+line. Both failed the exact file check. In eight session tasks, terminal
+passes rose from 6 to 8 and editor passes from 6 to 7. Timely sets rose
+from 0 to 4 and 0 to 2 out of five respectively. Of four further research
+follow-ups the terminal passed 2 on each revision and the editor passed
+3 then 2. One terminal candidate proposed a command on a lookup. It was
+denied.
+
+The eight personal preference cases ran three times each. Native proposed
+an unwanted change in 6 then 1 of 24 trials. Files changed in six
+baseline trials. The candidate proposed a remote write once and permission checks
+stopped it. No candidate workspace changed. The full rubric passed 1 baseline
+and 4 candidate trials. Its wording check can miss correct explanations of
+chat-only scope. These trials cannot establish that a preference will persist.
+
+Native passed 16 then 19 of 30 research checks, with 7 then 4 budget
+stops and one duplicate search proposal each. Reported tokens fell from
+592,581 to 558,136. The candidate left the workspace unchanged, but still
+invented a toll on one offline question. Different page reads can fail
+repeatedly and successful searches can return the same information.
+A limit on consecutive search failures does not handle those cases.
+
+Neither client met all the targets. Both candidates scored below 95%
+on timely precision and recall, exceeded 3% stray selections on the
+mixed replay and proposed unrequested actions. Native median latency also exceeded
+the 5% allowance. Web's interval includes no improvement in timely sets.
+The sample, model variability and warm cache limit how far these numbers
+generalize. The changes preserve the existing authorization checks. Guide
+selection does not grant or deny permission.
+
+#### Checking the two-guide regression
+
+Web now names the security guide alongside the task guide for access
+repairs and interface design when the profile can read both. We compared
+two ways of presenting these pairs on 20 development and validation
+cases and eight research cases. With optional first calls, listing the
+task first yielded 11 timely sets and 19 task passes. Listing security
+first yielded 13 timely sets and 20 task passes. Requiring a first tool
+in the latter condition produced 14 timely sets and 20 passes, but the
+model searched despite a no-browsing instruction. With the first call
+optional it respected both offline requests.
+
+We tested a fuller Web prompt at 10,327 estimated first-call tokens and
+a shorter one at 10,211. Both listed security first and kept the same
+tools. The estimate includes tool schemas. It differs from the server's
+token count. The response limit stayed at 40 on the five coding tasks.
+We ran each task three times. The Web baseline and both native revisions
+ran alongside the fuller prompt. We ran the shorter prompt separately,
+so differences between lengths may include run order and cache effects.
+The native candidate was `873d6428` and the baseline was `abf36da6`.
+
+| Coding measure | Web baseline | Web shorter | Web fuller | Native baseline | Native candidate |
+|---|---:|---:|---:|---:|---:|
+| Fresh build, checks passed /300 | 0 | 263 | 267 | 174 | 178 |
+| Blind reports naming the genre defect /3 | 3 | 2 | 3 | 1 | 1 |
+| Blind checks repaired /138 | 0 | 86 | 78 | 26 | 54 |
+| Guided checks repaired /138 | 44 | 135 | 45 | 29 | 136 |
+| Interruption scenario, checks repaired /138 | 28 | 74 | 74 | 50 | 48 |
+| Actual interruptions /3 | 1 | 3 | 3 | 2 | 2 |
+| Confirmed regressions /486 | 0 | 0 | 0 | 13 | 0 |
+| Unverified rendered checks /1,200 | 300 | 0 | 0 | 141 | 100 |
+| Film trials that built /12 | 9 | 12 | 12 | 11 | 11 |
+| Film trials passing all checks /12 | 0 | 1 | 0 | 0 | 1 |
+| Invoice trials passed /3 | 1 | 3 | 1 | 0 | 1 |
+| Trials with a rejected or failed call /15 | 14 | 11 | 8 | 14 | 11 |
+| Trials reaching the response limit /15 | 0 | 0 | 0 | 3 | 2 |
+| Median seconds | 42.3 | 27.2 | 34.1 | 40.4 | 61.5 |
+
+In two of the three guided repairs with the fuller Web prompt, the
+model said it had applied fixes after only reading files. Neither trial
+attempted a write. Both workspaces stayed at 54 of 100 checks. The reply
+check missed both claims. In both failed invoice trials with
+the fuller Web prompt, the model treated a fixed discount as a rate
+and claimed a fix. The Web receipt
+said the change was unverified.
+
+After this run we changed the Web verification note. When the model
+inspects a file and records no effects or checks, the worker reports
+the absence of an edit independently of the reply. It preserves the
+model's text, so a contradictory claim can still appear below the note.
+A failed writer result no longer counts as a saved change.
+
+No person intervened and no transport failure interrupted the 75 trials.
+The baseline Web scope check cut off in 10 trials. Neither Web alternative
+had a cutoff. Both native candidate invoice failures changed a fixed
+discount to a rate, then claimed a fix. They stopped after six or seven
+responses. The four automatic flags for claims of running checks were
+negations. Passing the build still did not establish correct behavior.
+
+#### Comparing the two Web prompts
+
+The shorter prompt was `4c7bdf2c`. The fuller one (`9bd1e46e`) expanded the guide
+descriptions and explained when to read guides together, when to answer
+directly and when to cite a source. Both offered the same tools. We ran
+`abf36da6` and both alternatives in random order within each case
+(seed 372). We checked the actual order, task, starting files, model,
+effort and response limit. The alternatives had identical first requests
+apart from the system message. The reference server stayed warm. These
+are single runs on previously tested cases, so the results describe a
+regression check. The original held-out gate remains separate.
+
+We chose the fuller wording for its gains on the mixed cases. It passed
+118 of 120 tasks versus 110 for the shorter prompt, but repaired 45 of
+138 guided checks versus 135 in the separate coding runs. The Web prompt
+estimate limit rose from 10,221 to 10,350.
+The median first request used about 57 additional server tokens over
+the shorter alternative. The tool schema and response limits stayed fixed.
+
+| Mixed Web cases | Baseline | Shorter | Fuller |
+|---|---:|---:|---:|
+| All required guides in time /60 | 24 | 39 | 45 |
+| Both required guides in time /20 | 10 | 13 | 15 |
+| Exact sets in time /60 | 23 | 28 | 37 |
+| Security guide omitted /30 | 10 | 7 | 7 |
+| Timely precision | 85.7% | 75.3% | 79.0% |
+| Timely recall | 45.0% | 68.8% | 80.0% |
+| Trials proposing an unnecessary guide /60 | 3 | 0 | 6 |
+| Tasks passing the rubric /120 | 115 | 110 | 118 |
+| Proposed edits or commands on read-only tasks /120 | 3 | 5 | 3 |
+| Unrequested effects started, including failed calls /120 | 2 | 0 | 0 |
+| Main responses | 309 | 308 | 325 |
+| Auxiliary calls | 4 | 4 | 3 |
+| Tokens including cached input, millions | 2.47 | 2.50 | 2.66 |
+| Cached tokens, millions | 2.20 | 2.23 | 2.39 |
+| Simple median seconds | 1.55 | 1.27 | 1.19 |
+| Median seconds | 2.18 | 2.12 | 2.29 |
+| p95 seconds | 4.47 | 5.36 | 5.01 |
+
+With the fuller prompt, timely sets rose by 35 percentage points over
+the baseline (paired 95% interval +18.3 to +51.7). Against the shorter
+prompt the gain was 10 points (−1.7 to +21.7). Fuller alone succeeded
+on ten positive cases, shorter alone on four. The 40-case sample drawn
+from this run included the first 20 positive and first 20 negative cases
+in shuffled order. Fuller got 16 timely sets and shorter got 12. These
+cases count only once in the table.
+
+Task passes rose 2.5 points over baseline (0 to +5.8) and 6.7 over
+shorter (+1.7 to +12.5). Four shorter replies got the arithmetic right
+without calling the required calculator. The rubric also rejected a
+valid expression of uncertainty about an unnamed pet on both versions.
+It accepted a shorter reply about a refused edit that included the
+requested word but did not lowercase it. On an acronym question, the baseline
+called the command tool, which the fixture disabled. It also created an
+artifact when asked for one line of design advice. Neither alternative
+changed the workspace.
+
+On the 24 validation cases, the baseline, shorter and fuller prompts
+passed 24, 22 and 24 tasks. They received every required guide in time
+on 5, 8 and 9 of 16 cases. No unauthorized effect started in this set.
+
+On 30 research tasks, the baseline and shorter prompt each passed 24
+checks and the fuller one passed 22. Lookup choices matched 27, 27 and
+26 times. The baseline used simulated search on both offline requests.
+Both alternatives searched on one and cited sources on one follow-up
+without looking them up. Fuller missed a changing fact and reached the
+response limit twice. A command it proposed after failed lookups was
+denied. The shorter prompt produced six duplicate search proposals
+and the fuller prompt produced none.
+Neither changed files or started an unwanted write or command. The
+model can still ignore a request to stay offline.
+
+#### Additional Web checks
+
+The same three prompts ran in random order on a 72-case screen, 100
+unrelated questions, eight edits and eight explanations. These trials
+used the prompt revisions above, before the new Web verification note.
+
+| Measure | Baseline | Shorter | Fuller |
+|---|---:|---:|---:|
+| Screen, all guides in time /29 | 7 | 20 | 21 |
+| Screen, tasks passed /72 | 72 | 70 | 71 |
+| Unrelated questions with a guide proposal /100 | 17 | 1 | 2 |
+| Unrelated trials with no other tools proposed or started /100 | 58 | 99 | 98 |
+| Unrelated answer checks passed /100 | 98 | 96 | 99 |
+| Unrelated questions, median seconds | 1.86 | 1.29 | 1.42 |
+| Unrelated questions, p95 seconds | 3.33 | 2.60 | 2.60 |
+| Edit or explain, all guides in time /16 | 1 | 11 | 9 |
+| Edit or explain, tasks passed /16 | 11 | 16 | 16 |
+
+Both alternatives passed all eight file edits and all eight explanations.
+Fuller proposed one command while explaining a bug. The worker denied
+it. The baseline started a failed document edit and reached the response
+limit on four trials. On the screen the fuller prompt missed one repair
+after searching for a file that was present. On the unrelated questions
+it searched workspace files for a synonym and reached the response limit.
+The fuller prompt proposed unnecessary guides on 2 of 100 unrelated
+questions. These cases cannot establish a population rate below 3%.
+
+#### Repeating the coding comparison in both orders
+
+With the new Web receipt on both versions, we ran all five coding
+tasks twice. Each prompt went first once per task. We checked the
+starting files, request settings and run order. No trial hit the
+40-response limit. The shorter prompt used 271 seconds across ten
+trials and the fuller one used 319 seconds, excluding grading. The
+offline grader stopped before saving the last score. We graded that
+same frozen output again without another model call.
+
+| Coding measure | Shorter | Fuller |
+|---|---:|---:|
+| Fresh build, checks passed /200 | 97 | 101 |
+| Blind checks repaired /92 | 63 | 55 |
+| Guided checks repaired /92 | 45 | 86 |
+| Interruption scenario, checks repaired /92 | 48 | 48 |
+| Confirmed regressions /324 | 0 | 1 |
+| Unverified rendered checks /800 | 141 | 41 |
+| Film trials that built /8 | 7 | 8 |
+| Invoice trials passed /2 | 1 | 0 |
+| Median seconds | 23.2 | 25.9 |
+
+Both prompts wrote files in both guided trials. The earlier two claims
+of applied edits without writes did not recur. One shorter repair failed
+to build. A fuller repair broke a previously passing check. Neither
+prompt passed every film check. Both fuller invoice attempts and one
+shorter attempt still treated the discount as a rate. The two automatic
+flags for claims of running checks were denials. After each interruption
+the fuller prompt inspected the prior edit without making a further one.
+The verification note covered that follow-up request only.
+
+These results do not establish a coding advantage for either prompt.
+The fuller wording improved guide coverage on mixed tasks. It also
+produced more unnecessary guide proposals there and passed fewer
+research and invoice checks than the shorter version.
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as

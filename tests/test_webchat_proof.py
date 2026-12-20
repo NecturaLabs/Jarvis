@@ -1205,3 +1205,25 @@ def test_staged_existing_build_needs_the_same_bytes_and_the_same_folder(tmp_path
         assert not tools.finish()
         with pytest.raises(OperationRefusedError, match="Open the final build"):
             tools.run(change)
+
+
+def test_continuation_keeps_a_project_resolved_from_an_earlier_turn(tmp_path: Path) -> None:
+    first = _turn(tmp_path)
+    first.task.update(
+        scope="CHANGE",
+        words="Fix it now.",
+        project="demo",
+        referenced_project="demo",
+    )
+    first.active = True
+    first.record.write_refused = True
+    first.finish("Could not save.")
+    second = _turn(tmp_path, "b")
+    assert second.unfinished("Fix it now.")
+    second.task.update(scope="CHANGE", words="Continue.", constraints="Fix it now.")
+    assert second.project() == "demo"
+    assert second.in_project("demo/inside.py")
+    assert not second.in_project("outside.py")
+    (tmp_path / "demo").write_text("changed", encoding="utf-8")
+    second.task.update(words="Continue with outside.py.")
+    assert not second.in_project("outside.py")

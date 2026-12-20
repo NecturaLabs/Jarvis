@@ -396,7 +396,10 @@ class AgentSteps(AgentCalls):
                     require_tool=NO_ACTION
                     if forced
                     else (
-                        self._limits.require_initial_tool and not only_answer and not turn.actions
+                        self._limits.require_initial_tool
+                        and not only_answer
+                        and not turn.actions
+                        and not (self._registry.web_root and self._reply_allowed())
                     ),
                     timeout_s=remaining
                     if self._registry.client
@@ -563,7 +566,7 @@ class AgentSteps(AgentCalls):
         if answer is None:
             self._cut(stream)  # the model answers again; what it said here was not its reply
             self._show_looks(turn)
-            if lone_reply and results[0].ok:
+            if lone_reply and (results[0].ok or self._registry.web_root):
                 return self._unworded(turn, WORDS_REMINDER)
             return None
         if lone_reply and turn.went_on:

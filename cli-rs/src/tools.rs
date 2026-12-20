@@ -58,7 +58,7 @@ pub fn listing(p: &Profile, read_only: bool) -> Reply {
         .collect();
     if names
         .iter()
-        .all(|name| lookup(name).unwrap()["group"] == "core")
+        .all(|name| *name == "read_guide" || lookup(name).unwrap()["group"] == "core")
     {
         names.retain(|s| *s != "use_tools");
     }
@@ -159,7 +159,8 @@ pub fn schemas(
         {
             continue;
         }
-        if group == "core" {
+        // Direct discovery still requires permission to load optional tools.
+        if group == "core" || (name == "read_guide" && !denied(p, "use_tools")) {
             active.push(tool["schema"].clone());
         } else if !denied(p, "use_tools") {
             if !groups.contains(&group) {
@@ -178,15 +179,9 @@ pub fn schemas(
         let mut description = String::from("Load optional tools before calling them.");
         for group in groups {
             let purpose = match group {
-                "guides" => {
-                    "Call read_guide before the relevant step. Use security_guidance for \
-                    code handling permissions, secrets, external input, files or network access, \
-                    frontend_design for new UI or redesigns, rendered_ui for UI checks, \
-                    project_repair for fixes, linting for checks and documentation for docs"
-                }
                 "preview" => "Test a local page in an isolated browser",
                 "music" => "Control Spotify",
-                "workspace" => "Work with remote files",
+                "workspace" => "Work with remote files only on request, not local project files",
                 "artifacts" => "Manage remote documents",
                 _ => "Load this group’s tools",
             };

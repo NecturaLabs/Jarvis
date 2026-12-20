@@ -260,6 +260,42 @@ prompt directs Jarvis to read the built-in `security-guidance` skill. The worker
 reads it from the installed package. Workspace files and host plugins cannot
 replace it. Reading a skill grants no additional access.
 
+For a plain answer the model can reply directly on its first turn. The
+worker still offers the same permitted tools. The prompt asks Jarvis to
+avoid network tools when the user rules out browsing and never guess
+current facts.
+
+The worker lists only skills whose tools the profile can use. Jarvis can
+request several at once, read the remaining parts and reconsider its choices
+when new facts or instructions change the task. If a long turn drops a
+guide page, the worker allows one reread of that page. A guide can never
+authorize a tool. When the profile offers both guides, the prompt pairs
+security guidance with interface design for sign-in screens and with
+coding guidance for access-control repairs. Both reads can run together
+before the model plans, inspects or answers. The same guidance applies
+to short explanations and read-only reviews. The prompt tells Jarvis
+to skip guides for ordinary facts and calculations.
+
+After a file inspection, Web reports that it recorded no edits if there
+are no effects, checks or other verification notes. This note can
+contradict the answer. The worker keeps the record across recovery
+without restoring edit access. A failed save does not count as an edit.
+Web tracks document corrections by output file. An incomplete read
+request that never ran does not count as an inspection. Check Steps
+for partial results and refusals.
+
+When a proposed edit would duplicate the surrounding file, Jarvis can
+retry with just the replacement text. A correction to one file leaves
+unresolved attempts on other files visible. The workspace permission check
+requests a quote only for public sharing. A missing or truncated decision
+still grants no write access.
+
+A verification screen can arrive with a successful HTTP status. If Jarvis
+recognizes one, it marks the page unreadable for that conversation and can
+use a different source. A search snippet, a news report and an abstract each
+support different claims. Jarvis should identify which it read and flag gaps
+that affect the answer.
+
 Every Web chat has one workspace and one set of tools, including older conversations.
 The effort you choose applies throughout the chat. Ask for a review to leave files
 alone, or request an implementation to include related edits, tests and rebuilds.

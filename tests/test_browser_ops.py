@@ -32,7 +32,7 @@ from jarvis.policy import Origin
 from jarvis.web import page as page_module
 from jarvis_host.app import no_action_operation, preview_page
 from jarvis_host.web import inspection
-from jarvis_host.web.browser import MAX_STDOUT, Browser, BrowserTimeoutError
+from jarvis_host.web.browser import MAX_STDOUT, Browser, BrowserTimeoutError, View
 from jarvis_host.web.browserops import NAMES, BrowserOps, act_summary
 from jarvis_host.web.ops import Clients, WebOps
 
@@ -948,3 +948,37 @@ def test_malformed_diagnostics_after_key_are_uncertain(
             ops.act(ops.bind({"action": "key", "key": "Tab"}))
     finally:
         ops.reset()
+
+
+def test_web_browser_withholds_challenged_page_including_continuations(tmp_path: Path) -> None:
+    setup = Setup(
+        tmp_path, Page(title="Just a moment...", text="Verifying you are human."), chat=True
+    )
+    setup.web.check_sources = True
+    ops = BrowserOps(
+        setup.browser,
+        setup.web.admit,
+        page_chars=2800,
+        shown=setup.shown,
+        check_page=setup.web.check_page,
+    )
+    for args in ({"url": URL}, {"part": 2}, {"url": URL + "#again"}):
+        with pytest.raises(OperationError, match="browser challenge"):
+            ops.open(args)
+    assert len([c for c in setup.fake.commands() if c[0] == "open"]) == 1
+    with pytest.raises(OperationError, match="browser challenge"):
+        ops.screenshot({})
+    with pytest.raises(OperationError, match="browser challenge"):
+        ops.open({"link": "e1"})
+    assert not any(c[0] == "screenshot" for c in setup.fake.commands())
+    assert not list((tmp_path / "shown").glob("*"))
+
+
+def test_empty_browser_address_cannot_turn_a_challenge_into_a_source(tmp_path: Path) -> None:
+    setup = Setup(tmp_path)
+    setup.web.check_sources = True
+    view = View("", "Just a moment...", "Verifying you are human.", ())
+    with pytest.raises(OperationError, match="browser challenge"):
+        setup.web.check_page(view, URL)
+    with pytest.raises(OperationError, match="browser challenge"):
+        setup.web.admit(URL)

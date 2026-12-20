@@ -856,6 +856,9 @@ class AgentGate(AgentWords):
         if (hint := self._not_offered(op, turn)) is not None:
             turn.hidden.add(id(call))
             return hint
+        if self._registry.web_root and op.name == "read_skill" and args.get("part") == 1:
+            # Page one and the reader default are the same validated request.
+            args = {key: value for key, value in args.items() if key != "part"}
         asked_for = action_hash(op.name, args)
         if (again := self._made_before(op, args, asked_for, turn)) is not None:
             return again

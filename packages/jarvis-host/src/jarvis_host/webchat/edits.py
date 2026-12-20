@@ -208,6 +208,26 @@ def _walk(
                 room -= info.st_size
 
 
+def _check_replacement(old: bytes, find: str, content: str) -> None:
+    original, _ = _encoded(old, "", append=False)
+    prefix, match, suffix = original.partition(find)
+    if not match:
+        return
+    repeats_lines = (prefix.strip() and ("\n" in prefix or find.startswith("\n"))) or (
+        suffix.strip() and ("\n" in suffix or find.endswith("\n"))
+    )
+    content = content.rstrip()
+    suffix = suffix.rstrip()
+    if (
+        repeats_lines
+        and content.startswith(prefix)
+        and content.endswith(suffix)
+        and len(content) >= len(prefix) + len(suffix)
+    ):
+        msg = "Content repeats the surrounding file. Send only the replacement for find."
+        raise OperationRefusedError(msg, category="invalid")
+
+
 def _encoded(old: bytes, content: str, *, append: bool) -> tuple[str, bytes]:
     detected = text_encoding(old)
     if detected is None or "\x00" in content:
@@ -302,7 +322,10 @@ class Edits:
         )
         restore_conflict = args.get("restore") and ("review" in args or args["content"])
         if incompatible or restore_conflict or (mode == "edit") != bool(args.get("find")):
-            msg = "Edit needs unique find and new content. Only replace takes review or restore."
+            msg = (
+                "Use mode=edit with unique find and only its replacement in content. "
+                "Whole-file mode=replace takes no find. Only replace takes review or restore."
+            )
             raise OperationRefusedError(msg, category="invalid")
         raw = args["path"]
         path = self._writable(raw)
@@ -317,6 +340,7 @@ class Edits:
                 original, _ = _encoded(old, "", append=False)
                 find = _passage(original, find)
             self._require_passage(path, revision, old, find)
+            _check_replacement(old, find, args["content"])
             args = {**args, "find": find}
         try:
             bound = op.prepare(args) if op.prepare else args

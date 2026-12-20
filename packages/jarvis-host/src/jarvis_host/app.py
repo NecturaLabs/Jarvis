@@ -441,7 +441,7 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         "toolbox": toolbox_section(registry)
         if registry is not None and registry.get(USE_TOOLS) is not None
         else "",
-        "skills": skills.prompt_section(listed) + guides,
+        "skills": skills.web_section(listed) if web else skills.prompt_section(listed) + guides,
         "identity": identity_line(config.persona, described=web),
         "persona": persona_block(config.persona, described=web, owner=not web),
         "name": config.persona.name,
@@ -610,11 +610,8 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
 ) -> browserops.BrowserOps | None:
     """Return the headless browser's operations, or None when the channel does not offer them.
 
-    A channel offers them when its `browser` key is on and agent-browser is installed. The
-    browser opens only what `online` would read (`WebOps.admit`), and starts on first use.
-    `sessions` keeps the browser made here by its program, and one already kept is driven
-    instead of a new one: the modes of one Jarvis share their browser. With `coding` (coding
-    mode's registry) `browser_preview` is offered too, for checking what was built.
+    Modes share a lazy browser through `sessions`. Public pages go through `online`.
+    Coding and Web can also preview a local build.
     """
     section = config.chat if channel == "chat" else config.agent
     program = shutil.which(browser.PROGRAM) if section.browser else None
@@ -635,6 +632,7 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         if coding or web_turn
         else None,
         act_preview_only=web_turn,
+        check_page=online.check_page if web_turn else None,
     )
 
 
@@ -929,6 +927,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         owner=owner,
         memories=memory.like,
     )
+    online.check_sources = web_turn
     browsing = browser_ops(
         config,
         online,

@@ -51,6 +51,10 @@ pub fn serve_with(
                     calls.push(serde_json::from_slice(&bytes).unwrap());
                     ("application/json", answers.remove(0).to_string())
                 }
+                "/gateway/v1/web/read" | "/gateway/v1/web/search" | "/gateway/v1/reddit/search" => {
+                    calls.push(serde_json::from_slice(&bytes).unwrap());
+                    ("application/json", answers.remove(0).to_string())
+                }
                 "/gateway/v1/models" => (
                     "application/json",
                     json!({"data":[{"id":"sample","context_length":49152}]}).to_string(),

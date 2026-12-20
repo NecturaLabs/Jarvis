@@ -978,6 +978,96 @@ def test_shortening_a_result_keeps_both_ends_and_the_note_outside_data(note: str
     assert all(page.count("cleared to make room") == 1 for page in cleared)
 
 
+def test_web_can_reread_evicted_guide_but_not_repeat_a_visible_one() -> None:
+    bench = Bench()
+    reads = []
+
+    def read(args: dict[str, Any]) -> Result:
+        reads.append(args)
+        return Result("start" + "x" * BIG + "end")
+
+    guide = Operation(
+        "read_skill",
+        "Read one page",
+        {"type": "object", "properties": {"name": {"type": "string"}}},
+        read,
+        side_effect=False,
+    )
+    registry = Registry([*bench.ops(), guide, no_action_operation()]).with_replaced(
+        [], web_root="/workspace"
+    )
+    worker = Worker(
+        lambda n: _call("read_skill", {"name": "files"}) if n in {1, 2, 91, 92} else _reads(92)(n)
+    )
+    agent = Agent(
+        worker, registry, "system", AuditLog(None), {}, clock=bench.clock, limits=_small()
+    )
+    agent.handle("inspect", Hooks())
+    assert "start" + "x" * BIG not in str(worker.seen[90])
+    assert reads == [{"name": "files"}] * 2
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_evicting_an_older_guide_keeps_the_newer_copy_in_force(*, stale: bool) -> None:
+    bench = Bench()
+    reads: list[int] = []
+    probe: list[int] = []
+    marker = "guide " + "w" * BIG
+
+    def read(_args: dict[str, Any]) -> Result:
+        reads.append(worker.answers)
+        return Result(marker)
+
+    def plan(n: int) -> dict[str, Any]:
+        if n in {1, 8, 29}:
+            return _call("read_skill")
+        if n == 7:
+            return _call("write_file", {"path": "a", "content": "test"})
+        if n > 9 and not probe and str(worker.seen[-1]).count(marker) == 1:
+            probe.append(n)
+            return _call("read_skill")
+        return _reads(30)(n)
+
+    worker = Worker(plan)
+    guide = Operation(
+        "read_skill", "Read", {"type": "object", "properties": {}}, read, side_effect=False
+    )
+
+    def write(_args: dict[str, Any]) -> Result:
+        if stale:
+            raise OperationError("Changed during inspection", category="stale")
+        return Result("saved")
+
+    actions = [op for op in bench.ops() if op.name != "write_file"]
+    mutation = Operation(
+        "write_file",
+        "Change",
+        {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+        },
+        write,
+        side_effect=True,
+    )
+    registry = Registry([*actions, mutation, guide, no_action_operation()]).with_replaced(
+        [], web_root="/workspace"
+    )
+    agent = Agent(
+        worker,
+        registry,
+        "system",
+        AuditLog(None),
+        {},
+        clock=bench.clock,
+        limits=_long(context_tokens=12000),
+    )
+    agent.handle("Write a.", Hooks())
+    assert probe
+    # A stale Web write never happened and therefore freed no reads. Only
+    # the client registry uses the broader stale reset in _retry_state.
+    assert reads == ([1, 29] if stale else [1, 8, 29])
+
+
 def test_web_stops_retrying_failed_compaction_and_preserves_prior_chat() -> None:
     bench, model = Bench(), Worker(_reads(100), fail_summaries=-1)
     registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(

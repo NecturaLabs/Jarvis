@@ -5,6 +5,7 @@ import json
 import re
 from dataclasses import replace
 from functools import partial
+from threading import Lock
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
@@ -23,7 +24,7 @@ from jarvis.operations import (
     UncertainOutcomeError,
     current_request,
 )
-from jarvis.policy import Origin
+from jarvis.policy import Origin, action_hash
 from jarvis.transcript import SESSION_ID
 from jarvis_host.notes import BOUND as NOTE_DROPS
 from jarvis_host.web.inspection import EXPECT, Observation
@@ -37,7 +38,7 @@ from jarvis_host.webchat.edits import (
 )
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steps import CATEGORIES
-from jarvis_host.webchat.verification import LABEL, without_echoes
+from jarvis_host.webchat.verification import EDIT_FAILED, LABEL, NO_EDITS, without_echoes
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -158,6 +159,7 @@ INTERRUPTED = (
     "This run was interrupted. I couldn't reconcile the last action with its checkpoint. "
     "I stopped without repeating it. Inspect the workspace before continuing."
 )
+MAX_SEARCH_FAILURES = 3
 MAX_PARTS = 64
 MAX_CHECKS = 32
 MAX_RECEIPTS = 256
@@ -198,6 +200,9 @@ class Record(BaseModel):
     effects: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
     checks: list[Check] = Field(default_factory=list, max_length=MAX_CHECKS)
     counters: dict[str, int] = Field(default_factory=dict)
+    search_failures: dict[str, int] = Field(
+        default_factory=dict, max_length=2, exclude_if=lambda counts: not counts
+    )
     intent: dict[str, str | int] = Field(default_factory=dict, max_length=6)
     step: int = 0
     sequence: int = 0
@@ -208,6 +213,9 @@ class Record(BaseModel):
     write_refused: bool = False
     refused_targets: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
     prior_project: str = Field(default="", max_length=512)
+    # Omit the default so existing checkpoint digests remain valid.
+    inspected_file: bool = Field(default=False, strict=True, exclude_if=lambda flag: not flag)
+    prior_project_file: bool = Field(default=False, strict=True, exclude_if=lambda flag: not flag)
     reviews: dict[str, str] = Field(default_factory=dict, max_length=MAX_COPIES)
 
 
@@ -222,6 +230,10 @@ def _binding(rec: Record) -> dict[str, object]:
 
 def _capture_key(args: dict[str, Any]) -> str:
     return digest({key: value for key, value in args.items() if key != "private_preview"})
+
+
+def _destination(name: str, args: dict[str, Any]) -> str:
+    return str(args.get("output" if name in DOCUMENTS else "path", ""))
 
 
 def _signature(op: Operation, args: dict[str, Any]) -> str:
@@ -250,8 +262,8 @@ _WEB_HELP = {
         "Time or date for a specified place. Ask if missing. Never search. Call twice for both."
     ),
     "weather": ("Weather for the user's specified location. Ask if no place was given."),
-    "web_search": "Find current facts with keywords and year. Set read to fetch top results.",
-    "web_read": "Read page text by URL or search result.",
+    "web_search": "Search with keywords. Set read to fetch top results. Credit snippets as such.",
+    "web_read": "Open by URL or result. After a challenge use another source.",
     "reddit_search": (
         "Find Reddit discussions. Restrict subreddit only when named. Read via reddit_read."
     ),
@@ -263,12 +275,14 @@ _WEB_HELP = {
         "Read scripted pages by URL or current link ref. Returns text and refs. Part starts at 1."
     ),
     "browser_screenshot": "Inspect one screen. Private captures stay internal. Part 1 is the top.",
-    "list_dir": "List workspace names first. Use relative paths and . for root.",
+    "list_dir": "List workspace names. Use relative paths and . for root.",
     "set_owner_details": "Update only the signed-in user's profile details on request.",
     "calculate": (
         "Calculate from inputs or prior results. No commas. % means percent. Use mod for remainder."
     ),
-    "read_skill": "Read relevant skill once before work. Continue by part from 1.",
+    "read_skill": (
+        "Read one matching skill. Batch independent reads, then wait for the text before working."
+    ),
     "set_persona": (
         "Only when asked, change style or spoken language until reset. Omit unchanged "
         "settings. Empty resets. Written language follows request."
@@ -319,13 +333,12 @@ _BRIEF_ARGS = {
     "time_now",
     "image_search",
     "browser_screenshot",
-    "read_skill",
     "set_persona",
     "think_harder",
 }
 
 
-def _web_help(op: Operation) -> Operation:
+def _web_help(op: Operation, *, guides: bool) -> Operation:
     params = op.parameters
     if "properties" in params:
         props = {}
@@ -348,7 +361,13 @@ def _web_help(op: Operation) -> Operation:
         .replace("the owner", "the user")
         .replace("The owner", "The user")
     )
+    if guides and op.name in {"read_file", "list_dir", "search_files"}:
+        description += " Wait for applicable read_skill results first."
     return replace(op, description=description, parameters=params)
+
+
+class _ExtraArtifactError(OperationRefusedError):
+    """An out-of-scope artifact is independent of the requested site build."""
 
 
 class Proof:
@@ -371,6 +390,7 @@ class Proof:
         self.edits = Edits(root, boundary)
         self.complete = False
         self.generation = 0
+        self._search_lock = Lock()
         self.outputs: set[str] = set()
         self.preview_content = ""
         self.task: dict[str, str] = {}
@@ -381,6 +401,7 @@ class Proof:
         self._bash_denied_words: str | None = None
         self._overflow_here = False
         self._wrote_files = False
+        self._rejected_edit: tuple[str, str, str] | None = None
         self.file = (
             paths.xdg_state_home() / "jarvis" / "checks" / f"{session}.json"
             if SESSION_ID.fullmatch(session)
@@ -395,7 +416,9 @@ class Proof:
         self._prior_task = ""
         self._prior_goal = ""
         self.prior_project = ""
+        self.prior_project_file = False
         self._load(resume, recovering=recovering)
+        self._search_failures = self.record.search_failures.copy()
         self.edits.reviews = self.record.reviews
 
     def _load(self, resume: dict[str, object] | None, *, recovering: bool) -> None:
@@ -429,6 +452,7 @@ class Proof:
             if not prior.pending:
                 self._prior_task, self._prior_goal = prior.task, prior.unfinished_goal
                 self.prior_project = prior.prior_project
+                self.prior_project_file = prior.prior_project_file
             self.record.checks = [c for c in prior.checks if c.state != "verified"]
             self.record.unresolved = prior.unresolved
             self.record.builds = prior.builds
@@ -456,6 +480,7 @@ class Proof:
         ):
             rec.unfinished_goal = self.task.get("goal", rec.task)
             rec.prior_project = self.project()
+            rec.prior_project_file = self._named_file(rec.prior_project)
         else:
             rec.unfinished_goal = ""
 
@@ -475,6 +500,8 @@ class Proof:
     def snapshot(self, snapshot: dict[str, object]) -> dict[str, object]:
         """Bind the exact checkpoint including its provenance to the last effect."""
         rec = self.record
+        with self._search_lock:
+            rec.search_failures = self._search_failures.copy()
         current = {**snapshot, "version": 2, "proof": _binding(rec)}
         rec.checkpoint = digest(current)
         self._save()
@@ -494,7 +521,13 @@ class Proof:
             or (event == "tool_call" and entry.get("not_run") is True)
         )
         if refused:
-            self._refused("")
+            attempt = self._rejected_edit
+            self._rejected_edit = None
+            if attempt and event == "tool_call" and entry.get("action") == attempt[0]:
+                if attempt[2] != "extra_artifact":
+                    self._refused(attempt[1], attempt[2])
+            else:
+                self._refused("")
         if self.record.checkpoint and (refused or event in {"tool_call", "steer", "steered"}):
             # Until this step saves its provenance, an earlier snapshot is unsafe to replay.
             self.record.checkpoint = ""
@@ -503,8 +536,15 @@ class Proof:
         if event in {"steer", "steered"}:
             self._parts = None
             self.generation += 1
+            with self._search_lock:
+                self._search_failures = {}
             self.task.clear()
         if event == "tool_outcome" and isinstance(code, str) and code in CATEGORIES:
+            # A truncated proposal has no action. A truncated result follows dispatch.
+            if entry.get("op") == "read_file" and (
+                code == "ok" or (code == "cutoff" and entry.get("action"))
+            ):
+                self.record.inspected_file = True
             counts = self.record.counters
             counts[code] = counts.get(code, 0) + 1
 
@@ -528,9 +568,10 @@ class Proof:
     def registry(self, registry: Registry) -> Registry:
         """Use the same guard after every switch, preserving operation policy and lifecycle."""
         inventory = registry.get("list_dir") is not None
+        guides = registry.get("read_skill") is not None
         return registry.with_replaced(
             (
-                _web_help(self._operation(op, inventory=inventory))
+                _web_help(self._operation(op, inventory=inventory), guides=guides)
                 for name in registry.names()
                 if (op := registry.get(name)) is not None
             ),
@@ -586,7 +627,37 @@ class Proof:
     def _refresh_capture(self, args: dict[str, Any]) -> bool:
         return self._captures.get(_capture_key(args)) != self.record.sequence
 
+    def _search_offered(self, op: Operation) -> bool:
+        with self._search_lock:
+            exhausted = self._search_failures.get(op.name, 0) >= MAX_SEARCH_FAILURES
+        return not exhausted and (op.offered is None or op.offered())
+
+    def _lookup(self, op: Operation, args: dict[str, Any]) -> Result:
+        # Independent reads may already be in flight. Never hold the lock during a
+        # lookup, and let a late result update only its original request.
+        with self._search_lock:
+            counts = self._search_failures
+            if counts.get(op.name, 0) >= MAX_SEARCH_FAILURES:
+                msg = "Search failed repeatedly. Report the gap or use another permitted source."
+                raise OperationRefusedError(msg)
+        try:
+            result = op.run(args)
+        except OperationRefusedError, UncertainOutcomeError:
+            raise
+        except OperationError:
+            with self._search_lock:
+                counts[op.name] = min(MAX_SEARCH_FAILURES, counts.get(op.name, 0) + 1)
+            raise
+        with self._search_lock:
+            if counts.get(op.name, 0) < MAX_SEARCH_FAILURES:
+                counts[op.name] = 0 if result.ok else counts.get(op.name, 0) + 1
+        return result
+
     def _operation(self, op: Operation, *, inventory: bool) -> Operation:
+        if op.name in {"web_search", "reddit_search"}:
+            op = replace(
+                op, run=partial(self._lookup, op), offered=partial(self._search_offered, op)
+            )
         if op.name in {"show_image", "browser_screenshot", "set_persona"}:
             op = replace(op, run=partial(self._present, op))
         if op.name == "site_manage":
@@ -632,7 +703,10 @@ class Proof:
             desc = op.description
             if op.name == "artifact_create":
                 props.pop("overwrite", None)
-                desc = "Create a new requested artifact. Never save a review-only answer."
+                desc = (
+                    "Save a requested artifact. Use workspace files for sites and chat for "
+                    "descriptions."
+                )
             else:
                 props["review"] = {"type": "string", "pattern": "[0-9a-f]{16}"}
                 desc += " Read all parts. Inspect removals and return the review code."
@@ -643,8 +717,9 @@ class Proof:
                 desc += " 256 KiB UTF-8. Start part=1, same target, more=true until last."
             if op.name == "write_file":
                 desc = (
-                    "New file: create (default). To edit, read the matching passage and supply "
-                    "unique literal find and new content. Review removals before replace."
+                    "New file: create (default). For a change, read the passage and use mode=edit "
+                    "with unique literal find and ONLY its replacement in content. "
+                    "mode=replace is a whole-file rewrite requiring review. Never give it find."
                 )
                 props["as_read"] = {
                     "type": "boolean",
@@ -652,7 +727,7 @@ class Proof:
                 }
                 op = replace(
                     op,
-                    prepare=partial(self.edits.prepare, op),
+                    prepare=partial(self._prepare_edit, op),
                     first_note="Append adds text. Replace needs the exact review code.",
                 )
                 props["restore"] = {
@@ -680,28 +755,63 @@ class Proof:
         )
         return bool(_EXPLICIT_READ_ONLY.search(words) or _DRAFT_ONLY.search(words))
 
+    def _continued_project(self) -> str:
+        # The stored name was resolved against the earlier user turn. The immediately
+        # preceding instruction can refer to it without repeating that name.
+        return self.prior_project if self.task.get("constraints") else ""
+
     def project(self) -> str:
-        """Keep an explicitly named folder, never a file suggested by the model."""
+        """Retain the named target even if a directory disappears or becomes a file."""
         root = self.edits.root
         project = self.task.get("project", "").strip().removeprefix("./").rstrip("/")
-        if self.task.get("constraints") and self.prior_project:
-            project = self.prior_project
+        continued = self._continued_project()
+        if continued:
+            project = continued
         base = root / project
         if not project or not base.is_relative_to(root) or ".." in base.parts or base == root:
             return ""
+        current = self.task.get("words", "") + "\n" + self.task.get("constraints", "")
         if (
-            project not in self.task.get("words", "") + "\n" + self.task.get("constraints", "")
-            or base.is_file()
+            not continued
+            and project not in current
+            and project != self.task.get("referenced_project")
         ):
             return ""
-        if not base.exists() and base.suffix:
-            return ""
         return str(base.relative_to(root))
+
+    def bind_target(self) -> None:
+        """Bind the file exception once, before any operation can change the target type."""
+        project = self.project()
+        self.task.pop("named_file", None)
+        if not project or self.task.get("referenced_project") or self._continued_project():
+            return
+        if (self.edits.root / project).is_file(follow_symlinks=False):
+            self.task["named_file"] = project
+
+    def _named_file(self, project: str) -> bool:
+        if self._continued_project():
+            return bool(project and project == self.prior_project and self.prior_project_file)
+        return bool(project and project == self.task.get("named_file"))
 
     def in_project(self, value: str) -> bool:
         """Compare the bound absolute path and the user's project in one namespace."""
         root = self.edits.root
-        return (root / value).is_relative_to(root / self.project())
+        target = root / value
+        project = self.project()
+        base = root / project
+        if not target.is_relative_to(root) or ".." in target.parts:
+            return False
+        if target.is_relative_to(base):
+            return True
+        # A classifier can mistake a named check file for the project. In that case
+        # keep only separately named outputs from this instruction in scope.
+        if self._named_file(project):
+            name = re.escape(str(target.relative_to(root)))
+            pattern = rf"(?<![\w./-])(?:\./|/workspace/)?{name}(?![\w/-]|\.\w)"
+            return any(
+                re.search(pattern, self.task.get(key, "")) for key in ("words", "constraints")
+            )
+        return False
 
     def changed_output(self, path: str) -> bool:
         """A fresh build may use the entry file this request produced."""
@@ -712,6 +822,7 @@ class Proof:
 
         Raises:
             OperationRefusedError: no request for the proposed kind of change.
+            _ExtraArtifactError: a site request did not include an extra artifact.
         """
         request = current_request()
         if request is None:
@@ -721,15 +832,26 @@ class Proof:
         if name == "run_command":
             return self._checked_command(request, scope, args)
         destination = "output" if name in DOCUMENTS else "path"
+        target = self.edits.root / str(args.get(destination, ""))
+        scope_allows_write = not explicit_read_only and (
+            scope in {"CHANGE", "FILES"} or (scope == "SHELL" and name == "workspace_download")
+        )
+        inside = target.is_relative_to(self.edits.root) and ".." not in target.parts
+        artifact = name.startswith("artifact_") or target.is_relative_to(
+            self.edits.root / "artifacts"
+        )
+        if scope_allows_write and inside and artifact and self.task.get("site_only") == "yes":
+            raise _ExtraArtifactError(
+                "The site request did not include a separate artifact. Reply in chat.",
+                category="scope",
+            )
         if destination in args and not self.in_project(str(args[destination])):
             raise OperationRefusedError(
                 "This file is outside the requested project.", category="target"
             )
         if name in DOCUMENTS and self.record.reviews:
             raise OperationRefusedError("Resolve the pending replacement first.")
-        if name == "workspace_download" and not explicit_read_only and scope == "SHELL":
-            return args
-        if name in WRITERS and not explicit_read_only and scope in {"FILES", "CHANGE"}:
+        if name in WRITERS and scope_allows_write:
             return args
         msg = "This action is outside the workspace permission granted. Report what remains."
         raise OperationRefusedError(msg, category="scope")
@@ -768,7 +890,13 @@ class Proof:
         ):
             checked["read_only"] = True
         if project := self.project():
-            checked["project"] = project
+            if self._named_file(project):
+                # The shell expects a directory. Keep a nested script inside its folder.
+                parent = (self.edits.root / project).parent
+                if parent != self.edits.root:
+                    checked["project"] = str(parent.relative_to(self.edits.root))
+            else:
+                checked["project"] = project
         if request.outside & {"web", "picture", "transcript", "spotify"} or (
             (scope == "SHELL" or self.strict_shell_sources)
             and _script_saw_untrusted_output(request)
@@ -782,15 +910,42 @@ class Proof:
         try:
             return self._attempt(op, args)
         except OperationError as exc:
-            if op.name in WRITERS and not isinstance(exc, ReviewRequiredError):
-                self._refused(str(args.get("path", "")))
+            # Keep the refusal in the tool receipt. Only a refused change to the
+            # requested output should invalidate its later preview.
+            if op.name in WRITERS and not isinstance(
+                exc, (ReviewRequiredError, _ExtraArtifactError)
+            ):
+                self._refused(_destination(op.name, args))
                 self.record.checkpoint = ""
                 self._save()
             raise
 
-    def _refused(self, path: str) -> None:
+    def _prepare_edit(self, op: Operation, args: dict[str, Any]) -> dict[str, Any]:
+        """Keep pre-dispatch validation failures distinct from permission decisions.
+
+        Raises:
+            OperationRefusedError: the original edit check rejected this preparation.
+        """
+        self._rejected_edit = None
+        try:
+            target = self.edits.root / args["path"]
+            if target.is_relative_to(self.edits.root / "artifacts") and ".." not in target.parts:
+                # Check the requested destination before an existing artifact needs
+                # a read or replacement review. Dispatch still rechecks this scope.
+                self._checked(op.name, args)
+            return self.edits.prepare(op, args)
+        except OperationRefusedError as exc:
+            if isinstance(exc, _ExtraArtifactError):
+                self._rejected_edit = (action_hash(op.name, args), args["path"], "extra_artifact")
+            elif exc.category in {"invalid", "ambiguous", "stale", "exists", "incomplete"}:
+                self._rejected_edit = (action_hash(op.name, args), args["path"], exc.category)
+            raise
+
+    def _refused(self, path: str, category: str = "") -> None:
         rec = self.record
         target = digest(str(self.edits.root / path)) if path else ""
+        if category:
+            target = f"{category}:{target}"
         if len(rec.refused_targets) >= MAX_RECEIPTS:
             rec.unresolved = True
         elif target not in rec.refused_targets:
@@ -801,9 +956,10 @@ class Proof:
         key = str(self.edits.root / path)
         self.outputs.add(key)
         rec = self.record
-        if digest(key) in rec.refused_targets:
-            rec.refused_targets.remove(digest(key))
-            rec.write_refused = bool(rec.refused_targets)
+        rec.refused_targets = [
+            item for item in rec.refused_targets if item.rsplit(":", 1)[-1] != digest(key)
+        ]
+        rec.write_refused = bool(rec.refused_targets)
 
     def _attempt(self, op: Operation, args: dict[str, Any]) -> Result:
         name = op.name
@@ -963,13 +1119,13 @@ class Proof:
             and not self._parts
         )
 
-    def _unrelated_write(self, args: dict[str, Any]) -> bool:
+    def _unrelated_write(self, destination: str) -> bool:
         if not self.preview_stamp or self.preview_stamp != self._preview_revision():
             return False
         root = self.edits.root
         page = root / self.preview_path
         output = page.parent if page.is_file() else page
-        target = root / str(args.get("path", ""))
+        target = root / destination
         return not target.is_relative_to(output) and target.parent != root
 
     def _perform(self, op: Operation, args: dict[str, Any]) -> Result:
@@ -977,15 +1133,19 @@ class Proof:
         root = self.edits.root
         if name in WRITERS:
             result = self.edits.write(op, args)
-            if result.ok and "path" in args:
-                self._written(str(args["path"]))
+            destination = _destination(name, args)
+            if result.ok and destination:
+                self._written(destination)
             if "part" in args:
                 self._parts = None
-            if not self._unrelated_write(args):
+            if not self._unrelated_write(destination):
                 self._invalidate()
             self.record.revision = scan(root).stamp
             self.active = True
-            self._wrote_files = True
+            if result.ok:
+                self._wrote_files = True
+            else:
+                self._refused(destination, "failed")
             return result
         if name == "run_command":
             return self._perform_command(op, args)
@@ -1244,7 +1404,14 @@ class Proof:
         if self._overflow_here:
             notes.append("Some checks from this request remain unresolved. See Steps.")
         if rec.write_refused:
-            notes.append("A file change was refused; the operation failed only on its own.")
+            reasons = {item.partition(":")[0] for item in rec.refused_targets if ":" in item}
+            if "failed" in reasons:
+                notes.append(EDIT_FAILED)
+                reasons.remove("failed")
+            if reasons:
+                notes.append("An edit did not run (" + ", ".join(sorted(reasons)) + ").")
+            if not rec.refused_targets or any(":" not in item for item in rec.refused_targets):
+                notes.append("A file change was refused. Check Steps for the reason.")
         if rec.reviews:
             notes.append("Replacement review is pending. Commands have read-only workspace access.")
         return notes
@@ -1257,6 +1424,9 @@ class Proof:
         if not any(c.kind != "command" for c in current):
             if self._wrote_files and not current:
                 notes.append("Changes saved. Behavior remains unverified.")
+            elif rec.inspected_file and not (notes or current or rec.effects or self.reconcile):
+                # Report the absence of a write receipt independently of the model's prose.
+                notes.append(NO_EDITS)
             return notes
 
         # A new preview attempt can still be tied to an unresolved check for the saved build.

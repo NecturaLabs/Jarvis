@@ -5,18 +5,53 @@ search
 said of them, the pages read and being read ahead, and the sites and pages that failed.
 """
 
+from __future__ import annotations
+
 import threading
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from jarvis.web.page import Page, PageError
+from jarvis.operations import OperationError
+from jarvis.policy import Origin
+from jarvis.web.page import NoTextError, Page, PageError, canonical
 from jarvis_host.web.searxng import ImageHit
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from jarvis_host.web.browser import View
+
 REMEMBERED = 60
+SOURCE_NOTE = (
+    "Credit snippets as snippets. Seek the paper or abstract for research claims. "
+    "Credit secondary reports when those are all you read. Keep namesakes separate "
+    "unless evidence connects them."
+)
+
+
+class ChallengeError(NoTextError):
+    """The server provided a verification screen in place of the requested source."""
+
+
+CHALLENGE = "the site returned a browser challenge. The source was not read. Use a different source"
+
+
+def _challenge(page: Page | View) -> bool:
+    """Require both an interstitial title and its verification instructions."""
+    title = " ".join(page.title.casefold().split()).rstrip(".…")
+    text = " ".join(page.text.casefold().split())
+    if title == "client challenge":
+        return "couldn't load" in text and "disable any ad blockers" in text
+    if title in {"just a moment", "security verification", "verify you are human"}:
+        return (
+            "verifying you are human" in text or "enable javascript and cookies to continue" in text
+        )
+    return (
+        title == "attention required! | cloudflare"
+        and "you have been blocked" in text
+        and "cloudflare ray id" in text
+    )
 
 
 @dataclass(eq=False, slots=True)
@@ -96,6 +131,7 @@ class Found:
     # Sites that answered 403 to a read, and the addresses that gave a 403 or no text: neither is
     # tried again in the conversation, and a page that failed is not offered in place of another.
     blocked: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
+    challenges: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     unreadable: deque[str] = field(default_factory=lambda: deque(maxlen=REMEMBERED))
     # Addresses the headless browser was asked to read after a plain read failed (no text, 403),
     # and the sites that refused the browser too: not browsed again in the conversation.
@@ -108,3 +144,53 @@ class Found:
     # Look-ups of one request may run side by side; this guards what they remember.
     lock: threading.Lock = field(default_factory=threading.Lock)
     conversation: int = 0  # counts forgettings, so a page read meanwhile is not kept
+
+    @staticmethod
+    def source(page: Page, *, check: bool) -> Page:
+        """Validate before retaining text, citations or images.
+
+        Raises:
+            ChallengeError: a verification screen replaced the source.
+        """
+        if check and _challenge(page):
+            raise ChallengeError(CHALLENGE, url=page.url)
+        return page
+
+    def challenge(self, *urls: str) -> None:
+        """Record the request and redirect destination under the conversation lock."""
+        for url in urls:
+            if url and (address := canonical(url)) not in self.challenges:
+                self.challenges.append(address)
+
+    def check_address(self, url: str) -> None:
+        """Reject known interstitials under the conversation lock.
+
+        Raises:
+            ChallengeError: the site requested browser verification.
+        """
+        if canonical(url) in self.challenges:
+            raise ChallengeError(CHALLENGE, url=url)
+
+    def admit(self, url: str) -> None:
+        """Reject a known challenge before opening it.
+
+        Raises:
+            OperationError: the site requested browser verification.
+        """
+        try:
+            with self.lock:
+                self.check_address(url)
+        except ChallengeError as exc:
+            raise OperationError(CHALLENGE, origin=Origin.WEB) from exc
+
+    def check_page(self, view: View, requested: str) -> None:
+        """Check the browser's final URL and content before any part is displayed.
+
+        Raises:
+            OperationError: the browser returned an interstitial, even without a URL.
+        """
+        if _challenge(view):
+            with self.lock:
+                self.challenge(requested, view.url)
+            raise OperationError(CHALLENGE, origin=Origin.WEB)
+        self.admit(view.url)
