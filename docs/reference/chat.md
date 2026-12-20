@@ -58,7 +58,8 @@ A blank line separates the Thinking indicator from the previous action.
 Progress messages stay in the conversation when the next action starts.
 After a successful action, an opening “Done” and the description of that
 action count as one result. Jarvis still checks for failures, even on a second edit.
-Long replies keep streaming past 4,000 characters and reflow on resize.
+During generation the terminal reports activity. Text appears once Jarvis has checked the answer
+and saved the turn. Long replies reflow on resize, including replies over 4,000 characters.
 Scrolling preserves your place even between paragraphs as a reply finishes.
 A blank line separates
 each answer from its elapsed time and

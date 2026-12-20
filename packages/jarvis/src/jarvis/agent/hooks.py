@@ -195,6 +195,7 @@ class Hooks:
     steer: Callable[[], Sequence[str | Steer]] = tuple
     steering: Callable[[], bool] = lambda: False
     steer_cuts_answer: bool = True
+    defer_answer: bool = False  # downstream proof or delivery can still replace this reply
     until_heard: Callable[[], bool] = lambda: False
     notices: Callable[[], list[Notice]] = list
     play: Callable[[Sound], None] | None = None

@@ -1,6 +1,7 @@
 """A browser reply made without the agent (no sandbox): its prompt, messages and measurements."""
 
 import math
+import re
 from importlib.resources import files
 from typing import TYPE_CHECKING
 
@@ -55,20 +56,58 @@ def preview_prompt(persona: str, reported: str | None) -> str:
     return f"{persona} The model ID reported by Strata is {reported}."
 
 
+_MARKUP = re.compile(
+    r"```.*?(?:```|$)|`[^`\n]*`|</?(?:think(?:ing)?|tool_call|function(?:=[^>\s]*)?)\s*(?:>|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def visible_answer(raw: str) -> str:
+    """Drop private spans and unexecuted calls from prose while preserving literal code."""
+    pieces: list[str] = []
+    start = depth = 0
+    for match in _MARKUP.finditer(raw):
+        tag = match[0].lower()
+        if tag.startswith("`"):
+            continue
+        if not depth:
+            pieces.append(raw[start : match.start()])
+        if tag.startswith("<think"):
+            depth += 1
+        elif tag.startswith("</think"):
+            depth = max(0, depth - 1)
+        elif not depth:
+            return "".join(pieces).rstrip()
+        start = match.end()
+    if not depth:
+        pieces.append(raw[start:])
+    return "".join(pieces)
+
+
 def preview_delta(
     send: Callable[..., None], web_turn: WebTurn | None, speaker: StreamSpeaker | None
 ) -> Callable[[Delta], None]:
-    """Return what streams each piece of a preview reply to the page, its turn and its speaker."""
-    acc: list[str] = []
+    """Only the single, tool-free preview call can commit literal text as it arrives.
+
+    A possible control tag or code span defers the rest to the whole-message parser.
+    """
+    held = False
 
     def delta(piece: Delta) -> None:
-        if piece.text:
-            send("text", text=piece.text)
-            acc.append(piece.text)
+        nonlocal held
+        if held or piece.thinking:
+            return
+        if piece.call is not None:
+            held = True
+            return
+        prefix = re.split(r"[<\x60]", piece.text, maxsplit=1)[0]
+        held = prefix != piece.text
+        if prefix:
+            send("text", text=prefix, accepted=True)
             if web_turn is not None:
-                web_turn.partial = "".join(acc)
-            if speaker is not None:
-                speaker.feed("".join(acc))
+                web_turn.partial += prefix
+                if speaker is not None:
+                    speaker.feed(web_turn.partial)
 
     return delta
 

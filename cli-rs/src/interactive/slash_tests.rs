@@ -383,7 +383,7 @@ fn compact_without_older_turns_keeps_the_current_exchange() -> Result<()> {
 }
 
 #[test]
-fn a_paused_stream_displays_the_last_complete_burst() -> Result<()> {
+fn a_paused_stream_reports_activity_without_committing_words() -> Result<()> {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", listener.local_addr()?))?;
@@ -428,19 +428,22 @@ fn a_paused_stream_displays_the_last_complete_burst() -> Result<()> {
             chat.rt
                 .turn("Show the draft", &AtomicBool::new(false), &mut chat.ui)
         });
-        let mut visible = String::new();
-        while let Ok(event) = chat.events.recv_timeout(Duration::from_secs(2)) {
-            if event["type"] == "delta" {
-                visible.push_str(event["text"].as_str().unwrap());
-                if visible == expected {
-                    break;
-                }
-            }
-        }
+        let activity = chat.events.recv_timeout(Duration::from_secs(3))?;
         release.send(())?;
         server.join().unwrap()?;
         assert_eq!(client.join().unwrap()?, expected);
-        assert_eq!(visible, expected);
+        assert_eq!(activity["type"], "progress");
+        assert_eq!(activity["phase"], "generating");
+        assert!(activity.get("text").is_none());
+        let committed: Vec<_> = chat
+            .events
+            .try_iter()
+            .filter(|e| e["type"] == "delta")
+            .collect();
+        assert_eq!(
+            committed,
+            [json!({"type":"delta","accepted":true,"text":expected})]
+        );
         Ok(())
     })
 }
@@ -704,7 +707,8 @@ fn mixed_results_and_stream_rate_follow_the_saved_turn_only() -> Result<()> {
         });
         loop {
             let event = chat.events.recv_timeout(Duration::from_secs(4))?;
-            let delta = event["type"] == "delta";
+            let delta =
+                event["type"] == "progress" && event["observed"] == true && !events.is_empty();
             events.push(event);
             if delta {
                 seen.send(())?;
@@ -779,9 +783,12 @@ fn cancellation_is_neutral_before_and_after_the_first_word() -> Result<()> {
                 )
             });
             if after {
-                let delta = chat.events.recv_timeout(Duration::from_secs(3))?;
-                assert_eq!(delta["type"], "delta");
-                assert_eq!(delta["text"], "Visible words.");
+                let mut delta = chat.events.recv_timeout(Duration::from_secs(3))?;
+                while delta["type"] == "progress" && delta["observed"] != true {
+                    delta = chat.events.recv_timeout(Duration::from_secs(3))?;
+                }
+                assert_eq!(delta["type"], "progress");
+                assert!(delta.get("text").is_none());
                 cancel.store(true, Ordering::Release);
                 resume.send(())?;
             }
@@ -793,7 +800,7 @@ fn cancellation_is_neutral_before_and_after_the_first_word() -> Result<()> {
         let events: Vec<_> = chat
             .events
             .try_iter()
-            .filter(|e| e["type"] != "status")
+            .filter(|e| e["type"] != "status" && e["type"] != "progress")
             .collect();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["type"], "answer");
@@ -995,7 +1002,10 @@ fn cancelling_a_long_command_review_emits_only_one_neutral_outcome() -> Result<(
                 json!({"type":"submit","text":"Review"}),
             )
         });
-        let review = chat.events.recv_timeout(Duration::from_secs(3))?;
+        let mut review = chat.events.recv_timeout(Duration::from_secs(3))?;
+        while review["type"] == "progress" {
+            review = chat.events.recv_timeout(Duration::from_secs(3))?;
+        }
         assert_eq!(review["type"], "approval");
         assert!(field(&review, "text").contains(&command));
         assert_eq!(review["choices"], json!(["once", "session", "deny"]));

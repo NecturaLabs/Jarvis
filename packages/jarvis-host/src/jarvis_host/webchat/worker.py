@@ -528,6 +528,7 @@ def build_hooks(  # ruff: ignore[too-many-parameters] - what a request relays to
 
     hooks = Hooks(
         preview=lambda text: preview(without_echoes(text)),
+        defer_answer=True,  # proof and site delivery still have the last word
         recorded=_recorded,
         progress=_progress if on_step is not None else None,
         call_shown=(lambda info: _relayed(operations.call(info))) if on_step is not None else None,

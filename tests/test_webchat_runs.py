@@ -838,14 +838,14 @@ def _partial(
     raise ModelCancelledError
 
 
-def test_a_stopped_request_keeps_its_words_partial_reply_and_steps_for_the_next(
+def test_a_stopped_request_keeps_steps_without_unchecked_words(
     tmp_path: Path,
 ) -> None:
     sandbox = _Scripted(_partial, _answers("Fine."))
     service = ChatService(_model(), sandbox=cast("Any", sandbox))
     chats = _chats(tmp_path, "mine")
     run = service.start_run(chats, None, "Tell me about checkers.", request="a" * 32)
-    _until(lambda: any(e["type"] == "draft" for e in _events(run)), "the partial reply")
+    _until(lambda: any(e["type"] == "step" for e in _events(run)), "the tool receipt")
     service.stop("mine", "a" * 32)
     _until(lambda: service.run_of("mine") is None, "the run ending")
     assert _events(run)[-1]["type"] == "stopped"
@@ -853,14 +853,15 @@ def test_a_stopped_request_keeps_its_words_partial_reply_and_steps_for_the_next(
     assert found is not None, "a stopped request with output is saved"
     asked, answer = found[1]
     assert asked["content"] == "Tell me about checkers."
-    assert answer["content"] == "Checkers is older than"
+    assert not answer["content"]
+    assert "Checkers is older than" not in str(_events(run))
     assert answer.get("stopped") is True
     assert [s["action"] for s in answer.get("steps", [])] == ["search"]
     # The next request reads it, told that the owner stopped it there.
     service.start_run(chats, run.chat, "Go on.", request="b" * 32)
     _until(lambda: service.run_of("mine") is None and len(sandbox.words) == 2)
     told = sandbox.histories[1][-1]["content"]
-    assert told.startswith("Checkers is older than")
+    assert "Checkers is older than" not in told
     assert told.endswith(STOPPED.replace("owner", "user"))
 
 
@@ -892,7 +893,7 @@ def test_a_drained_run_with_words_on_the_page_saves_its_turn_once_after_the_resu
     chats = _chats(tmp_path, "mine")
     chats.recent()  # the profile's folder exists once its page has loaded
     run = first.start_run(chats, None, "Tell me about checkers.", request="a" * 32)
-    _until(lambda: any(e["type"] == "draft" for e in _events(run)), "the partial reply")
+    _until(lambda: any(e["type"] == "step" for e in _events(run)), "the tool receipt")
     assert first.drain(wait_s=10) == 1
     assert chats.get(run.chat) is None  # a restart's cut keeps no turn: the resume makes it
     second = ChatService(_model(), sandbox=cast("Any", _Scripted(_answers("Fine."))))
@@ -1164,7 +1165,7 @@ def test_restarting_keeps_attached_picture_and_prior_activity(tmp_path: Path) ->
     Image.new("RGB", (4, 4)).save(data, format="PNG")
     image = str(first.images.store_pending(chats.file.parent, data.getvalue())["image"])
     run = first.start_run(chats, None, "Inspect", request="a" * 32, images=[image])
-    _until(lambda: any(e["type"] == "draft" for e in _events(run)))
+    _until(lambda: any(e["type"] == "step" for e in _events(run)))
     assert first.drain(wait_s=10) == 1
     received: list[Picture] = []
 
@@ -1276,3 +1277,72 @@ def test_finished_request_cannot_resume_while_speech_drains(
     finally:
         speaking.ends.set()
         _until(lambda: run.closed)
+
+
+def test_restart_does_not_replay_legacy_prose(tmp_path: Path) -> None:
+    journal = tmp_path / "run.ndjson"
+    journal.write_bytes(
+        b'{"seq":1,"type":"draft","text":"SECRET"}\n'
+        b'{"seq":2,"type":"text","text":"SECRET"}\n'
+        b'{"seq":3,"type":"text","text":"Safe","accepted":true}\n'
+    )
+    run = Run.restore(journal, "p", "c", "r")
+    try:
+        assert run.seq == 3
+        assert "SECRET" not in str(_events(run))
+        assert _events(run, 2)[0]["text"] == "Safe"
+    finally:
+        run.close()
+
+
+def test_uncommitted_words_do_not_reach_speech_or_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    heard: list[str] = []
+
+    class Speaker(_Speaking):
+        @override
+        def feed(self, _text: str) -> None:
+            heard.append(_text)
+
+        @override
+        def finish_later(self, _reply: str) -> threading.Thread:
+            heard.append(_reply)
+            self.ends = threading.Event()
+            self.ends.set()
+            return super().finish_later(_reply)
+
+    def answer(*, draft: Callable[[str], None], **_kw: object) -> str:
+        draft("REPLACED. It is not final.")
+        return "Final <think>PRIVATE</think>answer. `<tool_call>`<tool_call>ARGUMENT"
+
+    monkeypatch.setattr(ChatService, "_make_speaker", lambda *_a, **_k: Speaker())
+    service = ChatService(_model(), sandbox=cast("Any", _Scripted(answer)))
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Explain", request="a" * 32, speak=True)
+    _until(lambda: run.closed)
+    assert heard == ["Final answer. `<tool_call>`"]
+    assert all(word not in str(_events(run)) for word in ("REPLACED", "PRIVATE", "ARGUMENT"))
+
+
+def test_preview_only_commits_plain_prefix_and_hides_every_split_of_controls() -> None:
+    from jarvis.model import Delta  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.preview import preview_delta  # ruff: ignore[import-outside-top-level]
+
+    raw = "<think>HIDDEN</think>End. <tool_call>ARGS</tool_call>"
+    shown: list[str] = []
+    for index in range(len(raw) + 1):
+        shown.clear()
+
+        def send(kind: str, **data: object) -> None:
+            if kind == "text":
+                shown.append(str(data["text"]))
+                assert data.get("accepted") is True
+
+        feed = preview_delta(send, None, None)
+        feed(Delta(text="Start. "))
+        assert shown == ["Start. "]
+        feed(Delta(thinking=True, thought=8))
+        feed(Delta(text=raw[:index]))
+        feed(Delta(text=raw[index:]))
+        assert "".join(shown) == "Start. "

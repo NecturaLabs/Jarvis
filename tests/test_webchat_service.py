@@ -1179,7 +1179,7 @@ def test_me_init_bundles_status_chats_and_active_only_when_admitted(
         assert bob_init.get("chats") is None
 
 
-def test_sandbox_draft_relay_sends_incremental_deltas_and_turn_index(tmp_path: Path) -> None:
+def test_sandbox_draft_relay_waits_for_checked_answer_and_turn_index(tmp_path: Path) -> None:
     class FakeSandbox:
         @staticmethod
         def reply(*_args: object, draft: Callable[[str], None], **_kwargs: object) -> str:
@@ -1194,12 +1194,8 @@ def test_sandbox_draft_relay_sends_incremental_deltas_and_turn_index(tmp_path: P
     events: list[tuple[str, dict[str, object]]] = []
     service.reply(chats, None, "First", lambda: False, lambda kind, **v: events.append((kind, v)))
     stream_events = [(k, v["text"]) for k, v in events if k in {"draft", "text"}]
-    assert stream_events == [
-        ("draft", "Hi"),
-        ("text", " there"),
-        ("text", "!"),
-        ("draft", "Hello!"),
-    ]
+    assert stream_events == [("text", "Hello!")]
+    assert all(v.get("accepted") is True for k, v in events if k == "text")
     assert events[-1][0] == "done"
     assert events[-1][1]["turn"] == 0
     chat_key = str(next(v["id"] for k, v in events if k == "started"))

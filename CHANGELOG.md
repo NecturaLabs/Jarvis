@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The terminal and Web show activity while Jarvis checks the answer. A tool call or
+  correction can no longer leave a draft in Web speech, saved partial replies or replay.
+
 - Jarvis Web and the Rust CLI share `/compact [focus]` to fold earlier turns into a
   structured summary (goals, decisions, files, errors and fixes, next steps) without removing
   visible turns, carrying active tasks and touched files forward. The CLI adds a per-session

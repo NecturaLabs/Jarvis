@@ -24,6 +24,7 @@ from jarvis_host.webchat.preview import (
     preview_prompt,
     preview_stats,
     preview_thinking,
+    visible_answer,
 )
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.queue import Queues
@@ -1089,6 +1090,7 @@ class ChatService:
             if until:
                 extra["title_pending"] = True
             self._end(ticket)
+            _accepted_tail(send, web_turn.partial, reply)
             send(
                 "done",
                 text=reply,
@@ -1126,7 +1128,7 @@ class ChatService:
         if speaker is not None:
             speaker.abort()
         self._end(ticket)
-        partial = reply if isinstance(reply, str) else kept.web_turn.partial
+        partial = kept.web_turn.partial
         saved = (ticket is None or not ticket.cut) and self._keep_stopped(kept, partial)
         send("stopped", **({"saved": True} if saved else {}))  # a cut run's resume saves its turn
         return True
@@ -1371,7 +1373,7 @@ class ChatService:
                 record.reply(session, reply, seconds=self.clock() - began)
         if cancelled():
             raise ChatStoppedError
-        return reply
+        return visible_answer(reply) if isinstance(reply, str) else reply
 
     def _sandbox_reply(  # ruff: ignore[too-many-parameters] - one turn and its stream callbacks
         self,
@@ -1393,20 +1395,9 @@ class ChatService:
         resume: run_meta.Resume | None,
         checkpoint: Callable[[dict[str, object]], None] | None,
     ) -> str:
-        sent = ""
-
-        def relay(text: str) -> None:
-            nonlocal sent
-            if text == sent:
-                return
-            if sent and text.startswith(sent):
-                send("text", text=text[len(sent) :])
-            else:
-                send("draft", text=text)
-            sent = text
-            web_turn.partial = text
-            if speaker is not None:
-                speaker.feed(text)
+        # An older worker may still send drafts. Proof, steering or site delivery
+        # can replace them even after the last model call.
+        del speaker
 
         def relay_step(info: dict[str, object]) -> None:
             info = web_turn.steps.resumed_step(info)
@@ -1430,7 +1421,7 @@ class ChatService:
                 history,
                 words,
                 cancelled=cancelled,
-                draft=relay,
+                draft=lambda _draft: None,
                 session=session,
                 vision=self.vision_enabled(),
                 pictures=pictures,
@@ -1481,6 +1472,11 @@ class ChatService:
         )
         stats.update(preview_stats(result, status.context, len(history) // 2 + 1))
         return result.get("content")
+
+
+def _accepted_tail(send: Callable[..., None], prefix: str, reply: str) -> None:
+    if reply.startswith(prefix) and (tail := reply[len(prefix) :]):
+        send("text", text=tail, accepted=True)
 
 
 def _as_read(history: list[Message]) -> list[Message]:

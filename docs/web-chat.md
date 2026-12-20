@@ -604,8 +604,10 @@ page names the signed-in person as Owner or Tester under their name.
 
 **Play** under a reply speaks it in the profile's chosen voice (Kokoro or
 BlueTTS v3, switching to the configured fallback voice or a gender-matched installed model when
-a reply's language requires it). Each new reply is synthesized sentence by sentence while its
-text streams and kept with its chat. **Play** starts at once either way: a kept reply plays whole
+a reply's language requires it). Speech uses only accepted text. While a tool or correction can still change the answer,
+the page shows activity. The tool-free preview can show plain text early.
+A stopped reply and a reconnect keep only accepted words and activity.
+Jarvis saves each spoken reply with its chat. **Play** starts at once either way: a kept reply plays whole
 (in a media element, which a phone keeps playing with its screen locked), and a reply still being
 spoken plays the sentences spoken so far, then each as it is spoken, without speaking anything
 twice; speaking runs many times faster than playing, so playback never waits after the first

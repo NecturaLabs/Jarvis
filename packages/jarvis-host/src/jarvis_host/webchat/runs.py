@@ -354,7 +354,14 @@ def _file_events(file: Path) -> Iterator[tuple[int, bytes]]:
                 continue
             seq = event.get("seq") if isinstance(event, dict) else None
             if type(seq) is int and seq > 0:
-                yield seq, raw
+                if event.get("type") == "draft" or (
+                    event.get("type") == "text" and event.get("accepted") is not True
+                ):
+                    # Older journals contain replaceable text. Keep the sequence
+                    # cursor even when no words are safe to replay.
+                    yield seq, _line({"type": "progress", "phase": "generating", "seq": seq})
+                else:
+                    yield seq, raw
 
 
 def write_private(path: Path, data: bytes) -> None:

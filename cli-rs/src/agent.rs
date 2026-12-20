@@ -579,7 +579,7 @@ impl Runtime {
             });
             let response = if self.channel == "interactive" {
                 let (response, rate) =
-                    preview_completion(&self.gateway, body, cancel, timeout, &guard, ui)?;
+                    measured_completion(&self.gateway, body, cancel, timeout, ui)?;
                 self.estimated_tps = rate;
                 response
             } else {
@@ -668,9 +668,20 @@ impl Runtime {
                     }
                     continue;
                 }
+                if self.channel == "interactive" {
+                    ui.emit(json!({"type":"progress","phase":"checking"}));
+                }
                 match guard.review(&clean(&text)) {
                     Ok(answer) => {
-                        return self.finish(&request, &answer, &messages[begin..], &state);
+                        let saved = self.finish(&request, &answer, &messages[begin..], &state)?;
+                        if self.channel == "interactive"
+                            && let Some(prefix) = guard.preview(&saved)
+                            && !prefix.is_empty()
+                            && saved.starts_with(&prefix)
+                        {
+                            ui.emit(json!({"type":"delta","accepted":true,"text":prefix}));
+                        }
+                        return Ok(saved);
                     }
                     Err(correction) if !corrected => {
                         corrected = true;
@@ -749,6 +760,9 @@ impl Runtime {
                         shell_timeout.min(end.saturating_duration_since(Instant::now()))
                     }));
                 let tool_started = Instant::now();
+                if self.channel == "interactive" && allowed && fresh && name != "no_action" {
+                    ui.emit(json!({"type":"progress","phase":"tool","name":name}));
+                }
                 if self.channel == "editor" && name != "no_action" {
                     ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.access && self.local.allowed()}));
                 }
@@ -1196,75 +1210,39 @@ impl Runtime {
         Ok(self.gateway.execute(name, args, cancel))
     }
 }
-// The last delta in a burst may be followed by a long pause. Schedule
-// its preview independently of the next socket read, bounded to 40 Hz.
-fn preview_completion(
+// The protocol can append a call even after several sentences. Report activity
+// without giving the display any of the model's provisional content.
+fn measured_completion(
     gateway: &Gateway,
     body: Value,
     cancel: &AtomicBool,
     timeout: Duration,
-    guard: &crate::claims::Guard,
     ui: &mut dyn Interaction,
 ) -> Result<(Value, Option<f64>)> {
-    use std::sync::mpsc::{self, RecvTimeoutError};
-    std::thread::scope(|scope| {
-        let (tx, rx) = mpsc::sync_channel(32);
-        let reader = std::thread::Builder::new()
-            .name("jarvis-stream".into())
-            .spawn_scoped(scope, move || {
-                let mut first = None;
-                let mut span = Duration::ZERO;
-                let mut chars = 0;
-                let response = gateway.complete(
-                    body,
-                    cancel,
-                    &mut |mut delta| {
-                        if let Value::String(text) = delta["content"].take()
-                            && !text.is_empty()
-                        {
-                            let now = Instant::now();
-                            span = now.duration_since(*first.get_or_insert(now));
-                            chars += text.chars().count();
-                            let _ = tx.send(text);
-                        }
-                    },
-                    timeout,
-                )?;
-                let rate = (span >= Duration::from_millis(200) && chars >= 4)
-                    .then(|| chars as f64 / 4. / span.as_secs_f64());
-                Ok::<_, jarvis_gateway::ChatError>((response, rate))
-            })?;
-        let mut draft = String::new();
-        let mut shown = String::new();
-        let mut next = Instant::now();
-        let mut pending = false;
-        loop {
-            if !pending {
-                let Ok(text) = rx.recv() else { break };
-                draft.push_str(&clean(&text));
-            } else if let Some(wait) = next.checked_duration_since(Instant::now()) {
-                match rx.recv_timeout(wait) {
-                    Ok(text) => draft.push_str(&clean(&text)),
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break,
-                }
+    let mut first = None;
+    let mut span = Duration::ZERO;
+    let mut chars = 0;
+    let mut next = Instant::now();
+    ui.emit(json!({"type":"progress","phase":"generating"}));
+    let response = gateway.complete(
+        body,
+        cancel,
+        &mut |delta| {
+            let now = Instant::now();
+            if let Some(text) = delta["content"].as_str().filter(|s| !s.is_empty()) {
+                span = now.duration_since(*first.get_or_insert(now));
+                chars += text.chars().count();
             }
-            pending = Instant::now() < next;
-            if !pending && !cancel.load(Ordering::Acquire) {
-                if let Some(visible) = guard.preview(&draft)
-                    && let Some(tail) = visible.strip_prefix(&shown)
-                    && !tail.is_empty()
-                {
-                    ui.emit(json!({"type":"delta","text":tail}));
-                    shown = visible;
-                }
-                next = Instant::now() + Duration::from_millis(25);
+            if now >= next && !cancel.load(Ordering::Acquire) {
+                ui.emit(json!({"type":"progress","phase":"generating","observed":true}));
+                next = now + Duration::from_millis(200);
             }
-        }
-        Ok(reader
-            .join()
-            .map_err(|_| anyhow::anyhow!("Stream reader stopped"))??)
-    })
+        },
+        timeout,
+    )?;
+    let rate = (span >= Duration::from_millis(200) && chars >= 4)
+        .then(|| chars as f64 / 4. / span.as_secs_f64());
+    Ok((response, rate))
 }
 
 fn local_receipt<'a>(result: &'a Value, ui: &mut dyn Interaction) -> &'a Value {
