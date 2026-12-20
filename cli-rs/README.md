@@ -39,8 +39,9 @@ Start in a disposable project and profile. With a configured gateway, interactiv
 the Python CLI. Settings, trust and sessions can be shared with that CLI.
 Do not run both clients against the same conversation at once.
 
-The [terminal](terminal/README.md) supports an inline transcript and a
-line-based fallback. The [local tools](local/README.md) apply the project's
+The [terminal](terminal/README.md) keeps chat on a temporary screen and
+prints the transcript on exit. A line-based reader is also available.
+The [local tools](local/README.md) apply the project's
 permissions before reading or changing files. Document tools write a new
 copy. PDF redaction requires sandboxed Poppler on Linux. Some PDF fonts
 and form structures cannot be edited yet.

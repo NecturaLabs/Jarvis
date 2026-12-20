@@ -581,7 +581,8 @@ fn anchored_terminal_marks_prompt_keeps_cursor_at_top_and_commits_once() {
     assert!(!rendered.contains("?1049"));
     app.history.commit("final answer", String::new());
     let mut out = vec![];
-    screen.finish(&mut out, &mut app, 40, 18).unwrap();
+    screen.leave(&mut out, 18).unwrap();
+    screen.transcript(&mut out, &mut app, 40).unwrap();
     let committed = String::from_utf8(out).unwrap();
     assert_eq!(committed.matches("first question").count(), 1);
     assert_eq!(committed.matches("final answer").count(), 1);
@@ -768,7 +769,8 @@ fn terminal_exit_preserves_one_logical_question_for_native_reflow() {
         kitty: false,
     };
     let mut out = Vec::new();
-    screen.finish(&mut out, &mut app, 18, 10).unwrap();
+    screen.leave(&mut out, 10).unwrap();
+    screen.transcript(&mut out, &mut app, 18).unwrap();
     assert_eq!(String::from_utf8(out).unwrap().matches(question).count(), 1);
 }
 
@@ -1701,7 +1703,8 @@ fn basic_vt_paint_and_exit_do_not_require_enhanced_terminal_support() {
     let frame = app.frame(40, 10);
     let mut out = vec![];
     s.paint(&mut out, None, &frame).unwrap();
-    s.finish(&mut out, &mut app, 40, 10).unwrap();
+    s.leave(&mut out, 10).unwrap();
+    s.transcript(&mut out, &mut app, 40).unwrap();
     let output = String::from_utf8(out).unwrap();
     assert!(output.contains("\x1b[1;1H\x1b[J"));
     assert!(!output.contains("?2026") && !output.contains("133;"));
@@ -2654,4 +2657,84 @@ fn leaving_automatic_mode_suspends_cached_files_until_access_is_confirmed() {
     app.receive(json!({"type":"status","mode":"ask","trusted":true}));
     key(&mut app, K::Tab);
     assert_eq!(app.draft.text, "@example_file ");
+}
+
+#[test]
+fn resize_keeps_live_frames_off_the_shell_and_restores_before_replay() {
+    let (mut app, _rx) = start();
+    app.history.push(Role::Reply, "UNIQUEFIRST");
+    app.history.push(Role::Reply, "UNIQUESECOND");
+    let mut screen = Screen {
+        anchor: true,
+        enhanced: true,
+        palette: Palette::Indexed,
+        color: false,
+        kitty: false,
+    };
+    let mut output = Vec::new();
+    screen.start(&mut output, 30).unwrap();
+    let mut previous = None;
+    for (w, h) in [(100, 30), (48, 12), (94, 24), (40, 8), (100, 30)] {
+        let frame = app.frame(w, h);
+        screen
+            .paint(&mut output, previous.as_ref(), &frame)
+            .unwrap();
+        previous = Some(frame);
+    }
+    screen.leave(&mut output, 30).unwrap();
+    screen.transcript(&mut output, &mut app, 100).unwrap();
+    let bytes = String::from_utf8(output).unwrap();
+    let (before, live) = bytes
+        .split_once("\x1b[?1049h")
+        .expect("isolate live rows before the first frame");
+    assert!(!before.contains('\n'));
+    let (live, after) = live.split_once("\x1b[?1049l").expect("restore shell");
+    assert!(live.contains("UNIQUEFIRST") && live.contains("UNIQUESECOND"));
+    assert!(!after.contains("?1049") && !live.contains("?1049"));
+    assert!(
+        !live.contains("?2004l") && !after.contains("?2004l"),
+        "keep paste framed while replaying"
+    );
+    assert_eq!(after.matches("UNIQUEFIRST").count(), 1);
+    assert_eq!(after.matches("UNIQUESECOND").count(), 1);
+    assert!(!bytes.contains("\x1b[3J"));
+}
+
+#[test]
+fn tmux_tracks_a_drag_past_the_original_pty_notification() {
+    let first = Instant::now();
+    let mut pane = TmuxPane {
+        enabled: true,
+        last_resize: Some(first),
+    };
+    let later = first + Duration::from_millis(240);
+    assert!(pane.tracking_at(later));
+    pane.observed(later, (40, 12), (42, 12));
+    assert!(pane.tracking_at(first + Duration::from_millis(360)));
+    pane.observed(first + Duration::from_millis(400), (42, 12), (42, 12));
+    assert!(!pane.tracking_at(first + Duration::from_millis(600)));
+}
+
+#[test]
+fn queued_input_crossing_a_resize_cannot_confirm_a_different_review() {
+    let enter = Event::Key(KeyEvent::new(K::Enter, M::NONE));
+    let escape = Event::Key(KeyEvent::new(K::Esc, M::NONE));
+    let paste = Event::Paste("yes\r".into());
+    let select = Event::Key(KeyEvent::new(K::Char('y'), M::NONE));
+    let mut pending = VecDeque::from([select.clone()]);
+    let mut queued = [
+        Event::Resize(80, 24),
+        enter.clone(),
+        paste.clone(),
+        escape.clone(),
+    ]
+    .into_iter();
+    assert!(collect_input(&mut pending, false, true, || Ok(queued.next())).unwrap());
+    assert_eq!(pending, [select, paste, escape]);
+    let mut typed = [enter.clone()].into_iter();
+    assert!(!collect_input(&mut pending, true, true, || Ok(typed.next())).unwrap());
+    assert!(pending.is_empty());
+    let mut draft = [enter.clone()].into_iter();
+    assert!(!collect_input(&mut pending, false, false, || Ok(draft.next())).unwrap());
+    assert_eq!(pending, [enter]);
 }
