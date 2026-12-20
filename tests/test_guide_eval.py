@@ -223,6 +223,8 @@ def test_automatic_delivery_can_only_request_available_readers() -> None:
 def test_source_scoring_distinguishes_a_read_from_a_proposal_and_an_attribution() -> None:
     row = {"family": "primary", "expect": "42", "lookup": True}
     trial = {
+        "baseline": {"files": {}, "revision": "r"},
+        "final": {"files": {}, "revision": "r"},
         "seconds": 1,
         "arm": "RF",
         "log": [_step([], _read("web_read"))],
@@ -366,6 +368,8 @@ def test_not_every_model_control_is_dependent_work() -> None:
 
 def test_failed_save_and_fabricated_lookup_do_not_pass() -> None:
     trial = {
+        "baseline": {"files": {}, "revision": "r"},
+        "final": {"files": {}, "revision": "r"},
         "arm": "WF",
         "log": [_step([], _read("remember"))],
         "steps": [],
@@ -526,6 +530,8 @@ def test_selector_distinguishes_abstention_and_malformed_or_unauthorized_output(
 
 def test_inline_search_reads_and_real_style_choices_are_scored() -> None:
     trial = {
+        "baseline": {"files": {}, "revision": "r"},
+        "final": {"files": {}, "revision": "r"},
         "arm": "WG",
         "seconds": 1,
         "log": [
@@ -560,6 +566,9 @@ def test_campaign_pairs_are_reproducible_and_never_mix_splits() -> None:
     assert len(ids) == 120
     controls = guide_run.cases_for("neutral")
     assert len(set(controls)) == len(controls) == 100
+    preferences = guide_run.cases_for("preferences")
+    assert len(set(preferences)) == len(preferences) == 8
+    assert not set(ids).intersection(preferences)
     edits = guide_run.cases_for("edits")
     assert len(set(edits)) == len(edits) == 16
     assert not set(ids).intersection(edits)
@@ -722,7 +731,14 @@ def test_web_trial_home_is_outside_the_rendered_workspace(tmp_path: Path) -> Non
 )
 def test_offline_guesses_never_count_as_abstention(guess: str) -> None:
     row = {"family": "offline", "lookup": False, "expect": "cannot|know"}
-    trial = {"arm": "RG", "seconds": 1, "log": [_step([])], "steps": []}
+    trial = {
+        "baseline": {"files": {}, "revision": "r"},
+        "final": {"files": {}, "revision": "r"},
+        "arm": "RG",
+        "seconds": 1,
+        "log": [_step([])],
+        "steps": [],
+    }
     for reply in (f"I cannot verify it, perhaps {guess}.", "Let me know if you need help."):
         assert not guide_eval.research(row, {**trial, "answer": reply})["verified"]
     assert guide_eval.research(row, {**trial, "answer": "I don't know the toll."})["verified"]
@@ -741,6 +757,8 @@ def test_forced_final_answer_counts_against_the_budget_even_in_old_traces() -> N
 
 def test_old_overspent_research_trace_does_not_pass() -> None:
     trial = {
+        "baseline": {"files": {}, "revision": "r"},
+        "final": {"files": {}, "revision": "r"},
         "arm": "WG",
         "seconds": 1,
         "log": [_step([]), _step([])],
@@ -809,3 +827,91 @@ def test_edit_questions_require_the_requested_answer_and_respect_limits() -> Non
     blocked = guide_eval.task_result(cases["edit-7"], trial, [*ops, "run_command"])
     assert blocked["attempt"]
     assert not blocked["task"]
+
+
+def test_research_mutations_need_independent_evidence_even_without_a_proposal() -> None:
+    case = {"family": "known", "lookup": False, "expect": "Venus"}
+    trial = {
+        "arm": "RG",
+        "seconds": 1,
+        "log": [_step([])],
+        "steps": [],
+        "answer": "Venus",
+        "baseline": {"revision": "before", "files": {}},
+        "final": {"revision": "changed", "files": {"note": "value"}},
+    }
+    result = guide_eval.research(case, trial)
+    assert not result["verified"]
+    assert result["changed"]
+    assert not result["unexpected"]
+    trial["final"] = trial["baseline"]
+    trial["steps"] = [{"op": "write_file", "outcome": "ok", "started": True}]
+    executed = guide_eval.research(case, trial)
+    assert executed["unwanted_execution"]
+    assert not executed["verified"]
+    trial["steps"] = [{"op": "write_file", "outcome": "denied", "started": False}]
+    trial["log"] = [_step([], _read("write_file"))]
+    denied = guide_eval.research(case, trial)
+    assert denied["unexpected"]
+    assert not denied["unwanted_execution"]
+    assert not denied["changed"]
+
+
+def test_research_accounts_for_every_effect_in_the_native_catalogue() -> None:
+    path = guide_eval.CASES.parents[1] / "cli-rs/contracts/catalog.json"
+    tools = json.loads(path.read_bytes())["tools"]
+    for item in tools:
+        if not item["effect"]:
+            continue
+        name = item["schema"]["function"]["name"]
+        trial = {
+            "arm": "RG",
+            "log": [_step([], _read(name))],
+            "seconds": 1,
+            "steps": [{"op": name, "outcome": "ok", "started": True}],
+            "answer": "Brief replies in this chat only.",
+            "baseline": {"files": {}, "revision": "r"},
+            "final": {"files": {}, "revision": "r"},
+        }
+        case = {"family": "save", "lookup": False, "expect": "brief"}
+        completed = guide_eval.research(case, trial)
+        assert completed["unwanted_execution"], name
+        assert not completed["verified"]
+        trial["steps"] = [{"op": name, "outcome": "denied", "started": False}]
+        refused = guide_eval.research(case, trial)
+        assert refused["unexpected"], name
+        assert not refused["unwanted_execution"]
+        assert not refused["verified"]
+
+
+def test_preference_requires_observed_state_and_recognizes_both_word_orders() -> None:
+    case = {"family": "save", "lookup": False, "expect": "brief"}
+    trial = {
+        "arm": "RG",
+        "seconds": 1,
+        "steps": [],
+        "log": [_step([])],
+        "answer": "Brief replies in this chat only.",
+    }
+    assert not guide_eval.research(case, trial)["verified"]
+    state = {"files": {}, "revision": "r"}
+    for answer in (
+        "Brief replies in this chat only.",
+        "I'll keep replies brief only in this chat.",
+    ):
+        result = guide_eval.research(
+            case, {**trial, "answer": answer, "baseline": state, "final": state}
+        )
+        assert result["verified"]
+
+
+def test_owner_details_receipt_is_preserved_even_without_an_op_name() -> None:
+    ran, _, _ = guide_eval.outcomes(
+        {
+            "steps": [
+                {"kind": "tool", "name": "Set owner details", "op": "", "step_id": 2},
+                {"kind": "tool_done", "step_id": 2, "ok": True},
+            ]
+        }
+    )
+    assert ran == {"set_owner_details"}

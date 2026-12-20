@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- In one-shot Ask and Auto-accept edits, the native CLI checks whether
+  you explicitly requested a project file for a personal preference.
 - Web can answer a question directly on the first turn. It still offers
   all the tools allowed for that profile.
 - A request to build a site no longer includes a separate saved artifact

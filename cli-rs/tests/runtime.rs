@@ -2034,3 +2034,46 @@ fn invalid_task_lists_count_toward_the_batch_limit() {
     }
     assert!(requests.last().unwrap()["tools"].is_null());
 }
+
+#[test]
+fn a_personal_preference_is_not_a_project_file_request() {
+    let (tmp, mut client, socket) = fixture();
+    let peer = serve(
+        socket,
+        vec![
+            call(
+                "write_file",
+                json!({"path":"preferences.md","mode":"create","content":"Brief answers."}),
+            ),
+            call("edit_intent", json!({"intent":"personal"})),
+            json!({"role":"assistant","content":"I can keep answers brief in this chat only."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Save my preference for brief answers."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["tool_outcomes"][0]["reason"], "edit_scope");
+    assert_eq!(data["tool_outcomes"][0]["started"], false);
+    assert!(!tmp.path().join("project/preferences.md").exists());
+    assert!(
+        requests[1]["tools"][0]["function"]["parameters"]["properties"]["intent"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("personal"))
+    );
+    assert!(
+        !requests[1]["messages"]
+            .to_string()
+            .contains("preferences.md")
+    );
+    assert!(!requests[2]["tools"].to_string().contains("write_file"));
+    assert!(
+        requests[0]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Personal preferences")
+    );
+}

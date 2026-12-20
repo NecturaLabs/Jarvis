@@ -317,8 +317,11 @@ impl Runtime {
         }
         out.push_str(
             "\nAdvice, comparisons and requests for a description alone authorize no edits, \
-             preference changes or actions. Use calculate when offered for requested arithmetic. Answer other known stable facts directly. Respect no-browse \
-             limits. Search when requested or for changing, uncertain or consequential facts. \
+             preference changes or actions. Personal preferences apply to this chat only. \
+             Explain that limit when asked to remember them. Never create files for them unless the user asks for a file. \
+             Use calculate when offered for requested arithmetic. Answer stable facts directly. \
+             If browsing is forbidden, use no network tools. Admit when a current fact is unknown. Never guess. \
+             Otherwise search when requested or for changing, uncertain or consequential facts. \
              Disclose failed verification when requested or material. Otherwise omit irrelevant \
              lookup failures. Distinguish snippets, secondary reports, abstracts and full papers. \
              Open URLs from the request or results. Never guess links. When an attempt adds no new \

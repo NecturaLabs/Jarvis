@@ -227,6 +227,9 @@ When you supply both a prompt and piped input, only the prompt goes to
 the check. Name target files in the prompt because the CLI treats the pipe
 as outside data. With no prompt, the pipe supplies the request.
 
+A request to remember a personal preference applies to the conversation.
+The native CLI has no tool to save it as an account preference. The edit
+check distinguishes this request from one to write a project file.
 If the check cannot confirm an edit, one-shot Ask blocks the proposed change.
 Interactive Auto-accept edits asks you to review the exact diff or command.
 All access and revision checks still apply. Use `--read-only` to exclude

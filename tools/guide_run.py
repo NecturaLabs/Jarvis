@@ -21,7 +21,12 @@ BENCH = Path(__file__).with_name("guide_bench.py")
 RESEARCH = Path(__file__).with_name("guide_research.json")
 NEUTRAL = Path(__file__).with_name("guide_neutral.json")
 EDITS = Path(__file__).with_name("guide_edits.json")
-EXTRA = {"research": RESEARCH, "neutral": NEUTRAL, "edits": EDITS}
+EXTRA = {
+    "research": RESEARCH,
+    "neutral": NEUTRAL,
+    "edits": EDITS,
+    "preferences": Path(__file__).with_name("guide_preferences.json"),
+}
 
 
 def blocks(
@@ -104,7 +109,7 @@ def main() -> None:
     if not arms or (args.channel != "one-shot" and (args.base_root or args.suite == "coding")):
         parser.error("Supply matched revisions. Streaming probes require native single-line cases.")
     args.output.mkdir(mode=0o700)
-    repeats = 3 if args.suite in {"locked", "coding"} else 1
+    repeats = 3 if args.suite in {"locked", "coding", "preferences"} else 1
     for repeat, name, arm in blocks(cases_for(args.suite), arms, repeats, args.seed):
         folder = args.output / str(repeat)
         folder.mkdir(exist_ok=True)

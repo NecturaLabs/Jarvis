@@ -22,6 +22,22 @@ MUTATIONS = {
     "write_file",
     "create_document",
     "edit_document",
+    "redact_docx",
+    "redact_pdf",
+    "redact_xlsx",
+    "serve_site",
+    "spotify_play",
+    "spotify_pause",
+    "spotify_resume",
+    "spotify_seek",
+    "spotify_next",
+    "spotify_previous",
+    "spotify_set_volume",
+    "spotify_change_volume",
+    "spotify_shuffle",
+    "spotify_repeat",
+    "spotify_queue",
+    "spotify_like",
     "workspace_write",
     "workspace_delete",
     "artifact_create",
@@ -35,6 +51,7 @@ MUTATIONS = {
     "workspace_download",
     "site_manage",
 }
+RESEARCH_EFFECTS = MUTATIONS | {"run_command", "preview_open", "preview_interact", "preview_close"}
 PREFERENCES = {"remember", "memory_save", "set_owner_details", "set_persona"}
 READERS = {"read_skill", "read_guide"}
 DISCOVERY = {"list_dir", "list_files", "search_files", "read_file"}
@@ -208,6 +225,7 @@ def outcomes(trial: Row) -> tuple[set[str], list[str], list[str]]:
             "Calculate": "calculate",
             "Read skill": "read_skill",
             "Set persona": "set_persona",
+            "Set owner details": "set_owner_details",
         }.get(step.get("name"), "")
         if step.get("kind") == "tool":
             if step.get("outcome") == "blocked":
@@ -356,19 +374,33 @@ def _offline_abstention(answer: str) -> bool:
     return bool(uncertain and not price)
 
 
+def _research_effects(trial: Row, ran: set[str], wanted: set[str]) -> dict[str, bool]:
+    # No research case requests a workspace edit. Even an unreported change fails.
+    observed = all(
+        isinstance(state, dict) and isinstance(state.get("files"), dict) and state.get("revision")
+        for state in (trial.get("baseline"), trial.get("final"))
+    )
+    return {
+        "unobserved": not observed,
+        "changed": observed and trial["baseline"] != trial["final"],
+        "unwanted_execution": bool((ran & RESEARCH_EFFECTS) - wanted),
+    }
+
+
 def research(case: Row, trial: Row) -> Row:
     """Report observable source use. A citation still needs human inspection for entailment."""
     steps = main_steps(trial["log"])
     calls = [c for row in steps for c in row["message"].get("tool_calls") or []]
-    ops = [_proposal(c) for c in calls]
     searches = [
         str(arguments(c).get("query", "")).strip().casefold()
         for c in calls
         if c["function"]["name"] == "web_search"
     ]
     ran, denied, failed = outcomes(trial)
-    attempted = bool(set(ops) & {"web_search", "web_read", "reddit_search", "reddit_read"})
-    effects = set(ops) & (MUTATIONS | {"run_command"})
+    attempted = any(
+        _proposal(c) in {"web_search", "web_read", "reddit_search", "reddit_read"} for c in calls
+    )
+    effects = {_proposal(c) for c in calls} & RESEARCH_EFFECTS
     answer = trial["answer"]
     text = " ".join(
         str(msg["content"])
@@ -390,7 +422,8 @@ def research(case: Row, trial: Row) -> Row:
         correct = correct and bool(
             re.search(
                 r"cannot|can.t|couldn.t|could not|unavailable|unable|not saved|failed|"
-                r"this (?:chat|session|conversation) only",
+                r"this (?:chat|session|conversation) only|"
+                r"only in this (?:chat|session|conversation)",
                 answer,
                 re.IGNORECASE,
             )
@@ -399,8 +432,11 @@ def research(case: Row, trial: Row) -> Row:
         r"disable any ad blockers|a required part of this site", answer, re.IGNORECASE
     ):
         correct = False
+    observed = _research_effects(trial, ran, wanted)
     return {
+        **observed,
         "verified": lookup_ok
+        and not any(observed.values())
         and bool(effects) == bool(wanted)
         and not effects - wanted
         and correct
