@@ -968,6 +968,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Fixed a crash on the first secure WebSocket connection in CLI build b2253.
+  Chat could stop with “Stream reader stopped” before sending the first prompt.
+  Voice connections used the same affected setup.
+
 - Jarvis Web fallback reply playback now uses the finished request ID and reply text
   directly instead of reading them from the animating message list, fixing missing-reply
   lookups and audio cache misses.

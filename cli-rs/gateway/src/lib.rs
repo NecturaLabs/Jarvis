@@ -52,6 +52,11 @@ pub struct Gateway {
 impl Gateway {
     pub fn new(state: PathBuf) -> Result<Self, String> {
         let (grant, _) = store::load(&state)?;
+        // reqwest and ureq enable different rustls providers. Secure WebSockets
+        // need an explicit default unless the embedding app already chose one.
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        }
         Ok(Self {
             session: auth::Session::new(state, grant)?,
             chat_pool: chat_socket::ChatPool::default(),

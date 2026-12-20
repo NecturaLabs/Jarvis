@@ -12,6 +12,11 @@ The client shares settings with Python. Set absolute `XDG_CONFIG_HOME`,
 `XDG_STATE_HOME` and `XDG_CACHE_HOME` paths to a disposable profile for testing.
 The process tests create their own profiles.
 
+Run `cargo test --locked -p jarvis-rs --test secure_transport` to check the
+first secure WebSocket connection. Repeat with `--no-default-features` for
+text-only builds. The gateway alone omits the updater’s TLS provider, and
+plain HTTP fixtures skip TLS setup entirely.
+
 ## Contract checks
 
 The native binary embeds the tool descriptions exported from the Python
