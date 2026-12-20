@@ -25,7 +25,7 @@ import { FilesView } from "@/components/FilesView";
 import { GateView, type GateMode } from "@/components/GateView";
 import { Header } from "@/components/Header";
 import { MemoryView } from "@/components/MemoryView";
-import { MobileNav } from "@/components/MobileNav";
+import { MobileNav, MobileOwnerTools } from "@/components/MobileNav";
 import { RenameChatDialog } from "@/components/RenameChatDialog";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { Sidebar } from "@/components/Sidebar";
@@ -3645,7 +3645,6 @@ export function App() {
   const inConversation = activeView === "chat" && Boolean(activeChatId || messages.length);
   const mobileNav = (
     <MobileNav
-      showOwnerTools={inConversation && profile.owner && !profile.local}
       activeView={workspaceTab}
       showFiles={Boolean(profile.sandbox)}
       onChangeView={chooseTab}
@@ -3656,6 +3655,7 @@ export function App() {
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)]">
       <Sidebar
         mobileNav={inConversation ? mobileNav : null}
+        ownerTools={inConversation && <MobileOwnerTools profile={profile} onChangeView={chooseTab} />}
         profile={profile}
         chats={shownChats}
         activeChatId={activeView === "chat" ? activeChatId : undefined}
@@ -3760,6 +3760,7 @@ export function App() {
               busySendMode={prefs.busySendMode}
               queue={queueState.chat === activeChatId ? queueState.view : EMPTY_QUEUE}
               effort={effort}
+              onOpenMobileOptions={() => setMobileOptionsOpen(true)}
               onEffortChange={changeEffort}
               reduceMotion={effectiveReduceMotion}
               onInputChange={handleInputChange}

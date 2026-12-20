@@ -7,7 +7,6 @@ import {
   Globe,
   Gauge,
   ShieldCheck,
-  Menu,
   MessageSquare,
   Plus,
   SlidersHorizontal,
@@ -72,7 +71,10 @@ export function Header({
           aria-expanded={drawerOpen}
           className="hit-expand lg:hidden"
         >
-          <Menu className="size-[19px]" aria-hidden="true" />
+          <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" stroke="currentColor"
+            strokeWidth="2" strokeLinecap="round">
+            <path d="M3 7h16M3 15h10" />
+          </svg>
         </Button>
 
         <h1 className={cn(
@@ -131,7 +133,7 @@ export function Header({
         </Tabs>
       </div>
 
-      <div className="header-actions flex min-w-0 shrink-0 items-center justify-end gap-1">
+      <div data-chat={activeView === "chat" || undefined} className="header-actions flex min-w-0 shrink-0 items-center justify-end gap-1">
         <div ref={fileActionsRef} className="flex items-center gap-1 empty:hidden" />
         {/* Mobile-only Chat Options trigger + New Chat */}
         {activeView === "chat" ? (

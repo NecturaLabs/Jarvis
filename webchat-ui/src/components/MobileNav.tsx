@@ -1,15 +1,14 @@
 import { AudioLines, Brain, FolderOpen, Gauge, Globe, MessageSquare, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { ActiveView } from "@/types";
+import type { ActiveView, Profile } from "@/types";
 
 interface MobileNavProps {
   activeView: ActiveView;
   showFiles: boolean;
-  showOwnerTools?: boolean;
   onChangeView: (view: ActiveView) => void;
 }
 
-export function MobileNav({ activeView, showFiles, showOwnerTools, onChangeView }: MobileNavProps) {
+export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProps) {
   const items: { id: ActiveView; label: string; Icon: typeof MessageSquare }[] = [
     { id: "chat", label: "Chat", Icon: MessageSquare },
     ...(showFiles
@@ -22,17 +21,9 @@ export function MobileNav({ activeView, showFiles, showOwnerTools, onChangeView 
     { id: "voices", label: "Speech", Icon: AudioLines },
   ];
 
-  if (showOwnerTools) {
-    items.push(
-      { id: "whitelist", label: "Whitelist", Icon: ShieldCheck },
-      { id: "usage", label: "Usage", Icon: Gauge },
-    );
-  }
-
   return (
     <nav
       aria-label="Workspace navigation"
-      data-owner={showOwnerTools || undefined}
       className="mobile-nav-bar grid auto-cols-fr grid-flow-col gap-0.5 border-t border-border bg-surface/95 px-2 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
     >
       {items.map(({ id, label, Icon }) => {
@@ -40,7 +31,6 @@ export function MobileNav({ activeView, showFiles, showOwnerTools, onChangeView 
         return (
           <button
             key={id}
-            data-admin={id === "whitelist" || id === "usage" || undefined}
             type="button"
             aria-current={active ? "page" : undefined}
             onClick={() => onChangeView(id)}
@@ -60,6 +50,27 @@ export function MobileNav({ activeView, showFiles, showOwnerTools, onChangeView 
           </button>
         );
       })}
+    </nav>
+  );
+}
+
+export function MobileOwnerTools({ profile, onChangeView }: {
+  profile: Pick<Profile, "owner" | "local">;
+  onChangeView: MobileNavProps["onChangeView"];
+}) {
+  if (!profile.owner || profile.local) return null;
+  return (
+    <nav aria-label="Owner tools" className="grid grid-cols-2 gap-1 md:hidden">
+      {([
+        ["whitelist", "Whitelist", ShieldCheck],
+        ["usage", "Usage", Gauge],
+      ] as const).map(([view, label, Icon]) => (
+        <button key={view} type="button" onClick={() => onChangeView(view)}
+          className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-subtle px-2.5 text-xs font-medium text-foreground hover:bg-hover active:bg-active">
+          <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+          {label}
+        </button>
+      ))}
     </nav>
   );
 }

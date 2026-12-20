@@ -1330,13 +1330,16 @@ main[tabindex="-1"]:focus-visible { outline: none; }
 }
 @media (max-width: 767px) {
   .app-header h1 { font-size: clamp(14px, 4.5vw, 1rem); }
-  .app-header { gap: 0.125rem; padding-inline: 0.375rem; }
-  .app-header button[aria-label="Open menu"] { margin-inline-start: -0.125rem; }
-  .app-header button.hit-expand { min-width: 44px; min-height: 44px; border-radius: 0.75rem; }
-  .app-header button.hit-expand:not(:hover, :active, [aria-expanded="true"]) {
-    background: var(--subtle);
-    box-shadow: inset 0 0 0 1px var(--rule);
+  .app-header { gap: 0.125rem; padding-inline: 0.5rem; }
+  .app-header .header-actions[data-chat],
+  .app-header button[aria-label="Open menu"] {
+    border-radius: 999px;
+    background-color: var(--elevated);
+    box-shadow: inset 0 0 0 1px var(--rule), 0 1px 3px rgb(0 0 0 / 6%);
   }
+  .app-header .header-actions[data-chat] { gap: 0.25rem; padding-inline: 0.125rem; }
+  .app-header button.hit-expand { min-width: 44px; min-height: 44px; border-radius: 999px; color: var(--ink); }
+  .app-header button.hit-expand:is(:hover, :active) { background-color: var(--active); }
   .mobile-nav-bar { padding-inline: 0.15rem; gap: 0; }
   .mobile-nav-btn { min-width: 0; padding-inline: 0; font-size: clamp(11px, 3.35vw, 0.8rem); }
 }
@@ -1459,22 +1462,35 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
 }
 @media (max-width: 767px) {
   aside .mobile-nav-bar { flex: none; padding: 0; background: transparent; border: 0; }
-  aside .mobile-nav-bar[data-owner] { display: flex; flex-wrap: wrap; }
-  aside .mobile-nav-btn { flex: 1 1 19%; flex-direction: column !important; min-height: 44px !important; }
-  aside .mobile-nav-btn[data-admin] { flex: 1 1 48%; flex-direction: row !important; background: var(--subtle); }
-  .composer-field { padding: 5px; border-radius: 1.25rem; }
-  .composer-row { gap: 0.25rem; }
-  .composer-tools > .composer-control:not(:hover, :disabled, [aria-pressed="true"], .bg-destructive, .bg-primary) {
-    background: var(--subtle);
-    border-color: var(--rule);
+  aside .mobile-nav-btn { flex-direction: column !important; min-height: 44px !important; }
+  .composer-field {
+    padding: 3px;
+    border-radius: 1.5rem;
+    background-color: var(--elevated);
   }
-  .composer-row > button, .composer-tools > button { min-inline-size: 44px; min-block-size: 44px; border-radius: 0.875rem; }
-  .composer-row > textarea { flex-basis: 0; --composer-control-height: 44px; }
-  .composer-row:not([data-expanded], :has(> button:enabled)) { padding-inline-start: 0.75rem; }
+  :root[data-pointer-focus]:not([data-contrast="high"]) .composer-field:focus-within:not([data-dragging]) {
+    border-color: var(--strong-rule);
+  }
+  .composer-row { gap: 0.25rem; }
+  .composer-row > button, .composer-tools > button { min-inline-size: 44px; min-block-size: 44px; }
+  .composer-row > .composer-control:not(:hover), .composer-tools > .composer-control:not(:hover) {
+    background: transparent;
+    border-color: transparent;
+  }
+  .composer-tools > button:is(.bg-primary, .bg-destructive) {
+    border: 5px solid transparent;
+    background-clip: padding-box;
+  }
+  .composer-row button > svg { width: 1.25rem; height: 1.25rem; }
+  .composer-row .draft-effort { display: none; }
+  .composer-row[data-expanded] .draft-effort { display: flex; flex: 0 1 auto; }
+  .composer-row:not([data-expanded]) .draft-mic { display: none; }
+  .composer-row > textarea { flex-basis: 0; --composer-control-height: 44px; font-size: 1.0625rem; }
+  .composer-row:not(:has(> .composer-control:enabled), [data-expanded]) { padding-inline-start: 0.75rem; }
   .composer-row[data-expanded] > textarea {
     order: -1;
     flex-basis: 100%;
-    padding: 0.5rem 0.75rem 0;
+    padding: 0.875rem 0.75rem 0.25rem;
     min-block-size: calc(1lh + 0.5rem);
   }
 }

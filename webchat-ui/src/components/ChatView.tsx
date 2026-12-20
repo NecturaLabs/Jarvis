@@ -29,6 +29,7 @@ import {
   numberFormat,
 } from "@/lib/api";
 import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
+import { EFFORT_LABELS } from "@/lib/effort";
 import { composerLayout, keepsComposerFocus, wrapsInline } from "@/lib/composerFocus";
 import { ContextDisclosure } from "./StatusDetails";
 import { formatReplyTiming } from "@/lib/replyTiming";
@@ -100,6 +101,7 @@ interface ChatViewProps {
   /** The open chat's queue, as the server keeps it. */
   queue: QueueView;
   effort: EffortLevel;
+  onOpenMobileOptions: () => void;
   onEffortChange: (level: EffortLevel) => void;
   reduceMotion: boolean;
   onInputChange: (val: string) => void;
@@ -460,6 +462,7 @@ export function ChatView({
   queue,
   effort,
   onEffortChange,
+  onOpenMobileOptions,
   reduceMotion,
   onInputChange,
   onSubmit,
@@ -1097,11 +1100,19 @@ export function ChatView({
                 }}
               />
 
+              {isMobileLayout && (
+                <button type="button" className="draft-effort min-w-0 items-center gap-1 px-1 text-sm hover:bg-hover"
+                  aria-haspopup="dialog" aria-label={`Thinking effort ${EFFORT_LABELS[effort]}, open Chat options`}
+                  onClick={onOpenMobileOptions}>
+                  <span className="truncate">{EFFORT_LABELS[effort]}</span>
+                  <span className="text-muted-foreground">{effort === "none" ? "" : "effort"}</span>
+                </button>
+              )}
               <div className="composer-tools ms-auto flex shrink-0 items-center gap-1 empty:hidden">
                 {!isMobileLayout && (
                   <EffortPicker effort={effort} onChange={onEffortChange} onOpenChange={setEffortOpen} />
                 )}
-                {canMic && (!isMobileLayout || recording || (!busy && sendLooksEmpty)) ? (
+                {canMic && (!isMobileLayout || recording || !busy) ? (
                   <button
                     type="button"
                     disabled={(busy && !recording) || micDisabled}
@@ -1110,6 +1121,7 @@ export function ChatView({
                     onClick={onToggleMic}
                     className={cn(
                       "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                      !recording && !sendLooksEmpty && "draft-mic",
                       busy && !recording && "max-sm:hidden",
                       recording
                         ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"

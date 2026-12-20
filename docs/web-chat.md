@@ -119,7 +119,7 @@ with the current chat state. Public status contains no account details.
 Testers can open **Usage** in the sidebar to see their five-hour and weekly use,
 transfer limits and reset times. Web chat and linked computers share those limits.
 
-Owners open **Usage** in the top navigation. On a phone during a conversation, open the side menu for **Usage** and **Whitelist**.
+Owners open **Usage** in the top navigation. On a phone during a conversation, find **Whitelist** and **Usage** at the bottom of the side menu.
 It shows each account’s tier, five-hour and weekly use, last activity and signed-in computers. From there an owner can change a
 tier, reset an account's use, pause it (its web chat and its computers are refused until it is
 resumed) or sign out individual computers with **Unlink**. Every change is recorded in the account audit log. The
@@ -943,7 +943,7 @@ chat carries on under the current settings.
 **Chat**, **Memory** and **Speech** appear on every profile. Profiles with a workspace
 also have **Files** and **Sites**. Find **Artifacts** inside **Files**. On phones, the tabs move from
 the bottom bar into the side menu when you open a conversation. The menu also holds recent
-chats and account controls. When a draft wraps, it fills the width above the buttons. Tap the conversation
+chats and account controls. When a draft wraps, it fills the width above the buttons. Tap the effort level below it to open **Chat options**. Tap the conversation
 title to read it in full. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 

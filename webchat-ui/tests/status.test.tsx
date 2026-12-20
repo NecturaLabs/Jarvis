@@ -1,4 +1,4 @@
-import { MobileNav } from "../src/components/MobileNav";
+import { MobileNav, MobileOwnerTools } from "../src/components/MobileNav";
 import { Header } from "../src/components/Header";
 import type { Profile } from "../src/types";
 import { expect, test } from "bun:test";
@@ -56,12 +56,14 @@ test("the chat header keeps workspace navigation without a service status contro
 });
 
 test("the conversation drawer includes administration only for owners", () => {
-  for (const owner of [false, true]) {
-    const html = renderToStaticMarkup(<MobileNav
-      activeView="chat" showFiles={true} showOwnerTools={owner} onChangeView={() => {}}
-    />);
-    expect(html.includes("Whitelist")).toBe(owner);
-    expect(html.includes("Usage")).toBe(owner);
-    expect(html).toContain("Speech");
+  const tabs = renderToStaticMarkup(<MobileNav activeView="chat" showFiles onChangeView={() => {}} />);
+  expect(tabs).toContain("Speech");
+  expect(tabs).not.toContain("Whitelist");
+  expect(tabs).not.toContain("Usage");
+  for (const profile of [{ owner: true }, { owner: false }, { owner: true, local: true }]) {
+    const html = renderToStaticMarkup(<MobileOwnerTools profile={profile} onChangeView={() => {}} />);
+    const allowed = profile.owner && !profile.local;
+    expect(html.includes("Whitelist")).toBe(allowed);
+    expect(html.includes("Usage")).toBe(allowed);
   }
 });
