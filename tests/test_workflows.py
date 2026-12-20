@@ -686,12 +686,13 @@ def test_required_ci_check_rejects_a_failed_or_skipped_job() -> None:
     assert set(needs.text.strip("[]").split(", ")) == ci.keys() - {"check"}
     condition = gate.items.get("if")
     assert isinstance(condition, Scalar)
-    assert "always()" in condition.text
+    assert condition.text == "always()"
     rejection = steps(gate)[0]
     guard = rejection.items["if"]
     command = rejection.items["run"]
     assert isinstance(guard, Scalar)
     assert isinstance(command, Scalar)
     assert "exit 1" in command.text
-    for job in ci.keys() - {"check"}:
-        assert f"needs.{job}.result != 'success'" in guard.text
+    assert set(guard.text.split(" || ")) == {
+        f"needs.{job}.result != 'success'" for job in ci.keys() - {"check"}
+    }
