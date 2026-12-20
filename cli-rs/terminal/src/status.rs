@@ -612,14 +612,7 @@ fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize, compact: 
     };
     let track = track.min(w.saturating_sub(second.width + 2));
     if data["plain"] != true && track >= 4 && (ratio.is_some() || data["usage"]["tier"] == "T0") {
-        if let Some(ratio) = ratio {
-            meter(&mut line, ratio, track, ink);
-        } else {
-            let left = (track - 1) / 2;
-            line.push(&"─".repeat(left), Ink::Muted);
-            line.push("∞", Ink::Plain);
-            line.push(&"─".repeat(track - left - 1), Ink::Muted);
-        }
+        meter(&mut line, ratio.unwrap_or_default(), track, ink);
         line.push("  ", Ink::Muted);
     } else {
         let indent = if ratio.is_none() && !compact {

@@ -434,7 +434,7 @@ fn owner_windows_show_counts_and_neutral_tracks_without_resets() {
         assert_eq!(
             lines
                 .iter()
-                .filter(|l| l.contains('∞') && l.ends_with("  Unlimited"))
+                .filter(|l| l.contains('░') && l.ends_with("  Unlimited"))
                 .count(),
             4
         );
@@ -452,7 +452,7 @@ fn owner_windows_show_counts_and_neutral_tracks_without_resets() {
         };
         assert_eq!(column("42"), column("Unlimited"));
         assert_eq!(lines.iter().filter(|l| l.contains("42")).count(), 4);
-        assert!(!lines.join("").contains(['░', '█', '%']));
+        assert!(!lines.join("").contains(['∞', '█', '%']));
         assert!(!lines.join("").contains("Resets"));
     }
 }

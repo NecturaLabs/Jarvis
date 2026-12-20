@@ -12,7 +12,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The terminal lists supervised background checks with individual stop controls and reports unverified results separately.
 - In a busy terminal, Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact` and Ctrl+Enter interrupts and compacts first.
 - The terminal keeps provisional replies out of scrollback. A line above the input shows the current phase, elapsed time and tool calls.
-- The terminal aligns resource readings on the right with equal gaps. Unlimited T0 usage windows show a neutral ∞ track when space permits.
+- The terminal aligns resource readings on the right with equal gaps. Unlimited T0 usage windows show an empty usage bar when space permits.
 
 - Jarvis Web and the Rust CLI share `/compact [focus]` to fold earlier turns into a
   structured summary (goals, decisions, files, errors and fixes, next steps) without removing
