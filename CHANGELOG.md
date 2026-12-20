@@ -33,6 +33,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The Rust CLI keeps approval choices, settings and drafts visible in short
+  terminals. Replies reflow as you resize. Ctrl+O expands grouped file reads.
+  The footer and `/context` use the same estimate, and completed replies
+  report blocked actions. Esc keeps a partial reply and your unsent draft.
+
 - CI runs static checks alongside three test partitions and reports combined coverage.
   Native builds run independently on six targets. CI dropped the dedicated Python
   wheel jobs and tag checks. Weekly runs exclude workspace packages from dependency

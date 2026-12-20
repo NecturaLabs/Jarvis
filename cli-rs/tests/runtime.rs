@@ -1026,3 +1026,51 @@ fn configured_terminal_signs_in_before_opening_a_conversation() {
         saved
     );
 }
+
+#[test]
+fn plain_read_only_chat_reports_the_first_command_and_redacted_steps() {
+    let (tmp, mut client, socket) = fixture();
+    let config = tmp.path().join("config/jarvis");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("config.toml"),
+        "[chat]\nproject_line = false\ntoolbar = false\n",
+    )
+    .unwrap();
+    let server = serve(
+        socket,
+        vec![
+            call(
+                "write_file",
+                json!({"path":"copy","mode":"create","content":"private-marker"}),
+            ),
+            json!({"content":"No changes."}),
+        ],
+    );
+    let mut child = client
+        .args(["--no-voice", "--continue", "--read-only"])
+        .env("NO_COLOR", "1")
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"/context\nReview\n/steps\n1\n/exit\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    let out = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(server.join().unwrap().len(), 2);
+    assert!(
+        out.split_once("You > ").unwrap().1.starts_with("Context  "),
+        "{out}"
+    );
+    assert!(
+        out.contains("Prompt and tools") && out.contains("Jarvis > No changes."),
+        "{out}"
+    );
+    assert!(out.matches("Write file · blocked").count() >= 2, "{out}");
+    assert!(!out.contains("private-marker") && !out.contains('\x1b'));
+    assert!(!tmp.path().join("project/copy").exists());
+}

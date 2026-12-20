@@ -7,6 +7,7 @@ use crate::{
 };
 use crossterm::event::{KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M};
 use serde_json::{Value, json};
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Action {
@@ -22,7 +23,7 @@ fn item(label: &str, hint: &str, width: usize, selected: bool) -> Row {
     let prefix = if selected { " ❯ " } else { "   " };
     let ink = if selected { Ink::Active } else { Ink::Plain };
     let room = width.saturating_sub(3);
-    let right = if cells(label) + cells(hint) + 2 <= room {
+    let right = if (hint == "Current" && room > 9) || cells(label) + cells(hint) + 2 <= room {
         hint.into()
     } else if room > 15 {
         fit(hint, room / 3)
@@ -31,12 +32,31 @@ fn item(label: &str, hint: &str, width: usize, selected: bool) -> Row {
     };
     let left = fit(
         label,
-        room.saturating_sub(cells(&right) + usize::from(!right.is_empty())),
+        room.saturating_sub(
+            cells(&right)
+                + if right == "Current" {
+                    2
+                } else {
+                    usize::from(!right.is_empty())
+                },
+        ),
     );
-    let mut row = Row::new(&fit(&format!("{prefix}{left}"), width), ink);
+    let mut row = Row::new(&fit(prefix, width), ink);
+    if let Some((key, description)) = left.split_once("] ")
+        && key.starts_with('[')
+    {
+        row.push(&format!("{key}] "), Ink::Plain);
+        row.push(description, if selected { ink } else { Ink::Muted });
+    } else {
+        row.push(&left, ink);
+    }
     if !right.is_empty() {
         row.push(
-            &" ".repeat(width.saturating_sub(row.width + cells(&right))),
+            &" ".repeat(if right == "Current" {
+                2
+            } else {
+                width.saturating_sub(row.width + cells(&right))
+            }),
             Ink::Plain,
         );
         row.push(&right, if selected { ink } else { Ink::Muted });
@@ -46,13 +66,22 @@ fn item(label: &str, hint: &str, width: usize, selected: bool) -> Row {
 
 pub(crate) fn hints(body: &str, w: usize) -> Row {
     let mut row = Row::default();
-    let shown = fit(body, w);
-    for (i, part) in shown.split(' ').enumerate() {
-        if i != 0 {
+    for part in body.split_inclusive(' ') {
+        let token = part.trim_end();
+        let key = !token.is_empty()
+            && (matches!(token, "↑↓" | "←→" | "↑" | "↓" | "←" | "→" | "/" | "Ctrl+O")
+                || token.chars().any(|c| c.is_ascii_uppercase())
+                    && !token.chars().any(|c| c.is_lowercase()));
+        if row.width + cells(token) > w {
+            if !key {
+                row.push(&fit(token, w - row.width), Ink::Muted);
+            }
+            break;
+        }
+        row.push(token, if key { Ink::Plain } else { Ink::Muted });
+        if part.ends_with(' ') && row.width < w {
             row.push(" ", Ink::Muted);
         }
-        let key = part.chars().all(|c| !c.is_lowercase());
-        row.push(part, if key { Ink::Bold } else { Ink::Muted });
     }
     row
 }
@@ -65,6 +94,7 @@ pub(crate) struct Picker {
     pub title: String,
     pub choices: Vec<String>,
     pub selected: usize,
+    pub current: Option<usize>,
     id: Option<Value>,
     approval: bool,
     deny: Option<usize>,
@@ -81,6 +111,7 @@ impl Picker {
             title: "Tool results".into(),
             choices: labels,
             selected: 0,
+            current: None,
             id: None,
             approval: false,
             deny: None,
@@ -116,6 +147,9 @@ impl Picker {
                 .min(p.choices.len().saturating_sub(1))
         };
         p
+    }
+    pub fn is_steps(&self) -> bool {
+        self.id.is_none()
     }
     pub fn approval(&self) -> bool {
         self.approval
@@ -177,18 +211,59 @@ impl Picker {
             self.answer(Some(n - 1))
         }
     }
-    pub fn draw(&mut self, w: usize, h: usize) -> Vec<Row> {
-        self.hit.clear();
+    pub fn required_rows(&mut self, w: usize) -> usize {
         if self.size.0 != w {
+            self.size = (w, 0);
+            self.offset = 0;
             self.wrapped.clear();
             for (i, line) in self.title.split('\n').enumerate() {
                 let ink = if i == 0 { Ink::Bold } else { diff_ink(line) };
-                self.wrapped.extend(Row::new(line, ink).wrap(w, "  ", ink));
+                let mut body = Row::default();
+                if self.approval
+                    && i == 0
+                    && let Some(path) = line.strip_prefix("Trust folder ")
+                {
+                    body.push("Trust folder ", ink);
+                    for part in path.split_inclusive(['/', '\\']) {
+                        // Give the normal word wrapper a break at each path separator.
+                        if body.width + cells(part) > w.saturating_sub(2) && body.width > 0 {
+                            self.wrapped.extend(body.wrap(w, "  ", ink));
+                            body = Row::default();
+                        }
+                        body.push(part, ink);
+                    }
+                } else {
+                    body.push(line, ink);
+                }
+                self.wrapped.extend(body.wrap(w, "  ", ink));
             }
         }
+        self.wrapped.len() + self.choices.len() + 1
+    }
+
+    pub fn draw(&mut self, w: usize, h: usize) -> Vec<Row> {
+        self.hit.clear();
+        self.required_rows(w);
         if self.size != (w, h) {
             self.offset = 0;
             self.size = (w, h);
+        }
+        if self.approval && h <= 2 {
+            self.room = 0;
+            let mut rows = vec![];
+            if h == 2
+                && let Some(line) = self.wrapped.first()
+            {
+                rows.push(line.clone());
+            }
+            if h > 0 {
+                rows.push(if self.deny == Some(self.selected) {
+                    item("[N] Deny", "", w, true)
+                } else {
+                    hints("ESC cancel · enlarge to review", w)
+                });
+            }
+            return rows;
         }
         let footer = usize::from(h >= 3);
         let space = h.saturating_sub(footer);
@@ -202,25 +277,123 @@ impl Picker {
         self.offset = self.offset.min(self.wrapped.len() - self.room);
         let mut rows = self.wrapped[self.offset..self.offset + self.room].to_vec();
         let visible = space - self.room;
+        // The stored choice remains intact. When a title is clipped, keep its
+        // identifying suffix on the first line and wrap metadata below it.
+        let resume = !self.approval && self.title == "Resume";
+        let per_item = if resume && self.choices.iter().any(|s| cells(s) + 3 > w) {
+            if w >= 55 { 2 } else { 3 }
+        } else {
+            1
+        };
+        let per_item = per_item.min(visible.max(1));
+        let visible = visible / per_item;
+
         let start = (self.selected + 1)
             .saturating_sub(visible)
             .min(count.saturating_sub(visible));
         for i in start..(start + visible).min(self.choices.len()) {
+            let label = self.visible_label(i);
+            if resume
+                && cells(&label) + 3 > w
+                && let Some((title, rest)) = label.rsplit_once(" · #")
+                && let Some((id, metadata)) = rest.split_once(" · ")
+            {
+                let hint = if cells(id) + 4 > w
+                    && id.bytes().all(|b| b.is_ascii_hexdigit())
+                    && id.len() > 8
+                {
+                    format!("{} #{}…{}", i + 1, &id[..4], &id[id.len() - 4..])
+                } else {
+                    format!("#{id}")
+                };
+                let name = fit(title, w.saturating_sub(cells(&hint) + 4));
+                let lead = if name.is_empty() {
+                    hint
+                } else {
+                    format!("{name} {hint}")
+                };
+                self.hit.push((rows.len(), i));
+                rows.push(item(&lead, "", w, i == self.selected));
+                if per_item > 1 {
+                    for line in metadata.splitn(per_item - 1, " · ") {
+                        self.hit.push((rows.len(), i));
+                        let compact = if cells(line) + 3 > w {
+                            line.replace("Conversation ", "Chat ")
+                        } else {
+                            line.to_owned()
+                        };
+                        rows.push(Row::new(&fit(&format!("   {compact}"), w), Ink::Muted));
+                    }
+                }
+                continue;
+            }
             self.hit.push((rows.len(), i));
-            rows.push(item(&self.visible_label(i), "", w, i == self.selected));
+            rows.push(item(
+                &label,
+                if Some(i) == self.current {
+                    "Current"
+                } else {
+                    ""
+                },
+                w,
+                i == self.selected,
+            ));
         }
         if self.choices.is_empty() && visible > 0 {
             rows.push(Row::new(&fit("  ESC to cancel", w), Ink::Warn));
         }
         if footer > 0 {
-            let keys = if self.room < self.wrapped.len() {
-                format!(
-                    "PGUP/PGDN review {}/{}  ↑↓ move  ENTER select  ESC cancel",
-                    self.offset + self.room,
-                    self.wrapped.len()
-                )
+            let keys = if self.approval && self.offset + self.room < self.wrapped.len() {
+                let progress = format!("{}/{}", self.offset + self.room, self.wrapped.len());
+                [
+                    format!("PGUP/PGDN review {progress}  ESC deny"),
+                    format!("PGDN review {progress} ESC"),
+                    format!("PGDN {progress} ESC"),
+                    format!("ESC {progress}"),
+                ]
+                .into_iter()
+                .find(|s| cells(s) <= w)
+                .unwrap_or_else(|| "ESC".into())
+            } else if self.approval {
+                let progress = if self.offset > 0 {
+                    format!("PGUP {}/{}  ", self.wrapped.len(), self.wrapped.len())
+                } else {
+                    String::new()
+                };
+                [
+                    format!("{progress}↑↓ move  ENTER confirm  ESC deny"),
+                    format!("{progress}↑↓ ENTER ESC"),
+                    "↑↓ ENTER confirm ESC".into(),
+                    "↑↓ ENTER ESC".into(),
+                    "ENTER ESC".into(),
+                    "ESC".into(),
+                ]
+                .into_iter()
+                .find(|s| cells(s) <= w)
+                .unwrap_or_default()
+            } else if self.room < self.wrapped.len() {
+                let progress = format!("{}/{}", self.offset + self.room, self.wrapped.len());
+                [
+                    format!("PGUP/PGDN review {progress}  ↑↓ move  ENTER select  ESC cancel"),
+                    format!("PGUP/PGDN {progress}  ↑↓ ENTER ESC"),
+                    format!("PGDN {progress} ESC"),
+                    format!("ESC {progress}"),
+                ]
+                .into_iter()
+                .find(|s| cells(s) <= w)
+                .unwrap_or_else(|| "ESC".into())
             } else {
-                "↑↓ move  ENTER select  ESC cancel".into()
+                [
+                    "↑↓ move  ENTER select  ESC cancel",
+                    "↑↓ ENTER select ESC",
+                    "↑↓ ENTER ESC",
+                    "ENTER ESC",
+                    "ESC",
+                ]
+                .into_iter()
+                .find(|s| cells(s) <= w)
+                .unwrap_or("ESC")
+                .into()
             };
             rows.push(hints(&keys, w));
         }
@@ -249,7 +422,10 @@ impl Picker {
             K::Home if !self.approval => self.selected = 0,
             K::End if !self.approval => self.selected = n - 1,
             K::PageUp | K::PageDown if !self.approval && self.room == self.wrapped.len() => {
-                let step = self.hit.len().saturating_sub(1).max(1);
+                let step = match (self.hit.first(), self.hit.last()) {
+                    (Some((_, first)), Some((_, last))) => (last - first).max(1),
+                    _ => 1,
+                };
                 self.selected = if key.code == K::PageUp {
                     self.selected.saturating_sub(step)
                 } else {
@@ -495,7 +671,20 @@ impl Config {
             }
             return Action::Stay;
         }
+        if self.searching
+            && self.editing.is_none()
+            && key.modifiers == M::CONTROL
+            && key.code == K::Char('u')
+        {
+            self.query.clear();
+            self.selected = 0;
+            return Action::Stay;
+        }
+        if !key.modifiers.difference(M::SHIFT).is_empty() {
+            return Action::Stay;
+        }
         let config = self.tab == 1;
+
         let step = self.room.saturating_sub(1).max(1);
         match key.code {
             K::Left | K::Right if self.heading || !config => {
@@ -545,7 +734,9 @@ impl Config {
                         self.query.push(c);
                     }
                 } else {
-                    self.query.pop();
+                    if let Some((end, _)) = self.query.grapheme_indices(true).next_back() {
+                        self.query.truncate(end);
+                    }
                 }
                 self.heading = false;
                 self.selected = 0;
@@ -560,7 +751,7 @@ impl Config {
         let mut rows = vec![];
         let search =
             self.tab == 1 && self.editing.is_none() && (h >= 4 || (self.searching && h >= 3));
-        if h >= 3 && !(h == 3 && search) {
+        if h >= 3 && !(h == 3 && (search || self.editing.is_some())) {
             let mut header = Row::new(if w >= 42 { "   " } else { "" }, Ink::Plain);
             let focus = if self.heading { "❯ " } else { "" };
             for (i, name) in TABS.iter().enumerate() {
@@ -594,11 +785,21 @@ impl Config {
             let size = w.min(40);
             let lead = if w >= 42 { "  " } else { "" };
             let query = if self.searching {
-                let mut text = self.query.as_str();
-                while !text.is_empty() && cells(text) > size.saturating_sub(7) {
-                    text = &text[text.chars().next().unwrap().len_utf8()..];
+                let room = size.saturating_sub(7);
+                if cells(&self.query) > room {
+                    let mut left = room.saturating_sub(1);
+                    let mut start = self.query.len();
+                    for (i, g) in self.query.grapheme_indices(true).rev() {
+                        let Some(rest) = left.checked_sub(cells(g)) else {
+                            break;
+                        };
+                        left = rest;
+                        start = i;
+                    }
+                    format!("…{}▏", &self.query[start..])
+                } else {
+                    format!("{}▏", self.query)
                 }
-                format!("{text}▏")
             } else {
                 fit("Search settings", size.saturating_sub(6))
             };
@@ -615,11 +816,19 @@ impl Config {
                 rows.push(Row::new(&fit(&format!("{lead}╰{bar}╯"), w), edge));
             }
         } else if let Some((i, _)) = self.editing
-            && h >= 4
+            && h >= 3
         {
-            rows.push(Row::new(&fit(SETTINGS[i].0, w), Ink::Bold));
+            let (name, key, _) = SETTINGS[i];
+            let current = field(data, key);
+            let heading = if current.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name} · {current}")
+            };
+            rows.push(Row::new(&fit(&heading, w), Ink::Bold));
         }
         self.room = h.saturating_sub(rows.len() + usize::from(h >= 2));
+        let mut metrics = None;
         if self.tab == 1 {
             let entries = self.options(data);
             self.last = entries.len().saturating_sub(1);
@@ -641,6 +850,14 @@ impl Config {
             if entries.is_empty() && self.room > 0 {
                 rows.push(Row::new(&fit("No matches", w), Ink::Muted));
             }
+        } else if self.tab == 2 && data["usage"].is_object() && !data["usage_text"].is_string() {
+            let (page, visible, total) =
+                crate::status::usage_page(data, w, self.room, self.selected);
+            self.last = total - 1;
+            self.selected = self.selected.min(self.last);
+            self.room = visible;
+            metrics = Some(total);
+            rows.extend(page);
         } else {
             let body = crate::status::panel(data, self.tab, w);
             self.last = body.len().saturating_sub(self.room);
@@ -652,7 +869,7 @@ impl Config {
             let (keys, short) = if self.tab != 1 {
                 ("R refresh  ESC close  ←→ section  ↑↓ scroll", "←→ ↑↓ R ESC")
             } else if self.editing.is_some() {
-                ("↑↓ move  ENTER select  ← back", "↑↓ ENTER ←")
+                ("↑↓ move  ENTER select  ← back  ESC back", "↑↓ ENTER ← ESC")
             } else if self.heading {
                 (
                     "←→ section  ↓ items  / search  ESC close",
@@ -672,7 +889,7 @@ impl Config {
                     "  {}-{}/{}",
                     self.selected + 1,
                     self.selected + self.room,
-                    self.last + self.room
+                    metrics.unwrap_or(self.last + self.room)
                 );
                 if cells(short) + range.len() > w {
                     range.clear();

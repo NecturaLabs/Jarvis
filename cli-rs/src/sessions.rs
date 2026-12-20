@@ -272,6 +272,53 @@ pub fn list(p: &Profile, folder: &Path) -> Result<Vec<Value>> {
     });
     Ok(entries)
 }
+pub fn resume_labels(rows: &[Value], clock: &str) -> Vec<String> {
+    let format = if clock == "24h" {
+        "%Y-%m-%d %H:%M"
+    } else {
+        "%Y-%m-%d %-I:%M %p"
+    };
+    let mut prefixes = std::collections::HashMap::new();
+    // list() returns scoped hexadecimal IDs of at least eight characters.
+    for id in rows.iter().filter_map(|row| row["session_id"].as_str()) {
+        *prefixes.entry(&id[..8]).or_insert(0) += 1;
+    }
+    rows.iter()
+        .map(|row| {
+            let id = row["session_id"].as_str().expect("validated session ID");
+            let short = if prefixes[&id[..8]] == 1 {
+                &id[..8]
+            } else {
+                id
+            };
+            let title: String = storage::redacted(row["title"].as_str().unwrap_or_default())
+                .chars()
+                .filter(|c| !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+                .take(40)
+                .collect();
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            let activity = row["updated_at"]
+                .as_f64()
+                .and_then(|s| jiff::Timestamp::from_second(s.floor() as i64).ok())
+                .map(|ts| {
+                    ts.to_zoned_datetime(jiff::tz::TimeZone::system())
+                        .strftime(format)
+                        .to_string()
+                })
+                .unwrap_or_else(|| "Time unavailable".into());
+            let size = row["context_tokens"]
+                .as_u64()
+                .map(|n| format!("Conversation ~{n} tokens"))
+                .unwrap_or_else(|| "Conversation size unknown".into());
+            if title.is_empty() {
+                format!("{activity} · #{short} · {size}")
+            } else {
+                format!("{title} · #{short} · {activity} · {size}")
+            }
+        })
+        .collect()
+}
+
 pub fn resolve(p: &Profile, folder: &Path, prefix: &str) -> Result<String> {
     let prefix = prefix.trim().to_ascii_lowercase();
     ensure!(

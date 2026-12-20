@@ -268,6 +268,7 @@ impl Draft {
         let mut cursor = (0, indent);
         let mut positions = vec![];
         let selection = self.range();
+        let mut word_start = true;
         for (i, g) in self
             .text
             .grapheme_indices(true)
@@ -279,7 +280,16 @@ impl Draft {
             } else {
                 display
             };
-            if g != "\n" && (line.width >= width || line.width + cells(display) > width) {
+            let whitespace = g.chars().next().is_some_and(char::is_whitespace);
+            let wrap_word = word_start && !whitespace && line.width > indent && {
+                let word = self.text[i..].split_whitespace().next().unwrap_or("");
+                let length = cells(word);
+                length <= width - indent && line.width + length > width
+            };
+            word_start = whitespace;
+            if g != "\n"
+                && (wrap_word || line.width >= width || line.width + cells(display) > width)
+            {
                 rows.push(line);
                 line = Row::new(&" ".repeat(indent), Ink::Plain);
                 line.start = i;

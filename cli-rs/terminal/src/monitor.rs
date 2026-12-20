@@ -87,8 +87,8 @@ impl Sampler {
                     .parse::<u32>()
                     .ok()?;
                 let dev = entry.path().join("device");
-                let total = number(dev.join("mem_info_vram_total"))?;
-                (total > 0).then_some((total, dev))
+                let total = number(dev.join("mem_info_vram_total")).unwrap_or_default();
+                (total > 0 || dev.join("gpu_busy_percent").is_file()).then_some((total, dev))
             })
             .max_by_key(|(total, _)| *total);
         Self {
@@ -156,6 +156,19 @@ impl Sampler {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_utilization_without_a_vram_counter_is_still_available() {
+        let root = std::env::temp_dir().join(format!("jarvis-gpu-only-{}", std::process::id()));
+        let device = root.join("card0/device");
+        fs::create_dir_all(&device).unwrap();
+        fs::write(device.join("gpu_busy_percent"), "42").unwrap();
+        let stats = Sampler::new(&root, &root).read();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(stats["gpu"], 42);
+        assert!(stats["vram"].is_null());
+    }
+
     #[test]
     fn linux_release_identifies_guest_counters_without_a_shell() {
         let dir = std::env::temp_dir().join(format!("jarvis-guest-{}", std::process::id()));

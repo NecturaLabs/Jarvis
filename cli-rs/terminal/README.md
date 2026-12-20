@@ -2,10 +2,33 @@
 
 Call `jarvis_terminal::run(initial, tx, rx)` on the thread that owns stdin and stdout. Run the core on a separate thread and send terminal events through `rx`. No other writer should print to the terminal during this call. The terminal stays in the normal screen buffer. It releases the current conversation to scrollback on exit. Dropping the core sender ends the interactive loop.
 
-On narrow terminals the header shortens the directory label before hiding
-parent folders. The final folder name stays visible when it fits. Settings
-show the keyboard actions that fit on the last line. Press ↓ to focus the
-list, → to open an item and Esc to return.
+## Working in a small terminal
+
+The header appears at 12 rows in chat and settings, and at 15 rows during
+approval. Below 38 columns the mark disappears. A verified update can also
+take its place. The first folder review appears on its own. Trusting a folder
+does not grant permission to run every command in it.
+
+- Press ↓ to focus a setting, → to open it and Esc to return. In Config,
+  press / to search and Ctrl+U to clear the query. Usage scrolls by limit.
+- For a long approval, use Page Down to read the entire action. Resizing
+  restarts the review. A click or shortcut selects a choice. Only Enter
+  confirms it. Esc declines.
+- Arrows in the draft margin point to hidden lines. Page Up scrolls the
+  conversation. Click the jump hint or press Ctrl+End to follow new text.
+- Ctrl+O expands grouped file activity. Use `/steps` for individual results.
+  Esc interrupts a reply and keeps the partial text and unsent draft.
+- Ordinary Markdown lines flow together. Use two trailing spaces or a
+  backslash for a hard break. A ↪ on a wrapped code line is a display cue.
+  Dragging across that line copies the original code.
+- The footer shows the current mode, then CTX, CPU, RAM, GPU and VRAM as
+  space allows. Open `/status` for the full readings. CTX estimates the
+  prompt, tools and retained conversation together. The size in `/resume`
+  estimates the saved conversation alone. A tilde marks an estimated rate.
+
+Shortcut names use the terminal foreground. The footer dims readings below
+80%, uses yellow from 80% and red from 100%. With `NO_COLOR=1`, focus,
+selection and Markdown still use markers or text attributes.
 
 ## Initial state and status updates
 
@@ -16,7 +39,7 @@ Pass a JSON object with `version`, `build`, `date`, `model`, `folder`, `effort`,
 - `slash_commands` accepts command strings, pairs of name and description, or objects with `name` and `description`. A missing or empty list uses the built-in commands. `/help`, `/steps`, `/config` and `/options` run locally. `/exit` sends `exit`. Other commands, including choices made in Config, go to the core as `submit`. Echo persisted settings in `status`. Bare `/rename` prompts for a name and submits `/rename <name>` only after confirmation. Esc or an empty name cancels. The title uses the first nonempty line and fits 40 terminal cells.
 - Permission values are `ask`, `auto_edit`, `plan`, `yolo`, `yolofr` and `read_only`. Read-only sessions cannot cycle. The core enforces every permission and expires grants. `shell_allowed` controls the session indicator.
 - `time_format` accepts `12h` or `24h`. `while_working` accepts `steer` or `queue`. `followups` is an alias. `voice` accepts a state string or boolean. `ptt_recording` turns on the recording indicator. `no_voice` disables dictation.
-- Set `trusted: false` before project trust is established. In plain mode this tells the reader to wait for the core's folder approval before accepting chat input. Send `status` with `trusted: true` on success, or end the session on denial. Once trusted, a typed `@` looks up names under the absolute `folder`, respecting project ignore rules. If the display path is abbreviated, provide an absolute path to enable completion.
+- Set `trusted: false` before project trust is established. The plain reader waits for folder approval. The inline editor hides the header and composer during review. Send `status` with `trusted: true` on success, or end the session on denial. Once trusted, a typed `@` looks up names under the absolute `folder`, respecting project ignore rules. If the display path is abbreviated, provide an absolute path to enable completion.
 - Set `plain: true` or `screen_reader: true` for line-based prompts with speaker labels, numbered choices and no terminal art. Redirected streams, limited terminals such as `TERM=dumb`, consoles without VT support and terminals without a usable size or raw mode use the same reader. Redirected sessions decline approvals. The plain reader waits for an answer, error, exit or end-of-turn status after a request. It prints the final answer once. In the inline editor `NO_COLOR` disables colour. Selections and active tabs still use reverse video.
 - `branch`, `ci`, `tests`, `context_pct`, `spotify_linked`, `update` and `update_target` are optional. Only send a verified update target. The core owns all project, CI and account checks.
 - On Linux and Windows, the interactive loop samples system resources every two seconds. Linux reads CPU, memory and available DRM counters. WSL readings carry a `WSL` prefix. Windows reads CPU time and physical memory directly. When graphics counters are available, it groups clients by engine and shows the busiest engine, preferring the adapter with the most dedicated memory. It omits unavailable readings. Disable this with `monitor_resources: false` or supply `resources`. Its keys `cpu`, `gpu`, `ram` and `vram` take a percentage or an object with `percent`, `used_gb` and `total_gb`. These inputs work on other platforms too.
@@ -49,10 +72,10 @@ Ctrl+V reads the clipboard on demand. Linux uses wl-paste or xclip. macOS reads 
 |---|---|
 | `delta` | Append `text` to the current live reply. |
 | `progress` | Keep `text` as a progress message. |
-| `tool` | Supply a human-readable summary in `text` and plain detail or a unified diff in `detail`. Grouping, operation-specific labels and source snapshots belong to the core. The UI masks recognizable secrets and keeps the latest 64 results for `/steps`. |
-| `answer` | Replace the live reply with canonical `text`. Empty text commits the accumulated stream. Optional `timing` overrides computed statistics. Otherwise `elapsed` in seconds, `tps`, `clock`, `blocked` and `cancelled` refine the footer. |
+| `tool` | Supply a human-readable summary in `text` and plain detail or a unified diff in `detail`. Supply `name`, a redacted `target` and `outcome` to group consecutive successful inspections. Other outcomes remain separate. The UI masks recognizable secrets and keeps the latest 64 results for `/steps`. |
+| `answer` | Replace the live reply with canonical `text`. Empty text commits the accumulated stream. Set `literal: true` for direct command output. Optional `timing` overrides computed statistics. Otherwise `elapsed` in seconds, `tps`, `clock`, `blocked` and `cancelled` refine the footer. |
 | `notice`, `error` | Display `text`. Errors end the turn and retain partial output. |
-| `status` | Merge state. Use `busy` for explicit turn boundaries when the core starts queued work. Return `status_text` for `/status` and `usage_text` or `usage` for `/usage`. Structured usage accepts `tier`, `paused`, `five_hours`, `week`, `upload` and `download`. Each window has `used`, `limit` and optional Unix seconds in `resets_at`. Untagged textual panel replies must arrive in request order. |
+| `status` | Merge state. Set `background: true` for a refresh that cannot answer a pending command. Send `setting_saved` after a successful save and `model_selected` for a session-only model choice. Use `busy` for explicit turn boundaries when the core starts queued work. Return `status_text` for `/status` and `usage_text` or `usage` for `/usage`. Structured usage accepts `tier`, `paused`, `five_hours`, `week`, `upload` and `download`. Each window has `used`, `limit` and optional Unix seconds in `resets_at`. Untagged textual panel replies must arrive in request order. |
 | `approval` | Include `id`, the full review text in `text` and an array of strings in `choices`. Prefer `["once","session","deny"]` or `["y","a","n"]`. Include the exact command or diff. An approval shortcut changes selection and Enter confirms. Long actions require paging to the end. |
 | `picker` | An ordinary list such as models or saved sessions, with `id`, `text`, string `choices` and an optional zero-based `selected` index. Never use it for authorization. |
 | `accepted` | Echo the exact `text` once when the core consumes a steer, queue entry or interruption, including after the previous answer. This removes that draft from pending messages. Spoken input without a matching draft is displayed without saving it to keyboard history. |

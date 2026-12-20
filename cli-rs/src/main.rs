@@ -404,7 +404,9 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
         return Ok(Reply::error(2, format!("jarvis: {error}")));
     }
     if name == "help" {
-        return Ok(Reply::message(0, help::text("")));
+        let mut reply = Reply::message(0, help::text(""));
+        reply.human = help::human(&reply.human);
+        return Ok(reply);
     }
     if name == "acp" {
         acp::run(args.mode(), args.effort)?;

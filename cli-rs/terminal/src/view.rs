@@ -36,13 +36,16 @@ impl Pointer {
             return String::new();
         }
         let ((y0, x0), (y1, x1)) = (a.min(b), a.max(b));
-        let mut selected = vec![];
+        let mut selected = String::new();
         for (y, row) in rows.iter_mut().enumerate().take(y1 + 1).skip(y0) {
             let from = if y == y0 { x0 } else { 0 };
             let to = if y == y1 { x1 + 1 } else { usize::MAX };
-            selected.push(row.select(from..to));
+            if y > y0 && !row.code_continuation {
+                selected.push('\n');
+            }
+            selected.push_str(&row.select(from..to));
         }
-        selected.join("\n")
+        selected
     }
 }
 
@@ -51,6 +54,8 @@ pub(crate) struct Frame {
     pub cursor: Option<Point>,
     pub history: Range<usize>,
     pub width: usize,
+    frame_id: u64,
+    jump: Option<(usize, Range<usize>)>,
     editor: Editor,
     input: Range<usize>,
     first: usize,
@@ -62,16 +67,33 @@ pub(crate) struct Frame {
 impl App {
     pub fn frame(&mut self, width: usize, height: usize) -> Frame {
         let (w, h) = (width.max(1), height.max(1));
+        self.frame_id = self.frame_id.wrapping_add(1);
         let editor = self.draft.layout(w);
         let panel = self.panel.is_some();
         let approval = self.approval();
-        let rules = h >= 6 && (!approval || h >= 8);
-        let bottom = usize::from(h >= 2 && !(panel && h <= 2));
-        let extra = bottom + if rules { 3 } else { 0 };
-        let top = if h >= 12 { 4 } else { 0 };
-        let available = h.saturating_sub(top + extra);
-        let count = if panel {
-            usize::from(available >= 2 && (rules || h >= 5))
+        let trust = self.data["trusted"] == false;
+        let top = if !trust && h >= if approval { 15 } else { 12 } {
+            4
+        } else {
+            0
+        };
+        let space = h - top;
+        let bottom = usize::from(!trust && space >= if panel { 4 } else { 2 });
+        // Spend spare space on the inactive composer only after the menu fits.
+        let rules = !trust
+            && match self.panel.as_mut() {
+                Some(Panel::Choice(p)) => space >= p.required_rows(w) + 5,
+                Some(Panel::Settings(_)) => space >= 14,
+                None => space >= 6,
+            };
+        let gap_row = rules
+            && (panel
+                || editor.rows.len() + bottom + 3 < space
+                || self.hint.is_some()
+                || self.history.reading());
+        let available = space - bottom - 2 * usize::from(rules) - usize::from(gap_row);
+        let count = if panel || trust {
+            usize::from(rules)
         } else {
             editor
                 .rows
@@ -79,8 +101,9 @@ impl App {
                 .min(available.saturating_sub(1).clamp(1, 8))
         };
         let first = (editor.cursor.0 + 1).saturating_sub(count);
-        let capacity = available.saturating_sub(count);
+        let capacity = available - count;
         let mut start = 0;
+
         let menu_rows = match self.panel.as_mut() {
             Some(Panel::Choice(p)) => p.draw(w, capacity),
             Some(Panel::Settings(config)) => config.draw(&self.data, w, capacity),
@@ -99,8 +122,8 @@ impl App {
                             &fit(&label, w),
                             if active { Ink::Active } else { Ink::Plain },
                         );
-                        if !hint.is_empty() && row.width + 12 < w {
-                            let pad = 16usize.saturating_sub(row.width).max(2).min(w - row.width);
+                        let pad = 16usize.saturating_sub(row.width).max(2);
+                        if !hint.is_empty() && row.width + pad + cells(hint).min(12) <= w {
                             row.push(&" ".repeat(pad), Ink::Plain);
                             row.push(&fit(hint, w - row.width), Ink::Muted);
                         }
@@ -110,9 +133,14 @@ impl App {
             }
         };
         let room = capacity.saturating_sub(menu_rows.len());
-        let thinking = self.busy.is_some() && !self.history.streaming() && !panel && room > 0;
+        let thinking =
+            !trust && self.busy.is_some() && !self.history.streaming() && !panel && room > 0;
         let gap = usize::from(thinking && room > 2 && !self.history.steps.is_empty());
-        let history_height = room - usize::from(thinking) - gap;
+        let history_height = if trust {
+            0
+        } else {
+            room - usize::from(thinking) - gap
+        };
         let mut page = self
             .history
             .page(w, history_height, field(&self.data, "time_format"));
@@ -122,7 +150,7 @@ impl App {
             vec![]
         };
         if top > 0 {
-            if panel && room == 0 {
+            if matches!(self.panel, Some(Panel::Settings(_))) {
                 rows.push(Row::default());
             } else {
                 rows.push(Row::new(&"▁".repeat(w), Ink::Rule));
@@ -169,6 +197,7 @@ impl App {
         let menu = rows.len()..rows.len() + menu_rows.len();
         rows.extend(menu_rows);
         let notice = self.hint.as_ref().map_or("", |v| v.0.as_str());
+        let mut jump = None;
         if rules {
             let reading = self.history.reading() && !panel;
             let label = if reading {
@@ -189,9 +218,16 @@ impl App {
             let mut gap = Row::default();
             if !label.is_empty() {
                 gap.push(&" ".repeat(pad), Ink::Plain);
-                gap.push(&label, Ink::Active);
+                if reading {
+                    jump = Some((rows.len(), pad..pad + cells(&label)));
+                    gap.push(&label, Ink::Plain);
+                } else {
+                    gap.push(&label, Ink::Active);
+                }
             }
-            rows.push(gap);
+            if gap_row {
+                rows.push(gap);
+            }
             let title = if reading && !notice.is_empty() {
                 notice
             } else {
@@ -200,7 +236,30 @@ impl App {
             rows.push(title_rule(title, w));
         }
         let input = rows.len()..rows.len() + count;
-        rows.extend(editor.rows.iter().skip(first).take(count).cloned());
+        for (index, line) in editor.rows.iter().enumerate().skip(first).take(count) {
+            let mut row = line.clone();
+            let above = index == first && first > 0;
+            let below = index + 1 == first + count && index + 1 < editor.rows.len();
+            if w > 2 && (above || below) {
+                let arrow = match (above, below) {
+                    (true, true) => "↕",
+                    (true, _) => "↑",
+                    _ => "↓",
+                };
+                // Replace only the editor gutter. Source and pointer offsets stay intact.
+                let mut marked = Row::new(arrow, Ink::Cyan);
+                marked.push(" ", Ink::Plain);
+                if let Some(span) = row.spans.first_mut() {
+                    span.text = span.text.chars().skip(2).collect();
+                }
+                for span in row.spans {
+                    marked.push(&span.text, span.ink);
+                }
+                row = marked;
+            }
+            rows.push(row);
+        }
+
         if rules {
             rows.push(Row::new(&"─".repeat(w), Ink::Rule));
         }
@@ -223,7 +282,7 @@ impl App {
             rows.push(footer);
         }
         self.pointer.highlight(&mut rows);
-        let cursor = (!panel && self.draft.range().is_empty()).then(|| {
+        let cursor = (!trust && !panel && self.draft.range().is_empty()).then(|| {
             (
                 input.start + editor.cursor.0 - first,
                 editor.cursor.1.min(w - 1),
@@ -235,6 +294,8 @@ impl App {
             cursor,
             history,
             width: w,
+            frame_id: self.frame_id,
+            jump,
             editor,
             input,
             first,
@@ -263,6 +324,9 @@ impl App {
         }
     }
     pub fn mouse(&mut self, event: MouseEvent, frame: &Frame) {
+        if frame.frame_id != self.frame_id {
+            return;
+        }
         let point = (event.row as usize, event.column as usize);
         let (y, x) = point;
         if matches!(event.kind, Mouse::ScrollUp | Mouse::ScrollDown) {
@@ -296,6 +360,14 @@ impl App {
             self.pointer.edit = None;
             self.pointer.moved = false;
             self.hint = None;
+            if frame
+                .jump
+                .as_ref()
+                .is_some_and(|(line, range)| *line == y && range.contains(&x))
+            {
+                self.history.follow();
+                return;
+            }
             if frame.menu.contains(&y) {
                 self.menu_click(frame.start + y - frame.menu.start);
                 return;

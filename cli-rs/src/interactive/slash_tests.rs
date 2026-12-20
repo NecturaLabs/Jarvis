@@ -133,7 +133,7 @@ fn clear_starts_fresh_and_preserves_saved_history() -> Result<()> {
     assert_ne!(rt.conv.sid, old);
     assert_eq!(status["session_id"], rt.conv.sid);
     assert_eq!(status["history"], json!([]));
-    assert_eq!(status["context_pct"], 0);
+    assert_context(rt, &status);
     assert_eq!(status["shell_allowed"], false);
     assert_eq!(read(&mut rt.local, "third", "deny")["ok"], false);
     assert!(rt.sources.is_empty());
@@ -323,7 +323,7 @@ fn compact_keeps_the_latest_exchange_and_refreshes_saved_context() -> Result<()>
         .try_iter()
         .find(|e| e.get("context_pct").is_some())
         .expect("missing context update after compaction");
-    assert_eq!(status["context_pct"], used * 100 / rt.context);
+    assert_context(rt, &status);
     Ok(())
 }
 
@@ -559,5 +559,617 @@ fn system_prompt_includes_clock_format_cleanup_and_inline_script_guidance() -> R
     chat.rt.p.set_text("chat", "time_format", "24h").unwrap();
     let prompt_24 = chat.rt.system_prompt_for_test();
     assert!(prompt_24.contains("24-hour syntax"));
+    Ok(())
+}
+
+fn assert_context(rt: &Runtime, status: &Value) {
+    let schemas = crate::tools::schemas(
+        &rt.p,
+        &rt.mode,
+        true,
+        "interactive",
+        &jarvis_media::Media::new(rt.folder.clone()),
+        &[],
+    );
+    let prompt = rt.system_prompt_for_test().chars().count();
+    let tools = json!(schemas).to_string().chars().count();
+    let fixed = (prompt + tools).div_ceil(3) + 8;
+    let memory: usize = rt
+        .conv
+        .messages(rt.memory_budget() * 3)
+        .iter()
+        .map(|m| {
+            let mut payload = field(m, "content").to_string();
+            if m["tool_calls"].is_array() {
+                payload.push_str(&m["tool_calls"].to_string());
+            }
+            8 + payload.chars().count().div_ceil(3)
+        })
+        .sum();
+    let expected = (((fixed + memory) * 100 + rt.context / 2) / rt.context).min(100);
+    assert_eq!(status["context_pct"], expected);
+    let estimate = rt.context_estimate();
+    assert!(estimate.report.starts_with(&format!(
+        "Context  {} / {} tokens  ·  {expected}%",
+        fixed + memory,
+        rt.context
+    )));
+}
+
+#[test]
+fn unknown_slash_gives_help_without_repeating_private_input() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let hint = chat.notice("/stats private-argument")?;
+    assert!(hint.contains("/status") && hint.contains("/help"), "{hint}");
+    assert!(!hint.contains("private-argument"));
+    Ok(())
+}
+
+#[test]
+fn settings_confirm_only_after_save() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let saved = chat.command("/effort high")?;
+    assert_eq!(saved["setting_saved"], "Effort · high");
+    chat.rt.p.config = chat.tmp.path().join("file");
+    fs::write(&chat.rt.p.config, "unwritable")?;
+    assert!(slash(&mut chat.rt, &mut chat.ui, "/effort low").is_err());
+    assert_eq!(chat.rt.effort, "high");
+    assert!(chat.events.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn direct_refusal_has_one_redacted_step_and_one_blocked_action() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let (tx, rx) = mpsc::channel();
+    chat.ui.rx = rx;
+    thread::scope(|s| -> Result<()> {
+        let events = &mut chat.events;
+        s.spawn(move || {
+            let request = events.recv_timeout(Duration::from_secs(3)).unwrap();
+            assert_eq!(request["type"], "approval");
+            tx.send(json!({"type":"approval","choice":"deny","id":request["id"]}))
+                .unwrap();
+        });
+        handle(
+            &mut chat.rt,
+            &mut chat.ui,
+            json!({"type":"submit","text":"!echo private-marker"}),
+        )
+    })?;
+    let events: Vec<_> = chat.events.try_iter().collect();
+    let steps: Vec<_> = events.iter().filter(|e| e["type"] == "tool").collect();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["outcome"], "blocked");
+    assert!(field(steps[0], "text").contains("Run command"));
+    assert!(!steps[0].to_string().contains("private-marker"));
+    let answer = events.iter().find(|e| e["type"] == "answer").unwrap();
+    assert_eq!(answer["blocked"], 1);
+    assert!(field(answer, "timing").contains("1 action blocked"));
+    assert!(!field(answer, "timing").contains("TPS"));
+    Ok(())
+}
+
+#[test]
+fn mixed_results_and_stream_rate_follow_the_saved_turn_only() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    fs::write(chat.rt.folder.join("notes"), "token=private-marker")?;
+    chat.rt.conv.meta["title"] = json!("Notes");
+    let call = |index: usize, id: &str, name: &str, args: Value| json!({"index":index,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}});
+    let (seen, wait) = mpsc::channel();
+    let server = gateway::serve_with(
+        socket,
+        vec![
+            json!({"role":"assistant","tool_calls":[
+                call(0,"first","read_file",json!({"path":"notes"})),
+                call(1,"second","write_file",json!({"path":"copy","mode":"create","content":"private-marker"}))
+            ]}),
+            json!({"first_chunk":"I read the file. ","content":"The copy was declined."}),
+            json!({"content":"Goodbye."}),
+        ],
+        move || {
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            // Enforce the minimum observation interval for a rate estimate.
+            thread::sleep(Duration::from_millis(210));
+        },
+    );
+    let mut events = vec![];
+    thread::scope(|scope| -> Result<()> {
+        let first = scope.spawn(|| {
+            handle(
+                &mut chat.rt,
+                &mut chat.ui,
+                json!({"type":"submit","text":"Review the notes"}),
+            )
+        });
+        loop {
+            let event = chat.events.recv_timeout(Duration::from_secs(4))?;
+            let delta = event["type"] == "delta";
+            events.push(event);
+            if delta {
+                seen.send(())?;
+                break;
+            }
+        }
+        first.join().unwrap()
+    })?;
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"submit","text":"Thanks"}),
+    )?;
+    assert_eq!(server.join().unwrap().len(), 3);
+    events.extend(chat.events.try_iter());
+
+    let steps: Vec<_> = events.iter().filter(|e| e["type"] == "tool").collect();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["outcome"], "ok");
+    assert!(field(steps[0], "text").contains("Read file"));
+    assert!(!field(steps[0], "detail").contains("<data origin="));
+    assert_eq!(steps[1]["outcome"], "blocked");
+    assert!(field(steps[1], "text").contains("blocked"));
+    assert!(!json!(steps).to_string().contains("private-marker"));
+    assert!(!fs::read_to_string(chat.rt.p.state.join("audit.jsonl"))?.contains("private-marker"));
+    assert!(!chat.rt.folder.join("copy").exists());
+    let replies: Vec<_> = events.iter().filter(|e| e["type"] == "answer").collect();
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0]["blocked"], 1);
+    let timing = field(replies[0], "timing");
+    for marker in ["1 action blocked", "s · ~", " TPS · ", ":"] {
+        assert!(timing.contains(marker), "{timing}");
+    }
+    assert_eq!(replies[1]["blocked"], 0);
+    assert!(!field(replies[1], "timing").contains("TPS"));
+    let restored =
+        Conversation::terminal(&chat.rt.p, &chat.rt.folder, "low", Some(&chat.rt.conv.sid))?;
+    assert_eq!(restored.history()[1]["timing"], timing);
+    assert_context(
+        &chat.rt,
+        events.iter().rfind(|e| e["type"] == "status").unwrap(),
+    );
+    Ok(())
+}
+
+#[test]
+fn cancellation_is_neutral_before_and_after_the_first_word() -> Result<()> {
+    for after in [false, true] {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+        let cancel = chat.ui.cancel.clone();
+        chat.ui
+            .pending
+            .push_back(json!({"type":"queue","text":"later"}));
+        let (resume, wait) = mpsc::channel();
+        let server = after.then(|| {
+            gateway::serve_with(
+                socket,
+                vec![json!({"first_chunk":"Visible words.","content":"Remaining words."})],
+                move || wait.recv_timeout(Duration::from_secs(5)).unwrap(),
+            )
+        });
+        if !after {
+            cancel.store(true, Ordering::Release);
+        }
+        thread::scope(|scope| -> Result<()> {
+            let client = scope.spawn(|| {
+                handle(
+                    &mut chat.rt,
+                    &mut chat.ui,
+                    json!({"type":"submit","text":"Explain"}),
+                )
+            });
+            if after {
+                let delta = chat.events.recv_timeout(Duration::from_secs(3))?;
+                assert_eq!(delta["type"], "delta");
+                assert_eq!(delta["text"], "Visible words.");
+                cancel.store(true, Ordering::Release);
+                resume.send(())?;
+            }
+            client.join().unwrap()
+        })?;
+        if let Some(s) = server {
+            assert_eq!(s.join().unwrap().len(), 1);
+        }
+        let events: Vec<_> = chat
+            .events
+            .try_iter()
+            .filter(|e| e["type"] != "status")
+            .collect();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["type"], "answer");
+        assert_eq!(events[0]["cancelled"], true);
+        assert_eq!(events[0]["text"], "");
+        assert!(chat.rt.conv.turns().is_empty());
+        assert_eq!(chat.ui.pending[0]["text"], "later");
+    }
+    let mut chat = Chat::new()?;
+    assert!(
+        handle(
+            &mut chat.rt,
+            &mut chat.ui,
+            json!({"type":"submit","text":"Explain"})
+        )
+        .is_err()
+    );
+    assert!(!chat.events.try_iter().any(|e| e["cancelled"] == true));
+    Ok(())
+}
+
+#[test]
+fn failed_title_generation_still_offers_a_dated_resume_choice() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let server = gateway::serve(
+        socket,
+        vec![json!({"content":"Visible."}), json!({"http_status":503})],
+    );
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"submit","text":"private-marker"}),
+    )?;
+    assert_eq!(server.join().unwrap().len(), 2);
+    let saved = chat.rt.conv.sid.clone();
+    let _ = chat.events.try_iter().count();
+    chat.command("/clear")?;
+    let _ = chat.events.try_iter().count();
+    let (tx, rx) = mpsc::channel();
+    chat.ui.rx = rx;
+    let label = thread::scope(|s| -> Result<String> {
+        let events = &mut chat.events;
+        let picker = s.spawn(move || -> Result<String> {
+            let picker = events.recv_timeout(Duration::from_secs(3))?;
+            let label = picker["choices"][0].as_str().unwrap().to_owned();
+            tx.send(json!({"type":"choice","id":picker["id"],"choice":label}))?;
+            Ok(label)
+        });
+        slash(&mut chat.rt, &mut chat.ui, "/resume")?;
+        picker.join().unwrap()
+    })?;
+    assert_eq!(chat.rt.conv.sid, saved);
+    assert_context(
+        &chat.rt,
+        &chat
+            .events
+            .try_iter()
+            .find(|e| e["history"].is_array())
+            .unwrap(),
+    );
+    assert!(
+        label.contains(&saved[..8])
+            && !label.contains("Untitled")
+            && !label.contains("private-marker"),
+        "{label}"
+    );
+    assert!(label.contains(" AM") || label.contains(" PM"), "{label}");
+    assert!(
+        label.contains("Conversation ~") && label.contains(" tokens"),
+        "{label}"
+    );
+    Ok(())
+}
+
+#[test]
+fn status_reports_clock_spotify_and_live_context_after_mode_change() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let server = gateway::serve(socket, vec![json!({"content":"done"})]);
+    chat.command("/time-format 24h")?;
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"mode","mode":"plan"}),
+    )?;
+    assert_context(&chat.rt, &chat.events.try_recv()?);
+    let status = chat.command("/status")?;
+    chat.rt
+        .gateway
+        .chat(json!({"messages":[]}), &chat.ui.cancel, &mut |_| {})
+        .map_err(anyhow::Error::msg)?;
+    assert_eq!(server.join().unwrap().len(), 1);
+    assert_eq!(status["time_format"], "24h");
+    assert_eq!(status["spotify_linked"], true);
+    assert_context(&chat.rt, &status);
+    Ok(())
+}
+
+#[test]
+fn disabled_direct_command_counts_a_refusal_without_dispatch() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.p.settings = "[boundaries.classes]\nrun_command = 'deny'".parse()?;
+    chat.rt.sources.push("Previous result".into());
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"submit","text":"!echo private-marker"}),
+    )?;
+    let events: Vec<_> = chat.events.try_iter().collect();
+    assert_eq!(events[0]["type"], "tool");
+    assert_eq!(events[0]["outcome"], "blocked");
+    assert_eq!(events[1]["blocked"], 1);
+    assert_eq!(events[1]["literal"], true);
+    assert!(!json!(events).to_string().contains("private-marker"));
+    assert!(chat.rt.sources.is_empty());
+    assert_eq!(chat.rt.receipts.len(), 1);
+    assert_eq!(chat.rt.receipts[0]["started"], false);
+    Ok(())
+}
+
+#[test]
+fn busy_setting_sync_does_not_overwrite_a_later_change() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    chat.events.try_recv()?;
+    let (tx, rx) = mpsc::channel();
+    handle_busy_slash(
+        "/time-format 24h",
+        &chat.ui.live,
+        &chat.ui.tx,
+        &tx,
+        &Arc::new(AtomicBool::new(false)),
+    );
+    let saved = chat.events.try_recv()?;
+    assert_eq!(saved["setting_saved"], "Time format · 24h");
+    chat.rt
+        .p
+        .clone()
+        .set_text("chat", "time_format", "12h")
+        .unwrap();
+    handle(&mut chat.rt, &mut chat.ui, rx.try_recv()?)?;
+    assert_eq!(chat.reload()?.text("chat", "time_format", "12h"), "12h");
+    assert_eq!(chat.rt.p.text("chat", "time_format", "12h"), "24h");
+    Ok(())
+}
+
+#[test]
+fn failed_rename_keeps_the_previous_session_name() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.command("/rename Previous")?;
+    let mut concurrent =
+        Conversation::terminal(&chat.rt.p, &chat.rt.folder, "low", Some(&chat.rt.conv.sid))?;
+    concurrent.append("Question", "Reply", vec![], "", "");
+    concurrent.save(&chat.rt.p)?;
+    assert!(slash(&mut chat.rt, &mut chat.ui, "/rename Rejected").is_err());
+    assert_eq!(chat.rt.conv.meta["title"], "Previous");
+    assert!(chat.events.try_recv().is_err());
+    Ok(())
+}
+
+#[test]
+fn receipt_categories_distinguish_uncertain_cancelled_and_failed() {
+    for (outcome, reason, certain, expected) in [
+        ("ok", "ok", true, "ok"),
+        ("denied", "denied", true, "blocked"),
+        ("blocked", "shell_check", true, "blocked"),
+        ("failed", "nonzero_exit", true, "failed"),
+        ("denied", "network", true, "failed"),
+        ("failed", "cancelled", true, "cancelled"),
+        ("cancelled", "cancelled", false, "uncertain"),
+        ("uncertain", "receipt_failed", true, "uncertain"),
+    ] {
+        let receipt = json!({"outcome":outcome,"reason":reason,"certain":certain});
+        assert_eq!(agent::display_outcome(&receipt), expected, "{receipt}");
+    }
+}
+
+#[test]
+fn cancelling_a_long_command_review_emits_only_one_neutral_outcome() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let command = format!("echo {} final-marker", "example ".repeat(80));
+    let args = json!({"command":command});
+    let server = gateway::serve(
+        socket,
+        vec![json!({"role":"assistant","tool_calls":[{
+            "id":"review","type":"function","function":{"name":"run_command","arguments":args.to_string()}
+        }]})],
+    );
+    let (tx, rx) = mpsc::channel();
+    chat.ui.rx = rx;
+    let cancel = chat.ui.cancel.clone();
+    thread::scope(|scope| -> Result<()> {
+        let client = scope.spawn(|| {
+            handle(
+                &mut chat.rt,
+                &mut chat.ui,
+                json!({"type":"submit","text":"Review"}),
+            )
+        });
+        let review = chat.events.recv_timeout(Duration::from_secs(3))?;
+        assert_eq!(review["type"], "approval");
+        assert!(field(&review, "text").contains(&command));
+        assert_eq!(review["choices"], json!(["once", "session", "deny"]));
+        cancel.store(true, Ordering::Release);
+        tx.send(json!({"type":"cancel"}))?;
+        client.join().unwrap()
+    })?;
+    assert_eq!(server.join().unwrap().len(), 1);
+    let events: Vec<_> = chat
+        .events
+        .try_iter()
+        .filter(|e| e["type"] != "status")
+        .collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["cancelled"], true);
+    assert_eq!(chat.rt.receipts.len(), 1);
+    assert_eq!(chat.rt.receipts[0]["started"], false);
+    assert!(chat.rt.conv.turns().is_empty());
+    Ok(())
+}
+
+#[test]
+fn session_choices_disambiguate_ids_and_keep_private_values_out() {
+    let rows = [
+        json!({"session_id":"abcd12340001","title":"My title","updated_at":1_700_000_000,"context_tokens":32}),
+        json!({"session_id":"abcd12340002","title":"token=private-marker","updated_at":1_700_000_000}),
+    ];
+    let labels = sessions::resume_labels(&rows, "24h");
+    assert!(labels[0].starts_with("My title · #abcd12340001 · 2023-"));
+    assert!(labels[0].ends_with("Conversation ~32 tokens"));
+    assert!(labels[1].contains("#abcd12340002"));
+    assert!(!labels[1].contains("private-marker"));
+    assert!(
+        !labels
+            .iter()
+            .any(|l| l.contains(" AM") || l.contains(" PM"))
+    );
+}
+
+#[test]
+fn escape_before_worker_dispatch_cancels_only_the_submitted_turn() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    chat.rt.conv.meta["title"] = json!("A title");
+    let server = gateway::serve(socket, vec![json!({"content":"Second answer."})]);
+    chat.ui.cancel.store(true, Ordering::Release);
+    chat.ui.process(
+        &mut chat.rt,
+        json!({"type":"submit","text":"First request"}),
+    );
+    let first = chat.events.try_recv()?;
+    assert_eq!(first["cancelled"], true, "{first}");
+    assert!(chat.rt.conv.turns().is_empty());
+    chat.ui.process(
+        &mut chat.rt,
+        json!({"type":"queue","text":"Second request"}),
+    );
+    assert!(
+        chat.events
+            .try_iter()
+            .any(|e| e["type"] == "answer" && e["text"] == "Second answer.")
+    );
+    let calls = server.join().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["messages"][1]["content"], "Second request");
+    Ok(())
+}
+
+#[test]
+fn busy_status_marks_unreachable_services_and_reports_the_same_context() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.model = "Previous model".into();
+    chat.ui.status(&chat.rt, false);
+    let initial = chat.events.try_recv()?;
+    let (relay, _rx) = mpsc::channel();
+    handle_busy_slash(
+        "/status",
+        &chat.ui.live,
+        &chat.ui.tx,
+        &relay,
+        &Arc::new(AtomicBool::new(false)),
+    );
+    let report = chat.events.recv_timeout(Duration::from_secs(4))?;
+    assert_eq!(report["model"], "unreachable");
+    assert_eq!(report["spotify_linked"], Value::Null);
+    assert_eq!(report["time_format"], "12h");
+    assert_eq!(report["context_pct"], initial["context_pct"]);
+    assert_context(&chat.rt, &report);
+    Ok(())
+}
+
+#[test]
+fn direct_command_reports_a_failed_audit_write() -> Result<()> {
+    let mut chat = Chat::new()?;
+    fs::create_dir(chat.rt.p.state.join("audit.jsonl"))?;
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"submit","text":"!echo fixture"}),
+    )?;
+    let events: Vec<_> = chat.events.try_iter().collect();
+    assert!(
+        events
+            .iter()
+            .any(|v| v["type"] == "notice" && field(v, "text").contains("record the tool outcome")),
+        "{events:?}"
+    );
+    assert_eq!(chat.rt.receipts[0]["started"], false);
+    assert_eq!(chat.rt.receipts.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn worker_exit_releases_the_display_even_while_the_router_holds_a_sender() -> Result<()> {
+    let chat = Chat::new()?;
+    let _router = chat.ui.tx.clone();
+    drop(chat.ui);
+    assert_eq!(
+        chat.events.recv_timeout(Duration::from_secs(1))?["type"],
+        "exit"
+    );
+    Ok(())
+}
+
+#[test]
+fn model_selection_is_confirmed_for_this_session_only() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let server = gateway::serve(socket, vec![json!({"content":"done"})]);
+    let event = chat.pick("/model", &["sample"], "sample")?;
+    chat.rt
+        .gateway
+        .chat(json!({"messages":[]}), &chat.ui.cancel, &mut |_| {})
+        .map_err(anyhow::Error::msg)?;
+    assert_eq!(server.join().unwrap().len(), 1);
+    assert_eq!(event["model"], "sample");
+    assert!(event["setting_saved"].is_null());
+    assert_eq!(event["model_selected"], "sample");
+    Ok(())
+}
+
+#[test]
+fn cancelling_the_next_submission_during_title_generation_survives_worker_handoff() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let (started, ready) = mpsc::channel();
+    let (go, wait) = mpsc::channel();
+    let server = gateway::serve_with(
+        socket,
+        vec![
+            json!({"content":"first"}),
+            json!({"pause":true,"content":"Title"}),
+        ],
+        move || {
+            started.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(4)).unwrap();
+        },
+    );
+    let cancel = chat.ui.cancel.clone();
+    let (input, rx) = mpsc::channel();
+    chat.ui.rx = rx;
+    thread::scope(|scope| -> Result<()> {
+        let first = scope.spawn(|| {
+            chat.ui
+                .process(&mut chat.rt, json!({"type":"submit","text":"first"}))
+        });
+        ready.recv_timeout(Duration::from_secs(4))?;
+        input.send(json!({"type":"submit","text":"second"}))?;
+        cancel.store(true, Ordering::Release);
+        input.send(json!({"type":"cancel"}))?;
+        go.send(())?;
+        first.join().unwrap();
+        Ok(())
+    })?;
+    assert_eq!(server.join().unwrap().len(), 2);
+    let event = chat.ui.rx.try_recv()?;
+    chat.ui.process(&mut chat.rt, event);
+    assert!(chat.events.try_iter().any(|e| e["cancelled"] == true));
+    assert_eq!(chat.rt.conv.turns().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn retained_tool_arguments_count_toward_live_context() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let call = json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"write_file","arguments":"x"}}]});
+    chat.rt.conv.append("Request", "Reply", vec![call], "", "");
+    let before = chat.rt.context_estimate().percent;
+    chat.rt.conv.data["turns"][0]["work"][0]["tool_calls"][0]["function"]["arguments"] =
+        json!("x".repeat(12001));
+    let after = chat.rt.context_estimate().percent;
+    assert!(after > before, "{before} → {after}");
+    chat.ui.status(&chat.rt, false);
+    assert_context(&chat.rt, &chat.events.try_recv()?);
     Ok(())
 }

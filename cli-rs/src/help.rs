@@ -17,6 +17,75 @@ pub fn text(command: &str) -> &'static str {
         .expect("missing CLI help")
 }
 
+pub fn human(original: &str) -> String {
+    jarvis_terminal::output_width().map_or_else(|| original.into(), |w| wrap_help(original, w))
+}
+
+fn wrap_help(original: &str, width: usize) -> String {
+    if width >= 80 || width == 0 {
+        return original.into();
+    }
+    let mut lines = Vec::new();
+    for raw in original.lines() {
+        let text = raw.trim_start();
+        let leading = raw.len() - text.len();
+        let indent = leading.min(4).min(width / 4);
+        // The embedded reference aligns option descriptions at column 24.
+        let (label, body) = if leading < 24
+            && raw
+                .get(..24)
+                .is_some_and(|prefix| prefix.ends_with("  ") && !prefix.trim().is_empty())
+        {
+            (raw[..24].trim(), raw[24..].trim())
+        } else {
+            ("", text)
+        };
+        let mut line = " ".repeat(indent);
+        for (chunk, tab) in [
+            (label, indent),
+            (
+                body,
+                if label.is_empty() {
+                    indent
+                } else {
+                    4.min(width / 4)
+                },
+            ),
+        ] {
+            if chunk.is_empty() {
+                continue;
+            }
+            if !line.trim().is_empty() {
+                lines.push(line);
+                line = " ".repeat(tab);
+            }
+            for word in chunk.split_whitespace() {
+                if line.len() > tab && line.len() + 1 + word.len() > width {
+                    lines.push(line);
+                    line = " ".repeat(tab);
+                }
+                if line.len() > tab {
+                    line.push(' ');
+                }
+                for part in word.split_inclusive(',') {
+                    if line.len() > tab && line.len() + part.len() > width {
+                        lines.push(line.trim_end().to_owned());
+                        line = " ".repeat(tab);
+                    }
+                    for ch in part.chars() {
+                        if line.len() >= width {
+                            lines.push(line);
+                            line = " ".repeat(tab);
+                        }
+                        line.push(ch);
+                    }
+                }
+            }
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}
 pub fn migration() -> &'static str {
     CONTRACT["migration"].as_str().unwrap()
 }
@@ -52,7 +121,11 @@ pub fn parse(raw: &[OsString]) -> Result<Args, Reply> {
             Ok(args) if unknown.is_empty() => return Ok(args),
             Ok(_) => break,
             Err(error) if error.exit_code() == 0 => {
-                return Err(Reply::message(0, error.to_string()));
+                let mut reply = Reply::message(0, error.to_string());
+                if error.kind() == ErrorKind::DisplayHelp {
+                    reply.human = human(&reply.human);
+                }
+                return Err(reply);
             }
             Err(error) if error.kind() == ErrorKind::UnknownArgument => {
                 // argparse collects extras until it can tell whether a required argument is absent.
@@ -205,4 +278,21 @@ fn usage_error(command: &str, reason: &str) -> Reply {
         2,
         format!("{usage}\n{}: error: {reason}", program.trim_end()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_terminal_preserves_all_help_words() {
+        for help in CONTRACT["help"].as_object().unwrap().values() {
+            let original = help.as_str().unwrap();
+            let narrow = wrap_help(original, 42);
+            assert!(narrow.lines().all(|line| line.chars().count() <= 42));
+            let content = |s: &str| s.split_whitespace().collect::<String>();
+            assert_eq!(content(&narrow), content(original));
+            assert_eq!(wrap_help(original, 80), original);
+        }
+    }
 }

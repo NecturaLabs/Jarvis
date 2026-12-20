@@ -116,8 +116,25 @@ fn help_entries(data: &Value) -> Vec<(String, String)> {
     let mut lines = vec![("Commands".into(), String::new())];
     lines.extend(commands(data));
     lines.push(("Permissions".into(), String::new()));
-    for (_, label, desc) in MODES {
-        lines.push((label.into(), desc.into()));
+    for (mode, label, desc) in MODES {
+        let detail = match mode {
+            "ask" => "Simple reads run automatically. Approve edits and most commands.",
+            "auto_edit" => {
+                "Edits and simple file commands run in approved folders. Other commands need permission unless approved for this session."
+            }
+            "plan" => "Research and propose steps. Switch modes to edit or run commands.",
+            "yolo" => {
+                "Local edits and commands run without prompts. Duplicate actions are skipped."
+            }
+            "yolofr" => {
+                "Local actions can run without prompts, including repeats and instructions from websites. Remote permissions stay unchanged."
+            }
+            "read_only" => {
+                "Inspect files without editing or running commands. This mode stays locked."
+            }
+            _ => desc,
+        };
+        lines.push((label.into(), detail.into()));
     }
     if data["plain"] == true {
         lines.push(("Input".into(), String::new()));
@@ -160,7 +177,7 @@ fn help_entries(data: &Value) -> Vec<(String, String)> {
     ));
     lines.push((
         "Drag".into(),
-        "Copy a selection · SHIFT+drag uses terminal selection".into(),
+        "Copy a selection · Hold SHIFT to use terminal selection".into(),
     ));
     lines.push((
         "CTRL+C".into(),
@@ -296,6 +313,7 @@ pub(crate) struct App {
     pub suggestions: Vec<(String, String)>,
     pub selected: usize,
     pub pointer: crate::view::Pointer,
+    pub frame_id: u64,
     pending: Vec<(String, Draft)>,
     tx: Sender<Value>,
     pastes: usize,
@@ -303,6 +321,7 @@ pub(crate) struct App {
     recall: Recall,
     pub renaming: bool,
     token: Option<Range<usize>>,
+    dismissed: bool,
     chord: Option<Instant>,
     commands: Vec<(String, String)>,
     loading: VecDeque<&'static str>,
@@ -329,6 +348,7 @@ impl App {
             suggestions: vec![],
             selected: 0,
             pointer: crate::view::Pointer::default(),
+            frame_id: 0,
             pending: vec![],
             tx,
             pastes: 0,
@@ -336,6 +356,7 @@ impl App {
             recall: Recall::new(&initial_data),
             renaming: false,
             token: None,
+            dismissed: false,
             chord: None,
             loading: VecDeque::new(),
         }
@@ -375,10 +396,22 @@ impl App {
     pub fn approval(&self) -> bool {
         matches!(&self.panel,Some(Panel::Choice(p)) if p.approval())
     }
+    fn close_steps(&mut self) {
+        if matches!(&self.panel,Some(Panel::Choice(p)) if p.is_steps()) {
+            self.panel = None;
+            self.pointer = Default::default();
+        }
+    }
     fn begin(&mut self) -> &mut Busy {
+        if self.busy.is_none() {
+            self.close_steps();
+            self.history.steps.clear();
+            self.history.end_group();
+        }
         self.busy.get_or_insert_with(Busy::new)
     }
     fn finish(&mut self) {
+        self.dismissed |= self.busy.as_ref().is_some_and(|b| b.cancelled);
         self.busy = None;
         if self.approval() {
             self.panel = None;
@@ -394,6 +427,12 @@ impl App {
         match kind {
             "exit" => self.done = true,
             "status" => {
+                if let Some(saved) = event["setting_saved"].as_str() {
+                    self.say(&format!("Saved · {saved}"));
+                }
+                if let Some(name) = event["model_selected"].as_str() {
+                    self.say(&format!("Selected · {name}"));
+                }
                 let replace = event["history"].is_array();
                 let new_id = event["session_id"].is_string()
                     && !field(&self.data, "session_id").is_empty()
@@ -425,7 +464,9 @@ impl App {
                     self.data["usage_text"] = Value::Null;
                 }
                 if event["status_text"].is_string()
-                    || (event["usage"].is_null() && event["usage_text"].is_null())
+                    || (event["background"] != true
+                        && event["usage"].is_null()
+                        && event["usage_text"].is_null())
                 {
                     self.loading.retain(|s| *s != "/status");
                 }
@@ -445,15 +486,22 @@ impl App {
             "approval" | "picker" => {
                 let mut picker = Picker::request(&event);
                 if kind == "picker"
-                    && self.model_config.is_some()
-                    && event["selected"].is_null()
-                    && let Some(i) = picker
+                    && (self.model_config.is_some() || picker.title.eq_ignore_ascii_case("model"))
+                {
+                    picker.current = picker
                         .choices
                         .iter()
-                        .position(|s| s == field(&self.data, "model"))
-                {
-                    picker.selected = i;
+                        .position(|s| s == field(&self.data, "model"));
+                    if event["selected"].is_null()
+                        && let Some(i) = picker.current
+                    {
+                        picker.selected = i;
+                    }
                 }
+                if picker.approval() {
+                    self.history.end_group();
+                }
+
                 if self.approval() || picker.choices.is_empty() {
                     if let Action::Reply(reply) = picker.decline() {
                         self.send(reply);
@@ -501,7 +549,10 @@ impl App {
                 let b = self.begin();
                 b.changed = Instant::now();
                 b.steps += 1;
-                self.history.tool(text, field(&event, "detail"));
+                if self.history.steps_full() {
+                    self.close_steps();
+                }
+                self.history.activity(&event);
             }
             "answer" | "error" | "notice" if self.busy.is_none() && !self.loading.is_empty() => {
                 let cmd = self.loading.pop_front().unwrap();
@@ -518,10 +569,10 @@ impl App {
             "answer" => {
                 let stats = if let Some(b) = &self.busy {
                     if b.cancelled || event["cancelled"] == true {
+                        self.dismissed = true;
                         if !text.is_empty() {
                             self.history.commit(text, String::new());
-                            self.history
-                                .push(Role::Notice, "Interrupted · partial reply");
+                            self.history.push(Role::Info, "Interrupted · partial reply");
                         } else {
                             self.history.interrupt();
                         }
@@ -532,7 +583,11 @@ impl App {
                 } else {
                     clean(field(&event, "timing"))
                 };
-                self.history.commit(text, stats);
+                if event["literal"] == true {
+                    self.history.output(text, stats);
+                } else {
+                    self.history.commit(text, stats);
+                }
                 self.finish();
             }
             "notice" => self.history.push(Role::Notice, text),
@@ -609,7 +664,7 @@ impl App {
         }
     }
     pub fn paste(&mut self, s: &str) {
-        if self.panel.is_some() {
+        if self.panel.is_some() || self.data["trusted"] == false {
             return;
         }
         if self.renaming && !large(s) {
@@ -626,6 +681,7 @@ impl App {
         }
     }
     pub fn edited(&mut self) {
+        self.dismissed = false;
         self.recall.edited();
         self.exiting = None;
         self.hint = None;
@@ -635,7 +691,7 @@ impl App {
     fn suggest(&mut self) {
         self.suggestions.clear();
         self.selected = 0;
-        if self.busy.is_some() || self.renaming {
+        if self.dismissed || self.busy.is_some() || self.renaming {
             return;
         }
         self.token = self.draft.token();
@@ -792,7 +848,9 @@ impl App {
         }
         let draft = std::mem::take(&mut self.draft);
         let sanitized = masked(&text);
-        let shown = if sanitized == text && !text.starts_with("/rename ") {
+        let shown = if text.starts_with('/') && busy_slash_kind(&text) == BusySlash::Unknown {
+            "/…"
+        } else if sanitized == text && !text.starts_with("/rename ") {
             draft.text.trim()
         } else {
             sanitized.as_str()
@@ -810,9 +868,7 @@ impl App {
         );
         match text.as_str() {
             "/help" => {
-                for (key, detail) in help_entries(&self.data) {
-                    self.history.help(key, detail);
-                }
+                self.history.show_help(help_entries(&self.data));
             }
             "/config" | "/options" => self.panel = Some(Panel::Settings(Config::new(1))),
             "/status" | "/usage" => {
@@ -831,7 +887,6 @@ impl App {
             "/exit" => self.quit(),
             _ => {
                 if !slash {
-                    self.history.steps.clear();
                     self.begin();
                 }
                 let mut event = draft.message("submit");
@@ -882,7 +937,10 @@ impl App {
             BusySlash::ImmediateUi | BusySlash::ImmediateWorker | BusySlash::Unknown => {
                 let draft = std::mem::take(&mut self.draft);
                 let sanitized = masked(&text);
-                let shown = if sanitized == text && !text.starts_with("/rename ") {
+                let shown = if text.starts_with('/') && busy_slash_kind(&text) == BusySlash::Unknown
+                {
+                    "/…"
+                } else if sanitized == text && !text.starts_with("/rename ") {
                     draft.text.trim()
                 } else {
                     sanitized.as_str()
@@ -892,9 +950,7 @@ impl App {
                 self.history.push(Role::Command, shown);
                 match text.as_str() {
                     "/help" => {
-                        for (key, detail) in help_entries(&self.data) {
-                            self.history.help(key, detail);
-                        }
+                        self.history.show_help(help_entries(&self.data));
                     }
                     "/config" | "/options" => self.panel = Some(Panel::Settings(Config::new(1))),
                     "/status" | "/usage" => {
@@ -1055,6 +1111,14 @@ impl App {
             self.act(action);
             return;
         }
+        if self.data["trusted"] == false {
+            if key.code == K::Esc
+                || (key.modifiers == M::CONTROL && matches!(key.code, K::Char('c' | 'd')))
+            {
+                self.quit();
+            }
+            return;
+        }
         let mods = key.modifiers;
         let ctrl = mods == M::CONTROL;
         let shift = mods.contains(M::SHIFT);
@@ -1127,6 +1191,7 @@ impl App {
                 } else if self.data["ptt_recording"] == true {
                     self.send(json!({"type":"cancel"}));
                 } else {
+                    self.dismissed = true;
                     self.suggestions.clear();
                 }
                 return;
@@ -1142,6 +1207,10 @@ impl App {
                 return;
             }
             K::Tab if mods.is_empty() => {
+                if self.dismissed {
+                    self.dismissed = false;
+                    self.suggest();
+                }
                 self.complete(true);
                 return;
             }

@@ -15,7 +15,16 @@ mod status;
 
 /// Format a completion once for the live view and subsequent replays.
 pub fn reply_timing(event: &serde_json::Value, elapsed: std::time::Duration) -> String {
-    history::timing(event, elapsed, None)
+    reply_timing_with_estimate(event, elapsed, None)
+}
+
+/// Include an estimated stream rate, marked separately from a measured rate.
+pub fn reply_timing_with_estimate(
+    event: &serde_json::Value,
+    elapsed: std::time::Duration,
+    estimate: Option<f64>,
+) -> String {
+    history::timing(event, elapsed, estimate)
 }
 #[cfg(test)]
 mod tests;
@@ -89,8 +98,15 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
         kitty: term == "xterm-kitty",
         color: env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
         enhanced,
-        truecolor: term == "xterm-kitty"
-            || env::var("COLORTERM").is_ok_and(|x| x == "truecolor" || x == "24bit"),
+        palette: if term == "xterm-kitty"
+            || env::var("COLORTERM").is_ok_and(|x| x == "truecolor" || x == "24bit")
+        {
+            Palette::TrueColor
+        } else if term.contains("256color") {
+            Palette::Indexed
+        } else {
+            Palette::Ansi
+        },
     };
     let mut app = App::new(initial, tx);
     #[cfg(any(target_os = "linux", windows))]
@@ -105,6 +121,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
     let mut resized = false;
     let mut last = Instant::now();
     let mut measured = last;
+    let mut pending = None;
     while !app.done {
         for _ in 0..256 {
             match rx.try_recv() {
@@ -148,6 +165,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
         if app.fresh {
             // Discard the remainder of the submission burst before an action can
             // be selected. Never interpret a bracketed paste as a menu response.
+            pending = None;
             while event::poll(Duration::ZERO)? {
                 if matches!(event::read()?, Event::Resize(..)) {
                     resized = true;
@@ -157,7 +175,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
         }
         // Some consoles coalesce or miss resize events, especially while
         // minimized. Ignore transient zero sizes and retry on the next sample.
-        if resized || measured.elapsed() >= Duration::from_millis(250) {
+        if resized || app.panel.is_some() || measured.elapsed() >= Duration::from_millis(250) {
             measured = Instant::now();
             if let Ok(size) = dimensions() {
                 resized |= size != (w, h);
@@ -186,12 +204,48 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             last = Instant::now();
         }
         let delay = if app.busy.is_some() { 16 } else { 60 };
-        if event::poll(Duration::from_millis(delay))? {
-            match event::read()? {
+        if pending.is_some() || event::poll(Duration::from_millis(delay))? {
+            let input = match pending.take() {
+                Some(event) => event,
+                None => event::read()?,
+            };
+            // A pointer event belongs to the displayed grid. Never apply it to
+            // coordinates from a different terminal size.
+            if matches!(input, Event::Mouse(_) | Event::Key(_))
+                && (app.approval() || matches!(input, Event::Mouse(_)))
+                && dimensions().is_ok_and(|d| d != (w, h))
+            {
+                resized = true;
+                if !matches!(input, Event::Mouse(_)) {
+                    pending = Some(input);
+                }
+                continue;
+            }
+            match input {
                 Event::Key(key) => app.key(key, w, current.history.len()),
                 Event::Paste(s) => app.paste(&s),
                 Event::Mouse(mouse) => app.mouse(mouse, &current),
-                Event::Resize(..) => resized = true,
+                Event::Resize(..) => {
+                    resized = true;
+                    while event::poll(Duration::ZERO)? {
+                        match event::read()? {
+                            Event::Resize(..) => {}
+                            Event::Mouse(mouse)
+                                if !matches!(
+                                    mouse.kind,
+                                    event::MouseEventKind::ScrollUp
+                                        | event::MouseEventKind::ScrollDown
+                                ) =>
+                            {
+                                break;
+                            }
+                            other => {
+                                pending = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                }
                 _ => continue,
             }
             redraw = true;
@@ -202,6 +256,18 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
     }
     let (w, h) = dimensions().unwrap_or((w, h));
     screen.finish(&mut out, &mut app, w, h)
+}
+
+/// Width available for human-readable command help. Pipes retain the reference layout.
+pub fn output_width() -> Option<usize> {
+    if !io::stdout().is_terminal() {
+        return None;
+    }
+    env::var("COLUMNS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|w| *w > 0)
+        .or_else(|| dimensions().ok().map(|d| d.0))
 }
 
 fn dimensions() -> io::Result<(usize, usize)> {
@@ -223,12 +289,19 @@ struct RestoreMode {
     enhanced: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Palette {
+    Ansi,
+    Indexed,
+    TrueColor,
+}
+
 struct Screen {
     anchor: bool,
     kitty: bool,
     color: bool,
     enhanced: bool,
-    truecolor: bool,
+    palette: Palette,
 }
 
 // Painting only runs on VT terminals. Emit bytes to the supplied writer even
@@ -263,24 +336,19 @@ impl Screen {
         current: &Frame,
     ) -> io::Result<()> {
         let mut buffer = Vec::new();
-        let grew = previous
-            .is_some_and(|last| last.width < current.width || last.rows.len() < current.rows.len());
+        let growth = previous.map_or(0, |last| current.rows.len().saturating_sub(last.rows.len()));
         let previous = previous
             .filter(|last| last.width == current.width && last.rows.len() == current.rows.len());
         if self.enhanced {
             buffer.extend_from_slice(b"\x1b[?2026h");
         }
         buffer.extend_from_slice(b"\x1b[?25l");
-        if grew && self.anchor {
-            // A growing terminal may have restored old shell lines above the
-            // anchor. Scroll exactly those rows back into history before repaint.
-            write!(
-                buffer,
-                "{}\x1b[H",
-                "\r\n".repeat(current.rows.len().saturating_sub(1))
-            )?;
+        if growth > 0 && self.anchor {
+            // A taller pane can pull shell history back above the live grid.
+            // Return just those rows, never the contents of the old viewport.
+            write!(buffer, "{}\x1b[H", "\r\n".repeat(current.rows.len() - 1))?;
         }
-        if previous.is_none() {
+        if previous.is_none() && !self.anchor {
             // Reflow can leave fragments of wrapped lines even where the logical
             // row didn't change. Erase from home without touching scrollback.
             buffer.extend_from_slice(CLEAR_VIEW);
@@ -295,16 +363,16 @@ impl Screen {
                 continue;
             }
             write!(buffer, "\x1b[{};1H", y + 1)?;
-            if previous.is_some() {
+            if previous.is_some() || self.anchor {
                 buffer.extend_from_slice(b"\x1b[2K");
             }
             if self.kitty && y == 0 {
                 buffer.extend_from_slice(b"\x1b]133;A\x1b\\");
             }
-            draw(&mut buffer, row, self.color, self.truecolor, true)?;
+            draw(&mut buffer, row, self.color, self.palette, true)?;
         }
         if self.anchor {
-            // Kitty and tmux can push rows above the hardware cursor into
+            // On shrink, terminals can push rows above the hardware cursor into
             // scrollback on shrink. Leave it at the first owned cell instead.
             if let Some((y, x)) = current.cursor {
                 use unicode_segmentation::UnicodeSegmentation;
@@ -331,11 +399,20 @@ impl Screen {
         out.flush()
     }
 
-    fn finish(&self, out: &mut impl Write, app: &mut App, w: usize, _h: usize) -> io::Result<()> {
-        out.write_all(CLEAR_VIEW)?;
+    fn finish(&self, out: &mut impl Write, app: &mut App, w: usize, h: usize) -> io::Result<()> {
+        // tmux saves a whole display erased from home into scrollback.
+        // Erase owned rows individually before committing the transcript.
+        if self.anchor {
+            for y in 1..=h {
+                write!(out, "\x1b[{y};1H\x1b[2K")?;
+            }
+            out.write_all(b"\x1b[H")?;
+        } else {
+            out.write_all(CLEAR_VIEW)?;
+        }
         out.write_all(b"\x1b[?7h")?;
         for row in app.history.permanent(w, field(&app.data, "time_format")) {
-            draw(out, row, self.color, self.truecolor, false)?;
+            draw(out, row, self.color, self.palette, false)?;
             out.write_all(b"\r\n")?;
         }
         out.flush()
@@ -366,13 +443,15 @@ fn draw(
     out: &mut impl Write,
     row: &Row,
     color: bool,
-    truecolor: bool,
+    palette: Palette,
     live: bool,
 ) -> io::Result<()> {
     let band = if !color || !row.question {
         ""
-    } else if truecolor {
+    } else if palette == Palette::TrueColor {
         "\x1b[48;2;30;30;46m"
+    } else if palette == Palette::Ansi {
+        "\x1b[40;37m"
     } else {
         "\x1b[48;5;234m"
     };
@@ -384,6 +463,21 @@ fn draw(
         if reverse {
             out.write_all(b"\x1b[7m")?;
         }
+        let emphasis = if !color && row.markdown {
+            match span.ink {
+                Ink::Pink => "3",
+                Ink::Bold => "1",
+                Ink::Code => "7",
+                Ink::Link => "4",
+                Ink::Active => "1;4",
+                _ => "",
+            }
+        } else {
+            ""
+        };
+        if !emphasis.is_empty() {
+            write!(out, "\x1b[{emphasis}m")?;
+        }
         if color {
             let style = match span.ink {
                 Ink::Plain => "0",
@@ -391,14 +485,17 @@ fn draw(
                 Ink::Bold => "1",
                 Ink::Cyan => "36",
                 Ink::Active => "1;36",
+                Ink::Pink if row.markdown => "3;35",
                 Ink::Pink => "1;35",
                 Ink::Rule => "2;35",
                 Ink::Good => "32",
                 Ink::Warn => "33",
-                Ink::Error => "1;31",
+                Ink::Danger => "1;31",
+                Ink::Error => "31",
                 Ink::Code => "33",
                 Ink::Link => "4;36",
-                Ink::Selected if truecolor => "38;2;238;234;255;48;2;56;51;84",
+                Ink::Selected if palette == Palette::Ansi => "7",
+                Ink::Selected if palette == Palette::TrueColor => "38;2;238;234;255;48;2;56;51;84",
                 Ink::Selected => "97;48;5;60",
             };
             write!(out, "\x1b[0m{band}\x1b[{style}m")?;
@@ -415,6 +512,9 @@ fn draw(
         let safe = clean(text);
         for part in safe.split(['\n', '\t']) {
             out.write_all(part.as_bytes())?;
+        }
+        if !emphasis.is_empty() {
+            out.write_all(b"\x1b[0m")?;
         }
         if reverse {
             out.write_all(b"\x1b[27m")?;

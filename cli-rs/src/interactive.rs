@@ -4,7 +4,7 @@
 mod slash_tests;
 use crate::{
     Args, Profile, Reply, account,
-    agent::{Interaction, Runtime},
+    agent::{self, ContextEstimate, Interaction, Runtime},
     sessions::{self, Conversation},
     storage,
 };
@@ -27,13 +27,13 @@ struct LiveSnapshot {
     profile: Option<Profile>,
     session_id: String,
     title: String,
-    model: String,
     selected: Option<String>,
     gateway_server: String,
     media_dir: Option<PathBuf>,
     config_file: PathBuf,
     audit_file: PathBuf,
     context_report: String,
+    context_pct: usize,
     recovery: Value,
     sources: Vec<String>,
     effort: String,
@@ -41,22 +41,29 @@ struct LiveSnapshot {
 }
 
 impl LiveSnapshot {
-    fn sync(&mut self, rt: &Runtime, wake_listening: bool) {
+    fn sync(&mut self, rt: &Runtime, wake_listening: bool, context: ContextEstimate) {
         self.profile = Some(rt.p.clone());
         self.session_id = rt.conv.sid.clone();
         self.title = field(&rt.conv.meta, "title").to_owned();
-        self.model = rt.model.clone();
         self.selected = rt.selected.clone();
         self.gateway_server = rt.gateway.server().to_owned();
         self.media_dir = rt.conv.media_dir();
         self.config_file = rt.p.config.join("config.toml");
         self.audit_file = rt.p.state.join("audit.jsonl");
-        self.context_report = rt.context_report();
+        self.context_report = context.report;
+        self.context_pct = context.percent;
         self.recovery = rt.local.recovery();
         self.sources = rt.sources.clone();
         self.effort = rt.effort.clone();
         self.wake_listening = wake_listening;
     }
+}
+
+enum StatusUpdate {
+    Refresh,
+    Background,
+    Saved(String),
+    ModelSelected,
 }
 
 struct Terminal {
@@ -72,7 +79,25 @@ struct Terminal {
 fn field<'a>(event: &'a Value, k: &str) -> &'a str {
     event[k].as_str().unwrap_or_default()
 }
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        // The input router also holds a sender until the display exits.
+        let _ = self.tx.send(json!({"type":"exit"}));
+    }
+}
+
 impl Terminal {
+    fn process(&mut self, rt: &mut Runtime, event: Value) {
+        // The router can see Esc before this worker picks up the submission.
+        // An interrupt carries its own replacement request.
+        let kind = field(&event, "type");
+        if matches!(kind, "interrupt" | "cancel") {
+            self.cancel.store(false, Ordering::Release);
+        }
+        if let Err(err) = handle(rt, self, event) {
+            self.emit(json!({"type":"error","text":storage::redacted(&err.to_string())}));
+        }
+    }
     fn defer(&mut self, msg: Value) {
         match field(&msg, "type") {
             "exit" => self.stopping = true,
@@ -116,17 +141,28 @@ impl Terminal {
         self.emit(json!({"type":"notice","text":msg.as_ref()}));
     }
     fn status(&mut self, rt: &Runtime, load: bool) {
+        self.send_status(rt, load, StatusUpdate::Refresh);
+    }
+    fn send_status(&mut self, rt: &Runtime, load: bool, update: StatusUpdate) {
         #[cfg(feature = "voice")]
         let wake_listening = self.voice.listening();
         #[cfg(not(feature = "voice"))]
         let wake_listening = false;
+        let context = rt.context_estimate();
+        let percent = context.percent;
         if let Ok(mut live) = self.live.lock() {
-            live.sync(rt, wake_listening);
+            live.sync(rt, wake_listening, context);
         }
         let mut data = json!({"type":"status","model":rt.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.conv.sid,
-            "title":rt.conv.meta["title"],"context_pct":(rt.conv.token_estimate()*100/rt.context.max(1)).min(100),
+            "title":rt.conv.meta["title"],"context_pct":percent,
             "time_format":rt.p.text("chat","time_format","12h"),"while_working":rt.p.text("chat","while_working","steer"),
             "media_dir":rt.conv.media_dir(),"trusted":rt.local.allowed(),"shell_allowed":rt.local.commands_approved(),"vision":rt.vision});
+        match update {
+            StatusUpdate::Refresh => {}
+            StatusUpdate::Background => data["background"] = json!(true),
+            StatusUpdate::Saved(label) => data["setting_saved"] = json!(label),
+            StatusUpdate::ModelSelected => data["model_selected"] = json!(rt.model),
+        }
         if load {
             data["history"] = json!(rt.conv.history());
         }
@@ -233,6 +269,31 @@ impl Drop for ProjectMonitor {
     }
 }
 
+fn service_status(
+    gateway: &jarvis_gateway::Gateway,
+    selected: Option<&str>,
+    cancel: &AtomicBool,
+) -> (Value, Value) {
+    thread::scope(|s| {
+        let linked =
+            s.spawn(|| gateway.request("GET", "/gateway/v1/spotify/status", &Value::Null, cancel));
+        let probe = gateway.probe(selected, cancel).unwrap_or_default();
+        (
+            probe,
+            linked.join().ok().and_then(Result::ok).unwrap_or_default(),
+        )
+    })
+}
+
+fn apply_model(rt: &mut Runtime, model: &Value) {
+    rt.vision = model["pictures"] == true;
+    rt.model = model["name"].as_str().unwrap_or("Jarvis").to_owned();
+    rt.context = model["context"]
+        .as_u64()
+        .unwrap_or(49152)
+        .clamp(1024, 1048576) as usize;
+}
+
 pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     let mode = args.mode();
     let effort = args.effort.clone().unwrap_or_else(|| p.effort().into());
@@ -256,16 +317,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     let gateway = jarvis_gateway::Gateway::new(p.state.clone()).map_err(anyhow::Error::msg)?;
     let cancel = Arc::new(AtomicBool::new(false));
     let (model, spotify) = if trusted || forced {
-        thread::scope(|s| {
-            let linked = s.spawn(|| {
-                gateway.request("GET", "/gateway/v1/spotify/status", &Value::Null, &cancel)
-            });
-            let probe = gateway.probe(None, &cancel).unwrap_or_default();
-            (
-                probe,
-                linked.join().ok().and_then(Result::ok).unwrap_or_default(),
-            )
-        })
+        service_status(&gateway, None, &cancel)
     } else {
         (Value::Null, Value::Null)
     };
@@ -279,11 +331,35 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         .setting("chat", "toolbar")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"],"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
+    let mut initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"].as_bool(),"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
+    // A startup status event can be mistaken for the first slash reply by a
+    // line reader. Supply trusted sessions' estimates with the initial frame.
+    enum Startup {
+        Ready(Box<Runtime>),
+        Review(Box<Conversation>),
+    }
+    let mut snapshot = LiveSnapshot::default();
+    let startup = if trusted || forced {
+        let mut rt = Runtime::open(
+            p.clone(),
+            folder.clone(),
+            "interactive",
+            mode,
+            &effort,
+            conv,
+        )?;
+        apply_model(&mut rt, &model);
+        let context = rt.context_estimate();
+        initial["context_pct"] = json!(context.percent);
+        snapshot.sync(&rt, false, context);
+        Startup::Ready(Box::new(rt))
+    } else {
+        Startup::Review(Box::new(conv))
+    };
     let (events, input) = mpsc::channel::<Value>();
     let (relay, rx) = mpsc::channel();
     let (tx, display) = mpsc::channel();
-    let live = Arc::new(Mutex::new(LiveSnapshot::default()));
+    let live = Arc::new(Mutex::new(snapshot));
     let exiting = Arc::new(AtomicBool::new(false));
     let update_relay = relay.clone();
     let pending = jarvis_distribution::startup_update(move |build| {
@@ -334,36 +410,28 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
             #[cfg(feature = "voice")]
             voice,
         };
-        if !trusted && !forced {
-            let choice=ui.choose(true,&format!("Trust folder {}?\nTrust is saved for future sessions until revoked. Only trust files and instructions you recognize.",folder.display()),&["Trust this folder".into(),"deny".into()]);
-            if choice.as_deref() != Some("Trust this folder") {
-                return Ok(());
+        let (mut rt, model) = match startup {
+            Startup::Ready(rt) => (*rt, model),
+            Startup::Review(conv) => {
+                let choice=ui.choose(true,&format!("Trust folder {}?\nTrust is saved for future sessions until revoked. Only trust files and instructions you recognize.",folder.display()),&["Trust this folder".into(),"deny".into()]);
+                if choice.as_deref() != Some("Trust this folder") {
+                    return Ok(());
+                }
+                jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
+                let mut rt = Runtime::open(p, folder, "interactive", mode, &effort, *conv)?;
+                let (model, spotify) = service_status(&rt.gateway, None, &ui.cancel);
+                apply_model(&mut rt, &model);
+                ui.emit(json!({"type":"status","spotify_linked":spotify["linked"].as_bool()}));
+                ui.status(&rt, false);
+                (rt, model)
             }
-            jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
-        }
-        let mut rt = Runtime::open(p, folder, "interactive", mode, &effort, conv)?;
-        let _monitor = ProjectMonitor::start(&rt, ui.tx.clone());
-        let model = if !trusted && !forced {
-            rt.gateway.probe(None, &ui.cancel).unwrap_or_default()
-        } else {
-            model
         };
+        let _monitor = ProjectMonitor::start(&rt, ui.tx.clone());
         if model["reachable"] == true {
             rt.gateway.warm_chat(&ui.cancel);
         }
-        rt.vision = model["pictures"] == true;
-        rt.model = model["name"].as_str().unwrap_or("Jarvis").to_owned();
-        rt.context = model["context"]
-            .as_u64()
-            .unwrap_or(49152)
-            .clamp(1024, 1048576) as usize;
         if forced {
             ui.notice("Local commands and edits can run without approval.");
-        }
-        if !trusted {
-            ui.status(&rt, false);
-        } else if let Ok(mut snap) = ui.live.lock() {
-            snap.sync(&rt, false);
         }
         if resume.as_deref() == Some("") {
             slash(&mut rt, &mut ui, "/resume")?;
@@ -375,11 +443,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
             let Some(event) = ui.pending.pop_front().or_else(|| ui.rx.recv().ok()) else {
                 break;
             };
-            ui.cancel.store(false, Ordering::Release);
-            let result = handle(&mut rt, &mut ui, event);
-            if let Err(err) = result {
-                ui.emit(json!({"type":"error","text":storage::redacted(&err.to_string())}));
-            }
+            ui.process(&mut rt, event);
         }
         Ok(())
     });
@@ -397,6 +461,20 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         }
     }
     Ok(Reply::message(0, ""))
+}
+
+const UNKNOWN_COMMAND: &str =
+    "Unknown command. Try /status for session details or /help for commands.";
+
+fn setting_label(key: &str, value: &str) -> String {
+    let name = match key {
+        "effort" => "Effort",
+        "time_format" => "Time format",
+        "while_working" => "Enter while working",
+
+        _ => unreachable!(),
+    };
+    format!("{name} · {value}")
 }
 
 fn handle_busy_slash(
@@ -507,7 +585,9 @@ fn handle_busy_slash(
                     guard.effort = choice.clone();
                 }
             }
-            let _ = tx.send(json!({"type":"status", key: choice}));
+            let _ = tx.send(
+                json!({"type":"status", key: choice, "setting_saved":setting_label(key, &choice)}),
+            );
             let _ = relay.send(json!({"type":"sync_state","key":key,"value":choice}));
         }
         "/rename" => {
@@ -544,21 +624,28 @@ fn handle_busy_slash(
             };
             let tx = tx.clone();
             let cancel = Arc::clone(exiting);
+            let live = Arc::clone(live);
             let cmd = cmd.to_owned();
             let arg = arg.to_owned();
             let _ = thread::Builder::new()
                 .name("jarvis-busy-slash".into())
                 .spawn(move || match cmd.as_str() {
                     "/status" => {
-                        let model = jarvis_gateway::Gateway::new(p.state.clone())
-                            .ok()
-                            .and_then(|g| g.probe(snap.selected.as_deref(), &cancel).ok())
+                        let (model, spotify) = jarvis_gateway::Gateway::new(p.state.clone())
+                            .map(|g| service_status(&g, snap.selected.as_deref(), &cancel))
                             .unwrap_or_default();
+                        let Ok(current) = live.lock() else { return; };
+                        if current.session_id != snap.session_id || current.selected != snap.selected {
+                            return;
+                        }
                         let _ = tx.send(json!({
                             "type":"status",
+                            "context_pct":current.context_pct,
+                            "time_format":current.profile.as_ref().map(|p|p.text("chat","time_format","12h")),
+                            "spotify_linked":spotify["linked"].as_bool(),
                             "session_id":snap.session_id,
-                            "title":snap.title,
-                            "model":model["name"].as_str().unwrap_or(if snap.model.is_empty() { "unreachable" } else { snap.model.as_str() }),
+                            "title":current.title,
+                            "model":model["name"].as_str().unwrap_or("unreachable"),
                             "gateway":snap.gateway_server,
                             "media_dir":snap.media_dir,
                             "config_file":snap.config_file,
@@ -601,9 +688,24 @@ fn handle_busy_slash(
                     _ => {}
                 });
         }
-        _ => send_notice("Unknown command. Use /help for commands.".into()),
+        _ => send_notice(UNKNOWN_COMMAND.into()),
     }
 }
+fn rename(rt: &mut Runtime, title: &str) -> Result<()> {
+    let previous = rt.conv.meta["title"].take();
+    rt.conv.meta["title"] = json!(
+        storage::redacted(title)
+            .chars()
+            .take(40)
+            .collect::<String>()
+    );
+    if let Err(error) = rt.conv.save(&rt.p) {
+        rt.conv.meta["title"] = previous;
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     #[cfg(feature = "voice")]
     if event["type"] == "voice" {
@@ -668,20 +770,21 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         "sync_state" => {
             let key = field(&event, "key");
             let value = field(&event, "value");
+            // The router has already saved this setting. Rewriting the file here
+            // would overwrite changes made in another session during the turn.
             match key {
                 "effort" => {
-                    let _ = rt.p.set_text("client", "effort", value);
+                    rt.p.settings["client"][key] = toml_edit::value(value);
                     rt.effort = value.to_owned();
                 }
-                "time_format" => {
-                    let _ = rt.p.set_text("chat", "time_format", value);
-                }
-                "while_working" => {
-                    let _ = rt.p.set_text("chat", "while_working", value);
+                "time_format" | "while_working" => {
+                    rt.p.settings["chat"][key] = toml_edit::value(value);
                 }
                 "title" => {
-                    rt.conv.meta["title"] = json!(value);
-                    let _ = rt.conv.save(&rt.p);
+                    if let Err(error) = rename(rt, value) {
+                        ui.status(rt, false);
+                        return Err(error);
+                    }
                 }
                 _ => {}
             }
@@ -716,32 +819,43 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         ui.emit(json!({"type":"status","busy":true}));
     }
     let start = Instant::now();
-    let reply = if !spoken && let Some(command) = text.strip_prefix('!') {
-        ensure!(
-            !crate::tools::denied(&rt.p, "run_command") && rt.active(),
-            "Commands are disabled"
-        );
-        rt.local.begin_turn();
-        rt.local.user_words(text);
-        let payload = rt.local.execute(
-            "run_command",
-            &json!({"command":command.trim()}),
-            &[],
-            &cancel,
-            &mut |q| ui.approve(q),
-        );
-        rt.local
-            .finish_turn(cancel.load(Ordering::Acquire))
-            .map_err(anyhow::Error::msg)?;
-        rt.report_tests(&payload, ui);
-        storage::redacted(field(&payload, "text"))
+    let direct = !spoken && text.starts_with('!');
+    let result = if direct {
+        rt.direct_command(text, &cancel, ui)
     } else {
         let submission = jarvis_media::submission(files).map_err(anyhow::Error::msg)?;
-        rt.turn_parts(text, text, &[], submission, &cancel, ui)?
+        rt.turn_parts(text, text, &[], submission, &cancel, ui)
     };
+    let reply = match result {
+        Err(err)
+            if cancel.load(Ordering::Acquire)
+                && (err.is::<agent::Cancelled>()
+                    || err
+                        .downcast_ref::<jarvis_gateway::ChatError>()
+                        .is_some_and(|e| e.code == "cancelled")) =>
+        {
+            // Clear the consumed signal before the editor can submit another
+            // turn. Later cancellation during title generation belongs to it.
+            cancel.store(false, Ordering::Release);
+            ui.emit(json!({"type":"answer","text":"","cancelled":true}));
+            return Ok(());
+        }
+        other => other?,
+    };
+    let blocked = rt
+        .receipts
+        .iter()
+        .filter(|r| agent::display_outcome(r) == "blocked")
+        .count();
     let elapsed = start.elapsed();
-    let mut event = json!({"type":"answer","text":reply,"elapsed":elapsed.as_secs_f64()});
-    if !text.starts_with('!')
+    let mut event =
+        json!({"type":"answer","text":reply,"elapsed":elapsed.as_secs_f64(),"blocked":blocked});
+    if direct {
+        event["literal"] = json!(true);
+    }
+    let timing = jarvis_terminal::reply_timing_with_estimate(&event, elapsed, rt.estimated_tps);
+    event["timing"] = json!(timing);
+    if !direct
         && rt.active()
         && let Some(uid) = rt
             .conv
@@ -750,8 +864,6 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             .and_then(|t| t["uid"].as_str())
             .map(String::from)
     {
-        let timing = jarvis_terminal::reply_timing(&event, elapsed);
-        event["timing"] = json!(timing);
         rt.conv.meta["timings"][uid] = json!(timing);
         rt.conv.save(&rt.p)?;
     }
@@ -761,7 +873,7 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     {
         ui.notice(note);
     }
-    ui.status(rt, false);
+    ui.send_status(rt, false, StatusUpdate::Background);
     #[cfg(feature = "voice")]
     if let Err(e) = ui.voice.speak(rt, spoken, &reply, &cancel) {
         ui.notice(format!("Voice: {e}"));
@@ -786,9 +898,8 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
                 && storage::redacted(name) == name
                 && rt.active()
             {
-                rt.conv.meta["title"] = json!(name);
-                rt.conv.save(&rt.p)?;
-                ui.status(rt, false);
+                rename(rt, name)?;
+                ui.send_status(rt, false, StatusUpdate::Background);
             }
         }
     }
@@ -806,18 +917,16 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             ui.emit(json!({"type":"exit"}));
         }
         "/status" => {
-            let model = rt
-                .gateway
-                .probe(rt.selected.as_deref(), &cancel)
-                .unwrap_or_default();
+            let (model, spotify) = service_status(&rt.gateway, rt.selected.as_deref(), &cancel);
             ui.emit(json!({"type":"status","session_id":rt.conv.sid,"title":rt.conv.meta["title"],"model":model["name"].as_str().unwrap_or("unreachable"),
+                "context_pct":rt.context_estimate().percent,"time_format":rt.p.text("chat","time_format","12h"),"spotify_linked":spotify["linked"].as_bool(),
                 "gateway":rt.gateway.server(),"media_dir":rt.conv.media_dir(),"config_file":rt.p.config.join("config.toml"),"audit_file":rt.p.state.join("audit.jsonl")}));
         }
         "/usage" => match rt.gateway.usage(&cancel) {
             Ok(v) => ui.emit(json!({"type":"status","usage":v})),
             Err(e) => ui.emit(json!({"type":"status","usage_text":e})),
         },
-        "/context" => ui.notice(rt.context_report()),
+        "/context" => ui.notice(rt.context_estimate().report),
         "/recovery" => {
             let j = rt.local.recovery();
             if j["unresolved"] == 0 {
@@ -922,7 +1031,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                     .is_some_and(|m| m["vision"] == true);
                 rt.selected = Some(name.clone());
                 rt.model = name;
-                ui.status(rt, false);
+                ui.send_status(rt, false, StatusUpdate::ModelSelected);
             }
         }
         "/followups" if arg.is_empty() => ui.notice(format!(
@@ -955,16 +1064,15 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             };
             rt.p.set_text(section, key, &choice)
                 .map_err(anyhow::Error::msg)?;
+            let label = setting_label(key, &choice);
             if key == "effort" {
                 rt.effort = choice;
             }
-            ui.status(rt, false);
+            ui.send_status(rt, false, StatusUpdate::Saved(label));
         }
         "/rename" => {
             ensure!(!arg.is_empty(), "Use /rename followed by a name");
-            rt.conv.meta["title"] =
-                json!(storage::redacted(arg).chars().take(40).collect::<String>());
-            rt.conv.save(&rt.p)?;
+            rename(rt, arg)?;
             ui.status(rt, false);
         }
         "/resume" | "/clear" => {
@@ -975,29 +1083,16 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                     ui.notice("No saved sessions here.");
                     return Ok(());
                 }
-                let choices: Vec<_> = rows
-                    .iter()
-                    .map(|r| {
-                        format!(
-                            "{}  {}  {} tokens",
-                            field(r, "session_id"),
-                            if field(r, "title").is_empty() {
-                                "Untitled"
-                            } else {
-                                field(r, "title")
-                            },
-                            r["context_tokens"]
-                        )
-                    })
-                    .collect();
+                let choices =
+                    sessions::resume_labels(&rows, rt.p.text("chat", "time_format", "12h"));
                 let Some(choice) = ui.choose(false, "Resume", &choices) else {
                     return Ok(());
                 };
-                prefix = choice
-                    .split_whitespace()
-                    .next()
-                    .context("Unknown session")?
-                    .into();
+                let index = choices
+                    .iter()
+                    .position(|label| label == &choice)
+                    .context("Unknown session")?;
+                prefix = field(&rows[index], "session_id").to_owned();
             }
             let next = Conversation::terminal(
                 &rt.p,
@@ -1029,7 +1124,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             ensure!(rt.active(), "Sign-in or session changed");
             ui.status(rt, true);
         }
-        _ => ui.notice("Unknown command. Use /help for commands."),
+        _ => ui.notice(UNKNOWN_COMMAND),
     }
     Ok(())
 }

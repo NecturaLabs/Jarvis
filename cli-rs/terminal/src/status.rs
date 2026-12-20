@@ -1,7 +1,6 @@
 use crate::{
     field,
     history::clock,
-    menu::hints,
     text::{Ink, Row, cells, clean, fit},
 };
 use serde_json::Value;
@@ -128,9 +127,15 @@ fn tone(pct: f64) -> Ink {
     }
 }
 
-fn metrics(data: &Value, space: usize) -> Row {
-    let mut parts = Vec::new();
-    let mut room = space;
+struct Reading {
+    label: String,
+    percent: String,
+    full: Option<String>,
+    ink: Ink,
+}
+
+fn readings(data: &Value) -> Vec<Reading> {
+    let mut readings = vec![];
     for (key, label) in [
         ("context_pct", "CTX"),
         ("cpu", "CPU"),
@@ -138,7 +143,8 @@ fn metrics(data: &Value, space: usize) -> Row {
         ("gpu", "GPU"),
         ("vram", "VRAM"),
     ] {
-        let metric = if key == "context_pct" {
+        let context = key == "context_pct";
+        let metric = if context {
             &data[key]
         } else {
             &data["resources"][key]
@@ -146,20 +152,15 @@ fn metrics(data: &Value, space: usize) -> Row {
         let Some(pct) = metric.as_f64().or_else(|| metric["percent"].as_f64()) else {
             continue;
         };
-        if !(0.0..=100.).contains(&pct) {
+        if pct < 0.0 || (!context && pct > 100.) {
             continue;
         }
-        let label = if key != "context_pct" && data["resources"]["scope"] == "WSL" {
+        let label = if !context && data["resources"]["scope"] == "WSL" {
             format!("WSL {label}")
         } else {
             label.to_owned()
         };
-        let compact = format!("{pct:.0}%");
-        let size = label.len() + 1 + compact.len() + usize::from(!parts.is_empty());
-        if size > room {
-            break;
-        }
-        room -= size;
+        let percent = format!("{pct:.0}%");
         let full = match (metric["used_gb"].as_f64(), metric["total_gb"].as_f64()) {
             (Some(used), Some(total)) if total > 0. && (0.0..=total).contains(&used) => {
                 let used = if used.fract() != 0. {
@@ -167,162 +168,334 @@ fn metrics(data: &Value, space: usize) -> Row {
                 } else {
                     format!("{used:.0}")
                 };
-                Some(format!("{used}/{total:.0} GB ({compact})"))
+                Some(format!("{used}/{total:.0} GB ({percent})"))
             }
             _ => None,
         };
-        parts.push((label, compact, full, tone(pct)));
+        readings.push(Reading {
+            label,
+            percent,
+            full,
+            ink: tone(pct.round_ties_even()),
+        });
     }
+    readings
+}
+
+fn single_line(text: &str) -> String {
+    clean(text).replace(['\n', '\t'], " ")
+}
+
+// Spend only spare cells on detail. Never truncate a key chord or a reading.
+fn take(room: &mut usize, width: usize) -> bool {
+    if width > *room {
+        return false;
+    }
+    *room -= width;
+    true
+}
+
+fn control(row: &mut Row, key: &str, explanation: &str) {
+    row.push(key, Ink::Plain);
+    row.push(explanation, Ink::Muted);
+}
+
+fn project(row: &mut Row, data: &Value, room: &mut usize) {
+    let ci = field(data, "ci");
+    let tests = field(data, "tests");
+    let branch = field(data, "branch");
+    let mut extra = |item: String, ink| {
+        let item = single_line(&item);
+        if take(room, cells(&item) + 3) {
+            row.push(" · ", Ink::Muted);
+            row.push(&item, ink);
+        }
+    };
+    if !ci.is_empty() {
+        extra(
+            format!("CI {ci}"),
+            match ci {
+                "passing" => Ink::Good,
+                "failing" => Ink::Danger,
+                "running" => Ink::Warn,
+                _ => Ink::Muted,
+            },
+        );
+    }
+    if !tests.is_empty() {
+        extra(
+            if tests.starts_with('~') {
+                tests.into()
+            } else {
+                format!("Local {tests}")
+            },
+            Ink::Muted,
+        );
+    }
+    if !branch.is_empty() && field(data, "title").is_empty() {
+        extra(
+            format!("{} ({})", field(data, "folder"), fit(branch, 20)),
+            Ink::Muted,
+        );
+    }
+}
+
+// The first action applies to the current draft. The alternatives are optional.
+fn follow_controls(detail: &str, room: &mut usize, first: bool) -> Row {
     let mut row = Row::default();
-    for (label, compact, full, color) in parts {
-        if row.width > 0 {
-            row.push(" ", Ink::Plain);
+    for (i, part) in detail.split(" · ").enumerate() {
+        if (i == 0) != first {
+            continue;
         }
-        row.push(&label, Ink::Plain);
-        row.push(" ", Ink::Plain);
-        if let Some(full) = full
-            && full.len() <= room + compact.len()
+        let Some((key, action)) = part.split_once(' ') else {
+            break;
+        };
+        let pad = if first { "  " } else { " · " };
+        if !matches!(key, "ENTER" | "CTRL+ENTER" | "CTRL+Q" | "CTRL+S")
+            || !take(room, cells(pad) + cells(part))
         {
-            room -= full.len() - compact.len();
-            row.push(&full, color);
-        } else {
-            row.push(&compact, color);
+            break;
         }
+        row.push(pad, Ink::Muted);
+        control(&mut row, key, &format!(" {action}"));
     }
     row
 }
 
+fn append(row: &mut Row, other: Row) {
+    row.width += other.width;
+    row.spans.extend(other.spans);
+}
+
+impl Reading {
+    fn width(&self) -> usize {
+        cells(&self.label) + 2 + cells(&self.percent)
+    }
+}
+
+fn append_meters(row: &mut Row, meters: &[Reading], mut room: usize) {
+    // Align changing percentages in three-digit slots when the extra cells fit.
+    let spare = |m: &Reading| 4usize.saturating_sub(m.percent.len());
+    let stable = take(&mut room, meters.iter().map(spare).sum());
+    let gaps = meters.len().saturating_sub(1);
+    let gap = 1 + (room / gaps.max(1)).min(2);
+    let mut pad = room - (gap - 1) * gaps + 1;
+    for (i, m) in meters.iter().enumerate() {
+        let extra = if stable { spare(m) } else { 0 };
+        let last = i + 1 == meters.len();
+        if last {
+            pad += extra;
+        }
+        row.push(&" ".repeat(pad), Ink::Plain);
+        row.push(&m.label, Ink::Plain);
+        row.push(" ", Ink::Plain);
+        row.push(&m.percent, m.ink);
+        pad = gap + extra;
+    }
+}
+
 pub(crate) fn footer(data: &Value, w: usize, exit: bool, busy: Option<&str>) -> Row {
-    let mut row = Row::default();
-    let mut end = Row::default();
-    if let Some(detail) = busy {
-        let label = if w >= 26 { "ESC to interrupt" } else { "ESC" };
-        let mic = if data["ptt_recording"] == true {
-            "REC · "
-        } else if !matches!(field(data, "voice"), "" | "off" | "disabled" | "false") {
-            "MIC · "
-        } else {
-            ""
-        };
-        row = hints(&format!("{mic}{label}"), w);
-        end = metrics(data, w.saturating_sub(row.width + 2).min(8));
-        let room = w.saturating_sub(row.width + end.width + 3);
-        if !detail.is_empty() && room > 0 {
-            row.push("  ", Ink::Plain);
-            row.spans.extend(hints(detail, room).spans);
-            row.width = cells(&row.text());
-        }
+    let index = mode(data);
+    let (_, name, _) = MODES[index];
+    let mode_ink = match index {
+        1 => Ink::Warn,
+        2 => Ink::Good,
+        3 | 4 => Ink::Danger,
+        _ => Ink::Muted,
+    };
+    let recording = data["ptt_recording"] == true;
+    let voice = field(data, "voice");
+    let mic = recording || !matches!(voice, "" | "off" | "disabled" | "false");
+    let mut room = w;
+    let interrupt = busy.is_some() && take(&mut room, 3);
+    let exit = !interrupt && exit && take(&mut room, 6);
+    let capture = mic && take(&mut room, 3 + usize::from(interrupt || exit));
+    let separate = capture || interrupt || exit;
+
+    let mut meters = readings(data);
+    let context = meters
+        .first()
+        .filter(|m| m.label == "CTX")
+        .map_or(0, Reading::width);
+    let name = if index == 1 && cells(name) + usize::from(separate) + context > room {
+        "Auto"
     } else {
-        let index = mode(data);
-        let (_, label, description) = MODES[index];
-        let voice = field(data, "voice");
-        let recording = data["ptt_recording"] == true;
-        let mic = recording || !matches!(voice, "" | "off" | "disabled" | "false");
-        let compact = w < 42;
-        if mic {
-            let tag = match (recording, compact) {
-                (true, true) => "REC".into(),
-                (true, false) => format!("● REC ({} stop)", crate::input::ptt_key(data).label),
-                (false, true) => "MIC".into(),
-                (false, false) => format!("● MIC:{voice}"),
-            };
-            row.push(&fit(&format!("{tag} · "), w), Ink::Error);
+        name
+    };
+    let show_mode = take(&mut room, cells(name) + usize::from(separate));
+    let mut n = usize::from(context > 0 && take(&mut room, context));
+    let shell = data["shell_allowed"] == true
+        && !matches!(index, 3 | 4)
+        && show_mode
+        && take(&mut room, cells(" · Shell allowed"));
+    let detail = busy.unwrap_or("");
+    let mut controls = follow_controls(detail, &mut room, true);
+    for metric in &meters[n..] {
+        if !take(&mut room, metric.width()) {
+            break;
         }
-        if exit {
-            let msg = if compact {
-                "CTRL+C exit · "
-            } else {
-                "Press CTRL+C again to exit · "
-            };
-            row.push(&fit(msg, w.saturating_sub(row.width)), Ink::Warn);
-        }
-        let color = match index {
-            1 => Ink::Warn,
-            2 => Ink::Good,
-            3 | 4 => Ink::Error,
-            _ => Ink::Cyan,
-        };
-        let label = if compact && index == 1 { "Auto" } else { label };
-        row.push(&fit(label, w.saturating_sub(row.width)), color);
-        if data["shell_allowed"] == true && !matches!(index, 3 | 4) {
-            row.push(
-                &fit(" · Shell allowed", w.saturating_sub(row.width)),
-                Ink::Warn,
+        n += 1;
+    }
+    meters.truncate(n);
+    if controls.width > 0 {
+        append(&mut controls, follow_controls(detail, &mut room, false));
+    }
+
+    let mut row = Row::default();
+    if show_mode {
+        row.push(name, mode_ink);
+        if index != 5 && !interrupt && !exit && take(&mut room, " (SHIFT+TAB)".len()) {
+            row.push(" (", Ink::Muted);
+            control(
+                &mut row,
+                "SHIFT+TAB",
+                if take(&mut room, " to cycle".len()) {
+                    " to cycle)"
+                } else {
+                    ")"
+                },
             );
         }
-        let hint = if w < 56 || index == 5 {
-            ""
-        } else if w < 88 {
-            " (SHIFT+TAB)"
-        } else {
-            " (SHIFT+TAB to cycle)"
-        };
-        let spare = w.saturating_sub(row.width + hint.len() + 2);
-        if spare > 0 {
-            end = metrics(data, spare);
-            if !field(data, "ci").is_empty() {
-                let ci = format!("CI {}  ", field(data, "ci"));
-                if cells(&ci) + end.width <= spare {
-                    let mut next = Row::new(
-                        &ci,
-                        match field(data, "ci") {
-                            "failing" => Ink::Error,
-                            "passing" => Ink::Good,
-                            _ => Ink::Warn,
-                        },
-                    );
-                    next.width += end.width;
-                    next.spans.extend(end.spans);
-                    end = next;
-                }
-            }
-            if !field(data, "tests").is_empty() {
-                let label = field(data, "tests");
-                let tests = if label.starts_with('~') {
-                    format!("{label}  ")
-                } else {
-                    format!("Local {label}  ")
-                };
-                if cells(&tests) + end.width <= spare {
-                    let mut next = Row::new(&tests, Ink::Muted);
-                    next.width += end.width;
-                    next.spans.extend(end.spans);
-                    end = next;
-                }
-            }
-            if spare >= end.width + cells(description) + 3 {
-                row.push(&format!(" · {description}"), Ink::Muted);
-            }
-            row.push(hint, Ink::Plain);
-            let branch = field(data, "branch");
-            if !branch.is_empty() && field(data, "title").is_empty() {
-                let text = format!(" · {} ({})", field(data, "folder"), fit(branch, 20));
-                if row.width + end.width + cells(&text) + 2 <= w {
-                    row.push(&text, Ink::Muted);
-                }
-            }
+        if shell {
+            row.push(" · Shell allowed", Ink::Warn);
+        }
+        if separate {
+            row.push(" ", Ink::Muted);
         }
     }
-    if end.width > 0 {
-        row.push(
-            &" ".repeat(w.saturating_sub(row.width + end.width)),
-            Ink::Plain,
-        );
-        row.width += end.width;
-        row.spans.extend(end.spans);
+    if capture {
+        if recording {
+            let key = crate::input::ptt_key(data).label;
+            if take(&mut room, cells("●  ( stop)") + cells(&key)) {
+                row.push("● REC", Ink::Danger);
+                row.push(" (", Ink::Muted);
+                control(&mut row, &key, " stop)");
+            } else {
+                row.push("REC", Ink::Danger);
+            }
+        } else {
+            let voice = single_line(voice);
+            if take(&mut room, cells(&voice) + 3) {
+                row.push(&format!("● MIC:{voice}"), Ink::Danger);
+            } else {
+                row.push("MIC", Ink::Danger);
+            }
+        }
+        if interrupt || exit {
+            row.push(" ", Ink::Muted);
+        }
     }
+    if interrupt {
+        control(
+            &mut row,
+            "ESC",
+            if take(&mut room, " to interrupt".len()) {
+                " to interrupt"
+            } else {
+                ""
+            },
+        );
+        if controls.width > 0 {
+            append(&mut row, controls);
+        } else if !detail.is_empty() && !detail.starts_with("ENTER ") && room >= 5 {
+            let text = fit(detail, room - 2);
+            row.push("  ", Ink::Muted);
+            row.push(&text, Ink::Muted);
+            room -= 2 + cells(&text);
+        }
+    } else if exit {
+        if take(&mut room, "Press  again to exit".len()) {
+            row.push("Press ", Ink::Muted);
+            control(&mut row, "CTRL+C", " again to exit");
+        } else {
+            control(
+                &mut row,
+                "CTRL+C",
+                if take(&mut room, 5) { " exit" } else { "" },
+            );
+        }
+    }
+    for m in &mut meters {
+        if let Some(full) = m.full.take()
+            && take(&mut room, full.len() - m.percent.len())
+        {
+            m.percent = full;
+        }
+    }
+    if busy.is_none() && !exit && show_mode {
+        project(&mut row, data, &mut room);
+    }
+    append_meters(&mut row, &meters, room);
     row
+}
+
+fn status(data: &Value, w: usize) -> Vec<Row> {
+    let mut fields = vec![];
+    for (label, key) in [
+        ("Jarvis", "version"),
+        ("Gateway", "gateway"),
+        ("Session", "session_id"),
+        ("Name", "title"),
+        ("Project", "folder"),
+        ("Branch", "branch"),
+        ("Model", "model"),
+        ("Effort", "effort"),
+        ("Permissions", "mode"),
+        ("Voice", "voice"),
+        ("Time format", "time_format"),
+        ("Spotify", "spotify_linked"),
+        ("CI", "ci"),
+        ("Revision", "revision"),
+        ("Test declarations", "declarations"),
+        ("Tests", "tests"),
+        ("Media", "media_dir"),
+        ("Config", "config_file"),
+        ("Audit", "audit_file"),
+    ] {
+        let value = match key {
+            "spotify_linked" => match data[key].as_bool() {
+                Some(true) => "Connected",
+                Some(false) => "Disconnected",
+                None => "Unknown",
+            }
+            .into(),
+            "title" if field(data, key).is_empty() => "New session".into(),
+            "declarations" if data[key].is_u64() => data[key].to_string(),
+            "mode" if !field(data, key).is_empty() => MODES[mode(data)].1.into(),
+            "time_format" | "gateway" | "model" if field(data, key).is_empty() => "Unknown".into(),
+            _ => single_line(field(data, key)),
+        };
+        if !value.is_empty() {
+            fields.push((label.to_owned(), value, Ink::Plain));
+        }
+    }
+    for m in readings(data) {
+        fields.push((m.label, m.full.unwrap_or(m.percent), m.ink));
+    }
+    let mut rows = vec![];
+    let column = fields.iter().map(|(key, ..)| cells(key)).max().unwrap_or(0) + 2;
+    for (key, value, ink) in fields {
+        if column + cells(&value) <= w {
+            let mut row = Row::new(&key, Ink::Muted);
+            row.push(&" ".repeat(column - row.width), Ink::Muted);
+            row.push(&value, ink);
+            rows.push(row);
+        } else {
+            rows.extend(Row::new(&key, Ink::Muted).wrap(w, "", Ink::Muted));
+            rows.extend(Row::new(&value, ink).wrap(w, "  ", ink));
+        }
+    }
+    rows
 }
 
 fn amount(n: u64, bytes: bool) -> String {
     let x = n as f64;
     if bytes {
-        if n >= 1048576 {
-            format!("{:.1} MiB", x / 1048576.)
-        } else if n >= 1024 {
-            format!("{:.1} KiB", x / 1024.)
-        } else {
-            format!("{n} B")
+        match n {
+            1_000_000_000.. => format!("{:.2} GB", x / 1e9),
+            1_000_000.. => format!("{:.1} MB", x / 1e6),
+            1_000.. => format!("{:.1} KB", x / 1e3),
+            _ => format!("{n} B"),
         }
     } else if n >= 1_000_000 {
         format!("{:.2}M", x / 1e6)
@@ -333,9 +506,179 @@ fn amount(n: u64, bytes: bool) -> String {
     }
 }
 
-pub(crate) fn panel(data: &Value, tab: usize, w: usize) -> Vec<Row> {
+fn meter(row: &mut Row, ratio: f64, size: usize, ink: Ink) {
+    let ticks = ((ratio.min(1.) * size as f64 * 8.).round() as usize).max(usize::from(ratio > 0.));
+    let partial = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"][ticks % 8];
+    row.push(&"█".repeat(ticks / 8), ink);
+    row.push(partial, ink);
+    row.push(&"░".repeat(size - ticks.div_ceil(8)), Ink::Muted);
+}
+
+fn reset_time(value: &Value, mode: &str) -> Option<Row> {
+    let epoch = value["resets_at"]
+        .as_f64()
+        .or_else(|| value["resets"].as_f64())?;
+    if epoch <= 0. {
+        return None;
+    }
+    let local = jiff::Timestamp::from_second(epoch as i64)
+        .ok()?
+        .to_zoned(jiff::tz::TimeZone::system());
+    let mut row = Row::new("Resets ", Ink::Muted);
+    row.push(
+        &format!(
+            "{} {}",
+            local.date(),
+            clock(local.hour(), local.minute(), mode)
+        ),
+        Ink::Plain,
+    );
+    Some(row)
+}
+
+fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize) -> Vec<Row> {
+    let value = &data["usage"][key];
+    let mut row = Row::new(label, Ink::Bold);
+    let column = 12;
+    row.push(&" ".repeat(column - row.width), Ink::Muted);
+    let limit = value["limit"].as_u64();
+    let Some(used) = value["used"]
+        .as_u64()
+        .filter(|_| limit.is_some() || value["limit"].is_null())
+    else {
+        row.push("Unavailable", Ink::Muted);
+        return row.wrap(w, "", Ink::Muted);
+    };
+    let limit = limit.filter(|&n| n > 0);
+    let ratio = limit.map(|n| used as f64 / n as f64);
+    let pct = 100. * ratio.unwrap_or_default();
+    let ink = if pct < 80. { Ink::Plain } else { tone(pct) };
+    let mut figures = Row::new(&amount(used, bytes), ink);
+    if let Some(max) = limit {
+        figures.push(" / ", Ink::Muted);
+        figures.push(&amount(max, bytes), Ink::Plain);
+    }
+    if !bytes {
+        figures.push(" tokens", Ink::Muted);
+    }
+    let mut summary = Row::default();
+    if ratio.is_some() {
+        let percent = if pct > 0. && pct < 1. {
+            "<1%".into()
+        } else {
+            format!("{pct:.0}%")
+        };
+        summary.push(&percent, ink);
+        summary.push(" used", Ink::Muted);
+    } else {
+        summary.push("Unlimited", Ink::Muted);
+    }
+    let compact = w < 41 || figures.width + column > w;
+    let (first, second) = if compact {
+        (summary, figures)
+    } else {
+        (figures, summary)
+    };
+    append(&mut row, first);
+    let mut rows = row.wrap(w, "", Ink::Plain);
+    let mut line = Row::default();
+    // Reserve a common value column even on tracks without a limit.
+    let track = if compact {
+        w.saturating_sub("99.99M / 99.99M tokens".len() + 2).min(8)
+    } else {
+        w.saturating_sub(12).min(62)
+    };
+    let track = track.min(w.saturating_sub(second.width + 2));
+    if let Some(ratio) = ratio
+        && data["plain"] != true
+        && track >= 4
+    {
+        meter(&mut line, ratio, track, ink);
+        line.push("  ", Ink::Muted);
+    } else {
+        let indent = if compact { track + 2 } else { column };
+        if second.width + indent <= w {
+            line.push(&" ".repeat(indent), Ink::Muted);
+        }
+    }
+    append(&mut line, second);
+    rows.extend(line.wrap(w, "", Ink::Plain));
+    if limit.is_some()
+        && let Some(reset) = reset_time(value, field(data, "time_format"))
+    {
+        rows.extend(reset.wrap(w, "", Ink::Plain));
+    }
+    rows
+}
+
+/// The scroll offset and both returned counts are in quota windows, not wrapped lines.
+pub(crate) fn usage_page(
+    data: &Value,
+    w: usize,
+    room: usize,
+    selected: usize,
+) -> (Vec<Row>, usize, usize) {
+    let usage = &data["usage"];
+    let windows = [
+        ("five_hours", "Five hours", false),
+        ("week", "Weekly", false),
+        ("upload", "Uploads", true),
+        ("download", "Downloads", true),
+    ];
+    let windows: Vec<_> = windows
+        .into_iter()
+        .filter(|&(key, _, bytes)| !bytes || usage.get(key).is_some())
+        .collect();
+    let total = windows.len();
+    let selected = selected.min(total - 1);
     let mut rows = vec![];
-    let mut add = |s: &str, ink| rows.extend(Row::new(&clean(s), ink).wrap(w, "  ", ink));
+    let mut visible = 0;
+    let mut transfers = false;
+    for &(key, label, bytes) in &windows[selected..] {
+        let mut group = window(data, key, label, bytes, w);
+        if visible > 0 && rows.len() + group.len() > room {
+            break;
+        }
+        let mut headings = vec![];
+        if bytes && !transfers {
+            headings.push(Row::new(&fit("Hourly transfers", w), Ink::Active));
+            transfers = true;
+        }
+        if visible == 0 {
+            let tier = single_line(field(usage, "tier"));
+            let paused = usage["paused"] == true;
+            let mut heading = Row::new("Token usage", Ink::Active);
+            if !tier.is_empty() {
+                heading.push(&format!(" ({tier})"), Ink::Active);
+            }
+            if paused {
+                heading.push("  Paused", Ink::Warn);
+            }
+            if !bytes && w > 40 && heading.width <= w && group.len() + headings.len() < room {
+                headings.insert(0, heading);
+            } else {
+                let first = &mut group[0];
+                if paused && first.width + 8 <= w {
+                    first.push("  Paused", Ink::Warn);
+                }
+                if !tier.is_empty() && first.width + 1 + cells(&tier) <= w {
+                    first.push(&format!(" {tier}"), Ink::Active);
+                }
+            }
+        }
+        if rows.len() + group.len() + headings.len() <= room {
+            rows.extend(headings);
+        }
+        rows.extend(group.into_iter().take(room - rows.len()));
+        visible += usize::from(room > 0);
+        if rows.len() == room {
+            break;
+        }
+    }
+    (rows, visible, total)
+}
+
+pub(crate) fn panel(data: &Value, tab: usize, w: usize) -> Vec<Row> {
     if let Some(display) = data[if tab == 0 {
         "status_text"
     } else {
@@ -343,117 +686,16 @@ pub(crate) fn panel(data: &Value, tab: usize, w: usize) -> Vec<Row> {
     }]
     .as_str()
     {
-        add(display, Ink::Plain);
+        Row::new(&clean(display), Ink::Plain).wrap(w, "  ", Ink::Plain)
     } else if tab == 0 {
-        for (label, key) in [
-            ("Jarvis", "version"),
-            ("Gateway", "gateway"),
-            ("Session", "session_id"),
-            ("Name", "title"),
-            ("Project", "folder"),
-            ("Branch", "branch"),
-            ("Model", "model"),
-            ("Effort", "effort"),
-            ("Permissions", "mode"),
-            ("Voice", "voice"),
-            ("Time format", "time_format"),
-            ("CI", "ci"),
-            ("Revision", "revision"),
-            ("Test declarations", "declarations"),
-            ("Tests", "tests"),
-            ("Media", "media_dir"),
-            ("Config", "config_file"),
-            ("Audit", "audit_file"),
-        ] {
-            if !field(data, key).is_empty() {
-                add(&format!("{label}   {}", field(data, key)), Ink::Plain);
-            }
-        }
-        let readings = metrics(data, 256);
-        if readings.width > 0 {
-            rows.extend(readings.wrap(w, "  ", Ink::Plain));
-        }
-    } else if let Some(usage) = data["usage"].as_object() {
-        let tier = usage
-            .get("tier")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        add(&format!("Token usage ({tier})"), Ink::Active);
-        if usage.get("paused") == Some(&Value::Bool(true)) {
-            add("Paused", Ink::Warn);
-        }
-        for (key, title, bytes) in [
-            ("five_hours", "Five hours", false),
-            ("week", "Weekly", false),
-            ("upload", "Uploads", true),
-            ("download", "Downloads", true),
-        ] {
-            let value = &data["usage"][key];
-            if bytes && value.is_null() {
-                continue;
-            }
-            if key == "upload" {
-                add("Hourly transfers", Ink::Active);
-            }
-            let Some(used) = value["used"].as_u64() else {
-                add(&format!("{title}  Unavailable"), Ink::Muted);
-                continue;
-            };
-            let limit = value["limit"].as_u64().unwrap_or(0);
-            let amount = if limit == 0 {
-                amount(used, bytes)
-            } else {
-                format!("{} / {}", amount(used, bytes), amount(limit, bytes))
-            };
-            let pct = 100. * used as f64 / limit.max(1) as f64;
-            add(
-                &format!("{title}   {amount}{}", if bytes { "" } else { " tokens" }),
-                if limit == 0 { Ink::Plain } else { tone(pct) },
-            );
-            if limit == 0 {
-                add("Unlimited", Ink::Muted);
-                continue;
-            }
-            let size = if data["plain"] == true {
-                0
-            } else {
-                w.saturating_sub(15).min(40)
-            };
-            let filled = ((pct.min(100.) * size as f64 / 100.).round() as usize)
-                .max(usize::from(used > 0))
-                .min(size);
-            let label = if pct > 0. && pct < 1. {
-                "<1%".into()
-            } else {
-                format!("{pct:.0}%")
-            };
-            add(
-                &format!(
-                    "{}{} {label} used",
-                    "█".repeat(filled),
-                    "░".repeat(size - filled)
-                ),
-                tone(pct),
-            );
-            if let Some(epoch) = value["resets_at"]
-                .as_i64()
-                .or_else(|| value["resets"].as_i64())
-                && epoch > 0
-                && let Ok(ts) = jiff::Timestamp::from_second(epoch)
-            {
-                let local = ts.to_zoned(jiff::tz::TimeZone::system());
-                add(
-                    &format!(
-                        "Resets {} {}",
-                        local.date(),
-                        clock(local.hour(), local.minute(), field(data, "time_format"))
-                    ),
-                    Ink::Muted,
-                );
-            }
-        }
+        status(data, w)
+    } else if data["usage"].is_object() {
+        usage_page(data, w, usize::MAX, 0).0
     } else {
-        add("Loading usage…", Ink::Muted);
+        Row::new("Loading usage…", Ink::Muted).wrap(w, "  ", Ink::Muted)
     }
-    rows
 }
+
+#[cfg(test)]
+#[path = "status_tests.rs"]
+mod tests;

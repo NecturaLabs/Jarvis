@@ -4,6 +4,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{collections::VecDeque, time::Duration};
+const STEP_LIMIT: usize = 64;
 
 pub(crate) fn clock(hour: i8, minute: i8, mode: &str) -> String {
     if mode == "24h" {
@@ -79,6 +80,7 @@ pub(crate) enum Role {
     Question,
     Command,
     Reply,
+    Output,
     Notice,
     Error,
     Tool,
@@ -93,6 +95,10 @@ struct Block {
     detail: String,
     timing: String,
     expanded: bool,
+    group: Option<&'static str>,
+    calls: usize,
+    targets: Vec<String>,
+    outcome: Ink,
     rows: Vec<Row>,
 }
 
@@ -104,6 +110,10 @@ impl Block {
             detail: String::new(),
             timing: String::new(),
             expanded: false,
+            group: None,
+            calls: 1,
+            targets: vec![],
+            outcome: Ink::Bold,
             rows: vec![],
         }
     }
@@ -117,12 +127,13 @@ impl Block {
                 row.prose(&self.text, Ink::Plain);
                 (row, "❯ ", Ink::Pink)
             }
+            Role::Output => (crate::text::literal(&self.text), "● ", Ink::Cyan),
             Role::Reply | Role::Progress => (markdown(&self.text), "● ", Ink::Cyan),
             Role::Notice => (Row::new(&self.text, Ink::Warn), "· ", Ink::Warn),
             Role::Error => (
-                Row::new(&format!("Error: {}", self.text), Ink::Error),
+                Row::new(&format!("Error: {}", self.text), Ink::Danger),
                 "· ",
-                Ink::Error,
+                Ink::Danger,
             ),
             Role::Info => (Row::new(&self.text, Ink::Plain), "", Ink::Plain),
             Role::Help => {
@@ -130,19 +141,45 @@ impl Block {
                 if self.detail.is_empty() {
                     row.push(&self.text, Ink::Bold);
                 } else {
-                    row.push(&self.text, Ink::Cyan);
+                    row.push(
+                        &self.text,
+                        if self.text.starts_with('/') {
+                            Ink::Cyan
+                        } else {
+                            Ink::Plain
+                        },
+                    );
                     let column = if self.text.starts_with('/') { 16 } else { 20 };
                     if width < 40 || cells(&self.text) + 2 > column {
                         row.push("\n", Ink::Plain);
                     } else {
                         row.push(&" ".repeat(column - cells(&self.text)), Ink::Plain);
                     }
-                    row.push(&self.detail, Ink::Muted);
+                    for span in crate::menu::hints(&self.detail, usize::MAX).spans {
+                        row.push(&span.text, span.ink);
+                    }
                 }
                 (row, "", Ink::Plain)
             }
             Role::Tool => {
-                let mut row = Row::new(&self.text, Ink::Bold);
+                let mut row = Row::new(&self.text, self.outcome);
+                if self.calls > 1 {
+                    row.push("  (", Ink::Muted);
+                    row.push("Ctrl+O", Ink::Plain);
+                    row.push(")", Ink::Muted);
+                    if !self.expanded && !self.targets.is_empty() && width >= 18 {
+                        let mut shown = self.targets.join("  ");
+                        if cells(&shown) + 5 > width || self.calls > self.targets.len() {
+                            shown = format!(
+                                "{}  +{}",
+                                crate::text::fit(&self.targets[0], width.saturating_sub(11)),
+                                self.calls - 1
+                            );
+                        }
+                        row.push("\n└─ ", Ink::Muted);
+                        row.push(&shown, Ink::Cyan);
+                    }
+                }
                 if self.expanded {
                     for line in self.detail.lines() {
                         row.push("\n", Ink::Plain);
@@ -226,11 +263,16 @@ impl History {
     pub fn push(&mut self, role: Role, text: &str) {
         self.blocks.push(Block::new(role, clean(text)));
     }
-    pub fn help(&mut self, key: String, detail: String) {
-        let mut block = Block::new(Role::Help, key);
-        block.detail = detail;
-        self.blocks.push(block);
+    pub fn show_help(&mut self, entries: Vec<(String, String)>) {
+        self.anchor = Some((self.blocks.len(), 0));
+        self.scroll = 0;
+        for (key, detail) in entries {
+            let mut block = Block::new(Role::Help, key);
+            block.detail = detail;
+            self.blocks.push(block);
+        }
     }
+
     pub fn toggle(&mut self, index: Option<usize>) {
         if index.is_none() {
             self.all_open = !self.all_open;
@@ -246,6 +288,9 @@ impl History {
             }
         }
     }
+    pub fn steps_full(&self) -> bool {
+        self.steps.len() == STEP_LIMIT
+    }
     pub fn tool(&mut self, summary: &str, detail: &str) {
         let summary = masked(summary);
         let mut detail = masked(detail);
@@ -254,7 +299,7 @@ impl History {
             let start = detail.char_indices().rev().nth(4094).unwrap().0;
             detail = format!("{}\n…\n{}", &detail[..end], &detail[start..]);
         }
-        if self.steps.len() == 64 {
+        if self.steps_full() {
             self.steps.pop_front();
         }
         self.steps.push_back((summary.clone(), detail.clone()));
@@ -263,6 +308,63 @@ impl History {
         block.expanded = self.all_open;
         self.blocks.push(block);
     }
+    pub fn end_group(&mut self) {
+        if let Some(last) = self.blocks.last_mut() {
+            last.group = None;
+        }
+    }
+
+    pub fn activity(&mut self, event: &Value) {
+        self.tool(field(event, "text"), field(event, "detail"));
+        let mut next = self.blocks.pop().unwrap();
+        if let Some(target) = event["target"].as_str() {
+            next.targets.push(masked(target));
+        }
+        let outcome = field(event, "outcome");
+        next.outcome = match outcome {
+            "ok" => Ink::Good,
+            "blocked" | "uncertain" => Ink::Warn,
+            "failed" => Ink::Danger,
+            "cancelled" => Ink::Muted,
+            _ => Ink::Bold,
+        };
+        // Only combine successful inspections. An approval always ends a run.
+        next.group = match (outcome, field(event, "name")) {
+            ("ok", "read_file") => Some("Read"),
+            ("ok", "list_files") => Some("Listed"),
+            ("ok", "search_files") => Some("Searched"),
+            _ => None,
+        };
+        if let Some(action) = next.group
+            && let Some(last) = self.blocks.last_mut()
+            && last.group == next.group
+        {
+            if last.calls == 1 {
+                last.detail = format!("{}\n{}", last.text, last.detail);
+            }
+            last.calls += 1;
+            if last.targets.len() < 2 {
+                last.targets.extend(next.targets);
+            }
+            last.text = match action {
+                "Listed" => format!("{} folder listings", last.calls),
+                "Searched" => format!("{} file searches", last.calls),
+                _ if last.targets.len() == 2 && last.targets[0] == last.targets[1]
+                    || last.calls > 2 =>
+                {
+                    format!("{} file reads", last.calls)
+                }
+                _ => format!("Read {} files", last.calls),
+            };
+
+            last.detail
+                .push_str(&format!("\n{}\n{}", next.text, next.detail));
+            last.rows.clear();
+        } else {
+            self.blocks.push(next);
+        }
+    }
+
     pub fn step(&mut self, index: usize) {
         if let Some((name, text)) = self.steps.get(index) {
             let mut lines = vec![name.clone()];
@@ -289,6 +391,12 @@ impl History {
     pub fn streaming(&self) -> bool {
         self.stream.is_some()
     }
+    pub fn output(&mut self, text: &str, stats: String) {
+        let mut block = Block::new(Role::Output, clean(text));
+        block.timing = stats;
+        self.blocks.push(block);
+    }
+
     pub fn commit(&mut self, answer: &str, stats: String) {
         if let Some(i) = self.stream.take() {
             let b = &mut self.blocks[i];
@@ -308,9 +416,9 @@ impl History {
     pub fn interrupt(&mut self) {
         if self.streaming() {
             self.commit("", String::new());
-            self.push(Role::Notice, "Interrupted · partial reply");
+            self.push(Role::Info, "Interrupted · partial reply");
         } else {
-            self.push(Role::Notice, "Cancelled.");
+            self.push(Role::Info, "Cancelled.");
         }
     }
     pub fn follow(&mut self) {

@@ -22,6 +22,21 @@ pub trait Interaction {
         vec![]
     }
 }
+pub struct ContextEstimate {
+    pub percent: usize,
+    pub report: String,
+}
+
+#[derive(Debug)]
+pub struct Cancelled(&'static str);
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Cancelled {}
+
 pub struct Runtime {
     pub p: Profile,
     pub folder: PathBuf,
@@ -38,6 +53,7 @@ pub struct Runtime {
     approved_site: bool,
     pub sources: Vec<String>,
     pub receipts: Vec<Value>,
+    pub estimated_tps: Option<f64>,
     pub outcome: String,
     pub checks: Vec<Value>,
     pub context: usize,
@@ -140,6 +156,7 @@ impl Runtime {
             approved_site: false,
             sources: vec![],
             receipts: vec![],
+            estimated_tps: None,
             checks: vec![],
             outcome: String::new(),
             context: 49152,
@@ -174,7 +191,7 @@ impl Runtime {
             .number("chat", "memory_tokens", self.context.saturating_sub(12000))
             .min(self.context)
     }
-    pub fn context_report(&self) -> String {
+    pub fn context_estimate(&self) -> ContextEstimate {
         let schemas = tools::schemas(
             &self.p,
             &self.mode,
@@ -192,10 +209,11 @@ impl Runtime {
             .messages(budget * 3)
             .iter()
             .map(|v| {
-                v["content"]
-                    .as_str()
-                    .map_or(0, |s| s.chars().count().div_ceil(3))
-                    + 8
+                let text = v["content"].as_str().map_or(0, |s| s.chars().count());
+                let calls = v
+                    .get("tool_calls")
+                    .map_or(0, |c| c.to_string().chars().count());
+                (text + calls).div_ceil(3) + 8
             })
             .sum::<usize>();
         let used = fixed + memory;
@@ -210,10 +228,11 @@ impl Runtime {
         } else {
             "No summary"
         };
-        format!(
+        let report = format!(
             "Context  {used} / {} tokens  ·  {percent}%  ·  {turns} turn{suffix}\nPrompt and tools {fixed}  ·  Memory {memory} / {budget}  ·  {summary}",
             self.context
-        )
+        );
+        ContextEstimate { percent, report }
     }
     pub fn change_mode(&mut self, mode: &str) -> Result<()> {
         ensure!(
@@ -373,12 +392,7 @@ impl Runtime {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
-        self.receipts.clear();
-        self.sources.clear();
-        self.checks.clear();
-        self.outcome = "failed".into();
-        self.local.begin_turn();
-        self.local.user_words(typed);
+        self.begin_turn(typed);
         let result = self.generate(input, references, submission, cancel, ui);
         if self.conv.retained() && !self.receipts.is_empty() {
             self.local
@@ -386,6 +400,60 @@ impl Runtime {
                 .map_err(anyhow::Error::msg)?;
         }
         result
+    }
+
+    fn begin_turn(&mut self, typed: &str) {
+        self.receipts.clear();
+        self.estimated_tps = None;
+        self.sources.clear();
+        self.checks.clear();
+        self.outcome = "failed".into();
+        self.local.begin_turn();
+        self.local.user_words(typed);
+    }
+
+    pub fn direct_command(
+        &mut self,
+        text: &str,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<String> {
+        ensure!(self.active(), "Commands are disabled");
+        self.begin_turn(text);
+        let args =
+            json!({"command":text.strip_prefix('!').context("Missing command prefix")?.trim()});
+        let result = if tools::denied(&self.p, "run_command") {
+            let result = json!({"ok":false,"reason":"tool_disabled","text":"Commands are disabled","started":false});
+            let receipt = tool_receipt("run_command", &args, &result, Duration::ZERO);
+            storage::audit(&self.p, &receipt)?;
+            self.receipts.push(public_receipt(&receipt));
+            result
+        } else {
+            let result = self
+                .local
+                .execute("run_command", &args, &[], cancel, &mut |q| ui.approve(q));
+            self.receipts
+                .push(public_receipt(local_receipt(&result, ui)));
+            self.local
+                .finish_turn(cancel.load(Ordering::Acquire))
+                .map_err(anyhow::Error::msg)?;
+            result
+        };
+        self.report_tests(&result, ui);
+        let receipt = &self.receipts[0];
+        let cancelled = cancel.load(Ordering::Acquire);
+        if !cancelled || display_outcome(receipt) != "cancelled" {
+            ui.emit(tool_event(
+                receipt["attempt"].as_str().unwrap_or_default(),
+                &args,
+                &result,
+                receipt,
+            ));
+        }
+        ensure!(!cancelled, Cancelled("Cancelled"));
+        Ok(storage::redacted(
+            result["text"].as_str().unwrap_or_default(),
+        ))
     }
     fn generate(
         &mut self,
@@ -434,7 +502,7 @@ impl Runtime {
                 self.active(),
                 "Sign-in, trust, project or saved session changed"
             );
-            ensure!(!cancel.load(Ordering::Acquire), "Cancelled");
+            ensure!(!cancel.load(Ordering::Acquire), Cancelled("Cancelled"));
             ensure!(
                 deadline.is_none_or(|end| Instant::now() < end),
                 "Request timed out"
@@ -468,7 +536,10 @@ impl Runtime {
                     .min(request_timeout)
             });
             let response = if self.channel == "interactive" {
-                preview_completion(&self.gateway, body, cancel, timeout, &guard, ui)?
+                let (response, rate) =
+                    preview_completion(&self.gateway, body, cancel, timeout, &guard, ui)?;
+                self.estimated_tps = rate;
+                response
             } else {
                 self.gateway.complete(body, cancel, &mut |_| {}, timeout)?
             };
@@ -476,9 +547,10 @@ impl Runtime {
                 ui.emit(json!({"type":"notice","text":clean(warning)}));
             }
             ensure!(
-                !cancel.load(Ordering::Acquire) && self.active(),
-                "Cancelled or session changed"
+                !cancel.load(Ordering::Acquire),
+                Cancelled("Cancelled or session changed")
             );
+            ensure!(self.active(), "Cancelled or session changed");
             // A steer received during generation supersedes every unstarted call.
             let steers = ui.steer();
             if !steers.is_empty() {
@@ -546,9 +618,10 @@ impl Runtime {
             let inspecting = state.inspection_only;
             for call in tools {
                 ensure!(
-                    self.active() && !cancel.load(Ordering::Acquire),
-                    "Cancelled or session changed"
+                    !cancel.load(Ordering::Acquire),
+                    Cancelled("Cancelled or session changed")
                 );
+                ensure!(self.active(), "Cancelled or session changed");
                 let name = call["function"]["name"]
                     .as_str()
                     .context("Missing tool name")?;
@@ -687,12 +760,7 @@ impl Runtime {
                     content = format!("<data origin=\"{origin}\">{}</data>", inert(&content));
                 }
                 let receipt = if result["tool_outcome"].is_object() {
-                    if result["audit_saved"] == false {
-                        ui.emit(
-                            json!({"type":"notice","text":"Could not record the tool outcome."}),
-                        );
-                    }
-                    result["tool_outcome"].clone()
+                    local_receipt(&result, ui).clone()
                 } else {
                     let receipt = tool_receipt(name, &args, &result, tool_started.elapsed());
                     storage::audit(&self.p, &receipt)?;
@@ -702,7 +770,13 @@ impl Runtime {
                 if let Some(checks) = result["checks"].as_array() {
                     self.checks = checks.clone();
                 }
-                ui.emit(json!({"type":"tool","id":uid,"name":name,"exit_code":result["exit_code"],"reason":result["reason"],"text":format!("{} {name}",if ok{"✓"}else{"×"}),"detail":storage::redacted(&content),"ok":ok}));
+                let interrupted = self.channel == "interactive" && cancel.load(Ordering::Acquire);
+                if self.channel != "interactive" {
+                    ui.emit(json!({"type":"tool","id":uid,"name":name,"exit_code":result["exit_code"],"reason":result["reason"],"text":format!("{} {name}",if ok{"✓"}else{"×"}),"detail":storage::redacted(&content),"ok":ok}));
+                } else if !interrupted || display_outcome(&receipt) != "cancelled" {
+                    ui.emit(tool_event(uid, &args, &result, &receipt));
+                }
+                ensure!(!interrupted, Cancelled("Cancelled"));
                 if let Some(model) = result["model_text"].as_str() {
                     content = model.to_owned();
                     if name == "read_file" && ok {
@@ -927,25 +1001,34 @@ fn preview_completion(
     timeout: Duration,
     guard: &crate::claims::Guard,
     ui: &mut dyn Interaction,
-) -> Result<Value> {
+) -> Result<(Value, Option<f64>)> {
     use std::sync::mpsc::{self, RecvTimeoutError};
     std::thread::scope(|scope| {
         let (tx, rx) = mpsc::sync_channel(32);
         let reader = std::thread::Builder::new()
             .name("jarvis-stream".into())
             .spawn_scoped(scope, move || {
-                gateway.complete(
+                let mut first = None;
+                let mut span = Duration::ZERO;
+                let mut chars = 0;
+                let response = gateway.complete(
                     body,
                     cancel,
                     &mut |mut delta| {
                         if let Value::String(text) = delta["content"].take()
                             && !text.is_empty()
                         {
+                            let now = Instant::now();
+                            span = now.duration_since(*first.get_or_insert(now));
+                            chars += text.chars().count();
                             let _ = tx.send(text);
                         }
                     },
                     timeout,
-                )
+                )?;
+                let rate = (span >= Duration::from_millis(200) && chars >= 4)
+                    .then(|| chars as f64 / 4. / span.as_secs_f64());
+                Ok::<_, jarvis_gateway::ChatError>((response, rate))
             })?;
         let mut draft = String::new();
         let mut shown = String::new();
@@ -978,6 +1061,78 @@ fn preview_completion(
             .join()
             .map_err(|_| anyhow::anyhow!("Stream reader stopped"))??)
     })
+}
+
+fn local_receipt<'a>(result: &'a Value, ui: &mut dyn Interaction) -> &'a Value {
+    if result["audit_saved"] == false {
+        ui.emit(json!({"type":"notice","text":"Could not record the tool outcome."}));
+    }
+    &result["tool_outcome"]
+}
+
+pub fn display_outcome(receipt: &Value) -> &'static str {
+    let outcome = receipt["outcome"].as_str().unwrap_or_default();
+    let reason = receipt["reason"].as_str().unwrap_or_default();
+    if receipt["certain"] == false || outcome == "uncertain" {
+        "uncertain"
+    } else if outcome == "cancelled" || reason == "cancelled" {
+        "cancelled"
+    } else if outcome == "ok" {
+        "ok"
+    } else if matches!(reason, "timeout" | "network" | "launch_failed" | "failed") {
+        "failed"
+    } else if matches!(outcome, "denied" | "blocked" | "repeated") {
+        "blocked"
+    } else {
+        "failed"
+    }
+}
+
+fn tool_event(uid: &str, args: &Value, result: &Value, receipt: &Value) -> Value {
+    let name = receipt["op"].as_str().unwrap_or("other");
+    let mut action = match name {
+        "run_command" if receipt["mode"] == "check" => "Run check".to_string(),
+        "todo_write" => "Update tasks".to_string(),
+        "other" => "Unknown action".to_string(),
+        _ => name.replace('_', " "),
+    };
+    if let Some(first) = action.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    // Only a simple program name can identify a command. Never echo its arguments.
+    let target = match name {
+        "run_command" => args["command"]
+            .as_str()
+            .and_then(|s| s.split_whitespace().next())
+            .filter(|s| {
+                s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+            }),
+        "read_file" | "write_file" | "list_files" | "search_files" => args["path"]
+            .as_str()
+            .and_then(|s| std::path::Path::new(s).file_name()?.to_str()),
+        _ => None,
+    };
+    let outcome = display_outcome(receipt);
+    let mut text = match outcome {
+        "ok" => format!("✓ {action}"),
+        _ => format!("{action} · {outcome}"),
+    };
+    let target = target.map(|v| {
+        storage::redacted(&clean(v))
+            .replace(['\n', '\t'], " ")
+            .chars()
+            .take(80)
+            .collect::<String>()
+    });
+    if let Some(label) = &target {
+        text.push_str(&format!(" · {label}"));
+    }
+
+    let detail = storage::redacted(&clean(result["text"].as_str().unwrap_or_default()));
+    json!({"type":"tool","id":uid,"name":name,"exit_code":result["exit_code"],
+           "reason":result["reason"],"text":text,"detail":detail,"ok":result["ok"]==true,
+           "outcome":outcome,"action":action,"target":target})
 }
 
 fn tool_receipt(name: &str, args: &Value, result: &Value, elapsed: Duration) -> Value {

@@ -6,7 +6,15 @@ use std::{
     thread,
 };
 
-pub fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle<Vec<Value>> {
+pub fn serve(socket: TcpListener, answers: Vec<Value>) -> thread::JoinHandle<Vec<Value>> {
+    serve_with(socket, answers, || {})
+}
+
+pub fn serve_with(
+    socket: TcpListener,
+    mut answers: Vec<Value>,
+    pause: impl Fn() + Send + 'static,
+) -> thread::JoinHandle<Vec<Value>> {
     thread::spawn(move || {
         let mut calls = vec![];
         socket.set_nonblocking(true).unwrap();
@@ -37,6 +45,7 @@ pub fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle
             }
             let mut bytes = vec![0; len];
             reader.read_exact(&mut bytes).unwrap();
+            let mut allow_disconnect = false;
             let (mime, data) = match path.as_str() {
                 "/device/start" | "/device/token" => {
                     calls.push(serde_json::from_slice(&bytes).unwrap());
@@ -46,9 +55,16 @@ pub fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle
                     "application/json",
                     json!({"data":[{"id":"sample","context_length":49152}]}).to_string(),
                 ),
+                "/gateway/v1/spotify/status" => {
+                    ("application/json", json!({"linked":true}).to_string())
+                }
                 "/gateway/v1/chat/completions" => {
                     let request: Value = serde_json::from_slice(&bytes).unwrap();
                     let msg = answers.remove(0);
+                    if msg["pause"] == true {
+                        allow_disconnect = true;
+                        pause();
+                    }
                     if let Some(status) = msg["http_status"].as_u64() {
                         let data =
                             json!({"error":{"code":msg["code"],"message":"private server detail"}})
@@ -65,6 +81,15 @@ pub fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle
                     let stream = request["stream"] == true;
                     calls.push(request);
                     if stream {
+                        if let Some(first) = msg["first_chunk"].as_str() {
+                            let row = json!({"choices":[{"index":0,"delta":{"content":first},"finish_reason":null}]});
+                            write!(client,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {row}\n\n").unwrap();
+                            pause();
+                            let row = json!({"choices":[{"index":0,"delta":{"content":msg["content"]},"finish_reason":finish}]});
+                            // A cancellation can close the stream between chunks.
+                            let _ = write!(client, "data: {row}\n\ndata: [DONE]\n\n");
+                            continue;
+                        }
                         let row =
                             json!({"choices":[{"index":0,"delta":msg,"finish_reason":finish}]});
                         (
@@ -88,7 +113,14 @@ pub fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle
                 }
                 other => panic!("Unexpected route {other}"),
             };
-            write!(client,"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();
+            let sent = write!(
+                client,
+                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
+                data.len()
+            );
+            if !allow_disconnect {
+                sent.unwrap();
+            }
         }
         calls
     })

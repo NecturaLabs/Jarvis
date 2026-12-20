@@ -422,7 +422,7 @@ fn sticky_question_survives_reflow_append_and_commit() {
     let mut history = History::default();
     history.push(Role::Question, "Which line?");
     let answer = (1..=300)
-        .map(|n| format!("Line {n} in a long reply\n"))
+        .map(|n| format!("Line {n} in a long reply  \n"))
         .collect::<String>();
     history.delta(&answer);
     history.scroll(-30);
@@ -566,7 +566,7 @@ fn anchored_terminal_marks_prompt_keeps_cursor_at_top_and_commits_once() {
     let screen = Screen {
         enhanced: true,
         color: true,
-        truecolor: true,
+        palette: Palette::TrueColor,
         anchor: true,
         kitty: true,
     };
@@ -763,7 +763,7 @@ fn terminal_exit_preserves_one_logical_question_for_native_reflow() {
     let screen = Screen {
         enhanced: false,
         color: false,
-        truecolor: false,
+        palette: Palette::Indexed,
         anchor: false,
         kitty: false,
     };
@@ -821,7 +821,7 @@ fn native_history_contains_one_canonical_answer_and_coloured_diff() {
     ctrl(&mut app, 'o');
     let mut output = vec![];
     for row in app.history.permanent(80, "12h") {
-        draw(&mut output, row, true, false, false).unwrap();
+        draw(&mut output, row, true, Palette::Indexed, false).unwrap();
     }
     let text = String::from_utf8(output).unwrap();
     assert!(text.contains("\x1b[32m+new"));
@@ -1174,7 +1174,7 @@ fn monochrome_selection_remains_visible_without_color_sequences() {
         &mut buf,
         &Row::new("selection", Ink::Selected),
         false,
-        false,
+        Palette::Indexed,
         true,
     )
     .unwrap();
@@ -1187,7 +1187,7 @@ fn resizing_invalidates_unchanged_rows_and_erases_only_the_live_grid() {
     let screen = Screen {
         enhanced: false,
         color: false,
-        truecolor: false,
+        palette: Palette::Indexed,
         anchor: false,
         kitty: false,
     };
@@ -1524,7 +1524,7 @@ fn initial_anchor_and_smaller_frames_never_scroll_a_second_screenful() {
     let s = Screen {
         anchor: true,
         enhanced: true,
-        truecolor: false,
+        palette: Palette::Indexed,
         color: false,
         kitty: true,
     };
@@ -1544,7 +1544,7 @@ fn monochrome_settings_mark_the_active_tab_while_scrolling() {
     config.key(KeyEvent::new(K::Down, M::NONE), &data);
     let rows = config.draw(&data, 60, 5);
     let mut bytes = Vec::new();
-    draw(&mut bytes, &rows[0], false, false, true).unwrap();
+    draw(&mut bytes, &rows[0], false, Palette::Indexed, true).unwrap();
     assert!(bytes.windows(4).any(|s| s == b"\x1b[7m"));
 }
 
@@ -1694,7 +1694,7 @@ fn basic_vt_paint_and_exit_do_not_require_enhanced_terminal_support() {
     let s = Screen {
         anchor: false,
         enhanced: false,
-        truecolor: false,
+        palette: Palette::Indexed,
         color: false,
         kitty: false,
     };
@@ -1921,4 +1921,701 @@ fn timers_include_hours_for_long_turns() {
         ),
         "Done in 1h 0m 0s · 14:05"
     );
+}
+
+#[test]
+fn polish_approval_threshold_and_trust() {
+    let (mut app, _rx) = start();
+    app.receive(json!({"type":"approval","text":"Run local shell \"echo hello\" outside a sandbox?","choices":["once","session","deny"],"id":1}));
+    for h in (1..=24).chain((1..=24).rev()) {
+        let rows = screen(&mut app, 40, h).join("\n");
+        assert_eq!(rows.contains("Version:"), h >= 15, "{h} {rows}");
+        if h >= 11 {
+            for part in ["echo hello", "sandbox?", "[Y]", "[A]", "[N]", "ESC"] {
+                assert!(rows.contains(part), "{h} {rows}");
+            }
+            assert!(!rows.contains("PGDN"));
+        }
+    }
+    let (mut app, _rx) = start();
+    app.data["trusted"] = json!(false);
+    app.receive(json!({"type":"approval","text":"Trust folder /some/long/path/project?\nTrust is saved for future sessions until revoked. Only trust files and instructions you recognize.","choices":["Trust this folder","deny"],"id":2}));
+    let rows = screen(&mut app, 40, 12).join("\n");
+    assert!(
+        !rows.contains("Version:") && !rows.contains("PGDN") && !rows.contains("Ask"),
+        "{rows}"
+    );
+    assert!(rows.contains("project") && rows.contains("recognize."));
+}
+
+#[test]
+fn polish_settings_focus_and_search() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "/config");
+    key(&mut app, K::Down);
+    key(&mut app, K::Enter);
+    for (w, h) in [(50, 12), (100, 30), (31, 11)] {
+        let rows = screen(&mut app, w, h);
+        assert!(
+            rows.iter().any(|s| s.contains("Thinking effort")),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|s| s.contains("high  Current")));
+        if h >= 12 {
+            assert!(rows[3].is_empty());
+        }
+    }
+    key(&mut app, K::Esc);
+    for c in "/nothing".chars() {
+        key(&mut app, K::Char(c));
+    }
+    let rows = screen(&mut app, 44, 7).join("\n");
+    assert!(
+        rows.contains("nothing▏") && rows.contains("No matches"),
+        "{rows}"
+    );
+}
+#[test]
+fn polish_search_modifiers_and_clipping() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "/config");
+    for c in "/model".chars() {
+        key(&mut app, K::Char(c));
+    }
+    ctrl(&mut app, 'u');
+    modified(&mut app, K::Char('x'), M::ALT);
+    assert!(screen(&mut app, 40, 12).join("").contains("/ ▏"));
+    for c in "abcdefghijklmnopqrstuvwxyz".chars() {
+        key(&mut app, K::Char(c));
+    }
+    let rows = screen(&mut app, 24, 18).join("");
+    assert!(rows.contains("/ …") && rows.contains("xyz▏"));
+}
+
+#[test]
+fn polish_model_keys_and_hint_ink() {
+    let (mut app, _rx) = start();
+    app.data["model"] = json!("sample-model");
+    app.receive(json!({"type":"picker","id":1,"text":"Model","choices":["other","sample-model"]}));
+    let rows = screen(&mut app, 25, 20).join("\n");
+    assert!(
+        rows.contains("ESC") && rows.contains("sample-model  Current"),
+        "{rows}"
+    );
+    for row in [
+        menu::hints("↑↓ move  ENTER select  ESC cancel", 40),
+        menu::hints("CTRL+C exit", 20),
+    ] {
+        let mut bytes = vec![];
+        draw(&mut bytes, &row, true, Palette::Indexed, true).unwrap();
+        assert_eq!(row.spans[0].ink, Ink::Plain, "{bytes:?}");
+        assert_eq!(row.spans[1].ink, Ink::Muted);
+    }
+}
+
+#[test]
+fn polish_draft_content_and_overflow() {
+    let (mut app, _rx) = start();
+    let sample = "testing a normal draft at a narrow terminal width";
+    app.paste(sample);
+    for code in [K::Home, K::End] {
+        key(&mut app, code);
+        let rows = screen(&mut app, 23, 7).join("\n");
+        assert!(
+            rows.contains("❯ testing") && rows.contains("terminal width"),
+            "{rows}"
+        );
+        assert_eq!(app.draft.text, sample);
+    }
+    app.paste(&" word".repeat(80));
+    assert!(screen(&mut app, 23, 7).join("").contains('↑'));
+    key(&mut app, K::Home);
+    assert!(screen(&mut app, 23, 7).join("").contains('↓'));
+    let (mut app, _rx) = start();
+    app.paste(&"body\n".repeat(21));
+    key(&mut app, K::Home);
+    app.paste("X");
+    let rows = screen(&mut app, 18, 6).join("");
+    assert!(
+        rows.contains("lines]") && rows.contains("X[Pasted"),
+        "{rows}"
+    );
+}
+
+#[test]
+fn polish_cancel_suppresses_late_suggestions() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "wait");
+    app.receive(json!({"type":"delta","text":"partial result"}));
+    app.paste("draft @example_");
+    key(&mut app, K::Esc);
+    app.receive(json!({"type":"answer","cancelled":true,"text":""}));
+    app.local(platform::Local::Files(
+        "demo".into(),
+        vec!["example_file".into()],
+    ));
+    let rows = screen(&mut app, 40, 9).join("\n");
+    assert!(
+        rows.contains("Interrupted")
+            && !rows.contains("example_file")
+            && rows.contains("draft @example_"),
+        "{rows}"
+    );
+    key(&mut app, K::Tab);
+    assert!(app.draft.text.contains("example_file"));
+}
+
+#[test]
+fn polish_tool_groups_expand_without_hiding_failures() {
+    let (mut app, _rx) = start();
+    for (outcome, name) in [
+        ("ok", "one"),
+        ("ok", "two"),
+        ("blocked", "three"),
+        ("failed", "four"),
+        ("uncertain", "five"),
+    ] {
+        app.receive(json!({"type":"tool","name":"read_file","outcome":outcome,"action":"Read file","text":format!("{outcome} {name}"),"detail":format!("result {name}")}));
+    }
+    let body = screen(&mut app, 80, 24).join("\n");
+    for label in ["Read 2 files", "Ctrl+O", "blocked", "failed", "uncertain"] {
+        assert!(body.contains(label), "{body}");
+    }
+    ctrl(&mut app, 'o');
+    let body = screen(&mut app, 80, 24).join("\n");
+    assert!(body.find("result one").unwrap() < body.find("result two").unwrap());
+    assert_eq!(app.history.steps.len(), 5);
+}
+
+#[test]
+fn polish_help_starts_at_top_and_jump_tracks_label() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "/help");
+    let rows = screen(&mut app, 80, 14);
+    assert!(rows.iter().any(|s| s.contains("Commands")), "{rows:?}");
+    let frame = app.frame(40, 14);
+    let y = frame
+        .rows
+        .iter()
+        .position(|r| r.text().contains("Ctrl+End"))
+        .unwrap();
+    app.mouse(
+        MouseEvent {
+            kind: Mouse::Down(MouseButton::Left),
+            column: 20,
+            row: y as u16,
+            modifiers: M::NONE,
+        },
+        &frame,
+    );
+    assert!(!app.history.reading());
+}
+
+#[test]
+fn polish_resize_growth_never_replays_live_rows_into_history() {
+    let (mut app, _rx) = start();
+    let s = Screen {
+        anchor: true,
+        enhanced: true,
+        palette: Palette::Indexed,
+        color: true,
+        kitty: false,
+    };
+    app.history.push(Role::Reply, "unique-reply");
+    let small = app.frame(40, 12);
+    let wide = app.frame(80, 12);
+    let mut bytes = vec![];
+    s.paint(&mut bytes, Some(&small), &wide).unwrap();
+    assert!(!bytes.contains(&b'\n'));
+}
+
+#[test]
+fn emitted_footer_uses_terminal_foreground_and_resets_each_full_reading() {
+    for truecolor in [Palette::TrueColor, Palette::Indexed, Palette::Ansi] {
+        for (pct, code) in [(79, "2"), (80, "33"), (99, "33"), (100, "31")] {
+            let row = status::footer(
+                &json!({"mode":"ask","context_pct":pct,"resources":{"ram":{"used_gb":pct,"total_gb":100,"percent":pct}}}),
+                120,
+                false,
+                None,
+            );
+            let mut bytes = vec![];
+            draw(&mut bytes, &row, true, truecolor, true).unwrap();
+            let s = String::from_utf8(bytes).unwrap();
+            assert!(s.contains("\x1b[2mAsk"), "{s:?}");
+            assert!(
+                s.contains("\x1b[0mSHIFT+TAB\x1b[0m\x1b[2m to cycle)"),
+                "{s:?}"
+            );
+            for reading in [format!("{pct}%"), format!("{pct}/100 GB ({pct}%)")] {
+                assert!(
+                    s.contains(&format!("\x1b[{code}m{reading}\x1b[0m")),
+                    "{s:?}"
+                );
+            }
+            let mut plain = vec![];
+            draw(&mut plain, &row, false, truecolor, true).unwrap();
+            assert_eq!(String::from_utf8(plain).unwrap(), row.text());
+        }
+    }
+}
+
+#[test]
+fn usage_arrows_move_by_metric_across_resize() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "/usage");
+    app.receive(json!({"type":"status","usage":{"five_hours":{"used":333,"limit":1000},"week":{"used":444,"limit":1000},"upload":{"used":11,"limit":100},"download":{"used":22,"limit":100}}}));
+    let rows = screen(&mut app, 40, 12).join("\n");
+    assert!(rows.contains("Five hours") && rows.contains("333"));
+    key(&mut app, K::Down);
+    for (label, amount) in [("Weekly", "444"), ("Uploads", "11%"), ("Downloads", "22%")] {
+        key(&mut app, K::Down);
+        for (w, h) in [(40, 12), (31, 20), (145, 9)] {
+            let rows = screen(&mut app, w, h).join("\n");
+            assert!(rows.contains(label) && rows.contains(amount), "{rows}");
+            assert!(!rows.contains("Five hours"), "{rows}");
+        }
+    }
+}
+
+#[test]
+fn monochrome_markdown_distinguishes_emphasis_and_code() {
+    let rows = markdown("# Title\n\n*em* **strong** `code`").wrap(40, "● ", Ink::Cyan);
+    let mut bytes = vec![];
+    for row in rows {
+        draw(&mut bytes, &row, false, Palette::Indexed, true).unwrap();
+    }
+    let s = String::from_utf8(bytes).unwrap();
+    for tag in [
+        "\x1b[1;4m# Title",
+        "\x1b[3mem",
+        "\x1b[1mstrong",
+        "\x1b[7mcode",
+    ] {
+        assert!(s.contains(tag), "{s:?}");
+    }
+    assert!(!s.contains("[36m"));
+}
+
+#[test]
+fn paragraph_anchor_survives_reflow_of_soft_breaks() {
+    let mut history = History::default();
+    let answer = (0..80)
+        .map(|i| {
+            format!("Paragraph {i:02} starts here and\ncontinues on the same logical line.\n\n")
+        })
+        .collect::<String>();
+    history.delta(&answer);
+    history.scroll(-42);
+    let start = history.page(40, 10, "24h").rows[0].start;
+    for width in [120, 65, 28, 40] {
+        let page = history.page(width, 10, "24h");
+        assert!(page.rows[0].start <= start && page.rows[1].start > start);
+    }
+}
+
+#[test]
+fn header_thresholds_hold_in_both_directions_with_update() {
+    let (mut app, _rx) = start();
+    for config in [false, true] {
+        if config {
+            enter(&mut app, "/config");
+        }
+        for target in ["", "b1500", ""] {
+            app.receive(json!({"type":"status","update_target":target}));
+            for h in [11, 12, 16, 12, 11] {
+                for w in [37, 38, 80, 38, 37] {
+                    let rows = screen(&mut app, w, h);
+                    assert_eq!(rows[0].contains("Version:"), h >= 12);
+                    if h >= 12 {
+                        assert_eq!(
+                            rows[0].contains("▄███▄"),
+                            w >= 38 && (target.is_empty() || w == 80)
+                        );
+                        assert_eq!(rows[3].is_empty(), config);
+                        if !target.is_empty() {
+                            assert!(rows[0].contains("restart to update"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn new_geometry_invalidates_old_clicks_and_review_offsets() {
+    let (mut app, rx) = start();
+    app.receive(json!({"type":"approval","id":8,"text":"Allow command?","choices":["once","session","deny"]}));
+    let old = app.frame(40, 12);
+    let y = old
+        .rows
+        .iter()
+        .position(|r| r.text().contains("[Y]"))
+        .unwrap();
+    let new = app.frame(80, 20);
+    app.mouse(
+        MouseEvent {
+            kind: Mouse::Down(MouseButton::Left),
+            column: 4,
+            row: y as u16,
+            modifiers: M::NONE,
+        },
+        &old,
+    );
+    key(&mut app, K::Enter);
+    assert_eq!(rx.try_recv().unwrap()["choice"], "deny");
+    assert_eq!(new.width, 80);
+}
+
+#[test]
+fn approval_never_forgets_a_visible_choice_to_show_idle_rules() {
+    let (mut app, _rx) = start();
+    app.receive(json!({"type":"approval","text":"Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6","id":1,"choices":["once","session","deny"]}));
+    for h in 11..=24 {
+        let body = screen(&mut app, 40, h).join("\n");
+        assert!(
+            body.contains("Line 6") && !body.contains("PGDN"),
+            "{h} {body}"
+        );
+    }
+}
+
+#[test]
+fn tiny_approval_keeps_a_way_out_when_allow_was_selected() {
+    let (mut app, rx) = start();
+    app.receive(json!({"type":"approval","text":"Perform task?","id":1,"choices":["once","session","deny"]}));
+    screen(&mut app, 40, 12);
+    key(&mut app, K::Char('y'));
+    for h in [1, 2] {
+        let rows = screen(&mut app, 40, h).join("\n");
+        assert!(rows.contains("Deny") || rows.contains("ESC"), "{rows}");
+        key(&mut app, K::Enter);
+        assert!(rx.try_recv().is_err());
+    }
+    key(&mut app, K::Esc);
+    assert_eq!(rx.try_recv().unwrap()["choice"], "deny");
+}
+
+#[test]
+fn ansi_only_sessions_use_basic_question_and_selection_colors() {
+    let mut row = Row::new("prompt", Ink::Plain);
+    row.question = true;
+    row.push(" selected", Ink::Selected);
+    let mut bytes = vec![];
+    draw(&mut bytes, &row, true, Palette::Ansi, true).unwrap();
+    let s = String::from_utf8(bytes).unwrap();
+    assert!(
+        s.contains("\x1b[40;37m") && s.contains("\x1b[7m") && !s.contains("48;5;"),
+        "{s:?}"
+    );
+}
+
+#[test]
+fn narrow_resume_shows_distinct_ids_and_confirms_the_exact_choice() {
+    let (mut app, rx) = start();
+    let choices = [
+        "A session with a long name · #12345678 · 2026-01-01 13:55 · Conversation ~111 tokens",
+        "A session with a long name · #12345679 · 2026-01-01 13:56 · Conversation ~222 tokens",
+    ];
+    app.receive(json!({"type":"picker","id":2,"text":"Resume","choices":choices}));
+    for w in [25, 40, 80, 120, 25] {
+        let rows = screen(&mut app, w, 20).join("\n");
+        assert!(
+            rows.contains("#12345678")
+                && rows.contains("#12345679")
+                && rows.contains("~111")
+                && rows.contains("13:55"),
+            "{rows}"
+        );
+    }
+    key(&mut app, K::Down);
+    key(&mut app, K::Enter);
+    assert_eq!(rx.try_recv().unwrap()["choice"], choices[1]);
+}
+
+#[test]
+fn plain_report_ignores_previous_answer_status_and_preserves_cancelled_text() {
+    let (tx, rx) = channel();
+    let (input, events) = channel();
+    for event in [
+        json!({"type":"delta","text":"kept words"}),
+        json!({"type":"answer","text":"","cancelled":true}),
+        json!({"type":"status","session_id":"last","context_pct":3,"background":true}),
+        json!({"type":"status","session_id":"correct","gateway":"fixture","context_pct":5}),
+    ] {
+        input.send(event).unwrap();
+    }
+    drop(input);
+    let mut out = vec![];
+    plain::run(
+        json!({"plain":true}),
+        tx,
+        events,
+        &b"test\n/status\n/exit\n"[..],
+        &mut out,
+        true,
+    )
+    .unwrap();
+    let body = String::from_utf8(out).unwrap();
+    assert!(
+        body.contains("correct") && body.contains("kept words") && body.contains("Interrupted"),
+        "{body}"
+    );
+    assert!(rx.try_iter().any(|e| e["text"] == "/status"));
+}
+
+#[test]
+fn disabled_keybinding_colors_still_preserve_indexed_and_truecolor_selections() {
+    for (palette, band, selected) in [
+        (
+            Palette::TrueColor,
+            "48;2;30;30;46",
+            "38;2;238;234;255;48;2;56;51;84",
+        ),
+        (Palette::Indexed, "48;5;234", "97;48;5;60"),
+    ] {
+        let mut row = Row::new("text", Ink::Plain);
+        row.question = true;
+        row.push("active", Ink::Selected);
+        let mut bytes = vec![];
+        draw(&mut bytes, &row, true, palette, true).unwrap();
+        let s = String::from_utf8(bytes).unwrap();
+        assert!(s.contains(band) && s.contains(selected) && s.ends_with("\x1b[0m"));
+        let mut plain = vec![];
+        draw(&mut plain, &row, false, palette, true).unwrap();
+        assert_eq!(plain, b"text\x1b[7mactive\x1b[27m");
+    }
+}
+
+#[test]
+fn grouped_reads_identify_files_without_disclosing_detail_or_combining_reviews() {
+    let (mut app, _rx) = start();
+    let read = |name: &str| json!({"type":"tool","name":"read_file","outcome":"ok","target":name,"text":format!("✓ Read file · {name}"),"detail":"private body"});
+    app.receive(read("first.rs"));
+    app.receive(read("second.rs"));
+    let rows = screen(&mut app, 80, 22).join("\n");
+    assert!(
+        rows.contains("first.rs") && rows.contains("second.rs") && !rows.contains("private body"),
+        "{rows}"
+    );
+    app.receive(json!({"type":"approval","id":9,"text":"Read another?","choices":["once","deny"]}));
+    screen(&mut app, 80, 22);
+    key(&mut app, K::Esc);
+    app.receive(read("third.rs"));
+    let rows = screen(&mut app, 80, 22).join("\n");
+    assert!(rows.contains("Read 2 files") && rows.contains("third.rs") && !rows.contains("Read 3"));
+}
+
+#[test]
+fn approval_keys_keep_their_own_foreground_and_deny_is_focused() {
+    let (mut app, _rx) = start();
+    app.receive(json!({"type":"approval","id":1,"text":"Review?","choices":["once","deny"]}));
+    let frame = app.frame(40, 12);
+    for label in ["[N]", "[Y]", "ESC", "ENTER"] {
+        assert!(
+            frame
+                .rows
+                .iter()
+                .flat_map(|r| &r.spans)
+                .any(|s| s.text.contains(label) && s.ink == Ink::Plain)
+        );
+    }
+    assert!(
+        frame
+            .rows
+            .iter()
+            .flat_map(|r| &r.spans)
+            .any(|s| s.text == "Deny" && s.ink == Ink::Active)
+    );
+}
+
+#[test]
+fn incomplete_review_only_advertises_available_controls() {
+    let (mut app, rx) = start();
+    app.receive(json!({"type":"approval","text":format!("Review?\n{}end","more\n".repeat(12)),"choices":["once","session","deny"],"id":5}));
+    screen(&mut app, 40, 12);
+    key(&mut app, K::Char('y'));
+    let page = screen(&mut app, 40, 12).join("\n");
+    assert!(
+        page.contains("PGDN")
+            && page.contains("review")
+            && page.contains("ESC")
+            && !page.contains("ENTER"),
+        "{page}"
+    );
+    key(&mut app, K::Enter);
+    assert!(rx.try_recv().is_err());
+    key(&mut app, K::PageDown);
+    let last = screen(&mut app, 40, 12).join("\n");
+    assert!(last.contains("ENTER") && last.contains("end"), "{last}");
+}
+
+#[test]
+fn folder_review_wraps_path_between_components_without_losing_data() {
+    let (mut app, _rx) = start();
+    app.data["trusted"] = json!(false);
+    let path = "/long_parent/more_nested_folders/another_directory/資料/project";
+    app.receive(json!({"type":"approval","text":format!("Trust folder {path}?\nFuture sessions use this choice."),"choices":["Trust this folder","deny"],"id":2}));
+    for w in 27..=50 {
+        let rows = screen(&mut app, w, 12);
+        assert!(rows.iter().any(|r| r.contains("project?")), "{rows:?}");
+        assert!(
+            rows.iter()
+                .map(|s| s.trim_start())
+                .collect::<String>()
+                .contains(path)
+        );
+    }
+}
+
+#[test]
+fn read_counts_and_confirmation_labels_describe_the_action() {
+    let (mut app, _rx) = start();
+    for op in ["search_files", "list_files", "read_file"] {
+        for _ in 0..2 {
+            app.receive(
+                json!({"type":"tool","name":op,"outcome":"ok","text":"inspected","target":"same"}),
+            );
+        }
+    }
+    let body = screen(&mut app, 80, 30).join("\n");
+    for label in ["2 file searches", "2 folder listings", "2 file reads"] {
+        assert!(body.contains(label), "{body}");
+    }
+    app.receive(json!({"type":"approval","id":1,"choices":["once","deny"],"text":"Allow?"}));
+    let body = screen(&mut app, 40, 12).join("\n");
+    assert!(
+        body.contains("ENTER confirm") && body.contains("ESC deny"),
+        "{body}"
+    );
+}
+
+#[test]
+fn trust_transition_cannot_accept_an_invisible_draft() {
+    let (mut app, rx) = start();
+    app.data["trusted"] = json!(false);
+    app.paste("pending");
+    key(&mut app, K::Char('x'));
+    key(&mut app, K::Enter);
+    assert!(app.draft.text.is_empty() && rx.try_recv().is_err());
+}
+
+#[test]
+fn resume_pages_count_sessions_instead_of_hit_rows() {
+    let choices=(1..=8).map(|i|format!("A session with a long title · #1234567{i} · 2026-01-01 13:55 · Conversation ~111 tokens")).collect::<Vec<_>>();
+    for w in [40, 55, 80] {
+        let mut picker =
+            menu::Picker::request(&json!({"type":"picker","text":"Resume","choices":choices}));
+        picker.draw(w, 7);
+        let last = picker.hit.last().unwrap().1;
+        picker.key(KeyEvent::new(K::PageDown, M::NONE));
+        assert_eq!(picker.selected, last.max(1), "{w}");
+        picker.draw(w, 7);
+        picker.key(KeyEvent::new(K::PageUp, M::NONE));
+        assert_eq!(picker.selected, 0);
+    }
+}
+
+#[test]
+fn direct_shell_output_is_literal_in_live_and_permanent_rows() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "!example");
+    app.receive(
+        json!({"type":"answer","literal":true,"text":"exit 0\nalpha\n  **beta**\n\n# end"}),
+    );
+    let live = screen(&mut app, 40, 20);
+    let saved = app
+        .history
+        .permanent(40, "12h")
+        .map(Row::text)
+        .collect::<Vec<_>>();
+    for rows in [live, saved] {
+        assert!(
+            rows.windows(5).any(|w| w[0] == "● exit 0"
+                && w[1] == "  alpha"
+                && w[2] == "    **beta**"
+                && w[3].trim().is_empty()
+                && w[4] == "  # end"),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn steps_follow_new_queued_or_spoken_turns_but_survive_a_steer() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "inspect");
+    app.receive(json!({"type":"tool","text":"Read sample"}));
+    app.receive(json!({"type":"accepted","text":"steer"}));
+    assert_eq!(app.history.steps.len(), 1);
+    app.receive(json!({"type":"answer","text":"first"}));
+    app.receive(json!({"type":"accepted","text":"next"}));
+    app.receive(json!({"type":"status","busy":true}));
+    app.receive(json!({"type":"answer","text":"second"}));
+    enter(&mut app, "/steps");
+    assert!(app.panel.is_none() && app.history.steps.is_empty());
+}
+
+#[test]
+fn narrow_suggestions_drop_fragments_and_keep_the_same_draft() {
+    let (mut app, _rx) = start();
+    app.paste("/he");
+    for w in [20, 80, 20] {
+        let rows = screen(&mut app, w, 15);
+        let label = rows
+            .iter()
+            .find(|s| s.contains("/help"))
+            .unwrap()
+            .trim_end();
+        if w == 20 {
+            assert_eq!(label, "❯ /help");
+        } else {
+            assert!(label.contains("Commands and keyboard shortcuts"));
+        }
+        assert_eq!(app.draft.text, "/he");
+    }
+    key(&mut app, K::Esc);
+    ctrl(&mut app, 'u');
+    app.receive(json!({"type":"status","model":"sample","model_selected":"sample"}));
+    let screen = screen(&mut app, 80, 20).join("\n");
+    assert!(screen.contains("Selected · sample") && !screen.contains("Saved"));
+}
+
+#[test]
+fn narrow_resume_keeps_distinguishing_suffix_and_whole_token_units() {
+    let choices = ["a1", "b2"].map(|tail| {
+        format!(
+            "Demo · #{}{tail} · 2026-01-01 13:55 · Conversation ~214 tokens",
+            "0".repeat(30)
+        )
+    });
+    let mut picker =
+        menu::Picker::request(&json!({"type":"picker","text":"Resume","choices":choices}));
+    let labels = picker
+        .draw(25, 12)
+        .iter()
+        .map(Row::text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        labels.contains("a1") && labels.contains("b2") && labels.contains("~214 tokens"),
+        "{labels}"
+    );
+}
+
+#[test]
+fn steps_cannot_dispatch_a_different_turns_results_from_a_stale_picker() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "first");
+    app.receive(json!({"type":"tool","text":"first result","detail":"first details"}));
+    enter(&mut app, "/steps");
+    assert!(screen(&mut app, 80, 24).join("").contains("❯ first result"));
+    app.receive(json!({"type":"answer","text":"first answer"}));
+    app.receive(json!({"type":"accepted","text":"queued"}));
+    app.receive(json!({"type":"status","busy":true}));
+    app.receive(json!({"type":"tool","text":"next result","detail":"next details"}));
+    assert!(app.panel.is_none());
+    key(&mut app, K::Enter);
+    assert!(!screen(&mut app, 80, 24).join("").contains("next details"));
 }

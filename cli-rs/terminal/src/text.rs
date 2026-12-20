@@ -184,6 +184,7 @@ pub(crate) enum Ink {
     Good,
     Warn,
     Error,
+    Danger,
     Code,
     Link,
     Selected,
@@ -203,6 +204,13 @@ pub(crate) struct Row {
     pub question: bool,
     // Byte offset in the unwrapped text, excluding the marker.
     pub start: usize,
+    // The driver can retain typographic attributes in monochrome Markdown.
+    pub markdown: bool,
+    // Selection joins this row to the preceding source line without a newline.
+    pub code_continuation: bool,
+    // Only the unwrapped Markdown body has a layout.
+    layout: Option<Box<markdown::Layout>>,
+    code: Option<Box<markdown::CodeSelection>>,
 }
 impl Row {
     pub fn new(text: &str, ink: Ink) -> Self {
@@ -221,7 +229,8 @@ impl Row {
             return;
         }
         self.width += cells(s);
-        if let Some(last) = self.spans.last_mut()
+        if self.layout.is_none()
+            && let Some(last) = self.spans.last_mut()
             && last.ink == ink
             && last.link == link
         {
@@ -261,11 +270,18 @@ impl Row {
                 x = to;
             }
         }
-        selected.trim_end().into()
+        if let Some(code) = &self.code {
+            code.select(columns)
+        } else {
+            selected.trim_end().into()
+        }
     }
 
     // Wrapping works in terminal cells. Keep links intact when a single word spans rows.
     pub fn wrap(&self, width: usize, prefix: &str, ink: Ink) -> Vec<Row> {
+        if let Some(layout) = &self.layout {
+            return layout.wrap(self, width.max(1), prefix, ink);
+        }
         let width = width.max(1);
         let indent = if cells(prefix) < width {
             cells(prefix)
@@ -282,13 +298,6 @@ impl Row {
         let mut pos = 0;
         for span in &self.spans {
             for word in span.text.split_inclusive(char::is_whitespace) {
-                if prefix == "● "
-                    && word.trim_end() == "•"
-                    && line.width == indent
-                    && width > indent + 3
-                {
-                    line.push(" ", Ink::Plain);
-                }
                 let size = cells(word.trim_end());
                 if line.width > indent
                     && (size <= width - indent || span.link.is_some())
@@ -422,107 +431,9 @@ pub(crate) fn diff_ink(s: &str) -> Ink {
     }
 }
 
-pub(crate) fn markdown(s: &str) -> Row {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-    let mut row = Row::default();
-    let mut link = None;
-    let mut label = String::new();
-    let mut bold = 0usize;
-    let mut code = false;
-    let mut lists = Vec::new();
-    let mut gap = 0;
-    let mut table_columns = 0;
-    // CommonMark treats multiplication and exponentiation between numbers as emphasis.
-    let protected = protect_operators(s.trim());
-    let parser = Parser::new_ext(
-        &protected,
-        Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS,
-    );
-    for ev in pulldown_cmark::TextMergeStream::new(parser) {
-        if !matches!(ev, Event::End(_)) && !row.spans.is_empty() && gap > 0 {
-            if !row.spans.last().is_some_and(|s| s.text.ends_with('\n')) {
-                row.push(if gap == 1 { "\n" } else { "\n\n" }, Ink::Plain);
-            }
-            gap = 0;
-        }
-        match ev {
-            Event::Start(Tag::Strong | Tag::Heading { .. } | Tag::Emphasis) => bold += 1,
-            Event::End(TagEnd::Strong | TagEnd::Emphasis) => bold = bold.saturating_sub(1),
-            Event::End(TagEnd::Heading(_)) => {
-                bold = bold.saturating_sub(1);
-                gap = 1;
-            }
-            Event::Start(Tag::CodeBlock(_)) => code = true,
-            Event::End(TagEnd::CodeBlock) => {
-                code = false;
-                gap = 1;
-            }
-            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-                label.clear();
-                link = Some(clean(&dest_url));
-            }
-            Event::End(TagEnd::Link | TagEnd::Image) => {
-                if let Some(url) = link.take() {
-                    row.markdown_link(&label, &url);
-                }
-            }
-            Event::Start(Tag::List(first)) => {
-                lists.push(first);
-                if let Some(end) = row.spans.last_mut()
-                    && end.text.ends_with("\n\n")
-                {
-                    end.text.pop();
-                }
-            }
-            Event::End(TagEnd::List(_)) => {
-                lists.pop();
-                gap = 1;
-            }
-            Event::Start(Tag::Item) => {
-                row.push(&"  ".repeat(lists.len().saturating_sub(1)), Ink::Plain);
-                if let Some(Some(n)) = lists.last_mut() {
-                    row.push(&format!("{n}. "), Ink::Cyan);
-                    *n = n.saturating_add(1);
-                } else {
-                    row.push("• ", Ink::Plain);
-                }
-            }
-            Event::TaskListMarker(done) => row.push(if done { "☑ " } else { "☐ " }, Ink::Cyan),
-            Event::Start(Tag::TableCell) => {
-                if table_columns > 0 {
-                    row.push(" │ ", Ink::Muted);
-                }
-                table_columns += 1;
-            }
-            Event::End(TagEnd::TableRow | TagEnd::TableHead) => {
-                table_columns = 0;
-                gap = 1;
-            }
-            Event::End(TagEnd::Item) | Event::SoftBreak | Event::HardBreak => gap = 1,
-            Event::End(TagEnd::Paragraph) => gap = if lists.is_empty() { 2 } else { 1 },
-            Event::Rule => {
-                row.push("────", Ink::Rule);
-                gap = 1;
-            }
-            Event::Text(ref v)
-            | Event::Code(ref v)
-            | Event::Html(ref v)
-            | Event::InlineHtml(ref v) => {
-                // Entity decoding can produce controls even if the source was already clean.
-                let value = clean(v);
-                if link.is_some() {
-                    label.push_str(&value);
-                } else if code || matches!(ev, Event::Code(_)) {
-                    row.push(&value, Ink::Code);
-                } else {
-                    row.prose(&value, if bold > 0 { Ink::Bold } else { Ink::Plain });
-                }
-            }
-            _ => {}
-        }
-    }
-    row
-}
+#[path = "markdown.rs"]
+mod markdown;
+pub(crate) use markdown::{literal, markdown};
 
 fn protect_operators(s: &str) -> String {
     if !s.contains('*') || !s.bytes().any(|b| b.is_ascii_digit()) {
@@ -569,3 +480,7 @@ fn escape_numeric_stars(out: &mut String, s: &str) {
         last_digit = c.is_ascii_digit();
     }
 }
+
+#[cfg(test)]
+#[path = "markdown_tests.rs"]
+mod markdown_tests;

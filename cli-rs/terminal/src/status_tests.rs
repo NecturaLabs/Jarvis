@@ -1,0 +1,347 @@
+use super::*;
+use serde_json::json;
+
+fn fixture() -> Value {
+    json!({"mode":"ask","context_pct":9,"resources":{"cpu":12,"ram":46,"gpu":8,"vram":31}})
+}
+
+fn styled(row: &Row, text: &str, ink: Ink) {
+    assert!(
+        row.spans
+            .iter()
+            .any(|s| s.ink == ink && s.text.contains(text)),
+        "{text:?} expected {ink:?} in {:?}",
+        row.spans
+    );
+}
+
+#[test]
+fn classic_footer_tightens_spacing_and_hint_before_removing_readings() {
+    let data = fixture();
+    for w in [80, 48, 40, 32, 40, 48, 80] {
+        let row = footer(&data, w, false, None);
+        let text = row.text();
+        assert_eq!(row.width, w);
+        assert!(text.starts_with("Ask"));
+        let expected = match w {
+            80 => "Ask (SHIFT+TAB to cycle) CTX 9% CPU 12% RAM 46% GPU 8% VRAM 31%",
+            48 => "Ask CTX 9% CPU 12% RAM 46% GPU 8% VRAM 31%",
+            40 => "Ask CTX 9% CPU 12% RAM 46% GPU 8%",
+            _ => "Ask CTX 9% CPU 12% RAM 46%",
+        };
+        assert_eq!(
+            text.split_whitespace().collect::<Vec<_>>().join(" "),
+            expected
+        );
+        assert!(text.ends_with('%'));
+    }
+    let data = json!({"mode":"auto_edit","context_pct":100,"resources":{"cpu":100,"ram":100,"gpu":100,"vram":100}});
+    let text = footer(&data, 80, false, None).text();
+    assert!(
+        text.starts_with("Auto-accept edits (SHIFT+TAB)") && text.ends_with("VRAM 100%"),
+        "{text}"
+    );
+}
+
+#[test]
+fn controls_are_undimmed_and_explanations_are_dim() {
+    let mut data = fixture();
+    let row = footer(&data, 80, false, None);
+    styled(&row, "SHIFT+TAB", Ink::Plain);
+    styled(&row, "to cycle", Ink::Muted);
+    data["ptt_recording"] = json!(true);
+    let row = footer(
+        &data,
+        135,
+        false,
+        Some("ENTER steer · CTRL+ENTER send now · CTRL+Q queue"),
+    );
+    for key in ["ESC", "CTRL+G", "ENTER", "CTRL+ENTER", "CTRL+Q"] {
+        styled(&row, key, Ink::Plain);
+    }
+    for explanation in ["interrupt", "stop", "steer", "send now", "queue"] {
+        styled(&row, explanation, Ink::Muted);
+    }
+    let row = footer(&data, 80, true, None);
+    styled(&row, "CTRL+C", Ink::Plain);
+    styled(&row, "exit", Ink::Muted);
+}
+
+#[test]
+fn busy_and_recording_keep_permission_interrupt_and_context_first() {
+    let mut data = fixture();
+    data["ptt_recording"] = json!(true);
+    for width in 1..=160 {
+        let row = footer(
+            &data,
+            width,
+            false,
+            Some("ENTER queue · CTRL+ENTER send now"),
+        );
+        assert!(row.width <= width);
+        let text = row.text();
+        if width >= 11 {
+            for part in ["Ask", "REC", "ESC"] {
+                assert!(text.contains(part), "{width} {text}");
+            }
+        }
+        if width >= 18 {
+            assert!(text.contains("CTX 9%"), "{width} {text}");
+        }
+        if width >= 80 {
+            assert!(text.contains("VRAM 31%"), "{width} {text}");
+        }
+        assert!(!text.contains('…'), "{width} {text}");
+    }
+}
+
+#[test]
+fn threshold_colours_cover_only_the_reading_in_footer_and_status() {
+    for (pct, ink) in [
+        (79, Ink::Muted),
+        (80, Ink::Warn),
+        (99, Ink::Warn),
+        (100, Ink::Error),
+    ] {
+        let data = json!({"mode":"ask","context_pct":pct,"resources":{"cpu":pct,"ram":{"used_gb":pct,"total_gb":100,"percent":pct},"gpu":null,"vram":101}});
+        let row = footer(&data, 120, false, None);
+        let text = row.text();
+        assert!(!text.contains("GPU") && !text.contains("VRAM"));
+        for label in ["CTX", "CPU", "RAM"] {
+            styled(&row, label, Ink::Plain);
+        }
+        let full = format!("{pct}/100 GB ({pct}%)");
+        styled(&row, &full, ink);
+        assert_eq!(
+            row.spans
+                .iter()
+                .filter(|s| s.text == format!("{pct}%") && s.ink == ink)
+                .count(),
+            2
+        );
+        let status = panel(&data, 0, 80);
+        let ram = status.iter().find(|r| r.text().contains(&full)).unwrap();
+        styled(ram, &full, ink);
+        styled(ram, "RAM", Ink::Muted);
+    }
+}
+
+#[test]
+fn status_aligns_pairs_stacks_paths_and_reports_service_state() {
+    let mut data = json!({"session_id":"s-12","title":"Example","time_format":"24h","folder":"work/long-parent-folder/資料/project","spotify_linked":false});
+    let rows = panel(&data, 0, 31);
+    let lines = rows.iter().map(Row::text).collect::<Vec<_>>();
+    let column = |s: &str| lines.iter().find_map(|l| l.find(s)).unwrap();
+    for value in ["Example", "24h", "Disconnected"] {
+        assert_eq!(column(value), column("s-12"));
+    }
+    assert!(lines.iter().any(|l| l.trim() == "Project"), "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .map(|s| s.trim())
+            .collect::<String>()
+            .contains("work/long-parent-folder/資料/project")
+    );
+    for (state, label) in [(json!(true), "Connected"), (Value::Null, "Unknown")] {
+        data["spotify_linked"] = state;
+        assert!(
+            panel(&data, 0, 40)
+                .iter()
+                .any(|r| r.text().contains("Spotify") && r.text().contains(label))
+        );
+    }
+}
+
+fn usage() -> Value {
+    json!({"usage":{"tier":"T1","paused":true,
+        "five_hours":{"used":1,"limit":1000000,"resets_at":1800000000.5},
+        "week":{"used":8000000,"limit":10000000,"resets":1800000000},
+        "upload":{"used":1000,"limit":1000000},"download":{"used":1000000000,"limit":null}}})
+}
+
+#[test]
+fn fractional_usage_and_decimal_units_fit_without_orphaned_tokens() {
+    let rows = panel(&usage(), 2, 31);
+    let lines = rows.iter().map(Row::text).collect::<Vec<_>>();
+    assert!(rows.iter().all(|r| r.width <= 31));
+    let text = lines.join("\n");
+    for part in [
+        "Paused",
+        "▏",
+        "<1% used",
+        "80% used",
+        "1.0 KB",
+        "1.0 MB",
+        "1.00 GB",
+        "Unlimited",
+    ] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+    assert_eq!(text.matches("Resets").count(), 2, "{text}");
+    assert!(!lines.iter().any(|l| l.trim() == "tokens"));
+    let mut plain = usage();
+    plain["plain"] = json!(true);
+    let text = panel(&plain, 2, 80)
+        .iter()
+        .map(Row::text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!text.contains(['█', '░', '▏']) && text.contains("80% used"));
+}
+
+#[test]
+fn missing_and_invalid_usage_are_distinct_from_unlimited() {
+    let data = json!({"usage":{"week":{"used":2,"limit":"oops"},"download":{"used":7,"limit":0}}});
+    let text = panel(&data, 2, 40)
+        .iter()
+        .map(Row::text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(text.matches("Unavailable").count(), 2, "{text}");
+    assert_eq!(text.matches("Unlimited").count(), 1);
+    assert!(text.contains("Hourly transfers"));
+    assert!(!text.contains("Uploads"));
+}
+
+#[test]
+fn short_usage_view_starts_with_a_labeled_metric() {
+    let mut config = crate::menu::Config::new(2);
+    let page = config.draw(&usage(), 40, 3);
+    assert!(
+        page.iter().any(|row| row.text().contains("Five hours")
+            && (row.text().contains('%') || row.text().contains("tokens"))),
+        "{page:?}"
+    );
+}
+
+#[test]
+fn active_controls_do_not_disappear_as_the_terminal_grows() {
+    let data = fixture();
+    let mut shown = vec![];
+    for width in 1..=150 {
+        let text = footer(
+            &data,
+            width,
+            false,
+            Some("ENTER steer · CTRL+ENTER send now · CTRL+Q queue"),
+        )
+        .text();
+        for key in ["ESC", "ENTER steer", "CTRL+ENTER send now", "CTRL+Q queue"] {
+            if text.contains(key) && !shown.contains(&key) {
+                shown.push(key);
+            }
+        }
+        for key in &shown {
+            assert!(text.contains(key), "{key} vanished at {width} in {text}");
+        }
+        if width >= 27 {
+            assert!(
+                text.contains("ENTER steer") && text.contains("CTX 9%"),
+                "{text}"
+            );
+        }
+    }
+    assert_eq!(shown.len(), 4);
+}
+
+#[test]
+fn percentage_changes_use_spare_padding_to_keep_meter_columns_steady() {
+    let mut data = fixture();
+    let initial = footer(&data, 80, false, None).text();
+    for pct in [10, 99, 100] {
+        data["resources"]["gpu"] = json!(pct);
+        let line = footer(&data, 80, false, None).text();
+        for label in ["CTX", "CPU", "RAM", "GPU", "VRAM"] {
+            assert_eq!(
+                initial.find(label),
+                line.find(label),
+                "{initial:?} {line:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn usage_offset_counts_complete_metrics_and_keeps_each_label_visible() {
+    let data = usage();
+    for w in [31, 40, 80] {
+        for (index, label) in ["Five hours", "Weekly", "Uploads", "Downloads"]
+            .into_iter()
+            .enumerate()
+        {
+            for height in 1..=14 {
+                let (rows, visible, total) = usage_page(&data, w, height, index);
+                assert!(rows.len() <= height && rows.iter().all(|r| r.width <= w));
+                assert_eq!(total, 4);
+                let lines = rows.iter().map(Row::text).collect::<Vec<_>>();
+                let text = lines.join("\n");
+                assert!(text.contains(label), "{text}");
+                assert_eq!(
+                    visible,
+                    ["Five hours", "Weekly", "Uploads", "Downloads"]
+                        .iter()
+                        .filter(|s| text.contains(**s))
+                        .count()
+                );
+                assert!(!lines.iter().any(|s| s.trim() == "tokens"));
+                if index >= 2 {
+                    assert!(!text.contains("Token usage"), "{text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn footer_stays_in_bounds_with_wide_voice_and_mode_indicators() {
+    for &(mode, ..) in &MODES {
+        let data = json!({"mode":mode,"context_pct":100,"resources":{"cpu":100,"ram":{"used_gb":2,"total_gb":2,"percent":100}},"shell_allowed":true,"voice":"音声","branch":"資料","folder":"作業","ci":"passing","tests":"25 passed"});
+        for width in 1..160 {
+            for (exit, busy) in [(false, None), (true, None), (false, Some("12s · step 2"))] {
+                let row = footer(&data, width, exit, busy);
+                assert_eq!(row.width, cells(&row.text()));
+                assert!(row.width <= width, "{width} {:?}", row.text());
+                if mode == "read_only" {
+                    assert!(!row.text().contains("SHIFT+TAB"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn compact_usage_aligns_amounts_and_uses_one_bar_scale() {
+    let rows = usage_page(&usage(), 31, 14, 0).0;
+    let lines = rows.iter().map(Row::text).collect::<Vec<_>>();
+    let column = |s: &str| {
+        lines
+            .iter()
+            .find_map(|l| l.find(s).map(|p| cells(&l[..p])))
+            .unwrap()
+    };
+    for amount in ["8.00M /", "1.0 KB /", "1.00 GB"] {
+        assert_eq!(column(amount), column("1 /"), "{lines:?}");
+    }
+    assert_eq!(column("80%"), column("<1%"));
+    assert!(lines.iter().any(|l| l.contains("T1")), "{lines:?}");
+    let weekly = rows.iter().find(|r| r.text().contains("80%")).unwrap();
+    styled(weekly, "80%", Ink::Warn);
+    styled(weekly, "used", Ink::Muted);
+    styled(weekly, "Weekly", Ink::Bold);
+}
+
+#[test]
+fn usage_full_percent_and_minimum_nonzero_fill_match_the_reference() {
+    let data =
+        json!({"usage":{"five_hours":{"used":1,"limit":1},"week":{"used":1,"limit":999999999}}});
+    let (rows, visible, total) = usage_page(&data, 80, 20, 0);
+    assert_eq!((visible, total), (2, 2));
+    let full = rows.iter().find(|r| r.text().contains("100%")).unwrap();
+    styled(full, "100%", Ink::Error);
+    assert!(!full.text().contains('░'));
+    let tiny = rows.iter().find(|r| r.text().contains("<1%")).unwrap();
+    styled(tiny, "<1%", Ink::Plain);
+    assert_eq!(tiny.text().matches('▏').count(), 1);
+    assert!(!tiny.text().contains('█'));
+}

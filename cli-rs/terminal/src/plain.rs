@@ -218,6 +218,10 @@ pub(crate) fn run(
                     app.act(pick(&event, &mut reader, &mut out, interactive)?);
                 }
                 "status" => {
+                    if event["background"] == true {
+                        app.receive(event);
+                        continue;
+                    }
                     started |= event["busy"] == true;
                     // A previous slash command can leave an idle notification
                     // in the channel. Never consume it as the next report.
@@ -305,6 +309,17 @@ pub(crate) fn run(
                     let answer = if text.is_empty() { &partial } else { text };
                     if !answer.is_empty() {
                         writeln!(out, "Jarvis > {}", clean(answer))?;
+                    }
+                    if event["cancelled"] == true {
+                        writeln!(
+                            out,
+                            "{}",
+                            if answer.is_empty() {
+                                "Cancelled."
+                            } else {
+                                "Interrupted · partial reply"
+                            }
+                        )?;
                     }
                     break;
                 }
