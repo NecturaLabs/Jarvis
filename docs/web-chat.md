@@ -362,10 +362,9 @@ reached through a tunnel on its own HTTPS name under the same site (for example 
 chat.example.com and the backend at chat-api.example.com). Then the sign-in cookie keeps
 working across both names. Build the page with
 `python3 tools/webchat_site.py --api <backend origin> --page <page origin> --out <folder>`.
-The CLI & ACP page also offers a pinned Cargo build of the experimental
-Rust client. It installs as `jarvis-rs` alongside Python. The page uses its
-configured gateway for the sign-in example. Update the pinned revision in
-`webchat-ui/src/components/InstallClient.tsx` when changing the preview build.
+The CLI & ACP page offers the pinned Cargo build of the Rust client (`jarvis-rs`)
+and uses the site's configured gateway for the sign-in command. Update the pinned
+revision in `webchat-ui/src/components/InstallClient.tsx` when changing the build.
 
 Netlify supplies the public page origin automatically. The client shows `b` followed by the release commit count.
 Use a full checkout or set `JARVIS_BUILD_NUMBER` to the result of
