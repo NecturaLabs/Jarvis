@@ -150,23 +150,6 @@ impl Draft {
             Body::Paste(s.into()),
         );
     }
-    pub fn combine<'a>(parts: impl Iterator<Item = &'a Draft>, serial: &mut usize) -> Self {
-        let mut joined = Self::default();
-        let mut collapsed = false;
-        let body = parts
-            .map(|d| {
-                collapsed |= !d.markers.is_empty();
-                d.expand()
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        if collapsed || large(&body) {
-            joined.collapse(body, serial);
-        } else {
-            joined.insert(&body);
-        }
-        joined
-    }
     pub fn attach(
         &mut self,
         source: Value,

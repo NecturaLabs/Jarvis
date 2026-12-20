@@ -72,10 +72,10 @@ describe("the working line", () => {
     expect(renderToStaticMarkup(<RunStatus live={live()} stepRunning />)).toContain("Working");
   });
 
-  test("a short run says it is thinking, and stays quiet while a step runs", () => {
+  test("a short run stays visible while a step runs", () => {
     const fresh = live({ startedAt: Date.now() });
     expect(renderToStaticMarkup(<RunStatus live={fresh} stepRunning={false} />)).toContain("Thinking…");
-    expect(renderToStaticMarkup(<RunStatus live={fresh} stepRunning />)).toBe("");
+    expect(renderToStaticMarkup(<RunStatus live={fresh} stepRunning />)).toContain("Running a tool");
   });
 
   test("while it compacts, it says so, even while a step runs in a short run", () => {

@@ -8,29 +8,30 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The terminal and Web show progress while Jarvis checks the answer. Discarded
+  drafts stay out of speech, saved partial replies, replay and terminal scrollback.
+- Send now prioritizes one queued message. Stop advances the queue after cancellation.
+  Web lets you edit, remove or prioritize a steer until the worker takes it, and
+  preserves its identity if it has to wait for the next turn.
+- Queue a focused compaction or interrupt the current turn to compact first. On Web,
+  use the context window or Chat options. The summary stays on the server, and a
+  late summary cannot overwrite a changed chat.
+- Web groups file reads and shows elapsed time. Typing switches Stop to Send,
+  which uses your Steer or Queue preference. On phones, tap the waiting count
+  to manage messages and open Chat options for thinking effort and follow-up preferences.
+- The terminal shows the current phase, elapsed time, tool calls and available
+  token estimates above the input. The footer shows how to complete partial commands.
+  Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact`
+  and Ctrl+Enter interrupts and compacts first. Resource readings have equal gaps.
+  Unlimited T0 windows show a standard empty bar when space permits.
 - On Linux, Send now can keep an isolated, preauthorized Python unit test
   running. Stop it separately in the terminal. A changed project leaves
   the result unverified.
-
 - Local actions release audit, trust and recovery locks as soon as each write
   finishes. Starting another process no longer prolongs those locks.
-
-- Web lets you edit, remove or prioritize a pending steer until the worker takes it.
-
-- Web preserves each steer’s identity if it has to wait for the next turn.
-  The summary used for compaction stays on the server.
-
 - Terminal, one-shot and editor sessions distinguish search, listing and file cursors.
-  Three inspection batches without new evidence now lead to a report of findings and gaps.
+  Three inspection batches without new evidence lead to a report of findings and gaps.
   Editor read receipts show the same source numbers as the answer.
-
-- Send now prioritizes one queued message. Stop advances the queue after cancellation.
-  You can queue a focused compaction or interrupt the current turn to compact first.
-  A late summary cannot overwrite a changed Web chat.
-
-- The terminal and Web show activity while Jarvis checks the answer. A tool call or
-  correction can no longer leave a draft in Web speech, saved partial replies or replay.
-
 - Jarvis Web and the Rust CLI share `/compact [focus]` to fold earlier turns into a
   structured summary (goals, decisions, files, errors and fixes, next steps) without removing
   visible turns, carrying active tasks and touched files forward. The CLI adds a per-session

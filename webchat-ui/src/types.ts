@@ -6,12 +6,14 @@ export type EffortLevel = "none" | "low" | "medium" | "high";
 
 /** Words typed into a running reply: shown in its request until the request takes them. */
 export interface SteerNote {
+  id?: string;
   text: string;
   taken: boolean;
 }
 
 /** A message waiting on the server to be sent once its chat's reply finishes. */
 export interface QueueItem {
+  kind?: "compact" | "steer";
   id: string;
   text: string;
 }
@@ -200,6 +202,7 @@ export interface ChatMessage {
 export type SiteReceipt = Pick<SiteItem, "url" | "visibility" | "revision">;
 
 export interface ChatDetail {
+  steers?: QueueItem[];
   id: string;
   title: string;
   effort?: EffortLevel;
@@ -443,16 +446,22 @@ export interface AccessData {
 }
 
 export interface StreamEvent {
+  accepted?: boolean;
+  phase?: string;
+  compacted?: boolean;
+  reason?: string;
   recovered?: boolean;
   type:
     | "queued"
     | "waiting"
     | "started"
     | "step"
+    | "progress"
     | "draft"
     | "text"
     | "audio"
     | "done"
+    | "steers"
     | "steered"
     | "stopped"
     | "error"
@@ -478,7 +487,7 @@ export interface StreamEvent {
   title_pending?: boolean;
   error?: string;
   reattach?: boolean;
-  kind?: "tool" | "tool_done" | "tool_detail" | "thought" | "progress" | "status";
+  kind?: "compact" | "tool" | "tool_done" | "tool_detail" | "thought" | "progress" | "status";
   step_id?: number;
   action?: string;
   outcome?: StepStatus;

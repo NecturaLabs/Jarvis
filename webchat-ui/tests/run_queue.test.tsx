@@ -15,7 +15,7 @@ describe("the composer's queue", () => {
     expect(html).toContain("Your next messages");
     expect(html).toContain("Sends when Jarvis finishes");
     expect(html).not.toContain("working");
-    expect(html).toContain("Steer now");
+    expect(html).toContain("Send now");
   });
 
   test("the other chat's title in the queue's line is cut with an ellipsis, whole in a tooltip", () => {
@@ -69,7 +69,7 @@ describe("the composer's queue", () => {
       <FollowUpQueue queue={held} pendingSteers={[]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
     );
     expect(html).not.toContain("Paused");
-    expect(html).toContain("Steer now");
+    expect(html).toContain("Send now");
   });
 
   test("a held queue stays paused while another chat runs, and offers no send until it is over", () => {
@@ -175,4 +175,25 @@ describe("a run in another chat", () => {
     );
     expect(html).toContain(">another chat</a>");
   });
+});
+
+test("a phone keeps the queue controls behind a count until requested", () => {
+  const html = renderToStaticMarkup(
+    <FollowUpQueue queue={queue} pendingSteers={[]} busy compact onSend={noop} onEdit={noop} onRemove={noop} />,
+  );
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).toContain("2 waiting");
+  expect(html).not.toContain("lucide-chevron");
+  expect(html).not.toContain('data-queue-action="send"');
+});
+
+test("identified steers have the same controls but show their earlier delivery", () => {
+  const view = { items: [{ id: "s1", text: "Check dates", kind: "steer" as const }], held: false };
+  const html = renderToStaticMarkup(
+    <FollowUpQueue queue={view} pendingSteers={[]} busy onSend={noop} onEdit={noop} onRemove={noop} />,
+  );
+  expect(html).toContain("Joins at the next step");
+  expect(html).not.toContain("Sends when Jarvis finishes");
+  expect(html).toContain('data-queue-row="s1"');
+  for (const action of ["send", "edit", "remove"]) expect(html).toContain(`data-queue-action="${action}"`);
 });

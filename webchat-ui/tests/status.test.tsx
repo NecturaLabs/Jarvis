@@ -15,7 +15,7 @@ test("availability separates queue, capacity, model start and lost service", () 
 
 test("context shows its estimate, exact counts and remaining tokens without negative space", () => {
   const html = renderToStaticMarkup(<ContextDisclosure state={{used: 102,window:100,estimated:true,turns:2}}
-    busy={false} onNewChat={() => {}} />);
+    busy={false} onNewChat={() => {}} onCompact={() => {}} />);
   expect(html).toContain("100%");
   expect(html).toContain("Estimated");
   expect(html).toContain("Remaining");
@@ -26,4 +26,15 @@ test("context shows its estimate, exact counts and remaining tokens without nega
 test("an unloaded model cannot answer even if the server responds", () => {
   expect(serviceLabel({ model: { reachable: true, state: "unloaded" },
     line: { running: 0, waiting: 0, slots: 2 } })).toBe("Unavailable");
+});
+
+test("the context window pairs manual compaction with New chat", () => {
+  for (const busy of [true, false]) {
+    const html = renderToStaticMarkup(<ContextDisclosure
+      state={{ used: 3600, window: 10000, estimated: false, turns: 2 }}
+      busy={busy} onNewChat={() => {}} onCompact={() => {}} />);
+    expect(html).toContain(busy ? "Interrupt and compact" : ">Compact<");
+    expect(html).toContain("New chat");
+    expect(html).not.toContain("<details");
+  }
 });

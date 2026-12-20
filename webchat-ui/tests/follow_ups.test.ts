@@ -49,3 +49,12 @@ describe("thinking effort", () => {
     expect(isEffortLevel("auto")).toBe(false);
   });
 });
+
+test("replayed steer IDs replace optimistic notes without losing accepted words", async () => {
+  const { pendingSteers } = await import("../src/lib/followUps");
+  const taken = { id: "s0", text: "kept", taken: true };
+  const items = [{ id: "s1", text: "same" }, { id: "s2", text: "same" }];
+  const first = pendingSteers([taken, { text: "same", taken: false }], items);
+  expect(first.map(s => s.id)).toEqual(["s0", "s1", "s2"]);
+  expect(pendingSteers(first, items.slice(1))).toEqual([taken, { ...items[1], taken: false }]);
+});

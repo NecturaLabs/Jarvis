@@ -1,3 +1,5 @@
+#[path = "pending.rs"]
+mod pending;
 use crate::{
     draft::{Draft, large, media_path},
     field,
@@ -187,7 +189,7 @@ fn help_entries(data: &Value) -> Vec<(String, String)> {
     lines.push(("ENTER".into(), field(data, "while_working").into()));
     lines.push((
         "CTRL+S / CTRL+Q".into(),
-        "Steer or queue · ↑ edits a pending message".into(),
+        "Steer or queue · Ctrl+P manages waiting items".into(),
     ));
     lines.push((
         "CTRL+ENTER".into(),
@@ -258,7 +260,9 @@ pub(crate) struct Busy {
     pub changed: Instant,
     pub cancelled: bool,
     pub chars: usize,
+    estimated_tokens: Option<u64>,
     pub steps: usize,
+    pub phase: &'static str,
     first: Option<Instant>,
 }
 impl Busy {
@@ -268,7 +272,9 @@ impl Busy {
             changed: Instant::now(),
             cancelled: false,
             chars: 0,
+            estimated_tokens: None,
             steps: 0,
+            phase: "Thinking",
             first: None,
         }
     }
@@ -284,10 +290,17 @@ impl Busy {
             parts.push(format!("no update for {}", format_elapsed(quiet)));
         }
         if self.steps > 0 {
-            parts.push(format!("step {}", self.steps));
+            parts.push(format!(
+                "{} call{}",
+                self.steps,
+                if self.steps == 1 { "" } else { "s" }
+            ));
         }
-        if self.chars > 0 {
-            parts.push(format!("~{} tokens", self.chars.div_ceil(4)));
+        let tokens = self
+            .estimated_tokens
+            .unwrap_or(self.chars.div_ceil(4) as u64);
+        if tokens > 0 {
+            parts.push(format!("~{tokens} tokens"));
         }
         if quiet < 10
             && let Some(rate) = self.rate()
@@ -315,7 +328,7 @@ pub(crate) struct App {
     pub selected: usize,
     pub pointer: crate::view::Pointer,
     pub frame_id: u64,
-    pending: Vec<(String, Draft)>,
+    pending: pending::Queue,
     tx: Sender<Value>,
     pastes: usize,
     media: usize,
@@ -351,7 +364,7 @@ impl App {
             selected: 0,
             pointer: crate::view::Pointer::default(),
             frame_id: 0,
-            pending: vec![],
+            pending: pending::Queue::default(),
             tx,
             pastes: 0,
             media: 0,
@@ -426,7 +439,15 @@ impl App {
         if matches!(kind, "error" | "notice" | "answer") || event["busy"] == false {
             self.model_config = None;
         }
+        if kind != "status"
+            && event["session_id"].is_string()
+            && event["session_id"] != self.data["session_id"]
+        {
+            return;
+        }
         match kind {
+            "job" => self.job(&event),
+            "pending" => self.snapshot(&event),
             "exit" => self.done = true,
             "status" => {
                 if let Some(saved) = event["setting_saved"].as_str() {
@@ -441,7 +462,9 @@ impl App {
                     && event["session_id"] != self.data["session_id"];
                 if replace || new_id {
                     self.history.load(&event["history"]);
-                    self.pending.clear();
+                    if new_id {
+                        self.clear_pending();
+                    }
                     if self.renaming {
                         self.renaming = false;
                         self.draft = Draft::default();
@@ -517,9 +540,13 @@ impl App {
                     self.pointer = Default::default();
                 }
             }
-            "delta" => {
+            "delta"
+                if event["accepted"] == true
+                    && !self.busy.as_ref().is_some_and(|b| b.cancelled) =>
+            {
                 let b = self.begin();
                 b.changed = Instant::now();
+                b.phase = "Replying";
                 b.first.get_or_insert(b.changed);
                 b.chars += text.chars().count();
                 self.history.delta(text);
@@ -546,14 +573,38 @@ impl App {
                     self.history.push(Role::Info, &format!("{marker} {task}"));
                 }
             }
-            "progress" => {
-                self.begin().changed = Instant::now();
-                self.history.push(Role::Progress, text);
+            "progress" | "tool_start" => {
+                let b = self.begin();
+                b.changed = Instant::now();
+                if let Some(tokens) = event["estimated_tokens"].as_u64() {
+                    b.estimated_tokens = Some(tokens);
+                } else if event["phase"] == "generating" {
+                    b.estimated_tokens = None;
+                    b.first = None;
+                    b.chars = 0;
+                }
+                b.phase = match field(&event, "phase") {
+                    "checking" => "Checking the answer",
+                    "compacting" => "Compacting",
+                    "stopping" => "Stopping",
+                    "generating" => "Thinking",
+                    _ if kind == "tool_start" || event["phase"] == "tool" => {
+                        match field(&event, "name") {
+                            "read_file" => "Reading files",
+                            "search_files" => "Searching files",
+                            "list_files" => "Looking through folders",
+                            _ => "Running a tool",
+                        }
+                    }
+                    _ => "Working",
+                };
             }
+            "compacted" => self.history.compacted(field(&event, "summary")),
             "tool" => {
                 let b = self.begin();
                 b.changed = Instant::now();
                 b.steps += 1;
+                b.phase = "Working";
                 if self.history.steps_full() {
                     self.close_steps();
                 }
@@ -611,8 +662,12 @@ impl App {
                 self.edited();
             }
             "accepted" => {
-                if let Some(i) = self.pending.iter().position(|(_, d)| d.expand() == text) {
-                    let (_, draft) = self.pending.remove(i);
+                if let Some(i) = self.pending.items.iter().position(|p| {
+                    event["id"]
+                        .as_str()
+                        .map_or_else(|| p.draft.expand() == text, |id| p.id == id)
+                }) {
+                    let draft = self.pending.items.remove(i).draft;
                     let shown = masked(text);
                     let label = if shown == text {
                         draft.text.trim()
@@ -696,7 +751,7 @@ impl App {
     fn suggest(&mut self) {
         self.suggestions.clear();
         self.selected = 0;
-        if self.dismissed || self.busy.is_some() || self.renaming {
+        if self.dismissed || self.editing() || self.renaming {
             return;
         }
         self.token = self.draft.token();
@@ -713,7 +768,10 @@ impl App {
                 .collect();
             self.suggestions
                 .sort_by_key(|(name, _)| !name.starts_with(&needle));
-        } else if self.data["trusted"] != false && !field(&self.data, "folder").is_empty() {
+        } else if self.busy.is_none()
+            && self.data["trusted"] != false
+            && !field(&self.data, "folder").is_empty()
+        {
             self.tasks.complete(field(&self.data, "folder"));
             self.suggestions = self
                 .tasks
@@ -780,13 +838,10 @@ impl App {
             Action::Step(i) => self.history.step(i),
             Action::Submit(cmd) => {
                 if self.busy.is_some() {
-                    if cmd.split_whitespace().next() == Some("/compact") {
-                        self.say("Wait for the current request to finish before compacting.");
-                    } else if busy_slash_kind(&cmd) == BusySlash::QueueAfterTurn {
+                    if busy_slash_kind(&cmd) == BusySlash::QueueAfterTurn {
                         let mut queued = Draft::default();
                         queued.insert(&cmd);
-                        self.send(json!({"type":"queue","text":cmd}));
-                        self.pending.push(("queue".into(), queued));
+                        self.enqueue(queued, "queue", false);
                         self.say(&format!("Queued {cmd} for after this turn."));
                     } else {
                         self.send(json!({"type":"busy_slash","text":cmd}));
@@ -896,8 +951,10 @@ impl App {
             }
             "/exit" => self.quit(),
             _ => {
-                if !slash || text.split_whitespace().next() == Some("/compact") {
+                if !slash {
                     self.begin();
+                } else if text.split_whitespace().next() == Some("/compact") {
+                    self.begin().phase = "Compacting";
                 }
                 let mut event = draft.message("submit");
                 event["text"] = json!(text);
@@ -933,10 +990,6 @@ impl App {
             }
             text = format!("/rename {title}");
         }
-        if text.split_whitespace().next() == Some("/compact") {
-            self.say("Wait for the current request to finish before compacting.");
-            return true;
-        }
         match busy_slash_kind(&text) {
             BusySlash::QueueAfterTurn => {
                 if self.busy.as_ref().is_none_or(|b| b.cancelled) {
@@ -944,8 +997,7 @@ impl App {
                 }
                 let draft = std::mem::take(&mut self.draft);
                 self.edited();
-                self.send(json!({"type":"queue","text":text}));
-                self.pending.push(("queue".into(), draft));
+                self.enqueue(draft, "queue", false);
                 true
             }
             BusySlash::ImmediateUi | BusySlash::ImmediateWorker | BusySlash::Unknown => {
@@ -1004,59 +1056,39 @@ impl App {
         if self.busy.as_ref().is_none_or(|b| b.cancelled) {
             return;
         }
-        let include = self.can_follow();
-        if kind == "interrupt" {
-            if self.pending.is_empty() && !include {
-                return;
-            }
-            let combined = Draft::combine(
-                self.pending
-                    .iter()
-                    .map(|(_, d)| d)
-                    .chain(include.then_some(&self.draft)),
-                &mut self.pastes,
-            );
-            self.pending.clear();
-            self.send(json!({"type":"interrupt","text":combined.expand(),"includes_pending":true}));
-            self.pending.push((kind.into(), combined));
-            self.begin().cancelled = true;
-        } else if include {
-            let front = kind == "steer" && self.history.streaming();
-            let kind = if front { "queue" } else { kind };
-            let mut event = self.draft.message(kind);
-            if front {
-                event["front"] = json!(true);
-            }
-            self.send(event);
-            let pending = (kind.to_owned(), self.draft.clone());
-            if front {
-                self.pending.insert(0, pending);
-            } else if kind == "steer" {
-                let idx = self.pending.partition_point(|(k, _)| k == "steer");
-                self.pending.insert(idx, pending);
-            } else {
-                self.pending.push(pending);
-            }
-        } else {
-            return;
-        }
-        if include {
-            self.draft = Draft::default();
+        let now = kind == "interrupt";
+        if now
+            && self.draft.expand().split_whitespace().next() == Some("/compact")
+            && !self.draft.has_media()
+        {
+            let draft = std::mem::take(&mut self.draft);
+            self.enqueue(draft, "interrupt_compact", true);
             self.edited();
+        } else if self.can_follow() {
+            let front = kind == "steer" && self.history.streaming();
+            let route = if front || now { "queue" } else { kind };
+            let draft = std::mem::take(&mut self.draft);
+            let id = self.enqueue(draft, route, front);
+            if now {
+                self.prioritize(&id);
+            }
+            self.edited();
+        } else if now
+            && self.draft.text.is_empty()
+            && let Some(item) = self.pending.items.first()
+        {
+            self.prioritize(&item.id.clone());
         }
     }
     pub fn follow_label(&self) -> String {
         if self.draft.has_media() {
             return "Attachment draft · send when idle".into();
         }
-        if let Some((_, d)) = self.pending.iter().rfind(|(kind, _)| kind == "steer") {
-            return format!("Steering · {}", masked(&d.text));
-        }
-        if let Some((_, d)) = self.pending.first() {
-            return format!("Queued {} · {}", self.pending.len(), masked(&d.text));
+        if self.editing() {
+            return "Enter save · Esc cancel".into();
         }
         if self.draft.text.is_empty() {
-            return self.busy.as_ref().map(Busy::details).unwrap_or_default();
+            return String::new();
         }
         if credential(&self.draft.expand()) {
             return "Keep passwords out of chat".into();
@@ -1064,8 +1096,15 @@ impl App {
         if !self.can_follow() {
             let expanded = self.draft.expand();
             if expanded.starts_with('/') {
+                if self
+                    .suggestions
+                    .get(self.selected)
+                    .is_some_and(|s| s.0 != expanded)
+                {
+                    return "Tab complete · Esc dismiss".into();
+                }
                 if expanded.split_whitespace().next() == Some("/compact") {
-                    return "Wait for the current request to finish".into();
+                    return "Enter queue · Ctrl+Enter interrupt and compact".into();
                 }
                 return match busy_slash_kind(&expanded) {
                     BusySlash::QueueAfterTurn => "ENTER queue after turn".into(),
@@ -1090,16 +1129,17 @@ impl App {
             return;
         }
         self.pointer = Default::default();
-        if !down && self.draft.text.is_empty() && !self.pending.is_empty() {
+        if self.editing() {
+            return;
+        }
+        if !down && self.draft.text.is_empty() && !self.pending.items.is_empty() {
             let i = self
                 .pending
+                .items
                 .iter()
-                .rposition(|(kind, _)| kind == "steer")
-                .unwrap_or(self.pending.len() - 1);
-            let (kind, draft) = self.pending.remove(i);
-            self.send(json!({"type":"recall","kind":kind,"text":draft.expand()}));
-            self.draft = draft;
-            self.edited();
+                .rposition(|p| p.steer)
+                .unwrap_or(self.pending.items.len() - 1);
+            self.edit_pending(i);
         } else if self.busy.is_none() {
             self.recall.browse(&mut self.draft, down);
             // Keep Up/Down for recall, even when the recalled text is a slash command.
@@ -1134,6 +1174,9 @@ impl App {
             {
                 self.quit();
             }
+            return;
+        }
+        if !self.renaming && self.queue_key(key) {
             return;
         }
         let mods = key.modifiers;
@@ -1203,7 +1246,10 @@ impl App {
                 return;
             }
             K::Esc => {
-                if busy {
+                if !self.suggestions.is_empty() {
+                    self.dismissed = true;
+                    self.suggestions.clear();
+                } else if busy {
                     self.cancel();
                 } else if self.data["ptt_recording"] == true {
                     self.send(json!({"type":"cancel"}));

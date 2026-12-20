@@ -133,13 +133,16 @@ impl App {
             }
         };
         let room = capacity.saturating_sub(menu_rows.len());
-        let thinking =
-            !trust && self.busy.is_some() && !self.history.streaming() && !panel && room > 0;
-        let gap = usize::from(thinking && room > 2 && !self.history.steps.is_empty());
+        let thinking = !trust && self.busy.is_some() && !panel && room > 0;
+        let queue = if panel || trust {
+            vec![]
+        } else {
+            self.queue_rows(w, room - usize::from(thinking))
+        };
         let history_height = if trust {
             0
         } else {
-            room - usize::from(thinking) - gap
+            room - usize::from(thinking) - queue.len()
         };
         let mut page = self
             .history
@@ -173,21 +176,24 @@ impl App {
         }
         let history = rows.len()..rows.len() + page.rows.len();
         rows.extend(page.rows);
-        if gap > 0 {
-            rows.push(Row::default());
-        }
+        rows.resize(top + history_height, Row::default());
+        rows.extend(queue);
         if thinking && let Some(b) = &self.busy {
-            let frame = (b.start.elapsed().as_millis() / 100 % 8) as usize;
-            let icon = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"][frame];
-            let phase = if b.cancelled {
-                "Cancelling"
-            } else {
-                "Thinking"
-            };
-            rows.push(Row::new(
-                &fit(&format!("{icon} {phase}  {}", b.details()), w),
-                Ink::Muted,
-            ));
+            let tick = (b.start.elapsed().as_millis() / 160 % 8) as usize;
+            let icon =
+                if self.data["reduce_motion"] == true || std::env::var_os("NO_COLOR").is_some() {
+                    "·"
+                } else {
+                    ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"][tick]
+                };
+            let phase = if b.cancelled { "Stopping" } else { b.phase };
+            let mut line = Row::new(&fit(&format!("{icon} {phase}"), w), Ink::Cyan);
+            let mut details = format!("  {}", b.details());
+            if b.steps > 1 && b.start.elapsed().as_secs() % 30 >= 20 && w >= 72 {
+                details.push_str("  ·  Ctrl+O for details");
+            }
+            line.push(&fit(&details, w - line.width), Ink::Muted);
+            rows.push(line);
         }
         if trust && !panel && room > 0 {
             rows.push(Row::new(&fit("Opening session…", w), Ink::Muted));

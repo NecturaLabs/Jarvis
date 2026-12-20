@@ -67,7 +67,7 @@ import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError
 import { normalizeTodos } from "@/lib/todos";
 import { createThrottle, openedContext } from "@/lib/contextMeter";
 import { streamRun } from "@/lib/runFollow";
-import { initialRun, meterNow, reduceRun } from "@/lib/runState";
+import { acceptedText, initialRun, meterNow, reduceRun } from "@/lib/runState";
 import { tabTitle, waitingLine, type Unread } from "@/lib/runWords";
 import { addNote, compactionNote, resumedNote } from "@/lib/operationActivity";
 import {
@@ -94,7 +94,7 @@ import { openMic } from "@/lib/micStream";
 import { writeWav } from "@/lib/sound";
 import { useHandsFree } from "@/lib/useHandsFree";
 import type { Voice } from "@/components/VoiceLine";
-import { markSteersTaken, settleSteers } from "@/lib/followUps";
+import { markSteersTaken, pendingSteers, settleSteers } from "@/lib/followUps";
 import {
   EMPTY_QUEUE,
   addAnswer,
@@ -155,6 +155,7 @@ const NO_RUN = /^No run is going on/u;
 
 /** A run going on that this page did not start: followed from its start to show it as it goes. */
 interface AttachedRun {
+  steers?: ChatDetail["steers"];
   chat: string;
   title: string;
   /** When the run began, in Unix seconds. */
@@ -345,6 +346,7 @@ export function App() {
     setRunInfoState(next);
   }, []);
   // What the reply on screen waits for, and the link to the server.
+  const [manualCompact, setManualCompact] = React.useState<{ chat: string; startedAt: number } | null>(null);
   const [liveRun, setLiveRun] = React.useState<LiveRun | null>(null);
   const driverRef = React.useRef<Driver | null>(null);
   const attachRunRef = React.useRef<(chat: ChatDetail) => Promise<void>>(async () => {});
@@ -1238,6 +1240,7 @@ export function App() {
       const nextSubj = next.subject ?? null;
       if (activeSubjectRef.current !== null && nextSubj !== activeSubjectRef.current) {
         sessionEpochRef.current += 1;
+        setManualCompact(null);
         whitelistWrite.current = false;
         setWhitelistData(null);
         setWhitelistRecentLabels({});
@@ -1836,196 +1839,6 @@ export function App() {
     }
   }, [api]);
 
-  const runSlashCommand = React.useCallback(
-    async (raw: string) => {
-      setErrorText("");
-      const parts = raw.trim().split(/\s+/);
-      const head = parts[0].toLowerCase();
-      const arg = (parts[1] || "").toLowerCase();
-      const canonical = SLASH_ALIASES[head] || head;
-      const cmd = slashCommands.find((c) => c.name === canonical);
-      if (!cmd) {
-        setErrorText(`Unknown command ${parts[0]}. Type /help to see available commands.`);
-        return;
-      }
-      if (cmd.name === "/help") {
-        addSystemNote(
-          "Slash commands",
-          "",
-          slashCommands.map((c) => [c.hint ? `${c.name} ${c.hint}` : c.name, c.about]),
-        );
-        return;
-      }
-      if (cmd.name === "/new") { startNewChat(); return; }
-      if (cmd.name === "/files") { changeView("files"); return; }
-      if (cmd.name === "/memory") { changeView("memory"); return; }
-      if (cmd.name === "/settings") { void openSettings(); return; }
-      if (cmd.name === "/connections") { void openConnections(); return; }
-      if (cmd.name === "/whitelist") { changeView("whitelist"); return; }
-      if (cmd.name === "/accessibility") { setA11yOpen(true); return; }
-      if (cmd.name === "/diagnostics") { openDiagnostics(); return; }
-      if (cmd.name === "/image") { document.getElementById("image-input")?.click(); return; }
-      if (cmd.name === "/logout") { void handleLogout(); return; }
-      if (cmd.name === "/speak") {
-        const next = arg === "on" ? true : arg === "off" ? false : !speakReplies;
-        setSpeakPersisted(next);
-        setStatusText(`Spoken replies ${next ? "on" : "off"}.`);
-        return;
-      }
-      if (cmd.name === "/display") {
-        const next =
-          arg === "streamed" || arg === "blocks"
-            ? arg
-            : prefs.responseMode === "streamed"
-              ? "blocks"
-              : "streamed";
-        updatePrefs({ ...prefs, responseMode: next });
-        setStatusText(
-          next === "blocks"
-            ? "Response delivery: Blocks (section by section)."
-            : "Response delivery: Streamed (word by word).",
-        );
-        return;
-      }
-      if (cmd.name === "/theme") {
-        const next = arg === "dark" || arg === "light" || arg === "system" ? arg : nextTheme(prefs.theme);
-        updatePrefs({ ...prefs, theme: next });
-        setStatusText(`Theme: ${next[0].toUpperCase()}${next.slice(1)}.`);
-        return;
-      }
-      if (cmd.name === "/compact") {
-        const targetChat = activeChatIdRef.current;
-        if (requestIdRef.current) {
-          setErrorText("Wait for the current reply to finish before compacting.");
-          return;
-        }
-        if (!targetChat) {
-          addSystemNote("Compaction", "Nothing to compact yet.");
-          return;
-        }
-        const focus = raw.trim().slice(parts[0].length).trim();
-        setStatusText("Summarizing earlier turns…");
-        try {
-          const res = await api("/api/chats/compact", {
-            chat: targetChat,
-            ...(focus ? { focus } : {}),
-          });
-          const data = (await res.json()) as {
-            compacted?: boolean;
-            folded?: number;
-            before?: number;
-            after?: number;
-            reason?: string;
-            context?: ContextState;
-          };
-          if (data.compacted) {
-            chatCacheRef.current.delete(targetChat);
-          }
-          if (activeChatIdRef.current !== targetChat) return;
-          if (data.compacted) {
-            if (data.context?.window) {
-              const nextContext = data.context;
-              setContextState((prev) => ({
-                ...nextContext,
-                estimated: true,
-                ...(prev?.turns !== undefined ? { turns: prev.turns } : {}),
-              }));
-            }
-            const beforeText = typeof data.before === "number" ? numberFormat.format(data.before) : "";
-            const afterText = typeof data.after === "number" ? numberFormat.format(data.after) : "";
-            const detail =
-              beforeText && afterText
-                ? `Summarized ${data.folded ?? 0} earlier turn${data.folded === 1 ? "" : "s"} (~${beforeText} → ~${afterText} tokens).`
-                : "Earlier turns summarized.";
-            addSystemNote("Compaction", detail);
-            setStatusText("Earlier turns summarized.");
-          } else {
-            addSystemNote("Compaction", data.reason || "There is too little older context to compact.");
-            setStatusText("");
-          }
-        } catch (err) {
-          setStatusText("");
-          if (!(err instanceof SessionEndedError)) {
-            setErrorText(failureText(err, "Could not compact this chat. History is unchanged."));
-          }
-        }
-        return;
-      }
-      if (cmd.name === "/context") {
-        if (!contextState?.window) {
-          addSystemNote("Context window", "Context window size is not reported by the model server right now.");
-          return;
-        }
-        const pct = Math.min(100, Math.round((contextState.used / contextState.window) * 100));
-        addSystemNote(
-          "Context window",
-          [
-            `Used: ${contextState.estimated && contextState.used > 0 ? "~" : ""}${numberFormat.format(contextState.used)} / ${numberFormat.format(contextState.window)} tokens (${pct}%)`,
-            `Remaining: ${numberFormat.format(Math.max(0, contextState.window - contextState.used))} tokens`,
-            `Turns in this chat: ${numberFormat.format(contextState.turns || 0)}`,
-          ].join("\n"),
-        );
-        return;
-      }
-      if (cmd.name === "/status") {
-        const fresh = await pollStatus();
-        const derived = deriveStatus(fresh);
-        const lines = [`Service: ${derived.label} (${derived.detail})`];
-        if (fresh?.version) lines.push(`Jarvis version: ${fresh.version}`);
-        if (lastTimings) lines.push(`Last reply: ${describeTimings(lastTimings)}`);
-        addSystemNote("Status", lines.join("\n"));
-        return;
-      }
-      if (cmd.name === "/copy") {
-        const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-        if (!lastAssistant) { setStatusText("No reply to copy yet."); return; }
-        try {
-          await navigator.clipboard.writeText(lastAssistant.content);
-          setStatusText("Copied last reply.");
-        } catch {
-          setErrorText("Couldn’t copy to the clipboard.");
-        }
-        return;
-      }
-      if (cmd.name === "/export") {
-        const realMsgs = messages.filter((m) => m.role === "user" || m.role === "assistant");
-        if (!realMsgs.length) { setStatusText("Nothing to export in this chat yet."); return; }
-        const title = activeChatTitle || "Jarvis Chat";
-        const md = [`# ${title}\n`, ...realMsgs.map((m) => `## ${m.role === "user" ? "You" : assistantName}\n\n${m.content}\n`)];
-        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "chat";
-        const blob = new Blob([md.join("\n")], { type: "text/markdown;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `jarvis-${slug}.md`;
-        a.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setStatusText(`Exported ${a.download}.`);
-      }
-    },
-    [
-      slashCommands,
-      addSystemNote,
-      startNewChat,
-      changeView,
-      openSettings,
-      openConnections,
-      openDiagnostics,
-      handleLogout,
-      profile?.sandbox,
-      speakReplies,
-      setSpeakPersisted,
-      prefs,
-      updatePrefs,
-      contextState,
-      pollStatus,
-      lastTimings,
-      messages,
-      activeChatTitle,
-      assistantName,
-    ],
-  );
-
   /* --- Image Attachments ------------------------------------------------------------- */
 
   const attachFiles = React.useCallback(
@@ -2476,16 +2289,26 @@ export function App() {
     }, 0);
   }, [chats]);
 
+  const applySteers = React.useCallback((driver: Driver | null, items: unknown) => {
+    if (!driver || driverRef.current !== driver || !Array.isArray(items)) return;
+    liveSteersRef.current = pendingSteers(liveSteersRef.current, readQueue({ items }).items);
+    if (driver.chat === activeChatIdRef.current) showSteers(liveSteersRef.current);
+  }, [showSteers]);
+
   /** Read the open chat's queue (and the run it may have started) from the server again. */
   const syncQueue = React.useCallback(async (chat: string) => {
+    const driver = driverRef.current;
+    const epoch = sessionEpochRef.current;
     try {
       const detail = (await (await api(`/api/chat?paged=1&chat=${encodeURIComponent(chat)}`)).json()) as ChatDetail;
+      if (epoch !== sessionEpochRef.current) return;
+      if (driver?.chat === chat) applySteers(driver, detail.steers);
       applyQueue(chat, readQueue(detail.queue));
       if (detail.running && !driverRef.current && activeChatIdRef.current === chat) void attachRunRef.current(detail);
     } catch (err) {
       if (err instanceof NotFoundError) applyQueue(chat, EMPTY_QUEUE);
     }
-  }, [api, applyQueue]);
+  }, [api, applyQueue, applySteers]);
 
   /** A chat the server made for a message that waits for a run elsewhere is the open chat from now on. */
   const adoptChat = React.useCallback((chat: string, words: string) => {
@@ -2528,15 +2351,16 @@ export function App() {
    * Queue words to send after the reply that runs, in `target`'s chat (a new chat when none is known),
    * last or at index `at` (an Undo puts a removed message back where it was).
    */
-  const queueWords = React.useCallback(async (text: string, target: { chat?: string; request?: string | null }, at?: number) => {
+  const queueWords = React.useCallback(async (text: string, target: { chat?: string; request?: string | null }, at?: number, compact?: { interrupt: boolean }) => {
     const draft = activeDraft.current;
     const epoch = sessionEpochRef.current;
-    const speak = Boolean(profile?.speech && (speakReplies || askedAloudRef.current.has(text)));
+    const speak = !compact && Boolean(profile?.speech && (speakReplies || askedAloudRef.current.has(text)));
     const opus = speak && (await playsOpus());
     if (epoch !== sessionEpochRef.current) return;
     try {
       const res = await api("/api/queue/add", {
         ...queueTarget(target),
+        ...(compact ? { kind: "compact", interrupt: compact.interrupt } : {}),
         message: text,
         ...(at !== undefined ? { at } : {}),
         effort,
@@ -2545,13 +2369,18 @@ export function App() {
       const added = addAnswer(await res.json());
       if (!added) throw new Error("Could not queue that message. Try again.");
       if (epoch !== sessionEpochRef.current) return;
-      if (draft === activeDraft.current) takeAdded(added, text);
+      if (draft === activeDraft.current) takeAdded(added, compact ? "" : text);
       else {
         applyQueue(added.chat, added.queue);
         void refreshRunRef.current();
       }
     } catch (err) {
       if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
+      if (compact) {
+        if (!draft.text) restoreWords(draft, text);
+        if (draft === activeDraft.current) setErrorText(failureText(err, "Could not queue compaction.", NO_CONNECTION_WORDS));
+        return;
+      }
       if (draft !== activeDraft.current) return restoreWords(draft, text);
       // The run it was to wait for is over: send it as a message of its own.
       if (target.request && err instanceof Error && NO_RUN.test(err.message)) {
@@ -2583,7 +2412,7 @@ export function App() {
     const sent = steerChainRef.current.then(() => {
       if (epoch !== sessionEpochRef.current) throw new SessionEndedError();
       return api("/api/steer", {
-        request: reqId, message: text, ...(chat ? { chat } : {}),
+        request: reqId, message: text, identified: true, ...(chat ? { chat } : {}),
       });
     });
     steerChainRef.current = sent.then(() => undefined, () => undefined);
@@ -2600,6 +2429,10 @@ export function App() {
       return;
     }
     if (answer.kind === "joined") {
+      if (answer.id && driver === driverRef.current && liveSteersRef.current.includes(note)) {
+        liveSteersRef.current = liveSteersRef.current.map(item => item === note ? { ...item, id: answer.id } : item);
+        showSteers(liveSteersRef.current);
+      }
       if (askedAloudRef.current.delete(text) && driver) driver.aloud = true;
       return;
     }
@@ -2625,6 +2458,207 @@ export function App() {
       showNotice(STEER_QUEUED);
     }
   }, [api, applyQueue, followQueuedRun, restoreWords, showNotice, showSteers]);
+
+  const runSlashCommand = React.useCallback(
+    async (raw: string, interrupt = false) => {
+      setErrorText("");
+      const parts = raw.trim().split(/\s+/);
+      const head = parts[0].toLowerCase();
+      const arg = (parts[1] || "").toLowerCase();
+      const canonical = SLASH_ALIASES[head] || head;
+      const cmd = slashCommands.find((c) => c.name === canonical);
+      if (!cmd) {
+        setErrorText(`Unknown command ${parts[0]}. Type /help to see available commands.`);
+        return;
+      }
+      if (cmd.name === "/help") {
+        addSystemNote(
+          "Slash commands",
+          "",
+          slashCommands.map((c) => [c.hint ? `${c.name} ${c.hint}` : c.name, c.about]),
+        );
+        return;
+      }
+      if (cmd.name === "/new") { startNewChat(); return; }
+      if (cmd.name === "/files") { changeView("files"); return; }
+      if (cmd.name === "/memory") { changeView("memory"); return; }
+      if (cmd.name === "/settings") { void openSettings(); return; }
+      if (cmd.name === "/connections") { void openConnections(); return; }
+      if (cmd.name === "/whitelist") { changeView("whitelist"); return; }
+      if (cmd.name === "/accessibility") { setA11yOpen(true); return; }
+      if (cmd.name === "/diagnostics") { openDiagnostics(); return; }
+      if (cmd.name === "/image") { document.getElementById("image-input")?.click(); return; }
+      if (cmd.name === "/logout") { void handleLogout(); return; }
+      if (cmd.name === "/speak") {
+        const next = arg === "on" ? true : arg === "off" ? false : !speakReplies;
+        setSpeakPersisted(next);
+        setStatusText(`Spoken replies ${next ? "on" : "off"}.`);
+        return;
+      }
+      if (cmd.name === "/display") {
+        const next =
+          arg === "streamed" || arg === "blocks"
+            ? arg
+            : prefs.responseMode === "streamed"
+              ? "blocks"
+              : "streamed";
+        updatePrefs({ ...prefs, responseMode: next });
+        setStatusText(
+          next === "blocks"
+            ? "Response delivery: Blocks (section by section)."
+            : "Response delivery: Streamed (word by word).",
+        );
+        return;
+      }
+      if (cmd.name === "/theme") {
+        const next = arg === "dark" || arg === "light" || arg === "system" ? arg : nextTheme(prefs.theme);
+        updatePrefs({ ...prefs, theme: next });
+        setStatusText(`Theme: ${next[0].toUpperCase()}${next.slice(1)}.`);
+        return;
+      }
+      if (cmd.name === "/compact") {
+        const targetChat = activeChatIdRef.current;
+        const epoch = sessionEpochRef.current;
+        const request = requestIdRef.current;
+        if ((request && (!driverRef.current?.chat || driverRef.current.chat === targetChat)) || (targetChat && runInfoRef.current?.chat === targetChat)) {
+          const command = "/compact" + raw.trim().slice(parts[0].length);
+          await queueWords(command, { chat: targetChat, request }, undefined, { interrupt });
+          return;
+        }
+        if (!targetChat) {
+          showNotice("Nothing to compact yet.");
+          return;
+        }
+        const focus = raw.trim().slice(parts[0].length).trim();
+        setStatusText("Summarizing earlier turns…");
+        setManualCompact({ chat: targetChat, startedAt: Date.now() });
+        try {
+          const res = await api("/api/chats/compact", {
+            chat: targetChat,
+            ...(focus ? { focus } : {}),
+          });
+          const data = (await res.json()) as {
+            compacted?: boolean;
+            folded?: number;
+            before?: number;
+            after?: number;
+            reason?: string;
+            context?: ContextState;
+          };
+          if (sessionEpochRef.current !== epoch) return;
+          if (data.compacted) {
+            chatCacheRef.current.delete(targetChat);
+          }
+          if (activeChatIdRef.current !== targetChat) return;
+          if (data.compacted) {
+            if (data.context?.window) {
+              const nextContext = data.context;
+              setContextState((prev) => ({
+                ...nextContext,
+                estimated: true,
+                ...(prev?.turns !== undefined ? { turns: prev.turns } : {}),
+              }));
+            }
+            const beforeText = typeof data.before === "number" ? numberFormat.format(data.before) : "";
+            const afterText = typeof data.after === "number" ? numberFormat.format(data.after) : "";
+            const detail =
+              beforeText && afterText
+                ? `Summarized ${data.folded ?? 0} earlier turn${data.folded === 1 ? "" : "s"} (~${beforeText} → ~${afterText} tokens).`
+                : "Earlier turns summarized.";
+            showNotice(detail);
+            setStatusText("Earlier turns summarized.");
+          } else {
+            showNotice(data.reason || "There is too little older context to compact.");
+            setStatusText("");
+          }
+        } catch (err) {
+          if (sessionEpochRef.current !== epoch || activeChatIdRef.current !== targetChat) return;
+          setStatusText("");
+          if (!(err instanceof SessionEndedError)) {
+            setErrorText(failureText(err, "Could not compact this chat. History is unchanged."));
+          }
+        } finally {
+          if (sessionEpochRef.current === epoch) setManualCompact(null);
+        }
+        return;
+      }
+      if (cmd.name === "/context") {
+        if (!contextState?.window) {
+          addSystemNote("Context window", "Context window size is not reported by the model server right now.");
+          return;
+        }
+        const pct = Math.min(100, Math.round((contextState.used / contextState.window) * 100));
+        addSystemNote(
+          "Context window",
+          [
+            `Used: ${contextState.estimated && contextState.used > 0 ? "~" : ""}${numberFormat.format(contextState.used)} / ${numberFormat.format(contextState.window)} tokens (${pct}%)`,
+            `Remaining: ${numberFormat.format(Math.max(0, contextState.window - contextState.used))} tokens`,
+            `Turns in this chat: ${numberFormat.format(contextState.turns || 0)}`,
+          ].join("\n"),
+        );
+        return;
+      }
+      if (cmd.name === "/status") {
+        const fresh = await pollStatus();
+        const derived = deriveStatus(fresh);
+        const lines = [`Service: ${derived.label} (${derived.detail})`];
+        if (fresh?.version) lines.push(`Jarvis version: ${fresh.version}`);
+        if (lastTimings) lines.push(`Last reply: ${describeTimings(lastTimings)}`);
+        addSystemNote("Status", lines.join("\n"));
+        return;
+      }
+      if (cmd.name === "/copy") {
+        const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+        if (!lastAssistant) { setStatusText("No reply to copy yet."); return; }
+        try {
+          await navigator.clipboard.writeText(lastAssistant.content);
+          setStatusText("Copied last reply.");
+        } catch {
+          setErrorText("Couldn’t copy to the clipboard.");
+        }
+        return;
+      }
+      if (cmd.name === "/export") {
+        const realMsgs = messages.filter((m) => m.role === "user" || m.role === "assistant");
+        if (!realMsgs.length) { setStatusText("Nothing to export in this chat yet."); return; }
+        const title = activeChatTitle || "Jarvis Chat";
+        const md = [`# ${title}\n`, ...realMsgs.map((m) => `## ${m.role === "user" ? "You" : assistantName}\n\n${m.content}\n`)];
+        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "chat";
+        const blob = new Blob([md.join("\n")], { type: "text/markdown;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `jarvis-${slug}.md`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setStatusText(`Exported ${a.download}.`);
+      }
+    },
+    [
+      slashCommands,
+      showNotice,
+      queueWords,
+      api,
+      addSystemNote,
+      startNewChat,
+      changeView,
+      openSettings,
+      openConnections,
+      openDiagnostics,
+      handleLogout,
+      profile?.sandbox,
+      speakReplies,
+      setSpeakPersisted,
+      prefs,
+      updatePrefs,
+      contextState,
+      pollStatus,
+      lastTimings,
+      messages,
+      activeChatTitle,
+      assistantName,
+    ],
+  );
 
   /**
    * Send the composer's words, or `overrideText`. While a reply runs, `action` says whether they
@@ -2658,7 +2692,10 @@ export function App() {
       if (requestIdRef.current) return;
     } else if (requestIdRef.current || elsewhere) {
       if (!trimmed) return;
-      const route = busyRoute({ isCommand: isSlashCommand, elsewhere, mode: action ?? prefs.busySendMode });
+      const route = busyRoute({
+        isCommand: isSlashCommand, elsewhere, mode: action ?? prefs.busySendMode,
+        canSteer: Boolean(liveUserMsgRef.current),
+      });
       if (overrideText === undefined) setInputValue("");
       // A command runs at once: it is for the page, never words for the reply.
       if (route === "command") await runSlashCommand(trimmed);
@@ -2703,7 +2740,7 @@ export function App() {
     const asstMsgId = `a-${reqId}`;
     const showsRequest = !attach || Boolean(attach.words);
     liveUserMsgRef.current = showsRequest ? userMsgId : null;
-    liveSteersRef.current = [];
+    liveSteersRef.current = pendingSteers([], readQueue({ items: attach?.steers }).items);
     const sentUrls = attached.map((i) => i.url);
     for (const u of sentUrls) {
       if (u.startsWith("blob:")) sentBlobUrlsRef.current.add(u);
@@ -2718,10 +2755,11 @@ export function App() {
       !driver.superseded && sessionEpoch === sessionEpochRef.current && subject === activeSubjectRef.current;
     const isSameView = () => sameSession() && chatViewTokenRef.current === viewToken;
 
+    const initialSteers = liveSteersRef.current;
     setMessages((prev) => [
       ...prev,
       ...(showsRequest
-        ? [{ id: userMsgId, role: "user" as const, content: driver.words, thumbs: sentUrls, sent: driver.sent }]
+        ? [{ id: userMsgId, role: "user" as const, content: driver.words, thumbs: sentUrls, sent: driver.sent, steers: initialSteers }]
         : []),
       { id: asstMsgId, role: "assistant", content: "", streaming: true },
     ]);
@@ -2755,6 +2793,7 @@ export function App() {
     let outcome = "";
     let end = "" as RunEnd;
     let stoppedSaved = false;
+    let compactRun = false;
     let streamBuf = "";
     let shownLen = 0;
     let rafId = 0;
@@ -2900,6 +2939,12 @@ export function App() {
         if (!sameSession()) return;
         if (event.recovered) recovered = true;
         run = reduceRun(run, event, Date.now());
+        if (event.type === "started" && event.kind === "compact") {
+          run = { ...run, compacting: "Compacting the conversation" };
+          compactRun = true;
+          liveUserMsgRef.current = null;
+          if (isSameView()) setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));
+        }
         if (event.type === "run" && typeof event.started_at === "number") {
           if (event.chat) startedChat = event.chat;
           if (event.title) startedTitle = event.title;
@@ -2918,7 +2963,7 @@ export function App() {
           applyQueue(startedChat ?? driver.chat, queueFromEvent(event));
         } else if (event.type === "queued") {
           setStatusText(waitingLine(run.queuedPlace ?? 1));
-        } else if (event.type === "compacted" && typeof event.before === "number" && typeof event.after === "number") {
+        } else if (event.type === "compacted" && !compactRun && event.compacted !== false && typeof event.before === "number" && typeof event.after === "number") {
           const note = compactionNote(event.before, event.after, event);
           if (isSameView()) {
             setMessages((prev) => prev.map((m) => m.id === asstMsgId ? { ...m, steps: addNote(m.steps ?? [], note) } : m));
@@ -2930,6 +2975,9 @@ export function App() {
         } else if (event.type === "todos") {
           const todos = run.todos;
           if (isSameView()) setMessages((prev) => prev.map((m) => m.id === asstMsgId ? { ...m, todos } : m));
+        } else if (event.type === "steers") {
+          liveSteersRef.current = pendingSteers(liveSteersRef.current, queueFromEvent(event).items);
+          if (isSameView()) showSteers(liveSteersRef.current);
         } else if (event.type === "steered" && typeof event.count === "number") {
           liveSteersRef.current = markSteersTaken(liveSteersRef.current, event.count);
           if (isSameView()) showSteers(liveSteersRef.current);
@@ -2962,7 +3010,7 @@ export function App() {
               (priorChat ? { id, title } : { id, title, unsaved: true }),
             ...prev.filter((chat) => chat.id !== id),
           ].slice(0, 100));
-        } else if (event.type === "step" && (event.label || event.kind === "tool_detail" || event.kind === "thought")) {
+        } else if (event.type === "step" && (event.label || event.kind === "tool_done" || event.kind === "tool_detail" || event.kind === "thought")) {
           if (event.kind === "tool") {
             sawOperations = true;
             if (event.outcome !== "blocked") setStatusText(`${event.label}…`);
@@ -2978,17 +3026,22 @@ export function App() {
             streamedAudioChunks += 1;
             streamPlayer.enqueueBase64(event.data);
           }
-        } else if (event.type === "draft" && typeof event.text === "string") {
+        } else if (acceptedText(event)) {
           setStatusText(`${assistantName} is replying…`);
-          if (!event.text.startsWith(streamBuf.slice(0, shownLen))) {
-            shownLen = 0;
+          streamBuf += acceptedText(event);
+          scheduleReveal();
+        } else if (event.type === "done" && (compactRun || event.kind === "compact")) {
+          compactRun = true;
+          const success = event.compacted === true;
+          outcome = success ? "Earlier turns summarized." : event.reason || "No changes to the conversation.";
+          end = "done";
+          if (startedChat) chatCacheRef.current.delete(startedChat);
+          if (isSameView()) {
+            setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));
+            showNotice(outcome);
+            if (event.context?.window) setContextState(event.context);
           }
-          streamBuf = event.text;
-          scheduleReveal();
-        } else if (event.type === "text" && typeof event.text === "string") {
-          setStatusText(`${assistantName} is replying…`);
-          streamBuf += event.text;
-          scheduleReveal();
+          replyOver();
         } else if (event.type === "done" && typeof event.text === "string") {
           const finalText = event.text;
           doneText = finalText;
@@ -3131,7 +3184,9 @@ export function App() {
       const waiting = queueRef.current.chat === endedChat ? queueRef.current.view : EMPTY_QUEUE;
       const followsOn = sameSession() && followNext({ end, queue: waiting, unreadSteers: unreadSteers.length });
 
-      if (outcome === "Reply ready.") {
+      if (compactRun) {
+        if (isSameView() && end === "stopped") showNotice("Compaction stopped.");
+      } else if (outcome === "Reply ready.") {
         if (sameSession() && !followsOn) {
           notifyBackground(`${assistantName} replied`, doneText || streamBuf || "Reply ready.");
         }
@@ -3176,8 +3231,12 @@ export function App() {
             void queueWords(trimmed, { chat: priorChat });
           } else {
             // The request is gone, and with it the steers it took: all of the words go back to the box.
-            restoreWords(draft, [trimmed, ...takenSteers.map((note) => note.text)].join("\n\n"));
-            restoredByStop = end === "stopped";
+            if (!draft.text && !followsOn) {
+              restoreWords(draft, [trimmed, ...takenSteers.map((note) => note.text)].join("\n\n"));
+              restoredByStop = end === "stopped";
+            } else if (trimmed) {
+              addSystemNote(end === "stopped" ? "Stopped request" : "Unsent request", trimmed);
+            }
           }
           if (attached.length && !imagesTaken) {
             for (const i of attached) sentBlobUrlsRef.current.delete(i.url);
@@ -3217,7 +3276,7 @@ export function App() {
       } else if (endedChat && sameSession()) {
         if (followsOn) {
           // The server starts the chat's next message by itself: read that run as one that waited for this reply.
-          const next = waiting.items[0]?.text ?? unreadSteers[0] ?? "";
+          const next = waiting.items[0]?.kind === "compact" ? "" : waiting.items[0]?.text ?? unreadSteers[0] ?? "";
           if (waiting.items.length && !waiting.held) applyQueue(endedChat, { items: waiting.items.slice(1), held: false });
           followQueuedRun(endedChat, "", next);
         } else if (end === "error") {
@@ -3233,6 +3292,7 @@ export function App() {
     chatLoading,
     pendingImages,
     runSlashCommand,
+    addSystemNote,
     assistantName,
     activeChatTitle,
     api,
@@ -3373,7 +3433,7 @@ export function App() {
       driverRef.current = null;
     }
     await submitOverrideRef.current?.(undefined, undefined, false, {
-      chat: chat.id, title: chat.title, startedAt: running.started_at, words, sent, request,
+      chat: chat.id, title: chat.title, startedAt: running.started_at, words, sent, request, steers: chat.steers,
     });
   }, []);
   attachRunRef.current = attachRun;
@@ -3425,68 +3485,93 @@ export function App() {
   /** Take a waiting message out of the server's queue; the notice line offers to put it back. */
   const removeQueued = React.useCallback(async (id: string) => {
     const chat = activeChatIdRef.current;
+    const epoch = sessionEpochRef.current;
+    const driver = driverRef.current;
     if (!chat) return;
     const at = openQueue().items.findIndex((item) => item.id === id);
+    const compact = openQueue().items[at]?.kind === "compact";
     try {
-      const res = (await (await api("/api/queue/remove", { chat, id })).json()) as { item?: { text?: unknown }; queue?: unknown };
+      const res = (await (await api("/api/queue/remove", { chat, id })).json()) as { item?: { text?: unknown }; queue?: unknown; steers?: unknown };
       const view = readQueue(res.queue);
+      if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return;
+      applySteers(driver, res.steers);
       applyQueue(chat, view);
+      if (at < 0) {
+        showNotice("Removed.");
+        return;
+      }
       if (!view.items.length) dropEmptyChat(chat);
       const text = typeof res.item?.text === "string" ? res.item.text : "";
       if (!text) return;
       showNotice(removedNotice(text), () => {
+        if (epoch !== sessionEpochRef.current) return;
         showNotice("");
-        void queueWords(text, { chat }, Math.max(at, 0)).then(() => inputRef.current?.focus());
+        void queueWords(text, { chat }, Math.max(at, 0), compact ? { interrupt: false } : undefined).then(() => inputRef.current?.focus());
       });
     } catch (err) {
+      if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return;
       if (err instanceof SessionEndedError) return;
       // Another page sent or removed it first: the queue as it is now says what is left.
       if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not change the queue.", NO_CONNECTION_QUEUE));
       void syncQueue(chat);
     }
-  }, [api, applyQueue, dropEmptyChat, openQueue, queueWords, showNotice, syncQueue]);
+  }, [api, applyQueue, applySteers, dropEmptyChat, openQueue, queueWords, showNotice, syncQueue]);
 
   /** Save a waiting message's new words where it is: its place in the queue does not change. */
   const saveQueued = React.useCallback(async (id: string, text: string): Promise<boolean> => {
     const chat = activeChatIdRef.current;
+    const epoch = sessionEpochRef.current;
+    const driver = driverRef.current;
     if (!chat) return false;
     try {
-      const res = (await (await api("/api/queue/edit", { chat, id, message: text })).json()) as { queue?: unknown };
+      const res = (await (await api("/api/queue/edit", { chat, id, message: text })).json()) as { queue?: unknown; steers?: unknown };
+      if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return false;
+      applySteers(driver, res.steers);
       applyQueue(chat, readQueue(res.queue));
       return true;
     } catch (err) {
+      if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return false;
       if (err instanceof SessionEndedError) return false;
       // Sent or removed meanwhile: the queue as it is now says what is left.
       if (err instanceof NotFoundError) void syncQueue(chat);
       else setErrorText(failureText(err, "Could not change the queue.", NO_CONNECTION_QUEUE));
       return false;
     }
-  }, [api, applyQueue, syncQueue]);
+  }, [api, applyQueue, applySteers, syncQueue]);
 
-  /** Send a waiting message now: it joins the reply that runs, or starts the run when none does. */
+  /** Prioritize just this item. Older servers may accept a steer instead. */
   const sendQueued = React.useCallback(async (id: string) => {
     const chat = activeChatIdRef.current;
-    const item = openQueue().items.find((other) => other.id === id);
+    const epoch = sessionEpochRef.current;
+    const driver = driverRef.current;
+    const item = openQueue().items.find((other) => other.id === id)
+      ?? liveSteersRef.current.find(note => !note.taken && note.id === id);
     if (!chat || !item) return;
     try {
-      const answer = sendNowAnswer(await (await api("/api/queue/send", { chat, id })).json());
+      const res = (await (await api("/api/queue/send", { chat, id })).json()) as { steers?: unknown };
+      const answer = sendNowAnswer(res);
+      if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return;
+      applySteers(driver, res?.steers);
       applyQueue(chat, answer.queue);
       if (answer.kind === "steered" && liveUserMsgRef.current) {
         liveSteersRef.current = [...liveSteersRef.current, { text: item.text, taken: false }];
         showSteers(liveSteersRef.current);
       } else if (answer.kind === "run") {
-        followQueuedRun(answer.run.chat, answer.run.request, item.text);
+        followQueuedRun(answer.run.chat, answer.run.request, "kind" in item && item.kind === "compact" ? "" : item.text);
+      } else if (answer.kind === "interrupted") {
+        showNotice("Stopping the current reply. Your selection is next.");
       } else if (answer.kind === "waits") {
         // The reply had begun its answer, which can take no more: the words went back first in the queue.
         showNotice(STEER_QUEUED);
       }
     } catch (err) {
+      if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return;
       if (err instanceof SessionEndedError) return;
       if (err instanceof BusyChatError) void refreshRunRef.current();
       else if (!(err instanceof NotFoundError)) setErrorText(failureText(err, "Could not send that message.", NO_CONNECTION_QUEUE));
       void syncQueue(chat);
     }
-  }, [api, applyQueue, followQueuedRun, openQueue, showNotice, showSteers, syncQueue]);
+  }, [api, applyQueue, applySteers, followQueuedRun, openQueue, showNotice, showSteers, syncQueue]);
 
   /* --- Render ------------------------------------------------------------------------ */
 
@@ -3651,6 +3736,7 @@ export function App() {
               statusText={statusText}
               contextState={contextState}
               liveRun={otherRun ? null : liveRun}
+              manualCompactAt={manualCompact && manualCompact.chat === activeChatId ? manualCompact.startedAt : undefined}
               otherRun={otherRun}
               onOpenOtherRun={() => otherRun && void openChat(otherRun.chat, true)}
               onStopOtherRun={() => void stopOtherRun()}
@@ -3661,6 +3747,7 @@ export function App() {
               loadingTurn={loadingTurn}
               slashCommands={slashCommands}
               responseMode={prefs.responseMode}
+              canSteer={Boolean(liveUserMsgRef.current)}
               busySendMode={prefs.busySendMode}
               queue={queueState.chat === activeChatId ? queueState.view : EMPTY_QUEUE}
               effort={effort}
@@ -3683,7 +3770,7 @@ export function App() {
               onCancelRequest={handsFree.cancel}
               onTogglePlayTurn={handleTogglePlayTurn}
               onDismissSystemNote={handleDismissSystemNote}
-              onRunSlashCommand={(raw) => void runSlashCommand(raw)}
+              onRunSlashCommand={(raw, interrupt) => void runSlashCommand(raw, interrupt)}
               onOpenLightbox={openLightbox}
               onExpandVisual={expandVisual}
               inputRef={inputRef}
@@ -4024,6 +4111,13 @@ export function App() {
       <MobileOptionsDialog
         open={mobileOptionsOpen}
         onOpenChange={setMobileOptionsOpen}
+        effort={effort}
+        onEffortChange={changeEffort}
+        busyMode={prefs.busySendMode}
+        onBusyModeChange={(busySendMode) => updatePrefs({ ...prefs, busySendMode })}
+        busy={busy && !otherRun}
+        compacting={Boolean(manualCompact?.chat && manualCompact.chat === activeChatId || liveRun?.compacting && !otherRun)}
+        onCompact={() => void runSlashCommand("/compact", busy && !otherRun)}
         contextState={contextState}
         responseMode={prefs.responseMode}
         onChangeResponseMode={(responseMode) => updatePrefs({ ...prefs, responseMode })}

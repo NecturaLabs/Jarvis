@@ -48,11 +48,13 @@ import {
   formatGiB,
   numberFormat,
 } from "@/lib/api";
+import { EFFORT_LABELS, EFFORT_LEVELS } from "@/lib/effort";
 import { DEFAULT_PREFS } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
 import type {
   AccessData,
   AccessibilityPrefs,
+  EffortLevel,
   ContextState,
   DiagnosticsData,
   LightboxState,
@@ -1613,6 +1615,7 @@ export function MobileOptionsDialog({
   open,
   onOpenChange,
   contextState,
+  effort, onEffortChange, busyMode, onBusyModeChange, busy, compacting, onCompact,
   responseMode,
   onChangeResponseMode,
   onOpenAccessibility,
@@ -1621,6 +1624,13 @@ export function MobileOptionsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   contextState: ContextState | null;
+  effort: EffortLevel;
+  onEffortChange: (effort: EffortLevel) => void;
+  busyMode: AccessibilityPrefs["busySendMode"];
+  onBusyModeChange: (mode: AccessibilityPrefs["busySendMode"]) => void;
+  busy: boolean;
+  compacting: boolean;
+  onCompact: () => void;
   responseMode: ResponseMode;
   onChangeResponseMode: (mode: ResponseMode) => void;
   onOpenAccessibility: () => void;
@@ -1659,8 +1669,18 @@ export function MobileOptionsDialog({
             />
           </div>
 
+          <div className="grid gap-1.5">
+            <span id="sheet-effort" className="text-xs font-semibold text-muted-foreground">Thinking effort</span>
+            <SlidingSegmentGroup compact ariaLabelledBy="sheet-effort" value={effort} onSelect={onEffortChange}
+              options={EFFORT_LEVELS.map(value => ({ value, label: EFFORT_LABELS[value], shortLabel: value === "medium" ? "Med" : undefined }))} />
+          </div>
+          <div className="grid gap-1.5">
+            <span id="sheet-follow" className="text-xs font-semibold text-muted-foreground">While Jarvis works</span>
+            <SlidingSegmentGroup compact ariaLabelledBy="sheet-follow" value={busyMode} onSelect={onBusyModeChange}
+              options={[{ value: "steer", label: "Steer" }, { value: "queue", label: "Queue" }]} />
+          </div>
           {contextState?.window ? (
-            <div className="flex min-h-12 items-center justify-between gap-3 rounded-xl border border-border bg-subtle px-3.5 py-2.5">
+            <div className="grid gap-2 border-y border-border py-3">
               <div className="grid gap-0.5">
                 <strong className="text-[0.875rem] font-semibold text-foreground">Context window</strong>
                 <small className="text-xs tabular-nums text-muted-foreground">
@@ -1669,7 +1689,7 @@ export function MobileOptionsDialog({
                   tokens{contextState.used > 0 ? ` (${ctxPct}%)` : ""}
                 </small>
               </div>
-              <span className="h-1.5 w-16 overflow-hidden rounded-full bg-track" aria-hidden="true">
+              <span className="h-1.5 w-full overflow-hidden rounded-full bg-track" aria-hidden="true">
                 <span
                   className={cn(
                     "block h-full rounded-full",
@@ -1678,6 +1698,10 @@ export function MobileOptionsDialog({
                   style={{ width: `${ctxPct}%` }}
                 />
               </span>
+              <Button variant="outline" className="min-h-11 font-medium text-foreground" disabled={compacting} onClick={() => {
+                onOpenChange(false);
+                onCompact();
+              }}>{compacting ? "Compacting…" : busy ? "Interrupt and compact" : "Compact"}</Button>
             </div>
           ) : null}
 

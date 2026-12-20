@@ -86,7 +86,6 @@ pub(crate) enum Role {
     Tool,
     Info,
     Help,
-    Progress,
 }
 
 struct Block {
@@ -128,7 +127,7 @@ impl Block {
                 (row, "❯ ", Ink::Pink)
             }
             Role::Output => (crate::text::literal(&self.text), "● ", Ink::Cyan),
-            Role::Reply | Role::Progress => (markdown(&self.text), "● ", Ink::Cyan),
+            Role::Reply => (markdown(&self.text), "● ", Ink::Cyan),
             Role::Notice => (Row::new(&self.text, Ink::Warn), "· ", Ink::Warn),
             Role::Error => (
                 Row::new(&format!("Error: {}", self.text), Ink::Danger),
@@ -305,6 +304,15 @@ impl History {
     }
     pub fn steps_full(&self) -> bool {
         self.steps.len() == STEP_LIMIT
+    }
+    pub fn compacted(&mut self, summary: &str) {
+        if summary.is_empty() {
+            self.push(Role::Info, "Compacted conversation");
+            return;
+        }
+        let mut block = Block::new(Role::Tool, "Compacted conversation  (Ctrl+O)".into());
+        block.detail = masked(summary);
+        self.blocks.push(block);
     }
     pub fn tool(&mut self, summary: &str, detail: &str) {
         let summary = masked(summary);

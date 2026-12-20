@@ -246,20 +246,38 @@ fn active_controls_do_not_disappear_as_the_terminal_grows() {
 }
 
 #[test]
-fn percentage_changes_use_spare_padding_to_keep_meter_columns_steady() {
+fn readings_share_one_gap_and_stay_right_aligned_as_digits_change() {
     let mut data = fixture();
-    let initial = footer(&data, 80, false, None).text();
-    for pct in [10, 99, 100] {
+    for pct in [9, 10, 99, 100] {
         data["resources"]["gpu"] = json!(pct);
-        let line = footer(&data, 80, false, None).text();
-        for label in ["CTX", "CPU", "RAM", "GPU", "VRAM"] {
-            assert_eq!(
-                initial.find(label),
-                line.find(label),
-                "{initial:?} {line:?}"
-            );
+        for w in [120, 48, 45, 40, 80] {
+            let row = footer(&data, w, false, None);
+            let line = row.text();
+            assert_eq!(row.width, w);
+            assert!(line.ends_with('%'));
+            let gap = if w >= 48 { "  " } else { " " };
+            if w >= 48 {
+                assert!(
+                    line.ends_with(&format!(
+                        "CTX 9%{gap}CPU 12%{gap}RAM 46%{gap}GPU {pct}%{gap}VRAM 31%"
+                    )),
+                    "{line}"
+                );
+            }
+            let group = &line[line.find("CTX").unwrap()..];
+            assert!(!group.contains("   "));
+            assert!(!group.contains("%  ") || !group.replace("%  ", "").contains("% "));
         }
     }
+    data["resources"]["scope"] = json!("WSL");
+    data["resources"]["ram"] = json!({"percent":50,"used_gb":8,"total_gb":16});
+    data["ptt_recording"] = json!(true);
+    let line = footer(&data, 160, false, Some("ENTER queue")).text();
+    assert!(line.contains("REC") && line.contains("ESC"));
+    assert!(
+        line.ends_with("CTX 9%  WSL CPU 12%  WSL RAM 8/16 GB (50%)  WSL GPU 100%  WSL VRAM 31%"),
+        "{line}"
+    );
 }
 
 #[test]
@@ -350,7 +368,7 @@ fn usage_full_percent_and_minimum_nonzero_fill_match_the_reference() {
 fn desktop_footer_groups_readings() {
     let text = footer(&fixture(), 120, false, None).text();
     assert!(
-        text.ends_with("CTX 9%   CPU 12%  RAM 46%  GPU 8%   VRAM 31%"),
+        text.ends_with("CTX 9%  CPU 12%  RAM 46%  GPU 8%  VRAM 31%"),
         "{text}"
     );
 }
@@ -404,7 +422,7 @@ fn status_paths_keep_the_value_column_on_desktop() {
 }
 
 #[test]
-fn owner_windows_show_counts_without_tracks_or_resets() {
+fn owner_windows_show_counts_and_neutral_tracks_without_resets() {
     let mut data = json!({"usage":{"tier":"T0"}});
     for key in ["five_hours", "week", "upload", "download"] {
         data["usage"][key] = json!({"used":42,"limit":null,"resets_at":1800000000});
@@ -413,9 +431,28 @@ fn owner_windows_show_counts_without_tracks_or_resets() {
         let (rows, visible, _) = usage_page(&data, width, 18, 0);
         let lines = rows.iter().map(Row::text).collect::<Vec<_>>();
         assert_eq!(visible, 4);
-        assert_eq!(lines.iter().filter(|l| *l == "  Unlimited").count(), 4);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.contains('░') && l.ends_with("  Unlimited"))
+                .count(),
+            4
+        );
+        assert!(rows.iter().all(|r| {
+            r.width <= width
+                && r.spans
+                    .iter()
+                    .all(|s| !matches!(s.ink, Ink::Warn | Ink::Danger))
+        }));
+        let column = |v: &str| {
+            lines
+                .iter()
+                .find_map(|s| s.split_once(v).map(|p| cells(p.0)))
+                .unwrap()
+        };
+        assert_eq!(column("42"), column("Unlimited"));
         assert_eq!(lines.iter().filter(|l| l.contains("42")).count(), 4);
-        assert!(!lines.join("").contains(['░', '█', '%']));
+        assert!(!lines.join("").contains(['∞', '█', '%']));
         assert!(!lines.join("").contains("Resets"));
     }
 }

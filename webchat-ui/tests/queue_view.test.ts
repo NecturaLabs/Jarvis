@@ -139,3 +139,12 @@ describe("stopping", () => {
     expect(stopNote(false, false)).toBe("Nothing was running.");
   });
 });
+
+test("a compaction has no live message to steer, so follow-ups wait", () => {
+  expect(busyRoute({ isCommand: false, elsewhere: false, mode: "steer", canSteer: false })).toBe("queue");
+  expect(busyRoute({ isCommand: true, elsewhere: false, mode: "steer", canSteer: false })).toBe("command");
+});
+
+test("identified steer acknowledgements keep their server identity", () => {
+  expect(steerAnswer({ steered: true, id: "s2" })).toEqual({ kind: "joined", id: "s2" });
+});

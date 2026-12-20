@@ -206,3 +206,19 @@ test("an acknowledged send can reconnect before the first numbered event", async
   expect(h.afters).toEqual([0]);
   expect(h.seen.at(-1)?.text).toBe("saved");
 });
+
+test("a stop ends the read even if a late result arrives in the same packet", async () => {
+  const h = harness([]);
+  const packet = line({ type: "stopped", seq: 1 }) + line({ type: "done", seq: 2, text: "late" });
+  await streamRun(new Response(packet), h.options);
+  expect(h.seen.map(e => e.type)).toEqual(["stopped"]);
+  expect(h.afters).toEqual([]);
+});
+
+test("an out-of-order old stop cannot interrupt the current stream", async () => {
+  const h = harness([]);
+  await streamRun(response([
+    { type: "started", seq: 4 }, { type: "stopped", seq: 3 }, { type: "done", seq: 5, text: "answer" },
+  ]), h.options);
+  expect(h.seen.map(e => e.type)).toEqual(["started", "done"]);
+});

@@ -202,6 +202,13 @@ export function StepLog({ steps, lang = "en" }: { steps: StepItem[]; lang?: Repl
   const thoughts = steps.filter((step) => step.action === "thought");
   const calls = steps.filter((step) => step.action !== "thought");
   const { groups, recent } = foldCalls(calls);
+  const batches: StepItem[][] = [];
+  for (const step of recent) {
+    const last = batches.at(-1);
+    if (step.action === "read" && step.status === "done" && last?.[0].action === "read" && last[0].status === "done") {
+      last.push(step);
+    } else batches.push([step]);
+  }
   return (
     <ol className="step-log" aria-label="Steps">
       {thoughts.length ? (
@@ -212,8 +219,26 @@ export function StepLog({ steps, lang = "en" }: { steps: StepItem[]; lang?: Repl
       {groups.map((group) => (
         <li key={`group-${group.key}`} data-status="done"><FoldedGroup group={group} groups={groups.length} /></li>
       ))}
-      {recent.map((step, i) => (
-        <li key={step.step_id ?? `row-${groups.length * 1000 + i}`} data-status={step.status}><StepRow step={step} /></li>
+      {batches.map(([step, ...rest], i) => (
+        <li key={step.step_id ?? `row-${groups.length * 1000 + i}`} data-status={step.status}>
+          {rest.length ? (
+            <details className="step group/reads" data-status="done">
+              <summary>
+                <span className="step-dot" aria-hidden="true" />
+                <span className="step-head">
+                  <b className="font-medium">{rest.length + 1} file reads</b>
+                  <span className="font-sans text-xs text-muted-foreground underline-offset-2 group-hover/reads:underline">
+                    <span className="group-open/reads:hidden">Show all</span>
+                    <span className="hidden group-open/reads:inline">Show less</span>
+                  </span>
+                </span>
+              </summary>
+              <ol className="step-log step-log-nested">
+                {[step, ...rest].map((row, index) => <li key={row.step_id ?? index}><StepRow step={row} /></li>)}
+              </ol>
+            </details>
+          ) : <StepRow step={step} />}
+        </li>
       ))}
     </ol>
   );
@@ -263,40 +288,34 @@ export interface LiveRun {
   compacting?: string | null;
 }
 
-/**
- * The line that says what the run is doing while it has no words yet. In line for a model turn it
- * says what it waits for. A short run says it is thinking, as before. A long one says it is
- * working and for how long, and notes when the model is busy for more than a moment. While a step
- * runs, a short run shows nothing here: the step is its own line.
- */
-export function RunStatus({ live, stepRunning, lang = "en" }: { live: LiveRun; stepRunning: boolean; lang?: ReplyLanguage }) {
+/** Keep the activity line in reach even when the reader scrolls up. */
+export function RunStatus({ live, stepRunning, lang = "en", calls = 0, hasGroup, phase, reduceMotion }: {
+  live: LiveRun;
+  stepRunning: boolean;
+  lang?: ReplyLanguage;
+  calls?: number;
+  hasGroup?: boolean;
+  phase?: string;
+  reduceMotion?: boolean;
+}) {
   const now = useNow(1000);
   const worked = Math.max(0, Math.floor((now - live.startedAt) / 1000));
-  if (live.queuedPlace !== null) {
-    return (
-      <div role="status" className="step-status step-status-wait" lang="en" dir="ltr">
-        <JarvisMark className="step-glyph" live />
-        <span>{waitingLine(live.queuedPlace)}</span>
-      </div>
-    );
-  }
-  if (live.compacting) {
-    return (
-      <div role="status" className="step-status" lang="en" dir="ltr">
-        <JarvisMark className="step-glyph" live />
-        <span>{live.compacting}…</span>
-        {worked >= LONG_RUN_S ? <span className="step-status-time" aria-hidden="true">{elapsedWords(worked)}</span> : null}
-      </div>
-    );
-  }
   const busy = live.modelBusySince !== null && now - live.modelBusySince >= MODEL_BUSY_AFTER_MS;
-  if (worked < LONG_RUN_S && !busy) return stepRunning ? null : <ThinkingStatus lang={lang} />;
+  const thinking = !busy && !stepRunning && !phase && worked < LONG_RUN_S;
+  const label = live.queuedPlace !== null ? waitingLine(live.queuedPlace)
+    : live.compacting ? `${live.compacting}…`
+    : busy ? `Working ${MODEL_BUSY_NOTE}`
+    : phase || (thinking ? replyLabels(lang).thinking : stepRunning && worked < LONG_RUN_S ? "Running a tool…" : "Working");
+  const localized = thinking && !live.compacting && live.queuedPlace === null;
   return (
-    <div role="status" className="step-status" lang="en" dir="ltr">
-      <JarvisMark className="step-glyph" live />
-      <span>Working{busy ? ` ${MODEL_BUSY_NOTE}` : ""}</span>
-      {/* The time ticks: kept out of the status, so it is not read out each time. */}
-      <span className="step-status-time" aria-hidden="true">{elapsedWords(worked)}</span>
+    <div className="step-status min-w-0 flex-1 px-1" dir="ltr">
+      <JarvisMark className="step-glyph shrink-0" live={!reduceMotion} />
+      <span role="status" className="min-w-0 text-sm font-medium" dir="auto" lang={localized ? lang : "en"}>{label}</span>
+      <span className="inline-flex shrink-0 items-center gap-2 text-xs tabular-nums">
+        <span aria-hidden="true">{elapsedWords(worked)}</span>
+        {calls > 0 && <span className="hidden border-s border-border-strong ps-2 min-[360px]:inline">{`${calls} ${calls === 1 ? "call" : "calls"}`}</span>}
+      </span>
+      {hasGroup && worked % 30 >= 20 && <span className="ms-auto hidden text-xs md:inline">Choose Show all to inspect grouped reads</span>}
     </div>
   );
 }
