@@ -403,7 +403,7 @@ export const MessageRow = React.memo(function MessageRow({
         <div className="reply-footer mt-2 flex min-h-9 flex-wrap items-center gap-x-2">
           {actions ? <ReplyActions label="Reply actions" {...actions} /> : null}
           {completed || timing || thought ? (
-            <span className="reply-metrics inline-flex flex-wrap items-center gap-x-3 text-xs tabular-nums text-muted-foreground">
+            <span className="reply-metrics inline-flex flex-wrap items-center text-xs tabular-nums text-muted-foreground">
               {completed ? (
                 <>
                   <SentTime at={completed} duration={formatReplyTiming(msg.timings?.reply_s, undefined, lang)} />

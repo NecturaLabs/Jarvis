@@ -1463,12 +1463,17 @@ ol[aria-label="Messages"] {
 .message-footer > [role="group"] { margin-inline-end: calc(-1 * var(--copy-inset)); }
 .reply-footer > [role="group"] { margin-inline-start: calc(-1 * var(--copy-inset)); }
 /* A separator sits in the gap and clips away at the start of a wrapped line. */
-.reply-metrics { overflow: clip; }
+.reply-metrics { --metric-gap: 0.75rem; column-gap: var(--metric-gap); overflow: clip; }
+.reply-metrics time { padding-inline: 0; }
+@media (width < 30rem) {
+  .reply-footer { column-gap: 0.25rem; }
+  .reply-metrics { --metric-gap: 0.5rem; }
+}
 .reply-metrics > :not(:first-child) { position: relative; }
 .reply-metrics > :not(:first-child)::before {
   content: "";
   position: absolute;
-  left: -0.4375rem;
+  left: calc(-0.5 * var(--metric-gap) - 0.0625rem);
   top: 50%;
   width: 0.125rem;
   height: 0.125rem;
