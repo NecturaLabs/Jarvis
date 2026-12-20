@@ -278,6 +278,13 @@ def test_owner_crud_and_cross_profile_isolation(tmp_path: Path) -> None:
         assert saved.status_code == 200
         assert "Launch v2" in saved.json()["content"]
 
+        # A publication must refer to the version the person reviewed.
+        sharing = {"path": body["path"], "mode": "public", "revision": opened["revision"]}
+        assert owner.post("/api/artifacts/share", json=sharing).status_code == 409
+        assert other.get(f"/api/shared/artifact?id={artifact_id}").status_code == 404
+        sharing["revision"] = saved.json()["revision"]
+        assert owner.post("/api/artifacts/share", json=sharing).status_code == 200
+
         # Reject invalid paths and payloads.
         assert owner.get("/api/artifact", params={"path": "../secret.txt"}).status_code == 404
         assert owner.post("/api/artifacts/create", json={"title": ""}).status_code == 400
@@ -531,3 +538,24 @@ def test_workspace_changes_do_not_republish_content(tmp_path: Path) -> None:
         (root / path).write_bytes(b"other")
         assert anon.get(share["share_url"]).status_code == 404
         assert anon.get("/api/shared/artifact", params={"id": share["id"]}).status_code == 404
+
+
+def test_artifacts_preview_and_edit_the_entire_shareable_text(tmp_path: Path) -> None:
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner:
+        text = "sample line\n" * 13000 + "last line"
+        created = owner.post(
+            "/api/artifacts/create",
+            json={"title": "Long", "kind": "markdown", "category": "plans", "content": text},
+        )
+        assert created.status_code == 200
+        path = created.json()["path"]
+        opened = owner.get("/api/artifact", params={"path": path}).json()
+        assert not opened["truncated"]
+        assert opened["content"] == text
+        saved = owner.post(
+            "/api/artifacts/save",
+            json={"path": path, "revision": opened["revision"], "content": text + "!"},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["content"] == text + "!"
+        assert owner.get("/api/file", params={"path": path}).json()["truncated"]

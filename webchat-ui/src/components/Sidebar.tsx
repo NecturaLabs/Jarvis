@@ -7,6 +7,7 @@ import {
   Link2,
   LogOut,
   Moon,
+  Ellipsis,
   Pencil,
   Plus,
   Settings,
@@ -17,6 +18,7 @@ import {
   ListPlus,
   X,
 } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -81,6 +83,7 @@ export function Sidebar({
   onCycleTheme,
   onLogout,
 }: SidebarProps) {
+  const [actions, setActions] = React.useState<ChatListItem | null>(null);
   const [selecting, setSelecting] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
   const [avatarFailed, setAvatarFailed] = React.useState(false);
@@ -262,9 +265,9 @@ export function Sidebar({
           <span>New chat</span>
         </button>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-1">
+        <div className="flex min-h-[9rem] flex-1 flex-col gap-1">
           <div className="flex min-h-7 items-center justify-between gap-2 px-1">
-            <h2 id="history-label" className="text-[0.72rem] font-semibold tracking-[0.01em] text-muted-foreground">
+            <h2 id="history-label" className="text-xs font-semibold tracking-[0.01em] text-muted-foreground">
               Recent chats
             </h2>
             {chats.length > 0 ? (
@@ -323,6 +326,13 @@ export function Sidebar({
                     <a
                       href={`/?chat=${encodeURIComponent(chat.id)}`}
                       title={chat.title}
+                      aria-keyshortcuts={selecting ? undefined : "Shift+F10"}
+                      onKeyDown={(event) => {
+                        if (!selecting && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+                          event.preventDefault();
+                          setActions(chat);
+                        }
+                      }}
                       aria-current={isActive ? "page" : undefined}
                       onClick={(e) => {
                         if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -358,29 +368,17 @@ export function Sidebar({
                     </a>
 
                     {!selecting ? (
-                      <>
-                        {canRenameChat(chat) ? (
-                          <button
-                            type="button"
-                            title="Rename chat"
-                            aria-label={`Rename chat “${chat.title}”`}
-                            onClick={() => onRequestRenameChat(chat)}
-                            className="inline-grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-opacity hover:bg-active hover:text-foreground focus-visible:opacity-100 lg:size-7 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
-                          >
-                            <Pencil className="size-3.5" aria-hidden="true" />
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          disabled={busy}
-                          title="Delete chat"
-                          aria-label={`Delete chat “${chat.title}”`}
-                          onClick={() => onRequestDeleteChats([chat.id], chat.title)}
-                          className="hit-expand mr-0.5 inline-grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground/75 transition-opacity hover:bg-active hover:text-error-text focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-0 lg:mr-1 lg:size-7 lg:text-muted-foreground lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        title="Chat actions (Shift+F10)"
+                        aria-label={`Chat actions for “${chat.title}”`}
+                        aria-haspopup="dialog"
+                        tabIndex={isActive ? 0 : -1}
+                        onClick={() => setActions(chat)}
+                        className="inline-grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-active hover:text-foreground lg:size-8"
+                      >
+                        <Ellipsis className="size-4" aria-hidden="true" />
+                      </button>
                     ) : null}
                   </div>
                 );
@@ -490,8 +488,7 @@ export function Sidebar({
               className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]"
             >
               <Accessibility className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
-              <span className="truncate lg:hidden">Display</span>
-              <span className="hidden truncate lg:inline">Accessibility</span>
+              <span className="wrap-anywhere">Accessibility</span>
             </button>
 
             <button
@@ -557,6 +554,28 @@ export function Sidebar({
           </div>
         </div>
       </aside>
+      <Dialog open={Boolean(actions)} onOpenChange={(open) => { if (!open) setActions(null); }}>
+        {actions ? (
+          <DialogContent>
+            <DialogTitle>Chat actions</DialogTitle>
+            <DialogDescription dir="auto" className="wrap-anywhere">{actions.title}</DialogDescription>
+            {canRenameChat(actions) ? (
+              <Button variant="outline" onClick={() => {
+                setActions(null);
+                onRequestRenameChat(actions);
+              }}>
+                <Pencil aria-hidden="true" /> Rename chat
+              </Button>
+            ) : null}
+            <Button variant="destructive-outline" disabled={busy} onClick={() => {
+              setActions(null);
+              onRequestDeleteChats([actions.id], actions.title);
+            }}>
+              <Trash2 aria-hidden="true" /> Delete chat
+            </Button>
+          </DialogContent>
+        ) : null}
+      </Dialog>
     </>
   );
 }

@@ -102,10 +102,30 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)}${NBSP}MB`;
 }
 
+const diskUnits = [
+  { scale: 1, unit: "B" },
+  { scale: 1e3, unit: "KB" },
+  { scale: 1e6, unit: "MB" },
+  { scale: 1e9, unit: "GB" },
+] as const;
+
+function diskUnit(bytes: number) {
+  return diskUnits.findLast(({ scale }) => bytes >= scale) ?? diskUnits[0];
+}
+
+function diskAmount(bytes: number, { scale, unit }: (typeof diskUnits)[number]): string {
+  const value = bytes / scale;
+  const rounded = value > 0 && value < 0.1 ? "<0.1" : (Number(value.toFixed(scale === 1 ? 0 : 1))).toString();
+  return `${rounded}${NBSP}${unit}`;
+}
+
 export function formatDiskSize(bytes: number): string {
-  return bytes >= 1e9
-    ? `${(bytes / 1e9).toFixed(1)}${NBSP}GB`
-    : `${Math.round(bytes / 1e6)}${NBSP}MB`;
+  return diskAmount(bytes, diskUnit(bytes));
+}
+
+export function formatDiskQuota(used: number, total: number, separator = " / "): string {
+  const unit = diskUnit(Math.max(used, total));
+  return `${diskAmount(used, unit)}${separator}${diskAmount(total, unit)}`;
 }
 
 export function formatGiB(bytes: number): string {

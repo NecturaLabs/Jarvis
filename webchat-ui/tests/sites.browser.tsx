@@ -6,6 +6,12 @@ import { HostedResult, SitesView } from "../src/components/SitesView";
 let rows: Record<string, unknown>[] = [];
 const api = async (path: string, body?: unknown) => {
   const change = body as Record<string, unknown>;
+  const artifact = { path: "artifacts/research/note.md", name: "note.md", kind: "markdown",
+    revision: "v1", size: 10, share: { mode: "private", whitelist: [], title: "Note" } };
+  if (path === "/api/artifacts/create") return Response.json(artifact);
+  if (path.startsWith("/api/artifact?")) return Response.json({
+    ...artifact, content: "# New note", binary: false, truncated: false,
+  });
   if (path.startsWith("/api/files")) {
     return Response.json({ entries: path.includes("?") ? [{name:"index.html",kind:"file"}] : [{name:"demo",kind:"dir",path:"demo"}] });
   }
@@ -81,7 +87,16 @@ async function exercise() {
     type(input,"בדיקה · Sample");
     assertVisible(input);
     (await button("Cancel")).click();
-    await button("New");
+    (await button("Discard edits")).click();
+    (await button("New")).click();
+    type(await waitFor(() => document.querySelector<HTMLInputElement>("input[required]") || undefined), "Note");
+    const text = document.querySelector("form textarea")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(text, "# New note");
+    text.dispatchEvent(new Event("input", {bubbles:true}));
+    (await button("Create")).click();
+    await waitFor(() => document.body.textContent?.includes("New note"));
+    (await button("Edit")).click();
+    await waitFor(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Artifact content"]')?.value === "# New note");
     return "Artifacts passed";
   }
   await waitFor(() => document.body.textContent?.includes("No hosted sites yet"));
@@ -105,11 +120,15 @@ async function exercise() {
   document.querySelector("summary")!.click();
   document.body.dataset.fail = "true";
   (await button("Make public")).click();
+  const publish = await button("Publish publicly");
+  if (!publish.closest('[role="dialog"]')) throw new Error("Missing audience review");
+  publish.click();
   await waitFor(() => document.body.textContent?.includes("Offline"));
   if (!document.body.textContent?.includes("Private · Only you") || document.querySelectorAll("li").length !== 1)
     throw new Error("Failed mutation changed audience or duplicated rows");
   delete document.body.dataset.fail;
   (await button("Make public")).click();
+  (await button("Publish publicly")).click();
   await button("Make private");
   const section = document.querySelector("section")!;
   if (section.scrollWidth > innerWidth || document.documentElement.scrollWidth > innerWidth)

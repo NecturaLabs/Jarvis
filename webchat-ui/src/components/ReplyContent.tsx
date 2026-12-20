@@ -1234,6 +1234,7 @@ function BlockList({
   onExpandVisual?: (payload: ExpandedVisualPayload) => void;
 }) {
   const replyDir = React.useContext(ReplyDirContext);
+  const headingLevels: number[] = [];
   return (
     <>
       {blocks.map((block, idx) => {
@@ -1254,7 +1255,11 @@ function BlockList({
               block.level >= 6 && "text-xs font-semibold text-muted-foreground",
               enterCls,
             );
-            const Tag = `h${Math.min(6, block.level + 1)}` as "h2" | "h3" | "h4" | "h5" | "h6";
+            while (headingLevels.length && headingLevels.at(-1)! >= block.level) {
+              headingLevels.pop();
+            }
+            headingLevels.push(block.level);
+            const Tag = `h${Math.min(6, headingLevels.length + 1)}` as "h2" | "h3" | "h4" | "h5" | "h6";
             return (
               <Tag key={idx} dir="auto" className={cn(cls, "text-start")}>
                 <InlineNodes nodes={block.inlines} animateTail={tailWords} />

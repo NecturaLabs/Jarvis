@@ -1,29 +1,33 @@
+import { useWorkspaceTime } from "@/lib/sentTime";
 import * as React from "react";
 import { Copy, ExternalLink, Globe, Lock, Plus, RotateCw } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { API, call, formatBytes } from "@/lib/api";
 import type { SiteItem, SiteReceipt, SiteVisibility, WorkspaceDirData } from "@/types";
 
 interface SitesViewProps {
   api: (path: string, body?: unknown) => Promise<Response>;
-  initialPath?: string;
+  onDirtyChange?: (dirty: boolean) => void;
   selected?: string;
   onEdit?: (path: string) => void;
 }
 
-const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
 const field = "jarvis-field w-full min-w-0 rounded-lg border px-3 min-h-11 text-base";
 const reason = (e: unknown) => e instanceof Error ? e.message : "Could not reach Sites.";
 
 export function SiteLink({url, visibility, manage}: {url: string; visibility: SiteVisibility; manage?: () => void}) {
   const [notice, setNotice] = React.useState("");
   const input = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => setNotice(""), [url, visibility]);
   async function copy() {
     try {
       await navigator.clipboard.writeText(url);
-      setNotice("Link copied");
+      if (input.current?.value === url) setNotice("Link copied");
     } catch {
-      input.current?.focus();
+      if (input.current?.value !== url) return;
+      input.current.focus();
       input.current?.select();
       setNotice("Copy the selected link manually.");
     }
@@ -112,17 +116,23 @@ function FolderPicker({api, path, change}: {api: SitesViewProps["api"]; path: st
   </div>;
 }
 
-export function SitesView({ api, initialPath = "", selected, onEdit }: SitesViewProps) {
+export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewProps) {
+  const dateFmt = useWorkspaceTime();
   const [transfer, setTransfer] = React.useState<{remaining: number | null; resets: number | null}>();
   const [items, setItems] = React.useState<SiteItem[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [creating, setCreating] = React.useState(Boolean(initialPath));
-  const [path, setPath] = React.useState(initialPath);
+  const [creating, setCreating] = React.useState(false);
+  const [path, setPath] = React.useState("");
   const [title, setTitle] = React.useState("");
   const [visibility, setVisibility] = React.useState<SiteVisibility>("private");
   const [errors, setErrors] = React.useState<Record<string,string>>({});
   const [notice, setNotice] = React.useState("");
+  const [review, setReview] = React.useState<{ site: SiteItem; stop: boolean } | null>(null);
   const [busy, setBusy] = React.useState("");
+  const dirty = creating && Boolean(path || title || visibility !== "private");
+  React.useEffect(() => {
+    onDirtyChange?.(dirty || Boolean(busy));
+  }, [dirty, busy, onDirtyChange]);
   const sequence = React.useRef(0);
   const locked = React.useRef(false);
   const opener = React.useRef<HTMLButtonElement>(null);
@@ -153,6 +163,9 @@ export function SitesView({ api, initialPath = "", selected, onEdit }: SitesView
 
   function close() {
     setCreating(false);
+    setPath("");
+    setTitle("");
+    setErrors(prev => ({ ...prev, new: "" }));
     setVisibility("private");
     opener.current?.focus();
   }
@@ -175,7 +188,7 @@ export function SitesView({ api, initialPath = "", selected, onEdit }: SitesView
       setItems(prev => route === "create" ? [data.site, ...prev.filter(s => s.id !== data.site.id)] :
         route === "delete" ? prev.filter(s => s.id !== key) : prev.map(s => s.id === key ? data.site : s));
       setNotice(route === "delete" ? "Hosting stopped. Your files are unchanged." : "Saved · " + data.site.visibility + " · revision " + data.site.revision);
-      if (route === "create") { close(); setPath(""); setTitle(""); }
+      if (route === "create") close();
       if (route !== "update") requestAnimationFrame(() => opener.current?.focus());
     } catch (e) {
       if (id === sequence.current) setErrors(prev => ({...prev, [key]: reason(e)}));
@@ -231,7 +244,7 @@ export function SitesView({ api, initialPath = "", selected, onEdit }: SitesView
             <h3 dir="auto" className="text-lg font-semibold">{item.title}</h3>
             <p className="flex items-center gap-2"><Audience size={16} aria-hidden="true"/>{shared ? "Public · Anyone with the link" : "Private · Only you"}</p>
             <p dir="ltr" className="font-mono text-sm">{item.path}</p>
-            <p>{item.live ? "Live" : "Needs verification"} · {dateFmt.format((item.updated_at || item.created_at)*1000)} · {item.views_today.toLocaleString()} page visits today (UTC)</p>
+            <p>{item.live ? "Live" : "Needs verification"} · {dateFmt.format((item.updated_at || item.created_at)*1000)} · {item.views_today.toLocaleString()} {item.views_today === 1 ? "page visit" : "page visits"} today (UTC)</p>
             {item.live ? <SiteLink url={(API || window.location.origin)+item.url} visibility={item.visibility}/> :
               <p>Check the output folder and choose Update from Files to restore this link.</p>}
             <details>
@@ -242,13 +255,11 @@ export function SitesView({ api, initialPath = "", selected, onEdit }: SitesView
                   <Button type="submit" variant="secondary">Rename</Button>
                 </form>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" onClick={() => void save("update",{visibility:shared?"private":"public"},item)}>{shared ? "Make private" : "Make public"}</Button>
+                  <Button variant="secondary" onClick={() => shared ? void save("update", { visibility: "private" }, item) : setReview({site: item, stop: false})}>{shared ? "Make private" : "Make public"}</Button>
                   <Button variant="secondary" onClick={() => void save("update",{action:"release"},item)}>Update from Files</Button>
                   {item.rollback && <Button variant="secondary" onClick={() => void save("update",{action:"rollback"},item)}>Restore previous version</Button>}
                   {onEdit && <Button variant="secondary" onClick={() => onEdit(item.path)}>Edit with Jarvis</Button>}
-                  <Button variant="destructive-outline" onClick={() => {
-                    if (window.confirm("Stop hosting “"+item.title+"”? The link will stop working. Your files will remain in Files.")) void save("delete",{},item);
-                  }}>Stop hosting</Button>
+                  <Button variant="destructive-outline" onClick={() => setReview({site: item, stop: true})}>Stop hosting</Button>
                 </div>
               </fieldset>
             </details>
@@ -259,5 +270,19 @@ export function SitesView({ api, initialPath = "", selected, onEdit }: SitesView
       </ul>
       {!!items.length && <p className="text-sm">Page visits reset at midnight UTC. All downloads, including assets, count toward your hourly transfer allowance.</p>}
     </div>
+    {review && <WorkspaceActionDialog
+      title={review.stop ? `Stop hosting “${review.site.title}”?` : `Publish “${review.site.title}”?`}
+      description={review.stop
+        ? `The link for ${review.site.path} will stop working. Your files will remain in Files.`
+        : `Anyone with the link will be able to open the site built from ${review.site.path}.`}
+      destructive={review.stop}
+      confirmLabel={review.stop ? "Stop hosting" : "Publish publicly"}
+      onCancel={() => setReview(null)}
+      onConfirm={() => {
+        setReview(null);
+        if (review.stop) void save("delete", {}, review.site);
+        else void save("update", { visibility: "public" }, review.site);
+      }}
+    />}
   </section>;
 }

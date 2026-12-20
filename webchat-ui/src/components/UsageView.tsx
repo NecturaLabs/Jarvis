@@ -1,5 +1,8 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmAction } from "@/components/ui/confirm-action";
+import { RefreshControls } from "@/components/ui/refresh-controls";
+import { useRefreshable, useVisibleClock } from "@/lib/refreshable";
 import { call } from "@/lib/api";
 import { describeDevice, seenWords } from "@/lib/devices";
 import {
@@ -13,16 +16,18 @@ import {
   share,
 } from "@/lib/usage";
 
-async function request<T>(path: string, body?: unknown): Promise<T> {
+async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await call(
     path,
     body === undefined
-      ? {}
+      ? { signal }
       : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
   );
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error || "Jarvis couldn’t complete the request. Try again.");
-  return data;
+  if (!response.ok) {
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || "Jarvis couldn’t complete the request. Try again.");
+  }
+  return (await response.json()) as T;
 }
 
 function Bar({
@@ -91,18 +96,14 @@ export function UsageView({ owner }: { owner: boolean }) {
   );
 }
 
+async function loadUsage(signal: AbortSignal): Promise<Usage> {
+  const { usage } = await request<{ usage: Usage }>("/api/usage", undefined, signal);
+  return usage;
+}
+
 function UsageSection() {
-  const [usage, setUsage] = React.useState<Usage | null>(null);
-  const [error, setError] = React.useState("");
-  React.useEffect(() => {
-    let live = true;
-    request<{ usage: Usage }>("/api/usage")
-      .then((data) => live && setUsage(data.usage))
-      .catch((err: unknown) => live && setError(err instanceof Error ? err.message : "Couldn’t load your usage."));
-    return () => {
-      live = false;
-    };
-  }, []);
+  const { data: usage, loading, updatedAt, error, reload } = useRefreshable(loadUsage, "Couldn’t load your usage.");
+  const now = useVisibleClock();
   return (
     <section aria-labelledby="usage-title" className="grid gap-5">
       <div className="flex items-baseline justify-between gap-2">
@@ -111,15 +112,8 @@ function UsageSection() {
         </h2>
         {usage ? <span className="text-xs text-muted-foreground">Tier {usage.tier}</span> : null}
       </div>
-      {usage ? (
-        <UsageBars usage={usage} now={Date.now() / 1000} />
-      ) : error ? (
-        <p role="alert" className="text-xs text-error-text">
-          {error}
-        </p>
-      ) : (
-        <p role="status" className="text-sm text-muted-foreground">Loading usage…</p>
-      )}
+      <RefreshControls loading={loading} updatedAt={updatedAt} error={error} reload={() => void reload()} />
+      {usage ? <UsageBars usage={usage} now={now} /> : null}
       <p className="text-sm leading-relaxed text-muted-foreground">
         Web chat and your linked computers share these limits.
       </p>
@@ -162,6 +156,7 @@ function ResetUsage({ row, busy, act }: { row: AccountRow | null; busy: boolean;
         size="sm"
         variant="outline"
         disabled={busy}
+        className="pointer-coarse:min-h-10"
         aria-haspopup="dialog"
         aria-label={`Reset usage for ${scope}`}
         onClick={() => {
@@ -223,11 +218,20 @@ function AccountItem({
   now: number;
 }) {
   const profile = row.profile;
+  const [actionError, setActionError] = React.useState<{ target: string; text: string } | null>(null);
+  const apply = async (path: string, body: Record<string, unknown>, target = "") => {
+    setActionError(null);
+    try {
+      await act(path, body);
+    } catch (err) {
+      setActionError({ target, text: err instanceof Error ? err.message : "Couldn’t change that account." });
+    }
+  };
   return (
     <li className="grid min-w-0 grid-cols-1 gap-3 py-5 first:pt-0">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium">
+          <p className="text-sm font-medium wrap-anywhere">
             {row.label}
             {row.owner ? <span className="ml-1 text-xs text-muted-foreground">(you)</span> : null}
           </p>
@@ -239,8 +243,8 @@ function AccountItem({
           aria-label={`Tier for ${row.label}`}
           value={row.usage.tier}
           disabled={busy}
-          onChange={(event) => act("/api/accounts/tier", { profile, tier: event.target.value })}
-          className="rounded-md border border-border bg-surface px-2 py-1 text-sm"
+          onChange={(event) => void apply("/api/accounts/tier", { profile, tier: event.target.value })}
+          className="rounded-md border border-border bg-surface px-2 py-1 text-sm pointer-coarse:min-h-10"
         >
           {TIERS.map((tier) => (
             <option key={tier} value={tier}>
@@ -252,91 +256,96 @@ function AccountItem({
       <UsageBars usage={row.usage} now={now} />
       <div className="flex flex-wrap gap-2">
         <ResetUsage row={row} busy={busy} act={act} />
-        {row.owner ? null : (
-          <Button
-            size="sm"
-            variant="destructive-outline"
-            disabled={busy}
-            onClick={() => act("/api/accounts/pause", { profile, paused: !row.usage.paused })}
-          >
-            {row.usage.paused ? "Resume" : "Pause"}
+        {row.owner ? null : row.usage.paused ? (
+          <Button variant="outline" size="sm" disabled={busy} aria-label={`Resume access for ${row.label}`}
+            className="pointer-coarse:min-h-10" onClick={() => void apply("/api/accounts/pause", { profile, paused: false })}>
+            Resume
           </Button>
+        ) : (
+          <ConfirmAction
+            label="Pause access"
+            target={`for ${row.label}`}
+            title={`Pause access for ${row.label}?`}
+            consequence="This account will lose access to Jarvis on the web and on all linked computers until you resume access."
+            disabled={busy}
+            onConfirm={() => void apply("/api/accounts/pause", { profile, paused: true })}
+          />
         )}
       </div>
+      {actionError?.target === "" ? (
+        <p role="alert" className="text-sm text-error-text wrap-anywhere">{actionError.text}</p>
+      ) : null}
       {row.computers.length ? (
         <ul className="grid gap-1">
-          {row.computers.map((computer) => (
-            <li key={computer.id} className="flex min-w-0 items-center justify-between gap-2 text-xs">
-              <span className="truncate">{describeDevice(computer)}</span>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => act("/api/accounts/unlink", { profile, computer: computer.id })}
-              >
-                Unlink
-              </Button>
-            </li>
-          ))}
+          {row.computers.map((computer) => {
+            const name = describeDevice(computer);
+            return (
+              <li key={computer.id} className="grid gap-1 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1 basis-36">
+                    <p className="wrap-anywhere">{name}</p>
+                    <p className="text-muted-foreground">Last used {seenWords(computer.seen, now)}</p>
+                  </div>
+                  <ConfirmAction
+                    label="Unlink"
+                    target={`${name} from ${row.label}`}
+                    title={`Unlink ${name} from ${row.label}?`}
+                    consequence="This computer will be signed out of Jarvis. The account’s other linked computers and web access stay active."
+                    disabled={busy}
+                    onConfirm={() => void apply("/api/accounts/unlink", { profile, computer: computer.id }, computer.id)}
+                  />
+                </div>
+                {actionError?.target === computer.id ? (
+                  <p role="alert" className="text-sm text-error-text wrap-anywhere">{actionError.text}</p>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </li>
   );
 }
 
+function loadAccounts(signal: AbortSignal): Promise<Accounts> {
+  return request<Accounts>("/api/accounts", undefined, signal);
+}
+
 /** The owner's Accounts page: every account's tier, bars and computers. Never its files or chats. */
 function AccountsSection() {
-  const [data, setData] = React.useState<Accounts | null>(null);
-  const [error, setError] = React.useState("");
+  const { data, loading, updatedAt, error, reload, replace } = useRefreshable(loadAccounts, "Couldn’t load accounts.");
   const [busy, setBusy] = React.useState(false);
-  React.useEffect(() => {
-    let live = true;
-    request<Accounts>("/api/accounts")
-      .then((loaded) => live && setData(loaded))
-      .catch((err: unknown) => live && setError(err instanceof Error ? err.message : "Couldn’t load accounts."));
-    return () => {
-      live = false;
-    };
-  }, []);
   const act: AccountAction = async (path, body) => {
     setBusy(true);
-    setError("");
     try {
-      setData(await request<Accounts>(path, body));
-    } catch (err) {
-      if (path === "/api/accounts/reset" || path === "/api/accounts/reset-all") throw err;
-      setError(err instanceof Error ? err.message : "Couldn’t change that account.");
+      replace(await request<Accounts>(path, body));
     } finally {
       setBusy(false);
     }
   };
-  const now = Date.now() / 1000;
+  const now = useVisibleClock();
+
   return (
     <section aria-labelledby="accounts-title" className="grid grid-cols-1 gap-4">
-      <div className="border-b border-border pb-4">
+      <div className="grid gap-2 border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="accounts-title" className="font-display text-xl font-semibold tracking-tight">Account limits</h2>
-          {data?.accounts.length ? <ResetUsage row={null} busy={busy} act={act} /> : null}
+          {data?.accounts.length ? <ResetUsage row={null} busy={busy || loading} act={act} /> : null}
         </div>
-        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+        <p className="text-sm leading-relaxed text-muted-foreground">
           Tiers, usage and linked computers. Every change is recorded.
         </p>
+        <RefreshControls loading={loading} updatedAt={updatedAt} error={error}
+          disabled={busy} reload={() => void reload()} />
       </div>
-      {data === null && !error ? (
-        <p role="status" className="text-sm text-muted-foreground">Loading accounts…</p>
-      ) : data?.accounts.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No accounts yet.</p>
-      ) : (
+      {data?.accounts.length === 0 ? (
+        error ? null : <p className="text-sm text-muted-foreground">No accounts yet.</p>
+      ) : data ? (
         <ul className="divide-y divide-border">
-          {(data?.accounts ?? []).map((row) => (
-            <AccountItem key={row.profile} row={row} busy={busy} act={act} now={now} />
+          {data.accounts.map((row) => (
+            <AccountItem key={row.profile} row={row} busy={busy || loading} act={act} now={now} />
           ))}
         </ul>
-      )}
-      {error ? (
-        <p role="alert" className="border-t border-border px-4 py-2 text-xs text-error-text">
-          {error}
-        </p>
       ) : null}
     </section>
   );

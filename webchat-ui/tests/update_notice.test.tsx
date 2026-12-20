@@ -100,3 +100,14 @@ describe("the draft kept across a reload for an update", () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
+
+test("reload never restores another profile's chat text or attachment key", () => {
+  const store = memoryStore();
+  const note = { text: "draft", images: "example-key" };
+  for (const scope of ["other-profile", "other-chat"]) {
+    keepNote(note, store, "original");
+    expect(takeNote(store, scope)).toEqual({ text: "", images: null });
+  }
+  keepNote(note, store, "original");
+  expect(takeNote(store, "original")).toEqual(note);
+});

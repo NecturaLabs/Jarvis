@@ -19,7 +19,18 @@ _OWNER_PHRASE = re.compile(r"\b([Tt])he(\s+)owner\b")
 _DEFAULT_DESKTOP_PERSONALITY = (
     "an AI assistant who runs this computer for the owner and helps with whatever they need"
 )
+WEB_PERSONALITY = (
+    "Jarvis helps you research, write, code and build sites in your workspace. "
+    "It explains decisions in plain language, checks its work and says what it could not verify."
+)
 _DEFAULT_LOYALTY_TRAIT = "loyal to the owner's interests and boundaries"
+
+
+def web_personality(persona: PersonaConfig) -> str:
+    """Use the workspace description in Web settings and the prompt, including older defaults."""
+    if persona.personality == _DEFAULT_DESKTOP_PERSONALITY:
+        return WEB_PERSONALITY
+    return persona.personality
 
 
 def for_browser_user(text: str) -> str:
@@ -79,10 +90,12 @@ def persona_block(persona: PersonaConfig, *, described: bool = False, owner: boo
         )
     if traits:
         lines.append(f"How you come across: {'; '.join(traits)}.")
-    what = persona.personality.strip().rstrip(".")
-    if described and what and what != _DEFAULT_DESKTOP_PERSONALITY:
-        lines.append(f"The user describes how you come across: {what}.")
     if described:
+        description = web_personality(persona)
+        if description == WEB_PERSONALITY:
+            lines.append(description)
+        elif what := description.strip().rstrip("."):
+            lines.append(f"The user describes how you come across: {what}.")
         lines.append(
             f"Earlier replies in this chat may use another name or manner from before the user"
             f" changed them: answer as {persona.name}, as described here, now."

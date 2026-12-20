@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ProfileLoadNotice, ProfileLoading } from "@/components/ui/profile-load";
 import { failureText } from "@/lib/connection";
 import { cn } from "@/lib/utils";
 import type { ProfileSettingsData, VoiceInfo } from "@/types";
@@ -170,6 +171,8 @@ function buildSections(all: VoiceInfo[], keepIds: string[]): VoiceSection[] {
 interface VoiceCatalogueViewProps {
   data: ProfileSettingsData | null;
   loading: boolean;
+  profileError: string;
+  onRetry: () => void;
   previewVoiceId: string | null;
   previewLoadingVoiceId: string | null;
   onTogglePreview: (voiceId: string) => void;
@@ -179,13 +182,14 @@ interface VoiceCatalogueViewProps {
 export function VoiceCatalogueView({
   data,
   loading,
+  profileError,
+  onRetry,
   previewVoiceId,
   previewLoadingVoiceId,
   onTogglePreview,
   onSaveVoices,
 }: VoiceCatalogueViewProps) {
-  const [primary, setPrimary] = React.useState("kokoro:af_heart");
-  const [fallback, setFallback] = React.useState("");
+  const [draft, setDraft] = React.useState<{ primary: string; fallback: string } | null>(null);
   const [slot, setSlot] = React.useState<AssignSlot>("primary");
   const [engineFilter, setEngineFilter] = React.useState<EngineFilter>("all");
   const [genderFilter, setGenderFilter] = React.useState<GenderFilter>("all");
@@ -193,14 +197,6 @@ export function VoiceCatalogueView({
   const [savedFlash, setSavedFlash] = React.useState(false);
   const [errorText, setErrorText] = React.useState("");
   const flashTimerRef = React.useRef<number | null>(null);
-
-  React.useEffect(() => {
-    if (data) {
-      setPrimary(data.voice || "kokoro:af_heart");
-      setFallback(data.fallback_voice || "");
-      setErrorText("");
-    }
-  }, [data]);
 
   React.useEffect(() => {
     return () => {
@@ -212,6 +208,7 @@ export function VoiceCatalogueView({
 
   const savedPrimary = data?.voice || "kokoro:af_heart";
   const savedFallback = data?.fallback_voice || "";
+  const { primary, fallback } = draft ?? { primary: savedPrimary, fallback: savedFallback };
   const dirty = data !== null && (primary !== savedPrimary || fallback !== savedFallback);
 
   const allVoices = data?.voices || [];
@@ -258,16 +255,14 @@ export function VoiceCatalogueView({
     setErrorText("");
     setSavedFlash(false);
     if (slot === "primary") {
-      setPrimary(voiceId);
-      if (fallback === voiceId) setFallback("");
+      setDraft({ primary: voiceId, fallback: fallback === voiceId ? "" : fallback });
     } else if (voiceId !== primary) {
-      setFallback(voiceId);
+      setDraft({ primary, fallback: voiceId });
     }
   };
 
   const handleDiscard = () => {
-    setPrimary(savedPrimary);
-    setFallback(savedFallback);
+    setDraft(null);
     setErrorText("");
   };
 
@@ -276,6 +271,7 @@ export function VoiceCatalogueView({
     setErrorText("");
     try {
       await onSaveVoices({ voice: primary, fallback_voice: fallback });
+      setDraft((current) => current === draft ? null : current);
       setSavedFlash(true);
       if (flashTimerRef.current !== null) {
         window.clearTimeout(flashTimerRef.current);
@@ -291,7 +287,7 @@ export function VoiceCatalogueView({
     }
   };
 
-  const renderPreviewButton = (v: VoiceInfo, variant: "mobile-row" | "card" = "card") => {
+  const renderPreviewButton = (v: VoiceInfo) => {
     const engine = voiceEngineOf(v);
     if (engine !== "kokoro" && engine !== "bluetts" && engine !== "pockettts") return null;
     const isPlaying = previewVoiceId === v.id;
@@ -305,8 +301,7 @@ export function VoiceCatalogueView({
         title={isPlaying ? "Stop preview" : `Preview ${v.name}`}
         onClick={() => onTogglePreview(v.id)}
         className={cn(
-          "hit-expand inline-grid shrink-0 cursor-pointer place-items-center rounded-full border transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60",
-          variant === "mobile-row" ? "size-9" : "size-9",
+          "inline-grid size-9 shrink-0 cursor-pointer place-items-center rounded-full border pointer-coarse:size-10 transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60",
           isPlaying
             ? "border-accent-border bg-primary text-primary-foreground shadow-xs"
             : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
@@ -325,9 +320,29 @@ export function VoiceCatalogueView({
 
   const showFloatingBar = dirty || saving || Boolean(errorText);
 
+  if (!data) {
+    return (
+      <section aria-label="Voices" className="min-h-0 flex-1 overflow-y-auto bg-surface">
+        <div className="mx-auto w-full max-w-5xl px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8">
+          {profileError ? (
+            <ProfileLoadNotice error={profileError} stale={false} onRetry={onRetry} />
+          ) : loading ? (
+            <ProfileLoading label="Loading voices">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="h-20 rounded-xl border border-border bg-subtle motion-safe:animate-[pulse_900ms_ease-in-out_2]" />
+                ))}
+              </div>
+            </ProfileLoading>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
-      aria-label="Voice catalogue"
+      aria-label="Voices"
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-surface"
     >
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -337,23 +352,17 @@ export function VoiceCatalogueView({
             showFloatingBar ? "pb-24 sm:pb-24" : "pb-10",
           )}
         >
-          {/* Header (desktop shows full header + Save action; mobile uses Header bar title to save vertical space) */}
+          {profileError ? <ProfileLoadNotice error={profileError} stale onRetry={onRetry} /> : null}
+          {loading && !profileError ? <p role="status" className="text-sm text-muted-foreground">Refreshing voices…</p> : null}
           <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
             <div className="min-w-0">
-              <h2 className="sr-only m-0 font-display text-xl font-semibold tracking-[-0.02em] text-foreground md:not-sr-only">
-                Voice catalogue
-              </h2>
               <p className="m-0 text-xs leading-relaxed text-muted-foreground sm:mt-1 sm:text-sm">
                 Audition local voices and assign your primary and language-fallback voices.
               </p>
             </div>
 
             <div className="hidden items-center gap-3 sm:flex">
-              {errorText ? (
-                <span role="alert" className="text-xs font-medium text-error-text">
-                  {errorText}
-                </span>
-              ) : dirty ? (
+              {dirty ? (
                 <span className="text-xs font-medium text-warn">Unsaved changes</span>
               ) : savedFlash ? (
                 <span role="status" className="text-xs font-medium text-ok">
@@ -418,14 +427,14 @@ export function VoiceCatalogueView({
                 </div>
                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <strong className="truncate text-sm font-semibold text-foreground">
-                    {primaryObj ? primaryObj.name : "Heart"}
+                    {primaryObj ? primaryObj.name : "Unavailable"}
                   </strong>
                   <span className="truncate text-xs text-muted-foreground">
-                    {primaryObj ? voiceOriginOf(primaryObj) : "Kokoro · American"}
+                    {primaryObj ? voiceOriginOf(primaryObj) : ""}
                   </span>
                 </div>
               </button>
-              {primaryObj ? renderPreviewButton(primaryObj, "card") : null}
+              {primaryObj ? renderPreviewButton(primaryObj) : null}
             </div>
 
             {/* Fallback Slot */}
@@ -467,14 +476,14 @@ export function VoiceCatalogueView({
                     title="Reset fallback to automatic"
                     aria-label="Reset fallback voice to automatic"
                     onClick={() => {
-                      setFallback("");
+                      setDraft({ primary, fallback: "" });
                       setErrorText("");
                     }}
                     className="hit-expand inline-grid size-9 cursor-pointer place-items-center rounded-full border border-border bg-surface text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
                   >
                     <RotateCcw className="size-3.5" aria-hidden="true" />
                   </button>
-                  {renderPreviewButton(fallbackObj, "card")}
+                  {renderPreviewButton(fallbackObj)}
                 </div>
               ) : null}
             </div>
@@ -567,7 +576,7 @@ export function VoiceCatalogueView({
               type="button"
               aria-pressed={fallback === ""}
               onClick={() => {
-                setFallback("");
+                setDraft({ primary, fallback: "" });
                 setErrorText("");
               }}
               className={cn(
@@ -602,21 +611,16 @@ export function VoiceCatalogueView({
           ) : null}
 
           {/* Voice Catalogue Sections */}
-          {loading && !data ? (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="h-20 animate-pulse rounded-2xl border border-border bg-subtle sm:rounded-xl"
-                />
-              ))}
-            </div>
+          {visibleCount === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {allVoices.length ? "No voices match these filters." : "No voices are installed."}
+            </p>
           ) : (
             <div className="grid gap-6">
               {filteredSections.map((section) => (
                 <div key={section.key} className="grid gap-2.5">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-1 sm:px-0.5">
-                    <h3 className="m-0 font-display text-[0.875rem] font-semibold tracking-[-0.01em] text-foreground">{section.title}</h3>
+                    <h2 className="m-0 font-display text-[0.875rem] font-semibold tracking-[-0.01em] text-foreground">{section.title}</h2>
                     <span className="text-xs tabular-nums text-muted-foreground">
                       {section.subtitle} · {section.voices.length}
                     </span>
@@ -646,7 +650,7 @@ export function VoiceCatalogueView({
                             isPrimary || isFallback ? "bg-elevated" : "bg-subtle",
                           )}
                         >
-                          {renderPreviewButton(v, "mobile-row")}
+                          {renderPreviewButton(v)}
 
                           <button
                             type="button"
@@ -790,7 +794,7 @@ export function VoiceCatalogueView({
                             ) : null}
                           </button>
 
-                          {renderPreviewButton(v, "card")}
+                          {renderPreviewButton(v)}
                         </div>
                       );
                     })}
@@ -808,14 +812,14 @@ export function VoiceCatalogueView({
           <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2.5">
             <div className="min-w-0 flex-1">
               {errorText ? (
-                <span role="alert" className="block truncate text-xs font-medium text-error-text">
+                <span role="alert" className="block wrap-anywhere text-xs font-medium text-error-text">
                   {errorText}
                 </span>
               ) : (
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
                   <span className="font-semibold text-foreground">Unsaved changes</span>
                   <span className="truncate text-muted-foreground">
-                    {primaryObj ? primaryObj.name : "Heart"} ·{" "}
+                    {primaryObj ? primaryObj.name : "Unavailable"} ·{" "}
                     {fallbackObj ? fallbackObj.name : "Auto fallback"}
                   </span>
                 </div>

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from jarvis import config
 from jarvis_host import voices
+from jarvis_host.personaprompt import web_personality
 from jarvis_host.spotify.auth import TokenStore, authorize_callback, make_pkce, save_callback
 from jarvis_host.webchat.auth import MAX_OAUTH_CODE, TOKEN, AuthError
 
@@ -41,7 +42,7 @@ def preferences(
     cfg = config.load(settings_path(root))
     return {
         "name": cfg.persona.name,
-        "personality": cfg.persona.personality,
+        "personality": web_personality(cfg.persona),
         "voice": cfg.audio.voice,
         "fallback_voice": cfg.audio.fallback_voice,
         "voices": [

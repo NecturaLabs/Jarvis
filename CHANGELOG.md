@@ -40,6 +40,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- In Jarvis Web, Files can filter a folder, sort by name, size or date and switch between
+  list and grid. Markdown opens in Preview. The tab reuses previews for matching file revisions.
+- Artifacts now live in a permanent folder in Files. Old links still open, and the
+  editor shows the full text of artifacts up to 256 KiB before you share them.
+  To host a folder, use **Sites → New site**.
+- The Web clock preference also applies to file changes, sites and refresh times.
+- Jarvis Web now describes its role in your workspace in Profile settings and in chat.
+
 - The Rust CLI redraws chat as you resize a tmux pane. It uses the alternate
   screen to keep redraws out of terminal scrollback. On exit, it restores
   the shell and prints the conversation once.
@@ -910,6 +918,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The native terminal keeps the line below the banner when settings open.
   Footer readings sit closer together. Usage aligns amounts with percentages
   and separates unlimited token and transfer totals.
+
+- The Web message box has **+** on the left and effort, **Dictate** and **Start voice**
+  on the right. Enter sends the message. Shift+Enter adds a line.
+- Jarvis Web keeps drafts separate by chat, preserves edits when switching views and
+  ignores late file and memory results. Back and Forward now restore workspace views.
+- Phone layouts keep history, file actions and site forms reachable. Form fields and
+  placeholders use the current theme’s text colors. Charts, diagrams and file previews support keyboard navigation.
+- You can review who will see an artifact before publishing. Deleting an artifact warns
+  that its share link will stop working. Usage and Devices let you retry failed requests.
+  Shared Markdown now displays numbered lists and tables.
 
 - The native Windows test archive links the Visual C++ runtime statically so a clean
   machine can start it without installing the redistributable.

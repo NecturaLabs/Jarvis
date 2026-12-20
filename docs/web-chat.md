@@ -175,7 +175,7 @@ apply as in the CLI. PDF pattern removal requires the host's Poppler tools.
 Review the copy for missed values before sharing. Tool cards omit the document
 arguments, but anything typed in chat is still part of the conversation.
 
-Each sandboxed account has an **Artifacts** view backed by `artifacts/<category>/` in their workspace
+In **Files**, each sandboxed account has a permanent **Artifacts** folder backed by `artifacts/<category>/` in their workspace
 (`research`, `plans`, `code`, `html`, `notes`) and `artifacts.sqlite3` in the web chat state directory.
 Owners can create, preview (markdown, sandboxed `<iframe sandbox="">` HTML, and code), edit inline, delete,
 and share artifacts as `private`, `public` (`/a/<id>`), or per-artifact `whitelist` (Google emails or Discord
@@ -184,6 +184,16 @@ kept separate from `access.sqlite3` and Jarvis web chat approval.
 
 Jarvis can save an artifact in parts. The complete text must fit in 256 KiB of UTF-8.
 An interrupted upload leaves the previous copy intact.
+
+Choose **Files → Artifacts** to create a document, edit it or review its audience before publishing.
+The folder stays at the top of My files, even when empty. You can delete individual
+artifacts. The workspace API reserves the folder itself, so a recursive delete cannot
+remove it. Existing links and documents keep their addresses. **Browse files** opens
+the underlying category folders. Previews and edits in Artifacts support the full
+256 KiB. For incomplete or binary files you can still make an existing link private. Changing the selection alone
+doesn’t change access. Check the file name and path before confirming deletion.
+Shared Markdown pages display headings, flat lists, pipe tables and fenced code.
+The read-only viewer supports a smaller set of formats than the editor preview.
 
 ### Hosted sites
 
@@ -194,8 +204,8 @@ does not create a site. A draft stays in Files.
 
 Ask for changes by title or folder. Visitors keep the last release while Jarvis works.
 A completed, verified build replaces it at the same address and keeps its audience.
-Ask for a draft if you want to decide when to update the link. You can also choose a
-folder in **Files** or **Sites**, then select the output folder containing `index.html`.
+Ask for a draft if you want to decide when to update the link. To host a folder yourself,
+choose **Sites → New site** and select the output folder containing `index.html`.
 Use relative links and local assets. Bundle server-dependent features separately.
 The internal preview and its screenshots are private to the worker.
 
@@ -326,9 +336,15 @@ require Spotify's tester allowlist. The site's audio preference is stored for th
 
 ## Workspace files
 
-The Files tab lists and previews files in the profile's workspace. Markdown opens as plain
-syntax-highlighted source by default, with an optional **Preview** toggle rendered through the
-same sanitized Markdown view as chat replies (no raw HTML and no remote image fetches). Raster
+In **Files**, search the current folder, switch between list and grid, or sort by name,
+date or size. Folders come first. Use the arrow keys to move through the list. Select a
+file to open its preview beside the list on wider screens or in place of the list on phones.
+The tab keeps up to eight previews in memory and reuses them only for matching file
+revisions in the current listing. **Reload** clears them and checks for changes.
+Back restores the folder, filter and focused entry. Timestamps use your local clock.
+
+Markdown opens in **Preview**, which uses the same sanitized renderer as chat replies
+(no raw HTML or remote image fetches). Choose **Source** to inspect the text. Raster
 image files (PNG, JPEG, WebP, GIF, BMP, up to 10 MB) preview directly in the browser with a
 click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byte-order
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
@@ -392,8 +408,8 @@ omits the installer view. Deploy the folder and start the backend with --origin 
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
 /spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other
 site's. GET /api/status tells anyone whether Jarvis can answer, without naming the model or
-any profile. The page shows it on the sign-in screen and on the **Diagnostics** button in the
-header: a green dot while Jarvis is ready, a grey one otherwise.
+any profile. The sign-in page shows availability. Open **Diagnostics** in the sidebar or phone menu for model status and request counts.
+A workspace request can fail even while the model is online.
 
 ## Terms of use
 
@@ -509,7 +525,7 @@ inspection. A stopped run stays stopped. A run cut three times or a removed prof
 recovery. Event numbers continue across restart. Following an existing run from another
 tab only replays events and never repeats the work.
 
-The sidebar's delete button removes a chat from the profile's list, after a confirmation, while
+**Delete chat** in **Chat actions** removes a chat from the profile's list after confirmation while
 no reply runs. The chat can't be opened again; its transcript moves under `transcripts/deleted/`
 so the record stays on disk (as the terms of use say) without Jarvis indexing or recalling it. The
 page names the signed-in person as Owner or Tester under their name.
@@ -539,7 +555,7 @@ the reply and collapse into a step summary once the answer begins.
 
 ## Speak
 
-The microphone button dictates into the message box for up to five minutes. With a speech server set
+**Dictate** (the microphone) adds speech to the message box for up to five minutes. With a speech server set
 ([speech-server.md](speech-server.md)) the words appear while you speak, after what the box already held, and a
 later pass may still correct them. Editing meanwhile keeps your edit: only words said after it are added. Select
 the button again to finish, or send: the message goes once its last words are in. Without a speech server, or
@@ -554,7 +570,7 @@ While you talk to the page, with the button or after the wake word, Jarvis is si
 and does not resume, and a reply that becomes ready waits. If you said something, the waiting reply is not spoken
 (**Play** under it still works); if you said nothing or cancelled, it starts then.
 
-The ear button beside it turns on hands-free listening ([ADR 0058](adr/0058-webchat-live-speech.md)), remembered
+**Start voice** (the waveform) turns on hands-free listening ([ADR 0058](adr/0058-webchat-live-speech.md)), remembered
 in that browser and off until you turn it on:
 
 - With hands-free listening enabled, Silero detects speech locally. **Speech can leave the
@@ -643,7 +659,7 @@ while Jarvis replies is for the page, not for Jarvis, so it runs at once. Esc st
 anywhere on the page, unless a dialog, a menu or another text field has focus and keeps its own
 Esc. **Accessibility** chooses what Enter does while Jarvis replies. In the box, **Queue** and
 **Steer** are written out on a phone too, next to **Stop**. While Jarvis works in another chat,
-nothing can join its reply: the send button and the hint say **Queue**.
+nothing can join its reply. The Enter hint says **Queue**.
 
 The queue belongs to the server, not to the page: it is the same after a reload, in another tab and
 on another device, and each message is sent when the reply before it ends, even when the chat is not
@@ -721,7 +737,7 @@ you type there waits in that chat's queue (`Sends when Jarvis finishes in <chat 
 server, which sends it when the run ends; in a new chat that is a new chat made for it. The server's
 `busy_chat` refusal is handled the same way.
 
-The context meter (header, the phone's options sheet and `/context`) moves while a model call
+The context meter (below the composer, in chat options and via `/context`) moves while a model call
 writes, from the last figure the server reported plus the tokens streamed so far, at most once a
 second. It always shows one figure. A chat opened again shows the figure its last request
 measured, which the server keeps with the chat (`context` in `GET /api/chat`); a chat saved
@@ -821,13 +837,15 @@ blocks the chat draws, and the local preview (`--local`) gets the same instructi
 A new chat gets a short title based on its first question and reply. Jarvis names it in the
 background, after delivering the reply, in the language of the question. If the model is busy,
 cannot return a title, or writes it in a script the question doesn't use, the chat keeps its
-initial first-message label. Use the rename button beside a saved chat in the sidebar
-to choose your own title. That choice always wins, even if an automatic title is still pending.
+initial first-message label. Open **Chat actions** beside a saved chat and choose **Rename chat**.
+With the chat link in focus, Shift+F10 opens the same actions. Your title takes precedence even if Jarvis is still generating one.
 
 ## Persona, voices and display
 
+The default Web personality describes how Jarvis helps with research, writing, code and sites
+in the signed-in workspace. Desktop settings are separate.
 Profile settings let each tester customize Jarvis's personality (up to 4,000 characters) and jump
-to the dedicated **Voices** tab (`Chat · Files · Memory · Voices`). The **Voices** tab lists the
+to **Voices** without losing an unsaved personality. The **Voices** tab lists the
 curated local Kokoro (American and British English) and BlueTTS v3 (Hebrew and English) voices
 with model and gender filters, instant pre-generated MP3 previews (`/voice-demos/<id>.mp3`,
 defaulting to `kokoro:af_heart`), and separate primary and language-fallback voice slots. Jarvis's
@@ -836,27 +854,37 @@ comes across, below every other rule, never as what it is. Earlier replies in a 
 as history; the model is told that replies made under an earlier personality don't bind it, so a
 chat carries on under the current settings.
 
-The browser interface adapts across phones (down to 320px width and short landscape viewports),
-tablets, and desktops: below 1024px the sidebar moves into a slide-over drawer so tablets avoid
-compressed multi-column layouts; below 768px the header tracks the active view, navigation moves
-to a compact four-tab bottom bar, empty chats dock the composer to the bottom above thumb-zone
-starter cards, **Chat options** in the header holds the spoken-reply switch,
-dialogs open as scrollable bottom sheets with sticky headers, and **Voices** uses
-a grouped audition-first list with a sticky save bar. Charts support tap-to-inspect tooltips and
+**Chat**, **Memory** and **Voices** appear on every profile. Profiles with a workspace
+also have **Files** and **Sites**. Find **Artifacts** inside **Files**. On phones these destinations move to
+the bottom bar. The menu opens recent chats and account controls. Tap the conversation
+title to read it in full or open **Chat options** to change spoken replies.
+
+Back, Forward and reload restore the current destination. File and artifact paths appear
+in the URL fragment. A copied address includes that path and still requires access to
+the workspace. Memory searches and draft text stay out of the URL.
+
+Each chat keeps its unsent text and images while you switch conversations in the same
+tab. A new chat has a separate draft. **Ask Jarvis** adds the file’s workspace path to your draft.
+Long conversations show recent turns first and fill in earlier turns as the browser
+has time. Use **Jump to start of reply** to reread the question and answer.
+
+Charts support tap-to-inspect tooltips and
 stacked legends on narrow viewports, while tables and diagrams scroll horizontally without
 breaking cell text.
 
 **Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
 delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), what Enter
 does while replying (**Steer** to add to the reply by default, or **Queue** to send after it), the
-**Time format** of the times beside your messages (**12-hour**, `4:54 PM`, by default, or **24-hour**,
+**Time format** for messages, file changes, sites and refresh times (**12-hour**, `4:54 PM`, by default, or **24-hour**,
 `16:54`), higher contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
 **Browser notifications** for replies that finish in a background tab. While a prompt runs, the
-browser tab title and favicon update to show progress and mark unread replies. When typing an RTL
-language such as Hebrew, the composer flips so its action buttons sit on the left.
+browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text. The **+** button on the left attaches
+an image when the model supports images. On the right, choose effort, **Dictate** or
+**Start voice**. Press Enter or the Send key on the phone keyboard to send a message.
+Shift+Enter inserts a new line.
 
-If Jarvis Chat can’t reach the backend while opening, it shows **Jarvis is under maintenance**.
-Check back later.
+If Jarvis Chat can’t connect, check your connection and choose **Try again**.
+Use **Refresh** on Usage or Devices to see changes made from another computer.
 
 When a newer version of the page is published, a notice under the header says **A new version is
 ready.** without moving the page. **Reload** loads it and puts back the message you were writing,
@@ -875,6 +903,10 @@ In **Files**, open a regular text file (up to 128 KB) and choose **Edit** to cha
 directly in the browser (`Ctrl+S` or **Save**). Saves check the file's revision so a concurrent
 change is never overwritten, refuse symlinks, hardlinks and null bytes, and write atomically.
 
+Tab and Shift+Tab leave the editor. Switching views keeps unsaved changes in the tab,
+including after a failed save. Save or discard edits before reloading the page.
+
+On narrow screens, open **More file actions** for copying, downloading and renaming.
 Choose **Rename** to rename a file in the same folder without replacing another entry. The server
 normalizes Unicode and refuses hidden names, path separators and control characters. Wait for the
 profile's current reply to finish before editing or renaming.

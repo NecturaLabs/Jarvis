@@ -183,6 +183,7 @@ export function FollowUpQueue({
         {items.length ? (
           <>
             <h2
+              aria-label={`${queueHeading()}, ${items.length} waiting`}
               className={cn(
                 "m-0 px-3 pt-2 text-xs font-semibold text-muted-foreground",
                 pendingSteers.length > 0 && "border-t border-border",

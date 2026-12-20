@@ -1,3 +1,4 @@
+import * as Tabs from "@radix-ui/react-tabs";
 import * as React from "react";
 import {
   Check,
@@ -1723,7 +1724,7 @@ function CopySourceButton({ source }: { source: string }) {
     <button
       type="button"
       onClick={handleCopy}
-      className="hit-expand-sm inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+      className="pointer-coarse:min-h-10 inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
     >
       {copied ? (
         <Check className="size-3.5 shrink-0 text-ok" aria-hidden="true" />
@@ -1776,7 +1777,7 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
   rawSource: string;
   onExpand?: (payload: { title: string; svg: SVGSVGElement }) => void;
 }) {
-  const [view, setView] = React.useState<"diagram" | "source">("diagram");
+  const [view, setView] = React.useState("diagram");
   const svgRef = React.useRef<SVGSVGElement | null>(null);
 
   if (model.kind === "pie") {
@@ -1793,7 +1794,11 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
           : "Flowchart";
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface [overflow-wrap:normal]">
+    <Tabs.Root
+      className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface [overflow-wrap:normal]"
+      value={view}
+      onValueChange={setView}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-code-head px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <GitBranch className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
@@ -1801,24 +1806,15 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
         </div>
 
         <div className="flex w-full flex-wrap items-center justify-between gap-1 sm:w-auto sm:justify-end">
-          <div
-            role="tablist"
+          <Tabs.List
             aria-label="Diagram view"
             className="inline-flex items-center rounded-lg border border-border bg-subtle p-0.5"
           >
             {(["diagram", "source"] as const).map((tab) => (
-              <button
+              <Tabs.Trigger
                 key={tab}
-                type="button"
-                role="tab"
-                aria-selected={view === tab}
-                onClick={() => setView(tab)}
-                className={cn(
-                  "hit-expand-sm inline-flex min-h-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors",
-                  view === tab
-                    ? "bg-surface text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+                value={tab}
+                className="inline-flex min-h-7.5 min-w-7.5 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=active]:bg-surface data-[state=active]:text-foreground data-[state=active]:shadow-xs pointer-coarse:min-h-10 pointer-coarse:min-w-10"
               >
                 {tab === "diagram" ? (
                   <GitBranch className="size-3 shrink-0" aria-hidden="true" />
@@ -1826,53 +1822,53 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
                   <Code2 className="size-3 shrink-0" aria-hidden="true" />
                 )}
                 <span className="capitalize">{tab}</span>
-              </button>
+              </Tabs.Trigger>
             ))}
-          </div>
+          </Tabs.List>
 
           <div className="flex items-center gap-0.5 sm:gap-1">
-          {view === "diagram" && model.kind !== "timeline" ? (
-            <>
-              <button
-                type="button"
-                title="Download PNG"
-                aria-label="Download diagram as PNG"
-                onClick={() => svgRef.current && downloadSvgAsPng(svgRef.current, label, "diagram")}
-                className="hit-expand-sm inline-flex min-h-7.5 min-w-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-              >
-                <Download className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">PNG</span>
-              </button>
-              <button
-                type="button"
-                title="Download SVG"
-                aria-label="Download diagram as SVG"
-                onClick={() => svgRef.current && downloadSvgElement(svgRef.current, label, "diagram")}
-                className="hit-expand-sm inline-flex min-h-7.5 min-w-7.5 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-              >
-                <span>SVG</span>
-              </button>
-              {onExpand ? (
+            {view === "diagram" && model.kind !== "timeline" ? (
+              <>
                 <button
                   type="button"
-                  title="Expand diagram"
-                  aria-label="Expand diagram"
-                  onClick={() => svgRef.current && onExpand({ title: label, svg: svgRef.current })}
-                  className="hit-expand inline-grid size-7.5 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                  title="Download PNG"
+                  aria-label="Download diagram as PNG"
+                  onClick={() => svgRef.current && downloadSvgAsPng(svgRef.current, label, "diagram")}
+                  className="pointer-coarse:min-h-10 pointer-coarse:min-w-10 inline-flex min-h-7.5 min-w-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 >
-                  <Maximize2 className="size-3.5" aria-hidden="true" />
+                  <Download className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">PNG</span>
                 </button>
-              ) : null}
-            </>
-          ) : (
-            <CopySourceButton source={rawSource} />
-          )}
+                <button
+                  type="button"
+                  title="Download SVG"
+                  aria-label="Download diagram as SVG"
+                  onClick={() => svgRef.current && downloadSvgElement(svgRef.current, label, "diagram")}
+                  className="pointer-coarse:min-h-10 pointer-coarse:min-w-10 inline-flex min-h-7.5 min-w-7.5 items-center justify-center whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                >
+                  <span>SVG</span>
+                </button>
+                {onExpand ? (
+                  <button
+                    type="button"
+                    title="Expand diagram"
+                    aria-label="Expand diagram"
+                    onClick={() => svgRef.current && onExpand({ title: label, svg: svgRef.current })}
+                    className="pointer-coarse:size-10 inline-grid size-7.5 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                  >
+                    <Maximize2 className="size-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </>
+            ) : (
+              <CopySourceButton source={rawSource} />
+            )}
           </div>
         </div>
       </div>
 
-      {view === "diagram" ? (
-        model.kind === "timeline" ? (
+      <Tabs.Content value="diagram">
+        {model.kind === "timeline" ? (
           <TimelineView model={model} />
         ) : (
           <SidewaysScroll>
@@ -1882,10 +1878,11 @@ export const MermaidDiagramCard = React.memo(function MermaidDiagramCard({
               <FlowchartSvg model={model} svgRef={svgRef} />
             )}
           </SidewaysScroll>
-        )
-      ) : (
+        )}
+      </Tabs.Content>
+      <Tabs.Content value="source">
         <SourceText source={rawSource} />
-      )}
-    </div>
+      </Tabs.Content>
+    </Tabs.Root>
   );
 });

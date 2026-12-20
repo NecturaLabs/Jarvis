@@ -30,17 +30,17 @@ export interface DraftNote {
 }
 
 /** Keep the note; an empty draft leaves nothing behind. */
-export function keepNote(note: DraftNote, store: TextStore | null = session()): void {
+export function keepNote(note: DraftNote, store: TextStore | null = session(), scope = ""): void {
   if (!store || (!note.text.trim() && !note.images)) return;
   try {
-    store.setItem(NOTE_KEY, JSON.stringify(note));
+    store.setItem(NOTE_KEY, JSON.stringify({ ...note, scope }));
   } catch {
     // Storage full or refused: the draft is lost, the reload still happens.
   }
 }
 
 /** The kept note, once: taking it removes it. Anything else under the key reads as no draft. */
-export function takeNote(store: TextStore | null = session()): DraftNote {
+export function takeNote(store: TextStore | null = session(), scope = ""): DraftNote {
   const none = { text: "", images: null };
   if (!store) return none;
   try {
@@ -49,6 +49,7 @@ export function takeNote(store: TextStore | null = session()): DraftNote {
     store.removeItem(NOTE_KEY);
     const note: unknown = JSON.parse(raw);
     if (typeof note !== "object" || note === null) return none;
+    if (((note as Record<string, unknown>).scope ?? "") !== scope) return none;
     const { text, images } = note as Record<string, unknown>;
     return { text: typeof text === "string" ? text : "", images: typeof images === "string" && images ? images : null };
   } catch {
@@ -118,22 +119,22 @@ export function withDeadline(work: Promise<unknown>, ms: number): Promise<void> 
 }
 
 /** Keep the draft before reloading: the text, and the attached images' files under this tab's own key. */
-export async function keepDraft(text: string, files: File[]): Promise<void> {
+export async function keepDraft(text: string, files: File[], scope: string): Promise<void> {
   let images: string | null = null;
   if (files.length) {
     const key = crypto.randomUUID();
     const stored: StoredImages = { files, at: Date.now() };
     if ((await withStore("readwrite", (store) => store.put(stored, key))) !== undefined) images = key;
   }
-  keepNote({ text, images });
+  keepNote({ text, images }, session(), scope);
 }
 
 /**
  * The kept draft, once, after the reload. IndexedDB is opened only when images were kept; taking
  * them also clears images other tabs left behind over an hour ago.
  */
-export async function takeDraft(): Promise<KeptDraft> {
-  const note = takeNote();
+export async function takeDraft(scope: string): Promise<KeptDraft> {
+  const note = takeNote(session(), scope);
   if (!note.images) return { text: note.text, files: [] };
   const key = note.images;
   const stored = await withStore<unknown>("readonly", (store) => store.get(key));

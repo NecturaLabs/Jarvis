@@ -1,4 +1,4 @@
-import { AudioLines, Brain, FileStack, FolderOpen, Globe, MessageSquare } from "lucide-react";
+import { AudioLines, Brain, FolderOpen, Globe, MessageSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ActiveView } from "@/types";
 
@@ -14,7 +14,6 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
     ...(showFiles
       ? [
           { id: "files" as const, label: "Files", Icon: FolderOpen },
-          { id: "artifacts" as const, label: "Artifacts", Icon: FileStack },
           { id: "sites" as const, label: "Sites", Icon: Globe },
         ]
       : []),

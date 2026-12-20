@@ -15,8 +15,11 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs
 
+from jarvis.artifacts import MAX_ARTIFACT_BYTES
 from jarvis_host.webchat.chat import ChatBusyError
 from jarvis_host.webchat.workspaces import (
+    MAX_EDIT_BYTES,
+    MAX_PREVIEW_BYTES,
     MAX_UPLOAD_BYTES,
     WORKSPACE_BYTES,
     WorkspaceError,
@@ -133,8 +136,13 @@ def files(
     if isinstance(mount, Answer):
         return mount
     is_list = path.endswith("/files")
+    preview_limit = MAX_ARTIFACT_BYTES if path == "/api/artifact" else MAX_PREVIEW_BYTES
     try:
-        data = list_dir(mount, params[0]) if is_list else read_preview(mount, params[0])
+        data = (
+            list_dir(mount, params[0])
+            if is_list
+            else read_preview(mount, params[0], limit=preview_limit)
+        )
     except ValueError, OSError:
         return Answer.error(HTTPStatus.NOT_FOUND, "This path could not be read.")
     if is_list:
@@ -201,9 +209,6 @@ _SAVE_ERRORS: dict[type[Exception], Answer] = {
     WorkspaceStaleError: Answer.error(
         HTTPStatus.CONFLICT, "This file changed. Refresh its preview before saving."
     ),
-    WorkspaceTooLargeError: Answer.error(
-        HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "This file is too large to edit here (128 KB limit)."
-    ),
     ValueError: Answer.error(HTTPStatus.BAD_REQUEST, "Enter valid text without null bytes."),
     OSError: Answer.error(HTTPStatus.NOT_FOUND, "This file could not be saved."),
 }
@@ -257,13 +262,19 @@ _DOWNLOAD_ERRORS: dict[type[Exception], Answer] = {
 }
 
 
+@dataclass(frozen=True)
+class _CompleteRead:
+    path: str
+    limit: int = MAX_PREVIEW_BYTES
+
+
 def _change(
     chat: ChatService,
     profile: str,
     change: Callable[[Path], dict[str, object]],
     errors: dict[type[Exception], Answer],
     *,
-    require_complete: str = "",
+    require_complete: _CompleteRead | None = None,
 ) -> Answer:
     """Make one change to the profile's workspace while no chat or other change uses it."""
     if chat.sandbox is None:
@@ -273,7 +284,7 @@ def _change(
         with chat.workspace_change(profile):
             mount = workspaces.mount(profile)
             if require_complete:
-                current = read_preview(mount, require_complete)
+                current = read_preview(mount, require_complete.path, limit=require_complete.limit)
                 if current["binary"] or current["truncated"]:
                     return _INCOMPLETE
             return Answer(HTTPStatus.OK, change(mount))
@@ -342,6 +353,7 @@ def save(
     profile: str,
     body: dict[str, object],
     *,
+    edit_limit: int = MAX_EDIT_BYTES,
     meter: Meter | None = None,
 ) -> Answer:
     """Save edited text over a workspace file whose revision still matches."""
@@ -361,9 +373,15 @@ def save(
     return _change(
         chat,
         profile,
-        lambda mount: write_file(mount, rel, content, revision),
-        _SAVE_ERRORS,
-        require_complete=rel,
+        lambda mount: write_file(mount, rel, content, revision, limit=edit_limit),
+        {
+            WorkspaceTooLargeError: Answer.error(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                f"This file is too large to edit here ({edit_limit // 1024} KB limit).",
+            ),
+            **_SAVE_ERRORS,
+        },
+        require_complete=_CompleteRead(rel, edit_limit),
     )
 
 
@@ -430,9 +448,9 @@ def update(
         profile,
         lambda mount: update_file(mount, rel, data, revision=revision),
         _UPDATE_ERRORS,
-        require_complete=unicodedata.normalize("NFC", rel)
+        require_complete=_CompleteRead(unicodedata.normalize("NFC", rel))
         if body.get("version") == CONDITIONAL
-        else "",
+        else None,
     )
 
 
@@ -456,9 +474,9 @@ def delete(
         profile,
         lambda mount: delete_file(mount, rel, recursive=recursive, revision=revision),
         _DELETE_ERRORS,
-        require_complete=unicodedata.normalize("NFC", rel)
+        require_complete=_CompleteRead(unicodedata.normalize("NFC", rel))
         if body.get("version") == CONDITIONAL
-        else "",
+        else None,
     )
 
 

@@ -315,12 +315,15 @@ export interface WorkspaceEntry {
   name: string;
   path: string;
   kind: "dir" | "file";
+  mtime?: number;
+  revision?: string;
   size: number;
 }
 
 export interface WorkspaceDirData {
   path: string;
   entries: WorkspaceEntry[];
+  truncated?: boolean;
   used?: number;
   size?: number;
 }

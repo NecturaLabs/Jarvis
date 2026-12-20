@@ -37,6 +37,7 @@ from jarvis_host.webchat.artifact_store import (
 from jarvis_host.webchat.artifact_view import render_artifact_page, render_signin_gate
 from jarvis_host.webchat.workspaces import (
     WorkspaceError,
+    WorkspaceStaleError,
     WorkspaceTooLargeError,
     download_file,
     list_dir,
@@ -142,7 +143,11 @@ def read_artifact(
     except ValueError:
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "This artifact could not be found.")
     answer = workspace_api.files(
-        chat, profile, "/api/file", f"path={rel}", meter=workspace_api.Meter(usage)
+        chat,
+        profile,
+        "/api/artifact",
+        f"path={rel}",
+        meter=workspace_api.Meter(usage),
     )
     if answer.status != HTTPStatus.OK or answer.body is None:
         return answer
@@ -217,7 +222,9 @@ def save_artifact(
         validate_artifact_path(rel)
     except ValueError:
         return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose a valid artifact path.")
-    answer = workspace_api.save(chat, profile, body, meter=workspace_api.Meter(usage))
+    answer = workspace_api.save(
+        chat, profile, body, edit_limit=MAX_ARTIFACT_BYTES, meter=workspace_api.Meter(usage)
+    )
     if answer.status != HTTPStatus.OK or answer.body is None:
         return answer
     share = store.set_share(profile, rel, mode="private")
@@ -245,16 +252,17 @@ def delete_artifact(
 
 
 def _publication(
-    chat: ChatService, profile: str, rel: str, mode: str, title: str | None
+    chat: ChatService, profile: str, rel: str, title: str | None, revision: str | None
 ) -> Publication | workspace_api.Answer:
-    validate_artifact_path(rel)
-    if mode == "private":
-        return Publication(title)
     mount = _mount(chat, profile)
     if isinstance(mount, workspace_api.Answer):
         return mount
     try:
-        _, content = download_file(mount, rel, max_bytes=MAX_ARTIFACT_BYTES)
+        _, content = download_file(mount, rel, max_bytes=MAX_ARTIFACT_BYTES, revision=revision)
+    except WorkspaceStaleError:
+        return workspace_api.Answer.error(
+            HTTPStatus.CONFLICT, "The artifact changed. Reopen it and review the saved version."
+        )
     except WorkspaceTooLargeError, OSError:
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact unavailable.")
     return Publication(title, hashlib.sha256(content).hexdigest())
@@ -291,6 +299,9 @@ def update_share(
     mode = body.get("mode")
     title = body.get("title")
     raw_list = body.get("whitelist")
+    revision = body.get("revision")
+    if revision is not None and not isinstance(revision, str):
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Provide a file revision.")
     if (
         not isinstance(rel, str)
         or not isinstance(mode, str)
@@ -301,7 +312,12 @@ def update_share(
     if isinstance(parsed_list, workspace_api.Answer):
         return parsed_list
     try:
-        publication = _publication(chat, profile, rel, mode, title)
+        validate_artifact_path(rel)
+        publication = (
+            Publication(title)
+            if mode == "private"
+            else _publication(chat, profile, rel, title, revision)
+        )
         if isinstance(publication, workspace_api.Answer):
             return publication
         share = store.set_share(

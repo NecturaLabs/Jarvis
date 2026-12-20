@@ -1,3 +1,6 @@
+import { useWorkspaceTime } from "@/lib/sentTime";
+import { failureText } from "@/lib/connection";
+import { useListReturn } from "@/lib/useListReturn";
 import * as React from "react";
 import {
   ArrowLeft,
@@ -9,6 +12,7 @@ import {
   FileCode2,
   FileText,
   Globe,
+  FolderOpen,
   Lock,
   Pencil,
   Plus,
@@ -19,6 +23,8 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
+import { useCopyLink } from "@/lib/useCopyLink";
 import { ReplyContent } from "@/components/ReplyContent";
 import { Button } from "@/components/ui/button";
 import { API, formatBytes } from "@/lib/api";
@@ -57,16 +63,33 @@ const SHARE_MODES: { id: ArtifactShareMode; label: string; hint: string }[] = [
 ];
 
 interface ArtifactsViewProps {
+  onRoot?: () => void;
+  onBrowse?: () => void;
+  hasSourceFolder?: boolean;
   api: (path: string, body?: unknown) => Promise<Response>;
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
+  requestedPath?: string;
+  onPathChange?: (path: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
+export function ArtifactsView({
+  onRoot,
+  onBrowse,
+  hasSourceFolder,
+  api,
+  onExpandVisual,
+  requestedPath,
+  onPathChange,
+  onDirtyChange,
+}: ArtifactsViewProps) {
+  const modified = useWorkspaceTime();
   const [items, setItems] = React.useState<ArtifactItem[]>([]);
   const [loadingList, setLoadingList] = React.useState(true);
   const [listError, setListError] = React.useState("");
   const [selected, setSelected] = React.useState<ArtifactDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = React.useState(false);
+  const [detailPath, setDetailPath] = React.useState("");
   const [detailError, setDetailError] = React.useState("");
   const [mobileDetail, setMobileDetail] = React.useState(false);
 
@@ -86,22 +109,51 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
   const [shareOpen, setShareOpen] = React.useState(false);
   const [shareBusy, setShareBusy] = React.useState(false);
   const [shareError, setShareError] = React.useState("");
-  const [copiedUrl, setCopiedUrl] = React.useState(false);
+  const [shareMode, setShareMode] = React.useState<ArtifactShareMode>("private");
+  const [shareStatus, setShareStatus] = React.useState("");
+  const shareHintId = React.useId();
+  const shareUrlInput = React.useRef<HTMLInputElement>(null);
+  const { feedback, reset: resetCopy, copy } = useCopyLink();
   const [entryProvider, setEntryProvider] = React.useState<"google" | "discord">("google");
   const [entryTarget, setEntryTarget] = React.useState("");
   const [deleting, setDeleting] = React.useState(false);
+  const [deleteTarget, setDeleteTarget] = React.useState<ArtifactDetail | null>(null);
+  const [deleteError, setDeleteError] = React.useState("");
+  const [discardAction, setDiscardAction] = React.useState<{
+    run: () => void;
+    cancel?: () => void;
+  } | null>(null);
+  const listRequest = React.useRef(0);
+  const detailRequest = React.useRef(0);
+  const mutation = React.useRef(false);
+  const rowTrigger = React.useRef<HTMLButtonElement>(null);
+  const newButton = React.useRef<HTMLButtonElement>(null);
+  const newTitleInput = React.useRef<HTMLInputElement>(null);
+  const editor = React.useRef<HTMLTextAreaElement>(null);
+  const editButton = React.useRef<HTMLButtonElement>(null);
+
+  const { list, remember } = useListReturn(!loadingList, "artifacts", mobileDetail);
+  const createDirty = creating && Boolean(newTitle || newContent || newLang || newKind !== "markdown" || newCategory !== "research");
+  const editDirty = editing && selected !== null && selected.content !== draft;
+  const busy = saving || shareBusy || deleting;
+  React.useEffect(() => {
+    onDirtyChange?.(createDirty || editDirty || busy);
+  }, [createDirty, editDirty, busy, onDirtyChange]);
 
   const loadList = React.useCallback(async () => {
+    const request = ++listRequest.current;
     setLoadingList(true);
     setListError("");
     try {
       const res = await api("/api/artifacts");
       const data = (await res.json()) as { artifacts?: ArtifactItem[] };
-      setItems(Array.isArray(data.artifacts) ? data.artifacts : []);
+      if (request === listRequest.current) setItems(Array.isArray(data.artifacts) ? data.artifacts : []);
     } catch (err) {
-      setListError(err instanceof Error ? err.message : "Could not load artifacts.");
+      if (request === listRequest.current) {
+        setListError(failureText(err, "Could not load artifacts.", "Couldn’t connect to Jarvis. Try again."));
+      }
     } finally {
-      setLoadingList(false);
+      if (request === listRequest.current) setLoadingList(false);
     }
   }, [api]);
 
@@ -109,31 +161,90 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
     void loadList();
   }, [loadList]);
 
-  const openArtifact = React.useCallback(
-    async (path: string) => {
-      setCreating(false);
-      setEditing(false);
-      setSaveError("");
-      setShareError("");
-      setDetailError("");
-      setLoadingDetail(true);
-      setMobileDetail(true);
-      try {
-        const res = await api(`/api/artifact?path=${encodeURIComponent(path)}`);
-        const data = (await res.json()) as ArtifactDetail;
-        setSelected(data);
-        setDraft(data.content);
-      } catch (err) {
-        setDetailError(err instanceof Error ? err.message : "Could not open artifact.");
-      } finally {
-        setLoadingDetail(false);
+  const resetCreate = () => {
+    setCreating(false);
+    setNewTitle("");
+    setNewContent("");
+    setNewLang("");
+    setNewKind("markdown");
+    setNewCategory("research");
+    setCreateError("");
+  };
+
+  const resetDetail = () => {
+    detailRequest.current += 1;
+    setDetailPath("");
+    setSelected(null);
+    setEditing(false);
+    setSaveError("");
+    setShareOpen(false);
+    setShareError("");
+    setShareStatus("");
+    setEntryTarget("");
+    setDetailError("");
+    setLoadingDetail(false);
+    resetCopy();
+  };
+
+  const openArtifact = async (path: string) => {
+    resetCreate();
+    resetDetail();
+    const request = detailRequest.current;
+    setDetailPath(path);
+    setLoadingDetail(true);
+    setMobileDetail(true);
+    try {
+      const res = await api(`/api/artifact?path=${encodeURIComponent(path)}`);
+      const data = (await res.json()) as ArtifactDetail;
+      if (request !== detailRequest.current) return;
+      setSelected(data);
+      setDraft(data.content);
+      setShareMode(data.share.mode);
+    } catch (err) {
+      if (request === detailRequest.current) {
+        setDetailError(failureText(err, "Could not open artifact.", "Couldn’t connect to Jarvis. Try again."));
       }
-    },
-    [api],
-  );
+    } finally {
+      if (request === detailRequest.current) setLoadingDetail(false);
+    }
+  };
+
+  const guardUnsaved = (run: () => void, cancel?: () => void) => {
+    if (mutation.current) return;
+    if (editDirty || createDirty) setDiscardAction({ run, cancel });
+    else run();
+  };
+
+  const closeDetail = (trigger = rowTrigger.current) => {
+    resetCreate();
+    resetDetail();
+    setMobileDetail(false);
+    requestAnimationFrame(() => {
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      else newButton.current?.focus({ preventScroll: true });
+    });
+  };
+
+  const closeFromView = () => guardUnsaved(() => {
+    closeDetail(creating ? newButton.current : rowTrigger.current);
+    onPathChange?.("");
+  });
+
+  const syncRequestedPath = React.useEffectEvent(() => {
+    if (requestedPath === undefined || requestedPath === detailPath || busy) return;
+    guardUnsaved(() => {
+      if (requestedPath) void openArtifact(requestedPath);
+      else closeDetail();
+    }, () => onPathChange?.(detailPath));
+  });
+
+  React.useEffect(() => {
+    syncRequestedPath();
+  }, [requestedPath, busy]);
 
   const handleSave = async () => {
-    if (!selected || saving) return;
+    if (!selected || mutation.current || !editDirty) return;
+    mutation.current = true;
     setSaving(true);
     setSaveError("");
     try {
@@ -146,17 +257,25 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
       setSelected(updated);
       setDraft(updated.content);
       setEditing(false);
+      requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
+      setShareMode(updated.share.mode);
+      resetCopy();
+      setShareStatus(selected.share.mode !== "private" && updated.share.mode === "private"
+        ? "Saved. The artifact is now private."
+        : "Saved.");
       void loadList();
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Could not save artifact.");
+      setSaveError(failureText(err, "Could not save artifact.", "Couldn’t connect to Jarvis. Try again."));
     } finally {
+      mutation.current = false;
       setSaving(false);
     }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim() || saving) return;
+    if (!newTitle.trim() || mutation.current) return;
+    mutation.current = true;
     setSaving(true);
     setCreateError("");
     try {
@@ -167,36 +286,35 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
         language: newKind === "code" ? newLang.trim() : "",
         content: newContent,
       });
-      const created = (await res.json()) as ArtifactDetail;
-      setCreating(false);
-      setNewTitle("");
-      setNewContent("");
-      setNewLang("");
-      setSelected(created);
-      setDraft(created.content);
-      setMobileDetail(true);
+      // Creation returns metadata only. Read the saved revision before showing or sharing it.
+      const created = (await res.json()) as { path: string };
+      onPathChange?.(created.path);
+      void openArtifact(created.path);
       void loadList();
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : "Could not create artifact.");
+      setCreateError(failureText(err, "Could not create artifact.", "Couldn’t connect to Jarvis. Try again."));
     } finally {
+      mutation.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!selected || deleting) return;
+    if (!deleteTarget || mutation.current) return;
+    mutation.current = true;
     setDeleting(true);
-    setSaveError("");
+    setDeleteError("");
     try {
-      await api("/api/artifacts/delete", { path: selected.path });
-      setSelected(null);
-      setEditing(false);
-      setShareOpen(false);
-      setMobileDetail(false);
+      await api("/api/artifacts/delete", { path: deleteTarget.path, revision: deleteTarget.revision });
+      setItems((prev) => prev.filter((item) => item.path !== deleteTarget.path));
+      setDeleteTarget(null);
+      closeDetail(null);
+      onPathChange?.("");
       void loadList();
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Could not delete artifact.");
+      setDeleteError(failureText(err, "Could not delete artifact.", "Couldn’t connect to Jarvis. Try again."));
     } finally {
+      mutation.current = false;
       setDeleting(false);
     }
   };
@@ -205,27 +323,38 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
     mode: ArtifactShareMode,
     whitelist?: ArtifactWhitelistEntry[],
   ) => {
-    if (!selected || shareBusy) return;
+    if (!selected || mutation.current) return false;
+    mutation.current = true;
     setShareBusy(true);
     setShareError("");
+    setShareStatus("");
     try {
       const payload: Record<string, unknown> = {
         path: selected.path,
+        revision: selected.revision,
         mode,
         title: selected.share.title || selected.name,
       };
       if (whitelist !== undefined) payload.whitelist = whitelist;
       const res = await api("/api/artifacts/share", payload);
       const data = (await res.json()) as { share: ArtifactDetail["share"] };
-      setSelected((prev) => (prev ? { ...prev, share: data.share } : prev));
+      listRequest.current += 1;
+      setLoadingList(false);
+      setSelected((prev) => (prev?.path === selected.path ? { ...prev, share: data.share } : prev));
+      setShareMode(data.share.mode);
+      resetCopy();
       setItems((prev) =>
         prev.map((item) =>
           item.path === selected.path ? { ...item, share: data.share } : item,
         ),
       );
+      setShareStatus("Sharing updated.");
+      return true;
     } catch (err) {
-      setShareError(err instanceof Error ? err.message : "Could not update sharing.");
+      setShareError(failureText(err, "Could not update sharing.", "Couldn’t connect to Jarvis. Try again."));
+      return false;
     } finally {
+      mutation.current = false;
       setShareBusy(false);
     }
   };
@@ -237,8 +366,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
       ...selected.share.whitelist,
       { provider: entryProvider, target: entryTarget.trim() },
     ];
-    await saveShare("whitelist", next);
-    setEntryTarget("");
+    if (await saveShare("whitelist", next)) setEntryTarget("");
   };
 
   const handleRemoveWhitelist = async (target: ArtifactWhitelistEntry) => {
@@ -253,17 +381,6 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
     ? `${API || window.location.origin}${selected.share.share_url}`
     : "";
 
-  const handleCopyShareUrl = async () => {
-    if (!shareFullUrl) return;
-    try {
-      await navigator.clipboard.writeText(shareFullUrl);
-      setCopiedUrl(true);
-      window.setTimeout(() => setCopiedUrl(false), 1800);
-    } catch {
-      // Clipboard may be restricted in non-HTTPS contexts
-    }
-  };
-
   const grouped = CATEGORIES.map((cat) => ({
     ...cat,
     items: items.filter((item) => item.category === cat.id),
@@ -276,55 +393,82 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
   );
 
   return (
+    <>
+      <nav aria-label="Workspace path" className={cn(
+        "flex shrink-0 items-center gap-1 border-b border-border px-2 py-2 text-sm md:px-4 md:py-2.5",
+        mobileDetail && "max-md:hidden",
+      )}>
+        {onRoot && (
+          <Button type="button" variant="ghost" size="icon" aria-label="My files" title="Back to My files"
+            className="size-9 shrink-0 pointer-coarse:size-11" onClick={onRoot}>
+            <ArrowLeft className="size-4" aria-hidden="true" />
+          </Button>
+        )}
+        <span className="me-auto truncate px-1 text-sm font-semibold sm:text-base" aria-current="location">Artifacts</span>
+        {onBrowse && (hasSourceFolder || items.length > 0) && (
+          <Button variant="ghost" size="sm" className="shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            aria-label="Browse source files" title="Browse source files" onClick={onBrowse}>
+            <FolderOpen aria-hidden="true" className="size-4" />
+            <span className="hidden sm:inline">Browse files</span>
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={() => void loadList()}
+          aria-label="Refresh artifacts"
+          title="Refresh artifacts"
+          className="size-9 shrink-0 pointer-coarse:size-11"
+        >
+          <RotateCw className={cn("size-3.5", loadingList && "motion-safe:animate-spin")} />
+        </Button>
+        <Button
+          type="button"
+          variant="default"
+          size="sm"
+          ref={newButton}
+          aria-disabled={busy || creating}
+          onClick={() => {
+            if (creating) return;
+            guardUnsaved(() => {
+              resetCreate();
+              resetDetail();
+              setCreating(true);
+              setMobileDetail(true);
+              onPathChange?.("");
+              requestAnimationFrame(() => newTitleInput.current?.focus());
+            });
+          }}
+          title="New artifact"
+          className="min-h-9 shrink-0 gap-1 px-2.5 max-[399px]:size-11 max-[399px]:p-0 pointer-coarse:min-h-11"
+        >
+          <Plus className="size-3.5" aria-hidden="true" />
+          <span className="max-[399px]:sr-only">New</span>
+        </Button>
+      </nav>
     <div className="flex min-h-0 flex-1 overflow-hidden bg-surface">
       {/* Left column: artifact list grouped by category */}
       <aside
         className={cn(
-          "flex w-full shrink-0 flex-col border-e border-border bg-rail md:w-72 lg:w-80",
-          mobileDetail ? "hidden md:flex" : "flex",
+          "flex w-full shrink-0 flex-col border-border",
+          mobileDetail ? "hidden border-e bg-rail md:flex md:w-[34%] md:min-w-60" : "flex",
         )}
       >
-        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Saved artifacts
-          </span>
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => void loadList()}
-              aria-label="Refresh artifacts"
-              title="Refresh artifacts"
-              className="size-8"
-            >
-              <RotateCw className={cn("size-3.5", loadingList && "animate-spin")} />
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setCreating(true);
-                setCreateError("");
-                setMobileDetail(true);
-              }}
-              className="h-8 gap-1 px-2.5 text-xs"
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              <span>New</span>
-            </Button>
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-2">
           {listError ? (
-            <p className="rounded-lg border border-border bg-subtle p-3 text-xs text-destructive">
-              {listError}
-            </p>
-          ) : loadingList && items.length === 0 ? (
+            <div className="space-y-2 rounded-lg border border-error-border bg-error-tint p-3">
+              <p role="alert" className="text-sm text-error-text">
+                {listError}{items.length > 0 ? " Showing the last loaded list." : ""}
+              </p>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void loadList()}>
+                Try again
+              </Button>
+            </div>
+          ) : null}
+          {loadingList && items.length === 0 ? (
             <p className="px-2 py-4 text-xs text-muted-foreground">Loading artifacts…</p>
-          ) : grouped.length === 0 ? (
+          ) : grouped.length === 0 ? !listError && (
             <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
               <p className="font-medium text-foreground">No artifacts yet</p>
               <p className="mt-1">
@@ -336,12 +480,12 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
             <div className="space-y-4">
               {grouped.map((group) => (
                 <section key={group.id} aria-label={group.label}>
-                  <h2 className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
                     {group.label}
                   </h2>
                   <ul className="space-y-0.5">
                     {group.items.map((item) => {
-                      const active = selected?.path === item.path && !creating;
+                      const active = detailPath === item.path && !creating;
                       const ShareIcon =
                         item.share.mode === "public"
                           ? Globe
@@ -352,9 +496,20 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                         <li key={item.path}>
                           <button
                             type="button"
-                            onClick={() => void openArtifact(item.path)}
+                            data-entry={item.path}
+                            aria-current={active ? "true" : undefined}
+                            onClick={(event) => {
+                              if (active) return;
+                              const trigger = event.currentTarget;
+                              guardUnsaved(() => {
+                                remember(trigger);
+                                rowTrigger.current = trigger;
+                                void openArtifact(item.path);
+                                onPathChange?.(item.path);
+                              });
+                            }}
                             className={cn(
-                              "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs transition-colors",
+                              "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-start text-sm transition-colors",
                               active
                                 ? "bg-active font-semibold text-foreground"
                                 : "text-foreground hover:bg-hover",
@@ -365,14 +520,16 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                             ) : (
                               <FileText className="size-3.5 shrink-0 text-muted-foreground" />
                             )}
-                            <span className="min-w-0 flex-1 truncate">
-                              {item.share.title || item.name}
+                            <span className="grid min-w-0 flex-1 gap-0.5">
+                              <span className="line-clamp-2 wrap-anywhere">{item.share.title || item.name}</span>
+                              {item.mtime > 0 && <time className="text-xs font-normal tabular-nums text-muted-foreground"
+                                dateTime={new Date(item.mtime * 1000).toISOString()}>{modified.format(item.mtime * 1000)}</time>}
                             </span>
                             <ShareIcon
                               className="size-3 shrink-0 text-muted-foreground"
                               aria-label={`Sharing: ${item.share.mode}`}
                             />
-                            <span className="shrink-0 text-[11px] text-muted-foreground">
+                            <span className="shrink-0 text-xs text-muted-foreground">
                               {formatBytes(item.size)}
                             </span>
                           </button>
@@ -391,7 +548,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
       <section
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
-          mobileDetail ? "flex" : "hidden md:flex",
+          mobileDetail ? "flex" : "hidden",
         )}
       >
         {creating ? (
@@ -402,12 +559,9 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   type="button"
                   variant="ghost"
                   size="icon"
-                  onClick={() => {
-                    setCreating(false);
-                    setMobileDetail(false);
-                  }}
+                  onClick={closeFromView}
                   aria-label="Back to artifacts"
-                  className="size-8 md:hidden"
+                  className="size-8 [@media(pointer:coarse)]:size-10"
                 >
                   <ArrowLeft className="size-4" />
                 </Button>
@@ -418,18 +572,19 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() =>  { setCreating(false); setMobileDetail(false); }}
+                  aria-disabled={saving}
+                  onClick={closeFromView}
                 >
                   Cancel
                 </Button>
-                <Button type="submit" size="sm" disabled={saving || !newTitle.trim()}>
+                <Button type="submit" size="sm" disabled={saving || !newTitle.trim()} className="[@media(pointer:coarse)]:min-h-10">
                   {saving ? "Creating…" : "Create"}
                 </Button>
               </div>
             </div>
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+            <fieldset disabled={saving} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-4">
               {createError ? (
-                <p className="rounded-lg border border-destructive/40 bg-subtle px-3 py-2 text-xs text-destructive">
+                <p role="alert" className="rounded-lg border border-error-border bg-error-tint px-3 py-2 text-sm text-error-text">
                   {createError}
                 </p>
               ) : null}
@@ -439,6 +594,7 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   <input
                     type="text"
                     required
+                    ref={newTitleInput}
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     placeholder="Release checklist"
@@ -494,13 +650,26 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   placeholder="Write markdown, HTML, or code…"
                 />
               </label>
-            </div>
+            </fieldset>
           </form>
-        ) : loadingDetail ? (
-          <div className="p-6 text-xs text-muted-foreground">Opening artifact…</div>
-        ) : detailError ? (
-          <div className="p-6 text-xs text-destructive">{detailError}</div>
-        ) : !selected ? (
+        ) : loadingDetail || detailError ? (
+          <div className="space-y-3 overflow-y-auto p-3 sm:p-6">
+            <Button variant="ghost" onClick={closeFromView} className="gap-1.5 text-accent-text">
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              Back to artifacts
+            </Button>
+            {loadingDetail ? (
+              <p role="status" className="text-sm text-muted-foreground">Opening artifact…</p>
+            ) : (
+              <>
+                <p role="alert" className="text-sm text-error-text">{detailError}</p>
+                <Button type="button" variant="secondary" size="sm" onClick={() => void openArtifact(detailPath)}>
+                  Try again
+                </Button>
+              </>
+            )}
+          </div>
+        ) : !selected ? !listError && !loadingList && items.length > 0 && (
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-sm text-muted-foreground">
             <p className="font-medium text-foreground">Select an artifact</p>
             <p className="mt-1 max-w-sm text-xs">
@@ -517,9 +686,9 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   type="button"
                   variant="ghost"
                   size="icon"
-                  onClick={() => setMobileDetail(false)}
+                  onClick={closeFromView}
                   aria-label="Back to artifacts"
-                  className="size-8 md:hidden"
+                  className="size-8 [@media(pointer:coarse)]:size-10"
                 >
                   <ArrowLeft className="size-4" />
                 </Button>
@@ -539,11 +708,13 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => {
+                      aria-disabled={busy}
+                      onClick={() => guardUnsaved(() => {
                         setEditing(false);
                         setDraft(selected.content);
                         setSaveError("");
-                      }}
+                        requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
+                      })}
                     >
                       <X className="size-3.5" aria-hidden="true" />
                       <span>Cancel</span>
@@ -551,7 +722,8 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                     <Button
                       type="button"
                       size="sm"
-                      disabled={saving}
+                      disabled={!editDirty}
+                      aria-disabled={busy}
                       onClick={() => void handleSave()}
                     >
                       <Save className="size-3.5" aria-hidden="true" />
@@ -563,9 +735,13 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                     type="button"
                     variant="secondary"
                     size="sm"
+                    ref={editButton}
+                    disabled={busy || selected.truncated || selected.binary}
                     onClick={() => {
                       setDraft(selected.content);
+                      setShareOpen(false);
                       setEditing(true);
+                      requestAnimationFrame(() => editor.current?.focus());
                     }}
                   >
                     <Pencil className="size-3.5" aria-hidden="true" />
@@ -576,7 +752,16 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   type="button"
                   variant={shareOpen ? "default" : "secondary"}
                   size="sm"
-                  onClick={() => setShareOpen((prev) => !prev)}
+                  aria-expanded={shareOpen}
+                  disabled={busy || editing || selected.truncated || selected.binary}
+                  title={editing ? "Save or cancel edits before sharing" : "Share saved artifact"}
+                  onClick={() => {
+                    setShareOpen((prev) => !prev);
+                    setShareMode(selected.share.mode);
+                    setShareError("");
+                    setShareStatus("");
+                    resetCopy();
+                  }}
                 >
                   <Share2 className="size-3.5" aria-hidden="true" />
                   <span>Share</span>
@@ -585,11 +770,14 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
                   type="button"
                   variant="ghost"
                   size="icon"
-                  disabled={deleting}
-                  onClick={() => void handleDelete()}
+                  disabled={busy}
+                  onClick={() => {
+                    setDeleteError("");
+                    setDeleteTarget(selected);
+                  }}
                   aria-label="Delete artifact"
                   title="Delete artifact"
-                  className="size-8 text-muted-foreground hover:text-destructive"
+                  className="size-8 [@media(pointer:coarse)]:size-10 text-muted-foreground hover:text-destructive"
                 >
                   <Trash2 className="size-4" />
                 </Button>
@@ -597,198 +785,276 @@ export function ArtifactsView({ api, onExpandVisual }: ArtifactsViewProps) {
             </div>
 
             {saveError ? (
-              <p className="border-b border-border bg-subtle px-4 py-2 text-xs text-destructive">
+              <p role="alert" className="border-b border-error-border bg-error-tint px-4 py-2 text-sm text-error-text">
                 {saveError}
               </p>
             ) : null}
 
-            {/* Share panel */}
-            {shareOpen ? (
-              <div className="space-y-3 border-b border-border bg-subtle px-4 py-3 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  {SHARE_MODES.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      disabled={shareBusy}
-                      onClick={() => void saveShare(m.id)}
-                      className={cn(
-                        "rounded-lg border px-2.5 py-1.5 font-medium transition-colors",
-                        selected.share.mode === m.id
-                          ? "border-accent-border bg-accent-tint text-foreground"
-                          : "border-border bg-surface text-muted-foreground hover:bg-hover hover:text-foreground",
-                      )}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-muted-foreground">
-                  {SHARE_MODES.find((m) => m.id === selected.share.mode)?.hint}
-                </p>
-
-                {shareFullUrl ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={shareFullUrl}
-                      aria-label="Read-only share link"
-                      className="jarvis-field h-8 min-w-0 flex-1 rounded-lg border px-2.5 font-mono text-xs"
-                    />
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => void handleCopyShareUrl()}
-                    >
-                      {copiedUrl ? (
-                        <Check className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        <Copy className="size-3.5" aria-hidden="true" />
-                      )}
-                      <span>{copiedUrl ? "Copied" : "Copy link"}</span>
-                    </Button>
-                    <a
-                      href={shareFullUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 font-medium text-foreground hover:bg-hover"
-                    >
-                      <ExternalLink className="size-3.5" aria-hidden="true" />
-                      <span>Open</span>
-                    </a>
-                  </div>
-                ) : null}
-
-                {selected.share.mode === "whitelist" ? (
-                  <div className="space-y-2 pt-1">
-                    <form
-                      onSubmit={(e) => void handleAddWhitelist(e)}
-                      className="flex flex-wrap items-center gap-2"
-                    >
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              {/* Share panel */}
+              {shareOpen ? (
+                <div className="space-y-3 border-b border-border bg-subtle px-4 py-3 text-xs">
+                  <div className="space-y-2">
+                    <p>Current audience: <strong>{SHARE_MODES.find((mode) => mode.id === selected.share.mode)?.label}</strong></p>
+                    <label className="flex max-w-sm flex-col gap-1">
+                      <span>Sharing audience</span>
                       <select
-                        value={entryProvider}
-                        onChange={(e) =>
-                          setEntryProvider(e.target.value as "google" | "discord")
-                        }
-                        aria-label="Account provider"
-                        className="jarvis-field h-8 rounded-lg border px-2 text-xs"
+                        aria-label="Sharing audience"
+                        aria-describedby={shareHintId}
+                        value={shareMode}
+                        disabled={busy}
+                        onChange={(event) => {
+                          setShareMode(event.target.value as ArtifactShareMode);
+                          setShareError("");
+                          setShareStatus("");
+                        }}
+                        className="jarvis-field min-h-9 rounded-lg border px-2.5 text-sm [@media(pointer:coarse)]:min-h-10"
                       >
-                        <option value="google">Google email</option>
-                        <option value="discord">Discord ID</option>
+                        {SHARE_MODES.map((mode) => <option key={mode.id} value={mode.id}>{mode.label}</option>)}
                       </select>
+                    </label>
+                    <p id={shareHintId} className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                      <strong>{selected.share.title || selected.name}</strong> · {SHARE_MODES.find((mode) => mode.id === shareMode)?.hint}
+                    </p>
+                    {shareMode === "whitelist" && selected.share.mode !== "whitelist" ? (
+                      <div className="text-sm wrap-anywhere">
+                        {selected.share.whitelist.length ? (
+                          <>
+                            <p>These accounts will regain access</p>
+                            <ul>{selected.share.whitelist.map(({ provider, target }) => (
+                              <li key={`${provider}:${target}`}>{provider} · {target}</li>
+                            ))}</ul>
+                          </>
+                        ) : <p>No accounts yet. Apply sharing, then add people below.</p>}
+                      </div>
+                    ) : null}
+                    {shareMode !== selected.share.mode ? (
+                      <Button type="button" size="sm" aria-disabled={busy} onClick={() => void saveShare(shareMode, shareMode === "whitelist" ? selected.share.whitelist : undefined)} className="[@media(pointer:coarse)]:min-h-10">
+                        {shareBusy ? "Updating…" : shareMode === "public" ? "Publish artifact" : "Apply sharing"}
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {shareFullUrl ? (
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="text"
-                        value={entryTarget}
-                        onChange={(e) => setEntryTarget(e.target.value)}
-                        placeholder={
-                          entryProvider === "google" ? "person@example.com" : "123456789012345678"
-                        }
-                        className="jarvis-field h-8 min-w-0 flex-1 rounded-lg border px-2.5 text-xs"
+                        readOnly
+                        ref={shareUrlInput}
+                        value={shareFullUrl}
+                        aria-label="Read-only share link"
+                        className="jarvis-field min-h-8 min-w-0 basis-full rounded-lg border px-2.5 font-mono text-xs [@media(pointer:coarse)]:min-h-10 sm:basis-auto sm:flex-1"
                       />
                       <Button
-                        type="submit"
+                        type="button"
+                        variant="secondary"
                         size="sm"
-                        disabled={shareBusy || !entryTarget.trim()}
+                        onClick={() => {
+                          if (shareUrlInput.current && selected) void copy(shareFullUrl, shareUrlInput.current);
+                        }}
                       >
-                        Add
+                        {feedback?.key === shareFullUrl && feedback.copied ? (
+                          <Check className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <Copy className="size-3.5" aria-hidden="true" />
+                        )}
+                        <span>{feedback?.key === shareFullUrl && feedback.copied ? "Copied" : "Copy link"}</span>
                       </Button>
-                    </form>
-                    {selected.share.whitelist.length === 0 ? (
-                      <p className="text-muted-foreground">
-                        No accounts added yet. Add a Google email or Discord user ID to let them
-                        view this artifact without giving them Jarvis chat access.
-                      </p>
-                    ) : (
-                      <ul className="flex flex-wrap gap-1.5">
-                        {selected.share.whitelist.map((entry) => (
-                          <li
-                            key={`${entry.provider}:${entry.target}`}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1"
-                          >
-                            <span className="font-medium capitalize">{entry.provider}:</span>
-                            <span className="font-mono">{entry.target}</span>
-                            <button
-                              type="button"
-                              onClick={() => void handleRemoveWhitelist(entry)}
-                              aria-label={`Remove ${entry.target}`}
-                              className="text-muted-foreground hover:text-destructive"
+                      <a
+                        href={shareFullUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 [@media(pointer:coarse)]:min-h-10 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 font-medium text-foreground hover:bg-hover"
+                      >
+                        <ExternalLink className="size-3.5" aria-hidden="true" />
+                        <span>Open</span>
+                      </a>
+                      {feedback?.key === shareFullUrl ? (
+                        <p role="status" className={cn("basis-full text-muted-foreground", feedback.copied && "sr-only")}>
+                          {feedback.copied ? "Link copied." : "Copy unavailable. The link is selected for manual copying."}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {selected.share.mode === "whitelist" ? (
+                    <div className="space-y-2 pt-1">
+                      <form
+                        onSubmit={(e) => void handleAddWhitelist(e)}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <select
+                          value={entryProvider}
+                          onChange={(e) =>
+                            setEntryProvider(e.target.value as "google" | "discord")
+                          }
+                          aria-label="Account provider"
+                          disabled={busy}
+                          className="jarvis-field h-8 rounded-lg border px-2 text-xs"
+                        >
+                          <option value="google">Google email</option>
+                          <option value="discord">Discord ID</option>
+                        </select>
+                        <input
+                          type="text"
+                          aria-label={entryProvider === "google" ? "Google email" : "Discord ID"}
+                          disabled={busy}
+                          value={entryTarget}
+                          onChange={(e) => setEntryTarget(e.target.value)}
+                          placeholder={
+                            entryProvider === "google" ? "person@example.com" : "123456789012345678"
+                          }
+                          className="jarvis-field h-8 min-w-0 flex-1 rounded-lg border px-2.5 text-xs"
+                        />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={busy || !entryTarget.trim()}
+                        >
+                          Add
+                        </Button>
+                      </form>
+                      {selected.share.whitelist.length === 0 ? (
+                        <p className="text-muted-foreground">
+                          No accounts added yet. Add a Google email or Discord user ID to let them
+                          view this artifact without giving them Jarvis chat access.
+                        </p>
+                      ) : (
+                        <ul className="flex flex-wrap gap-1.5">
+                          {selected.share.whitelist.map((entry) => (
+                            <li
+                              key={`${entry.provider}:${entry.target}`}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1"
                             >
-                              <X className="size-3" />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ) : null}
+                              <span className="font-medium capitalize">{entry.provider}:</span>
+                              <span className="font-mono">{entry.target}</span>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleRemoveWhitelist(entry)}
+                                aria-label={`Remove ${entry.target}`}
+                                className="text-muted-foreground hover:text-destructive"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ) : null}
 
-                {shareError ? <p className="text-destructive">{shareError}</p> : null}
-              </div>
-            ) : null}
-
-            {/* Body: inline editor or read-only preview */}
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
-              {editing ? (
-                <textarea
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  rows={24}
-                  aria-label="Artifact content"
-                  className="jarvis-field min-h-[24rem] w-full rounded-lg border p-3 font-mono text-xs leading-relaxed"
-                />
-              ) : selected.kind === "markdown" ? (
-                <div className="mx-auto max-w-3xl">
-                  <ReplyContent content={selected.content} onExpandVisual={onExpandVisual} />
+                  {shareError ? <p role="alert" className="text-sm text-error-text">{shareError}</p> : null}
                 </div>
-              ) : selected.kind === "html" ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Eye className="size-3.5" aria-hidden="true" />
-                    <span>Sandboxed HTML preview (scripts and cookies disabled)</span>
-                  </div>
-                  <iframe
-                    title={selected.share.title || selected.name}
-                    sandbox=""
-                    srcDoc={selected.content}
-                    className="artifact-frame"
+              ) : null}
+
+              {/* Body: inline editor or read-only preview */}
+              <p role="status" className={cn("px-4 pt-2 text-sm text-muted-foreground", !shareStatus && "sr-only")}>{shareStatus}</p>
+              <div className="p-4 md:p-6">
+                {editing ? (
+                  <textarea
+                    ref={editor}
+                    value={draft}
+                    readOnly={saving}
+                    onChange={(e) => setDraft(e.target.value)}
+                    rows={24}
+                    aria-label="Artifact content"
+                    className="jarvis-field min-h-[24rem] w-full rounded-lg border p-3 font-mono text-xs leading-relaxed"
                   />
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Code2 className="size-3.5" aria-hidden="true" />
-                    <span>{codeLang || "Code"}</span>
+                ) : selected.truncated || selected.binary ? (
+                  <div className="space-y-3">
+                    <p role="alert" className="text-sm text-error-text">
+                      Editing and sharing require a complete text file up to 256 KB. Download the original in Files.
+                    </p>
+                    {selected.share.mode !== "private" && (
+                      <Button disabled={busy} variant="secondary" onClick={() => void saveShare("private")}>Make private</Button>
+                    )}
+                    {shareError && <p role="alert" className="text-sm text-error-text">{shareError}</p>}
                   </div>
-                  <pre className="artifact-code has-line-nums">
-                    <code>
-                      {codeLines.map((tokens, idx) => (
-                        <span key={idx} className="code-line">
-                          <span className="code-ln">{idx + 1}</span>
-                          <span className="min-w-0">
-                            {tokens.length === 0
-                              ? " "
-                              : tokens.map((t, ti) =>
-                                  t.cls ? (
-                                    <span key={ti} className={`tok-${t.cls}`}>
-                                      {t.text}
-                                    </span>
-                                  ) : (
-                                    <React.Fragment key={ti}>{t.text}</React.Fragment>
-                                  ),
-                                )}
+                ) : selected.kind === "markdown" ? (
+                  <div className="mx-auto max-w-3xl">
+                    <ReplyContent content={selected.content} onExpandVisual={onExpandVisual} />
+                  </div>
+                ) : selected.kind === "html" ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Eye className="size-3.5" aria-hidden="true" />
+                      <span>Sandboxed HTML preview (scripts and cookies disabled)</span>
+                    </div>
+                    <iframe
+                      title={selected.share.title || selected.name}
+                      sandbox=""
+                      srcDoc={selected.content}
+                      className="artifact-frame"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Code2 className="size-3.5" aria-hidden="true" />
+                      <span>{codeLang || "Code"}</span>
+                    </div>
+                    <pre className="artifact-code has-line-nums">
+                      <code>
+                        {codeLines.map((tokens, idx) => (
+                          <span key={idx} className="code-line">
+                            <span className="code-ln">{idx + 1}</span>
+                            <span className="min-w-0">
+                              {tokens.length === 0
+                                ? " "
+                                : tokens.map((t, ti) =>
+                                    t.cls ? (
+                                      <span key={ti} className={`tok-${t.cls}`}>
+                                        {t.text}
+                                      </span>
+                                    ) : (
+                                      <React.Fragment key={ti}>{t.text}</React.Fragment>
+                                    ),
+                                  )}
+                            </span>
                           </span>
-                        </span>
-                      ))}
-                    </code>
-                  </pre>
-                </div>
-              )}
+                        ))}
+                      </code>
+                    </pre>
+                  </div>
+                )}
+              </div>
             </div>
           </>
         )}
       </section>
+      {deleteTarget ? (
+        <WorkspaceActionDialog
+          title={`Delete “${deleteTarget.share.title || deleteTarget.name}”?`}
+          description={`The workspace file ${deleteTarget.path} will be permanently deleted and its share link will stop working.${editDirty ? " Unsaved edits will be lost." : ""}`}
+          confirmLabel="Delete artifact"
+          destructive
+          busy={deleting}
+          error={deleteError}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => void handleDelete()}
+        />
+      ) : null}
+      {discardAction ? (
+        <WorkspaceActionDialog
+          title={creating ? "Discard new artifact?" : "Discard artifact edits?"}
+          description={creating
+            ? "Your unsaved draft will be lost."
+            : `Your unsaved changes to ${selected?.path ?? "this artifact"} will be lost.`}
+          confirmLabel="Discard edits"
+          cancelLabel="Keep editing"
+          destructive
+          onCancel={() => {
+            setDiscardAction(null);
+            discardAction.cancel?.();
+          }}
+          onConfirm={() => {
+            setDiscardAction(null);
+            discardAction.run();
+          }}
+        />
+      ) : null}
     </div>
+    </>
   );
 }

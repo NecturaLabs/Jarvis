@@ -77,7 +77,7 @@ editor. A second installation must preserve the selected gateway and sign-in.
 ## Artifacts and isolated sharing
 
 - Artifacts live under `artifacts/{research,plans,code,html,notes}/` in each account's workspace and
-  are managed in the web chat's **Artifacts** tab or via `artifact_create` / `artifact_update` /
+  are managed in **Files → Artifacts** or via `artifact_create` / `artifact_update` /
   `artifact_list` / `artifact_delete`.
 - Per-artifact sharing (`private`, `public` link `/a/<id>`, or per-artifact `whitelist` of Google
   emails or Discord IDs) uses `artifacts.sqlite3` and an isolated `jarvis-viewer` cookie kept strictly

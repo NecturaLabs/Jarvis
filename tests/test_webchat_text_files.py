@@ -1,10 +1,10 @@
 """Workspace preview encoding is chosen from bytes, not the file extension."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from jarvis_host.webchat.workspaces import MAX_PREVIEW_BYTES, read_preview
+from jarvis_host.webchat.workspaces import MAX_PREVIEW_BYTES, list_dir, read_preview
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -52,3 +52,36 @@ def test_binary_and_unsupported_text_are_not_previewed(tmp_path: Path, raw: byte
 
     assert data["binary"] is True
     assert not data["content"]
+
+
+def test_folder_revision_tracks_preview_even_for_equal_size_changes(tmp_path: Path) -> None:
+    def listing() -> object:
+        entries = cast("list[dict[str, object]]", list_dir(tmp_path)["entries"])
+        return entries[0]["revision"]
+
+    path = tmp_path / "sample.md"
+    path.write_text("first", encoding="utf-8")
+    before = read_preview(tmp_path, path.name)["revision"]
+    assert listing() == before
+    path.write_text("later", encoding="utf-8")
+    after = listing()
+    assert after != before
+    assert after == read_preview(tmp_path, path.name)["revision"]
+
+
+def test_permanent_artifacts_folder_cannot_be_removed_or_replaced(tmp_path: Path) -> None:
+    from jarvis_host.webchat import workspaces  # ruff: ignore[import-outside-top-level]
+
+    with pytest.raises(ValueError, match="reserved"):
+        workspaces.create_file(tmp_path, "artifacts", b"collision")
+    entry = workspaces.create_file(tmp_path, "report", b"draft")
+    with pytest.raises(ValueError, match="reserved"):
+        workspaces.rename_file(tmp_path, "report", "artifacts", str(entry["revision"]))
+    workspaces.create_file(tmp_path, "artifacts/plans/test.md", b"plan")
+    for name in ("artifacts", "artifacts/", "artifacts//"):
+        with pytest.raises(ValueError, match="reserved"):
+            workspaces.delete_file(tmp_path, name, recursive=True)
+    assert read_preview(tmp_path, "artifacts/plans/test.md")["content"] == "plan"
+    workspaces.delete_file(tmp_path, "artifacts/plans/test.md")
+    with pytest.raises(ValueError, match="reserved"):
+        workspaces.delete_file(tmp_path, "artifacts")

@@ -34,9 +34,9 @@ import {
 import {
   ConnectionsSkeleton,
   DiagnosticsSkeleton,
-  ProfileFormSkeleton,
   WhitelistSkeleton,
 } from "@/components/ui/skeleton";
+import { ProfileLoadNotice, ProfileLoading } from "@/components/ui/profile-load";
 import { Switch } from "@/components/ui/switch";
 import { DevicesSection } from "@/components/DevicesView";
 import { approvalsOf, PROVIDER_NAME } from "@/lib/access";
@@ -47,6 +47,7 @@ import {
   NBSP,
   describeTimings,
   formatDiskSize,
+  formatDiskQuota,
   formatGiB,
   numberFormat,
 } from "@/lib/api";
@@ -108,7 +109,7 @@ function StatusMessage({ text, tone }: { text: string; tone: "" | "ok" | "warn" 
   const variant =
     tone === "ok" ? "ok" : tone === "warn" ? "warn" : tone === "error" ? "danger" : "default";
   return (
-    <Badge variant={variant} role="status" className="py-1">
+    <Badge variant={variant} role={tone === "error" ? "alert" : "status"} className="py-1">
       <span
         aria-hidden="true"
         className={cn(
@@ -1313,7 +1314,7 @@ export function AccessibilityDialog({
               onSelect={(timeFormat) => onChange({ ...prefs, timeFormat })}
             />
             <p className="text-xs text-muted-foreground">
-              How the times beside your messages read.
+              Choose how timestamps appear in chat and your workspace.
             </p>
           </div>
 
@@ -1410,16 +1411,21 @@ export function ProfileSettingsDialog({
   open,
   onOpenChange,
   data,
+  profileError,
+  onRetry,
   onSave,
   onOpenVoices,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   data: ProfileSettingsData | null;
-  onSave: (payload: { personality: string; voice: string }) => Promise<void>;
+  profileError: string;
+  onRetry: () => void;
+  onSave: (payload: { personality: string }) => Promise<void>;
   onOpenVoices: () => void;
 }) {
-  const [personality, setPersonality] = React.useState("");
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const [confirmClose, setConfirmClose] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [savedFlash, setSavedFlash] = React.useState(false);
   const [status, setStatus] = React.useState<{ text: string; tone: "" | "ok" | "warn" | "error" }>({
@@ -1427,14 +1433,6 @@ export function ProfileSettingsDialog({
     tone: "",
   });
   const flashTimerRef = React.useRef<number | null>(null);
-
-  React.useEffect(() => {
-    if (data) {
-      setPersonality(data.personality);
-      setStatus({ text: "", tone: "" });
-      setSavedFlash(false);
-    }
-  }, [data]);
 
   React.useEffect(() => {
     return () => {
@@ -1445,18 +1443,43 @@ export function ProfileSettingsDialog({
   }, []);
 
   const savedVoice = data ? data.voice || "kokoro:af_heart" : "";
-  const dirty = data !== null && personality !== data.personality;
+  const personality = draft ?? data?.personality ?? "";
+  const dirty = draft !== null && personality !== data?.personality;
+  const closeState = React.useRef({ dirty, saving, confirmClose });
+  React.useLayoutEffect(() => {
+    closeState.current = { dirty, saving, confirmClose };
+  }, [dirty, saving, confirmClose]);
+
+  const dismiss = React.useCallback((next: boolean) => {
+    const state = closeState.current;
+    if (next || state.saving) return;
+    if (state.confirmClose) {
+      setConfirmClose(false);
+    } else if (state.dirty) {
+      setConfirmClose(true);
+    } else {
+      setDraft(null);
+      onOpenChange(false);
+    }
+  }, [onOpenChange]);
   const activeVoice = (data?.voices || []).find((v) => v.id === savedVoice) || null;
   const fallbackVoice = data?.fallback_voice
     ? (data.voices || []).find((v) => v.id === data.fallback_voice) || null
     : null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const save = async (closeAfter: boolean) => {
+    if (!dirty || saving) return;
     setSaving(true);
     setStatus({ text: "Saving settings…", tone: "" });
     try {
-      await onSave({ personality, voice: savedVoice });
+      await onSave({ personality: personality.trim() });
+      setDraft(null);
+      if (closeAfter) {
+        setConfirmClose(false);
+        setStatus({ text: "", tone: "" });
+        onOpenChange(false);
+        return;
+      }
       setStatus({ text: "Saved for your next reply", tone: "ok" });
       setSavedFlash(true);
       if (flashTimerRef.current !== null) {
@@ -1480,23 +1503,43 @@ export function ProfileSettingsDialog({
       : { text: "", tone: "" as const };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={dismiss}>
       <DialogContent
         closeLabel="Close profile settings"
+        showClose={!confirmClose}
         className="sm:w-[min(34rem,calc(100%-2rem))]"
       >
         <DialogHeader>
-          <DialogTitle>Profile settings</DialogTitle>
+          <DialogTitle>{confirmClose ? "Save personality changes?" : "Profile settings"}</DialogTitle>
           <DialogDescription>
-            Customize Jarvis’s personality and manage your spoken voice.
+            {confirmClose ? "Your changes apply to future replies after you save." : "Customize Jarvis’s personality and manage your spoken voice."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5">
-          {!data ? (
-            <ProfileFormSkeleton />
+          {profileError ? <ProfileLoadNotice error={profileError} stale={Boolean(data)} onRetry={onRetry} /> : null}
+          {confirmClose ? (
+            <div className="grid gap-3">
+              <StatusMessage text={status.text} tone={status.tone} />
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button autoFocus variant="outline" disabled={saving} onClick={() => setConfirmClose(false)}>Keep editing</Button>
+                <Button variant="destructive-outline" disabled={saving} onClick={() => {
+                  setDraft(null);
+                  setConfirmClose(false);
+                  setStatus({ text: "", tone: "" });
+                  onOpenChange(false);
+                }}>Discard</Button>
+                <Button disabled={saving} onClick={() => void save(true)}>{saving ? "Saving…" : "Save and close"}</Button>
+              </div>
+            </div>
+          ) : !data ? (
+            profileError ? null : (
+              <ProfileLoading label="Loading profile settings">
+                <div className="h-32 rounded-lg bg-subtle motion-safe:animate-[pulse_900ms_ease-in-out_2]" />
+              </ProfileLoading>
+            )
           ) : (
-            <form onSubmit={handleSubmit} className="grid gap-4">
+            <form onSubmit={(event) => { event.preventDefault(); void save(false); }} className="grid gap-4">
               <div className="grid gap-1.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <label htmlFor="personality" className="text-xs font-semibold text-muted-foreground">
@@ -1517,9 +1560,12 @@ export function ProfileSettingsDialog({
                   maxLength={MAX_PERSONALITY_LEN}
                   autoComplete="off"
                   value={personality}
+                  disabled={saving}
                   onChange={(e) => {
-                    setPersonality(e.target.value);
-                    if (status.tone === "ok") setStatus({ text: "", tone: "" });
+                    const value = e.target.value;
+                    setDraft(value === data.personality ? null : value);
+                    setStatus({ text: "", tone: "" });
+                    setSavedFlash(false);
                   }}
                   dir="auto"
                   className="jarvis-field min-h-24 w-full resize-y rounded-lg border px-3 py-2 text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
@@ -1544,15 +1590,16 @@ export function ProfileSettingsDialog({
                   type="button"
                   variant="outline"
                   size="sm"
+                  disabled={saving}
                   onClick={onOpenVoices}
-                  className="hit-expand-sm min-h-9"
+                  className="min-h-9 pointer-coarse:min-h-10"
                 >
-                  Open voice catalogue
+                  Open Voices
                 </Button>
               </div>
 
               <div className="mt-1 flex flex-wrap items-center gap-3 border-t border-border pt-3">
-                <Button type="submit" disabled={!data || saving} className="min-h-10">
+                <Button type="submit" disabled={!dirty || saving} className="min-h-10">
                   {savedFlash ? (
                     <>
                       <Check className="size-4" aria-hidden="true" />
@@ -1840,7 +1887,7 @@ export function DiagnosticsDialog({
                   value={
                     data.workspace.used === null
                       ? `${formatDiskSize(data.workspace.size)}, mounted when needed`
-                      : `${formatDiskSize(data.workspace.used)} of ${formatDiskSize(data.workspace.size)} used`
+                      : `${formatDiskQuota(data.workspace.used, data.workspace.size, " of ")} used`
                   }
                   numeric
                   meter={
@@ -2041,7 +2088,7 @@ export function ConfirmDialog({
           <DialogDescription className="break-words">{body}</DialogDescription>
         </DialogHeader>
         {errorText ? (
-          <p role="status" className="mb-3 text-sm text-error-text break-words">
+          <p role="alert" className="mb-3 text-sm text-error-text break-words">
             {errorText}
           </p>
         ) : null}
