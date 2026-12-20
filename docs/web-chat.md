@@ -276,6 +276,13 @@ before the model plans, inspects or answers. The same guidance applies
 to short explanations and read-only reviews. The prompt tells Jarvis
 to skip guides for ordinary facts and calculations.
 
+After a file inspection, Web reports that it recorded no edits if there
+are no effects, checks or other verification notes. This note can
+contradict the answer. The worker keeps the record across recovery
+without restoring edit access. A failed save does not count as an edit.
+Web tracks document corrections by output file.
+Check Steps for partial results and refusals.
+
 When a proposed edit would duplicate the surrounding file, Jarvis can
 retry with just the replacement text. A correction to one file leaves
 unresolved attempts on other files visible. The workspace permission check

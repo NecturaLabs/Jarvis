@@ -3,8 +3,12 @@
 import re
 
 LABEL = "**Verification** "
+NO_EDITS = "No file edits were recorded for this request."
+EDIT_FAILED = "A file edit failed. Check Steps for details."
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _NOTES = (
+    NO_EDITS,
+    EDIT_FAILED,
     "A command did not start. See Steps for the reason.",
     "A command failed or stopped. See Steps for details.",
     "A file change was refused; the operation failed only on its own.",

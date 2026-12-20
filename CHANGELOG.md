@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web reports when it inspected files without recording an edit. A
+  failed save no longer counts as a successful change.
 - Web asks for security guidance alongside the design or coding guide
   when a task involves credentials or access control. This also applies
   to plans, short explanations and read-only reviews. Web asks for both

@@ -38,7 +38,7 @@ from jarvis_host.webchat.edits import (
 )
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steps import CATEGORIES
-from jarvis_host.webchat.verification import LABEL, without_echoes
+from jarvis_host.webchat.verification import EDIT_FAILED, LABEL, NO_EDITS, without_echoes
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -214,6 +214,7 @@ class Record(BaseModel):
     refused_targets: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
     prior_project: str = Field(default="", max_length=512)
     # Omit the default so existing checkpoint digests remain valid.
+    inspected_file: bool = Field(default=False, strict=True, exclude_if=lambda flag: not flag)
     prior_project_file: bool = Field(default=False, strict=True, exclude_if=lambda flag: not flag)
     reviews: dict[str, str] = Field(default_factory=dict, max_length=MAX_COPIES)
 
@@ -229,6 +230,10 @@ def _binding(rec: Record) -> dict[str, object]:
 
 def _capture_key(args: dict[str, Any]) -> str:
     return digest({key: value for key, value in args.items() if key != "private_preview"})
+
+
+def _destination(name: str, args: dict[str, Any]) -> str:
+    return str(args.get("output" if name in DOCUMENTS else "path", ""))
 
 
 def _signature(op: Operation, args: dict[str, Any]) -> str:
@@ -535,6 +540,8 @@ class Proof:
                 self._search_failures = {}
             self.task.clear()
         if event == "tool_outcome" and isinstance(code, str) and code in CATEGORIES:
+            if entry.get("op") == "read_file" and code in {"ok", "cutoff"}:
+                self.record.inspected_file = True
             counts = self.record.counters
             counts[code] = counts.get(code, 0) + 1
 
@@ -905,7 +912,7 @@ class Proof:
             if op.name in WRITERS and not isinstance(
                 exc, (ReviewRequiredError, _ExtraArtifactError)
             ):
-                self._refused(str(args.get("path", "")))
+                self._refused(_destination(op.name, args))
                 self.record.checkpoint = ""
                 self._save()
             raise
@@ -1109,13 +1116,13 @@ class Proof:
             and not self._parts
         )
 
-    def _unrelated_write(self, args: dict[str, Any]) -> bool:
+    def _unrelated_write(self, destination: str) -> bool:
         if not self.preview_stamp or self.preview_stamp != self._preview_revision():
             return False
         root = self.edits.root
         page = root / self.preview_path
         output = page.parent if page.is_file() else page
-        target = root / str(args.get("path", ""))
+        target = root / destination
         return not target.is_relative_to(output) and target.parent != root
 
     def _perform(self, op: Operation, args: dict[str, Any]) -> Result:
@@ -1123,15 +1130,19 @@ class Proof:
         root = self.edits.root
         if name in WRITERS:
             result = self.edits.write(op, args)
-            if result.ok and "path" in args:
-                self._written(str(args["path"]))
+            destination = _destination(name, args)
+            if result.ok and destination:
+                self._written(destination)
             if "part" in args:
                 self._parts = None
-            if not self._unrelated_write(args):
+            if not self._unrelated_write(destination):
                 self._invalidate()
             self.record.revision = scan(root).stamp
             self.active = True
-            self._wrote_files = True
+            if result.ok:
+                self._wrote_files = True
+            else:
+                self._refused(destination, "failed")
             return result
         if name == "run_command":
             return self._perform_command(op, args)
@@ -1391,9 +1402,12 @@ class Proof:
             notes.append("Some checks from this request remain unresolved. See Steps.")
         if rec.write_refused:
             reasons = {item.partition(":")[0] for item in rec.refused_targets if ":" in item}
+            if "failed" in reasons:
+                notes.append(EDIT_FAILED)
+                reasons.remove("failed")
             if reasons:
                 notes.append("An edit did not run (" + ", ".join(sorted(reasons)) + ").")
-            if not reasons or any(":" not in item for item in rec.refused_targets):
+            if not rec.refused_targets or any(":" not in item for item in rec.refused_targets):
                 notes.append("A file change was refused. Check Steps for the reason.")
         if rec.reviews:
             notes.append("Replacement review is pending. Commands have read-only workspace access.")
@@ -1407,6 +1421,9 @@ class Proof:
         if not any(c.kind != "command" for c in current):
             if self._wrote_files and not current:
                 notes.append("Changes saved. Behavior remains unverified.")
+            elif rec.inspected_file and not (notes or current or rec.effects or self.reconcile):
+                # Report the absence of a write receipt independently of the model's prose.
+                notes.append(NO_EDITS)
             return notes
 
         # A new preview attempt can still be tied to an unresolved check for the saved build.

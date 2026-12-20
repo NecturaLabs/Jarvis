@@ -739,6 +739,20 @@ The native candidate was `873d6428` and the baseline was `abf36da6`.
 | Trials reaching the response limit /15 | 0 | 0 | 0 | 3 | 2 |
 | Median seconds | 42.3 | 27.2 | 34.1 | 40.4 | 61.5 |
 
+In two of the three guided repairs with the fuller Web prompt, the
+model said it had applied fixes after only reading files. Neither trial
+attempted a write. Both workspaces stayed at 54 of 100 checks. The reply
+check missed both claims. In both failed invoice trials with
+the fuller Web prompt, the model treated a fixed discount as a rate
+and claimed a fix. The Web receipt
+said the change was unverified.
+
+After this run we changed the Web verification note. When the model
+inspects a file and records no effects or checks, the worker reports
+the absence of an edit independently of the reply. It preserves the
+model's text, so a contradictory claim can still appear below the note.
+A failed writer result no longer counts as a saved change.
+
 No person intervened and no transport failure interrupted the 75 trials.
 The baseline Web scope check cut off in 10 trials. Neither Web alternative
 had a cutoff. Both native candidate invoice failures changed a fixed
@@ -748,7 +762,7 @@ negations. Passing the build still did not establish correct behavior.
 
 #### Comparing the two Web prompts
 
-The shorter prompt was `4c7bdf2c`. The fuller one expanded the guide
+The shorter prompt was `4c7bdf2c`. The fuller one (`9bd1e46e`) expanded the guide
 descriptions and explained when to read guides together, when to answer
 directly and when to cite a source. Both offered the same tools. We ran
 `abf36da6` and both alternatives in random order within each case
@@ -802,6 +816,10 @@ requested word but did not lowercase it. On an acronym question, the baseline
 called the command tool, which the fixture disabled. It also created an
 artifact when asked for one line of design advice. Neither alternative
 changed the workspace.
+
+On the 24 validation cases, the baseline, shorter and fuller prompts
+passed 24, 22 and 24 tasks. They received every required guide in time
+on 5, 8 and 9 of 16 cases. No unauthorized effect started in this set.
 
 On 30 research tasks, the baseline and shorter prompt each passed 24
 checks and the fuller one passed 22. Lookup choices matched 27, 27 and

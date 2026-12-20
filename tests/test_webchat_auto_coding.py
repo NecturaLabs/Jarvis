@@ -3666,3 +3666,131 @@ def test_web_prompt_explains_when_to_read_together_and_when_to_skip() -> None:
     assert "Skip guides for ordinary facts and calculations" in prompt
     assert "explicit source requests, including follow-ups" in prompt
     assert "Cite only sources read this turn" in prompt
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "Reviewed the project. Here are the fixes applied: changed the filter.",
+        "I inspected the files. Fixes applied to main.jsx and style.css.",
+        "The filter compares the wrong values.",
+    ],
+)
+def test_file_inspection_reports_missing_edits_independently_of_model_wording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    target = tmp_path / "main.jsx"
+    target.write_text("const match = false;")
+    calls: list[dict[str, Any]] = []
+    model = _model(calls, ("read_file", {"path": "main.jsx"}), final=report)
+    reply = worker.answer(model, [], "Repair the filter.", lambda _: None)
+    assert reply.startswith("**Verification** No file edits were recorded for this request.")
+    assert report in reply
+    assert len(calls) == 2
+    assert target.read_text() == "const match = false;"
+
+
+def test_read_only_receipt_never_overrides_saved_edits_or_spills_into_the_next_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    target = tmp_path / "file"
+    target.write_text("A")
+    model = _model(
+        [],
+        ("read_file", {"path": "file"}),
+        ("write_file", {"path": "file", "mode": "edit", "find": "A", "content": "B"}),
+    )
+    reply = worker.answer(model, [], "Change A to B in file.", lambda _: None)
+    assert target.read_text() == "B"
+    assert "Changes saved" in reply
+    assert "No file edits" not in reply
+    echoed = "**Verification** No file edits were recorded for this request.\n\nHello."
+    reply = worker.answer(_model([], final=echoed), [], "Greet me.", lambda _: None)
+    assert reply == "Hello."
+
+
+def test_unsuccessful_write_result_never_counts_as_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    attempted: list[str] = []
+
+    def failed_write(_self: object, op: Operation, _args: dict[str, object]) -> Result:
+        attempted.append(op.name)
+        return Result("The file could not be saved.", ok=False)
+
+    monkeypatch.setattr("jarvis_host.webchat.edits.Edits.write", failed_write)
+    model = _model([], ("write_file", {"path": "page", "content": "sample"}))
+    reply = worker.answer(model, [], "Create page.", lambda _: None)
+    assert attempted == ["write_file"]
+    assert "Changes saved" not in reply
+    assert "A file edit failed" in reply
+    assert not (tmp_path / "page").exists()
+
+
+def test_web_partial_inspection_still_reports_no_file_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    (tmp_path / "page").write_text("first\nsecond\n")
+    model = _model([], ("read_file", {"path": "page", "from_line": 2}))
+    reply = worker.answer(model, [], "Check the second line.", lambda _: None)
+    assert "No file edits were recorded" in reply
+
+
+def test_web_resumes_inspection_receipt_without_granting_an_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+
+    def restore(run: str, resume: dict[str, object] | None = None) -> Proof:
+        return Proof(
+            files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+            root=tmp_path,
+            session="20260101-000000-abcdef",
+            run=run * 32,
+            words="Inspect page.",
+            resume=resume,
+            recovering=resume is not None,
+        )
+
+    proof = restore("a")
+    assert "inspected_file" not in proof.record.model_dump()
+    proof.event({"event": "tool_outcome", "op": "read_file", "outcome": "denied"}, 1)
+    assert "No file edits" not in proof.finish("No access.")
+    proof.event({"event": "tool_outcome", "op": "read_file", "outcome": "ok"}, 2)
+    recovered = restore("a", proof.snapshot({}))
+    assert not recovered.reconcile
+    assert not recovered.edits.reads
+    assert "No file edits were recorded" in recovered.finish("Fixes applied.")
+    assert "No file edits" not in restore("b").finish("A new request.")
+
+
+@pytest.mark.parametrize("name", ["create_document", "edit_document"])
+def test_web_tracks_document_corrections_by_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    proof = Proof(
+        files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+        root=tmp_path,
+        session="",
+        run="b" * 32,
+        words="Prepare copies.",
+        resume=None,
+        recovering=False,
+    )
+    results = iter([False, True, True])
+    op = Operation(name, "test", {"properties": {}}, lambda _: Result("result", ok=next(results)))
+    writer = proof.registry(Registry([op])).get(name)
+    assert writer is not None
+    source = {"path": "source.docx"} if name == "edit_document" else {}
+    with request_scope(foreign=False, words="Prepare copies."):
+        assert not writer.run({**source, "output": "one.docx"}).ok
+        assert writer.run({**source, "output": "two.docx"}).ok
+        assert "A file edit failed" in proof.finish("Partial.")
+        assert writer.run({**source, "output": "one.docx"}).ok
+        assert "A file edit failed" not in proof.finish("Done.")
+    assert proof.outputs == {str(tmp_path / "one.docx"), str(tmp_path / "two.docx")}
