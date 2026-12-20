@@ -396,7 +396,10 @@ class AgentSteps(AgentCalls):
                     require_tool=NO_ACTION
                     if forced
                     else (
-                        self._limits.require_initial_tool and not only_answer and not turn.actions
+                        self._limits.require_initial_tool
+                        and not only_answer
+                        and not turn.actions
+                        and not (self._registry.web_root and self._reply_allowed())
                     ),
                     timeout_s=remaining
                     if self._registry.client

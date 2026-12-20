@@ -259,6 +259,12 @@ handles permissions, secrets, external input, files or network requests, the
 prompt directs Jarvis to read the built-in `security-guidance` skill. The worker
 reads it from the installed package. Workspace files and host plugins cannot
 replace it. Reading a skill grants no additional access.
+
+For a plain answer the model can reply directly on its first turn. The
+worker still offers the same permitted tools. The prompt asks Jarvis to
+avoid network tools when the user rules out browsing and never guess
+current facts.
+
 The worker lists only skills whose tools the profile can use. Jarvis can
 request several at once, read the remaining parts and reconsider its choices
 when new facts or instructions change the task. If a long turn drops a

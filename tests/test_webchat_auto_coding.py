@@ -29,7 +29,7 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.transcript import Index
-from jarvis_host.app import files_boundary
+from jarvis_host.app import SetupError, files_boundary
 from jarvis_host.media import watch
 from jarvis_host.notes import NotesStore
 from jarvis_host.pc.files import FileOps
@@ -3617,3 +3617,31 @@ def test_search_limit_survives_only_a_matching_checkpoint(
     with pytest.raises(operations.OperationRefusedError):
         lookup(same).run({"query": "d"})
     assert not lookup(resume(None, "c" * 32)).run({"query": "next"}).ok
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_plain_web_answers_keep_the_permitted_tools_and_respect_denials(
+    monkeypatch: pytest.MonkeyPatch, denied: bool
+) -> None:
+    cfg = config.Config()
+    if denied:
+        cfg.boundaries.classes["web_search"] = "deny"
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    calls: list[dict[str, Any]] = []
+    worker.answer(_model(calls, final="Venus."), [], "Name the second planet.", lambda _: None)
+    assert len(calls) == 1
+    assert calls[0].get("tool_choice") == "auto"
+    assert "If browsing is forbidden, use no network tools." in _system(calls[0])
+    assert "For plain answers, reply directly." in _system(calls[0])
+    assert "read_skill" in _tools(calls[0])
+    assert ("web_search" in _tools(calls[0])) is not denied
+
+
+def test_web_never_bypasses_an_invalid_answer_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = config.Config()
+    cfg.boundaries.classes["no_action"] = "deny"
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    calls: list[dict[str, Any]] = []
+    with pytest.raises(SetupError, match="no_action"):
+        worker.answer(_model(calls), [], "Name the second planet.", lambda _: None)
+    assert not calls
