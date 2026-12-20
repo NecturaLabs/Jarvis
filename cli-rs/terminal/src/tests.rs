@@ -232,14 +232,27 @@ fn never_execute_commands_or_send_media_as_followups() {
     ctrl(&mut app, 's');
     assert!(rx.try_recv().is_err());
     key(&mut app, K::Enter);
-    assert_eq!(rx.recv().unwrap(), json!({"type":"queue","text":"/clear"}));
+    assert_eq!(
+        rx.recv().unwrap(),
+        json!({"type":"queue","text":"/clear","id":"ui-1","kind":"command","session_id":"fixture"})
+    );
     assert!(app.draft.text.is_empty());
-    assert!(app.follow_label().contains("Queued 1 · /clear"));
-    // Recall removes it from the queue.
+    assert!(
+        screen(&mut app, 80, 18)
+            .join("")
+            .contains("Queue 1/1  /clear")
+    );
+    // Editing is separate from removal and never submits a command.
     key(&mut app, K::Up);
-    assert_eq!(rx.recv().unwrap()["type"], "recall");
+    assert!(rx.try_recv().is_err());
     assert_eq!(app.draft.expand(), "/clear");
-    app.draft = Draft::default();
+    key(&mut app, K::Esc);
+    ctrl(&mut app, 'p');
+    key(&mut app, K::Delete);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"recall","id":"ui-1","session_id":"fixture"})
+    );
     // Safe slash commands run immediately while busy without steering the model.
     app.paste("/context");
     assert_eq!(app.follow_label(), "ENTER run command now");
@@ -272,23 +285,29 @@ fn followup_queue_edit_and_interrupt_are_ordered() {
     enter(&mut app, "first");
     rx.recv().unwrap();
     enter(&mut app, "adjust");
-    assert_eq!(rx.recv().unwrap(), json!({"type":"steer","text":"adjust"}));
+    assert_eq!(
+        rx.recv().unwrap(),
+        json!({"type":"steer","id":"ui-1","session_id":"fixture","kind":"message","text":"adjust"})
+    );
     app.receive(json!({"type":"accepted","text":"adjust"}));
     app.paste("later");
     ctrl(&mut app, 'q');
     assert_eq!(rx.recv().unwrap()["type"], "queue");
     key(&mut app, K::Up);
-    assert_eq!(rx.recv().unwrap()["type"], "recall");
+    assert!(rx.try_recv().is_err());
     assert_eq!(app.draft.text, "later");
     app.paste("!");
     ctrl(&mut app, 'q');
-    rx.recv().unwrap();
+    let edit = rx.try_recv().unwrap();
+    assert_eq!(edit["type"], "queue_edit");
+    assert_eq!(edit["text"], "later!");
     app.paste("now");
     ctrl(&mut app, 'x');
     ctrl(&mut app, 's');
     let event = rx.recv().unwrap();
-    assert_eq!(event["type"], "interrupt");
-    assert_eq!(event["text"], "later!\nnow");
+    assert_eq!(event["type"], "queue");
+    assert_eq!(event["text"], "now");
+    assert_eq!(rx.try_recv().unwrap()["id"], event["id"]);
     assert!(app.draft.text.is_empty());
 }
 
@@ -610,16 +629,26 @@ fn explicit_queue_never_jumps_ahead_of_other_messages() {
     app.receive(json!({"type":"delta","accepted":true,"text":"started"}));
     app.paste("later");
     ctrl(&mut app, 'q');
-    assert_eq!(rx.recv().unwrap(), json!({"type":"queue","text":"later"}));
+    assert_eq!(
+        rx.recv().unwrap(),
+        json!({"type":"queue","id":"ui-1","session_id":"fixture","kind":"message","text":"later"})
+    );
     app.paste("sooner");
     ctrl(&mut app, 's');
     assert_eq!(
         rx.recv().unwrap(),
-        json!({"type":"queue","text":"sooner","front":true})
+        json!({"type":"queue","id":"ui-2","session_id":"fixture","kind":"message","text":"sooner","front":true})
     );
     app.paste("now");
     modified(&mut app, K::Enter, M::CONTROL);
-    assert_eq!(rx.recv().unwrap()["text"], "sooner\nlater\nnow");
+    let draft = rx.try_recv().unwrap();
+    assert_eq!(draft["text"], "now");
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"send_now","id":draft["id"],"session_id":"fixture"})
+    );
+    let rows = screen(&mut app, 80, 22).join("\n");
+    assert!(rows.find("sooner").unwrap() < rows.find("later").unwrap());
 }
 
 #[test]
@@ -1011,9 +1040,14 @@ fn persist_only_accepted_input_and_never_bodies_or_generated_commands() {
     assert_eq!(rx.try_recv().unwrap()["type"], "steer");
     assert!(rx.try_recv().is_err());
     key(&mut app, K::Up);
-    assert_eq!(rx.try_recv().unwrap()["type"], "recall");
+    assert!(rx.try_recv().is_err());
     ctrl(&mut app, 'u');
     assert!(app.draft.text.is_empty() && rx.try_recv().is_err());
+    key(&mut app, K::Esc);
+    ctrl(&mut app, 'p');
+    key(&mut app, K::Delete);
+    assert_eq!(rx.try_recv().unwrap()["type"], "recall");
+    app.receive(json!({"type":"pending","items":[]}));
     enter(&mut app, "accepted");
     assert_eq!(rx.try_recv().unwrap()["type"], "steer");
     app.receive(json!({"type":"accepted","text":"accepted"}));
@@ -1072,13 +1106,16 @@ fn send_now_is_one_history_entry_only_after_acceptance() {
     app.paste("b");
     modified(&mut app, K::Enter, M::CONTROL);
     assert_eq!(rx.try_recv().unwrap()["type"], "steer");
-    assert_eq!(rx.try_recv().unwrap()["type"], "interrupt");
+    let now = rx.try_recv().unwrap();
+    assert_eq!(now["type"], "queue");
+    assert_eq!(now["text"], "b");
+    assert_eq!(rx.try_recv().unwrap()["id"], now["id"]);
     assert!(rx.try_recv().is_err());
     app.receive(json!({"type":"answer","cancelled":true}));
-    app.receive(json!({"type":"accepted","text":"a\nb"}));
+    app.receive(json!({"type":"accepted","text":"b"}));
     assert_eq!(
         rx.try_recv().unwrap(),
-        json!({"type":"input_history","text":"a\nb"})
+        json!({"type":"input_history","text":"b"})
     );
     assert!(rx.try_recv().is_err());
 }
@@ -1357,7 +1394,7 @@ fn short_settings_keep_action_keys_and_scroll_range_visible() {
 }
 
 #[test]
-fn busy_recall_prefers_steers_and_the_footer_shows_the_next_queue_item() {
+fn busy_edit_prefers_steers_and_keeps_other_items_visible() {
     let (mut app, rx) = start();
     enter(&mut app, "first");
     enter(&mut app, "change-this");
@@ -1365,11 +1402,11 @@ fn busy_recall_prefers_steers_and_the_footer_shows_the_next_queue_item() {
         app.paste(value);
         ctrl(&mut app, 'q');
     }
-    assert!(app.follow_label().contains("change-this"));
+    assert!(screen(&mut app, 80, 22).join("").contains("change-this"));
     key(&mut app, K::Up);
     assert_eq!(app.draft.text, "change-this");
-    assert_eq!(rx.try_iter().last().unwrap()["kind"], "steer");
-    assert!(app.follow_label().contains("oldest"));
+    assert_eq!(rx.try_iter().last().unwrap()["text"], "newest");
+    assert!(screen(&mut app, 80, 22).join("").contains("oldest"));
 }
 
 #[test]
@@ -1502,7 +1539,9 @@ fn interrupted_pending_message_cannot_be_recalled_mid_cancellation() {
     enter(&mut app, "task");
     app.paste("next");
     modified(&mut app, K::Enter, M::CONTROL);
-    assert_eq!(rx.try_iter().last().unwrap()["type"], "interrupt");
+    assert_eq!(rx.try_iter().last().unwrap()["type"], "send_now");
+    key(&mut app, K::Esc);
+    assert_eq!(rx.try_recv().unwrap()["type"], "cancel");
     key(&mut app, K::Up);
     assert!(app.draft.text.is_empty());
     assert!(rx.try_recv().is_err());
@@ -2799,7 +2838,7 @@ fn a_steer_and_a_tool_precede_the_final_streamed_reply() {
 }
 
 #[test]
-fn midstream_notice_preserves_partial_and_compact_is_never_queued() {
+fn midstream_notice_preserves_partial_and_offers_both_compaction_actions() {
     let (mut app, _rx) = start();
     enter(&mut app, "hello");
     app.receive(json!({"type":"delta","accepted":true,"text":"Alpha"}));
@@ -2808,7 +2847,10 @@ fn midstream_notice_preserves_partial_and_compact_is_never_queued() {
     let rows = app.history.plain("12h").collect::<Vec<_>>().join("\n");
     assert!(rows.contains("AlphaBeta"), "{rows}");
     app.draft.insert("/compact");
-    assert!(!app.follow_label().contains("queue"));
+    assert!(
+        app.follow_label().contains("queue")
+            && app.follow_label().contains("interrupt and compact")
+    );
     assert!(app.busy.is_some());
 }
 
@@ -2854,4 +2896,49 @@ fn activity_is_docked_and_receipt_is_folded() {
     assert!(body.contains("Compacted") && !body.contains("Keep UTC"));
     ctrl(&mut app, 'o');
     assert!(screen(&mut app, 80, 22).join("\n").contains("Keep UTC"));
+}
+#[test]
+fn busy_commands_and_duplicate_messages_keep_their_ids_and_draft() {
+    let (mut app, rx) = start();
+    enter(&mut app, "review");
+    rx.try_iter().for_each(drop);
+    app.paste("/com");
+    assert!(app.suggestions.iter().any(|s| s.0 == "/compact"));
+    key(&mut app, K::Tab);
+    enter(&mut app, "dates");
+    let compact = rx.try_recv().unwrap();
+    assert_eq!(compact["kind"], "compact");
+    assert_eq!(compact["text"], "/compact dates");
+    for _ in 0..2 {
+        app.paste("same");
+        ctrl(&mut app, 'q');
+    }
+    let a = rx.try_recv().unwrap();
+    let b = rx.try_recv().unwrap();
+    assert_ne!(a["id"], b["id"]);
+    app.paste("draft");
+    ctrl(&mut app, 'p');
+    key(&mut app, K::Down);
+    key(&mut app, K::Enter);
+    app.paste(" changed");
+    key(&mut app, K::Enter);
+    let edit = rx.try_recv().unwrap();
+    assert_eq!(
+        edit,
+        json!({"type":"queue_edit","id":a["id"],"session_id":"fixture","text":"same changed"})
+    );
+    assert_eq!(app.draft.text, "draft");
+    ctrl(&mut app, 'p');
+    key(&mut app, K::Delete);
+    assert_eq!(rx.try_recv().unwrap()["id"], compact["id"]);
+    app.receive(json!({"type":"pending","session_id":"fixture","items":[a,b]}));
+    ctrl(&mut app, 'p');
+    key(&mut app, K::Down);
+    modified(&mut app, K::Enter, M::CONTROL);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"send_now","id":b["id"],"session_id":"fixture"})
+    );
+    assert_eq!(app.draft.text, "draft");
+    assert!(rx.try_recv().is_err());
 }

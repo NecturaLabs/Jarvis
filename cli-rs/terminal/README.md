@@ -33,6 +33,11 @@ does not grant permission to run every command in it.
   confirms it. Esc declines.
 - Arrows in the draft margin point to hidden lines. Page Up scrolls the
   conversation. Click the jump hint or press Ctrl+End to follow new text.
+- Press Ctrl+P and use the arrows to select a pending item. Enter edits it,
+  Delete removes it and Ctrl+Enter sends just that item now. Esc returns to
+  your draft. Up on an empty input edits a pending item directly.
+- During a reply, Enter queues `/compact [focus]`. Ctrl+Enter interrupts
+  and compacts first. Esc dismisses suggestions before stopping a reply.
 - Ctrl+O expands grouped file activity. Use `/steps` for individual results.
   Esc interrupts a reply and keeps the partial text and unsent draft.
 - Ordinary Markdown lines flow together. Use two trailing spaces or a
@@ -71,13 +76,13 @@ Pass a JSON object with `version`, `build`, `date`, `model`, `folder`, `effort`,
 | `cancel` | Interrupt the current turn. Complete it with `answer` and `cancelled: true` or `status` and `busy: false`. |
 | `exit` | Stop the session and release pending operations. |
 | `approval` | `id` matches the request. `choice` is the exact selected string. Treat null, missing, stale and unrecognized values as denial. |
-| `steer`, `queue` | `text` contains a pending message. A steer after streaming starts becomes `queue` with `front: true`. The core owns delivery. |
-| `recall` | Up on an empty busy draft returns a pending `kind` and `text` to the editor. Remove that pending entry from the core queue. |
-| `interrupt` | `text` combines pending messages and eligible draft text with newlines. `includes_pending: true` means replace the pending queue with this combined request. |
+| `steer`, `queue` | Each item has a unique `id`, `session_id`, `text` and `kind` (message, compact or command). A steer after streaming starts becomes `queue` with `front: true`. |
+| `queue_edit`, `recall`, `send_now` | Edit in place with new `text`, remove or prioritize one item by `id` and `session_id`. |
+| `interrupt_compact` | A typed compact entry to run before the rest of the queue, once the current turn stops. |
 | `ptt` | Ctrl+G requests a dictation toggle. Set `ptt_key` to an unused key such as `c-r`, `f4`, `s-f5` or `c-space`. Supported names include F1 through F24 and navigation keys. Modifiers must match exactly. Reply with recording status and any transcript. Esc during idle recording sends `cancel`. |
 | `choice` | Non-permission picker result with `id` and exact `choice` or null on cancellation. |
 
-The editor sends an input history event for eligible lines when the user submits them, including typed slash commands. For a steer, queued message or combined interruption, it waits for a matching `accepted` event from the core. Pending edits, menu-generated commands, media, recognized secrets, marker labels and redirected input stay out of storage. Pastes longer than five lines or 500 characters stay available for recall in the current editor only.
+The editor sends an input history event for eligible lines when the user submits them, including typed slash commands. For a steer or queued item, it waits for a matching `accepted` event from the core. Pending edits, menu-generated commands, media, recognized secrets, marker labels and redirected input stay out of storage. Pastes longer than five lines or 500 characters stay available for recall in the current editor only.
 
 A `submit` can carry an ordered `attachments` array. A pasted local path yields `{"path":"/absolute/file.png"}`. A binary clipboard item yields `{"mime":"image/png","base64":"…"}`. The UI excludes generated marker labels from owner text and prevents attaching to commands or follow-ups. It never opens those paths. The core must reject links and unsafe or changed paths, enforce source and prepared size limits, strip metadata, validate formats and model support, and sample video locally. Set `attachments: false` if this transport is unavailable. Set `vision: false` for a text-only model. With attachments disabled, terminal-pasted paths remain editable text.
 
@@ -96,7 +101,8 @@ Ctrl+V reads the clipboard on demand. Linux uses wl-paste or xclip. macOS reads 
 | `status` | Merge state. Set `background: true` for a refresh that cannot answer a pending command. Send `setting_saved` after a successful save and `model_selected` for a session-only model choice. Use `busy` for explicit turn boundaries when the core starts queued work. Return `status_text` for `/status` and `usage_text` or `usage` for `/usage`. Structured usage accepts `tier`, `paused`, `five_hours`, `week`, `upload` and `download`. Each window has `used`, `limit` and optional Unix seconds in `resets_at`. Untagged textual panel replies must arrive in request order. |
 | `approval` | Include `id`, the full review text in `text` and an array of strings in `choices`. Prefer `["once","session","deny"]` or `["y","a","n"]`. Include the exact command or diff. An approval shortcut changes selection and Enter confirms. Long actions require paging to the end. |
 | `picker` | An ordinary list such as models or saved sessions, with `id`, `text`, string `choices` and an optional zero-based `selected` index. Never use it for authorization. |
-| `accepted` | Echo the exact `text` once when the core consumes a steer, queue entry or interruption, including after the previous answer. This removes that draft from pending messages. Spoken input without a matching draft is displayed without saving it to keyboard history. |
+| `pending` | Replace the pending list with `items` for this session. |
+| `accepted` | Echo the item’s `id` and exact `text` once when the core consumes a steer, queue entry or interruption, including after the previous answer. This removes that draft from pending messages. Spoken input without a matching draft is displayed without saving it to keyboard history. |
 | `dictation` | Insert `text` into the draft without submitting it. |
 | `exit` | End the session. |
 

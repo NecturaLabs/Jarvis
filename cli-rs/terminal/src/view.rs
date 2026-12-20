@@ -134,10 +134,15 @@ impl App {
         };
         let room = capacity.saturating_sub(menu_rows.len());
         let thinking = !trust && self.busy.is_some() && !panel && room > 0;
+        let queue = if panel || trust {
+            vec![]
+        } else {
+            self.queue_rows(w, room - usize::from(thinking))
+        };
         let history_height = if trust {
             0
         } else {
-            room - usize::from(thinking)
+            room - usize::from(thinking) - queue.len()
         };
         let mut page = self
             .history
@@ -171,8 +176,9 @@ impl App {
         }
         let history = rows.len()..rows.len() + page.rows.len();
         rows.extend(page.rows);
+        rows.resize(top + history_height, Row::default());
+        rows.extend(queue);
         if thinking && let Some(b) = &self.busy {
-            rows.resize(top + history_height, Row::default());
             let tick = (b.start.elapsed().as_millis() / 160 % 8) as usize;
             let icon =
                 if self.data["reduce_motion"] == true || std::env::var_os("NO_COLOR").is_some() {
