@@ -11,9 +11,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A request to build a site no longer includes a separate saved artifact
   by default. The native CLI stops retrying after three consecutive
   batches of invalid or duplicate calls that never started. A successful
-  guide read resets the count. If the gateway blocks three searches through the
-  same tool without a successful search in between, the CLI stops using
-  that tool until your next instruction.
+  guide read resets the count.
+- Web and the native CLI pause a search tool after three failures in a row.
+  New instructions reset the count. Other permitted sources stay available.
   Web asks once for a correction if the model returns a
   malformed answer without taking any other action.
 - Before an automatic file edit in one-shot Ask or Auto-accept edits, the

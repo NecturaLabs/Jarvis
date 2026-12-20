@@ -5,6 +5,7 @@ import json
 import re
 from dataclasses import replace
 from functools import partial
+from threading import Lock
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
@@ -158,6 +159,7 @@ INTERRUPTED = (
     "This run was interrupted. I couldn't reconcile the last action with its checkpoint. "
     "I stopped without repeating it. Inspect the workspace before continuing."
 )
+MAX_SEARCH_FAILURES = 3
 MAX_PARTS = 64
 MAX_CHECKS = 32
 MAX_RECEIPTS = 256
@@ -198,6 +200,9 @@ class Record(BaseModel):
     effects: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
     checks: list[Check] = Field(default_factory=list, max_length=MAX_CHECKS)
     counters: dict[str, int] = Field(default_factory=dict)
+    search_failures: dict[str, int] = Field(
+        default_factory=dict, max_length=2, exclude_if=lambda counts: not counts
+    )
     intent: dict[str, str | int] = Field(default_factory=dict, max_length=6)
     step: int = 0
     sequence: int = 0
@@ -380,6 +385,7 @@ class Proof:
         self.edits = Edits(root, boundary)
         self.complete = False
         self.generation = 0
+        self._search_lock = Lock()
         self.outputs: set[str] = set()
         self.preview_content = ""
         self.task: dict[str, str] = {}
@@ -407,6 +413,7 @@ class Proof:
         self.prior_project = ""
         self.prior_project_file = False
         self._load(resume, recovering=recovering)
+        self._search_failures = self.record.search_failures.copy()
         self.edits.reviews = self.record.reviews
 
     def _load(self, resume: dict[str, object] | None, *, recovering: bool) -> None:
@@ -488,6 +495,8 @@ class Proof:
     def snapshot(self, snapshot: dict[str, object]) -> dict[str, object]:
         """Bind the exact checkpoint including its provenance to the last effect."""
         rec = self.record
+        with self._search_lock:
+            rec.search_failures = self._search_failures.copy()
         current = {**snapshot, "version": 2, "proof": _binding(rec)}
         rec.checkpoint = digest(current)
         self._save()
@@ -522,6 +531,8 @@ class Proof:
         if event in {"steer", "steered"}:
             self._parts = None
             self.generation += 1
+            with self._search_lock:
+                self._search_failures = {}
             self.task.clear()
         if event == "tool_outcome" and isinstance(code, str) and code in CATEGORIES:
             counts = self.record.counters
@@ -606,7 +617,37 @@ class Proof:
     def _refresh_capture(self, args: dict[str, Any]) -> bool:
         return self._captures.get(_capture_key(args)) != self.record.sequence
 
+    def _search_offered(self, op: Operation) -> bool:
+        with self._search_lock:
+            exhausted = self._search_failures.get(op.name, 0) >= MAX_SEARCH_FAILURES
+        return not exhausted and (op.offered is None or op.offered())
+
+    def _lookup(self, op: Operation, args: dict[str, Any]) -> Result:
+        # Independent reads may already be in flight. Never hold the lock during a
+        # lookup, and let a late result update only its original request.
+        with self._search_lock:
+            counts = self._search_failures
+            if counts.get(op.name, 0) >= MAX_SEARCH_FAILURES:
+                msg = "Search failed repeatedly. Report the gap or use another permitted source."
+                raise OperationRefusedError(msg)
+        try:
+            result = op.run(args)
+        except OperationRefusedError, UncertainOutcomeError:
+            raise
+        except OperationError:
+            with self._search_lock:
+                counts[op.name] = min(MAX_SEARCH_FAILURES, counts.get(op.name, 0) + 1)
+            raise
+        with self._search_lock:
+            if counts.get(op.name, 0) < MAX_SEARCH_FAILURES:
+                counts[op.name] = 0 if result.ok else counts.get(op.name, 0) + 1
+        return result
+
     def _operation(self, op: Operation, *, inventory: bool) -> Operation:
+        if op.name in {"web_search", "reddit_search"}:
+            op = replace(
+                op, run=partial(self._lookup, op), offered=partial(self._search_offered, op)
+            )
         if op.name in {"show_image", "browser_screenshot", "set_persona"}:
             op = replace(op, run=partial(self._present, op))
         if op.name == "site_manage":

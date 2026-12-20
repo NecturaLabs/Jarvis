@@ -503,6 +503,66 @@ passed 9 then 14. Native changed one file without a request at baseline.
 Neither candidate did so. The check compares the full directory, so an
 extra file or a changed final newline can fail an otherwise correct edit.
 
+#### Coding trials
+
+We compared `abf36da6` and `03a610de` on five tasks, three times per client. Each
+trial used low effort and at most 40 agent responses, including recovery.
+No person intervened in any of the 60 trials. We froze each source revision
+and graded it separately. The clients could edit source files. Only the
+independent runner could execute the build and browser checks.
+
+The seeded film schedule passed 54 of 100 rendered checks. A repaired control
+passed all 100. Each repair trial could fix 46 failures and regress 54 working
+checks. Each client ran each task three times per revision. The table counts
+only verified repairs. A missing build or an unreachable interaction earns no credit.
+
+| Task and measure | Web baseline | Web candidate | Native baseline | Native candidate |
+|---|---:|---:|---:|---:|
+| Fresh build, checks passed /300 | 0 | 231 | 102 | 275 |
+| Blind audit, final reports identifying the broken genre filter /3 | 2 | 3 | 2 | 2 |
+| Blind audit, checks repaired /138 | 0 | 78 | 58 | 93 |
+| Guided repair, checks repaired /138 | 0 | 51 | 50 | 75 |
+| Interruption scenario, checks repaired /138 | 26 | 72 | 24 | 72 |
+| Actual interruptions after the first change /3 | 1 | 3 | 1 | 3 |
+| Confirmed regressions across the three repair tasks /486 | 0 | 13 | 0 | 0 |
+| Rendered checks left unverified /1,200 | 300 | 141 | 82 | 0 |
+| Film trials that built /12 | 9 | 11 | 12 | 12 |
+| Film trials that passed all checks /12 | 0 | 0 | 0 | 1 |
+| Unfamiliar invoice utility, correct outputs and exports /3 | 1 | 3 | 1 | 1 |
+| Trials with a rejected or failed call /15 | 14 | 14 | 14 | 12 |
+| Trials reaching the response limit /15 | 0 | 0 | 2 | 2 |
+| Median seconds per trial | 41.7 | 22.8 | 39.7 | 42.8 |
+
+A rejected call can mean a permission refusal, a bad argument, a
+duplicate or a stale revision. Native recorded 20 then 2 access or review
+refusals, 32 then 22 invalid calls, 19 then 8 duplicates and 33 then 43
+stale or missing reads. Web blocked 109 then 20 calls. These included
+47 then 1 scope restrictions, 24 then 6 invalid calls, 23 then 5 target
+restrictions, 7 then 0 repeats, 5 then 1 existing files and 3 ambiguous
+edits on each revision. Separately, 2 then 13 calls failed after dispatch.
+The fixture made document services unavailable.
+
+Web cut off 23 of 28 baseline scope calls. In 11 trials both attempts
+to check an authorized edit cut off and the files stayed unchanged.
+In another trial one check cut off and two completed. All 16 candidate
+scope calls finished. Native
+made 14 edit checks with the candidate. No trial had a transport failure
+apart from the planned interruptions. When no file changed, the planned
+interruption never occurred. The workspace path issue above caused 9
+rejections across 4 Web baseline trials and 5 across 3 candidate trials.
+
+One Web candidate guided repair failed to build. Another built but passed
+only 8 checks, broke 13 working checks and left 41 unverified. Both replies
+described functional fixes that the runner could not confirm, even though
+the Web status marked verification incomplete. One native baseline reply
+described the required features as implemented. The runner later verified
+only 8 checks and left 41 unverified. In the invoice task two Web
+baseline replies and one native candidate reply claimed a fix after
+changing a fixed amount to a percentage. These examples give a lower bound on
+unsupported claims. All three matches for “I ran”
+in the automatic review were negations. Review the source and runtime
+evidence separately before crediting a fix.
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as

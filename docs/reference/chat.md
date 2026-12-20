@@ -234,9 +234,10 @@ edits, service changes and commands.
 
 After three consecutive batches of invalid or duplicate calls that never
 started, Jarvis reports what remains. A successful guide read resets the
-count, as does steering. If the gateway blocks three searches through the
-same tool without a successful search in between, Jarvis stops using that
-tool until your next instruction. It can still use other permitted tools.
+count, as does steering. After three failed searches through the same
+tool without a success in between, Jarvis stops using it until your next
+instruction. This includes searches made when a page has no readable text.
+An empty result counts as a success. Other permitted tools stay available.
 
 In Ask, whole-file replacement requires a reason and diff review. Auto-accept
 edits can replace a file after a complete current read. Both YOLO modes can

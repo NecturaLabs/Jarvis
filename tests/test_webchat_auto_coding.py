@@ -5,6 +5,8 @@ import io
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -3477,3 +3479,141 @@ def test_invalid_web_reply_arguments_get_one_correction() -> None:
     assert reply
     assert "wrong field" not in reply
     assert "Should not" not in reply
+
+
+def test_failed_web_search_budget_is_per_request_and_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    boundary = files_boundary(config.Config(files=worker.web_files(config.FilesConfig())))
+    called = []
+
+    def search(args: dict[str, Any]) -> Result:
+        called.append(args["query"])
+        if args["query"] == "empty":
+            return Result("No results.")
+        message = "Search unavailable."
+        raise OperationError(message)
+
+    def profile() -> Proof:
+        return Proof(
+            boundary,
+            root=root,
+            session="",
+            run="d" * 32,
+            words="Research",
+            resume=None,
+            recovering=False,
+        )
+
+    registry = Registry(
+        [
+            Operation(name, "test", {"properties": {}}, search, side_effect=False)
+            for name in ("web_search", "reddit_search")
+        ]
+    )
+    proof = profile()
+    operation = proof.registry(registry).get("web_search")
+    assert operation
+    for query in ("one", "two"):
+        with pytest.raises(OperationError, match="unavailable"):
+            operation.run({"query": query})
+    assert operation.run({"query": "empty"}).ok
+    for query in ("three", "four", "five"):
+        with pytest.raises(OperationError, match="unavailable"):
+            operation.run({"query": query})
+    with pytest.raises(operations.OperationRefusedError):
+        operation.run({"query": "six"})
+    assert "six" not in called
+    assert operation.offered
+    assert not operation.offered()
+    for other in (
+        proof.registry(registry).get("reddit_search"),
+        profile().registry(registry).get("web_search"),
+    ):
+        assert other
+        assert other.run({"query": "empty"}).ok
+    proof.event({"event": "steered"}, 1)
+    assert operation.offered()
+    assert operation.run({"query": "empty"}).ok
+
+
+@pytest.mark.parametrize("steer", [False, True])
+def test_late_web_search_success_cannot_reopen_an_exhausted_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, steer: bool
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    boundary = files_boundary(config.Config(files=worker.web_files(config.FilesConfig())))
+    proof = Proof(
+        boundary, root=root, session="", run="a" * 32, words="Search", resume=None, recovering=False
+    )
+    running, finish = Event(), Event()
+
+    def search(args: dict[str, Any]) -> Result:
+        if args["query"] == "old":
+            running.set()
+            assert finish.wait(timeout=5)
+            return Result("Found.")
+        return Result("Unavailable.", ok=False)
+
+    op = Operation("web_search", "test", {"properties": {}}, search, side_effect=False)
+    operation = proof.registry(Registry([op])).get("web_search")
+    assert operation
+    assert operation.offered
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(operation.run, {"query": "old"})
+        try:
+            assert running.wait(timeout=5)
+            if steer:
+                proof.event({"event": "steered"}, 1)
+            for query in ("one", "two", "three"):
+                assert not operation.run({"query": query}).ok
+            assert not operation.offered()
+        finally:
+            finish.set()
+        assert pending.result(timeout=5).ok
+    assert not operation.offered()
+
+
+def test_search_limit_survives_only_a_matching_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "workspace"
+    _workspace(monkeypatch, root)
+    boundary = files_boundary(config.Config(files=worker.web_files(config.FilesConfig())))
+
+    def resume(mark: dict[str, object] | None, run: str) -> Proof:
+        return Proof(
+            boundary,
+            root=root,
+            session="20260101-000000-abcdef",
+            run=run,
+            words="Search",
+            resume=mark,
+            recovering=mark is not None,
+        )
+
+    def lookup(proof: Proof) -> Operation:
+        search = Operation(
+            "web_search",
+            "test",
+            {"properties": {}},
+            lambda _: Result("Retry", ok=False),
+            side_effect=False,
+        )
+        op = proof.registry(Registry([search])).get("web_search")
+        assert op
+        return op
+
+    proof = resume(None, "b" * 32)
+    op = lookup(proof)
+    for query in ("a", "b", "c"):
+        assert not op.run({"query": query}).ok
+    mark = proof.snapshot({})
+    same = resume(mark, "b" * 32)
+    assert not same.reconcile
+    with pytest.raises(operations.OperationRefusedError):
+        lookup(same).run({"query": "d"})
+    assert not lookup(resume(None, "c" * 32)).run({"query": "next"}).ok

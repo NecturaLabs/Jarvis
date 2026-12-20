@@ -70,7 +70,49 @@ fn matches_section(text: &str, host: &str, prefix: &str) -> String {
     kept.join("\n")
 }
 
+/// Counts consecutive failures in one user request, including searches made by page reads.
+#[derive(Default)]
+pub struct SearchLimits {
+    web: u8,
+    reddit: u8,
+}
+
+impl SearchLimits {
+    pub fn exhausted(&self, name: &str) -> bool {
+        match name {
+            "web_search" => self.web >= 3,
+            "reddit_search" => self.reddit >= 3,
+            _ => false,
+        }
+    }
+
+    /// Record only dispatched searches. An empty result is still a successful lookup.
+    pub fn record(&mut self, name: &str, success: bool) {
+        let count = match name {
+            "web_search" => &mut self.web,
+            "reddit_search" => &mut self.reddit,
+            _ => return,
+        };
+        *count = if success { 0 } else { count.saturating_add(1) };
+    }
+}
+
 impl Gateway {
+    fn fallback_search(
+        &self,
+        args: &Value,
+        cancel: &AtomicBool,
+        searches: &mut SearchLimits,
+    ) -> Result<Value> {
+        let result = self.research_request(SEARCH, args, cancel);
+        match &result {
+            Ok(data) => searches.record("web_search", data["ok"] == true),
+            Err(error) if error.dispatched => searches.record("web_search", false),
+            Err(_) => {}
+        }
+        result
+    }
+
     fn research_request(&self, route: &str, args: &Value, cancel: &AtomicBool) -> Result<Value> {
         let data = self.session.json("POST", route, args, cancel)?;
         let text = data["text"]
@@ -95,7 +137,7 @@ impl Gateway {
         name: &str,
         args: &Value,
         cancel: &AtomicBool,
-        available: &dyn Fn(&str) -> bool,
+        searches: &mut SearchLimits,
     ) -> Result<Value> {
         let route = match name {
             "web_search" => SEARCH,
@@ -119,7 +161,7 @@ impl Gateway {
             result["reference"] = json!(address.split(['?', '#']).next().unwrap_or_default());
             return Ok(result);
         }
-        if !available("web_search")
+        if searches.exhausted("web_search")
             || result["reason"] == "challenge"
             || self.disabled.contains("web_search")
         {
@@ -132,7 +174,7 @@ impl Gateway {
         if matches!(
             host.as_str(),
             "reddit.com" | "old.reddit.com" | "www.reddit.com" | "m.reddit.com"
-        ) && available("reddit_search")
+        ) && !searches.exhausted("reddit_search")
             && !self.disabled.contains("reddit_search")
             && let Some(parts) = REDDIT.captures(path)
             && [
@@ -149,7 +191,8 @@ impl Gateway {
             if let Some(post) = parts.get(2) {
                 query.push_str(&format!("/comments/{}", post.as_str()))
             }
-            let found = self.research_request(SEARCH, &json!({"query":query,"count":5}), cancel)?;
+            let found =
+                self.fallback_search(&json!({"query":query,"count":5}), cancel, searches)?;
             let snippets = found["text"].as_str().unwrap_or_default();
             let text = if found["ok"] == true {
                 format!(
@@ -197,8 +240,10 @@ impl Gateway {
         if query.len() > 200 {
             return Ok(result);
         }
-        let mut found = self.research_request(SEARCH, &json!({"query":query,"count":5}), cancel)?;
+        let mut found =
+            self.fallback_search(&json!({"query":query,"count":5}), cancel, searches)?;
         if found["ok"] == false
+            && !searches.exhausted("web_search")
             && article.is_none()
             && found["text"]
                 .as_str()
@@ -208,10 +253,10 @@ impl Gateway {
             if section.ends_with("/news/update") || section.ends_with("/news/updates") {
                 terms.push_str(" patch notes")
             }
-            found = self.research_request(
-                SEARCH,
+            found = self.fallback_search(
                 &json!({"query":format!("site:{host}{terms}"),"count":5}),
                 cancel,
+                searches,
             )?;
         }
         let snippets = found["text"].as_str().unwrap_or_default();

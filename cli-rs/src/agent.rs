@@ -7,7 +7,7 @@ use crate::{
     storage, tools,
 };
 use anyhow::{Context, Result, ensure};
-use jarvis_gateway::Gateway;
+use jarvis_gateway::{Gateway, SearchLimits};
 use jarvis_local::Local;
 use serde_json::{Value, json};
 use std::{
@@ -824,7 +824,13 @@ impl Runtime {
                     && result["ok"] != true
                     && matches!(
                         result["reason"].as_str(),
-                        Some("duplicate" | "repeated" | "invalid_arguments" | "invalid")
+                        Some(
+                            "duplicate"
+                                | "repeated"
+                                | "invalid_arguments"
+                                | "invalid_tasks"
+                                | "invalid"
+                        )
                     );
                 guard.observe(name, &args, &result);
                 let ok = result["ok"] == true;
@@ -977,7 +983,7 @@ impl Runtime {
             return Ok(denial("edit_denied"));
         }
         // A batch can still contain calls from before the last failed search.
-        if t.search_exhausted(name) {
+        if t.searches.exhausted(name) {
             return Ok(denial("search_retries_exhausted"));
         }
         if name == "use_tools" {
@@ -1141,7 +1147,7 @@ impl Runtime {
             }
             let result = self
                 .gateway
-                .read_with_search_filter(args, cancel, |tool| !t.search_exhausted(tool));
+                .read_with_search_limits(args, cancel, &mut t.searches);
             if result["reason"] == "challenge" {
                 t.challenges.insert(address);
             }
@@ -1407,7 +1413,7 @@ struct Turn {
     stop: Option<String>,
     inspection_only: bool,
     rejected_batches: u8,
-    blocked_searches: HashMap<String, u8>,
+    searches: SearchLimits,
 }
 
 fn picture_message(words: &str, pictures: &[String]) -> Value {
@@ -1553,13 +1559,8 @@ impl Turn {
     }
     fn observe(&mut self, name: &str, result: &Value, fresh: bool, last: bool) {
         self.note_progress(name, result["ok"] == true, fresh);
-        if fresh && matches!(name, "web_search" | "reddit_search") {
-            if result["ok"] == true {
-                self.blocked_searches.remove(name);
-            } else if result["reason"] == "blocked" && result["dispatched"] == true {
-                let count = self.blocked_searches.entry(name.to_owned()).or_default();
-                *count = count.saturating_add(1);
-            }
+        if fresh && (result["ok"] == true || result["dispatched"] == true) {
+            self.searches.record(name, result["ok"] == true);
         }
         if name == "run_command" && result["ends"] == true && result["ok"] != true {
             if result["reason"] == "shell_check" && self.pending > 0 && !last {
@@ -1570,15 +1571,12 @@ impl Turn {
             }
         }
     }
-    fn search_exhausted(&self, name: &str) -> bool {
-        self.blocked_searches.get(name).is_some_and(|n| *n >= 3)
-    }
     fn report_only(&self) -> bool {
         self.rejected_batches >= 3
     }
     fn steered(&mut self) {
         self.rejected_batches = 0;
-        self.blocked_searches.clear();
+        self.searches = SearchLimits::default();
         self.edit_requested = None;
     }
     fn vetoed(&self, name: &str) -> bool {
@@ -1596,7 +1594,7 @@ impl Turn {
             || name.starts_with("reddit_")
     }
     fn offered(&self, name: &str) -> bool {
-        if self.search_exhausted(name)
+        if self.searches.exhausted(name)
             || self.vetoed(name)
             || self.denied && Self::blocked_after_denial(name)
         {

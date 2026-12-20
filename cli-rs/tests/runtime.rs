@@ -1968,3 +1968,69 @@ fn exhausted_reddit_search_preserves_unrelated_page_fallback() {
     assert!(messages.contains("Latest update."));
     assert!(output.status.success());
 }
+
+#[test]
+fn failed_search_and_page_fallback_share_a_retry_limit() {
+    let (_tmp, mut client, socket) = fixture();
+    let unavailable = json!({"ok":false,"text":"Search is unavailable right now."});
+    let peer = serve(
+        socket,
+        vec![
+            call("web_search", json!({"query":"one"})),
+            unavailable.clone(),
+            call("web_search", json!({"query":"two"})),
+            unavailable.clone(),
+            call("web_read", json!({"url":"https://example.org/blog"})),
+            json!({"ok":false,"text":"This page has no readable text."}),
+            unavailable,
+            json!({"role":"assistant","content":"The page and search were unavailable."}),
+        ],
+    );
+    let output = client
+        .args([
+            "--agent",
+            "-p",
+            "Check recent posts on https://example.org/blog",
+        ])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    assert_eq!(
+        requests.iter().filter(|r| r["query"].is_string()).count(),
+        3
+    );
+    let tools = requests.last().unwrap()["tools"].as_array().unwrap();
+    assert!(!tools.iter().any(|s| s["function"]["name"] == "web_search"));
+    assert!(tools.iter().any(|s| s["function"]["name"] == "web_read"));
+    assert!(output.status.success());
+}
+
+#[test]
+fn invalid_task_lists_count_toward_the_batch_limit() {
+    let (_tmp, mut client, socket) = fixture();
+    let invalid = |s: &str| {
+        call(
+            "todo_write",
+            json!({"todos":[{"content":s,"status":"in_progress"},{"content":"Next","status":"in_progress"}]}),
+        )
+    };
+    let peer = serve(
+        socket,
+        vec![
+            invalid("First"),
+            invalid("Second"),
+            invalid("Third"),
+            json!({"role":"assistant","content":"I could not update the task list."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Make a task list."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    for r in data["tool_outcomes"].as_array().unwrap() {
+        assert_eq!(r["reason"], "invalid_tasks");
+    }
+    assert!(requests.last().unwrap()["tools"].is_null());
+}
