@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { composerLayout, keepsComposerFocus } from "../src/lib/composerFocus";
+import { composerLayout, keepsComposerFocus, wrapsInline } from "../src/lib/composerFocus";
 
 describe("the composer's tree", () => {
   test("is one of three: empty chat wide, empty chat narrow, the conversation", () => {
@@ -26,4 +26,10 @@ describe("focus when the composer moves to another tree", () => {
   test("no move, no focus: nothing is taken on load or when the layout did not change", () => {
     expect(keepsComposerFocus({ ...moved, after: "empty-wide" })).toBe(false);
   });
+});
+
+test("a mobile draft expands on wrapping, ignoring fractional one-line rounding", () => {
+  const style = { lineHeight: "22.4px", paddingTop: "11px", paddingBottom: "11px" };
+  expect(wrapsInline(45, style)).toBe(false);
+  expect(wrapsInline(67, style)).toBe(true);
 });

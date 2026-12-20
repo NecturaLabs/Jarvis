@@ -186,11 +186,11 @@ export interface ChatMessage {
   steers?: SteerNote[];
   /** A reply stopped before it finished: what it made is kept and marked. */
   stopped?: boolean;
-  /** When a request was sent, in Unix milliseconds. */
+  /** When the user sent the request or Jarvis completed the reply, in Unix milliseconds. */
   sent?: number;
   site?: SiteReceipt;
   replyImages?: ReplyImageRef[];
-  timings?: TurnTimings | null;
+  timings?: Partial<TurnTimings> | null;
   streaming?: boolean;
   steps?: StepItem[];
   /** The run's todo list as it stands. */
@@ -219,6 +219,7 @@ export interface ChatDetail {
     content: string;
     stopped?: boolean;
     sent?: number;
+    timings?: Partial<TurnTimings>;
     images?: string[];
     site?: SiteReceipt;
     reply_images?: ReplyImageRef[];
@@ -480,6 +481,7 @@ export interface StreamEvent {
   title?: string;
   text?: string;
   turn?: number;
+  sent?: number;
   timings?: TurnTimings;
   context?: ContextState;
   site?: SiteReceipt;

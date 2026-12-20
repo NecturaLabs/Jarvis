@@ -1,6 +1,6 @@
-import { AudioLines, Brain, FolderOpen, Globe, MessageSquare } from "lucide-react";
+import { AudioLines, Brain, FolderOpen, Gauge, Globe, MessageSquare, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { ActiveView } from "@/types";
+import type { ActiveView, Profile } from "@/types";
 
 interface MobileNavProps {
   activeView: ActiveView;
@@ -50,6 +50,27 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
           </button>
         );
       })}
+    </nav>
+  );
+}
+
+export function MobileOwnerTools({ profile, onChangeView }: {
+  profile: Pick<Profile, "owner" | "local">;
+  onChangeView: MobileNavProps["onChangeView"];
+}) {
+  if (!profile.owner || profile.local) return null;
+  return (
+    <nav aria-label="Owner tools" className="grid grid-cols-2 gap-1 md:hidden">
+      {([
+        ["whitelist", "Whitelist", ShieldCheck],
+        ["usage", "Usage", Gauge],
+      ] as const).map(([view, label, Icon]) => (
+        <button key={view} type="button" onClick={() => onChangeView(view)}
+          className="flex min-h-11 items-center gap-2 rounded-lg border border-border bg-subtle px-2.5 text-xs font-medium text-foreground hover:bg-hover active:bg-active">
+          <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+          {label}
+        </button>
+      ))}
     </nav>
   );
 }

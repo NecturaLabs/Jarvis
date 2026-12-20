@@ -1,14 +1,12 @@
 import * as React from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
-  ChevronDown,
   AudioLines,
   Brain,
   FolderOpen,
   Globe,
   Gauge,
   ShieldCheck,
-  Menu,
   MessageSquare,
   Plus,
   SlidersHorizontal,
@@ -16,12 +14,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { StatusDetails } from "./StatusDetails";
-import type { ActiveView, Profile, ServiceStatus } from "@/types";
+import type { ActiveView, Profile } from "@/types";
 
 interface HeaderProps {
   heading: string;
-  status: ServiceStatus | null;
   fileActionsRef: React.Ref<HTMLDivElement>;
   hasConversation: boolean;
   activeView: ActiveView;
@@ -35,7 +31,6 @@ interface HeaderProps {
 
 export function Header({
   heading,
-  status,
   fileActionsRef,
   hasConversation,
   activeView,
@@ -76,7 +71,10 @@ export function Header({
           aria-expanded={drawerOpen}
           className="hit-expand lg:hidden"
         >
-          <Menu className="size-[19px]" aria-hidden="true" />
+          <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" stroke="currentColor"
+            strokeWidth="2" strokeLinecap="round">
+            <path d="M3 7h16M3 15h10" />
+          </svg>
         </Button>
 
         <h1 className={cn(
@@ -88,7 +86,6 @@ export function Header({
               aria-haspopup="dialog"
               className="flex min-h-8 max-w-full items-center gap-1 rounded-md text-start">
               <span className="min-w-0 truncate">{heading}</span>
-              <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             </button>
           ) : heading}
         </h1>
@@ -136,9 +133,8 @@ export function Header({
         </Tabs>
       </div>
 
-      <div className="flex min-w-0 shrink-0 items-center justify-end gap-1">
+      <div data-chat={activeView === "chat" || undefined} className="header-actions flex min-w-0 shrink-0 items-center justify-end gap-1">
         <div ref={fileActionsRef} className="flex items-center gap-1 empty:hidden" />
-        {activeView === "chat" && <StatusDetails status={status} />}
         {/* Mobile-only Chat Options trigger + New Chat */}
         {activeView === "chat" ? (
           <Button
@@ -166,7 +162,7 @@ export function Header({
           </Button>
         ) : null}
       </div>
-      {owner && (
+      {owner && !(activeView === "chat" && hasConversation) && (
         <Tabs value={activeView} onValueChange={value => onChangeView(value as ActiveView)}
           className="mobile-owner-tabs md:hidden">
           <TabsList aria-label="Owner tools">{ownerTabs}</TabsList>

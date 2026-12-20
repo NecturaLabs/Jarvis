@@ -26,6 +26,8 @@ import { cn } from "@/lib/utils";
 import type { ChatListItem, Profile, ThemeMode } from "@/types";
 
 interface SidebarProps {
+  mobileNav?: React.ReactNode;
+  ownerTools?: React.ReactNode;
   profile: Profile;
   chats: ChatListItem[];
   activeChatId?: string;
@@ -57,6 +59,8 @@ const THEME_LABEL: Record<ThemeMode, string> = {
 };
 
 export function Sidebar({
+  mobileNav,
+  ownerTools,
   profile,
   chats,
   activeChatId,
@@ -260,6 +264,8 @@ export function Sidebar({
           <Plus className="size-4 text-muted-foreground" aria-hidden="true" />
           <span>New chat</span>
         </button>
+
+        {mobileNav}
 
         <div className="flex min-h-[9rem] flex-1 flex-col gap-1">
           <div className="flex min-h-7 items-center justify-between gap-2 px-1">
@@ -498,6 +504,7 @@ export function Sidebar({
             </button>
           </div>
 
+          {ownerTools}
           <div className="flex items-center gap-2 border-t border-border px-1 pt-2">
             <span
               aria-hidden="true"

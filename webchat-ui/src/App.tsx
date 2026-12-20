@@ -25,7 +25,7 @@ import { FilesView } from "@/components/FilesView";
 import { GateView, type GateMode } from "@/components/GateView";
 import { Header } from "@/components/Header";
 import { MemoryView } from "@/components/MemoryView";
-import { MobileNav } from "@/components/MobileNav";
+import { MobileNav, MobileOwnerTools } from "@/components/MobileNav";
 import { RenameChatDialog } from "@/components/RenameChatDialog";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { Sidebar } from "@/components/Sidebar";
@@ -205,6 +205,10 @@ function currentUrlChatId(): string | null {
   return new URLSearchParams(window.location.search).get("chat");
 }
 
+function messageTime(at: unknown): number | undefined {
+  return typeof at === "number" && Number.isSafeInteger(at) && at > 0 && at <= 8.64e15 ? at : undefined;
+}
+
 function toChatMessages(
   raw: ChatDetail["messages"],
 ): ChatMessage[] {
@@ -218,7 +222,8 @@ function toChatMessages(
     replyImages: m.role === "assistant" && Array.isArray(m.reply_images) ? m.reply_images : undefined,
     steps: m.role === "assistant" && Array.isArray(m.steps) ? m.steps : undefined,
     todos: m.role === "assistant" && Array.isArray(m.todos) && m.todos.length ? normalizeTodos(m.todos) : undefined,
-    sent: m.role === "user" && typeof m.sent === "number" && Number.isSafeInteger(m.sent) && m.sent > 0 ? m.sent : undefined,
+    sent: messageTime(m.sent),
+    timings: m.role === "assistant" ? m.timings : undefined,
     turn: m.role === "assistant" ? turn++ : undefined,
     request: m.request,
     deferred_steps: m.deferred_steps,
@@ -3075,6 +3080,7 @@ export function App() {
                         steps: m.steps && settleOperations(m.steps),
                         turn: resolvedTurn,
                         request: event.request ?? followedRequest,
+                        sent: messageTime(event.sent),
                         timings: event.timings,
                         site: event.site,
                         replyImages: Array.isArray(event.reply_images) ? event.reply_images : undefined,
@@ -3642,10 +3648,20 @@ export function App() {
 
   if (!profile) return null;
 
+  const inConversation = activeView === "chat" && Boolean(activeChatId || messages.length);
+  const mobileNav = (
+    <MobileNav
+      activeView={workspaceTab}
+      showFiles={Boolean(profile.sandbox)}
+      onChangeView={chooseTab}
+    />
+  );
   const workspace = (
     <TimeFormatContext.Provider value={prefs.timeFormat}>
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)]">
       <Sidebar
+        mobileNav={inConversation ? mobileNav : null}
+        ownerTools={inConversation && <MobileOwnerTools profile={profile} onChangeView={chooseTab} />}
         profile={profile}
         chats={shownChats}
         activeChatId={activeView === "chat" ? activeChatId : undefined}
@@ -3689,7 +3705,6 @@ export function App() {
       >
 
         <Header
-          status={statusData}
           heading={headerHeading}
           fileActionsRef={setFileActions}
           hasConversation={Boolean(activeChatId || messages.length)}
@@ -3751,6 +3766,7 @@ export function App() {
               busySendMode={prefs.busySendMode}
               queue={queueState.chat === activeChatId ? queueState.view : EMPTY_QUEUE}
               effort={effort}
+              onOpenMobileOptions={() => setMobileOptionsOpen(true)}
               onEffortChange={changeEffort}
               reduceMotion={effectiveReduceMotion}
               onInputChange={handleInputChange}
@@ -3989,11 +4005,7 @@ export function App() {
           </div>
         ) : null}
 
-        <MobileNav
-          activeView={workspaceTab}
-          showFiles={Boolean(profile.sandbox)}
-          onChangeView={chooseTab}
-        />
+        {!inConversation && mobileNav}
       </main>
 
       {/* Dialogs & Mobile Sheets */}

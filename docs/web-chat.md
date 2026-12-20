@@ -112,17 +112,14 @@ the server CLI, and Google emails remain hashed on disk.
 
 ### Usage
 
-Open **Jarvis status** at the top right of Chat for availability, occupied slots,
-waiting requests and your limits. At 80% a warning appears in amber. At 100% the
-limit turns red. The panel and your **Usage** page share one update. Signed-in
-accounts get their limits with the initial chat data, then with the service status
+Signed-in accounts get their limits with the initial chat data, then with the service status
 every 15 seconds while the page is visible. Returning to the page refreshes both
 with the current chat state. Public status contains no account details.
 
 Testers can open **Usage** in the sidebar to see their five-hour and weekly use,
 transfer limits and reset times. Web chat and linked computers share those limits.
 
-Owners open **Usage** in the top navigation (the gauge on a phone).
+Owners open **Usage** in the top navigation. On a phone during a conversation, find **Whitelist** and **Usage** at the bottom of the side menu.
 It shows each account’s tier, five-hour and weekly use, last activity and signed-in computers. From there an owner can change a
 tier, reset an account's use, pause it (its web chat and its computers are refused until it is
 resumed) or sign out individual computers with **Unlink**. Every change is recorded in the account audit log. The
@@ -724,9 +721,10 @@ Sending a prompt moves the conversation to the newest message and follows the re
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
 composer shows the context meter at the right on desktop after a chat starts. Open it
 to see tokens used and remaining, total capacity and the number of exchanges. A reply has no
-header: copy and playback are icon buttons at its bottom left, after its text. When the server
-reports elapsed time and generation speed, the same line follows them with it, for example
-`Done in 4m 20s · 91.2 TPS` (tokens per second); replies opened from history have no timing.
+header: copy and playback are icon buttons at its bottom left, after its text. The same line shows when Jarvis
+finished and the measured speed in tokens per second, for example `9:20 PM · 91.2 TPS`.
+Hover over the time for the full date and elapsed time. Saved replies show only the figures
+recorded for that reply.
 Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
 date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
 saved before send times were kept show only the button. The thinking and timing lines read in the
@@ -967,8 +965,9 @@ as history; the model is told that replies made under an earlier personality don
 chat carries on under the current settings.
 
 **Chat**, **Memory** and **Speech** appear on every profile. Profiles with a workspace
-also have **Files** and **Sites**. Find **Artifacts** inside **Files**. On phones these destinations move to
-the bottom bar. The menu opens recent chats and account controls. Tap the conversation
+also have **Files** and **Sites**. Find **Artifacts** inside **Files**. On phones, the tabs move from
+the bottom bar into the side menu when you open a conversation. The menu also holds recent
+chats and account controls. When a draft wraps, it fills the width above the buttons. Tap the effort level below it to open **Chat options**. Tap the conversation
 title to read it in full. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 

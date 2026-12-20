@@ -11,7 +11,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The guide benchmark can pair terminal, one-shot and editor trials on the
   same tasks. It records first checked text and separates time spent on
   tools, titles and summaries. Incomplete runs cannot qualify.
-
+- The desktop Web header keeps workspace tabs on one row. Account limits
+  remain in **Usage** after the removal of the status button.
+- On phones, switch tabs from the side menu during a conversation. Owners
+  can find **Whitelist** and **Usage** at the bottom. Longer drafts expand
+  above the round buttons without moving Send and show the thinking effort icon.
 - Web keeps a prioritized steer tied to the browser session that issued it.
   After a restart, Send now authorizes just the selected restored message.
 
@@ -22,7 +26,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   drafts stay out of speech, saved partial replies, replay and terminal scrollback.
   Web also filters legacy draft events before writing or broadcasting them.
 - New Web replies retain their completion time, duration and measured generation
-  speed across reloads and reconnects. Older replies keep their original data.
+  speed across reloads and reconnects. They show tokens per second when available.
+  Older replies keep their original data.
 - Send now prioritizes one queued message. Stop advances the queue after cancellation.
   Web lets you edit, remove or prioritize a steer until the worker takes it, and
   preserves its identity if it has to wait for the next turn.
