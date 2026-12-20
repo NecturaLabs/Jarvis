@@ -106,8 +106,12 @@ the served template. To check the mapping, run
 The **Web client binaries** workflow builds the native client on each supported
 platform. Set the GitHub Actions variable `JARVIS_WEB_RELEASE_ORIGIN` to the
 public HTTPS origin that hosts the installers. Each build embeds this origin
-and the workflow run number. Start a new run for each release, since a rerun
-reuses its number. The site builder reads the number from all six executables.
+and the number of commits reachable from the source commit, including merges.
+Use a full checkout. Publish only when that commit is the tip of `dev` and
+`git rev-list --count HEAD` exceeds the live build in `/cli/release.json`.
+Rebuilding the same commit keeps its number. Never replace a published build
+with different bytes under the same number. The site builder reads the number
+from all six executables.
 Download all six `web-*` artifacts from the same checked commit with
 `gh run download <run> --pattern 'web-*' --dir <folder>`. Put the six executables
 in one directory. Record their SHA-256 digests by target in
@@ -115,8 +119,9 @@ the installer templates’ `sha256.json` file and the corresponding source commi
 templates. Keep the Windows `.exe` suffix on disk only.
 
 Build with `python3 tools/webchat_site.py --page <site> --api <gateway> --client-dir <binaries> --out <site-folder>`.
-Publish that folder to the site for a new client build. Each later automated web
-build downloads the pinned files from the live site and verifies them again.
+Publish that folder, verify the live manifest and installers, then commit the
+pins and source links. That follow-up commit does not renumber the release.
+Each later automated web build downloads the pinned files from the live site and verifies them again.
 If a file is missing or changed, the build fails. Restore it from the matching
 workflow artifacts with `--client-dir`. Never use the disposable distribution test archives.
 

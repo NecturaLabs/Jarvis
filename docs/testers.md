@@ -38,6 +38,7 @@ PATH and restart your terminal and editor. You can also use the full executable
 path in your editor. If another installation owns the same file, move it or
 uninstall it with its original package manager before installing this build.
 
+`jarvis --version` shows `b` followed by the commit count at publication.
 Run `jarvis update` to check for a newer Web build and install it. Open a new
 session to use the update. Your settings, sign-in and conversations stay in place.
 If an older build tells you to reinstall, close Jarvis and rerun the install

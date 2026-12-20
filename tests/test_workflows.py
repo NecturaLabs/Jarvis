@@ -20,6 +20,7 @@ workflows and, in its own test, shown to fail on a synthetic bad one.
 """
 
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,7 +28,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 WORKFLOW_DIR = Path(__file__).resolve().parent.parent / ".github" / "workflows"
 WORKFLOW_FILES = sorted([*WORKFLOW_DIR.glob("*.yml"), *WORKFLOW_DIR.glob("*.yaml")])
@@ -696,3 +697,65 @@ def test_required_ci_check_rejects_a_failed_or_skipped_job() -> None:
     assert set(guard.text.split(" || ")) == {
         f"needs.{job}.result != 'success'" for job in ci.keys() - {"check"}
     }
+
+
+def test_web_client_builds_fetch_complete_history() -> None:
+    workflow = (WORKFLOW_DIR / "web-client.yml").read_text(encoding="utf-8")
+    assert "github.run_number" not in workflow
+    builds = jobs(parse(workflow))
+    assert len(builds) == 6
+    for job in builds.values():
+        checkout = next(
+            step
+            for step in steps(job)
+            if isinstance(uses := step.items.get("uses"), Scalar)
+            and uses.text.startswith("actions/checkout@")
+        )
+        options = checkout.items["with"]
+        assert isinstance(options, Mapping)
+        depth = options.items.get("fetch-depth")
+        assert isinstance(depth, Scalar)
+        assert depth.text == "0"
+
+
+@pytest.mark.usefixtures("shell_userland")
+def test_web_build_exports_commit_count_and_refuses_shallow_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stub_program: Callable[..., Path]
+) -> None:
+    script = tmp_path / "build-web.sh"
+    script.write_bytes((WORKFLOW_DIR.parents[1] / "cli-rs/build-web.sh").read_bytes())
+    # Stop before installing a toolchain and inspect what the builder exports.
+    stub_program("rustup", script='echo "$JARVIS_BUILD_NUMBER"', code=42)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("JARVIS_WEB_RELEASE_ORIGIN", "https://example.org")
+    monkeypatch.setenv("JARVIS_BUILD_NUMBER", "99")
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    for count in (1, 2):
+        git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        )
+        build = subprocess.run(
+            ["bash", str(script), "fixture"], capture_output=True, text=True, check=False
+        )
+        assert build.returncode == 42
+        assert build.stdout.strip() == str(count)
+
+    (tmp_path / ".git/shallow").write_text(git("rev-parse", "HEAD") + "\n", encoding="ascii")
+    refused = subprocess.run(
+        ["bash", str(script), "fixture"], capture_output=True, text=True, check=False
+    )
+    assert refused.returncode == 1
+    assert "shallow" in refused.stderr.lower()

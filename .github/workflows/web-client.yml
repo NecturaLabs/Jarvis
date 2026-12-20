@@ -13,7 +13,6 @@ permissions: {}
 
 env:
   JARVIS_WEB_RELEASE_ORIGIN: ${{ vars.JARVIS_WEB_RELEASE_ORIGIN }}
-  JARVIS_BUILD_NUMBER: ${{ github.run_number }}
 
 jobs:
   x86_64_unknown_linux_musl:
@@ -24,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: bash cli-rs/build-web.sh x86_64-unknown-linux-musl
         shell: bash
@@ -42,6 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: bash cli-rs/build-web.sh aarch64-unknown-linux-musl
         shell: bash
@@ -60,6 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: bash cli-rs/build-web.sh x86_64-apple-darwin
         shell: bash
@@ -78,6 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: bash cli-rs/build-web.sh aarch64-apple-darwin
         shell: bash
@@ -96,6 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: bash cli-rs/build-web.sh x86_64-pc-windows-msvc
         shell: bash
@@ -114,6 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: bash cli-rs/build-web.sh aarch64-pc-windows-msvc
         shell: bash
