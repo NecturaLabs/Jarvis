@@ -1758,3 +1758,58 @@ fn three_invalid_local_edits_end_without_a_fourth_attempt() {
     assert!(requests[5]["tools"].is_null());
     assert_eq!(fs::read_to_string(path).unwrap(), "keep this");
 }
+
+#[test]
+fn repeated_malformed_guide_requests_do_not_keep_the_turn_alive() {
+    let (_tmp, mut client, socket) = fixture();
+    let invalid = call("read_guide", json!({"id":"missing"}));
+    let peer = serve(
+        socket,
+        vec![
+            invalid.clone(),
+            invalid.clone(),
+            invalid,
+            json!({"role":"assistant","content":"No matching guide was available."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Review the documentation."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    assert_eq!(requests.len(), 4);
+    assert!(requests[2]["tools"].is_array());
+    assert!(requests[3]["tools"].is_null());
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["tool_outcomes"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn past_end_guide_offsets_are_invalid_even_when_the_schema_allows_them() {
+    let (_tmp, mut client, socket) = fixture();
+    let page = |offset| call("read_guide", json!({"id":"documentation","offset":offset}));
+    let peer = serve(
+        socket,
+        vec![
+            page(4094),
+            page(4095),
+            page(4096),
+            json!({"role":"assistant","content":"Those pages are not available."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Review the documentation."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let receipts = data["tool_outcomes"].as_array().unwrap();
+    assert_eq!(receipts.len(), 3);
+    for receipt in receipts {
+        assert_eq!(receipt["reason"], "invalid");
+        assert_eq!(receipt["started"], false);
+    }
+    assert_eq!(requests.len(), 4);
+    assert!(requests[2]["tools"].is_array());
+    assert!(requests[3]["tools"].is_null());
+}

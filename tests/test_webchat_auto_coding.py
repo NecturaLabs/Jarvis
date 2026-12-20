@@ -2508,7 +2508,7 @@ def test_web_intent_receives_only_prior_user_context(
 @pytest.mark.parametrize("mode", ["normal", "coding"])
 @pytest.mark.parametrize("intent", ["build", "none"])
 @pytest.mark.parametrize(("stage", "complete"), [(True, True), (False, True), (True, False)])
-@pytest.mark.parametrize("extra_artifact", [False, True])
+@pytest.mark.parametrize("extra_artifact", ["none", "create", "new_path", "existing_path"])
 def test_site_worker_proposes_only_the_final_verified_build(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2517,7 +2517,7 @@ def test_site_worker_proposes_only_the_final_verified_build(
     *,
     stage: bool,
     complete: bool,
-    extra_artifact: bool,
+    extra_artifact: str,
 ) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
@@ -2539,6 +2539,10 @@ def test_site_worker_proposes_only_the_final_verified_build(
         "jarvis_host.app.preview_starter", lambda *_a, **_k: lambda _: (session, origin + "/")
     )
 
+    extra = root / "artifacts/notes/existing.md"
+    extra.parent.mkdir(parents=True)
+    extra.write_text("keep", encoding="utf-8")
+
     def vote() -> list[dict[str, object]]:
         return [
             {
@@ -2546,7 +2550,15 @@ def test_site_worker_proposes_only_the_final_verified_build(
                 "id": "intent",
                 "function": {
                     "name": "workspace_intent",
-                    "arguments": json.dumps({"label": "CHANGE", "site": intent}),
+                    "arguments": json.dumps(
+                        {
+                            "label": "CHANGE",
+                            "site": intent,
+                            "project": "demo"
+                            if extra_artifact in {"new_path", "existing_path"}
+                            else "",
+                        }
+                    ),
                 },
             }
         ]
@@ -2563,7 +2575,21 @@ def test_site_worker_proposes_only_the_final_verified_build(
                     ),
                 )
             ]
-            if extra_artifact and intent == "build"
+            if extra_artifact == "create" and intent == "build"
+            else []
+        ),
+        *(
+            [
+                (
+                    "write_file",
+                    dict[str, object](
+                        path="artifacts/notes/"
+                        + ("existing.md" if extra_artifact == "existing_path" else "extra.md"),
+                        content="bad",
+                    ),
+                )
+            ]
+            if extra_artifact in {"existing_path", "new_path"} and intent == "build"
             else []
         ),
         ("write_file", {"path": "demo/index.html", "content": "<h1>Example</h1>"}),
@@ -2584,6 +2610,7 @@ def test_site_worker_proposes_only_the_final_verified_build(
     )
     assert (root / "demo/index.html").is_file()
     assert not (root / "artifacts/notes/extra.md").exists()
+    assert extra.read_text() == "keep"
     if intent == "none" or not stage or not complete:
         assert "site_change" not in sent
     else:
@@ -3416,4 +3443,21 @@ def test_site_only_scope_covers_file_writes_to_artifact_storage(
     )
     worker.answer(model, [], "Build the site.", lambda _: None)
     assert (tmp_path / "demo/index.html").read_text() == "ok"
+    assert not (tmp_path / "artifacts/notes/guide.md").exists()
+
+
+def test_read_only_scope_keeps_the_refusal_even_with_a_site_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    model = _model(
+        [],
+        (
+            "artifact_create",
+            {"title": "Guide", "category": "notes", "kind": "markdown", "content": "bad"},
+        ),
+        scope_reply=lambda: _project_vote({"label": "READ", "site": "build"}),
+    )
+    reply = worker.answer(model, [], "Only review the site.", lambda _: None)
+    assert "A file change was refused" in reply
     assert not (tmp_path / "artifacts/notes/guide.md").exists()

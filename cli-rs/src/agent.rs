@@ -818,12 +818,14 @@ impl Runtime {
                 if fresh {
                     state.file_revision(&self.local, name, &args, &result);
                 }
-                rejected_batch &= name != "read_guide"
-                    && result["started"] != true
+                rejected_batch &= result["started"] != true
+                    && result["dispatched"] != true
+                    && result["uncertain"] != true
                     && (matches!(
                         result["reason"].as_str(),
                         Some("duplicate" | "repeated" | "invalid_arguments")
-                    ) || name == "write_file" && result["reason"] == "invalid");
+                    ) || matches!(name, "write_file" | "read_guide")
+                        && result["reason"] == "invalid");
                 guard.observe(name, &args, &result);
                 let ok = result["ok"] == true;
                 if ok && tools::lookup(name).is_some_and(|s| s["effect"] == true) {

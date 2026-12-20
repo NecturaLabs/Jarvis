@@ -510,7 +510,8 @@ class Proof:
             attempt = self._rejected_edit
             self._rejected_edit = None
             if attempt and event == "tool_call" and entry.get("action") == attempt[0]:
-                self._refused(attempt[1], attempt[2])
+                if attempt[2] != "extra_artifact":
+                    self._refused(attempt[1], attempt[2])
             else:
                 self._refused("")
         if self.record.checkpoint and (refused or event in {"tool_call", "steer", "steered"}):
@@ -780,24 +781,26 @@ class Proof:
         if name == "run_command":
             return self._checked_command(request, scope, args)
         destination = "output" if name in DOCUMENTS else "path"
-        if destination in args and not self.in_project(str(args[destination])):
-            raise OperationRefusedError(
-                "This file is outside the requested project.", category="target"
-            )
         target = self.edits.root / str(args.get(destination, ""))
-        if self.task.get("site_only") == "yes" and (
-            name in {"artifact_create", "artifact_update", "artifact_delete"}
-            or target.is_relative_to(self.edits.root / "artifacts")
-        ):
+        scope_allows_write = not explicit_read_only and (
+            scope in {"CHANGE", "FILES"} or (scope == "SHELL" and name == "workspace_download")
+        )
+        inside = target.is_relative_to(self.edits.root) and ".." not in target.parts
+        artifact = name.startswith("artifact_") or target.is_relative_to(
+            self.edits.root / "artifacts"
+        )
+        if scope_allows_write and inside and artifact and self.task.get("site_only") == "yes":
             raise _ExtraArtifactError(
                 "The site request did not include a separate artifact. Reply in chat.",
                 category="scope",
             )
+        if destination in args and not self.in_project(str(args[destination])):
+            raise OperationRefusedError(
+                "This file is outside the requested project.", category="target"
+            )
         if name in DOCUMENTS and self.record.reviews:
             raise OperationRefusedError("Resolve the pending replacement first.")
-        if name == "workspace_download" and not explicit_read_only and scope == "SHELL":
-            return args
-        if name in WRITERS and not explicit_read_only and scope in {"FILES", "CHANGE"}:
+        if name in WRITERS and scope_allows_write:
             return args
         msg = "This action is outside the workspace permission granted. Report what remains."
         raise OperationRefusedError(msg, category="scope")
@@ -874,9 +877,16 @@ class Proof:
         """
         self._rejected_edit = None
         try:
+            target = self.edits.root / args["path"]
+            if target.is_relative_to(self.edits.root / "artifacts") and ".." not in target.parts:
+                # Check the requested destination before an existing artifact needs
+                # a read or replacement review. Dispatch still rechecks this scope.
+                self._checked(op.name, args)
             return self.edits.prepare(op, args)
         except OperationRefusedError as exc:
-            if exc.category in {"invalid", "ambiguous", "stale", "exists", "incomplete"}:
+            if isinstance(exc, _ExtraArtifactError):
+                self._rejected_edit = (action_hash(op.name, args), args["path"], "extra_artifact")
+            elif exc.category in {"invalid", "ambiguous", "stale", "exists", "incomplete"}:
                 self._rejected_edit = (action_hash(op.name, args), args["path"], exc.category)
             raise
 
