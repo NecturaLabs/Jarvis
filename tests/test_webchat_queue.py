@@ -944,3 +944,20 @@ def test_identical_steers_have_distinct_ids_until_dispatch(
     service.stop_profile("local")
     _until(lambda: len(_chat(origin, chat)["queue"]["items"]) == 2)
     assert [row["id"] for row in _chat(origin, chat)["queue"]["items"]] == ids
+
+
+def test_steer_controls_target_only_unsent_ids(site: tuple[ChatService, _Worker, str]) -> None:
+    service, worker, origin = site
+    chat = _start(origin, "Long.", "a" * 32)
+    _until(worker.running.is_set)
+    body = {"identified": True, "chat": chat, "message": "Again."}
+    ids = [_post(origin, "/api/steer", body).json()["id"] for _ in range(3)]
+    selected = {"chat": chat, "id": ids[0]}
+    assert _post(origin, "/api/queue/edit", {**selected, "message": "Edited."}).status_code == 200
+    assert _post(origin, "/api/queue/remove", {"chat": chat, "id": ids[2]}).status_code == 200
+    assert _post(origin, "/api/queue/send", selected).json()["interrupted"]
+    _until(lambda: len(worker.words) == 2)
+    assert worker.words == ["Long.", "Edited."]
+    assert _post(origin, "/api/queue/remove", selected).status_code == 404
+    assert [e["id"] for e in _chat(origin, chat)["queue"]["items"]] == [ids[1]]
+    service.stop_profile("local")

@@ -760,7 +760,7 @@ class ChatService:
         thread = threading.Thread(
             target=self._drive, args=(job, request), name="jarvis-web-run", daemon=True
         )
-        job.run.steers = job.ticket.steering.waiting
+        job.run.inbox = job.ticket.steering
         with self._turn:
             self._runs[job.run.profile] = job
             self._drivers = [t for t in self._drivers if t.is_alive()]

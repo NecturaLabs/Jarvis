@@ -8,7 +8,7 @@ The queue's routes add, edit, remove and send now a chat's waiting messages; whe
 import logging
 import sqlite3
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -503,14 +503,29 @@ def _edit(service: ChatService, chats: Chats, body: dict[str, object], _sender: 
         return {"error": INVALID}, HTTPStatus.BAD_REQUEST
     if words is None:
         return {"error": WORDS}, HTTPStatus.BAD_REQUEST
+    active = service.run_of(chats.file.parent.name, named[0])
+    if active and active.inbox and active.inbox.change(named[1], text=words):
+        return _steer_view(service, chats, active), HTTPStatus.OK
     if not service.queues.edit(chats.file.parent, *named, words):
         return {"error": GONE}, HTTPStatus.NOT_FOUND
     return {"queue": _tell(service, chats, named[0])}, HTTPStatus.OK
 
 
+def _steer_view(service: ChatService, chats: Chats, active: Run) -> dict[str, object]:
+    waiting = active.steers()
+    active.emit("steers", items=waiting)
+    return {"queue": _tell(service, chats, active.chat), "steers": waiting}
+
+
 def _remove(service: ChatService, chats: Chats, body: dict[str, object], _sender: Sender) -> Answer:
     if (named := _item(body)) is None:
         return {"error": INVALID}, HTTPStatus.BAD_REQUEST
+    active = service.run_of(chats.file.parent.name, named[0])
+    if active and active.inbox and (words := active.inbox.change(named[1])):
+        return {
+            "item": {"id": named[1], "text": words},
+            **_steer_view(service, chats, active),
+        }, HTTPStatus.OK
     if (item := service.queues.remove(chats.file.parent, *named)) is None:
         return {"error": GONE}, HTTPStatus.NOT_FOUND
     return {"item": item.shown(), "queue": _tell(service, chats, named[0])}, HTTPStatus.OK
@@ -523,13 +538,23 @@ def _send(service: ChatService, chats: Chats, body: dict[str, object], sender: S
     root, (chat, key) = chats.file.parent, named
     profile = root.name
     if (active := service.run_of(profile, chat)) is not None:
-        if not service.queues.prioritize(root, chat, key):
-            return {"error": GONE}, HTTPStatus.NOT_FOUND
-        view = _tell(service, chats, chat)
+
+        def promote(words: str) -> None:
+            entry = replace(_queued(words, body, sender, priority=True), id=key)
+            service.queues.add(root, chat, entry, front=True)
+
+        try:
+            if not service.queues.prioritize(root, chat, key) and not (
+                active.inbox and active.inbox.change(key, transfer=promote)
+            ):
+                return {"error": GONE}, HTTPStatus.NOT_FOUND
+        except QueueFullError:
+            return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
+        view = _steer_view(service, chats, active)
         interrupted = service.stop(profile, active.request, chat, settle=True)
         if not interrupted:
             start_next(service, chats, sender.alive, prefer=chat)
-        return {"interrupted": interrupted, "queue": view}, HTTPStatus.OK
+        return {"interrupted": interrupted, **view}, HTTPStatus.OK
     if (item := service.queues.remove(root, chat, key)) is None:
         return {"error": GONE}, HTTPStatus.NOT_FOUND
     if (other := service.run_of(profile)) is not None or service.holds(profile):

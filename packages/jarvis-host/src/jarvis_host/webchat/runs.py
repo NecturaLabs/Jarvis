@@ -20,9 +20,10 @@ from typing import TYPE_CHECKING, BinaryIO, Self
 from jarvis.posixutil import O_DIRECTORY, O_NOFOLLOW, flock_exclusive
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Generator, Iterator
     from pathlib import Path
 
+    from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.steps import StepTrace
 
 MEMORY_BYTES = 4 * 1024 * 1024  # the newest events kept in memory
@@ -129,7 +130,7 @@ class Run:
         self.words = words  # what the request said, for a page that did not send it
         self.started_at = time.time() if started_at is None else started_at
         self.file = file
-        self.steers: Callable[[], list[dict[str, str]]] = list
+        self.inbox: Steering | None = None
         self.seq = 0
         self._reserved = 0
         self.finished = False  # a terminal event was made: the request is over
@@ -309,6 +310,10 @@ class Run:
     def cut(self) -> bool:
         """Whether the run was cut by a restart rather than ended."""
         return self._cut
+
+    def steers(self) -> list[dict[str, str]]:
+        """Return pending directions only for this request."""
+        return self.inbox.waiting() if self.inbox else []
 
     def info(self, *, chat: bool = True) -> dict[str, object]:
         """Say what this run is, for a page that was closed to follow it again."""

@@ -45,6 +45,26 @@ class Steering:
             self.ids.append(key or uuid4().hex)
             return True
 
+    def change(
+        self, key: str, *, text: str | None = None, transfer: Callable[[str], None] | None = None
+    ) -> str | None:
+        """Edit or claim a steer before the worker takes delivery.
+
+        A transfer reserves space in the server queue before releasing the inbox
+        entry, under the same lock used to mark words sent.
+        """
+        with self._lock:
+            if self.closed or key not in self.ids[self.sent :]:
+                return None
+            index = self.ids.index(key)
+            if text is not None:
+                self.words[index] = text
+                return text
+            if transfer is not None:
+                transfer(self.words[index])
+            self.ids.pop(index)
+            return self.words.pop(index)
+
     def pending(self) -> list[str]:
         """Return the words not yet sent to the worker, marking them sent."""
         with self._lock:

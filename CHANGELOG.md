@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web lets you edit, remove or prioritize a pending steer until the worker takes it.
+
 - Web preserves each steer’s identity if it has to wait for the next turn.
   The summary used for compaction stays on the server.
 
