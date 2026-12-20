@@ -190,6 +190,9 @@ test("only the answer belongs in the reply bubble, with controls outside and no 
   expect(html.indexOf("Thought for 1.2s")).toBeGreaterThan(html.indexOf('aria-label="Reply actions"'));
   const complete = await renderRow({ ...message, sent: Date.now(), timings: {reply_s: 8, tps: 42.5},
     steps: [...message.steps!, {...message.steps![0], step_id: 2, seconds: 2.3}] });
+  expect(complete).toMatch(/class="reply-footer [^"]*whitespace-nowrap/);
+  expect(complete).toMatch(/class="reply-metrics [^"]*overflow-x-auto/);
+  expect(complete).not.toMatch(/class="reply-(?:footer|metrics) [^"]*flex-wrap/);
   expect(complete.indexOf("<time")).toBeGreaterThan(complete.indexOf("Dates use UTC."));
   expect(complete.indexOf("42.5\u00a0TPS")).toBeGreaterThan(complete.indexOf("<time"));
   expect(complete.indexOf("Thought for 3.5s")).toBeGreaterThan(complete.indexOf("42.5\u00a0TPS"));
