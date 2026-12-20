@@ -11,7 +11,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web uses one workspace for conversation, edits, commands and previews.
   New chats start at High effort. Local checks can continue after research. Verbose builds keep their exit status.
 - Websites built in chat get private links by default. Verified updates keep the same
-  address and audience. Sites can restore the preceding release.
+  address and audience. Sites can restore the preceding release. Opening Sites
+  or visiting a link no longer publishes folders automatically.
 - Web artifacts accept multipart text up to 256 KiB. Site and artifact fields stay
   readable in both themes.
 - Standalone `jarvis update` now explains how to reinstall the client from Jarvis Web.

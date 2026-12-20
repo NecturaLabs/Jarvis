@@ -150,30 +150,7 @@ def inventory(site: ServerSite, profile: str) -> list[dict[str, object]]:
     """Account-bound starting snapshot shared by the worker and the management page."""
     store = store_for(site)
     counts = store.counts(profile)
-    return [
-        _entry(site, _freeze(site, row), counts.get(row.site_id, 0))
-        for row in store.list_for(profile)
-    ]
-
-
-def _freeze(site: ServerSite, row: Site) -> Site:
-    """Save an existing link once, before workspace work begins. Flag incompatible folders."""
-    if row.version or row.revision or site.chat.sandbox is None:
-        return row
-    store = store_for(site)
-    try:
-        root = site.chat.sandbox.workspaces.mount(row.profile)
-        try:
-            files = collect(root, row.rel)
-        except SiteError as exc:
-            if isinstance(exc.__cause__, OSError) and not isinstance(
-                exc.__cause__, FileNotFoundError
-            ):
-                return row
-            return store.update(row.site_id, expected=row.revision)
-        return store.update(row.site_id, expected=row.revision, files=files)
-    except ValueError, WorkspaceError, OSError:
-        return store.get(row.site_id) or row
+    return [_entry(site, row, counts.get(row.site_id, 0)) for row in store.list_for(profile)]
 
 
 def list_sites(site: ServerSite, profile: str) -> workspace_api.Answer:
@@ -415,10 +392,8 @@ def public_get(site: ServerSite, path: str, *, web_user: Identity | None) -> Vie
     if not _SITE_ID.fullmatch(site_id):
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
     record = store_for(site).get(site_id)
-    if record is None:
+    if record is None or not record.version:
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
-    if not record.version:
-        record = _freeze(site, record)
     if record.visibility == "private" and (web_user is None or web_user.profile != record.profile):
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
     if not sep:
@@ -463,8 +438,6 @@ def _page(
 
 def _serve_file(site: ServerSite, record: Site, site_id: str, rest: str) -> ViewReply:
     store = store_for(site)
-    if not record.version:
-        return _view(HTTPStatus.NOT_FOUND, "Build unavailable.")
     path = unquote(rest)
     if not path or path.endswith("/"):
         path += "index.html"

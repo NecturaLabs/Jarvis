@@ -211,9 +211,9 @@ access to account cookies. The limits are 1,000 files, 20 MiB per source file,
 counts as a visit. Visits reset at midnight UTC. All bytes served count toward
 the hosting account’s hourly download allowance.
 
-Existing links retain their IDs and audiences. The service snapshots an older folder
-when it first serves or inventories the site. Incompatible folders need an explicit
-update from Files. Set `JARVIS_DISABLE_SITE_RELEASES=1` to suspend new releases and
+Opening Sites or visiting a link never publishes a workspace folder. A link without
+a release returns 404 until you update the site from Files. Updates keep the same
+address and audience. Set `JARVIS_DISABLE_SITE_RELEASES=1` to suspend new releases and
 public sharing while retaining access, rollback, privacy and stop controls.
 
 ## Profiles and tools

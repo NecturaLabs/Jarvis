@@ -500,7 +500,7 @@ def test_chat_delivery_uses_only_verified_assets_and_stays_at_the_same_url(
         assert site_api.inventory(srv.site, user.profile)[0]["revision"] == 2
 
 
-def test_inventory_freezes_legacy_links_before_workspace_edits(
+def test_inventory_never_publishes_an_unreleased_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
 
@@ -515,9 +515,13 @@ def test_inventory_freezes_legacy_links_before_workspace_edits(
             profile=user.profile, rel="old", title="Demo", visibility="public"
         )
         monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
-        assert site_api.inventory(srv.site, user.profile)[0]["live"]
+        assert not site_api.inventory(srv.site, user.profile)[0]["live"]
         index.write_text("draft")
-        assert guest.get(f"/sites/{old.site_id}/").text == "original"
+        url = f"/sites/{old.site_id}/"
+        assert guest.get(url).status_code == 404
+        assert guest.get(url.rstrip("/"), follow_redirects=False).status_code == 404
+        assert srv.site.site_store().get(old.site_id) == old
+        assert index.read_text() == "draft"
 
 
 def test_restored_chat_only_shows_structured_server_receipts(tmp_path: Path) -> None:
@@ -548,7 +552,7 @@ def test_restored_chat_only_shows_structured_server_receipts(tmp_path: Path) -> 
         assert messages[3]["site"] == link
 
 
-def test_legacy_link_recovers_after_an_unavailable_mount(
+def test_unreleased_site_needs_an_explicit_update_even_after_mount_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with _running(tmp_path) as srv, srv.page() as guest:
@@ -567,7 +571,15 @@ def test_legacy_link_recovers_after_an_unavailable_mount(
         with monkeypatch.context() as patch:
             patch.setattr(FakeWorkspaces, "mount", unavailable)
             assert not site_api.inventory(srv.site, user.profile)[0]["live"]
-        assert guest.get(f"/sites/{row.site_id}/").text == "original"
+        url = f"/sites/{row.site_id}/"
+        assert guest.get(url).status_code == 404
+        assert srv.site.site_store().get(row.site_id) == row
+        with srv.page(srv.owner_cookie) as owner:
+            result = owner.post(
+                "/api/sites/update", json={"id": row.site_id, "action": "release", "revision": 0}
+            )
+            assert result.status_code == 200
+        assert guest.get(url).text == "original"
 
 
 def test_site_release_refuses_an_inaccessible_candidate_and_keeps_last_good_version(
