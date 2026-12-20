@@ -17,9 +17,13 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, BinaryIO, Self
 
+from jarvis.posixutil import O_DIRECTORY, O_NOFOLLOW, flock_exclusive
+
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
     from pathlib import Path
+
+    from jarvis_host.webchat.steps import StepTrace
 
 MEMORY_BYTES = 4 * 1024 * 1024  # the newest events kept in memory
 FILE_BYTES = 64 * 1024 * 1024  # a run's event file; past it only the events that matter go in
@@ -32,6 +36,34 @@ PING_S = 5.0
 BUSY_ELSEWHERE = "Jarvis is working in another chat. Your message will send when it finishes."
 NO_RUN = "No run is going on in this chat."
 RESTARTING = "Jarvis is restarting. Try again in a moment."
+
+
+class ProfileLease:
+    """Hold the profile's run directory until the worker has committed or suspended."""
+
+    def __init__(self) -> None:
+        """Start without a reservation."""
+        self.fd: int | None = None
+
+    def acquire(self, folder: Path) -> None:
+        """Take the lease without waiting for another service.
+
+        Raises:
+            OSError: The folder is unavailable or another service holds it.
+        """
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.fd = os.open(folder, os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        try:
+            flock_exclusive(self.fd, nonblocking=True)
+        except OSError:
+            self.release()
+            raise
+
+    def release(self) -> None:
+        """Give the profile back once, including on failed startup."""
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
 
 
 def runs_folder(root: Path) -> Path:
@@ -98,6 +130,7 @@ class Run:
         self.started_at = time.time() if started_at is None else started_at
         self.file = file
         self.seq = 0
+        self._reserved = 0
         self.finished = False  # a terminal event was made: the request is over
         self.closed = False  # nothing more will come (its reply may still be spoken after `done`)
         self.outcome = ""  # the terminal event it made: "done", "stopped" or "error"
@@ -126,6 +159,14 @@ class Run:
         run = cls(
             profile, chat, request, title=title, words=words, started_at=started_at, file=file
         )
+        if file.is_file():
+            with os.fdopen(os.open(file, os.O_RDWR | O_NOFOLLOW), "rb+") as log:
+                while raw := log.readline():
+                    if not raw.endswith(b"\n"):
+                        run._written = log.truncate(log.tell() - len(raw))
+                        break
+        with suppress(OSError, ValueError):
+            run.seq = max(0, int(file.with_suffix(".cursor").read_text(encoding="ascii")))
         for seq, line in _file_events(file):
             run.seq = max(run.seq, seq)
             run._keep(seq, line)
@@ -174,7 +215,16 @@ class Run:
 
     def _persist(self, line: bytes, kind: str) -> None:
         room = FILE_BYTES + (ESSENTIAL_BYTES if kind in ESSENTIAL else 0)
-        if self.file is None or (self._written + len(line) > room and kind not in TERMINAL):
+        if self.file is None:
+            return
+        if self._written + len(line) > room and kind not in TERMINAL:
+            # A bounded journal may omit payloads but must never reuse their sequence numbers.
+            if self.seq > self._reserved:
+                # Reserve a range before delivery so even an abrupt crash cannot reuse a number.
+                with suppress(OSError):
+                    end = self.seq + 255
+                    write_private(self.file.with_suffix(".cursor"), str(end).encode())
+                    self._reserved = end
             return
         try:
             if self._handle is None:
@@ -221,6 +271,13 @@ class Run:
                 sent = seq
                 yield line
 
+    def restore_steps(self, steps: StepTrace) -> None:
+        """Carry durable activity into a restarted worker's eventual reply."""
+        for line in self.backlog(0, self.seq):
+            event = json.loads(line)
+            if event.get("type") in {"step", "compacted", "resumed"}:
+                steps.observe(event)
+
     def close(self) -> None:
         """No more events: every page's stream ends once it has read what was made."""
         with self._lock:
@@ -242,6 +299,9 @@ class Run:
         """
         with self._lock:
             self._cut = True
+            if self.file and self._reserved:
+                with suppress(OSError):
+                    write_private(self.file.with_suffix(".cursor"), str(self.seq).encode())
         self.close()
 
     @property
@@ -271,6 +331,7 @@ class Run:
         if self.file is not None:
             with suppress(OSError):
                 self.file.unlink()
+            self.file.with_suffix(".cursor").unlink(missing_ok=True)
 
 
 def _line(payload: dict[str, object]) -> bytes:

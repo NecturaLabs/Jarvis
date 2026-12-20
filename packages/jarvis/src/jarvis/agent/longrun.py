@@ -460,18 +460,20 @@ class AgentLongRun(AgentUsage):
 
         Also whether any of it was lost, and how many model calls it took.
 
-        It reads the old summary and the work in pieces. A piece that fails is tried once more;
+        It reads the old summary and the work in pieces. Outside Web a failed piece is retried;
         failing again, the rest is dropped and what was summarised so far stands.
         """
         summary, calls = turn.summary, 0
         lines = [line for message in folded if (line := self._rendered(message))]
         words = WORK_SUMMARY_TOKENS * 2 // 3
+        if turn.summary_failed:
+            return summary, True, 0
         for piece in self._chunks(lines):
             text = (f"Summary of the work so far:\n{summary}\n\n" if summary else "") + (
                 f"Work since then:\n{piece}"
             )
             got = None
-            for _ in range(2):  # once, and once more
+            for _ in range(1 if self._registry.web_root else 2):
                 if self._summary_timeout() <= 0:
                     return summary, True, calls
                 calls += 1
@@ -481,6 +483,7 @@ class AgentLongRun(AgentUsage):
                 if got is not None:
                     break
             if got is None:
+                turn.summary_failed = bool(self._registry.web_root)
                 return summary, True, calls
             summary = got
         return summary, False, calls
@@ -493,7 +496,7 @@ class AgentLongRun(AgentUsage):
         summary of the work, the todo list and the files written, the newest exchanges whole and
         one line to carry on. Nothing is asked of the owner and no reply is made; the request,
         its clock, what it read and where from (`Request`) are the same ones. A summary that
-        fails twice drops the oldest exchanges instead. Nothing is done when too little of the
+        fails drops the oldest exchanges instead. Nothing is done when too little of the
         work is old enough to fold.
         """
         tail = self._tail(turn, room)
@@ -503,7 +506,14 @@ class AgentLongRun(AgentUsage):
         if sum(1 for m in folded if m.get("tool_calls")) < MIN_FOLD:
             return used
         # Before the summary calls, which take a while: a front end shows it is compacting.
-        self._audit.record("request_compacting", before=used)
+        if (
+            self._registry.web_root
+            and not turn.summary_failed
+            and sum(message_cost(m) for m in folded) < WORK_SUMMARY_TOKENS
+        ):
+            return used
+        if not turn.summary_failed:
+            self._audit.record("request_compacting", before=used)
         summary, dropped, asked = self._summarise(turn, folded)
         turn.summary = summary
         newest = [m for m in turn.messages[tail:] if not _is_note(m)]
@@ -531,10 +541,48 @@ class AgentLongRun(AgentUsage):
         )
         hooks = turn.hooks
         if hooks is not None:
-            self._tell(hooks.compacted, {"before": used, "after": after})
+            detail = {"before": used, "after": after}
+            if self._registry.web_root:
+                detail.update(estimated=True, trimmed=dropped)
+            self._tell(hooks.compacted, detail)
             self._tell_context(turn, used=after)
             self._checkpoint(turn, hooks)
         return after
+
+    @staticmethod
+    def _refit_history(turn: TurnState, used: int, limit: int) -> int:
+        messages = turn.messages
+        # Calibration may have reduced the window after the first model call.
+        # Shed complete old exchanges, never a tool call without its result.
+        summary_end = 3
+        start = (
+            summary_end
+            if turn.first >= summary_end
+            and message_text(messages[1]).startswith("(A summary of our conversation so far.)")
+            else 1
+        )
+        while used > limit and turn.first > 1:
+            if start >= turn.first:
+                start = 1
+            end = next(
+                (
+                    i
+                    for i in range(start + 1, turn.first)
+                    if messages[i].get("role") == "user" and not _is_words(messages[i])
+                ),
+                turn.first,
+            )
+            used -= sum(message_cost(m) for m in messages[start:end])
+            del messages[start:end]
+            turn.first -= end - start
+        for message in [*messages[turn.first + 1 :], messages[turn.first]]:
+            if used <= limit:
+                break
+            if message.get("role") == "user" and isinstance(message.get("content"), list):
+                before = message_cost(message)
+                message["content"] = message_text(message) or "(Earlier image omitted.)"
+                used -= before - message_cost(message)
+        return used
 
     def _make_room(self, turn: TurnState, schemas: int) -> None:
         """Make the next call fit the window, cutting the oldest of this request's own work first.
@@ -568,6 +616,8 @@ class AgentLongRun(AgentUsage):
                 turn.stopped = True
                 return
         used = self._clear_results(turn, len(messages), used, limit)
+        if self._registry.web_root and used > limit:
+            used = self._refit_history(turn, used, limit)
         turn.estimate = used
 
     def _clear_results(self, turn: TurnState, stop: int, used: int, limit: int) -> int:

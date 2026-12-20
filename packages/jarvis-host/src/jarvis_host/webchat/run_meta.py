@@ -7,11 +7,15 @@ from typing import TYPE_CHECKING
 
 from jarvis import config
 from jarvis.transcript import SESSION_ID
+from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, discard_pictures, image_id
+from jarvis_host.webchat.runs import ProfileLease, Run
 from jarvis_host.webchat.store import chat_id
 from jarvis_host.webchat.wire import CHECKPOINT_VERSION, clean_checkpoint
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from jarvis_host.webchat.store import Chats
 
 MAX_INPUT = 10_000
 
@@ -54,6 +58,10 @@ def _checked_meta(raw: dict[str, object], file: Path) -> dict[str, object] | Non
     )
     if not valid:
         return None
+    images = raw.get("images", [])
+    if not isinstance(images, list) or len(images) > MAX_IMAGES_PER_TURN:
+        return None
+    checked_images = [image_id(item) for item in images]
     checkpoint = raw.get("checkpoint")
     checked = clean_checkpoint(checkpoint) if checkpoint is not None else None
     reconcile = raw.get("reconcile") is True or (checkpoint is not None and checked is None)
@@ -70,6 +78,7 @@ def _checked_meta(raw: dict[str, object], file: Path) -> dict[str, object] | Non
         "chat": chat,
         "request": request,
         "checkpoint": checked,
+        "images": checked_images,
         **({"reconcile": True} if reconcile else {}),
     }
 
@@ -98,6 +107,7 @@ class Resume:
     sent_ms: int  # when the request was first sent
     steers: tuple[str, ...] = ()  # the words steered in before the cut, taken by the agent
     reconcile: bool = False
+    images: tuple[str, ...] = ()
 
     @classmethod
     def from_meta(cls, meta: dict[str, object]) -> Resume:
@@ -105,6 +115,7 @@ class Resume:
         checked = meta.get("checkpoint")
         checkpoint = checked if isinstance(checked, dict) else None
         steers = checkpoint.get("steers") if checkpoint else None
+        images = meta.get("images")
         return cls(
             checkpoint,
             str(meta["display"]),
@@ -113,4 +124,63 @@ class Resume:
             int(str(meta["sent_ms"])),
             tuple(steers) if isinstance(steers, list) else (),
             meta.get("reconcile") is True,
+            tuple(str(item) for item in images) if isinstance(images, list) else (),
         )
+
+
+@dataclass(slots=True)
+class Recovery:
+    """Reserve a profile before touching interrupted state, including stale jobs."""
+
+    lease: ProfileLease
+    run: Run
+    meta: dict[str, object]
+    resume: Resume
+    key: str | None
+
+
+def reserve_run(file: Path, chats: Chats) -> Recovery | str | None:
+    """Hand the caller either a leased run or an already completed chat."""
+    lease = ProfileLease()
+    lease.acquire(file.parent)
+    transferred = False
+    try:
+        restored = recover_run(file, chats)
+        if not isinstance(restored, tuple):
+            return restored
+        run, meta, resume = restored
+        key = run.chat if meta.get("existing") is True and chats.get(run.chat) is not None else None
+        transferred = True
+        return Recovery(lease, run, meta, resume, key)
+    finally:
+        if not transferred:
+            lease.release()
+
+
+def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resume] | str | None:
+    """Under the profile lease, restore a cut run or return its already committed chat ID."""
+    meta = read_meta(file)
+    events = file.with_suffix(".ndjson")
+    saved = meta and (
+        chats.committed(str(meta["chat"]), str(meta["request"]))
+        or chats.has_reply(str(meta["chat"]), str(meta["session"]), int(str(meta["sent_ms"])))
+    )
+    if meta is None or saved or int(str(meta["resumes"])) >= MAX_RESUMES:
+        events.unlink(missing_ok=True)
+        events.with_suffix(".cursor").unlink(missing_ok=True)
+        discard_pictures(file)
+        file.unlink(missing_ok=True)
+        return str(meta["chat"]) if saved and meta else None
+    meta["resumes"] = int(str(meta["resumes"])) + 1
+    run = Run.restore(
+        events,
+        chats.file.parent.name,
+        str(meta["chat"]),
+        str(meta["request"]),
+        title=str(meta["title"]),
+        words=str(meta["display"]),
+        started_at=float(str(meta["started_at"])),
+    )
+    resume = Resume.from_meta(meta)
+    run.checkpoint = resume.checkpoint
+    return run, meta, resume

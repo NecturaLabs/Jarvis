@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
-from jarvis.memory import saved_turn
+from jarvis.memory import STEERED, Turn, saved_turn
 from jarvis.model import StrataModel
 from jarvis_host.webchat import worker
 from jarvis_host.webchat import worker as worker_module
@@ -26,6 +26,7 @@ from jarvis_host.webchat.turn_memory import (
     MAX_TURN_MEMORY,
     clean_turn_memory,
     sent_memory,
+    snapshot_turn,
 )
 from jarvis_host.webchat.web_state import WebTurn
 
@@ -416,3 +417,104 @@ def test_calculation_accepts_a_derived_operand_from_the_same_request() -> None:
     )
     worker.answer(model, [], "Multiply 17 by 23 and add 7.", lambda _: None)
     assert any("398" in text for text in _tool_results(calls[-1]))
+
+
+def test_followup_reads_each_steer_once() -> None:
+    inbox = worker.SteerInbox()
+    extra = "Use a short answer."
+    inbox.put(extra)
+    kept: dict[str, object] = {}
+    reply = worker.answer(
+        _model([]), [], "What is the answer?", lambda _: None, steers=inbox, remembered=kept
+    )
+    payloads: list[dict[str, Any]] = []
+    history: list[Message] = [
+        {"role": "user", "content": "What is the answer?\n\n" + extra},
+        {"role": "assistant", "content": reply, "memory": cast("dict[str, Any]", kept["memory"])},
+    ]
+    worker.answer(_model(payloads), history, "Next?", lambda _: None)
+    assert json.dumps(payloads[0]["messages"]).count(extra) == 1
+
+
+@pytest.mark.parametrize("prior", [None, {"summary": "Only A", "folded": 1}])
+def test_failed_summary_preserves_an_explicit_record_of_trimmed_turns(
+    monkeypatch: pytest.MonkeyPatch,
+    prior: dict[str, object] | None,
+) -> None:
+    monkeypatch.setattr("jarvis.agent.memory.AgentMemory._summary_call", lambda *_args, **_kw: None)
+    history: list[Message] = [
+        {"role": "user", "content": "Decision B"},
+        {"role": "assistant", "content": "x" * 30000, "memory": {"private": True}},
+        {"role": "user", "content": "C"},
+        {"role": "assistant", "content": "c"},
+    ]
+    kept: dict[str, object] = {}
+    worker.answer(
+        _model([]),
+        history,
+        "Next?",
+        lambda _: None,
+        summary=prior,
+        limits={"chat": {"memory_tokens": 5000}},
+        window=65536,
+        remembered=kept,
+    )
+    note = cast("dict[str, Any]", kept["summary"])
+    assert note["folded"] == 1
+    assert "Decision B" in note["summary"]
+    if prior:
+        assert "Only A" in note["summary"]
+
+
+def test_eviction_retains_an_excerpt_when_no_summary_covers_it(tmp_path: Path) -> None:
+    chats = Chats(tmp_path / "chat.sqlite3")
+    for i in range(101):
+        chats.add("c", "title", f"question {i}", f"reply {i}", i)
+    prior = chats.memory_summary("c")
+    assert prior is not None
+    assert prior["folded"] == 0
+    assert "question 0" in prior["summary"]
+
+
+def test_oversize_memory_preserves_provenance_and_shedding_keeps_web_steers() -> None:
+
+    text = STEERED.replace("owner", "user") + " choose the second"
+    turn = Turn(
+        "界" * 40000,
+        "ok",
+        "checked",
+        outside="web",
+        private=True,
+        work=[{"role": "user", "content": text}],
+    )
+    kept = snapshot_turn(turn)
+    assert kept
+    assert kept["private"]
+    assert kept["outside"] == "web"
+    assert kept["actions"] == "checked"
+    turn.shed()
+    assert "choose the second" in str(turn.work) or "choose the second" in turn.request
+
+
+def test_full_memory_budget_keeps_older_marks() -> None:
+    history: list[Message] = [
+        {"role": "assistant", "content": "old", "memory": {"outside": "web", "private": True}}
+    ]
+    size = MAX_TURN_MEMORY - len(json.dumps({"request": ""}))
+    history.extend(
+        {"role": "assistant", "content": "new", "memory": {"request": "a" * size}} for _ in range(4)
+    )
+    sent = sent_memory(history)
+    assert sent[0].get("memory", {}).get("outside") == "web"
+    assert (
+        sum(len(json.dumps(m["memory"]).encode()) for m in sent if "memory" in m) <= MAX_SENT_MEMORY
+    )
+
+
+def test_exact_context_survives_stopped_successor(tmp_path: Path) -> None:
+    chats = Chats(tmp_path / "chat.sqlite3")
+    context = {"used": 123, "window": 8000, "turns": 1}
+    chats.add("c", "title", "q", "r", 1, request="a" * 32, context=context)
+    assert chats.context("c") == context
+    chats.add("c", "title", "q2", "r2", 2, request="b" * 32, stopped=True)
+    assert chats.context("c") == context

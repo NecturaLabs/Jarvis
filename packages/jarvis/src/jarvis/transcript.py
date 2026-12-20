@@ -56,7 +56,7 @@ from jarvis.redact import redact_value
 from jarvis.wording import HEARD, OWNER_CAN_ASK, SCHEDULED, owner_only
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
     from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -355,8 +355,11 @@ class Transcript:
                 self.records.append(entry)
                 return
             try:
-                thaw_transcript(path)
-                self._append(path, entry, create=create)
+                if not _writable(path, create=create):
+                    return
+                with _archive_lock(path, self.lock_wait_s):
+                    _restore_locked(path)
+                    self._append(path, entry, create=create)
             except FileNotFoundError:
                 if create:
                     log.warning("the transcript could not be written", exc_info=True)
@@ -523,10 +526,11 @@ def _regular_bytes(path: Path) -> bytes | None:
     except OSError:
         return None
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_THAWED:
             return None
         with os.fdopen(os.dup(fd), "rb") as raw:
-            return raw.read()
+            return raw.read(info.st_size)
     except OSError:
         return None
     finally:
@@ -553,17 +557,68 @@ def session_of(path: Path) -> str:
     return ""
 
 
+@contextlib.contextmanager
+def _archive_lock(path: Path, wait: float = LOCK_WAIT_S) -> Generator[None]:
+    """Serialize just one session across file replacements.
+
+    Raises:
+        TimeoutError: A competing operation exceeded the time limit.
+    """
+    if os.name == "nt":
+        yield
+        return
+    lock = path.with_name(f".{session_of(path)}.lock")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, _PRIVATE)
+    try:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                flock_exclusive(fd, nonblocking=True)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(path) from None
+                time.sleep(0.01)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _writable(path: Path, *, create: bool) -> bool:
+    if create:
+        _private_folder(path.parent)
+    return not path.is_symlink() and (
+        create or path.exists() or path.with_suffix(COLD_SUFFIX).exists()
+    )
+
+
+def _revision(path: Path) -> tuple[int, int, int, int]:
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
 def freeze_transcript(path: Path) -> bool:
     """Compress a quiet session's transcript beside it (`COLD_SUFFIX`); True when it was.
 
     Readers read it as before (`sessions`, `_read`); writing to it restores it first.
     """
-    if (data := _regular_bytes(path)) is None or not session_of(path):
+    if not path.name.endswith(SUFFIX) or not session_of(path):
         return False
     try:
-        cold = path.with_name(f"{session_of(path)}{COLD_SUFFIX}")
-        write_atomic_bytes(cold, zstd.compress(data, COLD_LEVEL), _PRIVATE)
-        path.unlink()
+        revision = _revision(path)
+    except OSError:
+        return False
+    if (data := _regular_bytes(path)) is None:
+        return False
+    cold = path.with_name(f"{session_of(path)}{COLD_SUFFIX}")
+    packed = zstd.compress(data, COLD_LEVEL)
+    try:
+        # Compression is slow. Let active writers win and try again on the next sweep.
+        with _archive_lock(path):
+            if _revision(path) != revision or len(packed) > MAX_THAWED:
+                return False
+            write_atomic_bytes(cold, packed, _PRIVATE)
+            path.unlink()
     except OSError:
         log.warning("a quiet transcript could not be compressed", exc_info=True)
         return False
@@ -572,18 +627,30 @@ def freeze_transcript(path: Path) -> bool:
 
 def thaw_transcript(path: Path) -> bool:
     """Restore a compressed transcript to `path` before it is written to; True when it was."""
+    if (
+        not session_of(path)
+        or not path.name.endswith(SUFFIX)
+        or path.exists()
+        or not path.with_name(f"{session_of(path)}{COLD_SUFFIX}").is_file()
+    ):
+        return False
+    try:
+        with _archive_lock(path):
+            return _restore_locked(path)
+    except OSError:
+        log.warning("a compressed transcript could not be restored", exc_info=True)
+        return False
+
+
+def _restore_locked(path: Path) -> bool:
     cold = path.with_name(f"{session_of(path)}{COLD_SUFFIX}")
     if path.exists() or not cold.is_file() or cold.is_symlink():
         return False
     data = _thawed(cold)
     if data is None:
-        return False
-    try:
-        write_atomic_bytes(path, data, _PRIVATE)
-        cold.unlink()
-    except OSError:
-        log.warning("a compressed transcript could not be restored", exc_info=True)
-        return False
+        raise OSError("Could not restore compressed transcript")
+    write_atomic_bytes(path, data, _PRIVATE)
+    cold.unlink()
     return True
 
 

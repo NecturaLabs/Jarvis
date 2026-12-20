@@ -2784,3 +2784,30 @@ fn reports_wrap_long_paths_beneath_their_labels() {
     assert!(wrapped.lines().nth(1).unwrap().starts_with("         "));
     assert!(wrapped.contains("\n     -> run jarvis wake test"));
 }
+
+#[test]
+fn a_steer_and_a_tool_precede_the_final_streamed_reply() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "hello");
+    app.receive(json!({"type":"delta","text":"Reading first."}));
+    app.receive(json!({"type":"tool","text":"Read sample"}));
+    app.receive(json!({"type":"accepted","text":"direction"}));
+    app.receive(json!({"type":"delta","text":"Done now."}));
+    app.receive(json!({"type":"answer","text":"Final words"}));
+    let rows = app.history.plain("12h").collect::<Vec<_>>().join("\n");
+    assert!(rows.find("Final words").unwrap() > rows.find("direction").unwrap());
+}
+
+#[test]
+fn midstream_notice_preserves_partial_and_compact_is_never_queued() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "hello");
+    app.receive(json!({"type":"delta","text":"Alpha"}));
+    app.receive(json!({"type":"notice","text":"important"}));
+    app.receive(json!({"type":"delta","text":"Beta"}));
+    let rows = app.history.plain("12h").collect::<Vec<_>>().join("\n");
+    assert!(rows.contains("AlphaBeta"), "{rows}");
+    app.draft.insert("/compact");
+    assert!(!app.follow_label().contains("queue"));
+    assert!(app.busy.is_some());
+}

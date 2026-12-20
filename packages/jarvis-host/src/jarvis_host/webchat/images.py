@@ -150,7 +150,7 @@ class WebImages:
         return {"image": key, "width": pic.width, "height": pic.height, "mime": pic.mime}
 
     @staticmethod
-    def take(root: Path, ids: Sequence[str]) -> list[Picture]:
+    def take(root: Path, ids: Sequence[str], *, job: Path | None = None) -> list[Picture]:
         """Remove the named pending pictures and return them for one turn.
 
         Raises:
@@ -162,12 +162,18 @@ class WebImages:
         keys = _dedupe_ids(ids)
         sweep(root.parent.parent)
         pending = uploads_folder(root)
-        found = [_locate(pending, key) for key in keys]
+        retained = job.with_suffix(".pictures") if job else None
+        if retained is not None:
+            _private(retained)
+        found = [_source(pending, retained, key) for key in keys]
         taken: list[Picture] = []
         for path in found:
             data = _read_private(path)
-            with contextlib.suppress(OSError):
-                path.unlink()
+            if retained and path.parent != retained:
+                write_atomic_bytes(retained / path.name, data, 0o600)
+            if path.parent != retained:
+                with contextlib.suppress(OSError):
+                    path.unlink()
             try:
                 with Image.open(io.BytesIO(data)) as image:
                     width, height = image.size
@@ -176,6 +182,25 @@ class WebImages:
                 raise ImageUploadError(msg, reattach=True) from exc
             taken.append(Picture("image", _MIME_BY_EXT[path.suffix], data, width, height))
         return taken
+
+
+def _source(pending: Path, retained: Path | None, key: str) -> Path:
+    if retained:
+        with contextlib.suppress(ImageUploadError):
+            return _locate(retained, key)
+    return _locate(pending, key)
+
+
+def discard_pictures(job: Path) -> None:
+    """Remove only this run's temporary copies once it no longer needs recovery."""
+    folder = job.with_suffix(".pictures")
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    with contextlib.suppress(OSError):
+        for path in folder.iterdir():
+            if path.suffix in _MIME_BY_EXT and _IMAGE_ID.fullmatch(path.stem):
+                path.unlink(missing_ok=True)
+        folder.rmdir()
 
 
 def _dedupe_ids(ids: Sequence[str]) -> list[str]:

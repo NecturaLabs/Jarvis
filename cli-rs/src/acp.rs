@@ -49,6 +49,48 @@ fn update(out: &Writer, sid: &str, data: Value) {
         json!({"method":"session/update","params":{"sessionId":sid,"update":data}}),
     );
 }
+fn checked_text(out: &Writer, sid: &str, kind: &str, mut text: &str) {
+    // Keep frames small without ever emitting an unchecked draft.
+    while !text.is_empty() {
+        let end = text.floor_char_boundary(text.len().min(16384));
+        update(
+            out,
+            sid,
+            json!({"sessionUpdate":kind,"content":{"type":"text","text":&text[..end]}}),
+        );
+        text = &text[end..];
+    }
+}
+
+fn replay_activity(out: &Writer, sid: &str, activity: &Value) {
+    for entry in activity.as_array().into_iter().flatten() {
+        if let Some(name) = entry["name"]
+            .as_str()
+            .filter(|s| s.len() <= 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+        {
+            update(
+                out,
+                sid,
+                json!({"sessionUpdate":"tool_call","toolCallId":id(),"title":name.replace('_'," "),"kind":"other","status":if entry["ok"]==true {"completed"} else {"failed"}}),
+            );
+        } else if let Some(plan) = entry["plan"].as_array() {
+            let rows: Vec<_> = plan
+                .iter()
+                .filter_map(|row| {
+                    let content = row["content"]
+                        .as_str()
+                        .filter(|s| s.chars().count() <= 200)?;
+                    let status = row["status"]
+                        .as_str()
+                        .filter(|s| matches!(*s, "completed" | "pending" | "in_progress"))?;
+                    Some(json!({"content":content,"status":status,"priority":"medium"}))
+                })
+                .collect();
+            update(out, sid, json!({"sessionUpdate":"plan","entries":rows}));
+        }
+    }
+}
+
 fn acp_mode(rt: &Runtime) -> &'static str {
     if rt.conv.meta["mode"].as_str() == Some("planning") {
         "planning"
@@ -409,6 +451,10 @@ fn open_response(
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
         {
+            rt.context = model["context_length"]
+                .as_u64()
+                .unwrap_or(49152)
+                .clamp(1024, 1048576) as usize;
             rt.model = key.into();
             rt.model_label = Some(model_label(
                 key,
@@ -430,11 +476,8 @@ fn open_response(
             } else {
                 "agent_message_chunk"
             };
-            update(
-                out,
-                sid,
-                json!({"sessionUpdate":kind,"content":{"type":"text","text":row["content"]}}),
-            );
+            replay_activity(out, sid, &row["activity"]);
+            checked_text(out, sid, kind, row["content"].as_str().unwrap_or_default());
         }
     }
     let mut answer = options(rt);
@@ -788,11 +831,7 @@ impl Server {
                     if cancel.load(Ordering::Acquire) {
                         result(&io.out, &key, json!({"stopReason":"cancelled"}));
                     } else if let Ok(text) = reply {
-                        update(
-                            &io.out,
-                            &io.sid,
-                            json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}),
-                        );
+                        checked_text(&io.out, &io.sid, "agent_message_chunk", &text);
                         result(&io.out, &key, json!({"stopReason":"end_turn"}));
                     } else if let Err(e) = reply {
                         let (code, message) = generation_failure(&e);
@@ -896,4 +935,28 @@ fn model_label(id: &str, display: &str) -> String {
     let mut name = id.to_owned();
     name[..1].make_ascii_uppercase();
     name
+}
+
+#[test]
+fn editor_replay_chunks_checked_text_and_limits_activity_fields() {
+    let (tx, rx) = mpsc::channel();
+    replay_activity(
+        &tx,
+        "session",
+        &json!([{"name":"read_file","ok":true,"arguments":"private"},{"plan":[{"content":"Check","status":"completed","extra":"private"}]}]),
+    );
+    let text = "界".repeat(20000);
+    checked_text(&tx, "session", "agent_message_chunk", &text);
+    let frames: Vec<_> = rx.try_iter().flatten().collect();
+    assert!(frames.len() > 3);
+    assert!(!json!(frames).to_string().contains("private"));
+    assert_eq!(frames[0]["params"]["update"]["status"], "completed");
+    assert_eq!(frames[1]["params"]["update"]["sessionUpdate"], "plan");
+    assert_eq!(
+        frames[2..]
+            .iter()
+            .map(|f| f["params"]["update"]["content"]["text"].as_str().unwrap())
+            .collect::<String>(),
+        text
+    );
 }

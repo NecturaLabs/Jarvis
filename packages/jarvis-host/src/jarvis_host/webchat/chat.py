@@ -15,7 +15,8 @@ from jarvis.agent.constants import MAINTENANCE, STOPPED
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
-from jarvis_host.webchat.images import ImageUploadError, WebImages
+from jarvis_host.webchat import run_meta
+from jarvis_host.webchat.images import ImageUploadError, WebImages, discard_pictures
 from jarvis_host.webchat.preview import (
     persona_prompt,
     preview_delta,
@@ -26,14 +27,7 @@ from jarvis_host.webchat.preview import (
 )
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.queue import Queues
-from jarvis_host.webchat.run_meta import (
-    MAX_RESUMES,
-    META_VERSION,
-    Resume,
-    read_meta,
-    request_words,
-)
-from jarvis_host.webchat.runs import Run, runs_folder, write_private
+from jarvis_host.webchat.runs import ProfileLease, Run, runs_folder, write_private
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.store import MAX_TURNS
 from jarvis_host.webchat.titles import (
@@ -111,6 +105,7 @@ class _Ticket:
     wanting: bool = False  # it waits in the line for a model turn between its calls
     ready: bool = False  # a turn it holds was asked for by its worker: grant it
     cut: bool = False  # the service is restarting: its run is kept to resume
+    lease: ProfileLease = field(default_factory=ProfileLease)
     resume_file: Path | None = None
     asked: bool = False  # the person stopped it (`stop`), not a sign-out or a revoked profile
     signed_out: bool = False  # its session signed out: nothing of it is kept for later
@@ -210,7 +205,7 @@ class _Request:
     key: str | None
     words: str
     alive: Callable[[], bool] | None = None
-    resume: Resume | None = None
+    resume: run_meta.Resume | None = None
     clip: str = ""
     images: Sequence[str] = ()
     speak: bool = False
@@ -352,6 +347,7 @@ class ChatService:
         finally:
             with self._turn:
                 self._leave_locked(ticket)
+                ticket.lease.release()
                 if self._active.get(ticket.profile) is ticket:
                     del self._active[ticket.profile]
                 self._turn.notify_all()
@@ -669,7 +665,6 @@ class ChatService:
         ticket = self.admit(
             chats.file.parent.name, request, threading.Event(), session=session, chat=chat
         )
-        self.queues.hold(chats.file.parent, chat, held=False)
         try:
             job = self._new_job(
                 chats,
@@ -679,13 +674,14 @@ class ChatService:
                 ticket,
                 web_owner=web_owner,
                 effort=effort,
-                images=len(images),
+                images=images,
             )
             if before_start is not None:
                 before_start(job.run)
             asked = _Request(chats, key, words, alive, None, clip, tuple(images), speak, opus)
             self._launch(job, asked)
         except BaseException:
+            ticket.lease.release()
             self._leave(ticket)
             raise
         return job.run
@@ -700,9 +696,14 @@ class ChatService:
         *,
         web_owner: bool,
         effort: str,
-        images: int,
+        images: Sequence[str],
     ) -> _Job:
-        display, prompt = request_words(words, images)
+        try:
+            ticket.lease.acquire(runs_folder(chats.file.parent))
+        except BlockingIOError as exc:
+            raise ChatBusyError from exc
+        self.queues.hold(chats.file.parent, chat, held=False)
+        display, prompt = run_meta.request_words(words, len(images))
         found = chats.get(key) if key else None
         folder = runs_folder(chats.file.parent)
         run = Run(
@@ -714,7 +715,7 @@ class ChatService:
             file=folder / f"{chat}.{ticket.request}.ndjson",
         )
         meta: dict[str, object] = {
-            "version": META_VERSION,
+            "version": run_meta.META_VERSION,
             "chat": chat,
             "request": ticket.request,
             "display": display,
@@ -728,6 +729,7 @@ class ChatService:
             "resumes": 0,
             "existing": found is not None,
             "checkpoint": None,
+            "images": list(images),
         }
         job = _Job(run, ticket, meta, folder / f"{chat}.{ticket.request}.json")
         self._save(job)
@@ -779,6 +781,7 @@ class ChatService:
             LOG.exception("A web chat run failed.")
             job.run.emit("error", error=MAINTENANCE)
         finally:
+            job.ticket.lease.release()
             self._go_on(job, request)
             if speaking is not None:
                 speaking.join()
@@ -864,6 +867,7 @@ class ChatService:
             return
         run.remove()
         if job.file is not None:
+            discard_pictures(job.file)
             with suppress(OSError):
                 job.file.unlink()
 
@@ -920,45 +924,32 @@ class ChatService:
         return resumed
 
     def _resume_one(self, meta_file: Path, chats: Chats, alive: Callable[[], bool] | None) -> bool:
-        profile = chats.file.parent.name
-        meta = read_meta(meta_file)
-        events = meta_file.with_suffix(".ndjson")
-        saved = meta and chats.has_reply(
-            str(meta["chat"]), str(meta["session"]), int(str(meta["sent_ms"]))
-        )
-        if meta is None or saved or int(str(meta["resumes"])) >= MAX_RESUMES:
-            meta_file.unlink(missing_ok=True)
-            events.unlink(missing_ok=True)
-            if saved and meta:
-                from jarvis_host.webchat.run_control import start_next  # ruff: ignore[import-outside-top-level] - circular import guard
+        from jarvis_host.webchat.run_control import start_next  # ruff: ignore[import-outside-top-level] - circular import guard
 
-                start_next(self, chats, alive, prefer=str(meta["chat"]))
-            return False
-        chat = str(meta["chat"])
-        meta["resumes"] = int(str(meta["resumes"])) + 1
-        stop = threading.Event()
         try:
-            ticket = self.admit(profile, str(meta["request"]), stop, chat=chat)
-        except ChatBusyError, ChatDrainingError:
+            saved = run_meta.reserve_run(meta_file, chats)
+        except OSError, sqlite3.Error:
             return False
-        run = Run.restore(
-            events,
-            profile,
-            chat,
-            str(meta["request"]),
-            title=str(meta["title"]),
-            words=str(meta["display"]),
-            started_at=float(str(meta["started_at"])),
-        )
-        resume = Resume.from_meta(meta)
-        run.checkpoint = resume.checkpoint
-        job = _Job(run, ticket, meta, meta_file)
-        self._save(job)
-        key = chat if meta.get("existing") is True and chats.get(chat) is not None else None
+        if not isinstance(saved, run_meta.Recovery):
+            if saved:
+                start_next(self, chats, alive, prefer=saved)
+            return False
+        run, resume = saved.run, saved.resume
+        ask = _Request(chats, saved.key, resume.display, alive, resume, images=resume.images)
+        ticket = None
         try:
-            self._launch(job, _Request(chats, key, str(meta["display"]), alive, resume))
-        except RuntimeError:
-            self._leave(ticket)
+            ticket = self.admit(run.profile, run.request, threading.Event(), chat=run.chat)
+            ticket.lease = saved.lease
+            job = _Job(run, ticket, saved.meta, meta_file)
+            self._save(job)
+            self._launch(job, ask)
+        except BaseException as error:
+            saved.lease.release()
+            if ticket:
+                self._leave(ticket)
+            refused = (ChatBusyError, ChatDrainingError, ChatStoppedError)
+            if not isinstance(error, (*refused, OSError, RuntimeError)):
+                raise
             return False
         return True
 
@@ -980,7 +971,7 @@ class ChatService:
         new_key: str = "",
         session_id: str = "",
         sent_ms: int = 0,
-        resume: Resume | None = None,
+        resume: run_meta.Resume | None = None,
         checkpoint: Callable[[dict[str, object]], None] | None = None,
     ) -> threading.Thread | None:
         """Stream reply text, then commit the turn before reporting completion.
@@ -1000,7 +991,9 @@ class ChatService:
             send("error", error="This chat could not be found.")
             return None
         display_words, prompt_words = (
-            (resume.display, resume.prompt) if resume else request_words(words, len(images))
+            (resume.display, resume.prompt)
+            if resume
+            else run_meta.request_words(words, len(images))
         )
         if resume and resume.sent_ms > 0:
             sent = resume.sent_ms
@@ -1011,7 +1004,10 @@ class ChatService:
         web_turn = self._web_turn(chats, key, web_owner=web_owner, resume=resume)
         key = key or new_key or uuid4().hex
         try:
-            pictures = self.images.take(chats.file.parent, images)
+            owner = self._running(chats)
+            pictures = self.images.take(
+                chats.file.parent, images, job=owner.resume_file if owner else None
+            )
         except ImageUploadError as exc:
             send("error", error=str(exc), **({"reattach": True} if exc.reattach else {}))
             return None
@@ -1082,6 +1078,7 @@ class ChatService:
                 effort=effort,
                 sent=sent,
                 site=web_turn.site,
+                request=web_turn.run_id,
                 memory=web_turn.memory,
                 summary=web_turn.summary,
                 context=stats.get("context"),
@@ -1097,6 +1094,7 @@ class ChatService:
                 text=reply,
                 timings=timings,
                 turn=min(len(history) // 2, MAX_TURNS - 1),
+                **({"request": web_turn.run_id} if web_turn.run_id else {}),
                 **extra,
             )
             if until:
@@ -1156,22 +1154,26 @@ class ChatService:
             todos=web_turn.todos,
             effort=kept.effort,
             sent=kept.sent,
+            request=web_turn.run_id,
             stopped=True,
         )
         return True
 
     def _web_turn(
-        self, chats: Chats, key: str | None, *, web_owner: bool, resume: Resume | None
+        self, chats: Chats, key: str | None, *, web_owner: bool, resume: run_meta.Resume | None
     ) -> WebTurn:
         """Return the web state a request starts with: the chat's saved links and memory."""
         ticket = self._running(chats)
-        return WebTurn(
+        turn = WebTurn(
             chats.web_state(key) if key and self.sandbox is not None else "",
             web_owner=web_owner,
             recovering=resume is not None,
             run_id=ticket.request if ticket else "",
             prior_summary=chats.memory_summary(key) if key and self.sandbox is not None else None,
         )
+        if resume and ticket and (job := self._runs.get(ticket.profile)) is not None:
+            job.run.restore_steps(turn.steps)
+        return turn
 
     def _make_speaker(
         self,
@@ -1234,7 +1236,7 @@ class ChatService:
         effort: str = "",
         steering: Steering | None = None,
         ticket: _Ticket | None = None,
-        resume: Resume | None = None,
+        resume: run_meta.Resume | None = None,
         checkpoint: Callable[[dict[str, object]], None] | None = None,
     ) -> object:
         try:
@@ -1316,7 +1318,7 @@ class ChatService:
         effort: str = "",
         steering: Steering | None = None,
         ticket: _Ticket | None = None,
-        resume: Resume | None = None,
+        resume: run_meta.Resume | None = None,
         checkpoint: Callable[[dict[str, object]], None] | None = None,
     ) -> object:
         if cancelled():
@@ -1388,7 +1390,7 @@ class ChatService:
         effort: str,
         steering: Steering | None,
         ticket: _Ticket | None,
-        resume: Resume | None,
+        resume: run_meta.Resume | None,
         checkpoint: Callable[[dict[str, object]], None] | None,
     ) -> str:
         sent = ""
@@ -1407,6 +1409,7 @@ class ChatService:
                 speaker.feed(text)
 
         def relay_step(info: dict[str, object]) -> None:
+            info = web_turn.steps.resumed_step(info)
             web_turn.steps.observe(info)
             send("step", **info)
 
@@ -1440,7 +1443,7 @@ class ChatService:
                 turns=self.turns(ticket) if ticket is not None else None,
                 model_wait=model_wait,
                 context=lambda info: send("context", **info),
-                compacted=lambda info: send("compacted", **info),
+                compacted=web_turn.steps.compactions(send),
                 todos=relay_todos,
                 checkpoint=checkpoint,
                 resume=resume.checkpoint if resume is not None else None,

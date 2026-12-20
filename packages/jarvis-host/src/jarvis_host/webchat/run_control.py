@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis_host.webchat.chat import ChatService
-    from jarvis_host.webchat.runs import Run
+    from jarvis_host.webchat.runs import Run, Subscription
     from jarvis_host.webchat.store import Chats
 
 _REFUSED = (ChatBusyError, ChatDrainingError, ChatStoppedError, sqlite3.Error, OSError)
@@ -121,11 +121,13 @@ def chat_list(service: ChatService, history: Chats) -> list[dict[str, object]]:
     return [*only_queued, *rows]
 
 
-def chat_detail(service: ChatService, history: Chats, raw_key: str) -> dict[str, object] | None:
+def chat_detail(
+    service: ChatService, history: Chats, raw_key: str, *, paged: bool = False
+) -> dict[str, object] | None:
     """Return a chat as the page opens it: its messages and settings, its run and its queue."""
     try:
         key = chat_id(raw_key)
-        found = history.get(key, with_images=True)
+        found = history.get(key, with_images=True, identified=True, paged=paged)
     except ValueError, TypeError:
         return None
     run = service.run_of(history.file.parent.name, key)
@@ -153,6 +155,62 @@ def chat_detail(service: ChatService, history: Chats, raw_key: str) -> dict[str,
         detail["running"] = run.info(chat=False)
     detail["queue"] = queue
     return detail
+
+
+def chat_response(
+    service: ChatService, history: Chats, params: dict[str, list[str]]
+) -> dict[str, object] | None:
+    """Read a chat or the deferred activity of one identified reply."""
+    (key,) = params.get("chat", [])
+    if "activity" in params:
+        (request,) = params["activity"]
+        return {"steps": history.activity(chat_id(key), request)}
+    return chat_detail(service, history, key, paged=params.get("paged") == ["1"])
+
+
+def speak_reply(history: Chats, body: dict[str, object]) -> tuple[str, str] | None:
+    """Match the saved turn by stable ID, accepting old positional clients."""
+    try:
+        key = chat_id(body.get("chat"))
+        found = history.get(key, identified=True)
+    except ValueError, TypeError:
+        return None
+    if not found:
+        return None
+    for i, answer in enumerate(found[1][1::2]):
+        if "request" in body:
+            if isinstance(body["request"], str) and answer.get("request") == body["request"]:
+                return key, answer["content"]
+        elif type(body.get("turn")) is int and body["turn"] == i:
+            return key, answer["content"]
+    return None
+
+
+def follow(
+    service: ChatService, history: Chats, body: dict[str, object]
+) -> Subscription | dict[str, object]:
+    """Subscribe to the requested job or recover its committed terminal event.
+
+    Raises:
+        ValueError: A cursor or request identifier is invalid.
+    """
+    chat = chat_id(body.get("chat"))
+    request = chat_id(body["request"]) if "request" in body else ""
+    after = body.get("after", 0)
+    if type(after) is not int or after < 0:
+        raise ValueError
+    if (
+        request
+        and not service.run_of(history.file.parent.name, chat)
+        and (saved := history.committed(chat, request))
+    ):
+        return saved
+    run = await_run(service, history, chat)
+    if run and (not request or run.request == request):
+        return run.subscribe(after)
+    if request and (saved := history.committed(chat, request)):
+        return saved
+    return {"type": "error", "error": NO_RUN}
 
 
 def await_run(service: ChatService, chats: Chats, chat: str) -> Run | None:

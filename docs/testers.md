@@ -141,7 +141,9 @@ unknown delivery or a rate limit.
 
 Between requests, use `/compact` to summarize earlier turns in the same session.
 Jarvis keeps the latest exchange intact and saves the summary for `/resume`.
-If it cannot produce a summary, your conversation stays unchanged.
+Wait for the current request to finish. Jarvis skips small exchanges and
+declines another compaction on the same history. A failed, incomplete or
+longer summary leaves your conversation unchanged.
 Use `/context` to see the current token estimate.
 
 The footer keeps `CTX` visible during a turn once context usage is available.

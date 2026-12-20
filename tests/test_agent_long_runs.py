@@ -23,7 +23,7 @@ from jarvis.agent.constants import (
     NO_PROGRESS_REMINDER,
 )
 from jarvis.audit import AuditLog
-from jarvis.memory import STEERED
+from jarvis.memory import STEERED, Turn
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import (
     DEPTH,
@@ -976,3 +976,46 @@ def test_shortening_a_result_keeps_both_ends_and_the_note_outside_data(note: str
     assert len(set(cleared)) == len(_events(audit, "result_cleared"))
     assert all(event["chars"] > 400 for event in _events(audit, "result_cleared"))
     assert all(page.count("cleared to make room") == 1 for page in cleared)
+
+
+def test_web_stops_retrying_failed_compaction_and_preserves_prior_chat() -> None:
+    bench, model = Bench(), Worker(_reads(100), fail_summaries=-1)
+    registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(
+        [], web_root="/workspace"
+    )
+    audit = AuditLog(None)
+    agent = Agent(model, registry, "system", audit, {}, clock=bench.clock, limits=_small())
+    agent.memory.summary = "keep this decision"
+    assert agent.handle("continue", Hooks()) == "All done."
+    assert len(model.summaries) == 1
+    assert "keep this decision" in str(model.seen[-1])
+
+
+def test_web_chunks_each_keep_data_boundaries_and_refuse_tiny_windows() -> None:
+    bench, model = Bench(), Worker(_reads(1))
+    registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(
+        [], web_root="/workspace"
+    )
+    for window in (1024, 8192):
+        agent = Agent(
+            model,
+            registry,
+            "system",
+            AuditLog(None),
+            {},
+            clock=bench.clock,
+            limits=_long(context_tokens=window),
+        )
+        agent.memory.add(Turn("read", "x" * 35000, outside="web"))
+        agent.memory.add(Turn("latest", "OK"))
+        result = agent.compact(everything=True)
+        if window == 1024:
+            assert result is False
+            assert not model.summaries
+        else:
+            assert result
+            assert len(model.summaries) > 1
+            for messages in model.summaries:
+                data = messages[-1]["content"]
+                assert data.count("<data ") == data.count("</data>") == 1
+                assert len(data) < window * 2

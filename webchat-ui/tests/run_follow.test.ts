@@ -188,3 +188,21 @@ describe("following a run", () => {
     expect(h.seen.map((e) => e.type)).toEqual(["started", "done"]);
   });
 });
+
+test("a reconnect cannot attach the next request to the previous message", async () => {
+  const h = harness([response([
+    { type: "run", request: "second", chat: "same" },
+    { type: "done", seq: 3, text: "second answer" },
+  ])]);
+  await expect(streamRun(response([{ type: "started", seq: 1, id: "same" }]), {
+    ...h.options, request: "first",
+  })).rejects.toThrow();
+  expect(h.seen.map(e => e.type)).toEqual(["started"]);
+});
+
+test("an acknowledged send can reconnect before the first numbered event", async () => {
+  const h = harness([response([{ type: "done", recovered: true, request: "r", text: "saved" }])]);
+  await streamRun(response([{ type: "run", chat: "c", request: "r", started_at: 1 }]), h.options);
+  expect(h.afters).toEqual([0]);
+  expect(h.seen.at(-1)?.text).toBe("saved");
+});

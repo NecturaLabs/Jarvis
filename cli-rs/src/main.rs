@@ -372,6 +372,13 @@ fn one_shot(
             return Ok(Reply::error(2, format!("{prefix}jarvis: {e}")));
         }
     };
+    if let Some(window) = runtime
+        .gateway
+        .editor_model(cancel)
+        .and_then(|model| model["context_length"].as_u64())
+    {
+        runtime.context = window.clamp(1024, 1048576) as usize;
+    }
     let result = runtime.turn(&words, cancel, &mut Console { agent });
     let code = u8::from(result.is_err());
     let reply = result.unwrap_or_else(|e| e.to_string());

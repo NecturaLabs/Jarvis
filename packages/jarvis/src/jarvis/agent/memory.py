@@ -223,13 +223,38 @@ class AgentMemory(AgentBase):
             label = "User" if self._registry.web_root else "Owner"
             transcript.append(f"{label}: {request['content']}\nAssistant: {reply['content']}")
         try:
-            return self._summary_call(
-                SUMMARY_PROMPT.format(words=SUMMARY_TOKENS * 2 // 3),
-                "\n\n".join(transcript),
-                tokens=SUMMARY_TOKENS,
-            )
+            return self._summary_pieces(transcript)
         except ModelCancelledError:
             return None  # stopped while it waited for the model's turn: it drops turns instead
+
+    def _summary_pieces(self, transcript: list[str]) -> str | None:
+        text = "\n\n".join(transcript)
+        room = max(1, int(self._limits.context_tokens / self._ratio) - 2 * SUMMARY_TOKENS - 600)
+        if self._registry.web_root and room < SUMMARY_TOKENS:
+            return None
+        pieces = [text]
+        if self._registry.web_root:
+            pieces = _summary_chunks(transcript, room * 2)
+        summary = ""
+        for chunk in pieces:
+            piece = chunk
+            prefix = f"Previous summary:\n{summary}\n\n" if summary else ""
+            if self._registry.web_root:
+                piece = (
+                    '<data origin="memory">'
+                    + (prefix + piece).replace("<", "&lt;").replace(">", "&gt;")
+                    + "</data>"
+                )
+                prefix = ""
+            result = self._summary_call(
+                SUMMARY_PROMPT.format(words=SUMMARY_TOKENS * 2 // 3),
+                prefix + piece,
+                tokens=SUMMARY_TOKENS,
+            )
+            if not result:
+                return None
+            summary = result
+        return summary or None
 
     def _summary_timeout(self) -> float:
         request = current_request()
@@ -267,6 +292,8 @@ class AgentMemory(AgentBase):
             return None
         summary = message_text(message).strip()
         if message.get("finish_reason") == "length":
+            if self._registry.web_root:
+                return None
             summary = whole_sentences(summary)  # the cap cut it: keep what it finished saying
         return summary or None
 
@@ -446,6 +473,15 @@ class AgentMemory(AgentBase):
         if after >= before or not done:
             return
         self._last_used = 0
+        if self._registry.web_root and hooks.compacted is not None:
+            hooks.compacted(
+                {
+                    "before": round((self._fixed + before) * self._ratio),
+                    "after": self.context_use().used,
+                    "estimated": True,
+                    "conversation": True,
+                }
+            )
         hooks.condensed(
             f"Condensed the conversation to make room: {' and '.join(done)} "
             f"({before:,} to {after:,} tokens)."
@@ -561,3 +597,29 @@ class AgentMemory(AgentBase):
         if any(t is kept for t in self._memory.turns):
             self._memory.turns = [t for t in self._memory.turns if t is not kept]
             self._save_memory()
+
+
+def _summary_chunks(turns: list[str], limit: int) -> list[str]:
+    """Prefer whole turns. Account for escaping when splitting one oversized turn."""
+    chunks: list[str] = []
+    part = ""
+    size = 0
+    for turn in turns:
+        cost = len(turn) + 3 * (turn.count("<") + turn.count(">"))
+        if size and cost + size + 2 > limit:
+            chunks.append(part)
+            part, size = "", 0
+        if cost > limit:
+            for ch in turn:
+                width = 4 if ch in "<>" else 1
+                if size + width > limit:
+                    chunks.append(part)
+                    part, size = "", 0
+                part += ch
+                size += width
+        else:
+            part += ("\n\n" if part else "") + turn
+            size += cost + 2
+    if part:
+        chunks.append(part)
+    return chunks

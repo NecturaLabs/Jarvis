@@ -30,6 +30,7 @@ export function wakeableSleep(ms: number): Promise<void> {
 }
 
 export interface StreamRunOptions {
+  request?: string;
   /** Open the stream of the chat's run: the events after `after`. */
   follow: (after: number) => Promise<Response>;
   /** Called with each event once. An error it throws ends the run and is not followed. */
@@ -61,7 +62,13 @@ export async function streamRun(first: Response | null, options: StreamRunOption
   let following = first === null;
   let fromApp: { error: unknown } | null = null;
 
+  let expected = options.request;
   const deliver = (event: StreamEvent) => {
+    if (event.request && (event.type === "run" || event.type === "done" || event.type === "stopped")) {
+      if (expected && expected !== event.request) throw new Error("This request ended. Reopen the chat to see its reply.");
+      expected = event.request;
+      if (event.type === "run" && event.chat) numbered = true;
+    }
     const seq = runSeq(event);
     if (seq !== null) {
       numbered = true;

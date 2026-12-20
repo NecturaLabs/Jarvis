@@ -9,6 +9,8 @@ export const MAX_ROWS = 2000;
 
 /** The action of the log's own lines (a compaction, a resume), which are not steps. */
 export const NOTE_ACTION = "note";
+export const isActivityNote = (step: StepItem) =>
+  step.action === NOTE_ACTION && (step.step_id === undefined || step.step_id < 0);
 const DONE_STATES = new Set<StepStatus>(["done", "failed", "blocked", "stopped", "unconfirmed"]);
 
 export const STEP_RESULT: Record<StepStatus, string> = {
@@ -48,10 +50,10 @@ function append(steps: StepItem[], row: StepItem): StepItem[] {
 }
 
 /** The log's line for a compaction: from what to what. */
-export function compactionNote(before: number, after: number): StepItem {
+export function compactionNote(before: number, after: number, event?: StreamEvent): StepItem {
   return {
     action: NOTE_ACTION, status: "done",
-    label: `Compacted ${shortTokens(before)} to ${shortTokens(after)} tokens`,
+    label: `${event?.trimmed ? "Trimmed" : "Compacted"}${event?.conversation ? " conversation" : event?.estimated ? " work" : ""} ${shortTokens(before)} to ${shortTokens(after)} tokens`,
   };
 }
 

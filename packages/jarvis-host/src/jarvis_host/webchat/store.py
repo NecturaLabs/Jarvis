@@ -37,6 +37,8 @@ class Message(TypedDict):
 
     role: str
     content: str
+    request: NotRequired[str]
+    deferred_steps: NotRequired[bool]
     sent: NotRequired[int]  # a request's: when it was sent, Unix milliseconds
     site: NotRequired[dict[str, object]]
     reply_images: NotRequired[list[ReplyImage]]
@@ -125,7 +127,7 @@ def _snapshots[T](
 
 
 @dataclass(frozen=True, slots=True)
-class Chats:
+class _ChatDatabase:
     """Open only the database assigned to this profile."""
 
     file: Path
@@ -222,6 +224,11 @@ class Chats:
                         chat TEXT PRIMARY KEY, used INTEGER NOT NULL, window INTEGER NOT NULL,
                         FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
                     );
+                    CREATE TABLE IF NOT EXISTS turn_link (
+                        turn INTEGER PRIMARY KEY REFERENCES turn(seq) ON DELETE CASCADE,
+                        request TEXT NOT NULL, estimated INTEGER NOT NULL, active INTEGER
+                    );
+                    CREATE INDEX IF NOT EXISTS turn_request ON turn_link(request);
                     CREATE TABLE IF NOT EXISTS chat_memory_summary (
                         chat TEXT PRIMARY KEY, upto INTEGER NOT NULL, snapshot TEXT NOT NULL,
                         FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE
@@ -230,6 +237,22 @@ class Chats:
             info = resolved.stat()
             with _READY_LOCK:
                 _READY.add((resolved, info.st_dev, info.st_ino))
+
+    def activity(self, key: str, request: str) -> list[StepRow]:
+        """Fetch the saved activity of one identified reply."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT a.snapshot FROM turn_activity a JOIN turn t ON t.seq=a.turn "
+                "LEFT JOIN turn_link l ON l.turn=t.seq "
+                "WHERE t.chat=? AND COALESCE(l.request,'legacy-'||t.seq)=?",
+                (key, request),
+            ).fetchone()
+        return read_trace(row[0]) if row else []
+
+
+@dataclass(frozen=True, slots=True)
+class Chats(_ChatDatabase):
+    """The retained conversations and per-turn state of one profile."""
 
     def recent(self) -> list[dict[str, str | bool]]:
         """Return recent conversations, marking first titles still being inferred."""
@@ -284,7 +307,13 @@ class Chats:
                 db.execute("UPDATE chat SET title = ? WHERE id = ?", (title, key))
 
     def get(
-        self, key: str, *, with_images: bool = False, with_memory: bool = False
+        self,
+        key: str,
+        *,
+        with_images: bool = False,
+        with_memory: bool = False,
+        identified: bool = False,
+        paged: bool = False,
     ) -> tuple[str, list[Message]] | None:
         """Find a conversation by ID within this profile.
 
@@ -299,6 +328,7 @@ class Chats:
             messages: list[Message] = []
             images: dict[int, list[ReplyImage]] = {}
             activity: dict[int, list[StepRow]] = {}
+            deferred: set[int] = set()
             todos: dict[int, list[dict[str, str]]] = {}
             sites = (
                 _kept_turns(
@@ -320,7 +350,7 @@ class Chats:
                     (key,),
                 ):
                     images.setdefault(seq, []).append(ReplyImage(id=image, caption=caption))
-                activity = _snapshots(db, _ACTIVITY, key, read_trace)
+                activity, deferred = _activity_page(db, key, paged=paged)
                 todos = _snapshots(db, _TODOS, key, read_todos)
                 sent.update(
                     db.execute(
@@ -329,16 +359,19 @@ class Chats:
                         (key,),
                     )
                 )
-            for seq, message, reply in db.execute(
-                "SELECT seq, message, reply FROM turn WHERE chat = ? ORDER BY seq", (key,)
+            for seq, message, reply, request in db.execute(
+                "SELECT seq,message,reply,l.request FROM turn t "
+                "LEFT JOIN turn_link l ON t.seq=l.turn "
+                "WHERE t.chat=? ORDER BY seq",
+                (key,),
             ):
                 answer = Message(
                     role="assistant", content=without_echoes(str(reply), keep_first=not with_memory)
                 )
+                _identify(answer, request, seq, identified=identified)
                 if seq in images:
                     answer["reply_images"] = images[seq]
-                if seq in activity:
-                    answer["steps"] = activity[seq]
+                _attach_activity(answer, seq, activity, deferred)
                 if seq in sites:
                     answer["site"] = sites[seq]
                 if seq in todos:
@@ -349,6 +382,28 @@ class Chats:
                     asked["sent"] = at
                 messages.extend((asked, answer))
             return row[0], messages
+
+    def committed(self, key: str, request: str) -> dict[str, object] | None:
+        """Find exactly the committed reply, even if another run has started."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT t.reply,s.turn IS NOT NULL,"
+                "(SELECT COUNT(*) FROM turn WHERE chat=t.chat AND seq<t.seq) "
+                "FROM turn t JOIN turn_link l ON l.turn=t.seq "
+                "LEFT JOIN turn_stopped s ON s.turn=t.seq "
+                "WHERE t.chat=? AND l.request=?",
+                (key, request),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "text": without_echoes(row[0], keep_first=True),
+            "turn": row[2],
+            "request": request,
+            "recovered": True,
+            "saved": True,
+            "type": "stopped" if row[1] else "done",
+        }
 
     def has_reply(self, key: str, session: str, sent_ms: int) -> bool:
         """Check for a committed turn left behind by a crash before the final event."""
@@ -474,7 +529,19 @@ class Chats:
             row = db.execute(
                 "SELECT used, window FROM chat_context WHERE chat = ?", (key,)
             ).fetchone()
-        return {"used": int(row[0]), "window": int(row[1])} if row is not None else None
+            if row is None:
+                return None
+            result = {"used": int(row[0]), "window": int(row[1])}
+            detail = db.execute(
+                "SELECT estimated,active FROM turn_link l JOIN turn t ON t.seq=l.turn "
+                "WHERE t.chat=? AND (active IS NOT NULL OR estimated) ORDER BY seq DESC LIMIT 1",
+                (key,),
+            ).fetchone()
+            if detail and detail[0]:
+                result["estimated"] = True
+            if detail and detail[1] is not None:
+                result["turns"] = int(detail[1])
+            return result
 
     def web_state(self, key: str) -> str:
         """Return admitted link state for this profile and chat, or an empty start."""
@@ -527,6 +594,7 @@ class Chats:
         memory: dict[str, Any] | None = None,
         summary: dict[str, Any] | None = None,
         context: object = None,
+        request: str = "",
         stopped: bool = False,
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps.
@@ -577,6 +645,7 @@ class Chats:
             turn = db.execute(
                 "INSERT INTO turn(chat, message, reply) VALUES (?, ?, ?)", (key, message, reply)
             ).lastrowid
+            _keep_link(db, turn, request, context)
             _keep_turn_extras(db, turn, activity=activity, todos=todos, sent=sent)
             _save_site(db, turn, site, stopped=stopped)
             if stopped:
@@ -603,6 +672,7 @@ class Chats:
                     "SELECT id FROM reply_image ORDER BY turn DESC, pos DESC LIMIT -1 OFFSET ?)",
                     (MAX_KEPT_IMAGES,),
                 )
+            _remember_eviction(db, key)
             db.execute(
                 "DELETE FROM turn WHERE chat = ? AND seq IN ("
                 "SELECT seq FROM turn WHERE chat = ? ORDER BY seq DESC LIMIT -1 OFFSET ?)",
@@ -614,6 +684,43 @@ class Chats:
                 (MAX_CHATS,),
             )
         return refs
+
+
+def _activity_page(
+    db: sqlite3.Connection, key: str, *, paged: bool
+) -> tuple[dict[int, list[StepRow]], set[int]]:
+    if not paged:
+        return _snapshots(db, _ACTIVITY, key, read_trace), set()
+    recent = _snapshots(db, _ACTIVITY + " ORDER BY a.turn DESC LIMIT 8", key, read_trace)
+    older = db.execute(
+        "SELECT a.turn FROM turn_activity a JOIN turn t ON t.seq=a.turn "
+        "WHERE t.chat=? ORDER BY a.turn DESC LIMIT -1 OFFSET 8",
+        (key,),
+    )
+    return recent, {row[0] for row in older}
+
+
+def _attach_activity(
+    answer: Message, seq: int, rows: dict[int, list[StepRow]], older: set[int]
+) -> None:
+    if seq in rows:
+        answer["steps"] = rows[seq]
+    elif seq in older:
+        answer["deferred_steps"] = True
+
+
+def _keep_link(db: sqlite3.Connection, turn: int | None, request: str, context: object) -> None:
+    if request:
+        ctx = context if isinstance(context, dict) else {}
+        db.execute(
+            "INSERT INTO turn_link VALUES (?, ?, ?, ?)",
+            (turn, request, int(ctx.get("estimated") is True), ctx.get("turns")),
+        )
+
+
+def _identify(answer: Message, request: str | None, seq: int, *, identified: bool) -> None:
+    if identified:
+        answer["request"] = request or f"legacy-{seq}"
 
 
 def _mark(answer: Message, memory: dict[str, Any] | None, *, stopped: bool) -> None:
@@ -688,6 +795,30 @@ def _keep_effort(db: sqlite3.Connection, key: str, effort: str) -> None:
     )
 
 
+def _remember_eviction(db: sqlite3.Connection, key: str) -> None:
+    """Cover the oldest exchange before it leaves the chat's bounded history."""
+    row = db.execute(
+        "SELECT seq,message,reply FROM turn WHERE chat=? ORDER BY seq DESC LIMIT 1 OFFSET ?",
+        (key, MAX_TURNS),
+    ).fetchone()
+    if not row:
+        return
+    old = db.execute(
+        "SELECT upto,snapshot FROM chat_memory_summary WHERE chat=?", (key,)
+    ).fetchone()
+    if old and old[0] >= row[0]:
+        return
+    previous = ""
+    if old:
+        with contextlib.suppress(ValueError, TypeError):
+            previous = str((clean_summary(json.loads(old[1])) or {}).get("summary", ""))
+    note = f"{previous[-14000:]}\nEarlier exchange (excerpt): {row[1][:1000]}\n{row[2][:1000]}"
+    db.execute(
+        "INSERT OR REPLACE INTO chat_memory_summary VALUES (?,?,?)",
+        (key, row[0], json.dumps({"summary": note, "outside": True, "private": True})),
+    )
+
+
 def _save_summary(
     db: sqlite3.Connection, key: str, new_turn: int | None, summary: dict[str, Any]
 ) -> None:
@@ -714,6 +845,7 @@ def _save_summary(
     }
     db.execute(
         "INSERT INTO chat_memory_summary VALUES (?, ?, ?) "
-        "ON CONFLICT(chat) DO UPDATE SET upto = excluded.upto, snapshot = excluded.snapshot",
+        "ON CONFLICT(chat) DO UPDATE SET upto = excluded.upto, snapshot = excluded.snapshot "
+        "WHERE excluded.upto > chat_memory_summary.upto",
         (key, int(row[0]), json.dumps(payload, ensure_ascii=False)),
     )

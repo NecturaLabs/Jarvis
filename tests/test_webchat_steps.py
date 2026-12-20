@@ -595,3 +595,11 @@ def test_document_call_card_keeps_payloads_out_of_saved_steps() -> None:
     assert row["action"] == "write"
     assert "input" not in row
     assert "private mock" not in json.dumps(row)
+
+
+def test_compaction_and_restart_notes_survive_a_reload() -> None:
+    trace = StepTrace()
+    trace.observe({"type": "compacted", "before": 10000, "after": 2000})
+    trace.observe({"type": "resumed"})
+    assert [item["action"] for item in read_trace(trace.saved())] == ["note", "note"]
+    assert not trace.acted()

@@ -929,6 +929,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The CLI declines overlapping and repeated compactions. An incomplete summary
+  leaves the conversation intact. Long requests can make room for more work,
+  and a notice during a streamed reply keeps the text already shown.
+- Jarvis Web reconnects to the same request even after the reply is saved.
+  Restarted runs keep their pictures and earlier steps. Playing a saved reply
+  still selects it after the oldest exchange leaves a long chat.
+- Web keeps excerpts when it cannot summarize earlier exchanges. The context
+  meter marks estimates after compaction and reload. Compressing a transcript
+  no longer overwrites an exchange arriving at the same time.
+
 - Rust CLI releases now use the full commit count at publication for the build number shown by
   `jarvis --version` and checked by `jarvis update`.
 

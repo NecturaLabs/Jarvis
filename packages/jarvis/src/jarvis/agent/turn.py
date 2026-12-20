@@ -238,6 +238,7 @@ class TurnState:
     ledger: list[str] = field(default_factory=list[str])  # its calls since the last summary
     summary: str = ""  # the work so far, as the model summarised it
     compactions: int = 0
+    summary_failed: bool = False
     used: int = 0  # the tokens the context holds now: the last call's count, plus what joined
     words: str = ""  # the request as the owner made it, for a checkpoint
 

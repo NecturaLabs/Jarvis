@@ -74,7 +74,7 @@ from jarvis_host.webchat.memories import Answer, forget_notes_reply, forget_repl
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, UI_BUILD
 from jarvis_host.webchat.profile import SpotifyLink, change, preferences
 from jarvis_host.webchat.run_control import Sender
-from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING
+from jarvis_host.webchat.runs import BUSY_ELSEWHERE, RESTARTING
 from jarvis_host.webchat.site_store import SiteStore
 from jarvis_host.webchat.speech import (
     MAX_AUDIO_BYTES,
@@ -180,7 +180,9 @@ class Server(ThreadingHTTPServer):
         self.site = site
         site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
-        self._connections = threading.BoundedSemaphore(32 + MAX_DICTATIONS + MAX_WAKE_SESSIONS)
+        self._connections = threading.BoundedSemaphore(
+            32 + gateway_socket.MAX_SOCKETS + MAX_DICTATIONS + MAX_WAKE_SESSIONS
+        )
         super().__init__(("127.0.0.1", port), Handler, bind_and_activate=bind)
         if not bind:
             self.socket.close()
@@ -446,10 +448,16 @@ class Handler(HttpHandler):
         if params.get("init") == ["1"]:
             payload["status"] = self._status()
             if user is not None and consented:
-                payload.update(self._initial_workspace(user, params.get("chat", [])))
+                payload.update(
+                    self._initial_workspace(
+                        user, params.get("chat", []), paged=params.get("paged") == ["1"]
+                    )
+                )
         self._json(payload)
 
-    def _initial_workspace(self, user: Identity, keys: list[str]) -> dict[str, object]:
+    def _initial_workspace(
+        self, user: Identity, keys: list[str], *, paged: bool = False
+    ) -> dict[str, object]:
         profile = self._profile(user)
         history = self._history(profile)
         data: dict[str, object] = {
@@ -459,7 +467,7 @@ class Handler(HttpHandler):
         if self._site.auth_store is not None:
             data["usage"] = self._site.usage_store().usage(profile).entry()
         if keys:
-            data["active"] = run_control.chat_detail(self._site.chat, history, keys[0])
+            data["active"] = run_control.chat_detail(self._site.chat, history, keys[0], paged=paged)
         return data
 
     def _read_for(self, user: Identity, path: str, query: str) -> None:
@@ -533,8 +541,9 @@ class Handler(HttpHandler):
             self._workspace(workspace_api.files(self._site.chat, account, path, query, meter=meter))
             return
         try:
-            (key,) = parse_qs(query, max_num_fields=4).get("chat", [])
-            found = run_control.chat_detail(self._site.chat, history, key)
+            found = run_control.chat_response(
+                self._site.chat, history, parse_qs(query, max_num_fields=4)
+            )
         except ValueError:
             found = None
         if found is None:
@@ -1206,24 +1215,24 @@ class Handler(HttpHandler):
             LOG.error("Could not read or update a chat database.")  # ruff: ignore[logging-error-instead-of-exception] - paths are private
             self._finished("error", error="Could not save this reply. Try again.")
         else:
-            self._pump(followed[0] if followed else run.subscribe(0), profile)
+            self._pump(
+                followed[0] if followed else run.subscribe(0),
+                profile,
+                announce=body.get("announce") is True,
+            )
 
     def _follow_run(self, profile: str, body: dict[str, object]) -> None:
         """Stream the profile's running request in a chat again, from the event after `after`."""
-        after = body.get("after", 0)
         try:
-            chat = chat_id(body.get("chat"))
-        except ValueError, TypeError:
-            chat = ""
-        if not chat or type(after) is not int or after < 0:
+            result = run_control.follow(self._site.chat, self._history(profile), body)
+        except TypeError, ValueError:
             self._error(HTTPStatus.BAD_REQUEST, "Invalid request.")
             return
         self._headers(HTTPStatus.OK, "application/x-ndjson; charset=utf-8")
-        run = run_control.await_run(self._site.chat, self._history(profile), chat)
-        if run is None:
-            self._finished("error", error=NO_RUN)
-            return
-        self._pump(run.subscribe(after), profile, announce=True)
+        if isinstance(result, dict):
+            self._finished(str(result.pop("type")), **result)
+        else:
+            self._pump(result, profile, announce=True)
 
     def _profile_alive(self, profile: str) -> Callable[[], bool] | None:
         """Return the check a run makes that its profile may still use the service."""
@@ -1452,31 +1461,20 @@ class Handler(HttpHandler):
         """Send one saved reply of a chat, spoken in the profile's voice."""
         speech = self._site.chat.speech
         history = self._history(profile)
-        turn = body.get("turn")
-        key = ""
-        try:
-            key = chat_id(body.get("chat"))
-            found = history.get(key)
-        except ValueError, TypeError:
-            found = None
-        replies = [m["content"] for m in found[1] if m["role"] == "assistant"] if found else []
-        if (
-            speech is None
-            or not isinstance(turn, int)
-            or isinstance(turn, bool)
-            or not 0 <= turn < len(replies)
-        ):
+        found = run_control.speak_reply(history, body)
+        if speech is None or found is None:
             self._error(HTTPStatus.NOT_FOUND, "This reply could not be found.")
             return
+        key, reply = found
         if body.get("stream") is True:
             if (wanted := audio_format(body.get("audio", "wav"))) is None:
                 self._error(HTTPStatus.BAD_REQUEST, "Invalid audio format.")
                 return
             root, session, opus = history.file.parent, history.session(key), wanted == "opus"
-            self._speak_pieces(speech.reply_audio(root, session, replies[turn], opus=opus))
+            self._speak_pieces(speech.reply_audio(root, session, reply, opus=opus))
             return
         try:
-            audio = speech.say(history.file.parent, history.session(key), replies[turn])
+            audio = speech.say(history.file.parent, history.session(key), reply)
         except SpeechBusyError:
             self._error(
                 HTTPStatus.TOO_MANY_REQUESTS,

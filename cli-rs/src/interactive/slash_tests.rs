@@ -297,9 +297,10 @@ fn compact_keeps_the_latest_exchange_and_refreshes_saved_context() -> Result<()>
     let summary = "summary ".repeat(100);
     let server = gateway::serve(socket, vec![json!({"role":"assistant","content":summary})]);
     let rt = &mut chat.rt;
-    rt.context = 1024;
+    rt.context = 8192;
     rt.conv.data["summary"] = json!("Previous decision");
-    rt.conv.append("Old question", "Old answer", vec![], "", "");
+    rt.conv
+        .append(&"Old question".repeat(400), "Old answer", vec![], "", "");
     rt.conv
         .append("Latest question", "Latest answer", vec![], "", "");
     let latest = rt.conv.turns()[1].clone();
@@ -313,6 +314,12 @@ fn compact_keeps_the_latest_exchange_and_refreshes_saved_context() -> Result<()>
     let saved = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
     assert_eq!(saved.turns(), &[latest]);
     assert_eq!(saved.data["summary"], summary);
+    let backup: Value = serde_json::from_slice(&fs::read(
+        rt.p.state
+            .join("sessions")
+            .join(format!("{}.before-compact", saved.sid)),
+    )?)?;
+    assert_eq!(backup["turns"].as_array().unwrap().len(), 2);
     let used = saved.meta["context_tokens"].as_u64().unwrap() as usize;
     assert!(
         used >= summary.len().div_ceil(4),
@@ -333,7 +340,7 @@ fn compact_preserves_history_on_empty_summary_or_concurrent_save() -> Result<()>
         let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
         let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
         let rt = &mut chat.rt;
-        rt.conv.append("First", "One", vec![], "", "");
+        rt.conv.append(&"First".repeat(900), "One", vec![], "", "");
         rt.conv.append("Second", "Two", vec![], "", "");
         rt.conv.save(&rt.p)?;
         let original = rt.conv.data.clone();
@@ -343,9 +350,16 @@ fn compact_preserves_history_on_empty_summary_or_concurrent_save() -> Result<()>
             saved.save(&rt.p)?;
         }
         let summary = if conflict { "Stale summary" } else { " " };
-        let server = gateway::serve(socket, vec![json!({"role":"assistant","content":summary})]);
+        let server = gateway::serve(
+            socket,
+            if conflict {
+                vec![]
+            } else {
+                vec![json!({"role":"assistant","content":summary})]
+            },
+        );
         assert!(slash(rt, &mut chat.ui, "/compact").is_err());
-        assert_eq!(server.join().unwrap().len(), 1);
+        assert_eq!(server.join().unwrap().len(), usize::from(!conflict));
         assert_eq!(rt.conv.data, original);
         let reopened = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
         assert_eq!(reopened.history(), saved.history());
@@ -1171,5 +1185,315 @@ fn retained_tool_arguments_count_toward_live_context() -> Result<()> {
     assert!(after > before, "{before} → {after}");
     chat.ui.status(&chat.rt, false);
     assert_context(&chat.rt, &chat.events.try_recv()?);
+    Ok(())
+}
+
+#[test]
+fn compact_refuses_tiny_or_truncated_history_and_keeps_the_original() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let rt = &mut chat.rt;
+    rt.conv.append("tiny", "answer", vec![], "", "");
+    rt.conv.append("new", "answer", vec![], "", "");
+    rt.conv.save(&rt.p)?;
+    let server = gateway::serve(
+        socket,
+        vec![json!({"role":"assistant","content":"unfinished","cut":true})],
+    );
+    slash(rt, &mut chat.ui, "/compact")?;
+    assert_eq!(rt.conv.turns().len(), 2);
+    rt.conv
+        .append(&"more".repeat(1500), "ok", vec![], "web", "read_file");
+    rt.conv.append("latest", "ok", vec![], "", "");
+    rt.selected = Some("chosen".into());
+    rt.conv.save(&rt.p)?;
+    assert!(slash(rt, &mut chat.ui, "/compact").is_err());
+    let requests = server.join().unwrap();
+    assert_eq!(requests[0]["model"], "chosen");
+    assert!(
+        requests[0]["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("read_file")
+    );
+    let saved = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+    assert_eq!(saved.turns().len(), 4);
+    Ok(())
+}
+
+#[test]
+fn history_keeps_dialogue_before_work_and_labels_the_summary() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let rt = &mut chat.rt;
+    rt.conv.append(
+        "remember this",
+        "recent",
+        vec![json!({"role":"tool","content":"x".repeat(120000)})],
+        "",
+        "",
+    );
+    rt.conv.data["summary"] = json!("old <note>");
+    rt.conv.data["summary_outside"] = json!(true);
+    let kept = rt.conv.messages(1000);
+    assert!(json!(kept).to_string().contains("remember this"));
+    assert!(json!(kept).to_string().contains("&lt;note&gt;"));
+    assert_eq!(rt.conv.history()[0]["role"], "summary");
+    rt.context = 8192;
+    assert!(rt.memory_budget() > 0);
+    Ok(())
+}
+
+#[test]
+fn conflict_does_not_keep_an_unsaved_turn_in_memory() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let rt = &mut chat.rt;
+    rt.conv.append("original", "first", vec![], "", "");
+    rt.conv.save(&rt.p)?;
+    let mut other = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+    other.append("new", "winner", vec![], "", "");
+    other.save(&rt.p)?;
+    rt.conv.append("stale", "unpublished", vec![], "", "");
+    assert!(rt.conv.save_turn(&rt.p, &[]).is_err());
+    assert!(
+        !json!(rt.conv.messages(1000))
+            .to_string()
+            .contains("unpublished")
+    );
+    Ok(())
+}
+
+#[test]
+fn large_snapshot_stays_readable_after_saving() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let rt = &mut chat.rt;
+    for _ in 0..34 {
+        rt.conv.append(
+            "question",
+            "answer",
+            vec![json!({"role":"tool","content":"x".repeat(1000000)})],
+            "",
+            "",
+        );
+    }
+    rt.conv.save(&rt.p)?;
+    rt.conv.save(&rt.p)?;
+    let saved = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+    assert_eq!(saved.turns().len(), 34);
+    assert_eq!(saved.turns().last().unwrap()["reply"], "answer");
+    Ok(())
+}
+
+#[test]
+fn recent_dialogue_and_escaped_summary_survive_rounding() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let conv = &mut chat.rt.conv;
+    conv.append(&"x".repeat(2000), &"y".repeat(2000), vec![], "web", "");
+    for limit in 995..1007 {
+        assert_eq!(conv.messages(limit).len(), 2);
+        conv.data["summary"] = json!("old </data>");
+        let items = conv.messages(limit);
+        assert_eq!(items.len(), 4);
+        assert!(crate::sessions::message_chars(&items) <= limit);
+        assert!(
+            items[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("&lt;/data&gt;")
+        );
+        assert!(items[3]["content"].as_str().unwrap().ends_with("</data>"));
+        conv.data["summary"] = Value::Null;
+    }
+    Ok(())
+}
+
+#[test]
+fn media_and_steers_are_not_counted_as_base64_or_repeated() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let conv = &mut chat.rt.conv;
+    conv.append(
+        "hello\nsteer",
+        "yes",
+        vec![json!({"role":"user","content":"steer"})],
+        "",
+        "",
+    );
+    let items = conv.messages(1000);
+    assert_eq!(json!(items).to_string().matches("steer").count(), 1);
+    assert_eq!(items.len(), 2);
+    let media = json!({"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"a".repeat(500000)}}]});
+    assert!(crate::sessions::message_chars(&[media]) < 20000);
+    Ok(())
+}
+
+#[test]
+fn compact_only_once_and_include_useful_work() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let rt = &mut chat.rt;
+    rt.conv.append("read","ok",vec![json!({"role":"tool","content":"useful".repeat(600),"reasoning_content":"hidden thought"})],"","");
+    rt.conv.append("last", "yes", vec![], "", "");
+    rt.conv.save(&rt.p)?;
+    let other = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+    let held = other.compact_lease()?;
+    let cancel = AtomicBool::new(false);
+    assert!(rt.compact(&cancel).is_err());
+    drop(held);
+    let server = gateway::serve(socket, vec![json!({"role":"assistant","content":"brief"})]);
+    assert!(rt.compact(&cancel)?);
+    assert!(!rt.compact(&cancel)?);
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 1);
+    let text = requests[0].to_string();
+    assert!(text.contains("useful") && !text.contains("hidden thought"));
+    assert!(other.compact_lease().is_err());
+    Ok(())
+}
+
+#[test]
+fn length_continuation_is_bounded_and_saved_once() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let server = gateway::serve(
+        socket,
+        vec![
+            json!({"role":"assistant","content":"first ","cut":true}),
+            json!({"role":"assistant","content":"second"}),
+        ],
+    );
+    chat.rt.context = 10000;
+    let reply = chat
+        .rt
+        .turn("describe", &AtomicBool::new(false), &mut chat.ui)?;
+    assert_eq!(reply, "first second");
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].get("tools").is_none());
+    for req in requests {
+        let used = crate::sessions::message_chars(req["messages"].as_array().unwrap()) / 3;
+        assert!(used + req["max_tokens"].as_u64().unwrap() as usize <= chat.rt.context);
+    }
+    assert_eq!(chat.rt.conv.turns().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn failed_publication_retains_original_work_and_revision() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let rt = &mut chat.rt;
+    rt.conv.append(
+        "question",
+        "answer",
+        vec![json!({"role":"tool","content":"x".repeat(1024)})],
+        "",
+        "",
+    );
+    rt.conv.save(&rt.p)?;
+    let before = rt.conv.data.clone();
+    rt.conv
+        .append("too large", &"y".repeat(32 * 1024 * 1024), vec![], "", "");
+    assert!(rt.conv.save_turn(&rt.p, &[]).is_err());
+    assert_eq!(rt.conv.data, before);
+    Ok(())
+}
+
+#[test]
+fn interrupted_snapshot_publication_recovers_matching_metadata() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let rt = &mut chat.rt;
+    rt.conv.append("question", "answer", vec![], "", "");
+    rt.conv.save(&rt.p)?;
+    let dir = rt.p.state.join("sessions");
+    let mut meta = rt.conv.meta.clone();
+    meta["title"] = json!("recovered");
+    let pending =
+        json!({"session":rt.conv.sid,"revision":rt.conv.data["revision"],"metadata":meta});
+    crate::profile::atomic(&dir.join(".pending"), pending.to_string().as_bytes())?;
+    let saved = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+    assert_eq!(saved.meta["title"], "recovered");
+    assert!(!dir.join(".pending").exists());
+    Ok(())
+}
+
+#[test]
+fn nonshrinking_compaction_keeps_original() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let server = gateway::serve(socket, vec![json!({"content":"z".repeat(2900)})]);
+    let rt = &mut chat.rt;
+    rt.conv.append("old", &"a".repeat(2700), vec![], "", "");
+    rt.conv.append("new", "answer", vec![], "", "");
+    rt.conv.save(&rt.p)?;
+    let before = rt.conv.data.clone();
+    assert!(!rt.compact(&AtomicBool::new(false))?);
+    assert_eq!(rt.conv.data, before);
+    assert_eq!(server.join().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn failed_compaction_is_not_chained_on_the_same_revision() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let rt = &mut chat.rt;
+    rt.conv.append("old", &"x".repeat(3400), vec![], "", "");
+    rt.conv.append("new", "latest", vec![], "", "");
+    rt.conv.save(&rt.p)?;
+    let server = gateway::serve(socket, vec![json!({"content":"incomplete","cut":true})]);
+    let cancel = AtomicBool::new(false);
+    assert!(rt.compact(&cancel).is_err());
+    assert_eq!(server.join().unwrap().len(), 1);
+    rt.conv = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+    assert!(
+        rt.compact(&cancel)
+            .unwrap_err()
+            .to_string()
+            .contains("Already attempted")
+    );
+    Ok(())
+}
+
+#[test]
+fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()> {
+    for fail in [false, true] {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+        let rt = &mut chat.rt;
+        rt.context = 14000;
+        for path in ["one", "two"] {
+            fs::write(
+                rt.folder.join(path),
+                format!("start {path} {} end", "content ".repeat(2000)),
+            )?;
+        }
+        let read = |path: &str| json!({"role":"assistant","tool_calls":[{"index":0,"id":path,"type":"function","function":{"name":"read_file","arguments":json!({"path":path}).to_string()}}]});
+        let server = gateway::serve(
+            socket,
+            vec![
+                read("one"),
+                read("two"),
+                json!({"role":"assistant","content":if fail {""}else{"First file reviewed."}}),
+                json!({"role":"assistant","content":"Both files were read."}),
+            ],
+        );
+        let reply = rt.turn("Review both files", &AtomicBool::new(false), &mut chat.ui)?;
+        assert_eq!(reply, "Both files were read.");
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(
+            requests[2]["messages"][1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("start one")
+        );
+        assert_eq!(
+            requests[3].to_string().contains("First file reviewed."),
+            !fail
+        );
+        assert!(requests[3].to_string().contains("start two"));
+        let work = &rt.conv.turns()[0]["work"];
+        assert_eq!(work.as_array().unwrap().len(), 4);
+        assert!(work[1]["content"].as_str().unwrap().len() > 10000);
+        assert!(!work.to_string().contains("First file reviewed."));
+    }
     Ok(())
 }

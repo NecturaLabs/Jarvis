@@ -1351,3 +1351,41 @@ fn chat_websocket_reuses_connection_compresses_large_requests_and_cancels_in_ban
     assert_eq!(r3["choices"][0]["message"]["content"], "recovered");
     peer.join().unwrap();
 }
+
+#[test]
+fn closed_idle_link_reconnects_before_dispatch() {
+    use tokio_tungstenite::tungstenite::{Message, accept};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_state, gateway) = fixture(&format!("http://{}", listener.local_addr().unwrap()), FRESH);
+    let (send, recv) = std::sync::mpsc::channel();
+    let peer = thread::spawn(move || {
+        for _ in 0..2 {
+            let (socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(WAIT)).unwrap();
+            let mut ws = accept(socket).unwrap();
+            ws.send(Message::text(
+                r#"{"type":"ready","version":1,"capabilities":[]}"#,
+            ))
+            .unwrap();
+            let frame: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(frame["id"], 1);
+            ws.send(Message::text(
+                r#"{"type":"start","id":1,"status":200,"headers":{}}"#,
+            ))
+            .unwrap();
+            ws.send(Message::text(r#"{"type":"delta","id":1,"event":{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}}"#)).unwrap();
+            ws.send(Message::text(r#"{"type":"done","id":1}"#)).unwrap();
+            ws.close(None).unwrap();
+            drop(ws);
+            send.send(()).unwrap();
+        }
+    });
+    for _ in 0..2 {
+        let reply = gateway
+            .chat(json!({"messages":[]}), &RUN, &mut |_| {})
+            .unwrap();
+        assert_eq!(reply["choices"][0]["message"]["content"], "ok");
+        recv.recv_timeout(WAIT).unwrap();
+    }
+    peer.join().unwrap();
+}

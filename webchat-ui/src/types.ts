@@ -174,6 +174,8 @@ export interface StepItem {
 }
 
 export interface ChatMessage {
+  request?: string;
+  deferred_steps?: boolean;
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
@@ -204,10 +206,12 @@ export interface ChatDetail {
   /** Set while a run goes on in this chat: the page follows it from where it left off. */
   running?: { started_at: number; seq: number; request?: string; message?: string };
   /** The context window use the chat's last request measured, for the meter on opening it. */
-  context?: { used: number; window: number };
+  context?: { used: number; window: number; estimated?: boolean; turns?: number };
   /** The messages waiting in this chat's queue. */
   queue?: QueueView;
   messages: {
+    request?: string;
+    deferred_steps?: boolean;
     role: "user" | "assistant";
     content: string;
     stopped?: boolean;
@@ -439,6 +443,7 @@ export interface AccessData {
 }
 
 export interface StreamEvent {
+  recovered?: boolean;
   type:
     | "queued"
     | "waiting"
@@ -495,6 +500,8 @@ export interface StreamEvent {
   window?: number;
   estimated?: boolean;
   /** `compacted`: tokens before and after. */
+  conversation?: boolean;
+  trimmed?: boolean;
   before?: number;
   after?: number;
   /** `todos`: the whole list. */

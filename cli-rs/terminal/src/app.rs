@@ -780,7 +780,9 @@ impl App {
             Action::Step(i) => self.history.step(i),
             Action::Submit(cmd) => {
                 if self.busy.is_some() {
-                    if busy_slash_kind(&cmd) == BusySlash::QueueAfterTurn {
+                    if cmd.split_whitespace().next() == Some("/compact") {
+                        self.say("Wait for the current request to finish before compacting.");
+                    } else if busy_slash_kind(&cmd) == BusySlash::QueueAfterTurn {
                         let mut queued = Draft::default();
                         queued.insert(&cmd);
                         self.send(json!({"type":"queue","text":cmd}));
@@ -794,6 +796,9 @@ impl App {
                         && let Some(Panel::Settings(config)) = self.panel.take()
                     {
                         self.model_config = Some(config);
+                    }
+                    if cmd.split_whitespace().next() == Some("/compact") {
+                        self.begin();
                     }
                     self.send(json!({"type":"submit","text":cmd}));
                 }
@@ -891,7 +896,7 @@ impl App {
             }
             "/exit" => self.quit(),
             _ => {
-                if !slash {
+                if !slash || text.split_whitespace().next() == Some("/compact") {
                     self.begin();
                 }
                 let mut event = draft.message("submit");
@@ -927,6 +932,10 @@ impl App {
                 return true;
             }
             text = format!("/rename {title}");
+        }
+        if text.split_whitespace().next() == Some("/compact") {
+            self.say("Wait for the current request to finish before compacting.");
+            return true;
         }
         match busy_slash_kind(&text) {
             BusySlash::QueueAfterTurn => {
@@ -1055,6 +1064,9 @@ impl App {
         if !self.can_follow() {
             let expanded = self.draft.expand();
             if expanded.starts_with('/') {
+                if expanded.split_whitespace().next() == Some("/compact") {
+                    return "Wait for the current request to finish".into();
+                }
                 return match busy_slash_kind(&expanded) {
                     BusySlash::QueueAfterTurn => "ENTER queue after turn".into(),
                     BusySlash::Unknown => "Unknown command".into(),

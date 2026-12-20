@@ -188,3 +188,8 @@ describe("a compaction while it runs", () => {
     expect(state.compacting).toBe("Compacting the conversation");
   });
 });
+
+test("a compaction estimate stays approximate until a measured call", () => {
+  const state = play([{type:"context", used:800, window:1000}, {type:"compacted",before:800,after:300,estimated:true,conversation:true}]);
+  expect(meterNow(state)).toEqual({used:300,window:1000,estimated:true});
+});

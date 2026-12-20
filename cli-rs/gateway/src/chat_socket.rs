@@ -11,11 +11,11 @@ use std::{
         Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use flate2::{Compression, write::ZlibEncoder};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -37,6 +37,7 @@ const ROUTE: &str = "/gateway/v1/chat/ws";
 const CAPS_HEADER: &str = "X-Jarvis-Capabilities";
 const CAPS_VALUE: &str = "cancel,zlib";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(4);
+const MAX_AGE: Duration = Duration::from_secs(29 * 60);
 const PROBE_AFTER: Duration = Duration::from_secs(15);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const CANCEL_DRAIN: Duration = Duration::from_millis(400);
@@ -49,7 +50,8 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 struct ChatLink {
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
     access: String,
-    last: Instant,
+    last: Duration,
+    opened: Duration,
     key: u32,
     caps_cancel: bool,
     caps_zlib: bool,
@@ -77,13 +79,15 @@ impl ChatPool {
         if self.unsupported.load(Ordering::Acquire) {
             return;
         }
-        if self
-            .idle
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
         {
-            return;
+            let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+            if idle
+                .as_ref()
+                .is_some_and(|link| http::now().saturating_sub(link.opened) < MAX_AGE)
+            {
+                return;
+            }
+            *idle = None;
         }
         let budget = Budget::new(cancel, HANDSHAKE_TIMEOUT);
         let _ = session.authenticated(budget, false, |access| {
@@ -165,11 +169,19 @@ impl ChatPool {
 
     fn take(&self, access: &str, budget: Budget<'_>) -> Option<ChatLink> {
         let mut link = self.idle.lock().unwrap_or_else(|e| e.into_inner()).take()?;
-        if link.access != access || link.key >= MAX_ID {
+        if link.access != access
+            || link.key >= MAX_ID
+            || http::now().saturating_sub(link.opened) >= MAX_AGE
+        {
             return None;
         }
-        if link.last.elapsed() < PROBE_AFTER {
-            return Some(link);
+        if http::now().saturating_sub(link.last) < PROBE_AFTER {
+            // Only reuse a quiet stream. A pending close, EOF or leftover frame
+            // invalidates the link before dispatch. Never retry a sent request.
+            return budget
+                .wait(async { link.stream.next().now_or_never().is_none() })
+                .ok()?
+                .then_some(link);
         }
         let probe_budget = Budget {
             end: budget.end.min(http::now() + PROBE_TIMEOUT),
@@ -189,7 +201,7 @@ impl ChatPool {
         if link.key >= MAX_ID {
             return;
         }
-        link.last = Instant::now();
+        link.last = http::now();
         let mut guard = self.idle.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(link);
     }
@@ -309,7 +321,8 @@ fn connect(server: &str, access: &str, budget: Budget<'_>) -> Result<Option<Chat
     Ok(Some(ChatLink {
         stream,
         access: access.to_owned(),
-        last: Instant::now(),
+        last: http::now(),
+        opened: http::now(),
         key: 0,
         caps_cancel: has_cap("cancel"),
         caps_zlib: has_cap("zlib"),

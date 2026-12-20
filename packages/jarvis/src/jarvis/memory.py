@@ -179,7 +179,9 @@ class Turn:
             str(m["content"])
             for m in self.work
             if m.get("role") == "user"
-            and str(m.get("content", "")).startswith((STEERED, NOTED, HEARD_STEERED))
+            and str(m.get("content", "")).startswith(
+                (STEERED, STEERED.replace("owner", "user"), NOTED, HEARD_STEERED)
+            )
         ]
         self.request = "\n".join([self.request, *steered])
         self.work = []
@@ -228,6 +230,8 @@ class Conversation:
     idle_s: float = 0.0
     turns: list[Turn] = field(default_factory=list[Turn])
     summary: str = ""
+    # Only a successful fold advances this worker-local boundary. Trimming does not.
+    folded_through: Turn | None = field(default=None, init=False, compare=False)
     summary_outside: bool = False  # the summary was written from turns that held outside text
     summary_private: bool = False  # ... and from turns that read the owner's files
     last: float = 0.0  # on the agent's clock; not kept across sessions
@@ -253,6 +257,7 @@ class Conversation:
         """Forget the whole conversation."""
         self.turns.clear()
         self.summary = ""
+        self.folded_through = None
         self.summary_outside = False
         self.summary_private = False
         self.views.clear()
@@ -353,6 +358,8 @@ class Conversation:
         self.summary_outside = self.summary_outside or any(turn.outside for turn in folded)
         self.summary_private = self.summary_private or any(turn.private for turn in folded)
         self.summary = summary.strip()
+        if folded:
+            self.folded_through = folded[-1]
         del self.turns[: len(folded)]
 
     def fitted_messages(self) -> list[dict[str, Any]]:
