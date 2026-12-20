@@ -994,7 +994,8 @@ does while replying (**Steer** to add to the reply by default, or **Queue** to s
 browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text.
 When a draft wraps, it fills the width above the buttons. Select the name and effort level below a wrapped draft, such as **Jarvis High**, to open **Chat options**. The **+** button on the left attaches
 an image when the model supports images. In an empty box, choose **Dictate** or **Start voice** on the right.
-When you type, Send takes their place. Both buttons return when the draft wraps. **Stop voice** stays available while listening. Press Enter or the Send key on the phone keyboard to send a message.
+While Jarvis replies, the round button shows a square for **Stop**.
+When you type, the button shows an arrow for **Send**. Both buttons return when the draft wraps. **Stop voice** stays available while listening. Press Enter or the Send key on the phone keyboard to send a message.
 Shift+Enter inserts a new line.
 
 If Jarvis Chat can’t connect, check your connection and choose **Try again**.

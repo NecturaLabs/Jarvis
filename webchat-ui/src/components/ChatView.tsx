@@ -177,10 +177,10 @@ export function ComposerAction({ busy, empty, label, onStop, onSend }: {
   if (!busy && empty) return null;
   const stop = busy && empty;
   return (
-    <Button variant={stop ? "destructive" : "default"} size="icon-touch"
+    <Button size="icon-touch"
       aria-label={stop ? "Stop reply" : label} title={stop ? "Stop reply (Esc)" : label}
       className="rounded-full" onClick={stop ? onStop : onSend}>
-      {stop ? <Square className="size-3.5 fill-current" aria-hidden="true" />
+      {stop ? <Square className="size-4 fill-current" aria-hidden="true" />
         : <ArrowUp className="size-5" aria-hidden="true" />}
     </Button>
   );
@@ -1127,7 +1127,7 @@ export function ChatView({
                         : "composer-control",
                     )}
                   >
-                    <Mic className="size-4" aria-hidden="true" />
+                    <Mic className="size-5" aria-hidden="true" />
                   </button>
                 ) : null}
                 {canMic && profile.hands_free && (!busy || handsFree) ? (

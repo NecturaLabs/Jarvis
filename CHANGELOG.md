@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- In Web, **Stop** uses the same round button as **Send**, with a solid square in place of the arrow.
+
 - Web shows thinking time beside the clock and token rate for today’s replies only.
   Durations of an hour or more now show hours. The expandable Thought row is gone. Fields and panels share neutral borders in both themes.
 

@@ -1528,7 +1528,6 @@ ol[aria-label="Messages"] {
   border: 5px solid transparent;
   background-clip: padding-box;
 }
-.composer-row button > svg { width: 1.25rem; height: 1.25rem; }
 .composer-row > textarea { align-self: center; flex-basis: 0; font-size: 1.0625rem; }
 .composer-row:not(:has(> .composer-control:enabled), [data-expanded]) { padding-inline-start: 0.75rem; }
 .composer-row[data-expanded] > textarea {

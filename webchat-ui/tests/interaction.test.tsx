@@ -62,5 +62,7 @@ test("the busy composer swaps one button between Stop and Send", async () => {
     expect(html).toContain(empty ? "Stop reply" : "Send message (queue)");
     expect(html).not.toContain(empty ? "Send message" : "Stop reply");
     expect(html).toContain(empty ? "lucide-square" : "lucide-arrow-up");
+    expect(html).toContain("bg-primary");
+    expect(html).not.toContain("bg-destructive");
   }
 });
