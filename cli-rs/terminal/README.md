@@ -1,6 +1,20 @@
 # Jarvis terminal
 
-Call `jarvis_terminal::run(initial, tx, rx)` on the thread that owns stdin and stdout. Run the core on a separate thread and send terminal events through `rx`. No other writer should print to the terminal during this call. The terminal stays in the normal screen buffer. It releases the current conversation to scrollback on exit. Dropping the core sender ends the interactive loop.
+Call `jarvis_terminal::run(initial, tx, rx)` on the thread that owns stdin and stdout. Run the core on a separate thread and send terminal events through `rx`. No other writer should print to the terminal during this call. Dropping the core sender ends the interactive loop.
+
+## Resizing and scrollback
+
+Interactive chat uses the terminal’s alternate screen to keep old chat rows
+out of scrollback when you shrink the window. Use Page Up or the mouse wheel
+to read earlier messages. On exit, Jarvis restores the shell and prints the
+current conversation once. If the terminal disables the alternate screen,
+resizing can still leave parts of the live display in scrollback.
+
+During a drag, tmux can delay size notifications by 250 ms. Jarvis checks the
+pane size with cursor reports until the pane settles. To check a resize fix,
+capture the pane **during** the drag and again after exit. Check the draft,
+the approval choices and the footer, then check that each reply appears once in
+the pane’s scrollback.
 
 ## Working in a small terminal
 
@@ -39,8 +53,8 @@ Pass a JSON object with `version`, `build`, `date`, `model`, `folder`, `effort`,
 - `slash_commands` accepts command strings, pairs of name and description, or objects with `name` and `description`. A missing or empty list uses the built-in commands. `/help`, `/steps`, `/config` and `/options` run locally. `/exit` sends `exit`. Other commands, including choices made in Config, go to the core as `submit`. Echo persisted settings in `status`. Bare `/rename` prompts for a name and submits `/rename <name>` only after confirmation. Esc or an empty name cancels. The title uses the first nonempty line and fits 40 terminal cells.
 - Permission values are `ask`, `auto_edit`, `plan`, `yolo`, `yolofr` and `read_only`. Read-only sessions cannot cycle. The core enforces every permission and expires grants. `shell_allowed` controls the session indicator.
 - `time_format` accepts `12h` or `24h`. `while_working` accepts `steer` or `queue`. `followups` is an alias. `voice` accepts a state string or boolean. `ptt_recording` turns on the recording indicator. `no_voice` disables dictation.
-- Set `trusted: false` before project trust is established. The plain reader waits for folder approval. The inline editor hides the header and composer during the initial review. If `trusted` changes back to `false`, chat stays open and `@` file suggestions stop. Send `status` with `trusted: true` on success, or end the session on denial. Once trusted, a typed `@` looks up names under the absolute `folder`, respecting project ignore rules. If the display path is abbreviated, provide an absolute path to enable completion.
-- Set `plain: true` or `screen_reader: true` for line-based prompts with speaker labels, numbered choices and no terminal art. Redirected streams, limited terminals such as `TERM=dumb`, consoles without VT support and terminals without a usable size or raw mode use the same reader. Redirected sessions decline approvals. The plain reader waits for an answer, error, exit or end-of-turn status after a request. It prints the final answer once. In the inline editor `NO_COLOR` disables colour. Selections and active tabs still use reverse video.
+- Set `trusted: false` before project trust is established. The plain reader waits for folder approval. The interactive editor hides the header and composer during the initial review. If `trusted` changes back to `false`, chat stays open and `@` file suggestions stop. Send `status` with `trusted: true` on success, or end the session on denial. Once trusted, a typed `@` looks up names under the absolute `folder`, respecting project ignore rules. If the display path is abbreviated, provide an absolute path to enable completion.
+- Set `plain: true` or `screen_reader: true` for line-based prompts with speaker labels, numbered choices and no terminal art. Redirected streams, limited terminals such as `TERM=dumb`, consoles without VT support and terminals without a usable size or raw mode use the same reader. Redirected sessions decline approvals. The plain reader waits for an answer, error, exit or end-of-turn status after a request. It prints the final answer once. In the interactive editor `NO_COLOR` disables colour. Selections and active tabs still use reverse video.
 - `branch`, `ci`, `tests`, `context_pct`, `spotify_linked`, `update` and `update_target` are optional. Only send a verified update target. The core owns all project, CI and account checks.
 - On Linux and Windows, the interactive loop samples system resources every two seconds. Linux reads CPU, memory and available DRM counters. WSL readings carry a `WSL` prefix. Windows reads CPU time and physical memory directly. When graphics counters are available, it groups clients by engine and shows the busiest engine, preferring the adapter with the most dedicated memory. It omits unavailable readings. Disable this with `monitor_resources: false` or supply `resources`. Its keys `cpu`, `gpu`, `ram` and `vram` take a percentage or an object with `percent`, `used_gb` and `total_gb`. These inputs work on other platforms too.
 

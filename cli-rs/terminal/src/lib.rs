@@ -1,4 +1,4 @@
-//! Native inline terminal for Jarvis. The caller owns the agent, tools and storage.
+//! Native interactive terminal for Jarvis. The caller owns the agent, tools and storage.
 //! See the crate README for the JSON messages accepted by `run`.
 #![forbid(unsafe_code)]
 
@@ -43,6 +43,7 @@ use crossterm::{
 };
 use serde_json::Value;
 use std::{
+    collections::VecDeque,
     env,
     io::{self, IsTerminal, Write},
     sync::mpsc::{Receiver, Sender, TryRecvError},
@@ -66,7 +67,7 @@ fn inline_terminal(initial: &Value, term: &str, vt: bool) -> bool {
 }
 
 /// Run one chat until either side exits. Owns stdin/stdout for the duration.
-/// Never opens an alternate screen or clears the terminal scrollback.
+/// Keep live rows on the alternate screen and append the transcript on return.
 ///
 /// # Errors
 /// Returns the first terminal or input error after restoring cooked mode.
@@ -92,7 +93,14 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
         );
     };
     let enhanced = cfg!(unix) && term != "linux" && !term.starts_with("vt");
-    let _guard = RestoreMode { enhanced };
+    let mut guard = RestoreMode {
+        enhanced,
+        live: true,
+    };
+    let mut pane = TmuxPane {
+        enabled: cfg!(unix) && env::var_os("TMUX").is_some() && env::var_os("TMUX_PANE").is_some(),
+        last_resize: None,
+    };
     let mut screen = Screen {
         anchor: cfg!(unix) && (term == "xterm-kitty" || env::var_os("TMUX").is_some()),
         kitty: term == "xterm-kitty",
@@ -121,7 +129,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
     let mut resized = false;
     let mut last = Instant::now();
     let mut measured = last;
-    let mut pending = None;
+    let mut pending = VecDeque::new();
     while !app.done {
         for _ in 0..256 {
             match rx.try_recv() {
@@ -162,22 +170,19 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             redraw = true;
         }
         redraw |= app.expire();
-        if app.fresh {
-            // Discard the remainder of the submission burst before an action can
-            // be selected. Never interpret a bracketed paste as a menu response.
-            pending = None;
-            while event::poll(Duration::ZERO)? {
-                if matches!(event::read()?, Event::Resize(..)) {
-                    resized = true;
-                }
-            }
-            app.fresh = false;
-        }
         // Some consoles coalesce or miss resize events, especially while
         // minimized. Ignore transient zero sizes and retry on the next sample.
-        if resized || app.panel.is_some() || measured.elapsed() >= Duration::from_millis(250) {
+        if resized {
+            pane.last_resize = Some(Instant::now());
+        }
+        if resized
+            || pane.tracking()
+            || app.panel.is_some()
+            || measured.elapsed() >= Duration::from_millis(250)
+        {
             measured = Instant::now();
-            if let Ok(size) = dimensions() {
+            if let Ok(size) = pane.measure(&mut out) {
+                pane.observed(measured, (w, h), size);
                 resized |= size != (w, h);
                 (w, h) = size;
             }
@@ -193,6 +198,17 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
         };
         if redraw || (app.busy.is_some() || app.panel.is_some()) && last.elapsed() >= tick {
             let next = app.frame(w, h);
+            if app.fresh || resized {
+                // A cursor report can queue input before the review is visible.
+                // Check the whole burst after measuring and laying out the grid.
+                if collect_input(&mut pending, app.fresh, app.approval(), || {
+                    event::poll(Duration::ZERO)?.then(event::read).transpose()
+                })? {
+                    resized = true;
+                    continue;
+                }
+                app.fresh = false;
+            }
             let invalidate = resized && (current.width, current.rows.len()) == (w, h);
             screen.paint(&mut out, (!invalidate).then_some(&current), &next)?;
             if let Some(id) = disclosure.take() {
@@ -203,9 +219,15 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             redraw = false;
             last = Instant::now();
         }
-        let delay = if app.busy.is_some() { 16 } else { 60 };
-        if pending.is_some() || event::poll(Duration::from_millis(delay))? {
-            let input = match pending.take() {
+        let delay = if pane.tracking() {
+            10
+        } else if app.busy.is_some() {
+            16
+        } else {
+            60
+        };
+        if !pending.is_empty() || event::poll(Duration::from_millis(delay))? {
+            let input = match pending.pop_front() {
                 Some(event) => event,
                 None => event::read()?,
             };
@@ -213,39 +235,17 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             // coordinates from a different terminal size.
             if matches!(input, Event::Mouse(_) | Event::Key(_))
                 && (app.approval() || matches!(input, Event::Mouse(_)))
-                && dimensions().is_ok_and(|d| d != (w, h))
+                && pane.measure(&mut out).is_ok_and(|d| d != (w, h))
             {
                 resized = true;
-                if !matches!(input, Event::Mouse(_)) {
-                    pending = Some(input);
-                }
+                pending.push_front(input);
                 continue;
             }
             match input {
                 Event::Key(key) => app.key(key, w, current.history.len()),
                 Event::Paste(s) => app.paste(&s),
                 Event::Mouse(mouse) => app.mouse(mouse, &current),
-                Event::Resize(..) => {
-                    resized = true;
-                    while event::poll(Duration::ZERO)? {
-                        match event::read()? {
-                            Event::Resize(..) => {}
-                            Event::Mouse(mouse)
-                                if !matches!(
-                                    mouse.kind,
-                                    event::MouseEventKind::ScrollUp
-                                        | event::MouseEventKind::ScrollDown
-                                ) =>
-                            {
-                                break;
-                            }
-                            other => {
-                                pending = Some(other);
-                                break;
-                            }
-                        }
-                    }
-                }
+                Event::Resize(..) => resized = true,
                 _ => continue,
             }
             redraw = true;
@@ -254,8 +254,49 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
     if app.busy.is_some() {
         app.history.interrupt();
     }
-    let (w, h) = dimensions().unwrap_or((w, h));
-    screen.finish(&mut out, &mut app, w, h)
+    let (w, h) = pane.measure(&mut out).unwrap_or((w, h));
+    screen.leave(&mut out, h)?;
+    guard.live = false;
+    screen.transcript(&mut out, &mut app, w)
+}
+
+fn collect_input(
+    pending: &mut VecDeque<Event>,
+    fresh: bool,
+    approval: bool,
+    mut next: impl FnMut() -> io::Result<Option<Event>>,
+) -> io::Result<bool> {
+    let mut resized = false;
+    while let Some(input) = next()? {
+        if matches!(input, Event::Resize(..)) {
+            resized = true;
+        } else {
+            pending.push_back(input);
+        }
+    }
+    if fresh {
+        pending.clear();
+    } else {
+        pending.retain(|event| after_resize(event, approval));
+    }
+    Ok(resized)
+}
+
+// Never reinterpret a click or a review confirmation on the new grid.
+// Wheel and draft input do not select actions by screen position.
+fn after_resize(input: &Event, approval: bool) -> bool {
+    match input {
+        Event::Mouse(mouse)
+            if !matches!(
+                mouse.kind,
+                event::MouseEventKind::ScrollUp | event::MouseEventKind::ScrollDown
+            ) =>
+        {
+            false
+        }
+        Event::Key(key) if approval && key.code == event::KeyCode::Enter => false,
+        _ => true,
+    }
 }
 
 /// Width available for human-readable command help. Pipes retain the reference layout.
@@ -270,8 +311,60 @@ pub fn output_width() -> Option<usize> {
         .or_else(|| dimensions().ok().map(|d| d.0))
 }
 
+// tmux batches PTY resizes for 250 ms, but its cursor reports use the
+// current pane grid immediately. Probe only during a resize burst.
+struct TmuxPane {
+    enabled: bool,
+    last_resize: Option<Instant>,
+}
+
+impl TmuxPane {
+    fn tracking(&self) -> bool {
+        self.tracking_at(Instant::now())
+    }
+
+    fn tracking_at(&self, now: Instant) -> bool {
+        self.enabled
+            && self
+                .last_resize
+                .is_some_and(|t| now.duration_since(t) < Duration::from_millis(300))
+    }
+
+    fn observed(&mut self, now: Instant, old: (usize, usize), new: (usize, usize)) {
+        if old != new {
+            self.last_resize = Some(now);
+        }
+    }
+
+    fn measure(&mut self, out: &mut impl Write) -> io::Result<(usize, usize)> {
+        if !self.tracking() {
+            return dimensions();
+        }
+        // CUP clamps the hidden cursor to the bottom right. Use crossterm's
+        // event reader so queued keys and pastes stay with the application.
+        out.write_all(b"\x1b[9999;9999H")?;
+        out.flush()?;
+        let report = crossterm::cursor::position();
+        out.write_all(b"\x1b[H")?;
+        out.flush()?;
+        if let Ok((x, y)) = report
+            && x < 4096
+            && y < 2048
+        {
+            return grid_size(x + 1, y + 1);
+        }
+        // A nested or unsupported terminal may ignore position requests.
+        self.enabled = false;
+        dimensions()
+    }
+}
+
 fn dimensions() -> io::Result<(usize, usize)> {
     let (cols, rows) = terminal::size()?;
+    grid_size(cols, rows)
+}
+
+fn grid_size(cols: u16, rows: u16) -> io::Result<(usize, usize)> {
     if cols == 0 || rows == 0 {
         return Err(io::Error::other("Terminal size unavailable"));
     }
@@ -287,6 +380,7 @@ fn dimensions() -> io::Result<(usize, usize)> {
 
 struct RestoreMode {
     enhanced: bool,
+    live: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -310,6 +404,10 @@ const CLEAR_VIEW: &[u8] = b"\x1b[1;1H\x1b[J";
 
 impl Screen {
     fn start(&mut self, out: &mut impl Write, h: usize) -> io::Result<()> {
+        // A terminal can move rows into scrollback before reporting a shrink.
+        // Isolate the first frame too. Keep the initial line feeds for terminals
+        // that ignore the alternate screen request and need space above the grid.
+        out.write_all(b"\x1b[?1049h")?;
         queue!(
             out,
             Hide,
@@ -399,7 +497,7 @@ impl Screen {
         out.flush()
     }
 
-    fn finish(&self, out: &mut impl Write, app: &mut App, w: usize, h: usize) -> io::Result<()> {
+    fn leave(&self, out: &mut impl Write, h: usize) -> io::Result<()> {
         // tmux saves a whole display erased from home into scrollback.
         // Erase owned rows individually before committing the transcript.
         if self.anchor {
@@ -410,7 +508,10 @@ impl Screen {
         } else {
             out.write_all(CLEAR_VIEW)?;
         }
-        out.write_all(b"\x1b[?7h")?;
+        restore_screen(out, self.enhanced)
+    }
+
+    fn transcript(&self, out: &mut impl Write, app: &mut App, w: usize) -> io::Result<()> {
         for row in app.history.permanent(w, field(&app.data, "time_format")) {
             draw(out, row, self.color, self.palette, false)?;
             out.write_all(b"\r\n")?;
@@ -419,21 +520,25 @@ impl Screen {
     }
 }
 
+fn restore_screen(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
+    if enhanced {
+        queue!(out, PopKeyboardEnhancementFlags)?;
+        out.write_all(b"\x1b[?2026l")?;
+    }
+    out.write_all(b"\x1b[0m")?;
+    queue!(out, EnableLineWrap, DisableMouseCapture, Show)?;
+    out.write_all(b"\x1b[?1049l")?;
+    out.flush()
+}
+
 impl Drop for RestoreMode {
     fn drop(&mut self) {
         let mut out = io::stdout().lock();
-        if self.enhanced {
-            let _ = queue!(out, PopKeyboardEnhancementFlags);
-            let _ = out.write_all(b"\x1b[?2026l");
+        if self.live {
+            let _ = restore_screen(&mut out, self.enhanced);
         }
-        let _ = out.write_all(b"\x1b[0m");
-        let _ = queue!(
-            out,
-            EnableLineWrap,
-            DisableBracketedPaste,
-            DisableMouseCapture,
-            Show
-        );
+        // Keep pasted input framed until the transcript has finished writing.
+        let _ = queue!(out, DisableBracketedPaste);
         let _ = out.flush();
         let _ = terminal::disable_raw_mode();
     }

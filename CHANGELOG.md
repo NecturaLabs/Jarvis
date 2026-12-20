@@ -33,6 +33,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The Rust CLI redraws chat as you resize a tmux pane. It uses the alternate
+  screen to keep redraws out of terminal scrollback. On exit, it restores
+  the shell and prints the conversation once.
+
 - The Rust CLI keeps approval choices, settings and drafts visible in short
   terminals. Replies reflow as you resize. Ctrl+O expands grouped file reads.
   The footer and `/context` use the same estimate, and completed replies
