@@ -32,7 +32,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   Unlimited T0 windows show a standard empty bar when space permits.
 - On Linux, Send now can keep an isolated, preauthorized Python unit test
   running. Stop it separately in the terminal. A changed project leaves
-  the result unverified.
+  the result unverified. Set `background_checks = false` under `[client]`
+  to keep every check in the foreground.
 - Local actions release audit, trust and recovery locks as soon as each write
   finishes. Starting another process no longer prolongs those locks.
 - Terminal, one-shot and editor sessions distinguish search, listing and file cursors.

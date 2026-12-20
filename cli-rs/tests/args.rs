@@ -218,3 +218,22 @@ fn editing_config_retains_nested_sections_quotes_and_unterminated_comments() {
         );
     }
 }
+
+#[test]
+fn background_check_switch_is_a_valid_boolean_client_setting() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config/jarvis/config.toml");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    for choice in ["true", "false"] {
+        fs::write(&config, format!("[client]\nbackground_checks = {choice}\n")).unwrap();
+        invoke(home.path(), &["server"], 0);
+    }
+    fs::write(&config, "[client]\nbackground_checks = 'false'\n").unwrap();
+    let error = invoke(home.path(), &["server"], 1);
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("client.background_checks")
+    );
+}

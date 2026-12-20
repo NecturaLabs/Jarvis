@@ -1975,3 +1975,13 @@ fn check_name_never_bypasses_a_permission_prompt() -> Result<()> {
     assert!(!chat.events.try_iter().any(|e| e["transferable"] == true));
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn disabling_background_checks_keeps_the_supervisor_out_of_the_dispatch_path() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.p.settings = "[client]\nbackground_checks = false".parse()?;
+    jobs::install(&chat.ui, &mut chat.rt);
+    assert!(chat.rt.local.supervisor.is_none());
+    Ok(())
+}
