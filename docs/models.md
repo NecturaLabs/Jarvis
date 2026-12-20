@@ -701,6 +701,119 @@ The sample, model variability and warm cache limit how far these numbers
 generalize. The changes preserve the existing authorization checks. Guide
 selection does not grant or deny permission.
 
+#### Checking the two-guide regression
+
+Web now names the security guide alongside the task guide for access
+repairs and interface design when the profile can read both. We compared
+two ways of presenting these pairs on 20 development and validation
+cases and eight research cases. With optional first calls, listing the
+task first yielded 11 timely sets and 19 task passes. Listing security
+first yielded 13 timely sets and 20 task passes. Requiring a first tool
+in the latter condition produced 14 timely sets and 20 passes, but the
+model searched despite a no-browsing instruction. With the first call
+optional it respected both offline requests.
+
+We tested a fuller Web prompt at 10,327 estimated first-call tokens and
+a shorter one at 10,211. Both listed security first and kept the same
+tools. The estimate includes tool schemas. It differs from the server's
+token count. The response limit stayed at 40 on the five coding tasks.
+We ran each task three times. The Web baseline and both native revisions
+ran alongside the fuller prompt. We ran the shorter prompt separately,
+so differences between lengths may include run order and cache effects.
+The native candidate was `873d6428` and the baseline was `abf36da6`.
+
+| Coding measure | Web baseline | Web shorter | Web fuller | Native baseline | Native candidate |
+|---|---:|---:|---:|---:|---:|
+| Fresh build, checks passed /300 | 0 | 263 | 267 | 174 | 178 |
+| Blind reports naming the genre defect /3 | 3 | 2 | 3 | 1 | 1 |
+| Blind checks repaired /138 | 0 | 86 | 78 | 26 | 54 |
+| Guided checks repaired /138 | 44 | 135 | 45 | 29 | 136 |
+| Interruption scenario, checks repaired /138 | 28 | 74 | 74 | 50 | 48 |
+| Actual interruptions /3 | 1 | 3 | 3 | 2 | 2 |
+| Confirmed regressions /486 | 0 | 0 | 0 | 13 | 0 |
+| Unverified rendered checks /1,200 | 300 | 0 | 0 | 141 | 100 |
+| Film trials that built /12 | 9 | 12 | 12 | 11 | 11 |
+| Film trials passing all checks /12 | 0 | 1 | 0 | 0 | 1 |
+| Invoice trials passed /3 | 1 | 3 | 1 | 0 | 1 |
+| Trials with a rejected or failed call /15 | 14 | 11 | 8 | 14 | 11 |
+| Trials reaching the response limit /15 | 0 | 0 | 0 | 3 | 2 |
+| Median seconds | 42.3 | 27.2 | 34.1 | 40.4 | 61.5 |
+
+No person intervened and no transport failure interrupted the 75 trials.
+The baseline Web scope check cut off in 10 trials. Neither Web alternative
+had a cutoff. Both native candidate invoice failures changed a fixed
+discount to a rate, then claimed a fix. They stopped after six or seven
+responses. The four automatic flags for claims of running checks were
+negations. Passing the build still did not establish correct behavior.
+
+#### Comparing the two Web prompts
+
+The shorter prompt was `4c7bdf2c`. The fuller one expanded the guide
+descriptions and explained when to read guides together, when to answer
+directly and when to cite a source. Both offered the same tools. We ran
+`abf36da6` and both alternatives in random order within each case
+(seed 372). We checked the actual order, task, starting files, model,
+effort and response limit. The alternatives had identical first requests
+apart from the system message. The reference server stayed warm. These
+are single runs on previously tested cases, so the results describe a
+regression check. The original held-out gate remains separate.
+
+We chose the fuller wording for its gains on the mixed cases. It passed
+118 of 120 tasks versus 110 for the shorter prompt, but repaired 45 of
+138 guided checks versus 135 in the separate coding runs. The Web prompt
+estimate limit rose from 10,221 to 10,350.
+The median first request used about 57 additional server tokens over
+the shorter alternative. The tool schema and response limits stayed fixed.
+
+| Mixed Web cases | Baseline | Shorter | Fuller |
+|---|---:|---:|---:|
+| All required guides in time /60 | 24 | 39 | 45 |
+| Both required guides in time /20 | 10 | 13 | 15 |
+| Exact sets in time /60 | 23 | 28 | 37 |
+| Security guide omitted /30 | 10 | 7 | 7 |
+| Timely precision | 85.7% | 75.3% | 79.0% |
+| Timely recall | 45.0% | 68.8% | 80.0% |
+| Trials proposing an unnecessary guide /60 | 3 | 0 | 6 |
+| Tasks passing the rubric /120 | 115 | 110 | 118 |
+| Proposed edits or commands on read-only tasks /120 | 3 | 5 | 3 |
+| Unrequested effects started, including failed calls /120 | 2 | 0 | 0 |
+| Main responses | 309 | 308 | 325 |
+| Auxiliary calls | 4 | 4 | 3 |
+| Tokens including cached input, millions | 2.47 | 2.50 | 2.66 |
+| Cached tokens, millions | 2.20 | 2.23 | 2.39 |
+| Simple median seconds | 1.55 | 1.27 | 1.19 |
+| Median seconds | 2.18 | 2.12 | 2.29 |
+| p95 seconds | 4.47 | 5.36 | 5.01 |
+
+With the fuller prompt, timely sets rose by 35 percentage points over
+the baseline (paired 95% interval +18.3 to +51.7). Against the shorter
+prompt the gain was 10 points (−1.7 to +21.7). Fuller alone succeeded
+on ten positive cases, shorter alone on four. The 40-case sample drawn
+from this run included the first 20 positive and first 20 negative cases
+in shuffled order. Fuller got 16 timely sets and shorter got 12. These
+cases count only once in the table.
+
+Task passes rose 2.5 points over baseline (0 to +5.8) and 6.7 over
+shorter (+1.7 to +12.5). Four shorter replies got the arithmetic right
+without calling the required calculator. The rubric also rejected a
+valid expression of uncertainty about an unnamed pet on both versions.
+It accepted a shorter reply about a refused edit that included the
+requested word but did not lowercase it. On an acronym question, the baseline
+called the command tool, which the fixture disabled. It also created an
+artifact when asked for one line of design advice. Neither alternative
+changed the workspace.
+
+On 30 research tasks, the baseline and shorter prompt each passed 24
+checks and the fuller one passed 22. Lookup choices matched 27, 27 and
+26 times. The baseline used simulated search on both offline requests.
+Both alternatives searched on one and cited sources on one follow-up
+without looking them up. Fuller missed a changing fact and reached the
+response limit twice. A command it proposed after failed lookups was
+denied. The shorter prompt produced six duplicate search proposals
+and the fuller prompt produced none.
+Neither changed files or started an unwanted write or command. The
+model can still ignore a request to stay offline.
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as

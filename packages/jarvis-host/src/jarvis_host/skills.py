@@ -375,15 +375,15 @@ def doctor_notes(folder: Path | None = None) -> list[str]:
 
 
 _WEB_PURPOSES = {
-    "coding-workspace": "Diagnose, review, build, repair or test code.",
+    "coding-workspace": "Diagnose, review, build, repair or test workspace code.",
     "security-guidance": (
         "Also read for code handling access, secrets, untrusted input, file I/O or "
         "network requests. Editing a file alone does not qualify."
     ),
-    "frontend-design": "Design or redesign UI. Skip focused repairs.",
-    "rendered-ui": "Test live UI, controls and keyboard behavior.",
-    "files": "Workspace documents outside coding tasks.",
-    "web-research": "Research across sources with citations.",
+    "frontend-design": "Design a new interface or redesign one. Skip for a focused bug fix.",
+    "rendered-ui": "Verify a rendered interface, its controls or keyboard behavior.",
+    "files": "Find, read or edit workspace documents outside coding tasks.",
+    "web-research": "Investigate a question across sources and cite the evidence.",
 }
 
 
@@ -413,14 +413,16 @@ def web_section(skills: tuple[Skill, ...]) -> str:
     return "\n".join(
         [
             (
-                "- Before inspection, advice or work, batch ALL relevant read_skill calls "
-                "alone. Wait for all parts. Include plans and reviews."
+                "- Before answering, planning or inspecting, call read_skill for each relevant "
+                "topic. If two apply, send two read_skill calls together and nothing else. "
+                "Wait for all parts. This includes short explanations, designs, read-only "
+                "reviews and advice."
             ),
             *pairs,
             routes,
             (
-                "- Skills: skip for ordinary facts and math. Inspect first only to choose. "
-                "Reassess on discovery or steering. Reread lost parts."
+                "- Skills: inspect first only when needed to choose. Reassess after discovery or "
+                "steering. Reread missing parts. Skip guides for ordinary facts and calculations."
             ),
         ]
     )

@@ -272,7 +272,9 @@ guide page, the worker allows one reread of that page. A guide can never
 authorize a tool. When the profile offers both guides, the prompt pairs
 security guidance with interface design for sign-in screens and with
 coding guidance for access-control repairs. Both reads can run together
-before the model plans, inspects or answers.
+before the model plans, inspects or answers. The same guidance applies
+to short explanations and read-only reviews. The prompt tells Jarvis
+to skip guides for ordinary facts and calculations.
 
 When a proposed edit would duplicate the surrounding file, Jarvis can
 retry with just the replacement text. A correction to one file leaves

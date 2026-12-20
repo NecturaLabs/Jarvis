@@ -3655,3 +3655,14 @@ def test_web_prompt_shows_both_eligible_security_pairs_before_a_direct_reply() -
         pair = f"read_skill security-guidance AND read_skill {topic}"
         assert pair in prompt
         assert prompt.index(pair) < prompt.index("Use no_action for plain answers")
+
+
+def test_web_prompt_explains_when_to_read_together_and_when_to_skip() -> None:
+    calls: list[dict[str, Any]] = []
+    worker.answer(_model(calls), [], "Review the project.", lambda _: None, workspace_shell=True)
+    prompt = _system(calls[0])
+    assert "send two read_skill calls together and nothing else" in prompt
+    assert "short explanations, designs, read-only reviews and advice" in prompt
+    assert "Skip guides for ordinary facts and calculations" in prompt
+    assert "explicit source requests, including follow-ups" in prompt
+    assert "Cite only sources read this turn" in prompt

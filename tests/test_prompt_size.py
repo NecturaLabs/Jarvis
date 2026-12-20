@@ -192,7 +192,8 @@ def test_web_measurement_uses_each_workers_actual_request(
     assert 0 < coding["tools"] <= 8000
     assert 0 < normal["tools"] <= 8000
     # Synthetic default Web worker with the full catalogue. Keep details on demand.
-    assert normal["first_call"] <= 10221
+    # Allow the paired guide examples and explicit exclusions measured in docs/models.md.
+    assert normal["first_call"] <= 10350
     assert coding["first_call"] == normal["first_call"]
 
 
