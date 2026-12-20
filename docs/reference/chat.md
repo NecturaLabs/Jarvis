@@ -39,6 +39,14 @@ Open `/status` for the full details. Shift+Tab changes permissions.
 Recording and exit hints take priority in narrow terminals. The interactive client scrolls
 the launch line into native history. Pipes and one-shot commands keep the shell in place.
 
+File reads, searches and directory listings have separate continuation revisions.
+Keep the same operation, path and search query when continuing a page. A mismatched
+cursor can also mean the arguments differ. Three consecutive batches without new
+inspection results lead to a report of what Jarvis learned and what it could not check.
+New pages, changed files and guide text count as progress. A new direction can reopen
+reads while an earlier refusal stays in force. Editor receipts include the source
+number for a cited read and keep the file body private.
+
 ## While Jarvis replies
 
 Enter steers the current turn by default. Pick **Enter while working** in

@@ -417,3 +417,23 @@ fn blocked_searches_stop_without_blocking_independent_work() {
     turn.steered();
     assert!(!turn.offered("web_search"));
 }
+
+#[test]
+fn inspection_progress_tracks_pages_revisions_and_direction_but_keeps_denials() {
+    let mut turn = Turn::default();
+    let args = json!({"path":"demo"});
+    let mut page = json!({"ok":true,"path":"demo","text":"same","next_offset":4,"revision":"a"});
+    assert!(turn.new_call("read_file", &args));
+    assert!(!turn.stagnant("read_file", &page));
+    assert!(turn.stagnant("read_file", &page));
+    page["next_offset"] = json!(8);
+    assert!(!turn.stagnant("read_file", &page));
+    page["revision"] = json!("b");
+    assert!(!turn.stagnant("read_file", &page));
+    assert!(!turn.stagnant("read_guide", &json!({"ok":true})));
+    turn.denied = true;
+    turn.steered();
+    assert!(turn.new_call("read_file", &args));
+    assert!(!turn.stagnant("read_file", &page));
+    assert!(!turn.offered("write_file"));
+}

@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Terminal, one-shot and editor sessions distinguish search, listing and file cursors.
+  Three inspection batches without new evidence now lead to a report of findings and gaps.
+  Editor read receipts show the same source numbers as the answer.
+
 - Send now prioritizes one queued message. Stop advances the queue after cancellation.
   You can queue a focused compaction or interrupt the current turn to compact first.
   A late summary cannot overwrite a changed Web chat.

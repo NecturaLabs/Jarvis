@@ -291,6 +291,12 @@ impl Local {
             self.forget_pages(&path);
         }
     }
+    /// New direction or lost context permits rereading, never replaying effects.
+    pub fn revisit_inspections(&mut self) {
+        for key in self.turn.pages.drain().flat_map(|(_, keys)| keys) {
+            self.turn.seen.remove(&key);
+        }
+    }
     fn forget_pages(&mut self, path: &std::path::Path) {
         if let Some(pages) = self.turn.pages.remove(path) {
             for key in pages {

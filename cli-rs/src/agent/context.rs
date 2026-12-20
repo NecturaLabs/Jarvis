@@ -391,7 +391,7 @@ pub(super) fn has_calls(msg: &Value) -> bool {
 
 #[derive(Default)]
 pub(super) struct Window {
-    through: usize,
+    pub(super) through: usize,
     attempted: usize,
     failed: bool,
     summary: String,

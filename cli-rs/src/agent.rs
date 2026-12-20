@@ -342,7 +342,7 @@ impl Runtime {
             "\nFormat clock times in 12-hour syntax with AM/PM (for example, 2:30 PM) unless the user asks otherwise."
         };
         out.push_str(clock_rule);
-        if self.channel == "interactive" {
+        if matches!(self.channel, "interactive" | "editor") {
             out.push_str("\nCite file and page reads with the [S-number] label from this turn.");
         }
         let recovery = self.local.recovery();
@@ -543,6 +543,7 @@ impl Runtime {
                 self.local.user_words(&steer);
                 intent_words.push_str(&format!("\n{steer}"));
                 state.steered();
+                self.local.revisit_inspections();
                 request.push_str(&format!("\n{steer}"));
                 messages.push(json!({"role":"user","content":steer}));
             }
@@ -563,6 +564,7 @@ impl Runtime {
                 schemas.clear();
             }
             let rehydration = state.rehydration(&self.conv);
+            let through = window.through;
             let body = window.request(
                 self,
                 &messages,
@@ -572,6 +574,10 @@ impl Runtime {
                 cancel,
                 ui,
             )?;
+            if window.through != through {
+                state.revisit();
+                self.local.revisit_inspections();
+            }
             state.visible_guides(&body["messages"]);
             let request_timeout = self
                 .p
@@ -620,6 +626,7 @@ impl Runtime {
                     self.local.user_words(&steer);
                     intent_words.push_str(&format!("\n{steer}"));
                     state.steered();
+                    self.local.revisit_inspections();
                     request.push_str(&format!("\n{steer}"));
                     messages.push(json!({"role":"user","content":steer}));
                 }
@@ -857,20 +864,7 @@ impl Runtime {
                 if fresh {
                     state.file_revision(&self.local, name, &args, &result);
                 }
-                rejected_batch &= result["started"] != true
-                    && result["dispatched"] != true
-                    && result["uncertain"] != true
-                    && result["ok"] != true
-                    && matches!(
-                        result["reason"].as_str(),
-                        Some(
-                            "duplicate"
-                                | "repeated"
-                                | "invalid_arguments"
-                                | "invalid_tasks"
-                                | "invalid"
-                        )
-                    );
+                rejected_batch &= state.stagnant(name, &result);
                 guard.observe(name, &args, &result);
                 let ok = result["ok"] == true;
                 if ok && tools::lookup(name).is_some_and(|s| s["effect"] == true) {
@@ -892,12 +886,14 @@ impl Runtime {
                         None
                     };
                 let mut content = raw_text.chars().take(20000).collect::<String>();
+                let mut source = None;
                 if matches!(name, "read_file" | "web_read" | "reddit_read")
                     && ok
                     && result["snippets_only"] != true
                 {
                     self.sources
                         .push(storage::redacted(&content).chars().take(8192).collect());
+                    source = Some(self.sources.len());
                     content = format!("[S{}] {content}", self.sources.len());
                 }
                 if !matches!(name, "use_tools" | "todo_write" | "no_action" | "calculate") {
@@ -944,7 +940,7 @@ impl Runtime {
                 }
                 let interrupted = self.channel == "interactive" && cancel.load(Ordering::Acquire);
                 if self.channel != "interactive" {
-                    ui.emit(json!({"type":"tool","id":uid,"name":name,"exit_code":result["exit_code"],"reason":result["reason"],"text":format!("{} {name}",if ok{"✓"}else{"×"}),"detail":storage::redacted(&content),"ok":ok}));
+                    ui.emit(json!({"type":"tool","id":uid,"name":name,"source":source,"exit_code":result["exit_code"],"reason":result["reason"],"text":format!("{} {name}",if ok{"✓"}else{"×"}),"detail":storage::redacted(&content),"ok":ok}));
                 } else if !interrupted || display_outcome(&receipt) != "cancelled" {
                     ui.emit(tool_event(uid, &args, &result, &receipt));
                 }
@@ -966,7 +962,7 @@ impl Runtime {
                 0
             };
             if state.report_only() {
-                messages.push(json!({"role":"user","content":"Repeated tool calls were invalid or duplicates. Stop retrying. Answer the request from available evidence and state any unresolved work."}));
+                messages.push(json!({"role":"user","content":"Three tool batches supplied no new evidence. Stop retrying. Answer the request from available evidence and state any unresolved work."}));
             }
             if let Some(reply) = &state.stop {
                 return self.finish(&request, reply, &messages[begin..], &state);
@@ -1445,6 +1441,8 @@ struct Turn {
     stop: Option<String>,
     inspection_only: bool,
     rejected_batches: u8,
+    evidence: HashSet<String>,
+    inspection_keys: HashSet<String>,
     searches: SearchLimits,
 }
 
@@ -1499,6 +1497,11 @@ impl Turn {
         match name {
             "no_action" => true,
             "read_guide" => self.seen.insert(Self::guide_key(args)),
+            "list_files" | "search_files" | "read_file" => {
+                let key = digest(&format!("{name}:{args}"));
+                self.inspection_keys.insert(key.clone());
+                self.seen.insert(key)
+            }
             _ => self.seen.insert(digest(&format!("{name}:{args}"))),
         }
     }
@@ -1606,8 +1609,48 @@ impl Turn {
     fn report_only(&self) -> bool {
         self.rejected_batches >= 3
     }
-    fn steered(&mut self) {
+    fn revisit(&mut self) {
         self.rejected_batches = 0;
+        self.evidence.clear();
+        for key in self.inspection_keys.drain() {
+            self.seen.remove(&key);
+        }
+    }
+    fn stagnant(&mut self, name: &str, result: &Value) -> bool {
+        if matches!(name, "list_files" | "search_files" | "read_file") {
+            if result["ok"] != true {
+                return true;
+            }
+            // Different searches may deliver exactly the same observations.
+            // Cursor hashes bind the query itself, so compare delivered rows.
+            let key = json!([
+                name,
+                result["path"],
+                result["entries"],
+                result["text"],
+                result["next_offset"],
+                if name == "read_file" {
+                    &result["revision"]
+                } else {
+                    &Value::Null
+                }
+            ]);
+            return !self.evidence.insert(digest(&key.to_string()));
+        }
+        if result["ok"] == true && matches!(name, "write_file" | "run_command") {
+            self.evidence.clear();
+        }
+        result["started"] != true
+            && result["dispatched"] != true
+            && result["uncertain"] != true
+            && result["ok"] != true
+            && matches!(
+                result["reason"].as_str(),
+                Some("duplicate" | "repeated" | "invalid_arguments" | "invalid_tasks" | "invalid")
+            )
+    }
+    fn steered(&mut self) {
+        self.revisit();
         self.searches = SearchLimits::default();
         self.edit_requested = None;
     }

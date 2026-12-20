@@ -557,7 +557,8 @@ fn batches_disallow_using_a_read_from_the_same_model_message() {
         "read_required"
     );
     l.begin_message();
-    assert_eq!(call(&mut l, "write_file", edit())["ok"], true);
+    let receipt = call(&mut l, "write_file", edit());
+    assert_eq!(receipt["ok"], true, "{receipt}");
 }
 
 #[test]
@@ -1428,4 +1429,29 @@ fn reviewed_simple_file_command_rechecks_the_operand_before_dispatch() {
     assert!(!f.root.join("copy/draft").exists());
     assert_eq!(result["reason"], "stale", "{result}");
     assert_eq!(result["tool_outcome"]["started"], false);
+}
+
+#[test]
+fn cursors_are_scoped_even_for_empty_pages() {
+    let f = Fixture::new();
+    let mut local = f.local("ask", false);
+    let search = call(&mut local, "search_files", json!({"query":"absent"}));
+    assert!(search["note"].as_str().unwrap().contains("search_files"));
+    let listing = call(&mut local, "list_files", json!({}));
+    assert!(listing["note"].as_str().unwrap().contains("list_files"));
+    assert_ne!(search["revision"], listing["revision"]);
+    let invalid = call(
+        &mut local,
+        "list_files",
+        json!({"revision":search["revision"]}),
+    );
+    assert_eq!(invalid["category"], "stale");
+    let message = invalid["model_text"].as_str().unwrap();
+    assert!(message.contains("list_files") && !message.contains("changed"));
+    let mismatch = call(
+        &mut local,
+        "search_files",
+        json!({"query":"other","revision":search["revision"]}),
+    );
+    assert_eq!(mismatch["category"], "stale");
 }

@@ -2077,3 +2077,23 @@ fn a_personal_preference_is_not_a_project_file_request() {
             .contains("Personal preferences")
     );
 }
+
+#[test]
+fn unrelated_empty_searches_end_in_a_checked_report() {
+    let (_tmp, mut command, socket) = fixture();
+    let mut replies: Vec<_> = ["alpha", "beta", "gamma", "delta"]
+        .into_iter()
+        .map(|q| call("search_files", json!({"query":q})))
+        .collect();
+    replies.push(json!({"role":"assistant","content":"I found no matching files."}));
+    let server = serve(socket, replies);
+    let output = command
+        .args(["--agent", "--read-only", "-p", "Inspect for matches."])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 5);
+    assert!(requests[3]["tools"].is_array());
+    assert!(requests[4]["tools"].is_null());
+}
