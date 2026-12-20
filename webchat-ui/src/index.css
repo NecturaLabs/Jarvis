@@ -1462,6 +1462,13 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
 @media (max-width: 767px) {
   aside .mobile-nav-bar { flex: none; padding: 0; background: transparent; border: 0; }
   aside .mobile-nav-btn { flex-direction: column !important; min-height: 44px !important; }
+  /* A shorter trailing corner also distinguishes the prompt without relying on hue. */
+  .bg-user-bubble {
+    background-color: light-dark(#e2efff, #103f5c);
+    border-color: transparent;
+    border-bottom-right-radius: 0.4375rem;
+  }
+  :root[data-contrast="high"] .bg-user-bubble { border-color: var(--user-bubble-border); }
   .composer-field {
     padding: 3px;
     border-radius: 1.5rem;
@@ -1481,7 +1488,21 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
     background-clip: padding-box;
   }
   .composer-row button > svg { width: 1.25rem; height: 1.25rem; }
-  .composer-row .draft-effort { display: none; }
+  .composer-row .draft-effort { display: none; position: relative; }
+  /* The effort label shares the field. Underline it when focus returns from Chat options. */
+  :root .composer-row .draft-effort:focus-visible { outline: none !important; }
+  .draft-effort:focus-visible::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0.25rem;
+    bottom: 0.25rem;
+    height: 2px;
+    background: currentColor;
+  }
+  :root[data-contrast="high"] .draft-effort:focus-visible::before { height: 3px; }
+  @media (forced-colors: active) {
+    .draft-effort:focus-visible::before { background: Highlight; forced-color-adjust: none; }
+  }
   .composer-row[data-expanded] .draft-effort { display: flex; flex: 1 1 0; max-inline-size: max-content; }
   .draft-effort:active { background: var(--active); }
   .composer-row:not([data-expanded]) .draft-mic { display: none; }
