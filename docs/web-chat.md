@@ -699,9 +699,9 @@ at p90). With noise turned down, measured 2026-12-11 on twelve readings of 3 to 
 When the model can read pictures, testers can attach images to a message (the attach button,
 paste, drag and drop, or /image): PNG, JPEG, WebP, GIF or BMP, up to 10 MB and 24 million pixels
 each, and up to 4 per message. Thumbnails stay in the browser until you send the message.
-Select **×** on a thumbnail to remove it. If Jarvis is busy, the draft waits in this tab until
-the reply finishes. Editing the draft, removing an image, leaving the chat or reloading cancels
-that send. During an upload, **Undo** cancels it and keeps the draft.
+Select **×** on a thumbnail to remove it. When you send, Web uploads the images
+before it interrupts a reply in this chat. If the upload fails, the reply continues and
+your draft stays in the box. During an upload, **Undo** cancels it and keeps the draft.
 Images and text go together as a new message. The server decodes each one and saves it again as PNG or JPEG
 from its pixels alone, which drops its metadata, comments and colour profile. It waits in
 uploads/<profile>/ in the state directory, outside the profile's sandbox, until its message is
@@ -743,12 +743,10 @@ as it arrives. Blocks waits for each paragraph, list, or code block to finish. B
 
 ### Steer, queue and effort
 
-While Jarvis replies, the message box stays open. **Steer** (Enter by default) adds your words to
-the reply Jarvis is working on, or waiting in line for: they wait above the box until Jarvis reads
-them before its next step, then join your message in the conversation and in the saved chat. As in
-Claude Code, a steer never throws away an answer already on the page: it stops only what has not
-been shown yet (Jarvis thinking, or writing a tool call), and once the answer's words are showing,
-the answer is finished and your words are sent next, first in the queue.
+While Jarvis replies, **Send** or Enter interrupts the reply in this chat and starts your
+new message ahead of anything waiting. An active tool finishes stopping first. This works
+with text, pictures or both. For hands-free speech, **Steer** adds your words to the running
+request at the next step. If the answer is already appearing, those words go first in the queue.
 **Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
 queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
 heard after the reply before it. **Send now** interrupts generation and puts only the
@@ -761,10 +759,9 @@ steered when no reply runs are sent as a new message, or, while the page still w
 to end, go back to the box with `Jarvis is finishing its reply. Your message is back in the box.` A command (`/new`, `/theme`) typed
 while Jarvis replies is for the page, not for Jarvis, so it runs at once. Esc stops the reply from
 anywhere on the page, unless a dialog, a menu or another text field has focus and keeps its own
-Esc. **Accessibility** chooses what Enter does while Jarvis replies. While a reply runs, the empty box shows
-**Stop**. Type a message and the same button becomes **Send**. It uses your Steer or Queue
-preference. Esc stops a reply without clearing a draft. On a phone, tap the waiting count to
-manage messages. Open **Chat options** in the header to change the action or thinking effort. While Jarvis works in another chat,
+Esc. While a reply runs, the empty box shows **Stop**. Type a message or attach a picture
+and the same button becomes **Send**. Esc stops a reply without clearing a draft. On a phone,
+tap the waiting count to manage messages. Open **Chat options** to change thinking effort. While Jarvis works in another chat,
 nothing can join its reply. The Enter hint says **Queue**.
 
 The queue belongs to the server, not to the page: it is the same after a reload, in another tab and
@@ -990,8 +987,8 @@ stacked legends on narrow viewports, while tables and diagrams scroll horizontal
 breaking cell text.
 
 **Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
-delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), what Enter
-does while replying (**Steer** to add to the reply by default, or **Queue** to send after it), the
+delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), how to handle
+hands-free follow-ups (**Steer** to add to the reply by default, or **Queue** to send after it), the
 **Time format** for messages, file changes, sites and refresh times (**12-hour**, `4:54 PM`, by default, or **24-hour**,
 `16:54`), higher contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
 **Browser notifications** for replies that finish in a background tab. While a prompt runs, the

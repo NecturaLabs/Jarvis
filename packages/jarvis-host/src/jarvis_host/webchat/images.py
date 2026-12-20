@@ -150,6 +150,13 @@ class WebImages:
         return {"image": key, "width": pic.width, "height": pic.height, "mime": pic.mime}
 
     @staticmethod
+    def check_pending(root: Path, ids: Sequence[str]) -> None:
+        """Check a queued message's pictures before interrupting an active reply."""
+        sweep(root.parent.parent)
+        for key in _dedupe_ids(ids):
+            _locate(uploads_folder(root), key)
+
+    @staticmethod
     def take(root: Path, ids: Sequence[str], *, job: Path | None = None) -> list[Picture]:
         """Remove the named pending pictures and return them for one turn.
 

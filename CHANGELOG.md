@@ -22,7 +22,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   effort slider opens below short drafts. Attachment and voice controls stay available
   while you type and while Jarvis replies. Text or an attachment replaces **Stop** with **Send**.
 - Attached images stay in the browser until you send the message. Use **×** on a
-  thumbnail to remove it. If Jarvis is busy, the image and text wait together in the tab.
+  thumbnail to remove it.
+- **Send** or Enter interrupts the current Web reply and starts your message next, including
+  pictures. Ctrl+Enter (⌘+Enter on Mac) still queues it.
 - **Compact** and **New chat** in the context panel now have visible borders and backgrounds.
 
 - The guide benchmark can pair terminal, one-shot and editor trials on the

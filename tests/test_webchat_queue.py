@@ -1,6 +1,7 @@
 """A web chat's queue is the server's: it sends itself when a run ends (ADR 0055)."""
 
 import hashlib
+import io
 import json
 import sqlite3
 import stat
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from PIL import Image
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
@@ -1008,3 +1010,50 @@ def test_explicit_send_reauthorizes_only_the_selected_restored_message(
     _until(lambda: service.run_of(ids["owner_profile"]) is None)
     assert worker.words == [first.text]
     assert _texts(service.queues.view(root, chat)) == ["Still waiting."]
+
+
+@pytest.mark.parametrize("words", ["Next.", ""])
+def test_interrupt_message_runs_before_waiting_text_with_its_images(
+    site: tuple[ChatService, _Worker, str], tmp_path: Path, words: str
+) -> None:
+    service, worker, origin = site
+    service.vision = True
+    chat = _start(origin, "Long.", "a" * 32)
+    _until(worker.running.is_set)
+    _post(origin, "/api/queue/add", {"chat": chat, "message": "Later."})
+    data = io.BytesIO()
+    Image.new("RGB", (32, 24)).save(data, format="PNG")
+    root = tmp_path / "profiles" / "local"
+    image = service.images.store_pending(root, data.getvalue())["image"]
+    body = {
+        "request": "a" * 32,
+        "chat": chat,
+        "message": words,
+        "images": [image],
+        "interrupt": True,
+    }
+    assert _post(origin, "/api/queue/add", {**body, "images": ["invalid"]}).status_code == 400
+    assert _post(origin, "/api/queue/add", {**body, "request": "b" * 32}).status_code == 409
+    assert worker.words == ["Long."]
+    assert _post(origin, "/api/queue/add", body).status_code == 200
+    _until(lambda: len(worker.words) == 2)
+    assert worker.words == ["Long.", words or "What is in this picture?"]
+    assert _texts(_chat(origin, chat)["queue"]) == ["Later."]
+    assert not list((tmp_path / "uploads" / "local").glob(f"{image}.*"))
+    worker.gate(worker.words[1]).set()
+    _until(lambda: worker.words[-1] == "Later.")
+
+
+def test_interrupt_again_uses_the_replacement_request(
+    site: tuple[ChatService, _Worker, str],
+) -> None:
+    service, worker, origin = site
+    chat = _start(origin, "First.", "a" * 32)
+    _until(worker.running.is_set)
+    for words in ("Second.", "Third."):
+        run = service.run_of("local", chat)
+        assert run is not None
+        body = {"chat": chat, "request": run.request, "message": words, "interrupt": True}
+        assert _post(origin, "/api/queue/add", body).status_code == 200
+        _until(lambda expected=words: worker.words[-1] == expected)
+    assert worker.words == ["First.", "Second.", "Third."]

@@ -40,7 +40,7 @@ import { escStopsReply, modalOpen } from "@/lib/escStop";
 import { VoiceLine, type Voice } from "@/components/VoiceLine";
 import { useNow } from "@/lib/useNow";
 import type {
-  BusySendMode,
+  ComposerSendMode,
   ChatMessage,
   ContextState,
   EffortLevel,
@@ -95,8 +95,6 @@ interface ChatViewProps {
   loadingTurn: number | null;
   slashCommands: SlashCommand[];
   responseMode: ResponseMode;
-  canSteer?: boolean;
-  busySendMode: BusySendMode;
   /** The open chat's queue, as the server keeps it. */
   queue: QueueView;
   effort: EffortLevel;
@@ -104,8 +102,8 @@ interface ChatViewProps {
   onEffortChange: (level: EffortLevel) => void;
   reduceMotion: boolean;
   onInputChange: (val: string) => void;
-  /** Send; while a reply runs, `action` says whether the words steer it or wait in the queue. */
-  onSubmit: (action?: BusySendMode) => void;
+  /** Send; while a reply runs, `action` says whether to interrupt or queue the message. */
+  onSubmit: (action?: ComposerSendMode) => void;
   onStop: () => void;
   onSendQueued: (id: string) => void;
   /** Save a queued message's new words in place; false when they could not be saved. */
@@ -466,8 +464,6 @@ export function ChatView({
   loadingTurn,
   slashCommands,
   responseMode,
-  canSteer = true,
-  busySendMode,
   queue,
   effort,
   onEffortChange,
@@ -512,7 +508,6 @@ export function ChatView({
   // The queued message being edited in its row.
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const send = composerSend(otherRun ? otherRun.title : undefined);
-  const otherSend: BusySendMode = busySendMode === "queue" ? "steer" : "queue";
   const modKey = React.useMemo(
     () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl"),
     [],
@@ -737,7 +732,7 @@ export function ChatView({
   };
 
   const compact = busy && !inputValue.includes("\n") && !pendingImages.length && /^\/compact(?:\s|$)/i.test(inputValue.trim());
-  const sendMode = compact || !canSteer || pendingImages.length ? "queue" : busySendMode;
+  const sendMode = compact ? "queue" : "interrupt and send";
   const submitCompact = (interrupt: boolean) => {
     onInputChange("");
     onRunSlashCommand(inputValue.trim(), interrupt);
@@ -749,7 +744,7 @@ export function ChatView({
       applySlash(chosen, chosen.execute);
       return;
     }
-    onSubmit(busy ? (!canSteer ? "queue" : alternate ? otherSend : busySendMode) : undefined);
+    onSubmit(busy ? (alternate ? "queue" : "interrupt") : undefined);
   };
 
   // Some virtual keyboards emit a line break without an Enter keydown.
@@ -983,7 +978,7 @@ export function ChatView({
           inert={refreshingChat || undefined}
           onSubmit={(e) => {
             e.preventDefault();
-            onSubmit(busy ? busySendMode : undefined);
+            submitEnter(false);
           }}
         >
           <div
@@ -1143,7 +1138,7 @@ export function ChatView({
           <span className="whitespace-nowrap"><Kbd>Enter</Kbd> {busy ? sendMode : send.hint}</span>
           {busy ? (
             <>
-              {!pendingImages.length && (canSteer || compact) && <span className="whitespace-nowrap"><Kbd>{modKey}+Enter</Kbd> {compact ? "interrupt and compact" : otherSend}</span>}
+              <span className="whitespace-nowrap"><Kbd>{modKey}+Enter</Kbd> {compact ? "interrupt and compact" : "queue"}</span>
               <span className="whitespace-nowrap"><Kbd>Esc</Kbd> stop</span>
             </>
           ) : (

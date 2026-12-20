@@ -2,6 +2,7 @@ export type ThemeMode = "system" | "dark" | "light";
 export type TextSizeMode = "default" | "lg" | "xl";
 export type ResponseMode = "streamed" | "blocks";
 export type BusySendMode = "steer" | "queue";
+export type ComposerSendMode = "interrupt" | "queue";
 export type EffortLevel = "none" | "low" | "medium" | "high";
 
 /** Words typed into a running reply: shown in its request until the request takes them. */

@@ -967,7 +967,7 @@ export function AccessibilityDialog({
 
           <div className="grid gap-1.5">
             <span id="a11y-busy-send-label" className="text-xs font-semibold text-muted-foreground">
-              Enter while replying
+              Hands-free follow-ups
             </span>
             <SlidingSegmentGroup
               ariaLabelledBy="a11y-busy-send-label"
@@ -977,8 +977,8 @@ export function AccessibilityDialog({
             />
             <p className="text-xs text-muted-foreground">
               {prefs.busySendMode === "queue"
-                ? "Enter queues your message to send once the reply finishes. Ctrl+Enter adds it to the reply instead."
-                : "Enter adds your message to the reply; Jarvis reads it before its next step. Ctrl+Enter queues it for after the reply."}
+                ? "Requests spoken after the wake word wait for the reply to finish."
+                : "Requests spoken after the wake word join the reply at its next step."}
             </p>
           </div>
 
@@ -1675,7 +1675,7 @@ export function MobileOptionsDialog({
               options={EFFORT_LEVELS.map(value => ({ value, label: EFFORT_LABELS[value], shortLabel: value === "medium" ? "Med" : undefined }))} />
           </div>
           <div className="grid gap-1.5">
-            <span id="sheet-follow" className="text-xs font-semibold text-muted-foreground">While Jarvis works</span>
+            <span id="sheet-follow" className="text-xs font-semibold text-muted-foreground">Hands-free follow-ups</span>
             <SlidingSegmentGroup compact ariaLabelledBy="sheet-follow" value={busyMode} onSelect={onBusyModeChange}
               options={[{ value: "steer", label: "Steer" }, { value: "queue", label: "Queue" }]} />
           </div>

@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, TypedDict
 from uuid import uuid4
 
 from jarvis import config
+from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, image_id
+from jarvis_host.webchat.run_meta import request_words
 from jarvis_host.webchat.runs import write_private
 from jarvis_host.webchat.store import chat_id
 
@@ -56,6 +58,7 @@ class Queued:
 
     kind: str = "message"
     priority: bool = False
+    images: tuple[str, ...] = ()
 
     def selected(self, session: str, *, owner: bool) -> Queued:
         """Only an explicit selection can authorize a restored, sessionless entry."""
@@ -67,7 +70,7 @@ class Queued:
         """What a page is told of it."""
         return {
             "id": self.id,
-            "text": self.text,
+            "text": request_words(self.text, len(self.images))[0],
             **({"kind": "compact"} if self.kind == "compact" else {}),
         }
 
@@ -341,12 +344,27 @@ def compact_text(words: str) -> bool:
     return words.split(maxsplit=1)[:1] == ["/compact"]
 
 
+def _image_ids(raw: object) -> tuple[str, ...] | None:
+    if not isinstance(raw, list) or len(raw) > MAX_IMAGES_PER_TURN:
+        return None
+    try:
+        return tuple(image_id(image) for image in raw)
+    except TypeError, ValueError:
+        return None
+
+
 def _item(raw: object) -> Queued | None:
     if not isinstance(raw, dict):
         return None
     text, key, at, effort = raw.get("text"), raw.get("id"), raw.get("at"), raw.get("effort")
     flags = [raw.get(name) for name in ("speak", "opus", "web_owner")]
-    if not isinstance(text, str) or not text.strip() or len(text) > MAX_WORDS:
+    images = _image_ids(raw.get("images", []))
+    if (
+        images is None
+        or not isinstance(text, str)
+        or (not text.strip() and not images)
+        or len(text) > MAX_WORDS
+    ):
         return None
     if (
         not _chat_key(key)
@@ -362,7 +380,7 @@ def _item(raw: object) -> Queued | None:
     if (
         not isinstance(kind, str)
         or kind not in {"message", "compact"}
-        or (kind == "compact" and not compact_text(text))
+        or (kind == "compact" and (images or not compact_text(text)))
     ):
         return None
     return Queued(
@@ -375,4 +393,5 @@ def _item(raw: object) -> Queued | None:
         web_owner,
         kind=str(kind),
         priority=raw.get("priority") is True,
+        images=images,
     )
