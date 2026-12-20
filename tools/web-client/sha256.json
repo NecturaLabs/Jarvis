@@ -1,8 +1,8 @@
 {
-  "aarch64-apple-darwin": "97b3c6f187e82a0db4dcadd0be4e27b079784148cbbf37a73a764d44e04a68e4",
-  "aarch64-pc-windows-msvc": "73dff87ab866acf958ec95b23a20e3933e2495c7ac8a9304ad16a39e40b69584",
-  "aarch64-unknown-linux-musl": "05dab16deaf335975bea7fb4b382296ca40bd96dca0e0b15d088c4475d6a8071",
-  "x86_64-apple-darwin": "f1fcb0090f613936bb102d070ead5f9b88c4703f82ccc685fdf61caed919c387",
-  "x86_64-pc-windows-msvc": "a32d990ab35ab19ada0956820f431b5ccbb5642168804bd9f9f80d7064925907",
-  "x86_64-unknown-linux-musl": "63549765034c71677ba628a592cdcf1bdb51dc66fde46fd6b1fb89947bb47651"
+  "aarch64-apple-darwin": "928f1571a56936aa0b194f8f042340a3abc99e97a3c25e90d1cc9df83dc616b7",
+  "aarch64-pc-windows-msvc": "a4500e66dc4696b3492fd1f13b555277d8faa00f747608e044d46c55e7fcc4e8",
+  "aarch64-unknown-linux-musl": "a0962854f929f4b8c365f36e154e7c5508a8a824575b31af2dbe3c313122a55a",
+  "x86_64-apple-darwin": "c2d286c9bf45b7c4b77252fc54f3f683a92d5a7bf7b6ea0f355c929f93069f32",
+  "x86_64-pc-windows-msvc": "b657be39043e2c5652ddd3dcf427f4d8be15cb70be3095bf416fa849c2b19d77",
+  "x86_64-unknown-linux-musl": "c91b671e9a88f061b7446d128db88aa3e6488c67d4a62a922e56883787eb7cfe"
 }
