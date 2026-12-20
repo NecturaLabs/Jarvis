@@ -38,6 +38,10 @@ pub fn serve(socket: TcpListener, mut answers: Vec<Value>) -> thread::JoinHandle
             let mut bytes = vec![0; len];
             reader.read_exact(&mut bytes).unwrap();
             let (mime, data) = match path.as_str() {
+                "/device/start" | "/device/token" => {
+                    calls.push(serde_json::from_slice(&bytes).unwrap());
+                    ("application/json", answers.remove(0).to_string())
+                }
                 "/gateway/v1/models" => (
                     "application/json",
                     json!({"data":[{"id":"sample","context_length":49152}]}).to_string(),

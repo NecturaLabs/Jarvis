@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The native CLI starts device sign-in on the first interactive launch when a gateway is configured.
+  Piped commands and editor sessions never start sign-in.
 - Sandboxed Jarvis Web accounts can host workspace folders as public or private links
   (`/sites/<id>/`) from the new Sites view, served under a sandboxed CSP and metered against
   the account's hourly download limit.

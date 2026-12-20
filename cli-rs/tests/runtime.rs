@@ -975,3 +975,54 @@ fn editor_mode_option_switches_to_planning_and_persists_across_load() {
             .any(|s| s["function"]["name"] == "write_file")
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn configured_terminal_signs_in_before_opening_a_conversation() {
+    use std::io::IsTerminal;
+    let (tmp, mut chat, socket) = fixture();
+    let grant = tmp.path().join("state/jarvis/tester-auth.json");
+    fs::remove_file(&grant).unwrap();
+    let server = format!("http://{}", socket.local_addr().unwrap());
+    let config = tmp.path().join("config/jarvis");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("config.toml"),
+        format!("[client]\nserver_url = '{server}'\n"),
+    )
+    .unwrap();
+    // A missing conversation stops startup before the terminal input loop.
+    chat.args(["--no-voice", "--resume", "1234"]);
+    let gateway = serve(
+        socket,
+        vec![
+            json!({"verification_uri":server,"user_code":"TEST","device_code":"fixture"}),
+            json!({"access_token":"fixture","refresh_token":"test"}),
+        ],
+    );
+    assert!(!chat.output().unwrap().status.success());
+    assert!(!grant.exists());
+
+    let tty = fs::File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/ptmx")
+        .unwrap();
+    assert!(tty.is_terminal());
+    chat.stdin(tty.try_clone().unwrap()).stdout(tty);
+    let result = chat.output().unwrap();
+    assert!(grant.is_file(), "{result:?}");
+    let calls = gateway.join().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1]["device_code"], "fixture");
+    let saved: Value = serde_json::from_slice(&fs::read(&grant).unwrap()).unwrap();
+    assert_eq!(saved["server"], server);
+    // The gateway has stopped. A second launch must reach the same session
+    // lookup without contacting it or replacing the existing grant.
+    let again = chat.output().unwrap();
+    assert_eq!(again.stderr, result.stderr);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(grant).unwrap()).unwrap(),
+        saved
+    );
+}

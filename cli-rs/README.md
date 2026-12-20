@@ -33,7 +33,7 @@ offline builds per platform. They share a disposable public key for the
 duration of that job. Each job discards the private key. These test builds
 have no live update site.
 
-Start in a disposable project and profile. Run `jarvis-rs login` to sign in,
+Start in a disposable project and profile. With a configured gateway, interactive chat prompts for device sign-in on first use. Run `jarvis-rs login` to switch accounts,
 `jarvis-rs` for chat, `jarvis-rs -p "your request"` for a single turn or
 `jarvis-rs acp` from an editor. The client uses the gateway saved by
 the Python CLI. Settings, trust and sessions can be shared with that CLI.

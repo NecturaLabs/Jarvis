@@ -427,6 +427,17 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
         {
             return one_shot(p, folder, &args, agent, &cancel);
         }
+        if io::stdin().is_terminal()
+            && io::stdout().is_terminal()
+            && p.server().0.is_some()
+            && jarvis_gateway::saved_account(&p.state).is_err()
+        {
+            // Recheck the grant inside login so a concurrent sign-in is preserved.
+            let login = account::login(&p, None, true, &cancel)?;
+            if login.code != 0 {
+                return Ok(login);
+            }
+        }
         return interactive::run(p, folder, &args);
     };
     match action {
@@ -473,7 +484,7 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
             &p,
             yes,
             purge_state,
-            "Remove the standalone jarvis-rs executable.",
+            "Remove the standalone executable from your installation folder.",
         ),
     }
 }
