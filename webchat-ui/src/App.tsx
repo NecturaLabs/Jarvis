@@ -3475,7 +3475,6 @@ export function App() {
           setDeleteError("");
           setDeleteDialog({ ids, title });
         }}
-        whitelistActive={activeView === "whitelist"}
         usageActive={activeView === "usage"}
         onOpenUsage={() => {
           closeDrawer();
@@ -3485,7 +3484,6 @@ export function App() {
         onOpenInstall={showInstaller ? () => changeView("install") : undefined}
         onOpenSettings={() => void openSettings()}
         onOpenConnections={() => void openConnections()}
-        onOpenWhitelist={() => changeView("whitelist")}
         onOpenAccessibility={() => {
           setDrawerOpen(false);
           setA11yOpen(true);

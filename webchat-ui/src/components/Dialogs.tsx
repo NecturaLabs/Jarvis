@@ -3,7 +3,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Disc3,
   Download,
   ExternalLink,
@@ -13,10 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  ShieldCheck,
   Unlink2,
-  UserMinus,
-  UserRound,
   X,
   ZoomIn,
   ZoomOut,
@@ -39,7 +35,8 @@ import { ProfileLoadNotice, ProfileLoading } from "@/components/ui/profile-load"
 import { Switch } from "@/components/ui/switch";
 import { DevicesSection } from "@/components/DevicesView";
 import { useVisibleClock } from "@/lib/refreshable";
-import { approvalsOf, PROVIDER_NAME } from "@/lib/access";
+import { AccessRow } from "@/components/AccessRow";
+import { approvalsOf } from "@/lib/access";
 import { failureText } from "@/lib/connection";
 import {
   API,
@@ -370,37 +367,6 @@ export function ConnectionsDialog({
   );
 }
 
-/* --- Owner-only Whitelist page ----------------------------------- */
-
-const shortDateFmt = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
-/** The exact date and time, on the clock chosen in Accessibility (applyPrefs keeps it on the root). */
-function exactDate(date: Date): string {
-  const hourCycle = document.documentElement.dataset.timeFormat === "24h" ? "h23" : "h12";
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", hourCycle }).format(date);
-}
-
-function formatRelativeEpoch(epochSec: number | null, fallback: string): { text: string; title: string } {
-  if (!epochSec) return { text: fallback, title: fallback };
-  const date = new Date(epochSec * 1000);
-  const title = exactDate(date);
-  const diffSec = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
-  if (diffSec < 60) return { text: "Just now", title };
-  if (diffSec < 3600) return { text: `${Math.floor(diffSec / 60)}m ago`, title };
-  if (diffSec < 86400) return { text: `${Math.floor(diffSec / 3600)}h ago`, title };
-  if (diffSec < 86400 * 7) return { text: `${Math.floor(diffSec / 86400)}d ago`, title };
-  return { text: shortDateFmt.format(date), title };
-}
-
-function formatCalendarEpoch(epochSec: number | null, fallback: string): { text: string; title: string } {
-  if (!epochSec) return { text: fallback, title: fallback };
-  const date = new Date(epochSec * 1000);
-  return { text: shortDateFmt.format(date), title: exactDate(date) };
-}
-
 function SlidingSegmentGroup<T extends string>({
   value,
   options,
@@ -508,15 +474,24 @@ export function WhitelistView({
   const [account, setAccount] = React.useState("");
   const [formHint, setFormHint] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
-  const [confirmKey, setConfirmKey] = React.useState<string | null>(null);
-  const [revokingKey, setRevokingKey] = React.useState<string | null>(null);
+  const [adding, setAdding] = React.useState(false);
+  const opener = React.useRef<HTMLButtonElement>(null);
+  const [revoking, setRevoking] = React.useState(false);
+  const accountField = React.useRef<HTMLInputElement>(null);
+  React.useLayoutEffect(() => {
+    if (adding && statusTone === "error") accountField.current?.scrollIntoView({ block: "nearest" });
+  }, [adding, statusTone, statusText]);
+  const closeAdd = () => {
+    setAdding(false);
+    setFormHint("");
+    requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+  };
   const [revokeEmail, setRevokeEmail] = React.useState("");
   const [revokeHint, setRevokeHint] = React.useState("");
+  const [reviewEmail, setReviewEmail] = React.useState("");
   const [revokingEmail, setRevokingEmail] = React.useState(false);
   const [statusFilter, setStatusFilter] = React.useState<"all" | "active" | "pending">("all");
   const [searchQuery, setSearchQuery] = React.useState("");
-  const [copiedId, setCopiedId] = React.useState<string | null>(null);
-  const [failedAvatars, setFailedAvatars] = React.useState<Record<string, boolean>>({});
 
   React.useEffect(() => {
     if (!data) return;
@@ -527,11 +502,8 @@ export function WhitelistView({
     }
   }, [data, provider]);
 
-  useVisibleClock();
-  const busy = submitting || revokingEmail || revokingKey !== null;
-  const [reviewEmail, setReviewEmail] = React.useState("");
-  const [copyFailed, setCopyFailed] = React.useState("");
-
+  const now = useVisibleClock();
+  const busy = submitting || revokingEmail || revoking;
   const cleanDiscordInput = (raw: string) => {
     const trimmed = raw.trim();
     const mention = trimmed.match(/^<@!?([0-9]{1,32})>$/);
@@ -568,30 +540,18 @@ export function WhitelistView({
         return;
       }
     }
+    onDismissStatus();
     setSubmitting(true);
     try {
       const ok = await onAllow(provider, cleaned);
       if (ok) {
         setAccount("");
-        setFormHint("");
+        setSearchQuery("");
+        setStatusFilter("all");
+        closeAdd();
       }
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const handleRevoke = async (
-    entryProvider: "google" | "discord",
-    target: string,
-    key: string,
-    displayLabel: string,
-  ) => {
-    setRevokingKey(key);
-    try {
-      const ok = await onRevoke(entryProvider, target, displayLabel);
-      if (ok) setConfirmKey(null);
-    } finally {
-      setRevokingKey(null);
     }
   };
 
@@ -608,6 +568,7 @@ export function WhitelistView({
       setReviewEmail(cleaned);
       return;
     }
+    onDismissStatus();
     setRevokingEmail(true);
     try {
       const ok = await onRevoke("google", cleaned, cleaned.toLowerCase());
@@ -621,25 +582,11 @@ export function WhitelistView({
     }
   };
 
-  const handleCopyId = async (id: string) => {
-    setCopyFailed("");
-    try {
-      await navigator.clipboard.writeText(id);
-      setCopiedId(id);
-      window.setTimeout(() => {
-        setCopiedId((cur) => (cur === id ? null : cur));
-      }, 1800);
-    } catch {
-      setCopyFailed(id);
-    }
-  };
-
   const entries = data?.entries ?? [];
   const bothProviders = Boolean(data?.providers.google && data?.providers.discord);
   const activeCount = entries.filter((e) => e.active).length;
   const pendingCount = entries.length - activeCount;
-  const showFilterTabs = statusFilter !== "all" || (activeCount > 0 && pendingCount > 0);
-  const showSearch = entries.length > 3 || !!searchQuery;
+  const canAdd = data?.providers.google || data?.providers.discord;
 
   const filteredEntries = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -649,6 +596,7 @@ export function WhitelistView({
       if (!q) return true;
       return (
         entry.label.toLowerCase().includes(q) ||
+        (entry.owner && "owner".includes(q)) || entry.linked_providers?.some(name => name.includes(q)) ||
         approvalsOf(entry).some(
           (a) =>
             a.id.toLowerCase().includes(q) ||
@@ -660,480 +608,232 @@ export function WhitelistView({
   }, [entries, statusFilter, searchQuery, recentLabels]);
 
   return (
-    <section aria-label="Whitelist" className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-      onKeyDown={event => {
-        if (event.key === "Escape") { setConfirmKey(null); setReviewEmail(""); }
-      }}>
-      <div className="mx-auto grid w-full max-w-[55rem] grid-cols-1 gap-4 px-3.5 py-5 sm:px-6 sm:py-8">
-        <div className="grid gap-1">
-          <h2 className="flex items-center gap-2 font-display text-xl font-semibold tracking-tight">
-            <ShieldCheck className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            Approve access
-          </h2>
-          <p className="text-sm text-muted-foreground">Add an account to let someone sign in to Jarvis.</p>
-        </div>
-
-        {statusText && data ? (
-          <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border bg-subtle px-3 py-2">
-            <div className="min-w-0 flex-1">
-              <p role={statusTone === "error" ? "alert" : "status"} className={cn("text-sm wrap-anywhere",
-                statusTone === "error" && "text-error-text", statusTone === "warn" && "text-warn")}>{statusText}</p>
+    <section aria-label="Whitelist" className="people-view flex min-h-0 flex-1 flex-col">
+      <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="people-content mx-auto grid w-full max-w-[63rem] grid-cols-1 gap-5 px-3.5 py-5 sm:px-6 sm:py-8 lg:px-8">
+          <div className="people-top flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-2xl font-semibold tracking-tight">People</h2>
+            <div className="flex items-center gap-2">
+              {data && <Button variant="ghost" size="icon" disabled={refreshing || loading || busy}
+                onClick={onRefresh} aria-label="Refresh whitelist" title="Refresh whitelist"
+                className="size-10 text-muted-foreground pointer-coarse:size-11">
+                <RefreshCw className={cn("size-4", refreshing && "animate-spin")} aria-hidden="true" />
+              </Button>}
+              {canAdd && <Button ref={opener} aria-expanded={adding} aria-controls={adding ? "approve-person" : undefined}
+                disabled={busy || loading} onClick={() => adding ? closeAdd() : setAdding(true)}
+                variant={adding ? "outline" : "default"} className="min-h-10 px-3 pointer-coarse:min-h-11">
+                {adding ? <X className="size-4" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />}
+                {adding ? "Cancel" : "Add person"}
+              </Button>}
             </div>
-            <button
-              type="button"
-              onClick={onDismissStatus}
-              aria-label="Dismiss status message"
-              className="hit-expand inline-grid size-6.5 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
-            >
-              <X className="size-3.5" aria-hidden="true" />
-            </button>
           </div>
-        ) : null}
 
-        <div className="grid min-w-0 grid-cols-1 gap-6">
-          {loading ? (
-            <WhitelistSkeleton />
-          ) : data ? (
-            <>
-              {/* Add person form */}
-              <form
-                noValidate
-                onSubmit={handleAdd}
-                className="grid grid-cols-1 gap-2.5 border-b border-border pb-6 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center"
-              >
-                {bothProviders ? (
-                  <SlidingSegmentGroup
-                    compact
-                    ariaLabel="Account provider"
-                    value={provider}
-                    options={
-                      [
-                        { value: "google", label: "Google email" },
-                        { value: "discord", label: "Discord ID" },
-                      ] as const
-                    }
-                    onSelect={(next) => {
-                      if (submitting) return;
-                      setProvider(next);
-                      setAccount("");
-                      setFormHint("");
-                    }}
-                  />
-                ) : (
-                  <span className="text-xs font-semibold text-muted-foreground">
-                    {provider === "google" ? "Approve Google email" : "Approve Discord user ID"}
-                  </span>
-                )}
+          <div className="grid min-w-0 grid-cols-1 gap-6">
+            {loading ? (
+              <WhitelistSkeleton />
+            ) : data ? (
+              <>
+                {adding && canAdd && <form
+                  id="approve-person"
+                  aria-label="Approve access"
+                  onKeyDown={event => { if (event.key === "Escape" && !busy) closeAdd(); }}
+                  noValidate
+                  onSubmit={handleAdd}
+                  className="approve-person grid min-w-0 grid-cols-1 items-center gap-3 rounded-xl border border-border bg-subtle p-3 sm:p-4"
+                >
+                  {bothProviders ? (
+                    <SlidingSegmentGroup
+                      compact
+                      ariaLabel="Account provider"
+                      value={provider}
+                      options={
+                        [
+                          { value: "google", label: "Google email" },
+                          { value: "discord", label: "Discord ID" },
+                        ] as const
+                      }
+                      onSelect={(next) => {
+                        if (submitting) return;
+                        setProvider(next);
+                        setAccount("");
+                        setFormHint("");
+                      }}
+                    />
+                  ) : (
+                    <span className="text-xs font-semibold text-muted-foreground">
+                      {provider === "google" ? "Approve Google email" : "Approve Discord user ID"}
+                    </span>
+                  )}
 
-                <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
-                  <label htmlFor="whitelist-account" className="sr-only">
-                    {provider === "google" ? "Google email address" : "Discord user ID"}
-                  </label>
-                  <input
-                    id="whitelist-account"
-                    name="account"
-                    type={provider === "google" ? "email" : "text"}
-                    inputMode={provider === "google" ? "email" : "numeric"}
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={account}
-                    disabled={submitting}
-                    onChange={(e) => {
-                      setAccount(e.target.value);
-                      if (formHint) setFormHint("");
-                    }}
-                    placeholder={
-                      provider === "google"
-                        ? "tester@example.com"
-                        : "Discord user ID"
-                    }
-                    className="jarvis-field min-h-11 min-w-0 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
-                  />
-                  <Button type="submit" disabled={busy || !account.trim()} className="min-h-11 shrink-0">
-                    <Plus className="size-4" aria-hidden="true" />
-                    <span>{submitting ? "Adding…" : "Approve"}</span>
-                  </Button>
-                </div>
-
-                {formHint ? (
-                  <p role="alert" className="col-span-full text-sm text-error-text">
-                    {formHint}
-                  </p>
-                ) : null}
-              </form>
-
-              {/* Approved list */}
-              <section
-                aria-labelledby="whitelist-count-label"
-                className="min-w-0"
-              >
-                <div className="flex flex-col gap-3 border-b border-border pb-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3
-                        id="whitelist-count-label"
-                        className="text-base font-semibold text-foreground"
-                      >
-                        People with access
-                      </h3>
-                      {!showFilterTabs && entries.length > 0 && (
-                        <p className="mt-0.5 text-sm tabular-nums text-muted-foreground">
-                          {activeCount ? `${activeCount} active` : `${pendingCount} pending`}
-                        </p>
-                      )}
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={refreshing || busy}
-                      onClick={onRefresh}
-                      aria-label="Refresh whitelist"
-                      title="Refresh whitelist"
-                      className="hit-expand size-10 shrink-0 pointer-coarse:size-11"
-                    >
-                      <RefreshCw
-                        className={cn("size-3.5", refreshing && "animate-spin")}
-                        aria-hidden="true"
-                      />
+                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+                    <label htmlFor="whitelist-account" className="sr-only">
+                      {provider === "google" ? "Google email address" : "Discord user ID"}
+                    </label>
+                    <input
+                      autoFocus
+                      ref={accountField}
+                      id="whitelist-account"
+                      name="account"
+                      type={provider === "google" ? "email" : "text"}
+                      inputMode={provider === "google" ? "email" : "numeric"}
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={account}
+                      disabled={submitting}
+                      onChange={(e) => {
+                        setAccount(e.target.value);
+                        if (formHint) setFormHint("");
+                      }}
+                      placeholder={
+                        provider === "google"
+                          ? "tester@example.com"
+                          : "Discord user ID"
+                      }
+                      className="jarvis-field min-h-11 min-w-0 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
+                    />
+                    <Button type="submit" disabled={busy || !account.trim()} className="min-h-11 shrink-0">
+                      <Plus className="size-4" aria-hidden="true" />
+                      <span>{submitting ? "Adding…" : "Approve"}</span>
                     </Button>
                   </div>
 
-                  {showFilterTabs || showSearch ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {showFilterTabs ? (
-                        <div
-                          role="group"
-                          aria-label="Filter accounts by status"
-                          className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-background/60 p-0.5"
-                        >
-                          {(
-                            [
-                              { value: "all", label: `All (${entries.length})` },
-                              { value: "active", label: `Active (${activeCount})` },
-                              { value: "pending", label: `Pending (${pendingCount})` },
-                            ] as const
-                          ).map((tab) => {
-                            const active = statusFilter === tab.value;
-                            return (
-                              <button
-                                key={tab.value}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() => setStatusFilter(tab.value)}
-                                className={cn(
-                                  "hit-expand-sm min-h-9 rounded-md pointer-coarse:min-h-11 px-2 text-xs font-medium tabular-nums transition-colors",
-                                  active
-                                    ? "bg-elevated font-semibold text-foreground shadow-xs"
-                                    : "text-muted-foreground hover:text-foreground",
-                                )}
-                              >
-                                {tab.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : null}
-
-                      {showSearch ? (
-                        <label className="composer-field flex min-w-0 flex-1 basis-40 items-center gap-1.5 rounded-lg border px-2.5 sm:ml-auto sm:max-w-72">
-                          <Search
-                            className="pointer-events-none size-3.5 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                          <input
-                            type="search"
-                            name="filter"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Filter name or ID…"
-                            aria-label="Filter people with access"
-                            className="search-input min-h-10 w-full min-w-0 border-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-xs"
-                          />
-                        </label>
-                      ) : null}
-                    </div>
+                  {formHint ? (
+                    <p role="alert" className="col-span-full text-sm text-error-text">
+                      {formHint}
+                    </p>
                   ) : null}
-                </div>
+                </form>}
 
-                {copyFailed && <label className="mt-3 grid gap-1 text-sm">
-                  Clipboard unavailable. Copy the ID below.
-                  <input className="jarvis-field min-h-11 min-w-0 rounded-lg border px-3" readOnly
-                    value={copyFailed} onFocus={event => event.target.select()} />
-                </label>}
-                <p className="sr-only" aria-live="polite">
-                  {copiedId ? "ID copied." : ""}
-                </p>
-                {entries.length === 0 ? (
-                  <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-                    Nobody has access yet. Approve a Google email or Discord ID above to invite someone.
-                  </p>
-                ) : filteredEntries.length === 0 ? (
-                  <p className="px-4 py-5 text-center text-xs text-muted-foreground">
-                    No accounts match your filter.
-                  </p>
-                ) : (
-                  <ul className="m-0 divide-y divide-border list-none p-0">
-                    {filteredEntries.map((entry) => {
-                      const rowKey = `${entry.provider}:${entry.id}`;
-                      const approvals = approvalsOf(entry);
-                      const remembered = approvals.map((a) => recentLabels[a.id]).find(Boolean);
-                      const displayName =
-                        entry.label ||
-                        remembered ||
-                        (entry.active ? "Unnamed account" : `${PROVIDER_NAME[entry.provider]} invite`);
-                      // Google first, the same order as the approval IDs under the name.
-                      const signIns = (["google", "discord"] as const).filter((name) =>
-                        entry.active
-                          ? (entry.linked_providers ?? []).includes(name)
-                          : approvals.some((a) => a.provider === name),
-                      );
-                      const invited = formatCalendarEpoch(entry.invited_at, "Earlier");
-                      const joined = formatCalendarEpoch(
-                        entry.joined_at,
-                        entry.active ? "Earlier" : "Not yet",
-                      );
-                      const lastSeen = formatRelativeEpoch(entry.last_seen_at, "Never");
-                      const lastActTime = formatRelativeEpoch(entry.last_activity_at, "None yet");
-                      const isConfirming = confirmKey === rowKey;
-                      const isRevoking = revokingKey === rowKey;
-                      const showAvatar = Boolean(entry.avatar && !failedAvatars[rowKey]);
-                      const named = Boolean(entry.label || remembered);
-                      const approvalWords = approvals
-                        .map((a) => (a.provider === "google" ? "Google email" : "Discord ID"))
-                        .join(" and ");
-
-                      return (
-                        <li key={rowKey} className="flex min-w-0 flex-col gap-2.5 py-4">
-                          <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-                            <div className="flex min-w-0 flex-1 basis-48 items-start gap-2.5">
-                              <span
-                                aria-hidden="true"
-                                className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground sm:size-8.5"
-                              >
-                                {showAvatar ? (
-                                  <img
-                                    src={entry.avatar}
-                                    alt=""
-                                    width={34}
-                                    height={34}
-                                    onError={() =>
-                                      setFailedAvatars((prev) => ({ ...prev, [rowKey]: true }))
-                                    }
-                                    className="size-full object-cover"
-                                  />
-                                ) : named ? (
-                                  (Array.from(displayName)[0] || "?").toUpperCase()
-                                ) : (
-                                  <UserRound className="size-4 text-muted-foreground" aria-hidden="true" />
-                                )}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <strong className="min-w-0 wrap-anywhere text-[0.9375rem] font-semibold text-foreground">
-                                    {displayName}
-                                  </strong>
-                                  {signIns.map((name) => (
-                                    <Badge key={name} variant="default" className="py-0 text-xs">
-                                      {PROVIDER_NAME[name]}
-                                    </Badge>
-                                  ))}
-                                  {entry.owner ? (
-                                    <Badge variant="ok" className="py-0 text-xs">
-                                      Owner
-                                    </Badge>
-                                  ) : !entry.active ? (
-                                    <Badge variant="warn" className="py-0 text-xs">
-                                      Pending
-                                    </Badge>
-                                  ) : null}
-                                </div>
-                                <ul
-                                  aria-label={`Approvals for ${displayName}`}
-                                  className="m-0 mt-0.5 flex list-none flex-wrap items-center gap-x-3 gap-y-0.5 p-0"
-                                >
-                                  {approvals.map((approval) => {
-                                    const shortId =
-                                      approval.provider === "google"
-                                        ? `sha256:${approval.id.slice(0, 8)}…${approval.id.slice(-4)}`
-                                        : approval.id;
-                                    return (
-                                      <li key={approval.provider} className="flex min-w-0 items-center gap-1">
-                                        {approvals.length > 1 ? (
-                                          <span className="shrink-0 text-xs text-muted-foreground">
-                                            {PROVIDER_NAME[approval.provider]}
-                                          </span>
-                                        ) : null}
-                                        <span
-                                          translate="no"
-                                          className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground"
-                                        >
-                                          {shortId}
-                                        </span>
-                                        <button
-                                          type="button"
-                                          onClick={() => void handleCopyId(approval.id)}
-                                          aria-label={`Copy ${PROVIDER_NAME[approval.provider]} ID for ${displayName}`}
-                                          title="Copy ID"
-                                          className="hit-expand inline-grid size-8 shrink-0 pointer-coarse:size-11 place-items-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
-                                        >
-                                          {copiedId === approval.id ? (
-                                            <Check className="size-3.5 text-ok" aria-hidden="true" />
-                                          ) : (
-                                            <Copy className="size-3.5" aria-hidden="true" />
-                                          )}
-                                        </button>
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              </div>
-                            </div>
-
-                            {!entry.owner && !isConfirming ? (
-                              <Button
-                                variant="outline"
-                                size="xs"
-                                disabled={busy}
-                                aria-label={`Revoke access for ${displayName}`}
-                                onClick={() => setConfirmKey(rowKey)}
-                                className="hit-expand-sm min-h-8 shrink-0 px-2.5 hover:border-error-border hover:bg-error-tint hover:text-error-text pointer-coarse:min-h-11 sm:px-3"
-                              >
-                                <UserMinus className="size-3.5" aria-hidden="true" />
-                                <span>Revoke</span>
-                              </Button>
-                            ) : null}
-                          </div>
-
-                          {isConfirming ? (
-                            <div
-                              role="group"
-                              aria-label={`Revoke access for ${displayName}`}
-                              className="flex flex-col gap-2 rounded-lg border border-error-border bg-error-tint px-3 py-2.5"
-                            >
-                              <p className="text-xs leading-snug text-foreground">
-                                Revoke access for <strong>{displayName}</strong>?{" "}
-                                {approvals.length > 1
-                                  ? `This removes their ${approvalWords} and ends every session now.`
-                                  : "Their sessions end now."}
-                              </p>
-                              <div className="flex flex-wrap items-center justify-end gap-2">
-                                <Button
-                                  variant="ghost"
-                                  size="xs"
-                                  autoFocus
-                                  disabled={isRevoking}
-                                  onClick={() => setConfirmKey(null)}
-                                  className="min-h-9 px-3 pointer-coarse:min-h-11"
-                                >
-                                  Cancel
-                                </Button>
-                                <Button
-                                  variant="destructive"
-                                  size="xs"
-                                  disabled={isRevoking}
-                                  onClick={() =>
-                                    void handleRevoke(entry.provider, entry.id, rowKey, displayName)
-                                  }
-                                  className="min-h-9 px-3 pointer-coarse:min-h-11"
-                                >
-                                  {isRevoking ? "Revoking…" : "Revoke access"}
-                                </Button>
-                              </div>
-                            </div>
-                          ) : null}
-
-                          {entry.active ? (
-                            <dl className="grid grid-cols-1 gap-x-3 gap-y-2 text-xs tabular-nums min-[460px]:grid-cols-2 sm:grid-cols-[1.5fr_1fr_1fr_1fr] sm:ps-11">
-                              <div className="min-w-0">
-                                <dt className="text-muted-foreground">Last activity</dt>
-                                <dd title={lastActTime.title} className="mt-0.5 font-medium wrap-anywhere">
-                                  {entry.last_activity || "Signed in"} · {lastActTime.text}
-                                </dd>
-                              </div>
-                              {([["Seen", lastSeen], ["Joined", joined], ["Invited", invited]] as const).map(([key, date]) => (
-                                <div key={key} className="flex flex-wrap justify-between gap-x-1 min-[460px]:block">
-                                  <dt className="text-muted-foreground">{key}</dt>
-                                  <dd title={date.title} className="font-medium min-[460px]:mt-0.5">{date.text}</dd>
-                                </div>
-                              ))}
-                            </dl>
-                          ) : (
-                            <p
-                              title={invited.title}
-                              className="text-xs tabular-nums text-muted-foreground sm:pl-11"
-                            >
-                              Invited {invited.text} · Waiting for first sign-in
-                            </p>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
-
-              {data.providers.google ? (
-                <details className="border-t border-border pt-3 text-sm">
-                  <summary className="min-h-11 cursor-pointer py-3 font-medium text-muted-foreground hover:text-foreground">
-                    Revoke a Google invite by email
-                  </summary>
-                  <p className="text-xs text-muted-foreground">Google email addresses are stored as hashes. Enter the original address to find the invite.</p>
-                  <form noValidate onSubmit={handleRevokeByEmail} className="mt-2.5 grid gap-2">
-                    <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
-                      <label htmlFor="revoke-google-email" className="sr-only">
-                        Google email to revoke
-                      </label>
-                      <input
-                        id="revoke-google-email"
-                        name="revoke-email"
-                        type="email"
-                        autoComplete="off"
-                        value={revokeEmail}
-                        disabled={revokingEmail}
-                        onChange={(e) => {
-                          setReviewEmail("");
-                          setRevokeEmail(e.target.value);
-                          if (revokeHint) setRevokeHint("");
-                        }}
-                        placeholder="name@example.com"
-                        className="jarvis-field min-h-11 min-w-0 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-9 sm:text-xs"
-                      />
-                      <Button
-                        type="submit"
-                        variant="destructive-outline"
-                        size="sm"
-                        disabled={busy || !revokeEmail.trim()}
-                        className="min-h-11"
-                      >
-                        {revokingEmail ? "Revoking…" : reviewEmail ? "Revoke access" : "Review"}
-                      </Button>
+                {entries.length > 0 ? <div className="grid min-w-0 grid-cols-1 gap-4">
+                  <div className="people-filters flex flex-wrap items-center justify-between gap-3">
+                    <label className="composer-field flex min-w-0 flex-1 basis-48 items-center gap-2 rounded-xl border px-3 sm:max-w-sm">
+                      <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                      <input type="search" name="filter" autoComplete="off" value={searchQuery}
+                        onChange={e => setSearchQuery(e.target.value)}
+                        placeholder="Search by name or ID" aria-label="Search people by name or ID"
+                        className="search-input min-h-10 min-w-0 flex-1 border-0 bg-transparent text-base placeholder:text-muted-foreground focus:outline-none sm:text-sm pointer-coarse:min-h-11" />
+                    </label>
+                    <div role="group" aria-label="Filter accounts by status"
+                      className="people-segments inline-flex items-center gap-0.5 rounded-xl border border-border bg-subtle p-0.5">
+                      {([["all", "All", entries.length], ["active", "Active", activeCount],
+                        ["pending", "Pending", pendingCount]] as const).map(([key, label, count]) => (
+                        <button type="button" key={key} aria-pressed={statusFilter === key}
+                          onClick={() => setStatusFilter(key)}
+                          className="flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-elevated aria-pressed:text-foreground aria-pressed:shadow-xs pointer-coarse:min-h-11">
+                          {label} <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
+                        </button>
+                      ))}
                     </div>
-                    {reviewEmail && <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="min-w-0 wrap-anywhere">Revoke access for {reviewEmail}? Their sessions will end.</p>
-                      <Button type="button" variant="outline" autoFocus onClick={() => setReviewEmail("")}>Cancel</Button>
-                    </div>}
-                    {revokeHint ? (
-                      <p role="alert" className="col-span-full text-sm text-error-text">
-                        {revokeHint}
-                      </p>
-                    ) : null}
-                  </form>
-                </details>
-              ) : null}
-            </>
-          ) : (
-            <div className="flex flex-col items-start gap-3 rounded-xl border border-border bg-subtle p-4">
-              <p role="alert" className="text-sm text-error-text">
-                {statusText || "Could not load the whitelist."}
-              </p>
-              <Button variant="outline" size="sm" disabled={refreshing || busy} onClick={onRefresh}>
-                <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden="true" />
-                <span>Try again</span>
-              </Button>
-            </div>
-          )}
+                  </div>
+                  <p role="status" className="sr-only">{filteredEntries.length} of {entries.length} accounts shown</p>
+                  {filteredEntries.length ? <div>
+                    <div className="person-grid person-heading text-xs font-medium text-muted-foreground" aria-hidden="true">
+                      <span>Account</span><span>Access</span><span className="person-activity">Last activity</span>
+                      <span className="person-invited">Invited</span>
+                    </div>
+                    <ul aria-label="People with access">
+                      {filteredEntries.map(entry => (
+                        <AccessRow key={JSON.stringify(approvalsOf(entry))} entry={entry} recentLabels={recentLabels}
+                          now={now} busy={busy || refreshing} onRemove={async (person, name) => {
+                            onDismissStatus();
+                            setRevoking(true);
+                            try {
+                              return await onRevoke(person.provider, person.id, name);
+                            } finally {
+                              setRevoking(false);
+                            }
+                          }} />
+                      ))}
+                    </ul>
+                  </div> : <div className="grid justify-items-center gap-3 py-9 text-sm text-muted-foreground">
+                    No people match these filters.
+                    <Button variant="outline" onClick={() => { setSearchQuery(""); setStatusFilter("all"); }}>
+                      Clear filters
+                    </Button>
+                  </div>}
+                </div> : <p className="py-8 text-center text-sm text-muted-foreground">
+                  {canAdd ? "No accounts yet. Add a person to let them sign in." : "No sign-in providers are available."}
+                </p>}
+
+                {data.providers.google ? (
+                  <details className="text-sm" onKeyDown={event => { if (event.key === "Escape") setReviewEmail(""); }}>
+                    <summary className="min-h-11 cursor-pointer py-3 font-medium text-muted-foreground hover:text-foreground">
+                      Revoke by Google email
+                    </summary>
+                    <p className="text-xs text-muted-foreground">Google email addresses are stored as hashes. Enter the original address to find the invite.</p>
+                    <form noValidate onSubmit={handleRevokeByEmail} className="mt-2.5 grid gap-2">
+                      <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+                        <label htmlFor="revoke-google-email" className="sr-only">
+                          Google email to revoke
+                        </label>
+                        <input
+                          id="revoke-google-email"
+                          name="revoke-email"
+                          type="email"
+                          autoComplete="off"
+                          value={revokeEmail}
+                          disabled={revokingEmail}
+                          onChange={(e) => {
+                            setReviewEmail("");
+                            setRevokeEmail(e.target.value);
+                            if (revokeHint) setRevokeHint("");
+                          }}
+                          placeholder="name@example.com"
+                          className="jarvis-field min-h-11 min-w-0 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-9 sm:text-xs"
+                        />
+                        <Button
+                          type="submit"
+                          variant="destructive-outline"
+                          size="sm"
+                          disabled={busy || !revokeEmail.trim()}
+                          className="min-h-11"
+                        >
+                          {revokingEmail ? "Revoking…" : reviewEmail ? "Revoke access" : "Review"}
+                        </Button>
+                      </div>
+                      {reviewEmail && <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="min-w-0 wrap-anywhere">Revoke access for {reviewEmail}? Their sessions will end.</p>
+                        <Button type="button" variant="outline" autoFocus onClick={() => setReviewEmail("")}>Cancel</Button>
+                      </div>}
+                      {revokeHint ? (
+                        <p role="alert" className="col-span-full text-sm text-error-text">
+                          {revokeHint}
+                        </p>
+                      ) : null}
+                    </form>
+                  </details>
+                ) : null}
+              </>
+            ) : (
+              <div className="flex flex-col items-start gap-3 rounded-xl border border-border bg-subtle p-4">
+                <p role="alert" className="text-sm text-error-text">
+                  {statusText || "Could not load the whitelist."}
+                </p>
+                <Button variant="outline" size="sm" disabled={refreshing || busy} onClick={onRefresh}>
+                  <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden="true" />
+                  <span>Try again</span>
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+      {statusText && data ? (
+        <div className="mx-auto flex max-h-[40%] w-full max-w-[63rem] shrink-0 items-center justify-between gap-2 overflow-y-auto border-t border-border bg-surface px-3 sm:px-6">
+          <div className="min-w-0 flex-1">
+            <p role={statusTone === "error" ? "alert" : "status"} className={cn("text-sm wrap-anywhere",
+              statusTone === "error" && "text-error-text", statusTone === "warn" && "text-warn")}>{statusText}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onDismissStatus}
+            aria-label="Dismiss status message"
+            className="inline-grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

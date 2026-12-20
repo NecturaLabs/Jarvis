@@ -11,7 +11,6 @@ import {
   Pencil,
   Plus,
   Settings,
-  ShieldCheck,
   SquareTerminal,
   Sun,
   Trash2,
@@ -39,14 +38,12 @@ interface SidebarProps {
   onOpenChat: (id: string) => void;
   onRequestRenameChat: (chat: ChatListItem) => void;
   onRequestDeleteChats: (ids: string[], title?: string) => void;
-  whitelistActive?: boolean;
   usageActive: boolean;
   onOpenUsage: () => void;
   installActive?: boolean;
   onOpenInstall?: () => void;
   onOpenSettings: () => void;
   onOpenConnections: () => void;
-  onOpenWhitelist: () => void;
   onOpenAccessibility: () => void;
   onOpenDiagnostics: () => void;
   onCycleTheme: () => void;
@@ -72,14 +69,12 @@ export function Sidebar({
   onOpenChat,
   onRequestRenameChat,
   onRequestDeleteChats,
-  whitelistActive,
   usageActive,
   onOpenUsage,
   installActive,
   onOpenInstall,
   onOpenSettings,
   onOpenConnections,
-  onOpenWhitelist,
   onOpenAccessibility,
   onOpenDiagnostics,
   onCycleTheme,
@@ -176,10 +171,9 @@ export function Sidebar({
   const showConnections = Boolean(
     profile.sandbox && (profile.spotify !== false || hasLoginProviders),
   );
-  const showUsage = !profile.local;
-  const showWhitelist = Boolean(profile.owner && !profile.local);
+  const showUsage = !profile.local && !profile.owner;
   const mobileUtilityOdd =
-    ((profile.sandbox ? 1 : 0) + (showConnections ? 1 : 0) + (showWhitelist ? 1 : 0) + (showUsage ? 1 : 0) + 2) % 2 === 1;
+    ((profile.sandbox ? 1 : 0) + (showConnections ? 1 : 0) + (showUsage ? 1 : 0) + 2) % 2 === 1;
 
   return (
     <>
@@ -470,21 +464,6 @@ export function Sidebar({
               >
                 <SquareTerminal className="size-4 shrink-0" aria-hidden="true" />
                 CLI &amp; ACP
-              </button>
-            ) : null}
-
-            {showWhitelist ? (
-              <button
-                type="button"
-                aria-current={whitelistActive ? "page" : undefined}
-                onClick={onOpenWhitelist}
-                className={cn(
-                  "flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 px-2.5 text-left text-[0.78rem] font-medium transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:text-[0.83rem]",
-                  whitelistActive ? "bg-active text-foreground" : "bg-surface/50 text-muted-foreground lg:bg-transparent",
-                )}
-              >
-                <ShieldCheck className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
-                <span className="truncate">Whitelist</span>
               </button>
             ) : null}
 

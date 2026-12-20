@@ -92,11 +92,14 @@ where you started. Any chats and files from a separate profile stay separate.
 
 ### Owner whitelist management
 
-Signed-in owners can open the **Whitelist** page from the sidebar or with `/whitelist`.
-Bookmark `?view=whitelist` to return to it. Approve Google emails or Discord IDs and
-filter active and pending accounts. Each row shows the sign-in methods, invitation date,
-first sign-in, last visit and last activity. Review the account before revoking access,
-including when you enter the email for a pending invite.
+Signed-in owners can open **Whitelist** in the top navigation or with `/whitelist`.
+On a phone, look for the shield at the top of the screen. Bookmark `?view=whitelist`
+to return to the page. Choose **Add person** to approve a Google email or Discord ID.
+
+Search by name or ID, or filter by active and pending accounts. Expand a row to see
+the invitation, first sign-in, last visit and activity times or to copy an approval ID.
+Review the account before revoking access, including when you enter the email for a
+pending invite.
 A person is listed once however they are let in: a Google email and a Discord ID whose sign-ins
 are linked to one profile, or that share one verified email, are one row showing both IDs.
 Revoking a person removes every approval of theirs and ends all their sessions at once (HTTP 404
@@ -113,10 +116,11 @@ accounts get their limits with the initial chat data, then with the service stat
 every 15 seconds while the page is visible. Returning to the page refreshes both
 with the current chat state. Public status contains no account details.
 
-Open **Usage** in the sidebar. Testers see their five-hour and weekly use,
+Testers can open **Usage** in the sidebar to see their five-hour and weekly use,
 transfer limits and reset times. Web chat and linked computers share those limits.
 
-Owners see each account’s tier, its five-hour and weekly use, when it was last active and how many computers are signed in. From there an owner can change a
+Owners open **Usage** in the top navigation (the gauge on a phone).
+It shows each account’s tier, five-hour and weekly use, last activity and signed-in computers. From there an owner can change a
 tier, reset an account's use, pause it (its web chat and its computers are refused until it is
 resumed) or sign out individual computers with **Unlink**. Every change is recorded in the account audit log. The
 list never shows anyone's chats or workspace files. Personal limits come from `/api/usage?status=1`.

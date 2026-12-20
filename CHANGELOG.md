@@ -28,7 +28,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   between full and read-only project tools and persists across session reloads.
 - Jarvis Web installs a native `jarvis` command on Linux, macOS and Windows.
   Run `jarvis` in a terminal before using `jarvis acp` in an editor.
-- Open **Usage** in the sidebar to see your limits. Owners can manage all accounts there.
+- Testers can open **Usage** in the sidebar to see their limits. Owners manage limits from the top navigation.
 
 - The Rust client preview supports gateway selection, trust management, local memory,
   tool discovery, conversation export and removal. It adds interactive chat,
@@ -49,8 +49,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - New chats offer recent conversations and shortcuts. Files shows folder counts
   and sizes. Memory puts search and saved instructions together. Speak replies
   moved to Speech, where unsaved voice choices survive a change of tab.
-- Whitelist is now an owner page with account search and a review step for
-  revoking by email. CLI & ACP walks through installation and first sign-in.
+- Owners can open Whitelist and Usage from the top navigation. Whitelist
+  shows a searchable list of people. Expand a row to copy IDs or review access
+  before revoking it. CLI & ACP walks through installation and first sign-in.
 
 - In Jarvis Web, Files can filter a folder, sort by name, size or date and switch between
   list and grid. Markdown opens in Preview. The tab reuses previews for matching file revisions.
@@ -1483,7 +1484,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   anchored context-window popover, a dedicated **Connections** dialog for sign-in linking and Spotify,
   and curated top-2 female / top-2 male voice picker cards with previews.
 - Owner-only **Whitelist** management in browser chat (`/api/access`, `/api/access/allow`,
-  `/api/access/revoke`, and the sidebar **Whitelist** dialog) to approve or revoke Google emails and
+  `/api/access/revoke`, and the **Whitelist** page) to approve or revoke Google emails and
   Discord IDs and inspect each account's invitation date, join date, last seen time, and last activity.
 - Raised `persona.personality` maximum length from 2,000 to 4,000 characters and kept Jarvis's name
   fixed in browser chat profile settings.
