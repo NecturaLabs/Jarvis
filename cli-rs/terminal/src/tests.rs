@@ -1937,8 +1937,8 @@ fn polish_approval_threshold_and_trust() {
             assert!(!rows.contains("PGDN"));
         }
     }
-    let (mut app, _rx) = start();
-    app.data["trusted"] = json!(false);
+    let (tx, _rx) = channel();
+    let mut app = App::new(json!({"trusted":false}), tx);
     app.receive(json!({"type":"approval","text":"Trust folder /some/long/path/project?\nTrust is saved for future sessions until revoked. Only trust files and instructions you recognize.","choices":["Trust this folder","deny"],"id":2}));
     let rows = screen(&mut app, 40, 12).join("\n");
     assert!(
@@ -2453,8 +2453,8 @@ fn incomplete_review_only_advertises_available_controls() {
 
 #[test]
 fn folder_review_wraps_path_between_components_without_losing_data() {
-    let (mut app, _rx) = start();
-    app.data["trusted"] = json!(false);
+    let (tx, _rx) = channel();
+    let mut app = App::new(json!({"trusted":false}), tx);
     let path = "/long_parent/more_nested_folders/another_directory/資料/project";
     app.receive(json!({"type":"approval","text":format!("Trust folder {path}?\nFuture sessions use this choice."),"choices":["Trust this folder","deny"],"id":2}));
     for w in 27..=50 {
@@ -2493,8 +2493,8 @@ fn read_counts_and_confirmation_labels_describe_the_action() {
 
 #[test]
 fn trust_transition_cannot_accept_an_invisible_draft() {
-    let (mut app, rx) = start();
-    app.data["trusted"] = json!(false);
+    let (tx, rx) = channel();
+    let mut app = App::new(json!({"trusted":false}), tx);
     app.paste("pending");
     key(&mut app, K::Char('x'));
     key(&mut app, K::Enter);
@@ -2618,4 +2618,40 @@ fn steps_cannot_dispatch_a_different_turns_results_from_a_stale_picker() {
     assert!(app.panel.is_none());
     key(&mut app, K::Enter);
     assert!(!screen(&mut app, 80, 24).join("").contains("next details"));
+}
+
+#[test]
+fn switching_to_ask_without_folder_access_keeps_chat_visible_but_disables_files() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(json!({"trusted":true,"mode":"yolofr","folder":"demo"}), tx);
+    app.tasks.files.push("example_file".into());
+    key(&mut app, K::BackTab);
+    app.receive(json!({"type":"status","mode":"ask","trusted":false}));
+    app.paste("draft @example_");
+    let body = screen(&mut app, 80, 24).join("\n");
+    assert!(
+        body.contains("Ask") && body.contains("❯ draft @example_"),
+        "{body:?}"
+    );
+    assert!(app.suggestions.is_empty());
+}
+
+#[test]
+fn leaving_automatic_mode_suspends_cached_files_until_access_is_confirmed() {
+    let (tx, _rx) = channel();
+    let mut app = App::new(json!({"trusted":true,"mode":"yolofr","folder":"demo"}), tx);
+    app.tasks.files.push("example_file".into());
+    app.paste("@example_");
+    assert_eq!(app.suggestions.len(), 1);
+    key(&mut app, K::BackTab);
+    key(&mut app, K::Tab);
+    assert_eq!(app.draft.text, "@example_");
+    app.local(platform::Local::Files(
+        "demo".into(),
+        vec!["example_file".into()],
+    ));
+    assert!(app.suggestions.is_empty());
+    app.receive(json!({"type":"status","mode":"ask","trusted":true}));
+    key(&mut app, K::Tab);
+    assert_eq!(app.draft.text, "@example_file ");
 }

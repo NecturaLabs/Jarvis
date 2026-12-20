@@ -300,6 +300,7 @@ impl Busy {
 
 pub(crate) struct App {
     pub data: Value,
+    pub awaiting_trust: bool,
     pub history: History,
     pub draft: Draft,
     pub busy: Option<Busy>,
@@ -334,6 +335,7 @@ impl App {
         history.load(&initial_data["history"]);
         Self {
             commands: commands(&data),
+            awaiting_trust: data["trusted"] == false,
             data,
             history,
             draft: Draft::default(),
@@ -474,6 +476,9 @@ impl App {
                     .iter()
                     .any(|&key| !event[key].is_null() && event[key] != self.data[key]);
                 merge(&mut self.data, &event);
+                if event["trusted"] == true {
+                    self.awaiting_trust = false;
+                }
                 let commands_changed =
                     !event["slash_commands"].is_null() || !event["no_voice"].is_null();
                 if commands_changed {
@@ -664,7 +669,7 @@ impl App {
         }
     }
     pub fn paste(&mut self, s: &str) {
-        if self.panel.is_some() || self.data["trusted"] == false {
+        if self.panel.is_some() || self.awaiting_trust {
             return;
         }
         if self.renaming && !large(s) {
@@ -1111,7 +1116,7 @@ impl App {
             self.act(action);
             return;
         }
-        if self.data["trusted"] == false {
+        if self.awaiting_trust {
             if key.code == K::Esc
                 || (key.modifiers == M::CONTROL && matches!(key.code, K::Char('c' | 'd')))
             {
@@ -1202,6 +1207,12 @@ impl App {
                     let next = MODES[(current + 1) % 5].0;
                     self.data["mode"] = json!(next);
                     self.data["shell_allowed"] = json!(false);
+                    if next == "ask" {
+                        // Automatic access may have been the only grant. Wait for
+                        // the core to confirm stored trust before completing paths.
+                        self.data["trusted"] = json!(false);
+                        self.suggest();
+                    }
                     self.send(json!({"type":"mode","mode":next}));
                 }
                 return;

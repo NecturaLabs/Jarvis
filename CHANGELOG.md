@@ -37,6 +37,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   terminals. Replies reflow as you resize. Ctrl+O expands grouped file reads.
   The footer and `/context` use the same estimate, and completed replies
   report blocked actions. Esc keeps a partial reply and your unsent draft.
+  Switching back to Ask keeps chat open even in an untrusted folder.
 
 - CI runs static checks alongside three test partitions and reports combined coverage.
   Native builds run independently on six targets. CI dropped the dedicated Python

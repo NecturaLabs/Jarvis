@@ -71,7 +71,7 @@ impl App {
         let editor = self.draft.layout(w);
         let panel = self.panel.is_some();
         let approval = self.approval();
-        let trust = self.data["trusted"] == false;
+        let trust = self.awaiting_trust;
         let top = if !trust && h >= if approval { 15 } else { 12 } {
             4
         } else {
@@ -192,6 +192,9 @@ impl App {
                 &fit(&format!("{icon} {phase}  {}", b.details()), w),
                 Ink::Muted,
             ));
+        }
+        if trust && !panel && room > 0 {
+            rows.push(Row::new(&fit("Opening session…", w), Ink::Muted));
         }
         rows.resize(top + room, Row::default());
         let menu = rows.len()..rows.len() + menu_rows.len();
