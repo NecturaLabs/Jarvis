@@ -120,15 +120,15 @@ export function ContextDisclosure({ state, busy, onNewChat, onCompact, compactin
       </dl>
       <div className="grid gap-3 border-t border-border pt-3">
         <p className="text-xs text-muted-foreground">Jarvis summarizes older messages as the chat fills up.</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" className="grow font-medium text-foreground" disabled={compacting}
+        <div className="context-actions flex flex-wrap items-center gap-2">
+          <Button variant="secondary" className="grow font-medium" disabled={compacting}
             onClick={(event) => {
               event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
               onCompact();
             }}>
             {compacting ? "Compacting…" : busy ? "Interrupt and compact" : "Compact"}
           </Button>
-          <Button variant="outline" className="grow font-medium text-foreground" disabled={busy || compacting} onClick={onNewChat}>New chat</Button>
+          <Button variant="secondary" className="grow font-medium" disabled={busy || compacting} onClick={onNewChat}>New chat</Button>
         </div>
       </div>
     </Details>

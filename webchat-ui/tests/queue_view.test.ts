@@ -148,3 +148,9 @@ test("a compaction has no live message to steer, so follow-ups wait", () => {
 test("identified steer acknowledgements keep their server identity", () => {
   expect(steerAnswer({ steered: true, id: "s2" })).toEqual({ kind: "joined", id: "s2" });
 });
+
+test("Send interrupts only this chat, never another chat or a local command", () => {
+  expect(busyRoute({ isCommand: false, elsewhere: false, mode: "interrupt" })).toBe("interrupt");
+  expect(busyRoute({ isCommand: false, elsewhere: true, mode: "interrupt" })).toBe("queue");
+  expect(busyRoute({ isCommand: true, elsewhere: false, mode: "interrupt" })).toBe("command");
+});

@@ -1,4 +1,4 @@
-import type { BusySendMode, QueueItem, QueueView, StreamEvent } from "@/types";
+import type { BusySendMode, ComposerSendMode, QueueItem, QueueView, StreamEvent } from "@/types";
 
 /** The queue of a chat with nothing waiting. */
 export const EMPTY_QUEUE: QueueView = { items: [], held: false };
@@ -61,14 +61,15 @@ export function followNext({ end, queue, unreadSteers }: { end: RunEnd; queue: Q
   return (end === "done" || end === "stopped") && (waitsForRun(queue) || unreadSteers > 0);
 }
 
-export type BusyRoute = "command" | "steer" | "queue";
+export type BusyRoute = "command" | BusySendMode | ComposerSendMode;
 
 /** What words typed while a reply runs do: a command runs at once, a run elsewhere is only waited for. */
 export function busyRoute({ isCommand, elsewhere, mode, canSteer = true }: {
-  isCommand: boolean; elsewhere: boolean; mode: BusySendMode; canSteer?: boolean;
+  isCommand: boolean; elsewhere: boolean; mode: BusySendMode | ComposerSendMode; canSteer?: boolean;
 }): BusyRoute {
   if (isCommand) return "command";
-  return !canSteer || elsewhere || mode === "queue" ? "queue" : "steer";
+  if (elsewhere || (mode === "steer" && !canSteer)) return "queue";
+  return mode;
 }
 
 /** Where a queued message goes: the chat when known, else the running request's chat, else a new chat. */

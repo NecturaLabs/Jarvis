@@ -21,7 +21,7 @@ from jarvis_host.webchat.chat import (
     ChatStoppedError,
     transcript_folder,
 )
-from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, image_id
+from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, ImageUploadError, image_id
 from jarvis_host.webchat.queue import MAX_QUEUED, Queued, QueueFullError, QueueView, compact_text
 from jarvis_host.webchat.run_meta import MAX_INPUT
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN
@@ -316,6 +316,7 @@ def _start(
             request=request,
             session=item.session,
             queue_kind=item.kind,
+            images=item.images,
             alive=alive,
             web_owner=item.web_owner,
             speak=item.speak,
@@ -438,27 +439,49 @@ def _queued(
     )
 
 
+def _queue_message(
+    service: ChatService, chats: Chats, body: dict[str, object]
+) -> tuple[str, str, tuple[str, ...]] | str:
+    """Validate the entire replacement before changing the queue or stopping a run."""
+    kind = body.get("kind", "message")
+    if not isinstance(kind, str) or kind not in {"message", "compact"}:
+        return INVALID
+    images: tuple[str, ...] = ()
+    words = _words(body)
+    if "images" in body:
+        if kind != "message":
+            return INVALID
+        parsed = parse_reply(body, vision=service.vision_enabled())
+        if isinstance(parsed, str):
+            return parsed
+        _, words, _, images, *_ = parsed
+        try:
+            service.images.check_pending(chats.file.parent, images)
+        except ImageUploadError as exc:
+            return str(exc)
+    if words is None:
+        return WORDS
+    return kind, words, images
+
+
 def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:  # ruff: ignore[too-many-return-statements] - separate input and admission failures
     """Queue a message in a chat named by its ID, by its running request, or in a new chat.
 
     It goes last, or at index `at` (0-based, clamped to the queue's length) when the page puts
     back a message it removed.
     """
-    kind = body.get("kind", "message")
+    parsed = _queue_message(service, chats, body)
+    if isinstance(parsed, str):
+        return {"error": parsed}, HTTPStatus.BAD_REQUEST
+    kind, words, images = parsed
     interrupt = body.get("interrupt") is True
-    if (
-        not isinstance(kind, str)
-        or kind not in {"message", "compact"}
-        or (interrupt and kind != "compact")
-    ):
-        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
-    words, profile = _words(body), chats.file.parent.name
-    if words is None:
-        return {"error": WORDS}, HTTPStatus.BAD_REQUEST
+    profile = chats.file.parent.name
     try:
         chat = "" if body.get("chat") is None else chat_id(body.get("chat"))
         request = "" if body.get("request") is None else chat_id(body.get("request"))
     except ValueError, TypeError:
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
+    if interrupt and kind == "message" and not request:
         return {"error": INVALID}, HTTPStatus.BAD_REQUEST
     if not chat and request and not (chat := _run_chat(service, profile, request, "")):
         return {"error": NO_RUN}, HTTPStatus.CONFLICT
@@ -475,7 +498,7 @@ def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Se
         service.queues.add(
             chats.file.parent,
             chat,
-            _queued(words, body, sender, kind=str(kind), priority=interrupt),
+            replace(_queued(words, body, sender, kind=kind, priority=interrupt), images=images),
             at=at,
             front=interrupt,
         )
@@ -483,7 +506,7 @@ def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Se
         return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
     view = _tell(service, chats, chat)
     if active is not None:
-        service.stop(profile, active.request, chat)
+        service.stop(profile, active.request, settle=kind == "message")
     started = start_next(service, chats, sender.alive, prefer=chat if interrupt else "")
     return {
         "chat": chat,
@@ -530,7 +553,13 @@ def _remove(service: ChatService, chats: Chats, body: dict[str, object], _sender
         }, HTTPStatus.OK
     if (item := service.queues.remove(chats.file.parent, *named)) is None:
         return {"error": GONE}, HTTPStatus.NOT_FOUND
-    return {"item": item.shown(), "queue": _tell(service, chats, named[0])}, HTTPStatus.OK
+    return {
+        "item": {
+            **item.shown(),
+            **({"images": list(item.images), "text": item.text} if item.images else {}),
+        },
+        "queue": _tell(service, chats, named[0]),
+    }, HTTPStatus.OK
 
 
 def _send(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:  # ruff: ignore[too-many-return-statements] - distinguish stale, busy and refused starts

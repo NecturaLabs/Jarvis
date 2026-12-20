@@ -1,6 +1,6 @@
 import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
-import { type Draft, ChatDrafts, readDestination, workspaceUrl } from "@/lib/workspaceState";
+import { type Draft, ChatDrafts, ImageSend, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
 import * as React from "react";
 import { serviceLabel } from "@/components/StatusDetails";
 import { AccountUsage, UsageView } from "@/components/UsageView";
@@ -120,7 +120,7 @@ import type {
   AccessData,
   AccessibilityPrefs,
   ActiveView,
-  BusySendMode,
+  ComposerSendMode,
   ChatDetail,
   ChatListItem,
   ChatMessage,
@@ -335,7 +335,7 @@ export function App() {
   // Counts sends: a reply's ending checks that no later message has started since.
   const sendSeqRef = React.useRef(0);
   const submitOverrideRef = React.useRef<
-    ((overrideText?: string, action?: BusySendMode, followUp?: boolean, attach?: AttachedRun) => Promise<void>) | null
+    ((overrideText?: string, action?: ComposerSendMode, followUp?: boolean, attach?: AttachedRun) => Promise<void>) | null
   >(null);
   const [errorText, setErrorText] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
@@ -360,6 +360,10 @@ export function App() {
   const [liveChatId, setLiveChatId] = React.useState<string | undefined>(undefined);
 
   // Images & Lightbox
+  const [imageSend, setImageSend] = React.useState<{
+    request: ImageSend; epoch: number; action?: ComposerSendMode; interruptRequest: string | null;
+    uploading?: boolean; ids?: string[];
+  } | null>(null);
   const [pendingImages, renderImages] = React.useState<PendingImage[]>([]);
   const setPendingImages = React.useCallback((
     next: React.SetStateAction<PendingImage[]>, target = activeDraft.current,
@@ -370,6 +374,7 @@ export function App() {
   const switchDraft = React.useCallback((chat?: string) => {
     const draft = drafts.open(chat);
     if (activeDraft.current === draft) return;
+    setImageSend(null);
     activeDraft.current = draft;
     renderInput(draft.text);
     renderImages(draft.images);
@@ -426,7 +431,7 @@ export function App() {
   const recording = dictating === "recording";
   const [recordedS, setRecordedS] = React.useState(0);
   // A dictated message to send now that its last words are in the box.
-  const [dictatedSend, setDictatedSend] = React.useState<{ action?: BusySendMode; draft: Draft } | null>(null);
+  const [dictatedSend, setDictatedSend] = React.useState<{ action?: ComposerSendMode; draft: Draft } | null>(null);
 
   // Files tab state
   const [siteDirty, setSiteDirty] = React.useState(false);
@@ -547,14 +552,14 @@ export function App() {
   const dictationDraft = React.useRef<Draft | null>(null);
   // Requests said hands-free whose replies are still to come: those are spoken.
   const askedAloudRef = React.useRef(new Set<string>());
-  const dictationRef = React.useRef<Dictation<{ action?: BusySendMode }> | null>(null);
+  const dictationRef = React.useRef<Dictation<{ action?: ComposerSendMode }> | null>(null);
   const listeningRef = React.useRef(false); // hands-free, in this tab
   const askedRef = React.useRef(false); // words were heard since the person began to talk to the page
   const initialBuildRef = React.useRef<string | null>(null);
   const lastVersionCheckRef = React.useRef(0);
   const memoryOffsetRef = React.useRef(0);
   const memorySearchTimerRef = React.useRef(0);
-  const uploadChainRef = React.useRef<Promise<void>>(Promise.resolve());
+  const openingMic = React.useRef<Promise<void> | null>(null);
 
   const [systemReducedMotion, setSystemReducedMotion] = React.useState(
     () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -1846,94 +1851,38 @@ export function App() {
 
   /* --- Image Attachments ------------------------------------------------------------- */
 
-  const attachFiles = React.useCallback(
-    (files: File[], target = activeDraft.current) => {
-      if (!profile?.vision || busy) return;
-      const epoch = sessionEpochRef.current;
-      uploadChainRef.current = uploadChainRef.current.then(async () => {
-        if (epoch !== sessionEpochRef.current) return;
-        setErrorText("");
-        for (const file of files) {
-          if (epoch !== sessionEpochRef.current) return;
-          if (!file || file.size <= 0) continue;
-          if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-            setErrorText("Attach a PNG, JPEG, WebP, GIF or BMP image.");
-            continue;
-          }
-          if (file.size > MAX_IMAGE_BYTES) {
-            setErrorText("Images must be 10 MB or smaller.");
-            continue;
-          }
-          const localId = crypto.randomUUID();
-          const objUrl = URL.createObjectURL(file);
-          let capped = false;
-          setPendingImages((prev) => {
-            if (prev.length >= MAX_IMAGES) {
-              capped = true;
-              return prev;
-            }
-            return [
-              ...prev,
-              {
-                localId,
-                id: "",
-                name: file.name || "image",
-                file,
-                url: objUrl,
-                width: 0,
-                height: 0,
-                uploading: true,
-              },
-            ];
-          }, target);
-          if (capped) {
-            URL.revokeObjectURL(objUrl);
-            setErrorText(`You can attach up to ${MAX_IMAGES} images per message.`);
-            break;
-          }
-          try {
-            const res = await call("/api/image", {
-              method: "POST",
-              headers: { "Content-Type": file.type },
-              body: file,
-            });
-            const data = (await res.json().catch(() => ({}))) as {
-              image?: string;
-              width?: number;
-              height?: number;
-              error?: string;
-              terms?: boolean;
-            };
-            if (epoch !== sessionEpochRef.current) return;
-            if (res.status === 401 || (res.status === 403 && data.terms)) {
-              await connect();
-              return;
-            }
-            if (!res.ok || !data.image) throw new Error(data.error || "Jarvis couldn’t read that image.");
-            setPendingImages((prev) =>
-              prev.map((item) =>
-                item.localId === localId
-                  ? {
-                      ...item,
-                      id: data.image!,
-                      width: data.width || 0,
-                      height: data.height || 0,
-                      uploading: false,
-                    }
-                  : item,
-              ), target,
-            );
-          } catch (err) {
-            URL.revokeObjectURL(objUrl);
-            setPendingImages((prev) => prev.filter((item) => item.localId !== localId), target);
-            if (target !== activeDraft.current) continue;
-            setErrorText(failureText(err, "Could not upload image."));
-          }
-        }
-      });
-    },
-    [profile?.vision, busy, connect],
-  );
+  const attachFiles = React.useCallback((files: File[], target = activeDraft.current) => {
+    if (!profile?.vision) return;
+    setErrorText("");
+    for (const file of files) {
+      if (!file.size || !ALLOWED_IMAGE_TYPES.has(file.type)) {
+        setErrorText("Attach a PNG, JPEG, WebP, GIF or BMP image.");
+      } else if (file.size > MAX_IMAGE_BYTES) {
+        setErrorText("Images must be 10 MB or smaller.");
+      } else if (target.images.length >= MAX_IMAGES) {
+        setErrorText(`You can attach up to ${MAX_IMAGES} images per message.`);
+        break;
+      } else {
+        setPendingImages([...target.images, previewImage(file)], target);
+      }
+    }
+  }, [profile?.vision, setPendingImages]);
+
+  const uploadImage = React.useCallback(async (file: File, signal: AbortSignal) => {
+    const res = await call("/api/image", {
+      method: "POST", headers: { "Content-Type": file.type }, body: file, signal,
+    });
+    const data: { image?: unknown; error?: string; terms?: boolean } = await res.json().catch(() => ({}));
+    signal.throwIfAborted();
+    if (res.status === 401 || (res.status === 403 && data?.terms)) {
+      await connect();
+      throw new SessionEndedError();
+    }
+    if (!res.ok || typeof data?.image !== "string" || !data.image) {
+      throw new Error(data?.error || "Jarvis couldn’t read that image.");
+    }
+    return data.image;
+  }, [connect]);
 
   /** Reload for an update, keeping the message being written: its text and attached images. */
   const reloadForUpdate = React.useCallback(async () => {
@@ -2139,6 +2088,11 @@ export function App() {
   }, [connect]);
 
   const toggleMic = React.useCallback(async () => {
+    if (openingMic.current) {
+      await openingMic.current.catch(() => {});
+      await dictationRef.current?.finish();
+      return;
+    }
     if (dictationRef.current) {
       await dictationRef.current.finish();
       return;
@@ -2146,7 +2100,7 @@ export function App() {
     setErrorText("");
     const draft = activeDraft.current;
     dictationDraft.current = draft;
-    const dictation = new Dictation<{ action?: BusySendMode }>(
+    const dictation = new Dictation<{ action?: ComposerSendMode }>(
       {
         microphone: openMic,
         live: (onWords) => new ListenSocket(API, onWords),
@@ -2176,7 +2130,8 @@ export function App() {
       },
     );
     try {
-      await dictation.open();
+      openingMic.current = dictation.open();
+      await openingMic.current;
       dictationRef.current = dictation;
     } catch (err) {
       setDictating(null);
@@ -2185,6 +2140,8 @@ export function App() {
           ? "Allow microphone access in your browser to speak to Jarvis."
           : err instanceof MicrophoneError ? err.message : "Jarvis couldn’t open your microphone.",
       );
+    } finally {
+      openingMic.current = null;
     }
   }, [transcribeWhole]);
 
@@ -2356,7 +2313,10 @@ export function App() {
    * Queue words to send after the reply that runs, in `target`'s chat (a new chat when none is known),
    * last or at index `at` (an Undo puts a removed message back where it was).
    */
-  const queueWords = React.useCallback(async (text: string, target: { chat?: string; request?: string | null }, at?: number, compact?: { interrupt: boolean }) => {
+  const queueWords = React.useCallback(async (text: string, target: { chat?: string; request?: string | null }, at?: number, options: {
+    compact?: boolean; interrupt?: boolean; images?: string[]; previews?: PendingImage[];
+  } = {}) => {
+    const { compact, interrupt, images, previews } = options;
     const draft = activeDraft.current;
     const epoch = sessionEpochRef.current;
     const speak = !compact && Boolean(profile?.speech && (speakReplies || askedAloudRef.current.has(text)));
@@ -2365,7 +2325,9 @@ export function App() {
     try {
       const res = await api("/api/queue/add", {
         ...queueTarget(target),
-        ...(compact ? { kind: "compact", interrupt: compact.interrupt } : {}),
+        ...(compact ? { kind: "compact" } : {}),
+        ...(interrupt ? { interrupt: true, request: target.request } : {}),
+        ...(images?.length ? { images } : {}),
         message: text,
         ...(at !== undefined ? { at } : {}),
         effort,
@@ -2374,7 +2336,8 @@ export function App() {
       const added = addAnswer(await res.json());
       if (!added) throw new Error("Could not queue that message. Try again.");
       if (epoch !== sessionEpochRef.current) return;
-      if (draft === activeDraft.current) takeAdded(added, compact ? "" : text);
+      for (const image of previews ?? []) URL.revokeObjectURL(image.url);
+      if (draft === activeDraft.current) takeAdded(added, compact ? "" : text || "[Image]");
       else {
         applyQueue(added.chat, added.queue);
         void refreshRunRef.current();
@@ -2386,16 +2349,17 @@ export function App() {
         if (draft === activeDraft.current) setErrorText(failureText(err, "Could not queue compaction.", NO_CONNECTION_WORDS));
         return;
       }
+      if (previews?.length) setPendingImages([...previews, ...draft.images], draft);
       if (draft !== activeDraft.current) return restoreWords(draft, text);
       // The run it was to wait for is over: send it as a message of its own.
-      if (target.request && err instanceof Error && NO_RUN.test(err.message)) {
+      if (!interrupt && !images?.length && target.request && err instanceof Error && NO_RUN.test(err.message)) {
         void submitOverrideRef.current?.(text);
         return;
       }
       setErrorText(failureText(err, "Could not queue that message.", NO_CONNECTION_WORDS));
       restoreWords(draft, text);
     }
-  }, [api, effort, profile?.speech, speakReplies, takeAdded, restoreWords]);
+  }, [api, effort, profile?.speech, speakReplies, takeAdded, restoreWords, setPendingImages]);
 
   /**
    * Add words to the running request, read before Jarvis's next step. Words it cannot take wait first
@@ -2527,7 +2491,7 @@ export function App() {
         const request = requestIdRef.current;
         if ((request && (!driverRef.current?.chat || driverRef.current.chat === targetChat)) || (targetChat && runInfoRef.current?.chat === targetChat)) {
           const command = "/compact" + raw.trim().slice(parts[0].length);
-          await queueWords(command, { chat: targetChat, request }, undefined, { interrupt });
+          await queueWords(command, { chat: targetChat, request }, undefined, { compact: true, interrupt });
           return;
         }
         if (!targetChat) {
@@ -2667,20 +2631,28 @@ export function App() {
 
   /**
    * Send the composer's words, or `overrideText`. While a reply runs, `action` says whether they
-   * steer it or wait in the queue (the server's). A `followUp` was queued for after the reply before
+   * interrupt it, steer it hands-free, or wait in the queue. A `followUp` was queued for after the reply before
    * it: its speech waits for that reply to be heard instead of cutting it off.
    */
   const handleSubmit = React.useCallback(async (
     overrideText?: string,
-    action?: BusySendMode,
+    action?: ComposerSendMode,
     followUp = false,
     attach?: AttachedRun,
+    imageIds: string[] = [],
   ) => {
     const draft = activeDraft.current;
     const trimmed = attach ? "" : (overrideText !== undefined ? overrideText : inputValue).trim();
     if (!attach && chatLoading) return;
-    if (!attach && overrideText === undefined && pendingImages.some((i) => i.uploading)) return;
-    const attached = attach || overrideText !== undefined ? [] : pendingImages.filter((i) => Boolean(i.id));
+    const attached = attach || overrideText !== undefined ? [] : pendingImages;
+    if (attached.length && !imageIds.length) {
+      const request = new ImageSend(draft);
+      const epoch = sessionEpochRef.current;
+      setErrorText("");
+      const interruptRequest = requestIdRef.current;
+      setImageSend(current => current ?? { request, epoch, action, interruptRequest });
+      return;
+    }
     if (!attach && !trimmed && !attached.length) return;
     // The next action replaces what the notice line said about the last one.
     if (!attach) showNotice("");
@@ -2696,15 +2668,19 @@ export function App() {
     if (attach) {
       if (requestIdRef.current) return;
     } else if (requestIdRef.current || elsewhere) {
-      if (!trimmed) return;
       const route = busyRoute({
-        isCommand: isSlashCommand, elsewhere, mode: action ?? prefs.busySendMode,
+        isCommand: isSlashCommand, elsewhere, mode: action ?? (overrideText === undefined ? "interrupt" : prefs.busySendMode),
         canSteer: Boolean(liveUserMsgRef.current),
       });
       if (overrideText === undefined) setInputValue("");
       // A command runs at once: it is for the page, never words for the reply.
       if (route === "command") await runSlashCommand(trimmed);
-      else if (route === "queue") void queueWords(trimmed, { chat: here, request: elsewhere ? undefined : requestIdRef.current });
+      else if (route === "queue" || route === "interrupt") {
+        if (attached.length) setPendingImages([]);
+        void queueWords(trimmed, { chat: here, request: elsewhere ? undefined : requestIdRef.current }, undefined, {
+          interrupt: route === "interrupt", images: imageIds, previews: attached,
+        });
+      }
       else void steerReply(trimmed);
       return;
     }
@@ -2741,8 +2717,10 @@ export function App() {
       setRunInfo({ chat: activeChatIdRef.current, title: activeChatTitle, started_at: startedAtMs / 1000 });
     }
 
-    const userMsgId = `u-${reqId}`;
-    const asstMsgId = `a-${reqId}`;
+    // Consecutive queued turns can share a chat ID before their request IDs arrive.
+    const rowId = attach && !attach.request ? crypto.randomUUID() : reqId;
+    const userMsgId = `u-${rowId}`;
+    const asstMsgId = `a-${rowId}`;
     const showsRequest = !attach || Boolean(attach.words);
     liveUserMsgRef.current = showsRequest ? userMsgId : null;
     liveSteersRef.current = pendingSteers([], readQueue({ items: attach?.steers }).items);
@@ -2750,7 +2728,6 @@ export function App() {
     for (const u of sentUrls) {
       if (u.startsWith("blob:")) sentBlobUrlsRef.current.add(u);
     }
-    const imageIds = attached.map((i) => i.id);
     const priorChat = attach?.chat ?? activeChatIdRef.current;
     const viewToken = chatViewTokenRef.current;
     const sessionEpoch = sessionEpochRef.current;
@@ -3220,7 +3197,8 @@ export function App() {
           setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));
           if (attach) {
             // A run that is gone by the time it is followed: the chat as saved is what there is to show.
-            void openChat(attach.chat, false, end === "error");
+            // Reloading saved history during a handoff would overwrite the next live turn.
+            if (!followsOn) void openChat(attach.chat, false, end === "error");
             // The reply failed before it made anything to keep: its words are not lost. A message the
             // queue started is first in the paused queue again instead, also when a reload follows it.
             if (attach.words && end === "error" && !attach.queued) {
@@ -3232,7 +3210,7 @@ export function App() {
                   if (sameSession() && restoresAfterFailedFollow(words, queue)) restoreWords(draft, words);
                 });
             }
-          } else if (busyChat) {
+          } else if (busyChat && !attached.length) {
             // Jarvis works in another chat: the message waits in the server's queue and sends when that run ends.
             void queueWords(trimmed, { chat: priorChat });
           } else {
@@ -3246,7 +3224,7 @@ export function App() {
           }
           if (attached.length && !imagesTaken) {
             for (const i of attached) sentBlobUrlsRef.current.delete(i.url);
-            setPendingImages(attached);
+            setPendingImages([...attached, ...draft.images]);
           }
         }
       }
@@ -3326,8 +3304,41 @@ export function App() {
 
   submitOverrideRef.current = handleSubmit;
 
+  // Upload only the draft selected by Send. A later run must not inherit an interruption.
+  const cancelImageSend = React.useCallback(() => {
+    imageSend?.request.cancel();
+    setImageSend(null);
+  }, [imageSend]);
+  const imageRequest = imageSend?.request;
+  React.useLayoutEffect(() => () => imageRequest?.cancel(), [imageRequest]);
+  React.useEffect(() => {
+    if (!imageSend) return;
+    const { request, epoch, ids, uploading } = imageSend;
+    const current = () => epoch === sessionEpochRef.current && request.matches(activeDraft.current);
+    if (!current() || gateState || activeView !== "chat" || !profile?.vision || dictating) {
+      cancelImageSend();
+      return;
+    }
+    if (chatLoading || manualCompact || uploading) return;
+    if (ids) {
+      setImageSend(null);
+      const mode = imageSend.interruptRequest === requestIdRef.current ? imageSend.action : "queue";
+      void handleSubmit(undefined, mode, false, undefined, ids);
+      return;
+    }
+    setImageSend({ ...imageSend, uploading: true });
+    void request.upload(uploadImage).then(uploaded => {
+      if (uploaded && current()) setImageSend({ ...imageSend, uploading: false, ids: uploaded });
+    }).catch(err => {
+      if (!current()) return;
+      setImageSend(null);
+      if (!(err instanceof SessionEndedError)) setErrorText(failureText(err, "Could not upload image."));
+    });
+  }, [imageSend, inputValue, pendingImages, activeChatId, gateState, activeView, profile?.vision,
+    dictating, chatLoading, manualCompact, handleSubmit, uploadImage, cancelImageSend]);
+
   /** Send what the box holds; while it is being dictated, once the last words are in it. */
-  const submitComposer = (action?: BusySendMode) => {
+  const submitComposer = (action?: ComposerSendMode) => {
     if (dictationRef.current && dictationDraft.current === activeDraft.current) dictationRef.current.send({ action });
     else void handleSubmit(undefined, action);
   };
@@ -3497,7 +3508,7 @@ export function App() {
     const at = openQueue().items.findIndex((item) => item.id === id);
     const compact = openQueue().items[at]?.kind === "compact";
     try {
-      const res = (await (await api("/api/queue/remove", { chat, id })).json()) as { item?: { text?: unknown }; queue?: unknown; steers?: unknown };
+      const res = (await (await api("/api/queue/remove", { chat, id })).json()) as { item?: { text?: unknown; images?: string[] }; queue?: unknown; steers?: unknown };
       const view = readQueue(res.queue);
       if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return;
       applySteers(driver, res.steers);
@@ -3508,11 +3519,12 @@ export function App() {
       }
       if (!view.items.length) dropEmptyChat(chat);
       const text = typeof res.item?.text === "string" ? res.item.text : "";
-      if (!text) return;
-      showNotice(removedNotice(text), () => {
+      const images = res.item?.images;
+      if (!text && !images?.length) return;
+      showNotice(removedNotice(text || "[Image]"), () => {
         if (epoch !== sessionEpochRef.current) return;
         showNotice("");
-        void queueWords(text, { chat }, Math.max(at, 0), compact ? { interrupt: false } : undefined).then(() => inputRef.current?.focus());
+        void queueWords(text, { chat }, Math.max(at, 0), { compact, images }).then(() => inputRef.current?.focus());
       });
     } catch (err) {
       if (epoch !== sessionEpochRef.current || chat !== activeChatIdRef.current) return;
@@ -3745,7 +3757,7 @@ export function App() {
               busy={busy && !otherRun}
               inputValue={inputValue}
               errorText={errorText}
-              notice={notice}
+              notice={imageSend?.uploading ? { text: "Uploading images…", undo: cancelImageSend } : notice}
               onNoticeHold={holdNotice}
               chatId={activeChatId}
               statusText={statusText}
@@ -3757,13 +3769,10 @@ export function App() {
               onStopOtherRun={() => void stopOtherRun()}
               pendingImages={pendingImages}
               recording={recording}
-              micDisabled={dictating === "opening" || dictating === "finishing"}
               playingTurn={playingTurn}
               loadingTurn={loadingTurn}
               slashCommands={slashCommands}
               responseMode={prefs.responseMode}
-              canSteer={Boolean(liveUserMsgRef.current)}
-              busySendMode={prefs.busySendMode}
               queue={queueState.chat === activeChatId ? queueState.view : EMPTY_QUEUE}
               effort={effort}
               onOpenMobileOptions={() => setMobileOptionsOpen(true)}

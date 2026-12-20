@@ -54,7 +54,7 @@ async function renderRow(msg: ChatMessage, asked?: string) {
   );
 }
 
-test("a reply has no header: its controls sit once, at its bottom left, then its timing", async () => {
+test("speaker labels precede the bubbles and controls stay below the answer", async () => {
   const reply = (overrides: Partial<ChatMessage> = {}) => renderRow({
     id: "reply", role: "assistant", turn: 0, content: "Opening line.",
     timings: { reply_s: 2.4, tps: 91.2 }, ...overrides,
@@ -64,7 +64,15 @@ test("a reply has no header: its controls sit once, at its bottom left, then its
   const time = output.indexOf("Done in ");
   const controls = output.indexOf('aria-label="Reply actions"');
   expect(output).not.toContain("mark.svg");
-  expect(output).toContain('<span class="sr-only" translate="no">Jarvis: </span>');
+  expect(output.match(/>Jarvis</g)).toHaveLength(1);
+  expect(output.indexOf(">Jarvis<")).toBeLessThan(output.indexOf('class="reply-bubble"'));
+  const prompt = await renderRow({ id: "question", role: "user", content: "Question" });
+  expect(prompt.match(/>You</g)).toHaveLength(1);
+  expect(prompt.indexOf(">You<")).toBeLessThan(prompt.indexOf("user-bubble"));
+  const { ReplyContent } = await import("../src/components/ReplyContent");
+  const preview = renderToStaticMarkup(<ReplyContent content="File preview" />);
+  expect(preview).toContain("File preview");
+  expect(preview).not.toContain("reply-bubble");
   expect(answer).toBeLessThan(controls);
   expect(controls).toBeLessThan(time);
   expect(output).toContain("Done in 2.4s · 91.2\u00a0TPS");
@@ -114,7 +122,7 @@ test("a sent message ends with when it was sent, then its copy button at the bot
 
 test("the thinking and timing lines read in the reply's language, the request's until it has words", async () => {
   const hebrew = await renderRow({
-    id: "r", role: "assistant", turn: 0, content: "השעה עכשיו שש וארבעים וחמש בבוקר, יום רביעי.",
+    id: "r", role: "assistant", turn: 0, sent: Date.now(), content: "השעה עכשיו שש וארבעים וחמש בבוקר, יום רביעי.",
     timings: { reply_s: 2.4 }, steps: [{ step_id: 1, action: "thought", label: "Thinking", status: "done", text: "x", seconds: 1.2 }],
   });
   expect(hebrew).toContain("חשב במשך 1.2 שניות");
@@ -168,17 +176,46 @@ test("a completed reply shows its own clock and measured rate, even without dura
   expect(await renderRow({ ...reply, sent: undefined })).not.toContain("<time");
 });
 
-test("only the answer belongs in the reply bubble, with thought and controls outside", async () => {
+test("only the answer belongs in the reply bubble, with controls outside and no thought expander", async () => {
   const message: ChatMessage = {
-    id: "answer", role: "assistant", turn: 0, content: "Dates use UTC.",
+    id: "answer", role: "assistant", turn: 0, sent: Date.now(), content: "Dates use UTC.",
     steps: [{ step_id: 1, action: "thought", label: "Thinking", status: "done", text: "Check dates.", seconds: 1.2 }],
   };
   const html = await renderRow(message);
   const bubble = html.indexOf('class="reply-bubble"');
   expect(bubble).toBeGreaterThan(0);
-  expect(html.indexOf("Check dates.")).toBeGreaterThan(0);
-  expect(html.indexOf("Check dates.")).toBeLessThan(bubble);
+  expect(html).not.toContain("Check dates.");
+  expect(html).not.toContain("step-log");
+  expect(html).not.toContain("<details");
+  expect(html.indexOf("Thought for 1.2s")).toBeGreaterThan(html.indexOf('aria-label="Reply actions"'));
+  const complete = await renderRow({ ...message, sent: Date.now(), timings: {reply_s: 8, tps: 42.5},
+    steps: [...message.steps!, {...message.steps![0], step_id: 2, seconds: 2.3}] });
+  expect(complete).toMatch(/class="reply-footer [^"]*whitespace-nowrap/);
+  expect(complete).toMatch(/class="reply-metrics [^"]*overflow-x-auto/);
+  expect(complete).not.toMatch(/class="reply-(?:footer|metrics) [^"]*flex-wrap/);
+  expect(complete.indexOf("<time")).toBeGreaterThan(complete.indexOf("Dates use UTC."));
+  expect(complete.indexOf("42.5\u00a0TPS")).toBeGreaterThan(complete.indexOf("<time"));
+  expect(complete.indexOf("Thought for 3.5s")).toBeGreaterThan(complete.indexOf("42.5\u00a0TPS"));
+  expect(await renderRow({...message, streaming: true})).not.toContain("Thought for");
+  expect(await renderRow({...message, steps: [{...message.steps![0], seconds: 0}]})).not.toContain("Thought");
   expect(html.indexOf("Dates use UTC.")).toBeGreaterThan(bubble);
   expect(html.indexOf('aria-label="Reply actions"')).toBeGreaterThan(html.indexOf("Dates use UTC."));
   expect(await renderRow({ ...message, streaming: true, content: "" })).not.toContain("reply-bubble");
+});
+
+test("only today's replies show thinking time, with a clock and no Today prefix", async () => {
+  const message: ChatMessage = {
+    id: "time", role: "assistant", turn: 2, content: "Done.", timings: { reply_s: 8, tps: 42.5 },
+    steps: [{ step_id: 1, action: "thought", label: "Thinking", status: "done", seconds: 1.2 }],
+  };
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const today = await renderRow({ ...message, sent: midnight });
+  expect(today).toContain("Thought for 1.2s");
+  expect(today).not.toContain("Today");
+  expect(today).not.toContain("Yesterday");
+  const yesterday = await renderRow({ ...message, sent: midnight - 1 });
+  expect(yesterday).toContain("Yesterday");
+  expect(yesterday).toContain("42.5\u00a0TPS");
+  expect(yesterday).not.toContain("Thought for");
+  expect(await renderRow(message)).not.toContain("Thought for");
 });

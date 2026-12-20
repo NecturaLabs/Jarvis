@@ -34,8 +34,6 @@
   --color-error-text: var(--error);
   --color-error-tint: var(--error-tint);
   --color-error-border: var(--error-border);
-  --color-user-bubble: var(--user-bubble);
-  --color-user-bubble-border: var(--user-bubble-border);
   --color-code-bg: var(--code-bg);
   --color-code-head: var(--code-head);
   --font-display: var(--font-display-stack);
@@ -118,14 +116,12 @@
   --hover: #222329;
   --active: #26282e;
   --track: #2b2d33;
-  --user-bubble: #1b1c20;
-  --user-bubble-border: #2b2d33;
   --code-bg: #0f1012;
   --code-head: #1b1c20;
   --ink: #ececef;
   --muted: #a4a6ad;
-  --rule: #24262b;
-  --strong-rule: #343740;
+  --rule: #303136;
+  --strong-rule: #45474e;
   --control-border: #787a81;
   --accent: #ececef;
   --accent-hover: #ffffff;
@@ -205,14 +201,12 @@
     --hover: #ebebed;
     --active: #e2e2e5;
     --track: #d4d4d8;
-    --user-bubble: #f1f1f3;
-    --user-bubble-border: #dfdfe3;
     --code-bg: #f6f6f7;
     --code-head: #ececef;
     --ink: #18181b;
     --muted: #52525b;
-    --rule: #e4e4e7;
-    --strong-rule: #d0d0d5;
+    --rule: #dedfe3;
+    --strong-rule: #bfc1c8;
     --control-border: #71717a;
     --accent: #18181b;
     --accent-hover: #2c2d33;
@@ -282,14 +276,12 @@
   --hover: #ebebed;
   --active: #e2e2e5;
   --track: #d4d4d8;
-  --user-bubble: #f1f1f3;
-  --user-bubble-border: #dfdfe3;
   --code-bg: #f6f6f7;
   --code-head: #ececef;
   --ink: #18181b;
   --muted: #52525b;
-  --rule: #e4e4e7;
-  --strong-rule: #d0d0d5;
+  --rule: #dedfe3;
+  --strong-rule: #bfc1c8;
   --control-border: #71717a;
   --accent: #18181b;
   --accent-hover: #2c2d33;
@@ -366,8 +358,6 @@
   --track: #525252;
   --code-bg: #0c0c0c;
   --code-head: #181818;
-  --user-bubble: #1e1e1e;
-  --user-bubble-border: #767676;
   --ink: #ffffff;
   --muted: #dbdbdb;
   --rule: #6e6e6e;
@@ -418,8 +408,6 @@
     --track: #a8a8a8;
     --code-bg: #f5f5f5;
     --code-head: #e8e8e8;
-    --user-bubble: #ebebeb;
-    --user-bubble-border: #595959;
     --ink: #000000;
     --muted: #262626;
     --rule: #595959;
@@ -470,8 +458,6 @@
   --track: #a8a8a8;
   --code-bg: #f5f5f5;
   --code-head: #e8e8e8;
-  --user-bubble: #ebebeb;
-  --user-bubble-border: #595959;
   --ink: #000000;
   --muted: #262626;
   --rule: #595959;
@@ -572,6 +558,8 @@
 }
 
 @layer base {
+  /* Unspecified borders use the divider color instead of inheriting text color. */
+  *, ::before, ::after { border-color: var(--rule); }
   html {
     background: var(--rail);
     -webkit-tap-highlight-color: transparent;
@@ -638,7 +626,6 @@
 
 /* --- Rich Reply Typography, Syntax Tokens & Animations ------------------------------- */
 
-.reply-bubble { display: contents; }
 .reply-prose {
   font-size: var(--reply-size);
   line-height: var(--reply-leading);
@@ -647,7 +634,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Step log: each call and thought of a reply, one line each, opening to its full detail. */
+/* Step log: one line per call, opening to its full detail. */
 .step-log { display: grid; gap: 0.125rem; margin: 0; padding: 0; list-style: none; font-family: var(--font-mono-stack); font-size: 0.8125rem; line-height: 1.25rem; letter-spacing: 0; word-spacing: normal; color: var(--ink); }
 .step-log > li { min-inline-size: 0; }
 .step > summary, .step-static { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); column-gap: 0.25rem; padding-block: 0.3125rem; padding-inline: 0.375rem 0.5rem; margin-inline: -0.375rem; border-radius: 0.5rem; }
@@ -690,13 +677,8 @@
 .step-panel pre:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .step-line { display: grid; grid-template-columns: 3ch minmax(0, 1fr); column-gap: 1.5ch; min-block-size: 1lh; }
 .step-ln { color: var(--muted); text-align: end; user-select: none; opacity: 0.7; }
-.step-thought > summary { color: var(--muted); }
-.step-thought .step-call { font-style: italic; }
-/* The mono face has no Hebrew or Arabic letters, and their type has no italic (a browser would only
-   slant it): in those languages the label and the timer are set upright in the sans. */
-.step-thought .step-call:is(:lang(he), :lang(ar)), .step-status-time:is(:lang(he), :lang(ar)) { font-family: var(--font-sans-stack); font-style: normal; }
-.step-thought .step-body p { margin: 0; max-inline-size: 65ch; font-family: var(--font-sans-stack); font-size: 0.875rem; font-style: italic; line-height: 1.375rem; color: var(--muted); white-space: pre-wrap; }
-.step-thought .step-body p + p { margin-block-start: 0.75rem; }
+/* The mono face has no Hebrew or Arabic letters. */
+.step-status-time:is(:lang(he), :lang(ar)) { font-family: var(--font-sans-stack); font-style: normal; }
 .step-glyph { inline-size: 0.875rem; block-size: 0.875rem; margin-block-start: 0.1875rem; justify-self: center; color: var(--muted); }
 .step-status { display: flex; align-items: center; gap: 0.5rem; min-block-size: 2.5rem; font-size: 0.875rem; color: var(--muted); }
 .step-status .step-glyph { margin: 0; inline-size: 1rem; block-size: 1rem; }
@@ -915,15 +897,11 @@
 main[tabindex="-1"]:focus-visible { outline: none; }
 
 .composer-textarea {
-  --composer-control-height: 2.25rem;
+  --composer-control-height: 44px;
   field-sizing: content;
   min-block-size: var(--composer-control-height);
   padding-block: max(0px, calc((var(--composer-control-height) - 1lh) / 2));
   caret-color: var(--focus);
-}
-
-@media (min-width: 48rem) {
-  .composer-textarea { --composer-control-height: 2.4rem; }
 }
 
 .no-scrollbar {
@@ -1102,7 +1080,7 @@ main[tabindex="-1"]:focus-visible { outline: none; }
   border-color: var(--strong-rule);
 }
 
-/* Thinking effort: a small panel with a stepped slider, anchored above its trigger in the composer.
+/* Thinking effort: a small panel with a stepped slider, anchored above its trigger below the composer.
    The panel's layout utility is `open:grid`, never a bare display utility: one on the popover itself
    would override the browser's `display: none` for a closed popover and leave it always shown. */
 .effort-trigger { anchor-name: var(--effort-anchor); }
@@ -1443,12 +1421,19 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
 .artifact-table tbody tr:last-child td { border-block-end: 0; }
 
 @media (max-height: 500px) and (min-width: 500px) and (max-width: 767px) {
-  .composer-field { padding-block: 0.2rem; }
   .composer-textarea { max-height: 15dvh; }
   .mobile-nav-btn { font-size: 12px !important; }
 }
 
-.composer-row > textarea { align-self: center; }
+/* Draw the textarea focus ring on its rounded field, including in high contrast. */
+:root[data-contrast="high"] .chat-composer:has(.composer-textarea:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+:root .chat-composer .composer-textarea:focus-visible { outline: none !important; }
+@media (forced-colors: active) {
+  :root .chat-composer:has(.composer-textarea:focus-visible) { outline: 3px solid Highlight !important; }
+}
 .empty-chat-stage h2, [role="dialog"] h2 { text-wrap: balance; }
 .composer-row > button, .composer-tools > button { border-radius: 999px; }
 .composer-row > button { color: var(--ink); }
@@ -1463,71 +1448,119 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
 @media (max-width: 767px) {
   aside .mobile-nav-bar { flex: none; padding: 0; background: transparent; border: 0; }
   aside .mobile-nav-btn { flex-direction: column !important; min-height: 44px !important; }
-  .reply-bubble {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: inherit;
-    justify-self: start;
-    min-inline-size: 0;
-    max-inline-size: 100%;
-    padding: 0.5625rem 0.875rem;
-    background: var(--subtle);
-    border: 1px solid var(--rule);
-    border-radius: 1.25rem 1.25rem 1.25rem 0.4375rem;
-  }
-  /* A shorter trailing corner also distinguishes the prompt without relying on hue. */
-  .bg-user-bubble {
-    background-color: light-dark(#e2efff, #103f5c);
-    border-color: transparent;
-    border-bottom-right-radius: 0.4375rem;
-  }
-  :root[data-contrast="high"] .bg-user-bubble { border-color: var(--user-bubble-border); }
-  .composer-field {
+}
+
+ol[aria-label="Messages"] {
+  --message-inset: 1rem;
+  /* Offset the empty space around the copy glyph without shrinking its hit target. */
+  --copy-inset: 0.6875rem;
+}
+@media (pointer: coarse) {
+  ol[aria-label="Messages"] { --copy-inset: 0.9375rem; }
+}
+.message-footer { padding-inline-end: var(--message-inset); }
+.reply-footer { padding-inline-start: var(--message-inset); }
+.message-footer > [role="group"] { margin-inline-end: calc(-1 * var(--copy-inset)); }
+.reply-footer > [role="group"] { margin-inline-start: calc(-1 * var(--copy-inset)); }
+.reply-metrics { scrollbar-width: thin; }
+.reply-metrics > * { flex: none; }
+.reply-metrics time { padding-inline: 0; }
+.reply-metrics > * + *::before {
+  content: "·";
+  display: inline-block;
+  text-align: center;
+  width: 0.75rem;
+}
+@media (width < 30rem) {
+  .reply-footer { column-gap: 0; margin-inline-end: -0.25rem; }
+  .reply-metrics > * + *::before { width: 0.5rem; }
+}
+.speaker-label {
+  margin: 0 var(--message-inset) 0.25rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+.reply-bubble {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  justify-self: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  background: light-dark(#e5e8ed, #292b30);
+}
+.user-bubble {
+  background: #066ac9;
+  color: white;
+}
+.reply-bubble, .user-bubble {
+  padding: 0.5625rem var(--message-inset);
+  border-radius: 1.5rem;
+}
+:root[data-contrast="high"] :is(.user-bubble, .reply-bubble) {
+  border: 1px solid var(--control-border);
+}
+:root[data-contrast="high"] .user-bubble { background: #064f98; }
+@media (forced-colors: active) {
+  :is(.user-bubble, .reply-bubble) { border: 1px solid CanvasText; }
+}
+.chat-composer {
+  padding: 3px;
+  border-radius: 1.5rem;
+  background-color: var(--elevated);
+}
+.composer-row > .composer-control:not(:hover) {
+  background: transparent;
+  border-color: transparent;
+}
+.context-actions button {
+  border-color: var(--strong-rule);
+}
+.context-actions button:enabled:hover {
+  border-color: var(--muted);
+  background: var(--active);
+}
+.composer-row { gap: 0.25rem; }
+.composer-row > button, .composer-tools > button { min-inline-size: 44px; min-block-size: 44px; }
+.composer-tools > button:is(.bg-primary, .bg-destructive) {
+  border: 5px solid transparent;
+  background-clip: padding-box;
+}
+.composer-row > textarea { align-self: center; flex-basis: 0; font-size: 1.0625rem; }
+.composer-row:not(:has(> .composer-control), [data-expanded]) { padding-inline-start: 0.75rem; }
+.composer-row[data-expanded] > textarea {
+  order: -1;
+  flex-basis: 100%;
+  padding: 0.875rem 0.75rem 0.25rem;
+  min-block-size: calc(1lh + 0.5rem);
+}
+@media (max-width: 767px) {
+  .composer-field:not(.chat-composer) {
     padding: 3px;
     border-radius: 1.5rem;
     background-color: var(--elevated);
   }
-  :root[data-pointer-focus]:not([data-contrast="high"]) .composer-field:focus-within:not([data-dragging]) {
-    border-color: var(--strong-rule);
-  }
-  .composer-row { gap: 0.25rem; }
-  .composer-row > button, .composer-tools > button { min-inline-size: 44px; min-block-size: 44px; }
-  .composer-row > .composer-control:not(:hover), .composer-tools > .composer-control:not(:hover) {
-    background: transparent;
-    border-color: transparent;
-  }
-  .composer-tools > button:is(.bg-primary, .bg-destructive) {
-    border: 5px solid transparent;
-    background-clip: padding-box;
-  }
-  .composer-row button > svg { width: 1.25rem; height: 1.25rem; }
-  .composer-row .draft-effort { display: none; position: relative; }
-  /* The effort label shares the field. Underline it when focus returns from Chat options. */
-  :root .composer-row .draft-effort:focus-visible { outline: none !important; }
-  .draft-effort:focus-visible::before {
-    content: "";
-    position: absolute;
-    inset-inline: 0.25rem;
-    bottom: 0.25rem;
-    height: 2px;
-    background: currentColor;
-  }
-  :root[data-contrast="high"] .draft-effort:focus-visible::before { height: 3px; }
-  @media (forced-colors: active) {
-    .draft-effort:focus-visible::before { background: Highlight; forced-color-adjust: none; }
-  }
-  .composer-row[data-expanded] .draft-effort { display: flex; flex: 1 1 0; max-inline-size: max-content; }
-  .draft-effort:active { background: var(--active); }
-  .composer-row:not([data-expanded]) .draft-mic { display: none; }
-  .composer-row > textarea { flex-basis: 0; --composer-control-height: 44px; font-size: 1.0625rem; }
-  .composer-row:not(:has(> .composer-control:enabled), [data-expanded]) { padding-inline-start: 0.75rem; }
-  .composer-row[data-expanded] > textarea {
-    order: -1;
-    flex-basis: 100%;
-    padding: 0.875rem 0.75rem 0.25rem;
-    min-block-size: calc(1lh + 0.5rem);
-  }
 }
+.composer-row .draft-effort { display: none; position: relative; }
+/* The effort label shares the field. Underline it when focus returns from Chat options. */
+:root .composer-row .draft-effort:focus-visible { outline: none !important; }
+.draft-effort:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0.25rem;
+  bottom: 0.25rem;
+  height: 2px;
+  background: currentColor;
+}
+:root[data-contrast="high"] .draft-effort:focus-visible::before { height: 3px; }
+@media (forced-colors: active) {
+  .draft-effort:focus-visible::before { background: Highlight; forced-color-adjust: none; }
+}
+.composer-row[data-expanded] .draft-effort { display: flex; flex: 1 1 0; flex-wrap: wrap; align-content: center; gap: 0 0.25rem; max-inline-size: max-content; }
+.draft-effort:active { background: var(--active); }
+.chat-dock:has(.composer-row[data-expanded]) .effort-trigger:not([aria-expanded="true"]) { display: none; }
 
 /* The same folder becomes a compact navigator beside the preview. */
 .folder-pane { container: folder / inline-size; }

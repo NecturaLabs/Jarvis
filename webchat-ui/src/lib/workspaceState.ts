@@ -80,3 +80,38 @@ export class ChatDrafts {
     for (const key of this.entries.keys()) this.remove(key);
   }
 }
+
+/** A preview belongs to its draft until removed or transferred to a sent message. */
+export function previewImage(file: File): PendingImage {
+  return { localId: crypto.randomUUID(), file, name: file.name || "image", url: URL.createObjectURL(file) };
+}
+
+/** A click on Send covers one draft and its exact set of local attachments. */
+export class ImageSend {
+  private readonly text: string;
+  private readonly images: PendingImage[];
+  private readonly controller = new AbortController();
+
+  constructor(private readonly draft: Draft) {
+    this.text = draft.text;
+    this.images = draft.images;
+  }
+
+  matches(current: Draft) {
+    return !this.controller.signal.aborted && current === this.draft &&
+      current.text === this.text && current.images === this.images;
+  }
+
+  cancel() {
+    this.controller.abort();
+  }
+
+  async upload(post: (file: File, signal: AbortSignal) => Promise<string>): Promise<string[] | null> {
+    const ids: string[] = [];
+    for (const image of this.images) {
+      if (!this.matches(this.draft)) return null;
+      ids.push(await post(image.file, this.controller.signal));
+    }
+    return this.matches(this.draft) ? ids : null;
+  }
+}

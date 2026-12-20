@@ -46,7 +46,7 @@ export function liftedOff(box: Pick<DOMRect, "left" | "right" | "top" | "bottom"
   return x < box.left || x > box.right || y < box.top || y > box.bottom;
 }
 
-export function MobileEffort({ name, level, onOpen }: {
+export function DraftEffort({ name, level, onOpen }: {
   name: string;
   level: EffortLevel;
   onOpen: () => void;

@@ -81,3 +81,48 @@ test("the owner can bookmark Whitelist without exposing the account being edited
   expect(url.search).toBe("?chat=chat-1&view=whitelist");
   expect(readDestination(url)).toEqual({ view: "whitelist", item: "", folder: "" });
 });
+
+test("only an explicit send uploads local previews, in order, for the unchanged draft", async () => {
+  const { ImageSend, previewImage } = await import("../src/lib/workspaceState");
+  const draft = new ChatDrafts().open();
+  const calls: string[] = [];
+  const upload = async (file: File) => { calls.push(file.name); return "id-" + file.name; };
+  const files = ["a.png", "b.png"].map(name => new File(["sample"], name, {type:"image/png"}));
+  const previews = files.map(previewImage);
+  try {
+    draft.images = previews;
+    expect(calls).toEqual([]);
+    expect(previews[0]!.url).toStartWith("blob:");
+    const send = new ImageSend(draft);
+    expect(send.matches({ ...draft })).toBe(false);
+    expect(await send.upload(upload)).toEqual(["id-a.png", "id-b.png"]);
+    expect(calls).toEqual(["a.png", "b.png"]);
+    draft.text = "new words";
+    expect(send.matches(draft)).toBe(false);
+    draft.text = "";
+    draft.images = previews.slice(1);
+    expect(send.matches(draft)).toBe(false);
+  } finally {
+    for (const image of previews) URL.revokeObjectURL(image.url);
+  }
+});
+
+test("cancelling during an upload leaves the draft intact and stops later uploads", async () => {
+  const { ImageSend, previewImage } = await import("../src/lib/workspaceState");
+  const draft = new ChatDrafts().open();
+  draft.images = ["a.png", "b.png"].map(name => previewImage(new File(["x"], name)));
+  const send = new ImageSend(draft);
+  const uploaded: string[] = [];
+  try {
+    expect(await send.upload(async file => {
+      uploaded.push(file.name);
+      send.cancel();
+      return "id";
+    })).toBeNull();
+    expect(uploaded).toEqual(["a.png"]);
+    expect(send.matches(draft)).toBe(false);
+    expect(draft.images).toHaveLength(2);
+  } finally {
+    for (const image of draft.images) URL.revokeObjectURL(image.url);
+  }
+});

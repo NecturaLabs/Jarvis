@@ -707,7 +707,11 @@ at p90). With noise turned down, measured 2026-12-11 on twelve readings of 3 to 
 
 When the model can read pictures, testers can attach images to a message (the attach button,
 paste, drag and drop, or /image): PNG, JPEG, WebP, GIF or BMP, up to 10 MB and 24 million pixels
-each, and up to 4 per message. The server decodes each one and saves it again as PNG or JPEG
+each, and up to 4 per message. Thumbnails stay in the browser until you send the message.
+Select **×** on a thumbnail to remove it. When you send, Web uploads the images
+before it interrupts a reply in this chat. If the upload fails, the reply continues and
+your draft stays in the box. During an upload, **Undo** cancels it and keeps the draft.
+Images and text go together as a new message. The server decodes each one and saves it again as PNG or JPEG
 from its pixels alone, which drops its metadata, comments and colour profile. It waits in
 uploads/<profile>/ in the state directory, outside the profile's sandbox, until its message is
 sent. Then it is removed from there and goes to the turn. A profile can have up to 16 images
@@ -729,12 +733,13 @@ or open a shortcut. The shortcuts depend on the features available to your profi
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
 composer shows the context meter at the right on desktop after a chat starts. Open it
-to see tokens used and remaining, total capacity and the number of exchanges. A reply has no
-header: copy and playback are icon buttons at its bottom left, after its text. The same line shows when Jarvis
-finished and the measured speed in tokens per second, for example `9:20 PM · 91.2 TPS`.
-Hover over the time for the full date and elapsed time. Saved replies show only the figures
+to see tokens used and remaining, total capacity and the number of exchanges. Each bubble has a speaker label above it, **You** or **Jarvis**.
+Below the reply, the copy and playback row lines up with the Jarvis label. The same line shows when Jarvis
+finished and the measured speed in tokens per second. Today’s replies show the time without
+a date and include the total recorded thinking time, for example `9:20 PM · 91.2 TPS · Thought for 2.1s`.
+The buttons and timing stay on one line. On narrow screens, scroll the timing details sideways. Long thinking times include hours, for example `1h 2m 3s`. Hover over the time for the full date and elapsed time. Saved replies show only the figures
 recorded for that reply.
-On phones, your prompts appear in tinted bubbles on the right and replies in neutral bubbles on the left.
+Your prompts appear in blue bubbles on the right and replies in neutral bubbles on the left.
 Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
 date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
 saved before send times were kept show only the button. The thinking and timing lines read in the
@@ -747,12 +752,10 @@ as it arrives. Blocks waits for each paragraph, list, or code block to finish. B
 
 ### Steer, queue and effort
 
-While Jarvis replies, the message box stays open. **Steer** (Enter by default) adds your words to
-the reply Jarvis is working on, or waiting in line for: they wait above the box until Jarvis reads
-them before its next step, then join your message in the conversation and in the saved chat. As in
-Claude Code, a steer never throws away an answer already on the page: it stops only what has not
-been shown yet (Jarvis thinking, or writing a tool call), and once the answer's words are showing,
-the answer is finished and your words are sent next, first in the queue.
+While Jarvis replies, **Send** or Enter interrupts the reply in this chat and starts your
+new message ahead of anything waiting. An active tool finishes stopping first. This works
+with text, pictures or both. For hands-free speech, **Steer** adds your words to the running
+request at the next step. If the answer is already appearing, those words go first in the queue.
 **Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
 queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
 heard after the reply before it. **Send now** interrupts generation and puts only the
@@ -765,10 +768,9 @@ steered when no reply runs are sent as a new message, or, while the page still w
 to end, go back to the box with `Jarvis is finishing its reply. Your message is back in the box.` A command (`/new`, `/theme`) typed
 while Jarvis replies is for the page, not for Jarvis, so it runs at once. Esc stops the reply from
 anywhere on the page, unless a dialog, a menu or another text field has focus and keeps its own
-Esc. **Accessibility** chooses what Enter does while Jarvis replies. While a reply runs, the empty box shows
-**Stop**. Type a message and the same button becomes **Send**. It uses your Steer or Queue
-preference. Esc stops a reply without clearing a draft. On a phone, tap the waiting count to
-manage messages. Open **Chat options** in the header to change the action or thinking effort. While Jarvis works in another chat,
+Esc. While a reply runs, the empty box shows **Stop**. Type a message or attach a picture
+and the same button becomes **Send**. Esc stops a reply without clearing a draft. On a phone,
+tap the waiting count to manage messages. Open **Chat options** to change thinking effort. While Jarvis works in another chat,
 nothing can join its reply. The Enter hint says **Queue**.
 
 The queue belongs to the server, not to the page: it is the same after a reload, in another tab and
@@ -870,7 +872,7 @@ through, and folded it is one line (`2 of 5 done`). Reopening a chat shows the l
 A long run's step log keeps its newest 30 steps in view and folds older ones into groups
 (`40 earlier steps`) that open on a click, so hundreds of steps stay fast.
 
-The effort button beside the message box shows the level as three bars and its name (Med for
+For a single-line draft, the desktop effort button below the message box shows the level as three bars and its name (Med for
 Medium). It opens a small panel with a slider for the chat's **thinking effort**: **Off**, **Low**,
 **Medium** or **High**, its track lit in segments up to the level like the button's bars, and under
 it one line on what the current level does. Drag the slider or click a level's name; from the
@@ -890,9 +892,8 @@ Above the reply, each step Jarvis took is one line, in order, as a coding agent'
 the tool's name and what it was called with, such as `Fetch(docs.python.org/3/whatsnew/3.14.html)`,
 the seconds it took, and a result line under it. A dot gives the outcome: green done, red failed,
 amber not run or not confirmed, grey and blinking while it runs. A command shows the first lines
-of its output and how many more there are. One `Thought for 2.1s` row, with Jarvis's mark, comes
-first and holds all of the reply's thinking: each later thought is added to it, and its time is
-their total. The line above the composer shows the current phase, elapsed time and tool count.
+of its output and how many more there are. The line above the message box shows the current phase,
+elapsed time and tool count. Thinking time stays below the bubble until the local day changes.
 Open a group of successful file reads to inspect its individual results. A failure or uncertain
 outcome gets its own line. The chat displays only accepted answer text, never a provisional draft. When Jarvis can't answer because of the service
 (the model is down, or the page can't reach it), it says it is temporarily under maintenance and
@@ -977,7 +978,7 @@ chat carries on under the current settings.
 **Chat**, **Memory** and **Speech** appear on every profile. Profiles with a workspace
 also have **Files** and **Sites**. Find **Artifacts** inside **Files**. On phones, the tabs move from
 the bottom bar into the side menu when you open a conversation. The menu also holds recent
-chats and account controls. When a draft wraps, it fills the width above the buttons. Tap the name and effort level below it, such as **Jarvis High**, to open **Chat options**. Tap the conversation
+chats and account controls. Tap the conversation
 title to read it in full. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
@@ -995,14 +996,17 @@ stacked legends on narrow viewports, while tables and diagrams scroll horizontal
 breaking cell text.
 
 **Accessibility** in the sidebar controls theme (System, Dark, Light), text size, response
-delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), what Enter
-does while replying (**Steer** to add to the reply by default, or **Queue** to send after it), the
+delivery (**Streamed** word-by-word or **Blocks** section-by-section, also `/display`), how to handle
+hands-free follow-ups (**Steer** to add to the reply by default, or **Queue** to send after it), the
 **Time format** for messages, file changes, sites and refresh times (**12-hour**, `4:54 PM`, by default, or **24-hour**,
 `16:54`), higher contrast, reduced motion, relaxed reading spacing, always-underlined content links, and opt-in
 **Browser notifications** for replies that finish in a background tab. While a prompt runs, the
-browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text. The **+** button on the left attaches
-an image when the model supports images. On the right, choose effort, **Dictate** or
-**Start voice**. Press Enter or the Send key on the phone keyboard to send a message.
+browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text.
+When a draft wraps, it fills the width above the buttons. Select the name and effort level below a wrapped draft, such as **Jarvis High**, to open **Chat options**. The **+** button on the left attaches
+an image when the model supports images. The attachment and voice controls stay visible when available.
+You can attach images and dictate while Jarvis replies.
+A draft or attachment shows **Send**. Clearing the box shows
+**Stop** if Jarvis is working and neither button otherwise. Press Enter or the Send key on the phone keyboard to send a message.
 Shift+Enter inserts a new line.
 
 If Jarvis Chat can’t connect, check your connection and choose **Try again**.

@@ -1382,6 +1382,7 @@ function BlockList({
 /* --- Public ReplyContent Component --------------------------------------------------- */
 
 export const ReplyContent = React.memo(function ReplyContent({
+  speaker,
   content,
   streaming = false,
   responseMode = "streamed",
@@ -1392,6 +1393,7 @@ export const ReplyContent = React.memo(function ReplyContent({
   lang = "en",
   onExpandVisual,
 }: {
+  speaker?: string;
   content: string;
   streaming?: boolean;
   responseMode?: ResponseMode;
@@ -1439,26 +1441,31 @@ export const ReplyContent = React.memo(function ReplyContent({
   const waitingForBlocks = isBlockModeStreaming || (paceBlocks && visibleCount < available);
   const lastBlockIsPara = visibleBlocks.at(-1)?.type === "paragraph";
 
+  const answer = visibleBlocks.length ? (
+    <BlockList
+      blocks={visibleBlocks}
+      streaming={streaming && !isBlockModeStreaming}
+      animateWords={streaming && responseMode === "streamed" && !reduceMotion}
+      animateBlocks={paceBlocks}
+      onExpandVisual={onExpandVisual}
+    />
+  ) : null;
+
   return (
     <ReplyDirContext.Provider value={replyDir}>
     <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <div className="grid min-w-0 gap-1 empty:hidden">
         {todos?.length ? <TodoList todos={todos} live={streaming} /> : null}
-        {steps?.length ? <StepLog steps={steps} lang={lang} /> : null}
-        {streaming && !activityDocked && visibleBlocks.length === 0 && !steps?.some((step) => step.status === "running")
+        {steps?.length ? <StepLog steps={steps} /> : null}
+        {streaming && !activityDocked && visibleBlocks.length === 0 && !steps?.some((step) => step.action !== "thought" && step.status === "running")
           ? <ThinkingStatus lang={lang} /> : null}
       </div>
-      {visibleBlocks.length > 0 ? (
-        <div className="reply-bubble">
-          <BlockList
-            blocks={visibleBlocks}
-            streaming={streaming && !isBlockModeStreaming}
-            animateWords={streaming && responseMode === "streamed" && !reduceMotion}
-            animateBlocks={paceBlocks}
-            onExpandVisual={onExpandVisual}
-          />
+      {speaker && answer ? (
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
+          <span className="speaker-label" translate="no">{speaker}</span>
+          <div className="reply-bubble">{answer}</div>
         </div>
-      ) : null}
+      ) : answer}
 
       {content && waitingForBlocks ? (
         <div
