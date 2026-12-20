@@ -8,8 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- On phones, tinted bubbles distinguish your messages from replies. Keyboard focus
-  underlines the effort label after you close Chat options.
+- On phones, tinted bubbles on the right distinguish your messages from replies in neutral
+  bubbles on the left. Keyboard focus underlines the effort label after you close Chat options.
 
 - New Web chats open with one greeting based on local time. On phones, tap the
   assistant name and effort level below a longer draft to open Chat options.

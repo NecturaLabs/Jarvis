@@ -638,6 +638,7 @@
 
 /* --- Rich Reply Typography, Syntax Tokens & Animations ------------------------------- */
 
+.reply-bubble { display: contents; }
 .reply-prose {
   font-size: var(--reply-size);
   line-height: var(--reply-leading);
@@ -1462,6 +1463,18 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
 @media (max-width: 767px) {
   aside .mobile-nav-bar { flex: none; padding: 0; background: transparent; border: 0; }
   aside .mobile-nav-btn { flex-direction: column !important; min-height: 44px !important; }
+  .reply-bubble {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: inherit;
+    justify-self: start;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding: 0.5625rem 0.875rem;
+    background: var(--subtle);
+    border: 1px solid var(--rule);
+    border-radius: 1.25rem 1.25rem 1.25rem 0.4375rem;
+  }
   /* A shorter trailing corner also distinguishes the prompt without relying on hue. */
   .bg-user-bubble {
     background-color: light-dark(#e2efff, #103f5c);

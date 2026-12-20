@@ -167,3 +167,18 @@ test("a completed reply shows its own clock and measured rate, even without dura
   expect(await renderRow({ ...reply, streaming: true })).not.toContain("<time");
   expect(await renderRow({ ...reply, sent: undefined })).not.toContain("<time");
 });
+
+test("only the answer belongs in the reply bubble, with thought and controls outside", async () => {
+  const message: ChatMessage = {
+    id: "answer", role: "assistant", turn: 0, content: "Dates use UTC.",
+    steps: [{ step_id: 1, action: "thought", label: "Thinking", status: "done", text: "Check dates.", seconds: 1.2 }],
+  };
+  const html = await renderRow(message);
+  const bubble = html.indexOf('class="reply-bubble"');
+  expect(bubble).toBeGreaterThan(0);
+  expect(html.indexOf("Check dates.")).toBeGreaterThan(0);
+  expect(html.indexOf("Check dates.")).toBeLessThan(bubble);
+  expect(html.indexOf("Dates use UTC.")).toBeGreaterThan(bubble);
+  expect(html.indexOf('aria-label="Reply actions"')).toBeGreaterThan(html.indexOf("Dates use UTC."));
+  expect(await renderRow({ ...message, streaming: true, content: "" })).not.toContain("reply-bubble");
+});

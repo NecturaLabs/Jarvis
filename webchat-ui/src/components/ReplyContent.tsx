@@ -1449,13 +1449,15 @@ export const ReplyContent = React.memo(function ReplyContent({
           ? <ThinkingStatus lang={lang} /> : null}
       </div>
       {visibleBlocks.length > 0 ? (
-        <BlockList
-          blocks={visibleBlocks}
-          streaming={streaming && !isBlockModeStreaming}
-          animateWords={streaming && responseMode === "streamed" && !reduceMotion}
-          animateBlocks={paceBlocks}
-          onExpandVisual={onExpandVisual}
-        />
+        <div className="reply-bubble">
+          <BlockList
+            blocks={visibleBlocks}
+            streaming={streaming && !isBlockModeStreaming}
+            animateWords={streaming && responseMode === "streamed" && !reduceMotion}
+            animateBlocks={paceBlocks}
+            onExpandVisual={onExpandVisual}
+          />
+        </div>
       ) : null}
 
       {content && waitingForBlocks ? (
