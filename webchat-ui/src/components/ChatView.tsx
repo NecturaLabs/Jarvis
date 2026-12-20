@@ -9,7 +9,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { EffortPicker } from "@/components/EffortPicker";
+import { EffortGlyph, EffortPicker } from "@/components/EffortPicker";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
 import { NoticeLine } from "@/components/NoticeLine";
 import { composerSend } from "@/lib/noticeWords";
@@ -32,7 +32,7 @@ import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
 import { EFFORT_LABELS } from "@/lib/effort";
 import { composerLayout, keepsComposerFocus, wrapsInline } from "@/lib/composerFocus";
 import { ContextDisclosure } from "./StatusDetails";
-import { formatReplyTiming } from "@/lib/replyTiming";
+import { formatReplyTiming, replyRate } from "@/lib/replyTiming";
 import { sentTime, TimeFormatContext } from "@/lib/sentTime";
 import { TypedTexts } from "@/lib/typedTexts";
 import { cn, detectTextDir } from "@/lib/utils";
@@ -209,11 +209,11 @@ export function JumpToBottom({ streaming, onJump }: { streaming: boolean; onJump
 }
 
 /** When a message was sent: the time today, "Yesterday" and the time, else the date too. */
-function SentTime({ at }: { at: number }) {
+function SentTime({ at, duration }: { at: number; duration?: string }) {
   const clock = React.useContext(TimeFormatContext);
   const { short, full, iso } = sentTime(at, new Date(), undefined, clock);
   return (
-    <time dateTime={iso} title={full} className="px-1 text-xs tabular-nums text-muted-foreground">
+    <time dateTime={iso} title={duration ? `${full} · ${duration}` : full} className="px-1 text-xs tabular-nums text-muted-foreground">
       {short}
     </time>
   );
@@ -357,6 +357,8 @@ export const MessageRow = React.memo(function MessageRow({
   const site = !msg.streaming && !msg.stopped && msg.site && /^\/sites\/[A-Za-z0-9_-]{16,48}\/$/.test(msg.site.url)
     ? msg.site : null;
   const finished = !msg.streaming && turn !== undefined;
+  const completed = finished ? msg.sent : undefined;
+  const rate = replyRate(msg.timings?.tps);
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
   const stopped = finished && msg.stopped === true;
   const actions = finished && msg.content.trim() ? {
@@ -397,10 +399,15 @@ export const MessageRow = React.memo(function MessageRow({
       ) : null}
 
       {/* The buttons start the line, under the reply's first letter; the timing follows them. */}
-      {actions || timing || stopped ? (
+      {actions || completed || timing || stopped ? (
         <div className="mt-2 -ms-2.5 flex min-h-9 flex-wrap items-center gap-x-2 [@media(pointer:coarse)]:-ms-3.5">
           {actions ? <ReplyActions label="Reply actions" {...actions} /> : null}
-          {timing ? (
+          {completed ? (
+            <span className="inline-flex flex-wrap items-center gap-x-1 text-xs tabular-nums text-muted-foreground">
+              <SentTime at={completed} duration={formatReplyTiming(msg.timings?.reply_s, undefined, lang)} />
+              {rate && <span dir="ltr">· {rate}</span>}
+            </span>
+          ) : timing ? (
             <p lang={lang} dir={languageDir(lang)} className={cn("m-0 text-xs tabular-nums text-muted-foreground", !actions && "ms-2.5")}>
               {timing}
             </p>
@@ -1104,6 +1111,7 @@ export function ChatView({
                 <button type="button" className="draft-effort min-w-0 items-center gap-1 px-1 text-sm hover:bg-hover"
                   aria-haspopup="dialog" aria-label={`Thinking effort ${EFFORT_LABELS[effort]}, open Chat options`}
                   onClick={onOpenMobileOptions}>
+                  <EffortGlyph level={effort} />
                   <span className="truncate">{EFFORT_LABELS[effort]}</span>
                   <span className="text-muted-foreground">{effort === "none" ? "" : "effort"}</span>
                 </button>

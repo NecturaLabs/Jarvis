@@ -205,6 +205,10 @@ function currentUrlChatId(): string | null {
   return new URLSearchParams(window.location.search).get("chat");
 }
 
+function messageTime(at: unknown): number | undefined {
+  return typeof at === "number" && Number.isSafeInteger(at) && at > 0 && at <= 8.64e15 ? at : undefined;
+}
+
 function toChatMessages(
   raw: ChatDetail["messages"],
 ): ChatMessage[] {
@@ -218,7 +222,8 @@ function toChatMessages(
     replyImages: m.role === "assistant" && Array.isArray(m.reply_images) ? m.reply_images : undefined,
     steps: m.role === "assistant" && Array.isArray(m.steps) ? m.steps : undefined,
     todos: m.role === "assistant" && Array.isArray(m.todos) && m.todos.length ? normalizeTodos(m.todos) : undefined,
-    sent: m.role === "user" && typeof m.sent === "number" && Number.isSafeInteger(m.sent) && m.sent > 0 ? m.sent : undefined,
+    sent: messageTime(m.sent),
+    timings: m.role === "assistant" ? m.timings : undefined,
     turn: m.role === "assistant" ? turn++ : undefined,
     request: m.request,
     deferred_steps: m.deferred_steps,
@@ -3075,6 +3080,7 @@ export function App() {
                         steps: m.steps && settleOperations(m.steps),
                         turn: resolvedTurn,
                         request: event.request ?? followedRequest,
+                        sent: messageTime(event.sent),
                         timings: event.timings,
                         site: event.site,
                         replyImages: Array.isArray(event.reply_images) ? event.reply_images : undefined,

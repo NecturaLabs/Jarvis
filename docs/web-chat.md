@@ -700,9 +700,10 @@ Sending a prompt moves the conversation to the newest message and follows the re
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
 composer shows the context meter at the right on desktop after a chat starts. Open it
 to see tokens used and remaining, total capacity and the number of exchanges. A reply has no
-header: copy and playback are icon buttons at its bottom left, after its text. When the server
-reports elapsed time and generation speed, the same line follows them with it, for example
-`Done in 4m 20s · 91.2 TPS` (tokens per second); replies opened from history have no timing.
+header: copy and playback are icon buttons at its bottom left, after its text. The same line shows when Jarvis
+finished and the measured speed in tokens per second, for example `9:20 PM · 91.2 TPS`.
+Hover over the time for the full date and elapsed time. Saved replies show only the figures
+recorded for that reply.
 Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
 date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
 saved before send times were kept show only the button. The thinking and timing lines read in the

@@ -151,3 +151,19 @@ test("only a saved reply with deferred activity offers to fetch its steps", asyn
   expect(await renderRow({ ...message, deferred_steps: true })).toContain("Show earlier steps");
   expect(await renderRow(message)).not.toContain("Show earlier steps");
 });
+
+test("a completed reply shows its own clock and measured rate, even without duration", async () => {
+  const sent = new Date();
+  sent.setHours(21, 20, 0, 0);
+  const reply: ChatMessage = { id: "a", role: "assistant", content: "Done.", turn: 1, sent: sent.getTime() };
+  const html = await renderRow({ ...reply, timings: { tps: 42.5 } });
+  expect(html).toContain(`dateTime="${sent.toISOString()}"`);
+  expect(html.indexOf("<time")).toBeGreaterThan(html.indexOf('aria-label="Reply actions"'));
+  expect(html).toContain("42.5\u00a0TPS");
+  expect(html).not.toContain("Done in");
+  const clockOnly = await renderRow(reply);
+  expect(clockOnly).toContain("<time");
+  expect(clockOnly).not.toContain("TPS");
+  expect(await renderRow({ ...reply, streaming: true })).not.toContain("<time");
+  expect(await renderRow({ ...reply, sent: undefined })).not.toContain("<time");
+});

@@ -1471,7 +1471,7 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
   :root[data-pointer-focus]:not([data-contrast="high"]) .composer-field:focus-within:not([data-dragging]) {
     border-color: var(--strong-rule);
   }
-  .composer-row { gap: 0.25rem; }
+  .composer-row { gap: 0.25rem; container: draft / inline-size; }
   .composer-row > button, .composer-tools > button { min-inline-size: 44px; min-block-size: 44px; }
   .composer-row > .composer-control:not(:hover), .composer-tools > .composer-control:not(:hover) {
     background: transparent;
@@ -1483,7 +1483,10 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
   }
   .composer-row button > svg { width: 1.25rem; height: 1.25rem; }
   .composer-row .draft-effort { display: none; }
-  .composer-row[data-expanded] .draft-effort { display: flex; flex: 0 1 auto; }
+  .composer-row[data-expanded] .draft-effort { display: flex; flex: 1 1 0; max-inline-size: max-content; }
+  @container draft (max-width: 17rem) {
+    .draft-effort .text-muted-foreground { display: none; }
+  }
   .composer-row:not([data-expanded]) .draft-mic { display: none; }
   .composer-row > textarea { flex-basis: 0; --composer-control-height: 44px; font-size: 1.0625rem; }
   .composer-row:not(:has(> .composer-control:enabled), [data-expanded]) { padding-inline-start: 0.75rem; }
