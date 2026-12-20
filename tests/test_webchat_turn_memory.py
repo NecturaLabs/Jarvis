@@ -448,6 +448,7 @@ def test_failed_summary_preserves_an_explicit_record_of_trimmed_turns(
         {"role": "user", "content": "C"},
         {"role": "assistant", "content": "c"},
     ]
+    reports: list[dict[str, object]] = []
     kept: dict[str, object] = {}
     worker.answer(
         _model([]),
@@ -455,6 +456,7 @@ def test_failed_summary_preserves_an_explicit_record_of_trimmed_turns(
         "Next?",
         lambda _: None,
         summary=prior,
+        report=reports.append,
         limits={"chat": {"memory_tokens": 5000}},
         window=65536,
         remembered=kept,
@@ -462,6 +464,9 @@ def test_failed_summary_preserves_an_explicit_record_of_trimmed_turns(
     note = cast("dict[str, Any]", kept["summary"])
     assert note["folded"] == 1
     assert "Decision B" in note["summary"]
+    compacted = [r["compacted"] for r in reports if "compacted" in r]
+    assert len(compacted) == 1
+    assert cast("dict[str,object]", compacted[0]).get("trimmed") is True
     if prior:
         assert "Only A" in note["summary"]
 

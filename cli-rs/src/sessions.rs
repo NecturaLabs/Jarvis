@@ -35,17 +35,23 @@ pub fn message_chars(items: &[Value]) -> usize {
         .sum()
 }
 
-fn escaped_prefix(text: &str, mut room: usize) -> String {
-    let mut out = String::new();
+fn escaped_prefix(mut text: &str, room: usize) -> String {
+    take_escaped(&mut text, room)
+}
+
+pub fn take_escaped(text: &mut &str, mut room: usize) -> String {
+    let mut end = 0;
     for ch in text.chars() {
         let size = if matches!(ch, '<' | '>') { 4 } else { 1 };
         if room < size {
             break;
         }
         room -= size;
-        out.push(ch);
+        end += ch.len_utf8();
     }
-    crate::agent::inert(&out)
+    let (prefix, rest) = text.split_at(end);
+    *text = rest;
+    crate::agent::inert(prefix)
 }
 
 pub fn digest(input: &str) -> String {

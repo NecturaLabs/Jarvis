@@ -10,3 +10,9 @@ export function endingOf({ stopped, saved, acted }: { stopped: boolean; saved: b
   if (stopped) return saved ? "keep-saved" : "restore";
   return acted ? "keep" : "restore";
 }
+
+
+/** The committed text may include output that never reached a disconnected tab. */
+export function stoppedText(draft: string, event: { recovered?: boolean; text?: string }): string {
+  return event.recovered && typeof event.text === "string" ? event.text : draft;
+}

@@ -1497,3 +1497,45 @@ fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn tiny_window_progresses_with_multibyte_summary_and_escaped_delimiters() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    let rt = &mut chat.rt;
+    rt.context = 1024;
+    rt.conv.append(
+        &("a".repeat(2050) + &"a<界>".repeat(70)),
+        "old",
+        vec![],
+        "",
+        "",
+    );
+    rt.conv.append("new", "latest", vec![], "", "");
+    rt.conv.save(&rt.p)?;
+    let server = gateway::serve(
+        socket,
+        vec![
+            json!({"content":"界".repeat(220)}),
+            json!({"content":"concise"}),
+            json!({"content":"concise"}),
+        ],
+    );
+    assert!(rt.compact(&AtomicBool::new(false))?);
+    let calls = server.join().unwrap();
+    assert_eq!(calls.len(), 3);
+    let mut rebuilt = String::new();
+    for call in calls {
+        let text = call["messages"][1]["content"].as_str().unwrap();
+        let data = text
+            .rsplit_once(r#"<data origin="memory">"#)
+            .unwrap()
+            .1
+            .strip_suffix("</data>")
+            .unwrap();
+        assert!(!data.replace("&lt;", "").replace("&gt;", "").contains('&'));
+        rebuilt.push_str(data);
+    }
+    assert!(rebuilt.contains(&"a&lt;界&gt;".repeat(70)));
+    Ok(())
+}

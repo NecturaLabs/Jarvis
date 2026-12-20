@@ -408,24 +408,29 @@ class AgentMemory(AgentBase):
         if shed:
             self._audit.record("memory_work_shed", turns=shed, tokens=memory.cost())
             done.append(f"left out the tool calls and results of {_requests(shed, 'the oldest')}")
+        trimmed = True
         if memory.over_budget():
             if self.compact():
+                trimmed = False
                 done.append("summarized the oldest requests")
             if memory.over_budget():  # no summary, or one that left too little room
+                trimmed = True
                 summarized = bool(memory.summary)
                 dropped = memory.drop_to_fit()
                 self._audit.record("memory_trimmed", turns=dropped)
                 done.append(f"forgot {_requests(dropped, 'the oldest')}" if dropped else "")
                 if summarized and not memory.summary:
                     done.append("forgot the summary of older requests")
-        self._settle_fit(before, done, hooks)
+        self._settle_fit(before, done, hooks, trimmed=trimmed)
 
-    def _settle_fit(self, before: int, done: list[str], hooks: Hooks) -> None:
+    def _settle_fit(
+        self, before: int, done: list[str], hooks: Hooks, *, trimmed: bool = False
+    ) -> None:
         """Save what condensing changed and tell the owner how, once something was done."""
         if not done:
             return
         self._save_memory()
-        self._condensed(before, [what for what in done if what], hooks)
+        self._condensed(before, [what for what in done if what], hooks, trimmed=trimmed)
 
     def _read_cost(self) -> int:
         """Return what this side's next request reads of the conversation: its view when shared."""
@@ -462,7 +467,7 @@ class AgentMemory(AgentBase):
         self._audit.record("memory_summarized", turns=len(folded), view=shared.channel)
         done.append("summarized the oldest requests")
 
-    def _condensed(self, before: int, done: list[str], hooks: Hooks) -> None:
+    def _condensed(self, before: int, done: list[str], hooks: Hooks, *, trimmed: bool) -> None:
         """Tell the owner in one line how the conversation was condensed, and show what is left.
 
         The context meter shows the last model call's figure until the next call; once the
@@ -480,6 +485,7 @@ class AgentMemory(AgentBase):
                     "after": self.context_use().used,
                     "estimated": True,
                     "conversation": True,
+                    "trimmed": trimmed,
                 }
             )
         hooks.condensed(

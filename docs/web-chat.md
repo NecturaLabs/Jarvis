@@ -554,7 +554,8 @@ the answer. Unfinished attempts appear as unconfirmed. Event numbers continue
 across restarts even when the journal reaches its size limit.
 
 The page follows a request by chat, request ID and event number. If the run
-finished while disconnected, the server returns its saved answer. Following
+finished while disconnected, the server returns its saved answer, including
+the saved portion of a stopped reply. Following
 a run never repeats its work. Playback also uses the request ID so an older
 reply leaving the chat cannot change which answer plays.
 

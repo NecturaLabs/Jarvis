@@ -108,7 +108,7 @@ import {
   type RunEnd,
   type SteerAnswer,
 } from "@/lib/queueView";
-import { endingOf } from "@/lib/stoppedTurn";
+import { endingOf, stoppedText } from "@/lib/stoppedTurn";
 import type {
   AccessData,
   AccessibilityPrefs,
@@ -2836,6 +2836,7 @@ export function App() {
         run = reduceRun(run, event, Date.now());
         if (event.type === "run" && typeof event.started_at === "number") {
           if (event.chat) startedChat = event.chat;
+          if (event.title) startedTitle = event.title;
           startedAtMs = event.started_at * 1000;
           if (event.request) requestIdRef.current = followedRequest = event.request;
           if (event.chat) setRunInfo({ chat: event.chat, title: event.title ?? "", started_at: event.started_at });
@@ -2932,7 +2933,7 @@ export function App() {
           if (startedChat && sameSession()) {
             const id = startedChat;
             firstTurnPersisted = true;
-            setChats((prev) => settleChatRow(prev, id, true));
+            setChats((prev) => settleChatRow(prev, id, true, recovered ? startedTitle || "New chat" : undefined));
             // An effort chosen while the reply ran is this chat's now, saved or not before it.
             if (isSameView() && effortRef.current !== effort) keepEffort(id, effortRef.current);
             // Invalidate or refresh cache for this chat so returning never flashes stale turns
@@ -2976,11 +2977,12 @@ export function App() {
           outcome = "Reply stopped.";
           end = "stopped";
           stoppedSaved = event.saved === true;
+          streamBuf = stoppedText(streamBuf, event);
           // A stopped turn the server saved is part of the chat now, as a finished one would be.
           if (stoppedSaved && startedChat && sameSession()) {
             const id = startedChat;
             firstTurnPersisted = true;
-            setChats((prev) => settleChatRow(prev, id, true));
+            setChats((prev) => settleChatRow(prev, id, true, recovered ? startedTitle || "New chat" : undefined));
             chatCacheRef.current.delete(id);
             if (!priorChat) void pollChatTitle(id);
             // As after `done`: a reload opens the chat the stopped turn was saved in.

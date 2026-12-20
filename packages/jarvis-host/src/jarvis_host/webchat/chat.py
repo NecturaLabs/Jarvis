@@ -16,7 +16,7 @@ from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
 from jarvis_host.webchat import run_meta
-from jarvis_host.webchat.images import ImageUploadError, WebImages, discard_pictures
+from jarvis_host.webchat.images import ImageUploadError, WebImages
 from jarvis_host.webchat.preview import (
     persona_prompt,
     preview_delta,
@@ -109,6 +109,10 @@ class _Ticket:
     resume_file: Path | None = None
     asked: bool = False  # the person stopped it (`stop`), not a sign-out or a revoked profile
     signed_out: bool = False  # its session signed out: nothing of it is kept for later
+
+    def release_run(self) -> None:
+        """Retire recovery inputs before another service can acquire this profile."""
+        run_meta.release_run(self.lease, None if self.cut else self.resume_file)
 
 
 class _TicketTurns:
@@ -347,7 +351,7 @@ class ChatService:
         finally:
             with self._turn:
                 self._leave_locked(ticket)
-                ticket.lease.release()
+                ticket.release_run()
                 if self._active.get(ticket.profile) is ticket:
                     del self._active[ticket.profile]
                 self._turn.notify_all()
@@ -546,7 +550,7 @@ class ChatService:
             for ticket in (*self._active.values(), *self._line):
                 if ticket.profile == profile and self._named(ticket, request, chat):
                     if ticket.resume_file is not None:
-                        ticket.resume_file.unlink(missing_ok=True)
+                        run_meta.discard_run(ticket.resume_file)
                     ticket.asked = True
                     ticket.stop.set()
                     stopped = True
@@ -681,7 +685,7 @@ class ChatService:
             asked = _Request(chats, key, words, alive, None, clip, tuple(images), speak, opus)
             self._launch(job, asked)
         except BaseException:
-            ticket.lease.release()
+            ticket.release_run()
             self._leave(ticket)
             raise
         return job.run
@@ -781,7 +785,7 @@ class ChatService:
             LOG.exception("A web chat run failed.")
             job.run.emit("error", error=MAINTENANCE)
         finally:
-            job.ticket.lease.release()
+            job.ticket.release_run()
             self._go_on(job, request)
             if speaking is not None:
                 speaking.join()
@@ -866,10 +870,6 @@ class ChatService:
             run.suspend()  # its files stay: the next start resumes it
             return
         run.remove()
-        if job.file is not None:
-            discard_pictures(job.file)
-            with suppress(OSError):
-                job.file.unlink()
 
     def _save(self, job: _Job) -> None:
         with self._turn:

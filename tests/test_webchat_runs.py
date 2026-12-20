@@ -1240,3 +1240,39 @@ def test_new_chat_can_follow_before_first_step(tmp_path: Path) -> None:
         sandbox.gate.set()
         server.shutdown()
         server.server_close()
+
+
+def test_clean_restore_respects_bytes_already_in_the_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
+) -> None:
+    path = tmp_path / "run.ndjson"
+    first = make_run(path)
+    first.emit("draft", text="already written")
+    first.suspend()
+    size = path.stat().st_size
+    monkeypatch.setattr(runs, "FILE_BYTES", size)
+    second = Run.restore(path, "p", "c", "r")
+    second.emit("draft", text="beyond cap")
+    second.suspend()
+    assert path.stat().st_size == size
+    final = Run.restore(path, "p", "c", "r")
+    assert final.seq == first.seq + 1
+    final.remove()
+
+
+def test_finished_request_cannot_resume_while_speech_drains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    speaking = _Speaking()
+    speaking.ends = threading.Event()
+    monkeypatch.setattr(ChatService, "_make_speaker", lambda *_a, **_k: speaking)
+    service = ChatService(_model(), sandbox=cast("Any", _Scripted(_answers("Done."))))
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Hello", request="a" * 32, speak=True)
+    try:
+        _until(lambda: run.finished and not service.holds("mine"))
+        assert run.file is not None
+        assert not run.file.with_suffix(".json").exists()
+    finally:
+        speaking.ends.set()
+        _until(lambda: run.closed)

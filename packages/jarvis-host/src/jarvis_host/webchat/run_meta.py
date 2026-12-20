@@ -1,5 +1,6 @@
 """What is kept of a web chat run to resume it after a restart, and the words it starts from."""
 
+import contextlib
 import json
 import math
 from dataclasses import dataclass
@@ -155,6 +156,24 @@ def reserve_run(file: Path, chats: Chats) -> Recovery | str | None:
     finally:
         if not transferred:
             lease.release()
+
+
+def release_run(lease: ProfileLease, file: Path | None) -> None:
+    """A cut run keeps its recovery data. Retire finished inputs under the lease."""
+    if lease.fd is None:
+        return
+    try:
+        if file:
+            with contextlib.suppress(OSError):
+                discard_run(file)
+    finally:
+        lease.release()
+
+
+def discard_run(file: Path) -> None:
+    """Prevent further recovery of a finished or explicitly stopped request."""
+    file.unlink(missing_ok=True)
+    discard_pictures(file)
 
 
 def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resume] | str | None:

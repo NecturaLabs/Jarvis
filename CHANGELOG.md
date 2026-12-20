@@ -935,6 +935,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web reconnects to the same request even after the reply is saved.
   Restarted runs keep their pictures and earlier steps. Playing a saved reply
   still selects it after the oldest exchange leaves a long chat.
+- The CLI can summarize multilingual history in small context windows.
+  Web labels trims separately and restores saved text when a stopped reply
+  reconnects before the next queued request.
 - Web keeps excerpts when it cannot summarize earlier exchanges. The context
   meter marks estimates after compaction and reload. Compressing a transcript
   no longer overwrites an exchange arriving at the same time.
