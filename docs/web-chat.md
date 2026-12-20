@@ -280,8 +280,9 @@ After a file inspection, Web reports that it recorded no edits if there
 are no effects, checks or other verification notes. This note can
 contradict the answer. The worker keeps the record across recovery
 without restoring edit access. A failed save does not count as an edit.
-Web tracks document corrections by output file.
-Check Steps for partial results and refusals.
+Web tracks document corrections by output file. An incomplete read
+request that never ran does not count as an inspection. Check Steps
+for partial results and refusals.
 
 When a proposed edit would duplicate the surrounding file, Jarvis can
 retry with just the replacement text. A correction to one file leaves

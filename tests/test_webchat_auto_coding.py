@@ -3794,3 +3794,23 @@ def test_web_tracks_document_corrections_by_output(
         assert writer.run({**source, "output": "one.docx"}).ok
         assert "A file edit failed" not in proof.finish("Done.")
     assert proof.outputs == {str(tmp_path / "one.docx"), str(tmp_path / "two.docx")}
+
+
+def test_web_unstarted_read_cannot_create_an_inspection_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    proof = Proof(
+        files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+        root=tmp_path,
+        session="",
+        run="c" * 32,
+        words="Read the page.",
+        resume=None,
+        recovering=False,
+    )
+    cutoff = {"event": "tool_outcome", "op": "read_file", "outcome": "cutoff"}
+    proof.event({**cutoff, "action": ""}, 1)
+    assert not proof.record.inspected_file
+    proof.event({**cutoff, "action": "a" * 64}, 2)
+    assert proof.record.inspected_file

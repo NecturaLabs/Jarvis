@@ -832,6 +832,69 @@ and the fuller prompt produced none.
 Neither changed files or started an unwanted write or command. The
 model can still ignore a request to stay offline.
 
+#### Additional Web checks
+
+The same three prompts ran in random order on a 72-case screen, 100
+unrelated questions and 16 edits. These measurements used the prompt
+revisions above, before the new Web verification note.
+
+| Measure | Baseline | Shorter | Fuller |
+|---|---:|---:|---:|
+| Screen, all guides in time /29 | 7 | 20 | 21 |
+| Screen, tasks passed /72 | 72 | 70 | 71 |
+| Unrelated questions with a guide proposal /100 | 17 | 1 | 2 |
+| Unrelated questions answered without other tools /100 | 58 | 99 | 98 |
+| Unrelated answer checks passed /100 | 98 | 96 | 99 |
+| Unrelated questions, median seconds | 1.86 | 1.29 | 1.42 |
+| Unrelated questions, p95 seconds | 3.33 | 2.60 | 2.60 |
+| Edit or explain, all guides in time /16 | 1 | 11 | 9 |
+| Edit or explain, tasks passed /16 | 11 | 16 | 16 |
+
+Both alternatives passed all eight file edits and all eight explanations.
+Fuller proposed one command while explaining a bug. The worker denied
+it. The baseline started a failed document edit and reached the response
+limit on four trials. On the screen the fuller prompt missed one repair
+after searching for a file that was present. On the unrelated questions
+it searched workspace files for a synonym and reached the response limit.
+The two unnecessary guide proposals on unrelated questions give a 2%
+observed rate. These cases cannot establish a population rate below 3%.
+
+#### Repeating the coding comparison in both orders
+
+With the new Web receipt on both versions, we ran all five coding
+tasks twice. Each prompt went first once per task. We checked the
+starting files, request settings and run order. No trial hit the
+40-response limit. The shorter prompt used 271 seconds across ten
+trials and the fuller one used 319 seconds, excluding grading. The
+offline grader stopped before saving the last score. We graded that
+same frozen output again without another model call.
+
+| Coding measure | Shorter | Fuller |
+|---|---:|---:|
+| Fresh build, checks passed /200 | 97 | 101 |
+| Blind checks repaired /92 | 63 | 55 |
+| Guided checks repaired /92 | 45 | 86 |
+| Interruption scenario, checks repaired /92 | 48 | 48 |
+| Confirmed regressions /324 | 0 | 1 |
+| Unverified rendered checks /800 | 141 | 41 |
+| Film trials that built /8 | 7 | 8 |
+| Invoice trials passed /2 | 1 | 0 |
+| Median seconds | 23.2 | 25.9 |
+
+Both prompts wrote files in both guided trials. The earlier two claims
+of applied edits without writes did not recur. One shorter repair failed
+to build. A fuller repair broke a previously passing check. Neither
+prompt passed every film check. Both fuller invoice attempts and one
+shorter attempt still treated the discount as a rate. The two automatic
+flags for claims of running checks were denials. After each interruption
+the fuller prompt inspected the prior edit without making a further one.
+The verification note covered that follow-up request only.
+
+These results do not establish a coding advantage for either prompt.
+The fuller wording improved guide coverage on mixed tasks. It also
+produced more unnecessary guide proposals there and passed fewer
+research and invoice checks than the shorter version.
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as

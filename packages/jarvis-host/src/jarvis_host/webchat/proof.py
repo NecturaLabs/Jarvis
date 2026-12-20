@@ -540,7 +540,10 @@ class Proof:
                 self._search_failures = {}
             self.task.clear()
         if event == "tool_outcome" and isinstance(code, str) and code in CATEGORIES:
-            if entry.get("op") == "read_file" and code in {"ok", "cutoff"}:
+            # A truncated proposal has no action. A truncated result follows dispatch.
+            if entry.get("op") == "read_file" and (
+                code == "ok" or (code == "cutoff" and entry.get("action"))
+            ):
                 self.record.inspected_file = True
             counts = self.record.counters
             counts[code] = counts.get(code, 0) + 1
