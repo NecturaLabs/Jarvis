@@ -8,6 +8,10 @@ on:
 
 permissions: {}
 
+env:
+  JARVIS_WEB_RELEASE_ORIGIN: ${{ vars.JARVIS_WEB_RELEASE_ORIGIN }}
+  JARVIS_BUILD_NUMBER: ${{ github.run_number }}
+
 jobs:
   x86_64_unknown_linux_musl:
     runs-on: ubuntu-24.04

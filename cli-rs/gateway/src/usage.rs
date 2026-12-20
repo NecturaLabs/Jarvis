@@ -44,7 +44,7 @@ pub fn format_usage_lines(data: &Value, clock_24h: bool) -> Vec<String> {
         ("five_hours", "5-hour", false),
         ("week", "Weekly", false),
         ("upload", "Uploads/h", true),
-        ("download", "Downl./h", true),
+        ("download", "Downloads/h", true),
     ] {
         if transfer && data.get(key).is_none() {
             continue;
@@ -56,7 +56,7 @@ pub fn format_usage_lines(data: &Value, clock_24h: bool) -> Vec<String> {
         };
         let shown = amount(used, transfer);
         let Some(limit) = raw["limit"].as_u64().filter(|n| *n > 0) else {
-            lines.push(format!("{label:<11} [----------------] unlimited  {shown}"));
+            lines.push(format!("{label:<11} {shown}  (unlimited)"));
             continue;
         };
         let fraction = (used as f64 / limit as f64).min(1.0);

@@ -2754,3 +2754,33 @@ fn settings_keep_the_banner_rule_and_separate_the_tabs() {
         key(&mut app, K::Right);
     }
 }
+
+#[test]
+fn help_continuations_align_with_the_description() {
+    let (mut app, _rx) = start();
+    app.receive(json!({"type":"status","slash_commands":[["/demo","A description that continues over several lines and ends here."]]}));
+    enter(&mut app, "/help");
+    let rows = app
+        .history
+        .permanent(42, "12h")
+        .map(|r| r.text())
+        .collect::<Vec<_>>();
+    let i = rows
+        .iter()
+        .position(|line| line.starts_with("/demo"))
+        .unwrap();
+    assert_eq!(
+        rows[i + 1].len() - rows[i + 1].trim_start().len(),
+        16,
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn reports_wrap_long_paths_beneath_their_labels() {
+    let report = "Server:  https://example.invalid/an/especially/long/path\nFAIL Silero VAD cache (資料/voice)  -> run jarvis wake test";
+    let wrapped = command_output(report, 32);
+    assert!(wrapped.lines().all(|s| cells(s) <= 32));
+    assert!(wrapped.lines().nth(1).unwrap().starts_with("         "));
+    assert!(wrapped.contains("\n     -> run jarvis wake test"));
+}

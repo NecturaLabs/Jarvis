@@ -5,6 +5,8 @@ mod files;
 mod install;
 mod launcher;
 mod user_path;
+mod web;
+pub use web::web_update;
 
 use anyhow::{Context, Result};
 pub use feed::handle_probe;

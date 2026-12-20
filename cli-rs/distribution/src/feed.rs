@@ -10,6 +10,43 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) fn fetch(
+    source: &str,
+    offline: Option<&Path>,
+    path: &str,
+    max: u64,
+    mut out: impl Write,
+) -> Result<u64> {
+    let mut input: Box<dyn Read> = if let Some(dir) = offline {
+        Box::new(File::open(dir.join(path))?)
+    } else {
+        // A new client for each file. No gateway headers, ambient proxy,
+        // cookies, decompression, redirects or arbitrary manifest URLs.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .https_only(true)
+            .max_redirects(0)
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(120)))
+            .build()
+            .into();
+        let response = agent
+            .get(format!("{source}/{path}"))
+            .header("Accept-Encoding", "identity")
+            .header("Cache-Control", "no-cache")
+            .call()
+            .map_err(|_| anyhow::anyhow!("could not download a native release file"))?;
+        ensure!(
+            response.status() == 200,
+            "unexpected response from distribution site"
+        );
+        Box::new(response.into_body().into_reader())
+    };
+    let len = io::copy(&mut input.by_ref().take(max + 1), &mut out)?;
+    ensure!(len <= max, "release file exceeds size limit");
+    Ok(len)
+}
+
 #[derive(Clone)]
 pub(crate) struct Origin {
     pub source: String,
@@ -55,43 +92,6 @@ impl Origin {
         Ok(m)
     }
 
-    fn fetch(
-        &self,
-        offline: Option<&Path>,
-        path: &str,
-        max: u64,
-        mut out: impl Write,
-    ) -> Result<u64> {
-        let mut input: Box<dyn Read> = if let Some(dir) = offline {
-            Box::new(File::open(dir.join(path))?)
-        } else {
-            // A new client for each file. No gateway headers, ambient proxy,
-            // cookies, decompression, redirects or arbitrary manifest URLs.
-            let agent: ureq::Agent = ureq::Agent::config_builder()
-                .proxy(None)
-                .https_only(true)
-                .max_redirects(0)
-                .timeout_connect(Some(Duration::from_secs(10)))
-                .timeout_global(Some(Duration::from_secs(120)))
-                .build()
-                .into();
-            let response = agent
-                .get(format!("{}/{path}", self.source))
-                .header("Accept-Encoding", "identity")
-                .header("Cache-Control", "no-cache")
-                .call()
-                .map_err(|_| anyhow::anyhow!("could not download a native release file"))?;
-            ensure!(
-                response.status() == 200,
-                "unexpected response from distribution site"
-            );
-            Box::new(response.into_body().into_reader())
-        };
-        let len = io::copy(&mut input.by_ref().take(max + 1), &mut out)?;
-        ensure!(len <= max, "release file exceeds size limit");
-        Ok(len)
-    }
-
     pub fn download(
         &self,
         root: &Path,
@@ -99,7 +99,13 @@ impl Origin {
         high: Option<bundle::Revision>,
     ) -> Result<Option<Download>> {
         let mut envelope = vec![];
-        self.fetch(offline, "latest.json", MANIFEST_LIMIT, &mut envelope)?;
+        fetch(
+            &self.source,
+            offline,
+            "latest.json",
+            MANIFEST_LIMIT,
+            &mut envelope,
+        )?;
         let manifest = self.verify(&envelope)?;
         let revision = manifest.revision()?;
         if high.is_some_and(|latest| revision <= latest) {
@@ -107,7 +113,8 @@ impl Origin {
         }
         let artifact = manifest.artifact(self.target)?;
         let mut archive = tempfile::tempfile_in(root)?;
-        let size = self.fetch(
+        let size = fetch(
+            &self.source,
             offline,
             &artifact.archive_path(),
             artifact.size,

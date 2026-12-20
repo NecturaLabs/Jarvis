@@ -22,11 +22,27 @@ pub fn human(original: &str) -> String {
 }
 
 fn wrap_help(original: &str, width: usize) -> String {
-    if width >= 80 || width == 0 {
+    if width == 0 {
         return original.into();
     }
     let mut lines = Vec::new();
-    for raw in original.lines() {
+    let mut source = original.lines().peekable();
+    while let Some(first) = source.next() {
+        let mut raw = first.to_owned();
+        // Rejoin descriptions wrapped by the reference formatter before
+        // choosing a column for this terminal.
+        while let Some(next) = source.next_if(|line| line.starts_with("                        ")) {
+            if raw.len() < 24 {
+                raw.push_str(&" ".repeat(24 - raw.len()));
+            } else {
+                raw.push(' ');
+            }
+            raw.push_str(next.trim());
+        }
+        if raw.len() <= width && (width >= 64 || !raw.starts_with("  ")) {
+            lines.push(raw.to_owned());
+            continue;
+        }
         let text = raw.trim_start();
         let leading = raw.len() - text.len();
         let indent = leading.min(4).min(width / 4);
@@ -40,6 +56,16 @@ fn wrap_help(original: &str, width: usize) -> String {
         } else {
             ("", text)
         };
+        if !label.is_empty() && width >= 40 {
+            let stop = if width >= 64 { 24 } else { 18 };
+            if label.len() + indent + 2 <= stop {
+                lines.push(jarvis_terminal::command_output(
+                    &format!("{:stop$}{body}", &raw[..leading + label.len()]),
+                    width,
+                ));
+                continue;
+            }
+        }
         let mut line = " ".repeat(indent);
         for (chunk, tab) in [
             (label, indent),
@@ -292,7 +318,40 @@ mod tests {
             assert!(narrow.lines().all(|line| line.chars().count() <= 42));
             let content = |s: &str| s.split_whitespace().collect::<String>();
             assert_eq!(content(&narrow), content(original));
-            assert_eq!(wrap_help(original, 80), original);
+            let standard = wrap_help(original, 80);
+            assert!(standard.lines().all(|l| l.len() <= 80));
+            assert_eq!(content(&standard), content(original));
         }
     }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    #[test]
+    fn command_help_fits_standard_terminals() {
+        for w in [40, 60, 80, 100, 120] {
+            let help = wrap_help(text(""), w);
+            assert!(help.lines().all(|line| line.chars().count() <= w), "{w}");
+            assert!(
+                help.lines()
+                    .any(|line| line.trim_start().starts_with("login") && line.contains("Sign in")),
+                "{w}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn help_reflows_reference_continuations_in_the_same_column() {
+    let output = wrap_help(text(""), 48);
+    let start = output
+        .lines()
+        .find(|s| s.trim_start().starts_with("usage "))
+        .unwrap()
+        .find("Show")
+        .unwrap();
+    let end = output.lines().find(|s| s.contains("reset times.")).unwrap();
+    assert_eq!(end.len() - end.trim_start().len(), start);
 }

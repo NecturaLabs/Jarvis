@@ -3698,18 +3698,22 @@ def test_site_offers_one_installer_for_the_gateway_client(
     client.mkdir()
     pins = {}
     for target in tool["TARGETS"]:
-        pins[target] = hashlib.sha256(target.encode()).hexdigest()
+        binary = f"JARVIS-WEB:42:{target}:{page};".encode()
+        pins[target] = hashlib.sha256(binary).hexdigest()
         name = f"jarvis-{target}" + (".exe" if target.endswith("-msvc") else "")
-        (client / name).write_bytes(target.encode())
+        (client / name).write_bytes(binary)
     for template in tool["CLIENT"].glob("*.in"):
         (client / template.name).write_bytes(template.read_bytes())
     (client / "sha256.json").write_text(json.dumps(pins))
     monkeypatch.setitem(tool["build"].__globals__, "CLIENT", client)
     tool["build"](api, tmp_path, page=page, client_dir=client)
     assert len(list((tmp_path / "cli").glob("*/*"))) == 6
+    assert json.loads((tmp_path / "cli/release.json").read_text()) == {"build": 42, "sha256": pins}
     for target, digest in pins.items():
         suffix = "ps1" if target.endswith("-msvc") else "sh"
         assert digest in (tmp_path / f"install.{suffix}").read_text()
+    with pytest.raises(ValueError, match="release identity"):
+        tool["build"](api, tmp_path / "other", page="https://other.example.com", client_dir=client)
     monkeypatch.setitem(
         tool["build"].__globals__, "_binary", lambda _page, path: (tmp_path / path).read_bytes()
     )

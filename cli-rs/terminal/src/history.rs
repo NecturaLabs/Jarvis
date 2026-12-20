@@ -150,13 +150,28 @@ impl Block {
                         },
                     );
                     let column = if self.text.starts_with('/') { 16 } else { 20 };
-                    if width < 40 || cells(&self.text) + 2 > column {
-                        row.push("\n", Ink::Plain);
+                    let stacked = width < 40 || cells(&self.text) + 2 > column;
+                    let indent = if stacked {
+                        2.min(width.saturating_sub(1))
                     } else {
+                        column
+                    };
+                    let detail = crate::menu::hints(&self.detail, usize::MAX);
+                    if !stacked {
                         row.push(&" ".repeat(column - cells(&self.text)), Ink::Plain);
                     }
-                    for span in crate::menu::hints(&self.detail, usize::MAX).spans {
-                        row.push(&span.text, span.ink);
+                    for (i, part) in detail
+                        .wrap(width.saturating_sub(indent), "", Ink::Plain)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if stacked || i > 0 {
+                            row.push("\n", Ink::Plain);
+                            row.push(&" ".repeat(indent), Ink::Plain);
+                        }
+                        for span in part.spans {
+                            row.push(&span.text, span.ink);
+                        }
                     }
                 }
                 (row, "", Ink::Plain)

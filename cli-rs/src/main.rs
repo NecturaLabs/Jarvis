@@ -191,6 +191,12 @@ impl Reply {
             self.data["exit"] = json!(self.code);
             println!("{}", self.data);
         } else if !self.human.is_empty() {
+            if !matches!(name, "print" | "jarvis" | "acp")
+                && !self.human.starts_with('{')
+                && let Some(width) = jarvis_terminal::output_width()
+            {
+                self.human = jarvis_terminal::command_output(&self.human, width);
+            }
             if self.err {
                 eprintln!("{}", self.human.trim_end())
             } else {
@@ -444,20 +450,23 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
     };
     match action {
         Action::Acp { .. } | Action::Help => unreachable!(),
-        Action::Update if jarvis_distribution::managed() => {
-            let update = jarvis_distribution::manual_update()?;
+        Action::Update => {
+            let update = if jarvis_distribution::managed() {
+                jarvis_distribution::manual_update()?
+            } else if let Some(result) = jarvis_distribution::web_update() {
+                result?
+            } else {
+                let instruction = "This build has no release feed. Rebuild from source or rerun the install command from CLI & ACP on Jarvis Web.";
+                return Ok(Reply::fields(
+                    0,
+                    instruction,
+                    json!({"updated":false,"instruction":instruction}),
+                ));
+            };
             Ok(Reply::fields(
                 0,
                 update.message,
                 json!({"updated":update.updated,"build":update.build}),
-            ))
-        }
-        Action::Update => {
-            let instruction = "To update, close Jarvis and rerun the install command from CLI & ACP on Jarvis Web.";
-            Ok(Reply::fields(
-                0,
-                instruction,
-                json!({"updated":false,"instruction":instruction}),
             ))
         }
         #[cfg(feature = "voice")]

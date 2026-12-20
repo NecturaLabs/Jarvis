@@ -630,3 +630,53 @@ fn draw(
     }
     Ok(())
 }
+
+/// Wrap reports in terminal cells, keeping continuations under their values.
+pub fn command_output(text: &str, width: usize) -> String {
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if text::cells(line) <= width {
+            lines.push(line.to_owned());
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let start = if width >= 24
+            && [
+                "Server:  ",
+                "Account: ",
+                "Model:   ",
+                "Spotify: ",
+                "VAD:     ",
+            ]
+            .iter()
+            .any(|s| line.starts_with(s))
+        {
+            9
+        } else if line.starts_with("FAIL ") && width > 16 {
+            5
+        } else {
+            trimmed
+                .find("  ")
+                .map(|i| line.len() - trimmed[i..].trim_start().len())
+                .filter(|&i| i <= 24 && i + 12 <= width)
+                .unwrap_or(0)
+        };
+        let (label, value) = line.split_at(start);
+        let value = if line.starts_with("FAIL ") {
+            value.replace("  -> ", "\n-> ")
+        } else {
+            value.into()
+        };
+        let pad = " ".repeat(text::cells(label));
+        let room = width.saturating_sub(pad.len());
+        for (i, part) in Row::new(&value, Ink::Plain)
+            .wrap(room, "", Ink::Plain)
+            .iter()
+            .enumerate()
+        {
+            let prefix = if i == 0 { label } else { &pad };
+            lines.push(format!("{prefix}{}", part.text().trim()));
+        }
+    }
+    lines.join("\n")
+}

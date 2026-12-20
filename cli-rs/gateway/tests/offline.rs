@@ -446,6 +446,7 @@ fn probe_uses_only_public_metadata_and_quota_windows_are_local() {
     let lines = format_usage_lines(&usage, false);
     assert!(lines[1].contains("50%") && lines[1].contains("resets"));
     assert!(lines[2].contains("unlimited"));
+    assert!(!lines[2].contains("[---"));
     assert!(lines[3].contains("1.0 KB"));
     assert_eq!(usage["five_hours"]["resets"], 1800000000);
     worker.join().unwrap();

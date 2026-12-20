@@ -38,9 +38,10 @@ PATH and restart your terminal and editor. You can also use the full executable
 path in your editor. If another installation owns the same file, move it or
 uninstall it with its original package manager before installing this build.
 
-To update, close Jarvis and rerun the command from **CLI & ACP**. This keeps
-your settings, sign-in and conversations. The standalone client has no automatic
-update feed.
+Run `jarvis update` to check for a newer Web build and install it. Open a new
+session to use the update. Your settings, sign-in and conversations stay in place.
+If an older build tells you to reinstall, close Jarvis and rerun the install
+command from **CLI & ACP**.
 
 The client stores its config and sessions under `jarvis/`. The host uses `jarvis-host/`.
 Run `jarvis server` to see the selected endpoint, `jarvis server URL` to set it or
@@ -64,7 +65,7 @@ Run `jarvis logout` before uninstalling to revoke the computer's sign-in on the 
 | `jarvis model` / `jarvis tools` | inspect the served model or list tools |
 | `jarvis archive PATH.zip` | export local session files, history and the audit log |
 | `jarvis forget --everything` | clear those files while keeping the sign-in |
-| `jarvis update` | Show whether this installation supports managed updates. |
+| `jarvis update` | Check for and install a newer client build. |
 | `jarvis uninstall` | Print removal instructions. |
 | `jarvis uninstall --yes` | Clear the local sign-in. Add `--purge-state` to also delete saved sessions and cached voice detection data. |
 

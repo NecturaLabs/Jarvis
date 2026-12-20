@@ -144,6 +144,7 @@ def _installers(api: str, page: str, out: Path, client_dir: Path | None) -> str:
             raise ValueError("Expected a plain HTTPS origin for the client installer.")
     pins = json.loads((CLIENT / "sha256.json").read_text(encoding="utf-8"))
     lines: dict[str, list[str]] = {"sh": [], "ps1": []}
+    builds: set[int] = set()
     for target in TARGETS:
         expected = pins[target]
         if not re.fullmatch(r"[0-9a-f]{64}", expected):
@@ -154,12 +155,24 @@ def _installers(api: str, page: str, out: Path, client_dir: Path | None) -> str:
         data = (client_dir / name).read_bytes() if client_dir else _binary(page, path)
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError(f"SHA256 mismatch for {name}")
+        identities = re.findall(
+            rb"JARVIS-WEB:([0-9]+):" + re.escape(f"{target}:{page};".encode()), data
+        )
+        if not identities:
+            raise ValueError(f"Missing release identity for {name}")
+        builds.update(map(int, identities))
         (out / path).parent.mkdir(parents=True, exist_ok=True)
         (out / path).write_bytes(data)
         if windows:
             lines["ps1"].append(f"'{target}' = '{expected}'")
         else:
             lines["sh"].append(f"{target}) expected={expected} ;;")
+    if len(builds) != 1:
+        raise ValueError("Mixed Jarvis Web builds")
+    build_number = builds.pop()
+    (out / "cli/release.json").write_text(
+        json.dumps({"build": build_number, "sha256": pins}), encoding="utf-8"
+    )
     for suffix, entries in lines.items():
         script = (CLIENT / f"install.{suffix}.in").read_text(encoding="utf-8")
         script = script.replace("@@PAGE@@", page).replace("@@API@@", api)

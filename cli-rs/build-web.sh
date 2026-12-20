@@ -2,6 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 TARGET=${1:?supply the runner target triple}
+if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+  : "${JARVIS_WEB_RELEASE_ORIGIN:?Set the public Jarvis Web release origin}"
+  JARVIS_BUILD_DATE=$(date -u +%d/%m/%Y)
+  export JARVIS_BUILD_DATE
+fi
 rustup toolchain install 1.100.1 --profile minimal --target "${TARGET}"
 if [[ ${TARGET} == *-linux-musl ]]; then
   sudo apt-get update

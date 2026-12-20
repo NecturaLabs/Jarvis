@@ -19,9 +19,20 @@ foreach ($path in @($dest, $receipt)) {
         throw "Move the existing link or directory at $path first."
     }
 }
+if (!(Test-Path -LiteralPath $dest) -and (Test-Path -LiteralPath $receipt)) {
+    $installed = Get-Content -LiteralPath $receipt -TotalCount 1
+    if ($installed -match '^[0-9a-f]{64}$') {
+        $previous = Join-Path $bin ".jarvis-previous-$installed.exe"
+        $item = Get-Item -LiteralPath $previous -Force -ErrorAction SilentlyContinue
+        if ($item -and !$item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            (Get-FileHash -LiteralPath $previous -Algorithm SHA256).Hash -eq $installed) {
+            Move-Item -LiteralPath $previous -Destination $dest
+        }
+    }
+}
 if ((Test-Path -LiteralPath $dest) -and
     (!(Test-Path -LiteralPath $receipt) -or
-     (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ne (Get-Content -LiteralPath $receipt -Raw).Trim())) {
+     (Get-Content -LiteralPath $receipt) -notcontains (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash)) {
     throw "Another installation owns $dest. Move it or uninstall it first."
 }
 $tmp = Join-Path $bin ("jarvis-" + [guid]::NewGuid() + ".exe")

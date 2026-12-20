@@ -375,12 +375,12 @@ from ever running.
 
 ## CLI release checks
 
-Interactive chats request release metadata from the original Jarvis Web site on startup
-and hourly. The manual command `jarvis update` uses the same site. When a newer
-build is available the client requests its wheel. These requests do not include the
-gateway token, folder or chat. When you exit chat or run `jarvis update`,
-uv or pip may fetch dependencies from PyPI.
-Source checkouts and other non-interactive commands do not check for updates.
+For clients installed from Jarvis Web, `jarvis update` requests the release number
+and checksums from the Web site built into the client. It downloads the executable
+for your platform only when a newer build is available. These requests carry no
+gateway token, folder or chat. Managed installations also check their signed
+release feed when interactive chat starts. Source builds have no Web update
+feed by default.
 
 ## Local document tools
 

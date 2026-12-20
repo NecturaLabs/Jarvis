@@ -907,6 +907,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvis update` now checks for and installs newer Jarvis Web builds.
+  Terminal help and diagnostics wrap to fit the window. Unlimited usage
+  shows the amount without an empty meter.
+
 - The native terminal keeps the line below the banner when settings open.
   Footer readings sit closer together. Usage aligns amounts with percentages
   and separates unlimited token and transfer totals.

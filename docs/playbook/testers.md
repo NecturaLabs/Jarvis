@@ -104,7 +104,10 @@ the served template. To check the mapping, run
 ## Publish a CLI build
 
 The **Web client binaries** workflow builds the native client on each supported
-platform. Run it manually to rebuild a branch or tag.
+platform. Set the GitHub Actions variable `JARVIS_WEB_RELEASE_ORIGIN` to the
+public HTTPS origin that hosts the installers. Each build embeds this origin
+and the workflow run number. Start a new run for each release, since a rerun
+reuses its number. The site builder reads the number from all six executables.
 Download all six `web-*` artifacts from the same checked commit with
 `gh run download <run> --pattern 'web-*' --dir <folder>`. Put the six executables
 in one directory. Record their SHA-256 digests by target in
