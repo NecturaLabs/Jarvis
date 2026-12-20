@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- While Web chat is busy, typing switches Stop to Send. The arrow uses your Steer or Queue
+  preference. Clearing the draft brings Stop back.
+
 - Web chat keeps drafts out of answers and shows elapsed time and grouped file reads.
   Send now moves one message ahead of the queue. Compact from the context window or
   queue `/compact` during a reply. On phones, tap the waiting count to manage messages

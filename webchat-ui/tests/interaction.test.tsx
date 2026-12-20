@@ -52,3 +52,15 @@ test("Web activity uses the existing mark and successful reads use the existing 
   expect(group).toContain("Show all");
   expect(group).not.toContain("step-chev");
 });
+
+test("the busy composer swaps one button between Stop and Send", async () => {
+  const { ComposerAction } = await import("../src/components/ChatView");
+  for (const empty of [true, false]) {
+    const html = renderToStaticMarkup(<ComposerAction busy empty={empty} label="Send message (queue)"
+      onStop={() => {}} onSend={() => {}} />);
+    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html).toContain(empty ? "Stop reply" : "Send message (queue)");
+    expect(html).not.toContain(empty ? "Send message" : "Stop reply");
+    expect(html).toContain(empty ? "lucide-square" : "lucide-arrow-up");
+  }
+});

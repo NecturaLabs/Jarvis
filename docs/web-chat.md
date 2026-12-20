@@ -734,9 +734,10 @@ steered when no reply runs are sent as a new message, or, while the page still w
 to end, go back to the box with `Jarvis is finishing its reply. Your message is back in the box.` A command (`/new`, `/theme`) typed
 while Jarvis replies is for the page, not for Jarvis, so it runs at once. Esc stops the reply from
 anywhere on the page, unless a dialog, a menu or another text field has focus and keeps its own
-Esc. **Accessibility** chooses what Enter does while Jarvis replies. On a phone, the box shows the
-chosen action and a square Stop button. Tap the waiting count to manage messages. Open **Chat
-options** in the header to change the action or thinking effort. While Jarvis works in another chat,
+Esc. **Accessibility** chooses what Enter does while Jarvis replies. While a reply runs, the empty box shows
+**Stop**. Type a message and the same button becomes **Send**. It uses your Steer or Queue
+preference. Esc stops a reply without clearing a draft. On a phone, tap the waiting count to
+manage messages. Open **Chat options** in the header to change the action or thinking effort. While Jarvis works in another chat,
 nothing can join its reply. The Enter hint says **Queue**.
 
 The queue belongs to the server, not to the page: it is the same after a reload, in another tab and

@@ -3,9 +3,7 @@ import { HomeGreeting, HomePanels, type HomeProps } from "@/components/ChatHome"
 import {
   ArrowDown,
   ArrowUp,
-  CornerDownRight,
   AudioLines,
-  ListPlus,
   Mic,
   Plus,
   Square,
@@ -163,6 +161,26 @@ export function ComposerStatus({ text }: { text: string }) {
     <span role="status" className="sr-only">
       {text}
     </span>
+  );
+}
+
+/** The same target sends the draft, or stops an active reply when there is no draft. */
+export function ComposerAction({ busy, empty, label, onStop, onSend }: {
+  busy: boolean;
+  empty: boolean;
+  label: string;
+  onStop: () => void;
+  onSend: () => void;
+}) {
+  if (!busy && empty) return null;
+  const stop = busy && empty;
+  return (
+    <Button variant={stop ? "destructive" : "default"} size="icon-touch"
+      aria-label={stop ? "Stop reply" : label} title={stop ? "Stop reply (Esc)" : label}
+      className="rounded-full md:size-9.5" onClick={stop ? onStop : onSend}>
+      {stop ? <Square className="size-3.5 fill-current" aria-hidden="true" />
+        : <ArrowUp className="size-5" aria-hidden="true" />}
+    </Button>
   );
 }
 
@@ -718,7 +736,7 @@ export function ChatView({
       applySlash(chosen, chosen.execute);
       return;
     }
-    onSubmit(busy ? (alternate ? otherSend : busySendMode) : undefined);
+    onSubmit(busy ? (!canSteer ? "queue" : alternate ? otherSend : busySendMode) : undefined);
   };
 
   // Some virtual keyboards emit a line break without an Enter keydown.
@@ -1017,7 +1035,7 @@ export function ChatView({
                 dir="auto"
                 rows={1}
                 enterKeyHint="send"
-                aria-description={`Enter to ${send.hint}. Shift+Enter for a new line.`}
+                aria-description={`Enter to ${busy ? (compact || !canSteer ? "queue" : busySendMode) : send.hint}. Shift+Enter for a new line.`}
                 maxLength={MAX_MESSAGE_LEN}
                 autoComplete="off"
                 // A text box with its command list: a textarea may not take the combobox role.
@@ -1094,60 +1112,12 @@ export function ChatView({
                     <AudioLines className="size-5" aria-hidden="true" />
                   </button>
                 ) : null}
-                {isMobileLayout && !busy && !sendLooksEmpty && !recording && (
-                  <Button size="icon-touch" aria-label={otherRun ? "Queue message" : "Send message"}
-                    className="rounded-full" onClick={() => submitEnter(false)}>
-                    <ArrowUp className="size-5" aria-hidden="true" />
-                  </Button>
+                {!recording && (
+                  <ComposerAction busy={busy} empty={sendLooksEmpty}
+                    label={busy ? `Send message (${compact || !canSteer ? "queue" : busySendMode})` : send.aria}
+                    onStop={onStop} onSend={() => submitEnter(false)} />
                 )}
               </div>
-              {busy ? (
-                <div className="ms-auto flex flex-wrap items-center justify-end gap-1.5">
-                  {(compact || !canSteer) && !sendLooksEmpty ? (
-                    <Button className="max-md:min-h-11 max-md:rounded-full" onClick={() => onSubmit("queue")}>Queue</Button>
-                  ) : !sendLooksEmpty ? (
-                    <>
-                      <button
-                        type="button"
-                        dir="ltr"
-                        onClick={() => onSubmit(otherSend)}
-                        aria-label={otherSend === "queue" ? "Queue message for after this reply" : "Steer this reply"}
-                        title={otherSend === "queue" ? `Send after this reply (${modKey}+Enter)` : `Add to this reply now (${modKey}+Enter)`}
-                        className="hit-expand composer-control hidden md:inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 max-[359px]:px-2.5 text-xs font-semibold motion-safe:active:scale-[0.96] sm:min-h-9.5 sm:rounded-xl sm:text-sm"
-                      >
-                        {otherSend === "queue" ? (
-                          <ListPlus className="size-4" aria-hidden="true" />
-                        ) : (
-                          <CornerDownRight className="size-4" aria-hidden="true" />
-                        )}
-                        <span>{otherSend === "queue" ? "Queue" : "Steer"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSubmit(busySendMode)}
-                        dir="ltr"
-                        aria-label={busySendMode === "queue" ? "Queue message for after this reply" : "Steer this reply"}
-                        title={busySendMode === "queue" ? "Send after this reply (Enter)" : "Add to this reply now (Enter)"}
-                        className="hit-expand inline-flex min-h-11 md:min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 max-[359px]:px-2.5 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
-                      >
-                        <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
-                        <ArrowUp className="size-3.5 max-[359px]:hidden sm:size-4" aria-hidden="true" />
-                      </button>
-                    </>
-                  ) : null}
-                  <Button
-                    variant="destructive"
-                    dir="ltr"
-                    onClick={onStop}
-                    aria-label="Stop reply"
-                    title="Stop reply (Esc)"
-                    className="hit-expand size-11 rounded-full p-0 md:h-9.5 md:w-auto md:rounded-xl md:px-3.5 md:text-sm"
-                  >
-                    <Square className="size-3 fill-current sm:size-3.5" aria-hidden="true" />
-                    <span className="hidden md:inline">Stop</span>
-                  </Button>
-                </div>
-              ) : null}
             </div>
           </div>
         </form>
