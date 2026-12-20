@@ -27,3 +27,15 @@ describe("the header's view tabs", () => {
     expect(html).toContain('aria-controls="main"');
   });
 });
+
+test("each tab paints its own selection when type or container width changes", () => {
+  const html = renderToStaticMarkup(
+    <Tabs value="files">
+      <TabsList>
+        <TabsTrigger value="chat">Chat</TabsTrigger>
+        <TabsTrigger value="files">Files</TabsTrigger>
+      </TabsList>
+    </Tabs>,
+  );
+  expect(html.match(/data-\[state=active\]:bg-elevated/g)).toHaveLength(2);
+});

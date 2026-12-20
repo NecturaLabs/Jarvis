@@ -2838,6 +2838,26 @@ def test_owner_whitelist_manages_testers_tracks_activity_and_protects_owners(
         assert client.get("/api/chats", headers=bob_headers).status_code == 401
 
 
+def test_web_profile_and_prompt_use_the_workspace_personality(tmp_path: Path) -> None:
+    from jarvis_host import personaprompt  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.profile import change, preferences  # ruff: ignore[import-outside-top-level]
+
+    root = tmp_path / "profile"
+    root.mkdir()
+    default = preferences(root)["personality"]
+    assert isinstance(default, str)
+    assert default != Config().persona.personality
+    assert default == personaprompt.WEB_PERSONALITY
+    assert default in personaprompt.persona_block(Config().persona, described=True)
+    assert default not in personaprompt.persona_block(Config().persona)
+    change(root, {"voice": "kokoro:af_heart"})
+    assert preferences(root)["personality"] == default
+    change(root, {"personality": ""})
+    blank = preferences(root)["personality"]
+    assert isinstance(blank, str)
+    assert not blank
+
+
 def test_profile_change_accepts_4000_char_personality_and_keeps_jarvis_name(
     tmp_path: Path,
 ) -> None:

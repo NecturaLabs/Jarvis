@@ -1,7 +1,9 @@
+import * as React from "react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
+  ChevronDown,
   AudioLines,
   Brain,
-  FileStack,
   FolderOpen,
   Globe,
   Menu,
@@ -17,50 +19,39 @@ import type { ActiveView, Profile } from "@/types";
 
 interface HeaderProps {
   heading: string;
+  fileActionsRef: React.Ref<HTMLDivElement>;
+  hasConversation: boolean;
   activeView: ActiveView;
   profile: Profile;
-  statusState: "up" | "partial" | "down" | "unknown";
-  statusLabel: string;
-  statusDetail: string;
   speakReplies: boolean;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onChangeView: (view: ActiveView) => void;
   onToggleSpeak: () => void;
-  onOpenDiagnostics: () => void;
   onOpenMobileOptions: () => void;
   onNewChat: () => void;
 }
 
 export function Header({
   heading,
+  fileActionsRef,
+  hasConversation,
   activeView,
   profile,
-  statusState,
-  statusLabel,
-  statusDetail,
   speakReplies,
   drawerOpen,
   onToggleDrawer,
   onChangeView,
   onToggleSpeak,
-  onOpenDiagnostics,
   onOpenMobileOptions,
   onNewChat,
 }: HeaderProps) {
-  const viewTitle =
-    activeView === "files"
-      ? "Workspace"
-      : activeView === "artifacts"
-        ? "Artifacts"
-        : activeView === "memory"
-          ? "Saved memory"
-          : activeView === "voices"
-            ? "Voices"
-            : heading;
+  const [showTitle, setShowTitle] = React.useState(false);
 
+  const showTitleInBar = (activeView === "chat" && hasConversation)
+    || activeView === "usage" || activeView === "install";
   return (
-    <header className="app-header flex min-h-12 items-center justify-between gap-2 border-b border-border bg-surface/95 px-2.5 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1 backdrop-blur-md md:grid md:min-h-13 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center md:gap-2 md:bg-surface md:px-3 md:py-1.5 md:backdrop-blur-none lg:gap-3 lg:px-4">
+    <header data-title={showTitleInBar || undefined} className="app-header flex min-h-12 items-center justify-between gap-2 border-b border-border bg-surface/95 px-2.5 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1 backdrop-blur-md md:grid md:min-h-13 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center md:gap-2 md:bg-surface md:px-3 md:py-1.5 md:backdrop-blur-none lg:gap-3 lg:px-4">
       {/* Left: menu button (mobile + tablet < lg) + active view/chat title */}
       <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
         <Button
@@ -74,17 +65,29 @@ export function Header({
           <Menu className="size-[19px]" aria-hidden="true" />
         </Button>
 
-        <h1
-          dir="auto"
-          title={viewTitle}
-          className="min-w-0 truncate text-start font-display text-[0.95rem] font-semibold tracking-[-0.015em] text-foreground"
-        >
-          {viewTitle}
+        <h1 className={cn(
+          "min-w-0 truncate font-display text-base font-semibold leading-tight tracking-[-0.015em] text-foreground",
+          !showTitleInBar && "md:sr-only",
+        )}>
+          {activeView === "chat" && hasConversation ? (
+            <button type="button" dir="auto" title={heading} onClick={() => setShowTitle(true)}
+              aria-haspopup="dialog"
+              className="flex min-h-8 max-w-full items-center gap-1 rounded-md text-start">
+              <span className="min-w-0 truncate">{heading}</span>
+              <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+            </button>
+          ) : heading}
         </h1>
+        <Dialog open={showTitle} onOpenChange={setShowTitle}>
+          <DialogContent>
+            <DialogTitle>Conversation</DialogTitle>
+            <DialogDescription dir="auto" className="text-base text-foreground wrap-anywhere">{heading}</DialogDescription>
+          </DialogContent>
+        </Dialog>
       </div>
 
       {/* Center: rock-steady desktop/tablet segmented tabs */}
-      <div className="hidden justify-self-center md:block">
+      <div className="workspace-tabs hidden justify-self-center md:block">
         <Tabs
           value={activeView}
           onValueChange={(val) => onChangeView(val as ActiveView)}
@@ -98,12 +101,6 @@ export function Header({
               <TabsTrigger value="files">
                 <FolderOpen className="size-3.5" aria-hidden="true" />
                 <span>Files</span>
-              </TabsTrigger>
-            ) : null}
-            {profile.sandbox ? (
-              <TabsTrigger value="artifacts">
-                <FileStack className="size-3.5" aria-hidden="true" />
-                <span>Artifacts</span>
               </TabsTrigger>
             ) : null}
             {profile.sandbox ? (
@@ -124,48 +121,25 @@ export function Header({
         </Tabs>
       </div>
 
-      {/* Right: status + mode toggles (desktop/tablet) or compact native controls (mobile) */}
-      <div className="flex shrink-0 items-center justify-end gap-0.5 md:gap-1.5">
-        <button
-          type="button"
-          onClick={onOpenDiagnostics}
-          title={`${statusDetail} Open diagnostics.`}
-          aria-label={`Diagnostics. ${statusLabel}: ${statusDetail}`}
-          className="hit-expand-sm inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border px-2.5 text-xs font-semibold text-muted-foreground transition-[color,background-color,border-color] duration-150 hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active"
-        >
-          <span
-            aria-hidden="true"
-            className={cn(
-              "size-2 shrink-0 rounded-full",
-              statusState === "up" ? "bg-ok" : "bg-border-strong",
-            )}
-          />
-          <span>Diagnostics</span>
-        </button>
-
-        {/* Desktop/tablet Chat mode switches (icon-only below xl so 768px & 1024px stay airy) */}
+      <div className="flex min-w-0 items-center justify-end gap-1">
+        <div ref={fileActionsRef} className="flex items-center gap-1 empty:hidden" />
         {activeView === "chat" && profile.speech ? (
-          <div className="hidden items-center gap-1.5 md:flex">
-            <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-border xl:block" />
-            {profile.speech ? (
-              <button
-                type="button"
-                aria-pressed={speakReplies}
-                aria-label="Speak replies"
-                onClick={onToggleSpeak}
-                title="Automatically speak Jarvis's replies aloud"
-                className={cn(
-                  "inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-[0.98] xl:px-2.5",
-                  speakReplies
-                    ? "border-accent-border bg-accent-tint text-foreground hover:bg-hover active:bg-active"
-                    : "border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active",
-                )}
-              >
-                <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden xl:inline">Speak replies</span>
-              </button>
-            ) : null}
-          </div>
+          <button
+            type="button"
+            aria-pressed={speakReplies}
+            aria-label="Speak replies"
+            onClick={onToggleSpeak}
+            title="Automatically speak Jarvis's replies aloud"
+            className={cn(
+              "hidden md:inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-[0.98] xl:px-2.5",
+              speakReplies
+                ? "bg-accent-tint text-foreground hover:bg-hover active:bg-active"
+                : "bg-transparent text-muted-foreground hover:bg-hover hover:text-foreground active:bg-active",
+            )}
+          >
+            <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="speak-label hidden xl:inline">Speak replies</span>
+          </button>
         ) : null}
 
         {/* Mobile-only Chat Options trigger + New Chat */}

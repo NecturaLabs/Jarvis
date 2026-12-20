@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { API } from "@/lib/api";
+import { failureText } from "@/lib/connection";
 import type { ThemeMode } from "@/types";
 
 export type GateMode = "signin" | "terms" | "maintenance" | "error";
@@ -20,6 +21,7 @@ interface GateViewProps {
   onCycleTheme: () => void;
   onOpenAccessibility: () => void;
   onAcceptTerms: () => Promise<void>;
+  retrying?: boolean;
   onRetry: () => void;
 }
 
@@ -41,10 +43,15 @@ export function GateView({
   onCycleTheme,
   onOpenAccessibility,
   onAcceptTerms,
+  retrying,
   onRetry,
 }: GateViewProps) {
   const [checked, setChecked] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
+  const [termsError, setTermsError] = React.useState("");
+  const submittingRef = React.useRef(false);
+  const unavailable = mode === "maintenance";
+  const offline = unavailable && typeof navigator !== "undefined" && !navigator.onLine;
 
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Contrast;
   const dotClass =
@@ -58,11 +65,16 @@ export function GateView({
 
   const handleTermsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!checked || submitting) return;
+    if (!checked || submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
+    setTermsError("");
     try {
       await onAcceptTerms();
+    } catch (err) {
+      setTermsError(failureText(err, "Couldn’t record your acceptance.", "Couldn’t reach Jarvis to record your acceptance."));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -110,9 +122,9 @@ export function GateView({
         <section className="gate-stage m-auto flex w-full max-w-[33rem] flex-col items-center gap-3 px-5 py-6 text-center sm:gap-3.5 sm:py-10">
           <img src="/mark.svg" alt="" width={48} height={48} className="gate-mark block shrink-0 sm:size-14" />
           <h1 className="font-display text-[1.75rem] font-semibold tracking-[-0.03em] text-foreground sm:text-4xl">
-            {title}
+            {offline ? "You’re offline" : unavailable ? "Couldn’t connect to Jarvis" : title}
           </h1>
-          <p className="max-w-[40ch] text-[0.9375rem] leading-relaxed text-muted-foreground sm:text-[0.975rem]">{copy}</p>
+          <p className="max-w-[40ch] text-[0.9375rem] leading-relaxed text-muted-foreground sm:text-[0.975rem]">{offline ? "Check your internet connection and try again." : unavailable ? "Check your connection or try again in a moment." : copy}</p>
 
           {mode === "signin" || mode === "terms" ? (
             <p
@@ -219,21 +231,23 @@ export function GateView({
                   checked={checked}
                   onCheckedChange={(v) => setChecked(v === true)}
                   required
+                  disabled={submitting}
                   className="mt-0.5"
                 />
                 <span>I have read the terms of use and agree to them.</span>
               </label>
+              {termsError ? <p role="alert" className="text-sm text-error-text">{termsError}</p> : null}
               <div>
                 <Button type="submit" disabled={!checked || submitting} className="min-h-11 w-full sm:min-h-10 sm:w-auto">
-                  {submitting ? "Continuing…" : "Agree and continue"}
+                  {submitting ? "Continuing…" : termsError ? "Try again" : "Agree and continue"}
                 </Button>
               </div>
             </form>
           ) : null}
 
-          {mode === "error" ? (
-            <Button onClick={onRetry} className="mt-2">
-              Try again
+          {mode === "error" || unavailable ? (
+            <Button onClick={onRetry} disabled={retrying} className="mt-2">
+              {retrying ? "Connecting…" : "Try again"}
             </Button>
           ) : null}
         </section>

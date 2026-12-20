@@ -40,3 +40,11 @@ export function sentTime(
   const full = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short", hourCycle }).format(when);
   return { short, full, iso: when.toISOString() };
 }
+
+/** One shared formatter per list, including compact views and refresh receipts. */
+export function useWorkspaceTime() {
+  const clock = React.useContext(TimeFormatContext);
+  return React.useMemo(() => new Intl.DateTimeFormat(undefined, {
+    dateStyle: "short", timeStyle: "short", hourCycle: clock === "24h" ? "h23" : "h12",
+  }), [clock]);
+}

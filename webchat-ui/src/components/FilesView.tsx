@@ -1,17 +1,20 @@
+import { createPortal } from "react-dom";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { FileLayout } from "@/lib/fileBrowser";
+import { FileBrowser } from "@/components/FileBrowser";
+import { useListReturn } from "@/lib/useListReturn";
 import * as React from "react";
 import {
   ArrowLeft,
-  ArrowUp,
   Check,
   Code2,
   Copy,
   Download,
   Eye,
-  FileCode2,
   FileText,
-  Folder,
   Maximize2,
   MessageSquarePlus,
+  MoreHorizontal,
   Pencil,
   RotateCw,
   Save,
@@ -20,19 +23,19 @@ import {
   WrapText,
   X,
 } from "lucide-react";
+import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { ReplyContent } from "@/components/ReplyContent";
 import { Button } from "@/components/ui/button";
 import { FileCodeSkeleton, FilesListSkeleton } from "@/components/ui/skeleton";
 import { documentUpload } from "@/lib/documentUpload";
 import { failureText } from "@/lib/connection";
-import { call, formatBytes, formatDiskSize, NBSP } from "@/lib/api";
+import { call, formatBytes, formatDiskQuota, NBSP } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { highlightLines, langFromPath, prettyLang } from "@/markdown/highlight";
 import type {
   ExpandedVisualPayload,
   LightboxState,
   WorkspaceDirData,
-  WorkspaceEntry,
   WorkspaceFileData,
 } from "@/types";
 
@@ -54,6 +57,9 @@ function isPreviewableImage(path: string, size: number): boolean {
 }
 
 interface FilesViewProps {
+  actionHost?: HTMLDivElement | null;
+  layout: FileLayout;
+  onLayoutChange: (layout: FileLayout) => void;
   dirData: WorkspaceDirData | null;
   loadingDir: boolean;
   currentPath: string;
@@ -74,17 +80,21 @@ interface FilesViewProps {
   onRequestRename: (file: WorkspaceFileData) => void;
   onUploadDocument: (body: Awaited<ReturnType<typeof documentUpload>>) => Promise<void>;
   onSaveFile: (file: WorkspaceFileData, content: string) => Promise<void>;
-  onHost?: (path: string) => void;
+  onArtifacts: () => void;
   onAskJarvis: (path: string) => void;
   onOpenLightbox: (state: LightboxState) => void;
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function FilesView({
+  actionHost,
+  layout,
+  onLayoutChange,
   dirData,
   loadingDir,
   currentPath,
-  selectedFile,
+  selectedFile: savedFile,
   openingFilePath,
   loadingFile,
   fileError,
@@ -95,15 +105,16 @@ export function FilesView({
   onLoadDir,
   onOpenFile,
   onClearMobileFile,
-  mobileDetailOpen,
+  mobileDetailOpen: showingFile,
   onDownload,
   onRequestRename,
   onUploadDocument,
   onSaveFile,
-  onHost,
+  onArtifacts,
   onAskJarvis,
   onOpenLightbox,
   onExpandVisual,
+  onDirtyChange,
 }: FilesViewProps) {
   const picker = React.useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = React.useState(false);
@@ -124,14 +135,20 @@ export function FilesView({
       setUploading(false);
     }
   };
+  const [more, setMore] = React.useState(false);
+  const [copyError, setCopyError] = React.useState(false);
   const [wrapped, setWrapped] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
-  const [mdPreview, setMdPreview] = React.useState(false);
-  const [editing, setEditing] = React.useState(false);
+  const [renderMarkdown, setMdPreview] = React.useState(true);
+  const [editingFile, setEditingFile] = React.useState<WorkspaceFileData | null>(null);
+  const editing = editingFile !== null;
+  const selectedFile = editingFile ?? savedFile;
+  const mobileDetailOpen = showingFile || editing;
+  const [discardAction, setDiscardAction] = React.useState<{ run: () => void } | null>(null);
   const [draft, setDraft] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState("");
-  const [savedFlash, setSavedFlash] = React.useState(false);
+  const [savedPath, setSavedPath] = React.useState("");
   const [imagePreviewUrl, setImagePreviewUrl] = React.useState<string | null>(null);
   const [imagePreviewFailed, setImagePreviewFailed] = React.useState(false);
   const [cursorPos, setCursorPos] = React.useState<{
@@ -141,6 +158,8 @@ export function FilesView({
     selLines: number;
   }>({ line: 1, col: 1, selChars: 0, selLines: 0 });
   const lastTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const savingRef = React.useRef(false);
+  const viewId = React.useId();
   const editorRef = React.useRef<HTMLTextAreaElement | null>(null);
 
   const selectedPath = selectedFile?.path ?? "";
@@ -148,22 +167,29 @@ export function FilesView({
   const activeListPath = openingFilePath || selectedPath;
   const fileLang = selectedFile ? langFromPath(selectedFile.path) : "";
   const isMarkdown = fileLang === "markdown" || fileLang === "mdx";
+  const mdPreview = isMarkdown && renderMarkdown;
+  const isDocument = /\.(pdf|docx|xlsx)$/i.test(selectedPath);
+  const textPreview = selectedFile && !selectedFile.binary && !isDocument;
   const isWorkspaceImage = Boolean(
     selectedFile?.binary && isPreviewableImage(selectedFile.path, selectedFile.size),
   );
-  const isDirty = editing && selectedFile !== null && draft !== selectedFile.content;
+  const { list, remember } = useListReturn(Boolean(dirData) && !loadingDir, currentPath, mobileDetailOpen);
+  const isDirty = editingFile !== null && draft !== editingFile.content;
+  React.useEffect(() => {
+    onDirtyChange?.(isDirty || saving);
+  }, [isDirty, saving, onDirtyChange]);
   const isEditable = Boolean(
-    canEdit && selectedFile && !selectedFile.binary && !selectedFile.truncated && !fileError,
+    canEdit && textPreview && !selectedFile.truncated && !fileError,
   );
 
   React.useEffect(() => {
-    setEditing(false);
-    setMdPreview(false);
-    setDraft(selectedFile?.content ?? "");
-    setSaveError("");
-    setSavedFlash(false);
+    if (editing) return;
+    setMdPreview(true);
+    setMore(false);
+    setCopyError(false);
+    setCopied(false);
     setCursorPos({ line: 1, col: 1, selChars: 0, selLines: 0 });
-  }, [selectedPath, selectedRevision]);
+  }, [selectedPath, selectedRevision, editing]);
 
   React.useEffect(() => {
     if (!isWorkspaceImage || !selectedPath) {
@@ -255,53 +281,12 @@ export function FilesView({
       void handleSave();
       return;
     }
-    if (e.key === "Escape" && !isDirty && !saving) {
+    if (e.key === "Escape" && !saving && !discardAction) {
       e.preventDefault();
-      cancelEditing();
+      guardUnsaved(() => {});
       return;
     }
-    if (e.key === "Tab") {
-      e.preventDefault();
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      const value = el.value;
-      if (start === end && !e.shiftKey) {
-        const next = `${value.slice(0, start)}  ${value.slice(end)}`;
-        applyEditorChange(next, start + 2);
-        return;
-      }
-      const lineStart = value.lastIndexOf("\n", start - 1) + 1;
-      const lineEndIdx = value.indexOf("\n", end);
-      const blockEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
-      const block = value.slice(lineStart, blockEnd);
-      const lines = block.split("\n");
-      let firstDelta = 0;
-      let totalDelta = 0;
-      const updated = lines.map((line, i) => {
-        if (e.shiftKey) {
-          if (line.startsWith("  ")) {
-            if (i === 0) firstDelta = -2;
-            totalDelta -= 2;
-            return line.slice(2);
-          }
-          if (line.startsWith("\t") || line.startsWith(" ")) {
-            if (i === 0) firstDelta = -1;
-            totalDelta -= 1;
-            return line.slice(1);
-          }
-          return line;
-        }
-        if (i === 0) firstDelta = 2;
-        totalDelta += 2;
-        return `  ${line}`;
-      });
-      const next = `${value.slice(0, lineStart)}${updated.join("\n")}${value.slice(blockEnd)}`;
-      const nextStart = Math.max(lineStart, start + firstDelta);
-      const nextEnd = Math.max(nextStart, end + totalDelta);
-      applyEditorChange(next, nextStart, nextEnd);
-      return;
-    }
-    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (!saving && !e.nativeEvent.isComposing && e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       const start = el.selectionStart;
       const end = el.selectionEnd;
@@ -319,37 +304,43 @@ export function FilesView({
     if (!selectedFile || !isEditable) return;
     setDraft(selectedFile.content);
     setSaveError("");
-    setSavedFlash(false);
+    setSavedPath("");
     setMdPreview(false);
-    setEditing(true);
+    setEditingFile(selectedFile);
     window.setTimeout(() => editorRef.current?.focus(), 0);
   };
 
   const cancelEditing = () => {
-    setEditing(false);
+    setEditingFile(null);
     setDraft(selectedFile?.content ?? "");
     setSaveError("");
   };
 
   const handleSave = async () => {
-    if (!selectedFile || !editing || saving || !isDirty) return;
+    if (!editingFile || !canEdit || savingRef.current || !isDirty) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveError("");
     try {
-      await onSaveFile(selectedFile, draft);
-      setEditing(false);
-      setSavedFlash(true);
-      window.setTimeout(() => setSavedFlash(false), 2200);
+      await onSaveFile(editingFile, draft);
+      setEditingFile(null);
+      setSavedPath(editingFile.path);
+      window.setTimeout(() => setSavedPath((current) => current === editingFile.path ? "" : current), 2200);
     } catch (err) {
       setSaveError(failureText(err, "Could not save file."));
+      if (editorRef.current?.getClientRects().length && document.activeElement === document.body) {
+        editorRef.current.focus();
+      }
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const guardUnsaved = (action: () => void) => {
+    if (savingRef.current) return;
     if (isDirty) {
-      setSaveError("Save or cancel your edits before leaving this file.");
+      setDiscardAction({ run: action });
       return;
     }
     if (editing) cancelEditing();
@@ -364,20 +355,26 @@ export function FilesView({
       ? Math.min(100, Math.round((used / total) * 100))
       : null;
 
+  const focusMarkdownView = (preview: boolean, group: HTMLDivElement) => {
+    setMdPreview(preview);
+    group.querySelectorAll<HTMLButtonElement>('[role="radio"]')[preview ? 1 : 0]?.focus();
+  };
+
   const highlighted = React.useMemo(() => {
-    if (!selectedFile || selectedFile.binary) return [];
+    if (!textPreview || mdPreview) return [];
     const source = editing ? draft : selectedFile.content;
     return highlightLines(source, fileLang);
-  }, [selectedFile, editing, draft, fileLang]);
+  }, [selectedFile, editing, draft, fileLang, mdPreview, textPreview]);
 
   const handleCopy = async () => {
-    if (!selectedFile || selectedFile.binary || !navigator.clipboard?.writeText) return;
+    if (!selectedFile || selectedFile.binary) return;
+    setCopyError(false);
     try {
       await navigator.clipboard.writeText(selectedFile.content);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard blocked
+      setCopyError(true);
     }
   };
 
@@ -388,66 +385,94 @@ export function FilesView({
     });
   };
 
+  const actions = selectedFile ? (
+    <>
+      {canRename ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => { setMore(false); onRequestRename(selectedFile); }}
+          className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
+        >
+          <Pencil className="size-3.5" aria-hidden="true" />
+          <span>Rename</span>
+        </Button>
+      ) : null}
+      {textPreview ? (
+        <>
+          {!mdPreview ? (
+            <Button
+              variant={wrapped ? "outline" : "ghost"}
+              size="sm"
+              aria-pressed={wrapped}
+              onClick={() => setWrapped((w) => !w)}
+              className={cn(
+                "min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10",
+                wrapped && "border-accent-border bg-accent-tint text-accent-text",
+              )}
+            >
+              <WrapText className="size-3.5" aria-hidden="true" />
+              <span>Wrap</span>
+            </Button>
+          ) : null}
+          <Button variant="ghost" size="sm" onClick={handleCopy} className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10">
+            {copied ? (
+              <Check className="size-3.5 text-ok" aria-hidden="true" />
+            ) : (
+              <Copy className="size-3.5" aria-hidden="true" />
+            )}
+            <span>{copied ? "Copied" : "Copy"}</span>
+          </Button>
+        </>
+      ) : null}
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => { setMore(false); onDownload(selectedFile.path, "raw", selectedFile.name || "file"); }}
+        className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
+      >
+        <Download className="size-3.5" aria-hidden="true" />
+        <span>Download</span>
+      </Button>
+    </>
+  ) : null;
+
   return (
     <section aria-label="Workspace files" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div
-        className={cn(
-          "flex items-center justify-between gap-2 border-b border-border bg-subtle px-2.5 py-1 sm:px-3 md:flex md:px-5 md:py-2",
-          mobileDetailOpen && "hidden",
-        )}
-      >
-        <nav
-          aria-label="Workspace path"
-          className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto font-mono text-xs"
-        >
-          <button
-            type="button"
-            aria-current={parts.length === 0 ? "location" : undefined}
-            onClick={() => guardUnsaved(() => onLoadDir(""))}
-            className={cn(
-              "hit-expand-sm min-h-8 shrink-0 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
-              parts.length === 0 ? "font-semibold text-foreground" : "text-muted-foreground",
-            )}
+      {actionHost && createPortal(
+        <div className={cn("folder-actions flex items-center gap-1", mobileDetailOpen && "max-md:hidden")}>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Download folder as zip"
+            title="Download zip"
+            onClick={() => {
+              const folder = currentPath ? currentPath.split("/").pop() || "workspace" : "workspace";
+              onDownload(currentPath, "zip", `${folder}.zip`);
+            }}
+            className="size-9 p-0 text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
-            workspace
-          </button>
-          {parts.map((part, idx) => {
-            const target = parts.slice(0, idx + 1).join("/");
-            const isLast = idx === parts.length - 1;
-            return (
-              <React.Fragment key={target}>
-                <span aria-hidden="true" className="shrink-0 select-none text-border-strong">
-                  /
-                </span>
-                <button
-                  type="button"
-                  title={target}
-                  aria-current={isLast ? "location" : undefined}
-                  onClick={() => guardUnsaved(() => onLoadDir(target))}
-                  className={cn(
-                    "hit-expand-sm min-h-8 shrink-0 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
-                    isLast ? "font-semibold text-foreground" : "text-muted-foreground",
-                  )}
-                >
-                  {part}
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </nav>
-
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          {usagePct !== null && typeof used === "number" && typeof total === "number" ? (
-            <span className="hidden items-center gap-2 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:inline-flex">
-              <span className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-track md:inline-block" aria-hidden="true">
-                <span className="block h-full rounded-full bg-primary" style={{ width: `${usagePct}%` }} />
-              </span>
-              <span>
-                {formatDiskSize(used)} / {formatDiskSize(total)}
-              </span>
-            </span>
-          ) : null}
-
+            <Download className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Reload workspace files"
+            title="Reload"
+            disabled={loadingDir}
+            onClick={() =>
+              guardUnsaved(() => {
+                onLoadDir(currentPath);
+                if (selectedFile?.path) onOpenFile(selectedFile.path);
+              })
+            }
+            className="size-9 p-0 text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          >
+            <RotateCw
+              className={cn("size-3.5", (loadingDir || loadingFile) && "motion-safe:animate-spin")}
+              aria-hidden="true"
+            />
+          </Button>
           {canEdit ? (
             <>
               <input
@@ -463,71 +488,64 @@ export function FilesView({
                 }}
               />
               <Button
-                variant="ghost"
+                variant="default"
                 type="button"
                 size="sm"
                 disabled={uploading || loadingDir}
                 title="Upload a PDF, Word or Excel document up to 16 MB"
                 aria-label="Upload document"
                 onClick={() => picker.current?.click()}
-                className="hit-expand size-8.5 p-0 sm:h-8 sm:w-auto sm:px-2.5"
+                className="file-upload min-h-9 gap-1.5 rounded-lg px-3 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               >
                 <Upload className="size-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Upload</span>
+                <span className="upload-label">Upload</span>
               </Button>
             </>
           ) : null}
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Download folder as zip"
-            title="Download zip"
-            onClick={() => {
-              const folder = currentPath ? currentPath.split("/").pop() || "workspace" : "workspace";
-              onDownload(currentPath, "zip", `${folder}.zip`);
-            }}
-            className="hit-expand size-8.5 p-0 sm:h-8 sm:w-auto sm:px-2.5"
+        </div>,
+        actionHost,
+      )}
+      {parts.length > 0 && (
+        <nav
+          aria-label="Workspace path"
+          className={cn("flex min-w-0 shrink-0 items-center gap-0.5 overflow-x-auto px-3 pt-2 text-sm", mobileDetailOpen && "max-md:hidden")}
+        >
+          <button
+            type="button"
+            aria-current={parts.length === 0 ? "location" : undefined}
+            onClick={() => guardUnsaved(() => onLoadDir(""))}
+            className={cn(
+              "min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
+              parts.length === 0 ? "font-semibold text-foreground" : "text-muted-foreground",
+            )}
           >
-            <Download className="size-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Download zip</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Reload workspace files"
-            title="Reload"
-            disabled={loadingDir}
-            onClick={() =>
-              guardUnsaved(() => {
-                onLoadDir(currentPath);
-                if (selectedFile?.path) onOpenFile(selectedFile.path);
-              })
-            }
-            className="hit-expand size-8.5 p-0 sm:h-8 sm:w-auto sm:px-2.5"
-          >
-            <RotateCw
-              className={cn("size-3.5", (loadingDir || loadingFile) && "motion-safe:animate-spin")}
-              aria-hidden="true"
-            />
-            <span className="hidden sm:inline">Reload</span>
-          </Button>
-        </div>
-      </div>
-
-      {usagePct !== null && typeof used === "number" && typeof total === "number" && !mobileDetailOpen ? (
-        <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle/60 px-3 py-1 text-[11px] tabular-nums text-muted-foreground sm:hidden">
-          <span>Storage</span>
-          <span className="inline-flex items-center gap-2">
-            <span className="h-1 w-14 overflow-hidden rounded-full bg-track" aria-hidden="true">
-              <span className="block h-full rounded-full bg-primary" style={{ width: `${usagePct}%` }} />
-            </span>
-            <span>
-              {formatDiskSize(used)} / {formatDiskSize(total)}
-            </span>
-          </span>
-        </div>
-      ) : null}
-
+            My files
+          </button>
+          {parts.map((part, idx) => {
+            const target = parts.slice(0, idx + 1).join("/");
+            const isLast = idx === parts.length - 1;
+            return (
+              <React.Fragment key={target}>
+                <span aria-hidden="true" className="shrink-0 select-none text-border-strong">
+                  /
+                </span>
+                <button
+                  type="button"
+                  title={target}
+                  aria-current={isLast ? "location" : undefined}
+                  onClick={() => guardUnsaved(() => onLoadDir(target))}
+                  className={cn(
+                    "min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
+                    isLast ? "font-semibold text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {part}
+                </button>
+              </React.Fragment>
+            );
+          })}
+        </nav>
+      )}
       {uploadError ? (
         <p role="alert" className="border-b border-border px-4 py-2 text-sm text-error-text break-words">
           {uploadError}
@@ -544,162 +562,95 @@ export function FilesView({
         {downloadNote || uploadMessage}
       </p>
 
-      <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[minmax(14rem,min(19rem,34%))_minmax(0,1fr)]">
-        {/* File list pane: hidden on mobile when viewing file detail */}
-        <div
-          className={cn(
-            "min-h-0 flex-1 overflow-y-auto overscroll-contain bg-subtle p-2 md:block md:border-r md:border-border",
-            mobileDetailOpen ? "hidden" : "block",
-          )}
-        >
-          {loadingDir || (!dirData && !errorText) ? (
-            <FilesListSkeleton />
-          ) : (
-            <ul aria-label="Workspace files" className="grid list-none gap-0.5 p-0">
-              {currentPath ? (
-                <li>
-                  <button
-                    type="button"
-                    title="Parent folder"
-                    aria-label="Parent folder"
-                    onClick={() => {
-                      const parent = currentPath.includes("/")
-                        ? currentPath.slice(0, currentPath.lastIndexOf("/"))
-                        : "";
-                      guardUnsaved(() => onLoadDir(parent));
-                    }}
-                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left font-mono text-xs text-foreground transition-colors hover:bg-hover md:min-h-9"
-                  >
-                    <ArrowUp className="size-4 text-accent-text" aria-hidden="true" />
-                    <span>..</span>
-                  </button>
-                </li>
-              ) : null}
-
-              {(dirData?.entries || []).map((entry: WorkspaceEntry) => {
-                const isSelected = activeListPath === entry.path;
-                const isDir = entry.kind === "dir";
-                const isCode = !isDir && Boolean(langFromPath(entry.path));
-                return (
-                  <li key={entry.path} className="flex min-w-0 items-center gap-1">
-                    <button
-                      type="button"
-                      aria-current={isSelected ? "true" : undefined}
-                      onClick={(e) => {
-                        if (isDir) {
-                          guardUnsaved(() => onLoadDir(entry.path));
-                        } else {
-                          lastTriggerRef.current = e.currentTarget;
-                          guardUnsaved(() => onOpenFile(entry.path));
-                        }
-                      }}
-                      className={cn(
-                        "flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg border px-2.5 text-left transition-colors md:min-h-9",
-                        isSelected
-                          ? "border-accent-border bg-accent-tint font-semibold text-accent-text"
-                          : "border-transparent text-foreground hover:bg-hover",
-                      )}
-                    >
-                      {isDir ? (
-                        <Folder className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
-                      ) : isCode ? (
-                        <FileCode2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      ) : (
-                        <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      )}
-                      <span
-                        title={entry.path}
-                        className="min-w-0 flex-1 truncate font-mono text-xs"
-                      >
-                        {isDir ? `${entry.name}/` : entry.name}
-                      </span>
-                      {!isDir ? (
-                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                          {formatBytes(entry.size)}
-                        </span>
-                      ) : null}
-                    </button>
-
-                    {isDir && onHost && <button type="button" className="min-h-11 min-w-11 px-2 text-sm hover:bg-hover" onClick={() => guardUnsaved(() => onHost(entry.path))}>Host</button>}
-                    <button
-                      type="button"
-                      title={isDir ? `Download ${entry.name}.zip` : `Download ${entry.name}`}
-                      aria-label={isDir ? `Download ${entry.name}.zip` : `Download ${entry.name}`}
-                      onClick={() =>
-                        onDownload(
-                          entry.path,
-                          isDir ? "zip" : "raw",
-                          isDir ? `${entry.name}.zip` : entry.name,
-                        )
-                      }
-                      className="hit-expand inline-grid size-8.5 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-foreground md:size-8"
-                    >
-                      <Download className="size-3.5" aria-hidden="true" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-
-          {!loadingDir && dirData && dirData.entries.length === 0 ? (
-            <div className="grid gap-1 px-4 py-10 text-center text-sm text-muted-foreground">
-              <p className="m-0 font-medium text-foreground">This folder is empty.</p>
-              <small className="text-xs">
-                Ask Jarvis to create or edit workspace files.
-              </small>
-            </div>
+      <div className={cn("flex min-h-0 flex-1", mobileDetailOpen && "md:grid md:grid-cols-[minmax(17rem,34%)_minmax(0,1fr)]")}>
+        <div ref={list} className={cn(
+          "folder-pane min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain",
+          mobileDetailOpen && "hidden border-e border-border md:block",
+        )}>
+          {loadingDir && !dirData ? <FilesListSkeleton /> : dirData ? (
+            <FileBrowser key={currentPath}
+              folder={currentPath}
+              layout={layout}
+              onLayoutChange={onLayoutChange}
+              entries={dirData.entries}
+              truncated={dirData.truncated}
+              selected={mobileDetailOpen ? activeListPath : ""}
+              parent={currentPath ? () => guardUnsaved(() => onLoadDir(parts.slice(0, -1).join("/"))) : undefined}
+              open={(entry, trigger) => {
+                if (entry.path === activeListPath && mobileDetailOpen) return;
+                guardUnsaved(() => {
+                  remember(trigger);
+                  lastTriggerRef.current = trigger;
+                  if (entry.kind === "dir" && entry.path === "artifacts") onArtifacts();
+                  else if (entry.kind === "dir") onLoadDir(entry.path);
+                  else onOpenFile(entry.path);
+                });
+              }}
+              download={onDownload}
+            />
           ) : null}
         </div>
 
         {/* File preview pane: compact master-detail on mobile, split pane on md+ */}
         <div
           className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col bg-surface md:flex",
+            "file-detail min-h-0 min-w-0 flex-1 flex-col bg-surface",
             mobileDetailOpen ? "flex" : "hidden",
           )}
         >
-          {selectedFile && !loadingFile ? (
-            <>
-              <div className="flex flex-col border-b border-border md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2 md:px-4 md:py-2.5">
-                <div className="flex min-w-0 items-center gap-1.5 px-2 py-1.5 md:flex-1 md:p-0">
+          {mobileDetailOpen && (
+            <div className="file-heading flex min-w-0 shrink-0 items-center gap-1.5 px-2 py-1.5">
                   <Button
                     variant="ghost"
                     size="icon"
                     onClick={handleBack}
                     aria-label="Back to files"
                     title="Back to files"
-                    className="hit-expand shrink-0 text-accent-text md:hidden"
+                    className="hit-expand shrink-0 text-accent-text"
                   >
                     <ArrowLeft className="size-4" aria-hidden="true" />
                   </Button>
                   <div className="min-w-0 flex-1 pr-2 md:pr-0">
                     <strong
                       translate="no"
-                      title={selectedFile.path}
+                      title={activeListPath}
                       className="block truncate font-mono text-[0.84rem] font-medium text-foreground"
                     >
-                      {selectedFile.path}
+                      {activeListPath}
                     </strong>
-                    <small className="block truncate text-[11px] tabular-nums text-muted-foreground">
+                    {selectedFile && <small className="block truncate text-xs tabular-nums text-muted-foreground">
                       {editing
                         ? isDirty
                           ? `Unsaved changes · ${formatBytes(new TextEncoder().encode(draft).length)}`
                           : `Editing · ${formatBytes(selectedFile.size)}`
-                        : savedFlash
+                        : savedPath === selectedFile.path
                           ? `Saved · ${formatBytes(selectedFile.size)}`
                           : selectedFile.truncated
                             ? `${formatBytes(selectedFile.size)} · showing first 128${NBSP}KB`
                             : formatBytes(selectedFile.size)}
-                    </small>
+                    </small>}
                   </div>
-                </div>
-
-                <div className="no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto overscroll-x-contain border-t border-border bg-subtle/60 px-2.5 py-1.5 md:flex-wrap md:gap-1.5 md:overflow-visible md:border-t-0 md:bg-transparent md:p-0">
+                  {selectedFile && !editing && (
+                    <Button variant="ghost" size="icon" className="file-more shrink-0" onClick={() => setMore(true)}
+                      aria-haspopup="dialog" aria-label="More file actions" title="More file actions">
+                      <MoreHorizontal aria-hidden="true" />
+                    </Button>
+                  )}
+            </div>
+          )}
+          {selectedFile && (editing || !loadingFile) ? (
+            <>
+              <div className="file-toolbar flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2.5 pb-1.5">
                   {isMarkdown && !selectedFile.binary ? (
                     <div
                       role="radiogroup"
                       aria-label="Markdown view"
+                      onKeyDown={(event) => {
+                        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+                        event.preventDefault();
+                        const preview = event.key === "End" || (event.key !== "Home" && !mdPreview);
+                        focusMarkdownView(preview, event.currentTarget);
+                      }}
                       className="relative grid shrink-0 grid-cols-2 rounded-lg border border-border bg-subtle p-0.5"
                     >
                       <span
@@ -714,9 +665,11 @@ export function FilesView({
                         type="button"
                         role="radio"
                         aria-checked={!mdPreview}
+                        aria-controls={viewId}
+                        tabIndex={!mdPreview ? 0 : -1}
                         onClick={() => setMdPreview(false)}
                         className={cn(
-                          "hit-expand-sm relative z-10 inline-flex min-h-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
+                          "relative z-10 inline-flex min-h-7.5 [@media(pointer:coarse)]:min-h-10 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
                           !mdPreview ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                         )}
                       >
@@ -727,9 +680,11 @@ export function FilesView({
                         type="button"
                         role="radio"
                         aria-checked={mdPreview}
+                        aria-controls={viewId}
+                        tabIndex={mdPreview ? 0 : -1}
                         onClick={() => setMdPreview(true)}
                         className={cn(
-                          "hit-expand-sm relative z-10 inline-flex min-h-7.5 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
+                          "relative z-10 inline-flex min-h-7.5 [@media(pointer:coarse)]:min-h-10 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
                           mdPreview ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                         )}
                       >
@@ -747,7 +702,7 @@ export function FilesView({
                           aria-pressed={wrapped}
                           onClick={() => setWrapped((w) => !w)}
                           className={cn(
-                            "hit-expand-sm min-h-8 shrink-0",
+                            "min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10",
                             wrapped && "border-accent-border bg-accent-tint text-accent-text",
                           )}
                         >
@@ -759,8 +714,8 @@ export function FilesView({
                         variant="ghost"
                         size="sm"
                         disabled={saving}
-                        onClick={cancelEditing}
-                        className="hit-expand-sm min-h-8 shrink-0"
+                        onClick={() => guardUnsaved(() => {})}
+                        className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
                       >
                         <X className="size-3.5" aria-hidden="true" />
                         <span>Cancel</span>
@@ -768,9 +723,10 @@ export function FilesView({
                       <Button
                         variant="default"
                         size="sm"
-                        disabled={saving || !isDirty}
+                        disabled={!canEdit || !isDirty}
+                        aria-disabled={saving}
                         onClick={() => void handleSave()}
-                        className="hit-expand-sm min-h-8 shrink-0"
+                        className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
                       >
                         <Save className="size-3.5" aria-hidden="true" />
                         <span>{saving ? "Saving…" : "Save"}</span>
@@ -779,74 +735,38 @@ export function FilesView({
                   ) : (
                     <>
                       {isEditable ? (
-                        <Button variant="ghost" size="sm" onClick={startEditing} className="hit-expand-sm min-h-8 shrink-0">
+                        <Button variant="ghost" size="sm" onClick={startEditing} className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10">
                           <SquarePen className="size-3.5" aria-hidden="true" />
                           <span>Edit</span>
                         </Button>
                       ) : null}
-                      {canRename ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onRequestRename(selectedFile)}
-                          className="hit-expand-sm min-h-8 shrink-0"
-                        >
-                          <Pencil className="size-3.5" aria-hidden="true" />
-                          <span>Rename</span>
-                        </Button>
-                      ) : null}
-                      {!selectedFile.binary ? (
-                        <>
-                          {!mdPreview ? (
-                            <Button
-                              variant={wrapped ? "outline" : "ghost"}
-                              size="sm"
-                              aria-pressed={wrapped}
-                              onClick={() => setWrapped((w) => !w)}
-                              className={cn(
-                                "hit-expand-sm min-h-8 shrink-0",
-                                wrapped && "border-accent-border bg-accent-tint text-accent-text",
-                              )}
-                            >
-                              <WrapText className="size-3.5" aria-hidden="true" />
-                              <span>Wrap</span>
-                            </Button>
-                          ) : null}
-                          <Button variant="ghost" size="sm" onClick={handleCopy} className="hit-expand-sm min-h-8 shrink-0">
-                            {copied ? (
-                              <Check className="size-3.5 text-ok" aria-hidden="true" />
-                            ) : (
-                              <Copy className="size-3.5" aria-hidden="true" />
-                            )}
-                            <span>{copied ? "Copied" : "Copy"}</span>
-                          </Button>
-                        </>
-                      ) : null}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          onDownload(selectedFile.path, "raw", selectedFile.name || "file")
-                        }
-                        className="hit-expand-sm min-h-8 shrink-0"
-                      >
-                        <Download className="size-3.5" aria-hidden="true" />
-                        <span>Download</span>
-                      </Button>
                       <Button
                         variant="secondary"
                         size="sm"
+                        aria-label="Ask Jarvis" title="Ask Jarvis"
                         onClick={() => onAskJarvis(selectedFile.path)}
-                        className="hit-expand-sm min-h-8 shrink-0"
+                        className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
                       >
                         <MessageSquarePlus className="size-3.5 text-accent-text" aria-hidden="true" />
-                        <span>Ask Jarvis</span>
+                        <span className="file-ask-label">Ask Jarvis</span>
                       </Button>
+                      <div className="file-secondary">{actions}</div>
                     </>
                   )}
-                </div>
               </div>
-
+              {more && (
+                <Dialog open onOpenChange={setMore}>
+                  <DialogContent className="overflow-y-auto sm:max-w-sm">
+                    <DialogHeader>
+                      <DialogTitle>File actions</DialogTitle>
+                      <DialogDescription className="wrap-anywhere">{selectedFile.path}</DialogDescription>
+                    </DialogHeader>
+                    <div className="grid grid-cols-2 gap-2 [&>button]:min-h-11">{actions}</div>
+                    {copyError && <p role="alert" className="text-sm text-error-text">Clipboard unavailable. Select the text to copy it.</p>}
+                  </DialogContent>
+                </Dialog>
+              )}
+              {copyError && !more && <p role="alert" className="px-3 py-1 text-sm text-error-text">Clipboard unavailable. Select the text to copy it.</p>}
               {saveError ? (
                 <p
                   role="alert"
@@ -899,14 +819,14 @@ export function FilesView({
                     <span className="text-xs text-muted-foreground">Loading image preview…</span>
                   )}
                 </div>
-              ) : selectedFile.binary ? (
-                <div className="m-auto flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-border bg-subtle p-7 text-center">
+              ) : selectedFile.binary || isDocument ? (
+                <div className="m-auto flex max-h-full min-w-0 max-w-sm flex-col items-center gap-3 overflow-y-auto p-5 text-center">
                   <FileText className="size-8 text-accent-text" aria-hidden="true" />
                   <strong translate="no" className="font-mono text-sm break-all text-foreground">
                     {selectedFile.name || selectedFile.path}
                   </strong>
                   <p className="text-sm text-muted-foreground">
-                    Binary file preview isn’t shown in the browser. Download it to inspect locally.
+                    {isDocument ? "Download this document to open it in its original format." : "Preview unavailable for this file type."}
                   </p>
                   <Button
                     variant="secondary"
@@ -918,8 +838,8 @@ export function FilesView({
                     <span>Download file</span>
                   </Button>
                 </div>
-              ) : isMarkdown && mdPreview ? (
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface px-5 py-6 md:px-8">
+              ) : mdPreview ? (
+                <div id={viewId} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface px-5 py-6 md:px-8">
                   <div className="mx-auto max-w-[46rem]">
                     <ReplyContent
                       content={editing ? draft : selectedFile.content}
@@ -928,7 +848,7 @@ export function FilesView({
                   </div>
                 </div>
               ) : editing ? (
-                <div className="flex min-h-0 flex-1 flex-col bg-code-bg">
+                <div id={viewId} className="flex min-h-0 flex-1 flex-col bg-code-bg">
                   <div className="flex min-h-0 flex-1 overflow-auto overscroll-contain">
                     {!wrapped ? (
                       <div
@@ -981,7 +901,7 @@ export function FilesView({
                         ref={editorRef}
                         aria-label={`Edit ${selectedFile.path}`}
                         value={draft}
-                        disabled={saving}
+                        readOnly={saving}
                         spellCheck={false}
                         autoCapitalize="off"
                         autoCorrect="off"
@@ -1034,6 +954,7 @@ export function FilesView({
                 </div>
               ) : (
                 <pre
+                  id={viewId}
                   className={cn(
                     "m-0 min-h-0 flex-1 overflow-auto overscroll-contain bg-code-bg px-4 py-4 font-mono text-[0.82rem] leading-[1.6] [tab-size:4]",
                     wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre",
@@ -1064,32 +985,44 @@ export function FilesView({
               )}
             </>
           ) : loadingFile ? (
-            <>
-              <div className="flex items-center border-b border-border bg-subtle px-2 py-1 md:hidden">
-                <Button variant="ghost" onClick={handleBack} className="hit-expand-sm min-h-9 gap-1.5 text-accent-text">
-                  <ArrowLeft className="size-4" aria-hidden="true" />
-                  <span>Back to files</span>
-                </Button>
-              </div>
-              <FileCodeSkeleton path={openingFilePath || selectedFile?.path} />
-            </>
-          ) : (
-            <>
-              {mobileDetailOpen ? (
-                <div className="flex items-center border-b border-border bg-subtle px-2 py-1 md:hidden">
-                  <Button variant="ghost" onClick={handleBack} className="hit-expand-sm min-h-9 gap-1.5 text-accent-text">
-                    <ArrowLeft className="size-4" aria-hidden="true" />
-                    <span>Back to files</span>
-                  </Button>
-                </div>
-              ) : null}
-              <p className="m-auto max-w-[34ch] px-6 py-10 text-center text-sm text-muted-foreground">
-                {fileError || "Select a file from your workspace to preview its contents."}
-              </p>
-            </>
-          )}
+            <FileCodeSkeleton path={openingFilePath} />
+          ) : fileError ? (
+            <div className="m-auto grid max-h-full justify-items-center gap-3 overflow-y-auto p-4">
+              <p role="alert" className="max-w-[34ch] wrap-anywhere text-center text-sm text-error-text">{fileError}</p>
+              {openingFilePath && <Button variant="secondary" onClick={() => onOpenFile(openingFilePath)}>Retry preview</Button>}
+            </div>
+          ) : null}
         </div>
       </div>
+      {usagePct !== null && typeof used === "number" && typeof total === "number" && !mobileDetailOpen ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-border px-4 py-2 text-xs tabular-nums text-muted-foreground">
+          <span>Storage</span>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-1.5 w-16 overflow-hidden rounded-full bg-track" aria-hidden="true">
+              <span className="block h-full rounded-full bg-primary" style={{ width: `${usagePct}%` }} />
+            </span>
+            <span>
+              {formatDiskQuota(used, total)}
+            </span>
+          </span>
+        </div>
+      ) : null}
+
+      {discardAction ? (
+        <WorkspaceActionDialog
+          title="Discard file edits?"
+          description={`Your unsaved changes to ${editingFile?.path ?? "this file"} will be lost.`}
+          confirmLabel="Discard edits"
+          cancelLabel="Keep editing"
+          destructive
+          onCancel={() => setDiscardAction(null)}
+          onConfirm={() => {
+            setDiscardAction(null);
+            cancelEditing();
+            discardAction.run();
+          }}
+        />
+      ) : null}
     </section>
   );
 }

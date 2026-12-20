@@ -1,3 +1,6 @@
+import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
+import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
+import { type Draft, ChatDrafts, readDestination, workspaceUrl } from "@/lib/workspaceState";
 import * as React from "react";
 import { UsageView } from "@/components/UsageView";
 import { InstallClient, hasInstaller } from "@/components/InstallClient";
@@ -35,7 +38,6 @@ import {
   MAX_IMAGES,
   MAX_IMAGE_BYTES,
   MAX_RECORDING_S,
-  NBSP,
   NotFoundError,
   PAGE_BUILD,
   SessionEndedError,
@@ -183,6 +185,12 @@ const SLASH_ALIASES: Record<string, string> = {
   "/allowlist": "/whitelist",
 };
 
+function replaceChatId(chat: string) {
+  const url = new URL(location.href);
+  url.searchParams.set("chat", chat);
+  history.replaceState(history.state, "", url);
+}
+
 function currentUrlChatId(): string | null {
   return new URLSearchParams(window.location.search).get("chat");
 }
@@ -223,7 +231,7 @@ function deriveStatus(s: ServiceStatus | null): {
     if (!s.model.reachable) {
       return {
         state: "partial",
-        label: "Model offline",
+        label: "Offline",
         detail: "Jarvis is up, but its model server isn’t answering.",
       };
     }
@@ -237,19 +245,19 @@ function deriveStatus(s: ServiceStatus | null): {
     if (s.model.state === "failed") {
       return {
         state: "partial",
-        label: "Model failed",
+        label: "Failed",
         detail: "Jarvis’s model failed to load.",
       };
     }
     return busyCount
       ? {
           state: "up",
-          label: `Online · ${busyCount}${NBSP}busy`,
+          label: "Active",
           detail: `Jarvis is online, with ${busyCount} ${busyCount === 1 ? "request" : "requests"} in progress.`,
         }
       : {
           state: "up",
-          label: "Online",
+          label: "Ready",
           detail: "Jarvis is online and ready.",
         };
   }
@@ -300,10 +308,17 @@ export function App() {
   chatsRef.current = chats;
   const activeChatTitle = chats.find((chat) => chat.id === activeChatId)?.title ?? loadedChatTitle;
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
+  const [cachedView, setCachedView] = React.useState(false);
   const [chatLoading, setChatLoading] = React.useState(false);
   const [assistantName, setAssistantName] = React.useState("Jarvis");
 
-  const [inputValue, setInputValue] = React.useState("");
+  const [drafts] = React.useState(() => new ChatDrafts());
+  const activeDraft = React.useRef(drafts.open());
+  const [inputValue, renderInput] = React.useState("");
+  const setInputValue = React.useCallback((text: string) => {
+    activeDraft.current.text = text;
+    renderInput(text);
+  }, []);
   // Messages typed while a reply runs: the server keeps the queued ones, per chat, and sends them in
   // order as replies end; steers join the running reply.
   const [queueState, setQueueState] = React.useState<{ chat: string | undefined; view: QueueView }>({
@@ -350,7 +365,20 @@ export function App() {
   const [liveChatId, setLiveChatId] = React.useState<string | undefined>(undefined);
 
   // Images & Lightbox
-  const [pendingImages, setPendingImages] = React.useState<PendingImage[]>([]);
+  const [pendingImages, renderImages] = React.useState<PendingImage[]>([]);
+  const setPendingImages = React.useCallback((
+    next: React.SetStateAction<PendingImage[]>, target = activeDraft.current,
+  ) => {
+    target.images = typeof next === "function" ? next(target.images) : next;
+    if (target === activeDraft.current) renderImages(target.images);
+  }, []);
+  const switchDraft = React.useCallback((chat?: string) => {
+    const draft = drafts.open(chat);
+    if (activeDraft.current === draft) return;
+    activeDraft.current = draft;
+    renderInput(draft.text);
+    renderImages(draft.images);
+  }, [drafts]);
   const [lightbox, setLightbox] = React.useState<LightboxState | null>(null);
 
   const closeLightbox = React.useCallback(() => {
@@ -401,11 +429,19 @@ export function App() {
   const recording = dictating === "recording";
   const [recordedS, setRecordedS] = React.useState(0);
   // A dictated message to send now that its last words are in the box.
-  const [dictatedSend, setDictatedSend] = React.useState<{ action?: BusySendMode } | null>(null);
+  const [dictatedSend, setDictatedSend] = React.useState<{ action?: BusySendMode; draft: Draft } | null>(null);
 
   // Files tab state
-  const [sitePath, setSitePath] = React.useState("");
+  const [siteDirty, setSiteDirty] = React.useState(false);
+  const [fileActions, setFileActions] = React.useState<HTMLDivElement | null>(null);
+  const lastFilesView = React.useRef<"files" | "artifacts">("files");
   const [manageSite, setManageSite] = React.useState("");
+  const [pendingFolder, setPendingFolder] = React.useState<ReturnType<typeof readDestination> | null>(null);
+  const [fileLayout, setFileLayout] = React.useState<FileLayout>({ grid: false, order: "name" });
+  const [fileEditorVersion, setFileEditorVersion] = React.useState(0);
+  const [fileDirty, setFileDirty] = React.useState(false);
+  const [artifactDirty, setArtifactDirty] = React.useState(false);
+  const [artifactPath, setArtifactPath] = React.useState("");
   const [filesPath, setFilesPath] = React.useState("");
   const [dirData, setDirData] = React.useState<WorkspaceDirData | null>(null);
   const [loadingDir, setLoadingDir] = React.useState(false);
@@ -425,6 +461,8 @@ export function App() {
   const [notes, setNotes] = React.useState<NoteItem[]>([]);
   const [memoryCount, setMemoryCount] = React.useState(0);
   const [memoryMore, setMemoryMore] = React.useState(false);
+  const memoryRequest = React.useRef(0);
+  const [loadedQuery, setLoadedQuery] = React.useState<string | null>(null);
   const [memoryQuery, setMemoryQuery] = React.useState("");
   const [memoryLoading, setMemoryLoading] = React.useState(false);
   const [memoryResetLoading, setMemoryResetLoading] = React.useState(false);
@@ -435,6 +473,10 @@ export function App() {
   const [a11yOpen, setA11yOpen] = React.useState(false);
   const [mobileOptionsOpen, setMobileOptionsOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const profileRequest = React.useRef(0);
+  const [profileError, setProfileError] = React.useState("");
+  const [retrying, setRetrying] = React.useState(false);
+  const [profileLoading, setProfileLoading] = React.useState(false);
   const [settingsData, setSettingsData] = React.useState<ProfileSettingsData | null>(null);
   // The /device page that `jarvis login` links to: the code waits here through sign-in and the terms.
   const [deviceCode, setDeviceCode] = React.useState<string | null>(null);
@@ -500,8 +542,10 @@ export function App() {
   const audioReqIdRef = React.useRef(0);
   const sentBlobUrlsRef = React.useRef<Set<string>>(new Set());
   const filesDirReqRef = React.useRef(0);
+  const [previews] = React.useState(() => new PreviewCache());
+  const readingFile = React.useRef<AbortController | null>(null);
   const fileReadReqRef = React.useRef(0);
-  const clipRef = React.useRef<string | null>(null);
+  const dictationDraft = React.useRef<Draft | null>(null);
   // Requests said hands-free whose replies are still to come: those are spoken.
   const askedAloudRef = React.useRef(new Set<string>());
   const dictationRef = React.useRef<Dictation<{ action?: BusySendMode }> | null>(null);
@@ -571,11 +615,11 @@ export function App() {
   React.useEffect(() => () => window.clearTimeout(noticeTimerRef.current), []);
 
   /** Give words back to the box, ahead of anything typed meanwhile. */
-  const restoreWords = React.useCallback((text: string) => {
-    const typed = inputRef.current?.value ?? "";
-    setInputValue(typed.trim() ? `${text}\n\n${typed}` : text);
+  const restoreWords = React.useCallback((draft: Draft, text: string) => {
+    drafts.restore(draft, text);
+    if (draft === activeDraft.current) renderInput(draft.text);
     askedAloudRef.current.delete(text);
-  }, []);
+  }, [drafts]);
 
   React.useEffect(() => {
     messagesRef.current = messages;
@@ -661,10 +705,8 @@ export function App() {
 
   const headerHeading = activeView === "usage" ? "Usage" :
     activeView === "install" ? "CLI & ACP" :
-    activeView === "files"
-      ? "Workspace files"
-      : activeView === "artifacts"
-        ? "Artifacts"
+    activeView === "files" || activeView === "artifacts"
+      ? activeView === "files" && !filesPath ? "My files" : "Files"
         : activeView === "sites"
           ? "Sites"
           : activeView === "memory"
@@ -752,7 +794,7 @@ export function App() {
     const map = chatCacheRef.current;
     map.delete(chat.id);
     map.set(chat.id, {
-      id: chat.id,
+      ...chat,
       title: chat.title || "",
       messages: Array.isArray(chat.messages) ? chat.messages.slice() : [],
     });
@@ -890,21 +932,46 @@ export function App() {
     [api],
   );
 
-  const openSettings = React.useCallback(async () => {
+  const loadProfileSettings = React.useCallback(async () => {
     const epoch = sessionEpochRef.current;
-    setDrawerOpen(false);
-    setSettingsOpen(true);
+    const request = ++profileRequest.current;
+    const current = () => epoch === sessionEpochRef.current && request === profileRequest.current;
+    setProfileLoading(true);
+    setProfileError("");
     try {
       const data = (await (await api("/api/profile")).json()) as ProfileSettingsData;
-      if (epoch !== sessionEpochRef.current) return;
+      if (!current()) return;
       setSettingsData(data);
       setSpotifyEnabled(Boolean(data.spotify));
       setSpotifyLinked(Boolean(data.spotify_linked));
       if (data.name?.trim()) setAssistantName(data.name.trim());
-    } catch {
-      // Handled inside dialog
+    } catch (err) {
+      if (current() && !(err instanceof SessionEndedError)) {
+        setProfileError(failureText(err, "Could not load profile settings.", "Couldn’t connect to load your profile. Try again."));
+      }
+    } finally {
+      if (current()) setProfileLoading(false);
     }
   }, [api]);
+
+  const saveProfile = React.useCallback(async (
+    payload: { personality: string } | { voice: string; fallback_voice: string },
+  ) => {
+    const epoch = sessionEpochRef.current;
+    await api("/api/profile", payload);
+    if (epoch !== sessionEpochRef.current) return;
+    profileRequest.current++;
+    setProfileError("");
+    setProfileLoading(false);
+    if ("voice" in payload) keptAudioRef.current.clear();
+    setSettingsData((prev) => prev ? { ...prev, ...payload } : prev);
+  }, [api]);
+
+  const openSettings = React.useCallback(() => {
+    setDrawerOpen(false);
+    setSettingsOpen(true);
+    void loadProfileSettings();
+  }, [loadProfileSettings]);
 
   const loadDiagnostics = React.useCallback(async () => {
     const epoch = sessionEpochRef.current;
@@ -1034,6 +1101,7 @@ export function App() {
   const renderLoadedChat = React.useCallback(
     (chat: ChatDetail | null, winSize?: number) => {
       revokeSentBlobs();
+      switchDraft(chat?.id);
       activeChatIdRef.current = chat?.id;
       setActiveChatId(chat?.id);
       setLoadedChatTitle(chat?.title || "");
@@ -1045,7 +1113,7 @@ export function App() {
       setMessages(list);
       setContextState(openedContext(chat, winSize ?? profile?.context_window));
     },
-    [profile?.context_window, revokeSentBlobs, showQueue],
+    [profile?.context_window, revokeSentBlobs, showQueue, switchDraft],
   );
 
   const openChat = React.useCallback(
@@ -1056,6 +1124,7 @@ export function App() {
       if (noticeRef.current?.undo) showNotice("");
       setDrawerOpen(false);
       setActiveView("chat");
+      switchDraft(id ?? undefined);
       if (navigate) {
         window.history.pushState(null, "", id ? `/?chat=${encodeURIComponent(id)}` : "/");
       }
@@ -1068,12 +1137,11 @@ export function App() {
         return;
       }
       const cached = chatCacheRef.current.get(id);
-      if (cached) {
-        setChatLoading(false);
-        renderLoadedChat(cached);
-      } else {
-        setChatLoading(true);
-      }
+      // Keep cached history on screen, but wait for the authoritative queue and effort
+      // before accepting a send that the outstanding snapshot would otherwise overwrite.
+      setCachedView(Boolean(cached));
+      setChatLoading(true);
+      if (cached) renderLoadedChat(cached);
       try {
         const chat = (await (
           await api(`/api/chat?chat=${encodeURIComponent(id)}`)
@@ -1118,10 +1186,16 @@ export function App() {
       const nextSubj = next.subject ?? null;
       if (activeSubjectRef.current !== null && nextSubj !== activeSubjectRef.current) {
         sessionEpochRef.current += 1;
-        setSitePath("");
+        setSiteDirty(false);
+        lastFilesView.current = "files";
         setManageSite("");
-        setInputValue("");
-        setPendingImages([]);
+        drafts.clear();
+        previews.clear();
+        readingFile.current?.abort();
+        switchDraft();
+        setSettingsData(null);
+        setSettingsOpen(false);
+        setProfileError("");
         setSelectedFile(null);
         setDirData(null);
         setFilesPath("");
@@ -1135,6 +1209,19 @@ export function App() {
         setMobileFileDetail(false);
         setActiveView("chat");
         closeLightbox();
+        setPendingFolder(null);
+        setForgetNote(null);
+        setForgetDialog(null);
+        setDeleteDialog(null);
+        setFileDirty(false);
+        setArtifactDirty(false);
+        setArtifactPath("");
+        setMemoryQuery("");
+        setLoadedQuery(null);
+        setSelectedMemories(new Set());
+        setNotes([]);
+        setMemories([]);
+        window.clearTimeout(memorySearchTimerRef.current);
         titlePollsRef.current.clear();
         setRenameDialog(null);
         chatCacheRef.current.clear();
@@ -1241,8 +1328,8 @@ export function App() {
         err instanceof ServiceUnavailableError
           ? {
               mode: "maintenance",
-              title: "Jarvis is under maintenance",
-              copy: "Please check back later.",
+              title: !navigator.onLine ? "You’re offline" : err.cause instanceof TypeError ? "Couldn’t connect to Jarvis" : "Jarvis is unavailable",
+              copy: !navigator.onLine ? "Check your network and try again." : "Try connecting again in a moment.",
             }
           : {
               mode: "error",
@@ -1257,9 +1344,10 @@ export function App() {
   connectRef.current = connect;
 
   React.useEffect(() => {
-    void connect();
-  }, [connect]);
+    void connectRef.current();
+  }, []);
 
+  const restoreDestination = React.useRef(() => {});
   // Status polling, popstate, visibility & storage sync
   React.useEffect(() => {
     const id = window.setInterval(() => {
@@ -1270,7 +1358,11 @@ export function App() {
     }, 15000);
 
     const onPopState = () => {
-      void openChat(currentUrlChatId(), false);
+      if (!profile?.consented || !profile.name) return;
+      setPendingFolder(null);
+      const chat = currentUrlChatId();
+      if (chat !== (activeChatIdRef.current ?? null) || chatLoading) void openChat(chat, false);
+      restoreDestination.current();
     };
     const onVisibility = () => {
       if (document.hidden) {
@@ -1299,13 +1391,15 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("storage", onStorage);
     };
-  }, [pollStatus, checkFrontendUpdate, openChat, connect, profile?.sandbox]);
+  }, [pollStatus, checkFrontendUpdate, openChat, connect, chatLoading, profile]);
 
   // Escape closes mobile drawer
   React.useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDrawerOpen(false);
+      if (e.key === "Escape" && !e.defaultPrevented && !document.getElementById("root")?.inert) {
+        setDrawerOpen(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1318,6 +1412,11 @@ export function App() {
       const epoch = sessionEpochRef.current;
       const req = ++filesDirReqRef.current;
       if (path !== filesPath) {
+        readingFile.current?.abort();
+        fileReadReqRef.current++;
+        setOpeningFilePath("");
+        setLoadingFile(false);
+        setDirData(null);
         setSelectedFile(null);
         setMobileFileDetail(false);
         setFileError("");
@@ -1350,19 +1449,33 @@ export function App() {
   );
 
   const openWorkspaceFile = React.useCallback(
-    async (path: string) => {
+    async (path: string, revision?: string) => {
       const epoch = sessionEpochRef.current;
       const req = ++fileReadReqRef.current;
+      readingFile.current?.abort();
+      const controller = new AbortController();
+      readingFile.current = controller;
       setFilesError("");
       setFileError("");
+      const cached = previews.get(path, revision);
+      if (cached) {
+        setSelectedFile(cached);
+        setMobileFileDetail(true);
+        setLoadingFile(false);
+        setOpeningFilePath("");
+        return;
+      }
+      setSelectedFile(null);
       setOpeningFilePath(path);
       setLoadingFile(true);
       setMobileFileDetail(true);
       try {
         const data = (await (
-          await api(`/api/file?path=${encodeURIComponent(path)}`)
+          await api(`/api/file?path=${encodeURIComponent(path)}`, undefined, controller.signal)
         ).json()) as WorkspaceFileData;
         if (epoch !== sessionEpochRef.current || req !== fileReadReqRef.current) return;
+        setOpeningFilePath("");
+        previews.put(data);
         setSelectedFile(data);
       } catch (err) {
         if (
@@ -1373,15 +1486,14 @@ export function App() {
           return;
         }
         setSelectedFile(null);
-        setFileError(failureText(err, "Could not read file."));
+        setFileError(failureText(err, "Could not read file.", "Couldn’t load the file. Check your connection and try again."));
       } finally {
         if (epoch === sessionEpochRef.current && req === fileReadReqRef.current) {
           setLoadingFile(false);
-          setOpeningFilePath("");
         }
       }
     },
-    [api],
+    [api, previews],
   );
 
   const downloadWorkspaceItem = React.useCallback(
@@ -1420,7 +1532,9 @@ export function App() {
   const loadMemories = React.useCallback(
     async ({ reset = false, qOverride, keepError = false }: { reset?: boolean; qOverride?: string; keepError?: boolean } = {}) => {
       const epoch = sessionEpochRef.current;
-      const q = qOverride !== undefined ? qOverride : memoryQuery;
+      const request = ++memoryRequest.current;
+      const current = () => epoch === sessionEpochRef.current && request === memoryRequest.current;
+      const q = (qOverride ?? memoryQuery).trim();
       const offset = reset ? 0 : memoryOffsetRef.current;
       if (!keepError) setMemoryError("");
       setMemoryLoading(true);
@@ -1434,8 +1548,9 @@ export function App() {
           count: number;
           more: boolean;
         };
-        if (epoch !== sessionEpochRef.current) return;
+        if (!current()) return;
         if (reset) {
+          setLoadedQuery(q);
           setMemories(data.memories);
           setNotes(data.notes ?? []);
           setSelectedMemories(new Set());
@@ -1450,66 +1565,105 @@ export function App() {
         setMemoryCount(data.count);
         setMemoryMore(data.more);
       } catch (err) {
-        if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
-        setMemoryError(failureText(err, "Could not load memories."));
+        if (err instanceof SessionEndedError || !current()) return;
+        setMemoryError(failureText(err, "Could not load memories.", "Couldn’t connect to load memories. Try again."));
       } finally {
-        if (epoch === sessionEpochRef.current) {
+        if (current()) {
           setMemoryLoading(false);
-          if (reset) setMemoryResetLoading(false);
+          setMemoryResetLoading(false);
         }
       }
     },
     [api, memoryQuery],
   );
 
-  const loadProfileSettings = React.useCallback(async () => {
-    const epoch = sessionEpochRef.current;
-    try {
-      const data = (await (await api("/api/profile")).json()) as ProfileSettingsData;
-      if (epoch !== sessionEpochRef.current) return;
-      setSettingsData(data);
-      setSpotifyEnabled(Boolean(data.spotify));
-      setSpotifyLinked(Boolean(data.spotify_linked));
-      if (data.name?.trim()) setAssistantName(data.name.trim());
-    } catch {
-      // keep existing settingsData if transient
-    }
-  }, [api]);
+  const visit = React.useCallback((view: ActiveView, item = "", folder = "") => {
+    const url = workspaceUrl(view, currentUrlChatId() ?? undefined, item, folder);
+    if (url !== location.pathname + location.search + location.hash) history.pushState(null, "", url);
+  }, []);
 
   React.useEffect(() => {
     const manage = (event: Event) => {
       if (!profile?.sandbox || !(event instanceof CustomEvent)) return;
       setManageSite(event.detail);
+      visit("sites");
       setActiveView("sites");
     };
     window.addEventListener("manage-site", manage);
-    if (activeView !== "sites") { setSitePath(""); setManageSite(""); }
+    if (activeView !== "sites") setManageSite("");
     return () => window.removeEventListener("manage-site", manage);
-  }, [profile?.sandbox, activeView]);
+  }, [profile?.sandbox, activeView, visit]);
 
   const changeView = React.useCallback(
-    (next: ActiveView) => {
-      const allowed: ActiveView =
-        (next === "files" || next === "artifacts" || next === "sites") && !profile?.sandbox
-          ? "chat"
-          : next;
+    (next: ActiveView, destination?: ReturnType<typeof readDestination>) => {
+      const needsWorkspace = next === "files" || next === "artifacts" || next === "sites";
+      const allowed = (needsWorkspace && !profile?.sandbox) || (next === "usage" && profile?.local)
+        || (next === "install" && !showInstaller) ? "chat" : next;
       if (activeView === "voices" && allowed !== "voices") stopAudio();
+      setDrawerOpen(false);
       setActiveView(allowed);
-      if (allowed === "files") void loadWorkspaceDir(filesPath);
-      if (allowed === "memory") void loadMemories({ reset: true });
-      if (allowed === "voices" && !settingsData) void loadProfileSettings();
+      if (allowed === "files" || allowed === "artifacts") lastFilesView.current = allowed;
+      if (allowed === "files") {
+        const folder = destination?.folder ?? filesPath;
+        const item = destination?.item ?? (mobileFileDetail ? openingFilePath || selectedFile?.path || "" : "");
+        if (!destination) visit(allowed, item, folder);
+        if (fileDirty && destination && (folder !== filesPath || item !== selectedFile?.path)) {
+          setPendingFolder(destination);
+        } else if (!fileDirty) {
+          if (destination && (item !== selectedFile?.path || folder !== filesPath)) {
+            setFileEditorVersion((version) => version + 1);
+          }
+          if (activeView !== "files") previews.clear();
+          void loadWorkspaceDir(folder);
+          if (item) void openWorkspaceFile(item);
+          else {
+            readingFile.current?.abort();
+            fileReadReqRef.current++;
+            setSelectedFile(null);
+            setOpeningFilePath("");
+            setFileError("");
+            setLoadingFile(false);
+            setMobileFileDetail(false);
+          }
+        }
+      } else if (allowed === "artifacts") {
+        if (destination) setArtifactPath(destination.item);
+        else visit(allowed, artifactPath);
+      } else {
+        if (!destination) visit(allowed);
+        if (allowed === "memory") void loadMemories({ reset: true });
+        if (allowed === "voices" && (!settingsData || profileError)) void loadProfileSettings();
+      }
     },
-    [
-      activeView,
-      profile?.sandbox,
-      loadWorkspaceDir,
-      filesPath,
-      loadMemories,
-      settingsData,
-      loadProfileSettings,
-      stopAudio,
-    ],
+    [activeView, profile, showInstaller, stopAudio, filesPath, mobileFileDetail, openingFilePath,
+      selectedFile, fileDirty, previews, visit, loadWorkspaceDir, openWorkspaceFile, artifactPath, loadMemories,
+      settingsData, profileError, loadProfileSettings],
   );
+
+  const workspaceTab = activeView === "artifacts" ? "files" : activeView;
+  const chooseTab = (view: ActiveView) => changeView(view === "files" ? lastFilesView.current : view);
+  const browseFolder = (folder: string) => {
+    visit("files", "", folder);
+    changeView("files", { view: "files", item: "", folder });
+  };
+
+  restoreDestination.current = () => {
+    const route = readDestination(new URL(location.href));
+    changeView(route.view, route);
+  };
+  React.useEffect(() => {
+    if (profile?.consented && profile.name) restoreDestination.current();
+  }, [profile]);
+
+  React.useEffect(() => {
+    if (!fileDirty && !artifactDirty && !siteDirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [fileDirty, artifactDirty, siteDirty]);
 
   /* --- Modes & Slash Commands -------------------------------------------------------- */
 
@@ -1569,7 +1723,6 @@ export function App() {
   const startNewChat = React.useCallback(() => {
     setDrawerOpen(false);
     setActiveView("chat");
-    setInputValue("");
     void openChat(null, true);
     window.setTimeout(() => inputRef.current?.focus(), 0);
   }, [openChat]);
@@ -1738,11 +1891,14 @@ export function App() {
   /* --- Image Attachments ------------------------------------------------------------- */
 
   const attachFiles = React.useCallback(
-    (files: File[]) => {
+    (files: File[], target = activeDraft.current) => {
       if (!profile?.vision || busy) return;
+      const epoch = sessionEpochRef.current;
       uploadChainRef.current = uploadChainRef.current.then(async () => {
+        if (epoch !== sessionEpochRef.current) return;
         setErrorText("");
         for (const file of files) {
+          if (epoch !== sessionEpochRef.current) return;
           if (!file || file.size <= 0) continue;
           if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
             setErrorText("Attach a PNG, JPEG, WebP, GIF or BMP image.");
@@ -1773,7 +1929,7 @@ export function App() {
                 uploading: true,
               },
             ];
-          });
+          }, target);
           if (capped) {
             URL.revokeObjectURL(objUrl);
             setErrorText(`You can attach up to ${MAX_IMAGES} images per message.`);
@@ -1792,6 +1948,7 @@ export function App() {
               error?: string;
               terms?: boolean;
             };
+            if (epoch !== sessionEpochRef.current) return;
             if (res.status === 401 || (res.status === 403 && data.terms)) {
               await connect();
               return;
@@ -1808,11 +1965,12 @@ export function App() {
                       uploading: false,
                     }
                   : item,
-              ),
+              ), target,
             );
           } catch (err) {
             URL.revokeObjectURL(objUrl);
-            setPendingImages((prev) => prev.filter((item) => item.localId !== localId));
+            setPendingImages((prev) => prev.filter((item) => item.localId !== localId), target);
+            if (target !== activeDraft.current) continue;
             setErrorText(failureText(err, "Could not upload image."));
           }
         }
@@ -1823,10 +1981,15 @@ export function App() {
 
   /** Reload for an update, keeping the message being written: its text and attached images. */
   const reloadForUpdate = React.useCallback(async () => {
+    if (fileDirty || artifactDirty || siteDirty) {
+      changeView(fileDirty ? "files" : artifactDirty ? "artifacts" : "sites");
+      return;
+    }
+    const scope = JSON.stringify([activeSubjectRef.current, activeChatIdRef.current]);
     const files = pendingImages.map((image) => image.file);
-    await withDeadline(keepDraft(inputRef.current?.value ?? inputValue, files), 1500);
+    await withDeadline(keepDraft(inputRef.current?.value ?? inputValue, files, scope), 1500);
     window.location.reload();
-  }, [inputValue, pendingImages]);
+  }, [inputValue, pendingImages, fileDirty, artifactDirty, siteDirty, changeView]);
 
   // After such a reload, once the user is signed in, has agreed to the terms and no reply runs
   // (images attach only then), the kept draft returns to the message box, the images uploaded again.
@@ -1838,13 +2001,17 @@ export function App() {
     if (!draftRestorable(profile, busy) || draftTakenRef.current) return;
     draftTakenRef.current = true;
     const vision = Boolean(profile?.vision);
-    void takeDraft().then(({ text, files }) => {
+    const scope = JSON.stringify([activeSubjectRef.current, activeChatIdRef.current]);
+    const target = activeDraft.current;
+    const epoch = sessionEpochRef.current;
+    void takeDraft(scope).then(({ text, files }) => {
+      if (epoch !== sessionEpochRef.current) return;
       if (text) {
-        const typed = (inputRef.current?.value ?? "").trim();
-        setInputValue(typed ? `${text}\n${typed}` : text);
+        target.text = target.text ? `${text}\n${target.text}` : text;
+        if (target === activeDraft.current) renderInput(target.text);
       }
       if (!files.length) return;
-      if (vision) attachFilesRef.current(files);
+      if (vision) attachFilesRef.current(files, target);
       else setErrorText("The images attached before the reload could not be attached again.");
     });
   }, [profile, busy]);
@@ -2015,24 +2182,31 @@ export function App() {
       return;
     }
     setErrorText("");
+    const draft = activeDraft.current;
+    dictationDraft.current = draft;
     const dictation = new Dictation<{ action?: BusySendMode }>(
       {
         microphone: openMic,
         live: (onWords) => new ListenSocket(API, onWords),
         whole: transcribeWhole,
-        box: () => inputRef.current?.value ?? "",
+        box: () => draft.text,
       },
       {
         state: setDictating,
-        text: setInputValue,
+        text: (words) => {
+          draft.text = words;
+          if (draft === activeDraft.current) renderInput(words);
+        },
         over: ({ clip, error, send }) => {
           dictationRef.current = null;
           setDictating(null);
+          dictationDraft.current = null;
+          if (draft !== activeDraft.current) return;
           if (error) setErrorText(failureText(error, "Could not transcribe audio."));
           else if (clip !== undefined) {
             askedRef.current = true;
-            clipRef.current = clip || null;
-            if (send) setDictatedSend(send);
+            draft.clip = clip || undefined;
+            if (send) setDictatedSend({ ...send, draft });
             else setStatusText("Check the text, then send it.");
             inputRef.current?.focus();
           }
@@ -2065,7 +2239,7 @@ export function App() {
   }, [recording]);
 
   const handleInputChange = React.useCallback((text: string) => {
-    dictationRef.current?.edit(text);
+    if (dictationDraft.current === activeDraft.current) dictationRef.current?.edit(text);
     setInputValue(text);
   }, []);
 
@@ -2172,6 +2346,7 @@ export function App() {
   /** A chat the server made for a message that waits for a run elsewhere is the open chat from now on. */
   const adoptChat = React.useCallback((chat: string, words: string) => {
     if (activeChatIdRef.current) return;
+    drafts.adopt(chat);
     activeChatIdRef.current = chat;
     setActiveChatId(chat);
     setLoadedChatTitle("");
@@ -2210,8 +2385,11 @@ export function App() {
    * last or at index `at` (an Undo puts a removed message back where it was).
    */
   const queueWords = React.useCallback(async (text: string, target: { chat?: string; request?: string | null }, at?: number) => {
+    const draft = activeDraft.current;
+    const epoch = sessionEpochRef.current;
     const speak = Boolean(profile?.speech && (speakReplies || askedAloudRef.current.has(text)));
     const opus = speak && (await playsOpus());
+    if (epoch !== sessionEpochRef.current) return;
     try {
       const res = await api("/api/queue/add", {
         ...queueTarget(target),
@@ -2222,16 +2400,22 @@ export function App() {
       });
       const added = addAnswer(await res.json());
       if (!added) throw new Error("Could not queue that message. Try again.");
-      takeAdded(added, text);
+      if (epoch !== sessionEpochRef.current) return;
+      if (draft === activeDraft.current) takeAdded(added, text);
+      else {
+        applyQueue(added.chat, added.queue);
+        void refreshRunRef.current();
+      }
     } catch (err) {
-      if (err instanceof SessionEndedError) return;
+      if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
+      if (draft !== activeDraft.current) return restoreWords(draft, text);
       // The run it was to wait for is over: send it as a message of its own.
       if (target.request && err instanceof Error && NO_RUN.test(err.message)) {
         void submitOverrideRef.current?.(text);
         return;
       }
       setErrorText(failureText(err, "Could not queue that message.", NO_CONNECTION_WORDS));
-      restoreWords(text);
+      restoreWords(draft, text);
     }
   }, [api, effort, profile?.speech, speakReplies, takeAdded, restoreWords]);
 
@@ -2240,6 +2424,8 @@ export function App() {
    * in its chat's queue (the server puts them there); with no request running, they are sent as the next one.
    */
   const steerReply = React.useCallback(async (text: string) => {
+    const draft = activeDraft.current;
+    const epoch = sessionEpochRef.current;
     const reqId = requestIdRef.current;
     if (!reqId || !liveUserMsgRef.current) {
       void submitOverrideRef.current?.(text);
@@ -2250,19 +2436,23 @@ export function App() {
     liveSteersRef.current = [...liveSteersRef.current, note];
     showSteers(liveSteersRef.current);
     const chat = driver?.chat;
-    const sent = steerChainRef.current.then(() => api("/api/steer", {
-      request: reqId, message: text, ...(chat ? { chat } : {}),
-    }));
+    const sent = steerChainRef.current.then(() => {
+      if (epoch !== sessionEpochRef.current) throw new SessionEndedError();
+      return api("/api/steer", {
+        request: reqId, message: text, ...(chat ? { chat } : {}),
+      });
+    });
     steerChainRef.current = sent.then(() => undefined, () => undefined);
     let answer: SteerAnswer;
     try {
       answer = steerAnswer(await (await sent).json());
+      if (epoch !== sessionEpochRef.current) return;
     } catch (err) {
-      if (err instanceof SessionEndedError) return;
+      if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
       liveSteersRef.current = liveSteersRef.current.filter((s) => s !== note);
       showSteers(liveSteersRef.current);
-      setErrorText(failureText(err, "Could not add that message.", NO_CONNECTION_WORDS));
-      restoreWords(text);
+      if (draft === activeDraft.current) setErrorText(failureText(err, "Could not add that message.", NO_CONNECTION_WORDS));
+      restoreWords(draft, text);
       return;
     }
     if (answer.kind === "joined") {
@@ -2275,8 +2465,9 @@ export function App() {
       showSteers(liveSteersRef.current);
     }
     if (answer.kind === "send") {
+      if (draft !== activeDraft.current) return restoreWords(draft, text);
       if (refusedSteer({ stillRunning: requestIdRef.current === reqId }) === "restore") {
-        restoreWords(text);
+        restoreWords(draft, text);
         showNotice(STEER_BACK);
       } else void submitOverrideRef.current?.(text);
       return;
@@ -2302,7 +2493,9 @@ export function App() {
     followUp = false,
     attach?: AttachedRun,
   ) => {
+    const draft = activeDraft.current;
     const trimmed = attach ? "" : (overrideText !== undefined ? overrideText : inputValue).trim();
+    if (!attach && chatLoading) return;
     if (!attach && overrideText === undefined && pendingImages.some((i) => i.uploading)) return;
     const attached = attach || overrideText !== undefined ? [] : pendingImages.filter((i) => Boolean(i.id));
     if (!attach && !trimmed && !attached.length) return;
@@ -2428,7 +2621,7 @@ export function App() {
     const pieces = new SpeechPieces();
     const smoothWords = prefs.responseMode === "streamed" && !effectiveReduceMotion;
     // What was said while the page listens is answered aloud, also with Speak replies off.
-    driver.aloud = askedAloudRef.current.delete(driver.words) || (!attach && listeningRef.current && Boolean(clipRef.current));
+    driver.aloud = askedAloudRef.current.delete(driver.words) || (!attach && listeningRef.current && Boolean(draft.clip));
     const wantStreamSpeak = Boolean(profile?.speech && (speakReplies || driver.aloud));
     let streamPlayer: StreamAudioPlayer | null = null;
     const openPlayer = (before: StreamAudioPlayer | null) => {
@@ -2540,8 +2733,8 @@ export function App() {
     };
 
     try {
-      const sentClip = clipRef.current;
-      clipRef.current = null;
+      const sentClip = draft.clip;
+      draft.clip = undefined;
       const opus = wantStreamSpeak && (await playsOpus());
       const res = attach
         ? null
@@ -2606,6 +2799,7 @@ export function App() {
           setLiveChatId(event.id);
           setRunInfo({ chat: event.id, title: startedTitle, started_at: startedAtMs / 1000 });
           if (isSameView()) {
+            if (!activeChatIdRef.current) drafts.adopt(event.id);
             setActiveChatId(event.id);
             activeChatIdRef.current = event.id;
             setLoadedChatTitle(startedTitle);
@@ -2664,7 +2858,7 @@ export function App() {
           completion = catchUpToFinal(finalText).then(() => {
             if (isSameView()) {
               if (startedChat) {
-                window.history.replaceState(null, "", `/?chat=${encodeURIComponent(startedChat)}`);
+                replaceChatId(startedChat);
               }
               setMessages((prev) =>
                 prev.map((m) =>
@@ -2705,7 +2899,7 @@ export function App() {
             chatCacheRef.current.delete(id);
             if (!priorChat) void pollChatTitle(id);
             // As after `done`: a reload opens the chat the stopped turn was saved in.
-            if (isSameView()) window.history.replaceState(null, "", `/?chat=${encodeURIComponent(id)}`);
+            if (isSameView()) replaceChatId(id);
           }
         } else if (event.type === "error") {
           end = "error";
@@ -2819,7 +3013,7 @@ export function App() {
                 .then(async (res) => readQueue(((await res.json()) as ChatDetail).queue))
                 .catch(() => EMPTY_QUEUE)
                 .then((queue) => {
-                  if (restoresAfterFailedFollow(words, queue)) restoreWords(words);
+                  if (sameSession() && restoresAfterFailedFollow(words, queue)) restoreWords(draft, words);
                 });
             }
           } else if (busyChat) {
@@ -2827,7 +3021,7 @@ export function App() {
             void queueWords(trimmed, { chat: priorChat });
           } else {
             // The request is gone, and with it the steers it took: all of the words go back to the box.
-            restoreWords([trimmed, ...takenSteers.map((note) => note.text)].join("\n\n"));
+            restoreWords(draft, [trimmed, ...takenSteers.map((note) => note.text)].join("\n\n"));
             restoredByStop = end === "stopped";
           }
           if (attached.length && !imagesTaken) {
@@ -2843,6 +3037,8 @@ export function App() {
         // A stopped partial reply remains visible, but has no saved chat to reopen or rename.
         setChats((prev) => settleChatRow(prev, id, false));
         if (isSameView()) {
+          drafts.release(id);
+          switchDraft();
           setActiveChatId(undefined);
           activeChatIdRef.current = undefined;
           setLoadedChatTitle("");
@@ -2877,6 +3073,7 @@ export function App() {
     }
   }, [
     inputValue,
+    chatLoading,
     pendingImages,
     runSlashCommand,
     assistantName,
@@ -2908,20 +3105,20 @@ export function App() {
 
   /** Send what the box holds; while it is being dictated, once the last words are in it. */
   const submitComposer = (action?: BusySendMode) => {
-    if (dictationRef.current) dictationRef.current.send({ action });
+    if (dictationRef.current && dictationDraft.current === activeDraft.current) dictationRef.current.send({ action });
     else void handleSubmit(undefined, action);
   };
   React.useEffect(() => {
     if (!dictatedSend) return;
     setDictatedSend(null);
-    void handleSubmit(undefined, dictatedSend.action);
+    if (dictatedSend.draft === activeDraft.current) void handleSubmit(undefined, dictatedSend.action);
   }, [dictatedSend, handleSubmit]);
 
   /** Send what was said after the wake word. The draft and its pictures stay in the box. */
   const submitAsked = React.useCallback((heard: Heard) => {
     setErrorText("");
     const waits = requestIdRef.current || (runInfoRef.current && runInfoRef.current.chat !== activeChatIdRef.current);
-    clipRef.current = waits ? null : heard.clip; // a recording goes with the request it starts
+    activeDraft.current.clip = waits ? undefined : heard.clip; // a recording goes with the request it starts
     askedAloudRef.current.add(heard.text);
     askedRef.current = true;
     if (driverRef.current) driverRef.current.saidMore = true;
@@ -2932,7 +3129,7 @@ export function App() {
     held: recording || dictating === "finishing",
     onWoken: () => {
       setErrorText("");
-      setActiveView("chat");
+      changeView("chat");
     },
     onAsked: submitAsked,
     onLost: () => setErrorText("Jarvis couldn’t hear your request: the connection failed. Say it again."),
@@ -3056,6 +3253,8 @@ export function App() {
     if (driverRef.current || runInfoRef.current?.chat === chat || activeChatIdRef.current !== chat) return;
     if (messagesRef.current.length || !chats.find((item) => item.id === chat)?.unsaved) return;
     setChats((prev) => settleChatRow(prev, chat, false));
+    drafts.release(chat);
+    switchDraft();
     setActiveChatId(undefined);
     activeChatIdRef.current = undefined;
     showQueue(undefined, EMPTY_QUEUE);
@@ -3178,7 +3377,11 @@ export function App() {
             await api("/api/consent", { version: profile?.terms });
             await connect();
           }}
-          onRetry={() => void connect()}
+          retrying={retrying}
+          onRetry={() => {
+            setRetrying(true);
+            void connect().finally(() => setRetrying(false));
+          }}
         />
         <AccessibilityDialog
           open={a11yOpen}
@@ -3193,6 +3396,7 @@ export function App() {
   if (!profile) return null;
 
   return (
+    <TimeFormatContext.Provider value={prefs.timeFormat}>
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)]">
       <Sidebar
         profile={profile}
@@ -3240,34 +3444,33 @@ export function App() {
 
         <Header
           heading={headerHeading}
-          activeView={activeView}
+          fileActionsRef={setFileActions}
+          hasConversation={Boolean(activeChatId || messages.length)}
+          activeView={workspaceTab}
           profile={profile}
-          statusState={derivedStatus.state}
-          statusLabel={derivedStatus.label}
-          statusDetail={derivedStatus.detail}
           speakReplies={speakReplies}
           drawerOpen={drawerOpen}
           onToggleDrawer={() => setDrawerOpen((o) => !o)}
-          onChangeView={changeView}
+          onChangeView={chooseTab}
           onToggleSpeak={toggleSpeak}
-          onOpenDiagnostics={openDiagnostics}
           onOpenMobileOptions={() => setMobileOptionsOpen(true)}
           onNewChat={startNewChat}
         />
 
         <UpdateNotice
           shown={updateAvailable && !updateDismissed}
+          editing={fileDirty || artifactDirty || siteDirty}
           onReload={() => void reloadForUpdate()}
           onDismiss={() => setUpdateDismissed(true)}
         />
 
         {activeView === "chat" ? (
-          <TimeFormatContext.Provider value={prefs.timeFormat}>
             <ChatView
               profile={profile}
               assistantName={assistantName}
               messages={messages}
-              chatLoading={chatLoading}
+              chatLoading={chatLoading && !cachedView}
+              refreshingChat={chatLoading}
               chatViewKey={chatViewTokenRef.current}
               busy={busy && !otherRun}
               inputValue={inputValue}
@@ -3315,7 +3518,6 @@ export function App() {
               onExpandVisual={expandVisual}
               inputRef={inputRef}
             />
-          </TimeFormatContext.Provider>
         ) : null}
 
         {activeView === "usage" && !profile.local ? (
@@ -3324,8 +3526,13 @@ export function App() {
 
         {activeView === "install" && showInstaller ? <InstallClient /> : null}
 
-        {activeView === "files" ? (
-          <FilesView key={profile?.subject}
+        {profile.sandbox && (activeView === "files" || fileDirty) ? (
+          <div key={`files-${profile.subject}-${fileEditorVersion}`} className={activeView === "files" ? "contents" : "hidden"}>
+          <FilesView
+            actionHost={activeView === "files" ? fileActions : null}
+            layout={fileLayout}
+            onLayoutChange={setFileLayout}
+            onDirtyChange={setFileDirty}
             dirData={dirData}
             loadingDir={loadingDir}
             currentPath={filesPath}
@@ -3337,9 +3544,28 @@ export function App() {
             downloadNote={downloadNote}
             canRename={Boolean(profile.file_rename)}
             canEdit={Boolean(profile.file_edit ?? profile.file_rename)}
-            onLoadDir={(p) => void loadWorkspaceDir(p)}
-            onOpenFile={(p) => void openWorkspaceFile(p)}
-            onClearMobileFile={() => setMobileFileDetail(false)}
+            onLoadDir={(p) => {
+              if (p !== filesPath) visit("files", "", p);
+              else previews.clear();
+              void loadWorkspaceDir(p);
+            }}
+            onOpenFile={(p) => {
+              const url = workspaceUrl("files", currentUrlChatId() ?? undefined, p);
+              if (mobileFileDetail) history.replaceState(history.state, "", url);
+              else history.pushState({ fromListing: true }, "", url);
+              const revision = dirData?.entries.find(entry => entry.path === p)?.revision;
+              void openWorkspaceFile(p, revision);
+            }}
+            onClearMobileFile={() => {
+              readingFile.current?.abort();
+              fileReadReqRef.current++;
+              setLoadingFile(false);
+              setOpeningFilePath("");
+              setMobileFileDetail(false);
+              setSelectedFile(null);
+              if (history.state?.fromListing) history.back();
+              else history.replaceState(null, "", workspaceUrl("files", currentUrlChatId() ?? undefined, "", filesPath));
+            }}
             mobileDetailOpen={mobileFileDetail}
             onDownload={(p, fmt, name) => void downloadWorkspaceItem(p, fmt, name)}
             onRequestRename={(file) => {
@@ -3355,6 +3581,8 @@ export function App() {
               }
             }}
             onSaveFile={async (file, content) => {
+              const epoch = sessionEpochRef.current;
+              const request = fileReadReqRef.current;
               const updated = (await (
                 await api("/api/files/save", {
                   path: file.path,
@@ -3362,39 +3590,65 @@ export function App() {
                   revision: file.revision,
                 })
               ).json()) as WorkspaceFileData;
+              if (epoch !== sessionEpochRef.current || request !== fileReadReqRef.current) return;
+              previews.put(updated);
               setSelectedFile(updated);
               const dir = file.path.includes("/")
                 ? file.path.slice(0, file.path.lastIndexOf("/"))
                 : "";
               if (filesPath === dir) void loadWorkspaceDir(dir);
             }}
-            onHost={(path) => { setSitePath(path); changeView("sites"); }}
+            onArtifacts={() => {
+              const item = artifactDirty ? artifactPath : "";
+              visit("artifacts", item);
+              changeView("artifacts", { view: "artifacts", item, folder: "" });
+            }}
             onAskJarvis={(path) => {
-              setActiveView("chat");
-              setInputValue(`Look at ${path} in my workspace: `);
+              changeView("chat");
+              const words = activeDraft.current.text;
+              setInputValue(`${words}${words ? "\n\n" : ""}Look at ${path} in my workspace: `);
               window.setTimeout(() => inputRef.current?.focus(), 0);
             }}
             onOpenLightbox={openLightbox}
             onExpandVisual={expandVisual}
           />
+          </div>
         ) : null}
 
-        {activeView === "artifacts" ? (
-          <ArtifactsView api={api} onExpandVisual={expandVisual} />
+        {profile.sandbox && (activeView === "artifacts" || artifactDirty) ? (
+          <div key={profile.subject} className={activeView === "artifacts" ? "contents" : "hidden"}>
+            <ArtifactsView api={api} onExpandVisual={expandVisual}
+              onRoot={() => browseFolder("")}
+              onBrowse={() => browseFolder("artifacts")}
+              hasSourceFolder={dirData?.entries.some(entry => entry.kind === "dir" && entry.path === "artifacts")}
+              onDirtyChange={setArtifactDirty}
+              requestedPath={artifactPath}
+              onPathChange={(path) => {
+                setArtifactPath(path);
+                if (readDestination(new URL(location.href)).view === "artifacts") visit("artifacts", path);
+              }}
+            />
+          </div>
         ) : null}
 
-        {activeView === "sites" ? <SitesView key={profile?.subject} api={api} initialPath={sitePath} selected={manageSite} onEdit={path => {
+        {profile.sandbox && (activeView === "sites" || siteDirty) ? (
+          <div key={`sites-${profile.subject}`} className={activeView === "sites" ? "contents" : "hidden"}>
+          <SitesView onDirtyChange={setSiteDirty} api={api} selected={manageSite} onEdit={path => {
           changeView("chat");
-          restoreWords("Update the site built from " + JSON.stringify(path) + ". ");
+          const words = activeDraft.current.text;
+          setInputValue(`${words}${words ? "\n\n" : ""}Update the site built from ${JSON.stringify(path)}. `);
           requestAnimationFrame(() => inputRef.current?.focus());
-        }} /> : null}
+        }} />
+          </div>
+        ) : null}
 
         {activeView === "memory" ? (
           <MemoryView
-            items={memories}
+            items={loadedQuery === memoryQuery.trim() ? memories : []}
+            stale={loadedQuery === memoryQuery.trim() && Boolean(memoryError)}
             notes={notes}
-            count={memoryCount}
-            more={memoryMore}
+            count={loadedQuery === memoryQuery.trim() ? memoryCount : 0}
+            more={loadedQuery === memoryQuery.trim() && memoryMore}
             query={memoryQuery}
             loading={memoryLoading}
             refreshing={memoryResetLoading}
@@ -3402,15 +3656,21 @@ export function App() {
             selectedIds={selectedMemories}
             onSearchChange={(raw) => {
               window.clearTimeout(memorySearchTimerRef.current);
+              const q = raw.trim();
+              memoryRequest.current++;
+              setMemoryQuery(raw);
+              setMemoryLoading(true);
+              setMemoryResetLoading(true);
+              setMemoryError("");
+              setSelectedMemories(new Set());
               memorySearchTimerRef.current = window.setTimeout(() => {
-                const q = raw.trim();
-                setMemoryQuery(q);
                 void loadMemories({ reset: true, qOverride: q });
               }, 250);
             }}
             onSearchImmediate={(q) => {
               window.clearTimeout(memorySearchTimerRef.current);
               setMemoryQuery(q);
+              setSelectedMemories(new Set());
               void loadMemories({ reset: true, qOverride: q });
             }}
             onReload={() => void loadMemories({ reset: true })}
@@ -3439,23 +3699,22 @@ export function App() {
 
         {activeView === "voices" ? (
           <VoiceCatalogueView
+            key={profile.subject}
             data={settingsData}
-            loading={!settingsData}
+            loading={profileLoading}
+            profileError={profileError}
+            onRetry={loadProfileSettings}
             previewVoiceId={previewVoiceId}
             previewLoadingVoiceId={previewLoadingVoiceId}
             onTogglePreview={(voiceId) => void toggleVoicePreview(voiceId)}
-            onSaveVoices={async (payload) => {
-              await api("/api/profile", payload);
-              keptAudioRef.current.clear(); // a reply played in another voice is spoken again
-              setSettingsData((prev) => (prev ? { ...prev, ...payload } : prev));
-            }}
+            onSaveVoices={saveProfile}
           />
         ) : null}
 
         <MobileNav
-          activeView={activeView}
+          activeView={workspaceTab}
           showFiles={Boolean(profile.sandbox)}
-          onChangeView={changeView}
+          onChangeView={chooseTab}
         />
       </main>
 
@@ -3538,7 +3797,38 @@ export function App() {
         onChange={updatePrefs}
       />
 
+      {pendingFolder ? (
+        <WorkspaceActionDialog
+          title="Discard file edits?"
+          description={`Your changes to ${selectedFile?.path} haven’t been saved.`}
+          cancelLabel="Keep editing"
+          confirmLabel="Discard edits"
+          destructive
+          onCancel={() => {
+            setPendingFolder(null);
+            visit("files", selectedFile?.path, filesPath);
+          }}
+          onConfirm={() => {
+            setPendingFolder(null);
+            setFileDirty(false);
+            setFileEditorVersion((version) => version + 1);
+            readingFile.current?.abort();
+            fileReadReqRef.current++;
+            setSelectedFile(null);
+            setFileError("");
+            setOpeningFilePath("");
+            setLoadingFile(false);
+            setMobileFileDetail(false);
+            void loadWorkspaceDir(pendingFolder.folder);
+            if (pendingFolder.item) void openWorkspaceFile(pendingFolder.item);
+          }}
+        />
+      ) : null}
+
       <ProfileSettingsDialog
+        key={profile.subject}
+        profileError={profileError}
+        onRetry={loadProfileSettings}
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         data={settingsData}
@@ -3546,11 +3836,7 @@ export function App() {
           setSettingsOpen(false);
           changeView("voices");
         }}
-        onSave={async (payload) => {
-          await api("/api/profile", payload);
-          keptAudioRef.current.clear(); // a reply played in another voice is spoken again
-          setSettingsData((prev) => (prev ? { ...prev, ...payload } : prev));
-        }}
+        onSave={saveProfile}
       />
 
       <DiagnosticsDialog
@@ -3616,6 +3902,7 @@ export function App() {
             }
             setChats((prev) => prev.filter((c) => !removed.has(c.id)));
             setDeleteDialog(null);
+            for (const id of removed) drafts.remove(id);
             if (activeChatId && removed.has(activeChatId)) void openChat(null, true);
           } catch (err) {
             if (!(err instanceof SessionEndedError)) {
@@ -3722,6 +4009,7 @@ export function App() {
           setRenameBusy(true);
           setRenameError("");
           try {
+            const request = fileReadReqRef.current;
             const dir = renamingFile.path.includes("/")
               ? renamingFile.path.slice(0, renamingFile.path.lastIndexOf("/"))
               : "";
@@ -3733,8 +4021,14 @@ export function App() {
               })
             ).json()) as { path: string };
             setRenamingFile(null);
+            if (request !== fileReadReqRef.current) return;
             if (filesPath === dir) await loadWorkspaceDir(dir);
-            if (selectedFile?.path === renamingFile.path) await openWorkspaceFile(data.path);
+            if (request === fileReadReqRef.current && selectedFile?.path === renamingFile.path) {
+              if (readDestination(new URL(location.href)).view === "files") {
+                history.replaceState(history.state, "", workspaceUrl("files", currentUrlChatId() ?? undefined, data.path));
+              }
+              await openWorkspaceFile(data.path);
+            }
           } catch (err) {
             if (!(err instanceof SessionEndedError)) {
               setRenameError(failureText(err, "Could not rename file."));
@@ -3753,5 +4047,6 @@ export function App() {
         onClose={closeLightbox}
       />
     </div>
+    </TimeFormatContext.Provider>
   );
 }

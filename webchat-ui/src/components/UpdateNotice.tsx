@@ -6,6 +6,7 @@ export const UPDATE_TEXT = "A new version is ready.";
 
 interface UpdateNoticeProps {
   shown: boolean;
+  editing?: boolean;
   onReload: () => void;
   onDismiss: () => void;
 }
@@ -15,7 +16,7 @@ interface UpdateNoticeProps {
  * down under the pointer, and its words reach screen readers through a live region that is always
  * on the page (one added together with its words may not be announced).
  */
-export function UpdateNotice({ shown, onReload, onDismiss }: UpdateNoticeProps) {
+export function UpdateNotice({ shown, editing, onReload, onDismiss }: UpdateNoticeProps) {
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   /** Where the focus came from, to go back to when the notice is dismissed from the keyboard. */
   const cameFromRef = React.useRef<HTMLElement | null>(null);
@@ -48,9 +49,9 @@ export function UpdateNotice({ shown, onReload, onDismiss }: UpdateNoticeProps) 
             >
               {/* The narrowest phones keep the words on one line without it. */}
               <RotateCw className="size-4 shrink-0 text-muted-foreground max-[22.5rem]:hidden" aria-hidden="true" />
-              <p className="m-0 min-w-0 pe-1">{UPDATE_TEXT}</p>
+              <p className="m-0 min-w-0 pe-1">{editing ? "Finish editing before reloading." : UPDATE_TEXT}</p>
               <Button size="sm" onClick={onReload}>
-                Reload
+                {editing ? "Review" : "Reload"}
               </Button>
               <Button
                 variant="ghost"

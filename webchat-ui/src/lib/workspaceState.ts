@@ -1,0 +1,81 @@
+import type { ActiveView, PendingImage } from "@/types";
+
+const destinations: ActiveView[] = ["chat", "files", "artifacts", "sites", "memory", "voices", "usage", "install"];
+
+/** Personal paths stay in the fragment, out of HTTP requests and server logs. */
+export function workspaceUrl(view: ActiveView, chat?: string, item = "", folder = "") {
+  const params = new URLSearchParams();
+  if (chat) params.set("chat", chat);
+  if (view !== "chat") params.set("view", view === "artifacts" ? "files" : view);
+  const detail = new URLSearchParams();
+  if (view === "artifacts") detail.set("folder", "artifacts");
+  if (item) detail.set("item", item);
+  else if (folder) {
+    detail.set("folder", folder);
+    if (folder === "artifacts") detail.set("browse", "1");
+  }
+  return "/" + (params.size ? `?${params}` : "") + (detail.size ? `#${detail}` : "");
+}
+
+export function readDestination(url: URL) {
+  const requested = destinations.find((v) => v === url.searchParams.get("view")) ?? "chat";
+  const hash = new URLSearchParams(url.hash.slice(1));
+  // Older ?view=artifacts bookmarks and the permanent folder share the same editor.
+  const view = requested === "files" && hash.get("folder") === "artifacts" && !hash.has("browse")
+    ? "artifacts" : requested;
+  const item = (view === "files" || view === "artifacts") ? hash.get("item") || "" : "";
+  const folder = view !== "files" ? "" : item ? item.split("/").slice(0, -1).join("/") : hash.get("folder") || "";
+  return { view, item, folder };
+}
+
+export interface Draft {
+  clip?: string;
+  text: string;
+  images: PendingImage[];
+}
+
+/** Upload callbacks retain the same draft object even after switching chats. */
+export class ChatDrafts {
+  private entries = new Map<string | undefined, Draft>();
+
+  open(chat?: string): Draft {
+    let entry = this.entries.get(chat);
+    if (!entry) {
+      entry = { text: "", images: [] };
+      this.entries.set(chat, entry);
+    }
+    return entry;
+  }
+
+  adopt(chat: string) {
+    this.entries.set(chat, this.open());
+    this.entries.delete(undefined);
+  }
+
+  /** A provisional ID vanished before the first turn was saved. */
+  release(chat: string) {
+    const entry = this.entries.get(chat);
+    if (!entry) return;
+    const fresh = this.entries.get(undefined);
+    if (fresh && fresh !== entry && (fresh.text || fresh.images.length)) {
+      this.restore(fresh, entry.text);
+      fresh.images = [...entry.images, ...fresh.images];
+    } else {
+      this.entries.set(undefined, entry);
+    }
+    this.entries.delete(chat);
+  }
+
+  restore(target: Draft, text: string) {
+    if (text) target.text = target.text.trim() ? `${text}\n\n${target.text}` : text;
+  }
+
+  remove(chat?: string) {
+    for (const image of this.entries.get(chat)?.images ?? []) URL.revokeObjectURL(image.url);
+    this.entries.delete(chat);
+  }
+
+  clear() {
+    for (const key of this.entries.keys()) this.remove(key);
+  }
+}

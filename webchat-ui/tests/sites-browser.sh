@@ -28,3 +28,9 @@ for view in sites artifacts chat; do
     done
   done
 done
+bun build tests/accounts.browser.tsx --outfile "${root}/site.js" --target browser --format=iife
+for scenario in consent profile reviewPending device pause usage; do
+  browser set viewport 320 568 >/dev/null
+  browser open "file://${root}/index.html?case=${scenario}" >/dev/null
+  browser eval 'window.exercise()' | grep 'passed'
+done

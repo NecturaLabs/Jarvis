@@ -16,6 +16,7 @@ import zipfile
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from jarvis.artifacts import ARTIFACTS_DIR
 from jarvis.textfiles import preview_text
 
 if TYPE_CHECKING:
@@ -153,6 +154,7 @@ def list_dir(root: Path, rel: str = "") -> dict[str, object]:
                         "kind": kind,
                         "size": info.st_size,
                         "mtime": int(info.st_mtime),
+                        **({"revision": file_revision(info)} if kind == "file" else {}),
                     }
                 )
     finally:
@@ -161,8 +163,8 @@ def list_dir(root: Path, rel: str = "") -> dict[str, object]:
     return {"path": prefix, "entries": entries, "truncated": truncated}
 
 
-def read_preview(root: Path, rel: str) -> dict[str, object]:
-    """Read up to `MAX_PREVIEW_BYTES` of a regular file inside `root` without following symlinks.
+def read_preview(root: Path, rel: str, *, limit: int = MAX_PREVIEW_BYTES) -> dict[str, object]:
+    """Read up to `limit` bytes of a regular file inside `root` without following symlinks.
 
     Raises:
         ValueError: `rel` is malformed or points to the root directory.
@@ -184,7 +186,7 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
         if not stat.S_ISREG(info.st_mode):
             raise OSError
         chunks: list[bytes] = []
-        remaining = MAX_PREVIEW_BYTES + 1
+        remaining = limit + 1
         while remaining > 0:
             chunk = os.read(file_fd, min(remaining, 32768))
             if not chunk:
@@ -198,8 +200,8 @@ def read_preview(root: Path, rel: str) -> dict[str, object]:
         if file_fd >= 0:
             os.close(file_fd)
         os.close(parent_fd)
-    truncated = len(raw) > MAX_PREVIEW_BYTES
-    data = raw[:MAX_PREVIEW_BYTES]
+    truncated = len(raw) > limit
+    data = raw[:limit]
     content = preview_text(data, truncated=truncated)
     binary = content is None
     return {
@@ -301,6 +303,8 @@ def rename_file(root: Path, rel: str, raw_name: str, revision: str) -> str:
     parts = _clean_parts(root, rel)
     name = _rename_name(raw_name)
     target = "/".join([*parts[:-1], name])
+    if target == ARTIFACTS_DIR:
+        raise ValueError("The Artifacts folder is reserved.")
     if (
         not parts
         or parts[0] in _SYSTEM_DIRS
@@ -338,12 +342,14 @@ def _staged(parent_fd: int, mode: int, data: bytes) -> Generator[str]:
             os.unlink(name, dir_fd=parent_fd)
 
 
-def write_file(root: Path, rel: str, content: str, revision: str) -> dict[str, object]:
+def write_file(
+    root: Path, rel: str, content: str, revision: str, *, limit: int = MAX_EDIT_BYTES
+) -> dict[str, object]:
     """Atomically save UTF-8 text to an existing regular workspace file if its revision matches.
 
     Raises:
         ValueError: the path, revision, or text content (e.g. NUL bytes) is invalid.
-        WorkspaceTooLargeError: the UTF-8 content exceeds `MAX_EDIT_BYTES`.
+        WorkspaceTooLargeError: the UTF-8 content exceeds `limit` bytes.
     """
     parts = _clean_parts(root, rel)
     if (
@@ -354,14 +360,14 @@ def write_file(root: Path, rel: str, content: str, revision: str) -> dict[str, o
     ):
         raise ValueError
     data = content.encode("utf-8")
-    if len(data) > MAX_EDIT_BYTES:
+    if len(data) > limit:
         raise WorkspaceTooLargeError
     parent_fd = _open_dir(root, parts[:-1])
     try:
         _replace_regular(parent_fd, parts[-1], data, revision)
     finally:
         os.close(parent_fd)
-    return read_preview(root, "/".join(parts))
+    return read_preview(root, "/".join(parts), limit=limit)
 
 
 def _clean_segment(raw: str) -> str:
@@ -386,6 +392,8 @@ def _clean_write_parts(root: Path, rel: str) -> list[str]:
         ValueError: the path is empty, too long, or targets a system folder.
     """
     parts = [_clean_segment(part) for part in _clean_parts(root, rel)]
+    if parts == [ARTIFACTS_DIR]:
+        raise ValueError("The Artifacts folder is reserved.")
     if not parts or parts[0] in _SYSTEM_DIRS or len("/".join(parts)) > MAX_REL_PATH:
         raise ValueError
     return parts
@@ -560,11 +568,14 @@ def delete_file(
     return {"deleted": "/".join(parts)}
 
 
-def _read_regular_fd(parent_fd: int, name: str, limit: int, *, single_link: bool = False) -> bytes:
+def _read_regular_fd(
+    parent_fd: int, name: str, limit: int, *, single_link: bool = False, revision: str | None = None
+) -> bytes:
     """Read one regular file inside `parent_fd` without following symlinks, up to `limit` bytes.
 
     Raises:
         OSError: the entry is not a regular file or cannot be read.
+        WorkspaceStaleError: the reviewed revision changed.
         WorkspaceTooLargeError: the file exceeds `limit` bytes.
     """
     file_fd = os.open(
@@ -586,6 +597,10 @@ def _read_regular_fd(parent_fd: int, name: str, limit: int, *, single_link: bool
                 break
             chunks.append(chunk)
             remaining -= len(chunk)
+        if revision is not None and (
+            file_revision(info) != revision or file_revision(os.fstat(file_fd)) != revision
+        ):
+            raise WorkspaceStaleError
         raw = b"".join(chunks)
     finally:
         os.close(file_fd)
@@ -595,7 +610,12 @@ def _read_regular_fd(parent_fd: int, name: str, limit: int, *, single_link: bool
 
 
 def download_file(
-    root: Path, rel: str, *, max_bytes: int = MAX_DOWNLOAD_BYTES, single_link: bool = False
+    root: Path,
+    rel: str,
+    *,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
+    single_link: bool = False,
+    revision: str | None = None,
 ) -> tuple[str, bytes]:
     """Read a single regular file inside `root` for download without following symlinks.
 
@@ -607,7 +627,9 @@ def download_file(
         raise ValueError
     parent_fd = _open_dir(root, parts[:-1])
     try:
-        return parts[-1], _read_regular_fd(parent_fd, parts[-1], max_bytes, single_link=single_link)
+        return parts[-1], _read_regular_fd(
+            parent_fd, parts[-1], max_bytes, single_link=single_link, revision=revision
+        )
     finally:
         os.close(parent_fd)
 

@@ -251,8 +251,8 @@ Jarvis checks artifact titles and paths against outside text before writing. The
 from the artifact list, but a page cannot choose a document to replace. The list shows only filenames
 the artifact tools accept.
 In chat, Jarvis writes research and plans as artifacts by default. Every account can preview markdown, sandboxed
-HTML (`sandbox=""` iframe) and code artifacts, edit them inline, and manage sharing under the **Artifacts** tab
-in Jarvis web:
+HTML (`sandbox=""` iframe) and code artifacts, edit them inline, and manage sharing in **Files → Artifacts**
+in Jarvis Web:
 
 - **Private** (default): only the owner can view or edit the artifact.
 - **Public link** (`/a/<id>`): anyone with the link can view it read-only without signing in.
@@ -262,7 +262,7 @@ in Jarvis web:
   the artifact owner's hourly download limit.
 
 A link works only for the content you shared. After an edit or replacement, share the new version
-from the Artifacts tab if you want people to see it.
+from **Files → Artifacts** if you want people to see it.
 
 ## Taking access away
 

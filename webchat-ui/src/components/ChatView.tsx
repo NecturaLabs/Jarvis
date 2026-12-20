@@ -3,13 +3,9 @@ import {
   ArrowDown,
   ArrowUp,
   CornerDownRight,
-  Ear,
-  ImagePlus,
-  Lightbulb,
-  ListChecks,
+  AudioLines,
   ListPlus,
   Mic,
-  PencilLine,
   Plus,
   Square,
   X,
@@ -72,6 +68,7 @@ interface ChatViewProps {
   assistantName: string;
   messages: ChatMessage[];
   chatLoading: boolean;
+  refreshingChat: boolean;
   chatViewKey: number;
   busy: boolean;
   inputValue: string;
@@ -149,20 +146,6 @@ const SLASH_ALIASES: Record<string, string> = {
   "/access": "/whitelist",
   "/allowlist": "/whitelist",
 };
-
-const STARTER_PROMPTS = [
-  { label: "Make a plan", prompt: "Help me turn a rough idea into a plan.", Icon: ListChecks },
-  {
-    label: "Explain something",
-    prompt: "Explain how this works in plain terms: ",
-    Icon: Lightbulb,
-  },
-  {
-    label: "Draft a message",
-    prompt: "Help me draft a clear, concise message about ",
-    Icon: PencilLine,
-  },
-] as const;
 
 /** Seconds a run has worked since `startedAt` (ms), redrawn as often as its clock needs. */
 function useWorkedSeconds(startedAt: number | undefined): number | undefined {
@@ -415,6 +398,7 @@ export function ChatView({
   assistantName,
   messages,
   chatLoading,
+  refreshingChat,
   chatViewKey,
   busy,
   inputValue,
@@ -582,7 +566,7 @@ export function ChatView({
   );
   const uploadingImages = pendingImages.some((i) => i.uploading);
   const hasReadyImages = pendingImages.some((i) => Boolean(i.id));
-  const sendLooksEmpty = (!inputValue.trim() && !hasReadyImages) || uploadingImages;
+  const sendLooksEmpty = chatLoading || (!inputValue.trim() && !hasReadyImages) || uploadingImages;
   // Steers the running reply has not read yet wait above the box, as queued words do.
   const liveRequest = busy ? [...messages].reverse().find((m) => m.role === "user") : undefined;
   const pendingSteers = (liveRequest?.steers ?? []).filter((s) => !s.taken).map((s) => s.text);
@@ -656,6 +640,29 @@ export function ChatView({
     document.getElementById(`slash-opt-${slashIndex}`)?.scrollIntoView({ block: "nearest" });
   }, [slashIndex, slashItems.length]);
 
+  // Mount recent turns first. Fill in older turns in idle slices so browser find,
+  // text selection and assistive technology still have the entire conversation.
+  const [historyWindow, setHistoryWindow] = React.useState({ key: chatViewKey, count: 24 });
+  const visibleCount = historyWindow.key === chatViewKey ? historyWindow.count : 24;
+  const start = Math.max(0, messages.length - visibleCount);
+  React.useEffect(() => {
+    if (!start) return;
+    const reveal = () => setHistoryWindow({ key: chatViewKey, count: visibleCount + 24 });
+    const find = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        setHistoryWindow({ key: chatViewKey, count: messages.length });
+      }
+    };
+    window.addEventListener("keydown", find);
+    const idle = typeof requestIdleCallback === "function";
+    const id = idle ? requestIdleCallback(reveal, { timeout: 500 }) : window.setTimeout(reveal, 100);
+    return () => {
+      window.removeEventListener("keydown", find);
+      if (idle) cancelIdleCallback(id);
+      else window.clearTimeout(id);
+    };
+  }, [start, chatViewKey, visibleCount, messages.length]);
+  const [canJumpBack, setCanJumpBack] = React.useState(false);
   const hasMessages = !chatLoading && messages.length > 0;
   const latest = messages.at(-1);
   const streamId = latest?.streaming ? latest.id : undefined;
@@ -666,6 +673,9 @@ export function ChatView({
       return;
     }
     if (followRef.current) el.scrollTop = el.scrollHeight;
+    const reply = messageListRef.current?.lastElementChild;
+    setCanJumpBack(Boolean(reply && reply.clientHeight > el.clientHeight &&
+      reply.getBoundingClientRect().top < el.getBoundingClientRect().top - 64));
     setShowJump(!followRef.current && el.scrollHeight - el.scrollTop - el.clientHeight > 64);
   }, [hasMessages]);
 
@@ -712,8 +722,35 @@ export function ChatView({
     }
   };
 
+  const submitEnter = (alternate: boolean) => {
+    if (slashItems.length && !inputValue.trim().includes(" ")) {
+      const chosen = slashItems[slashIndex] ?? slashItems[0];
+      applySlash(chosen, chosen.execute);
+      return;
+    }
+    onSubmit(busy ? (alternate ? otherSend : busySendMode) : undefined);
+  };
+
+  // Some virtual keyboards emit a line break without an Enter keydown.
+  const lineBreak = React.useRef(false);
+  const onBeforeInput = React.useEffectEvent((event: InputEvent) => {
+    if (event.inputType !== "insertLineBreak" && event.inputType !== "insertParagraph") return;
+    if (event.isComposing || !event.cancelable || event.defaultPrevented || lineBreak.current) return;
+    event.preventDefault();
+    submitEnter(false);
+  });
+  React.useLayoutEffect(() => {
+    const box = inputRef.current;
+    if (!box) return;
+    const before = (event: InputEvent) => onBeforeInput(event);
+    box.addEventListener("beforeinput", before);
+    return () => box.removeEventListener("beforeinput", before);
+  }, [inputRef, isEmpty, isMobileLayout]);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (slashItems.length && !e.nativeEvent.isComposing) {
+    lineBreak.current = e.key === "Enter" && e.shiftKey;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (slashItems.length) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setSlashIndex((i) => (i + 1) % slashItems.length);
@@ -734,22 +771,10 @@ export function ChatView({
         applySlash(slashItems[slashIndex] ?? slashItems[0], false);
         return;
       }
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        const chosen = slashItems[slashIndex] ?? slashItems[0];
-        if (inputValue.trim().includes(" ")) {
-          onSubmit();
-        } else {
-          applySlash(chosen, chosen.execute);
-        }
-        return;
-      }
     }
-    if (e.nativeEvent.isComposing) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      // While a reply runs, Enter does the chosen action and Ctrl/⌘+Enter the other one.
-      onSubmit(busy ? (e.ctrlKey || e.metaKey ? otherSend : busySendMode) : undefined);
+      submitEnter(e.ctrlKey || e.metaKey);
       return;
     }
     if (e.key === "Escape" && busy && !effortOpen) {
@@ -898,6 +923,7 @@ export function ChatView({
         />
 
         <form
+          inert={refreshingChat || undefined}
           onSubmit={(e) => {
             e.preventDefault();
             onSubmit(busy ? busySendMode : undefined);
@@ -926,7 +952,7 @@ export function ChatView({
             data-dragging={dragOver || undefined}
             dir={inputDir}
             className={cn(
-              "composer-field grid gap-1.5 rounded-2xl border px-3 py-2 shadow-field transition-[border-color,box-shadow,background-color] duration-150 sm:ps-3.5 sm:pe-2",
+              "composer-field grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-2xl border px-3 py-2 shadow-field transition-[border-color,box-shadow,background-color] duration-150 sm:ps-3.5 sm:pe-2",
               isCenteredEmpty ? "sm:py-2.5 md:ps-4 md:pe-2.5" : "sm:py-2",
             )}
           >
@@ -964,7 +990,23 @@ export function ChatView({
               </div>
             ) : null}
 
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end sm:gap-2">
+            <div dir="ltr" className="composer-row flex min-w-0 flex-wrap items-end gap-1.5">
+              {profile.vision ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  title="Attach image"
+                  aria-label="Attach image"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={cn(
+                    "hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                    // Unusable during a reply: on a phone, its room goes to Steer, Queue and Stop.
+                    busy && "hidden",
+                  )}
+                >
+                  <Plus className="size-5" aria-hidden="true" />
+                </button>
+              ) : null}
               <label htmlFor="message" className="sr-only">
                 Message {assistantName}
               </label>
@@ -974,26 +1016,28 @@ export function ChatView({
                 name="message"
                 dir="auto"
                 rows={1}
+                enterKeyHint="send"
+                aria-description={`Enter to ${send.hint}. Shift+Enter for a new line.`}
                 maxLength={MAX_MESSAGE_LEN}
                 autoComplete="off"
                 // A text box with its command list: a textarea may not take the combobox role.
                 aria-autocomplete="list"
                 aria-controls={slashItems.length > 0 ? "slash-menu" : undefined}
                 aria-activedescendant={slashItems.length > 0 ? `slash-opt-${slashIndex}` : undefined}
-                placeholder={
-                  isNarrow
-                    ? `Message ${assistantName}…`
-                    : `Message ${assistantName}… (type / for commands)`
-                }
+                placeholder={`Message ${assistantName}…`}
                 defaultValue={inputValue}
                 onChange={(e) => {
                   typedRef.current.typed(e.target.value);
                   onInputChange(e.target.value);
                 }}
                 onKeyDown={handleKeyDown}
+                onKeyUp={() => { lineBreak.current = false; }}
                 onPaste={handlePaste}
-                onBlur={() => window.setTimeout(() => setSlashDismissed(true), 120)}
-                className="composer-textarea max-h-[24dvh] w-full resize-none overflow-y-auto border-0 bg-transparent text-base leading-snug text-foreground placeholder:text-muted-foreground focus:outline-none md:text-[0.95rem] md:leading-normal"
+                onBlur={() => {
+                  lineBreak.current = false;
+                  window.setTimeout(() => setSlashDismissed(true), 120);
+                }}
+                className="composer-textarea min-w-0 flex-[1_1_10rem] max-h-[24dvh] resize-none overflow-y-auto border-0 bg-transparent text-base leading-snug text-foreground placeholder:text-muted-foreground focus:outline-none md:text-[0.95rem] md:leading-normal"
               />
 
               <input
@@ -1010,139 +1054,95 @@ export function ChatView({
                 }}
               />
 
-              <div className={cn("flex items-center justify-between gap-1.5 sm:justify-end", isCenteredEmpty ? "sm:gap-2" : "sm:gap-1.5")}>
-                <div className={cn("flex items-center", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
-                    {profile.vision ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        title="Attach image"
-                        aria-label="Attach image"
-                        onClick={() => fileInputRef.current?.click()}
-                        className={cn(
-                          "hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
-                          // Unusable during a reply: on a phone, its room goes to Steer, Queue and Stop.
-                          busy && "max-sm:hidden",
-                        )}
-                      >
-                        <ImagePlus className="size-4" aria-hidden="true" />
-                      </button>
-                    ) : null}
-
-                    {canMic ? (
-                      <button
-                        type="button"
-                        disabled={(busy && !recording) || micDisabled}
-                        title={recording ? "Finish speaking" : "Speak your message"}
-                        aria-label={recording ? "Finish speaking" : "Speak your message"}
-                        onClick={onToggleMic}
-                        className={cn(
-                          "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
-                          busy && !recording && "max-sm:hidden",
-                          recording
-                            ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"
-                            : "composer-control",
-                        )}
-                      >
-                        <Mic className="size-4" aria-hidden="true" />
-                      </button>
-                    ) : null}
-
-                    {canMic && profile.hands_free ? (
-                      <button
-                        type="button"
-                        aria-pressed={handsFree}
-                        title={handsFree ? "Stop listening for the wake word" : "Listen for the wake word"}
-                        aria-label="Hands-free listening"
-                        onClick={onToggleHandsFree}
-                        className={cn(
-                          "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
-                          busy && "max-sm:hidden",
-                          handsFree
-                            ? "border-accent-border bg-primary text-primary-foreground hover:bg-primary-hover"
-                            : "composer-control",
-                        )}
-                      >
-                        <Ear className="size-4" aria-hidden="true" />
-                      </button>
-                    ) : null}
-
-                    <EffortPicker
-                      effort={effort}
-                      onChange={onEffortChange}
-                      iconOnly={isNarrow && busy}
-                      onOpenChange={setEffortOpen}
-                    />
-                  </div>
-
-                <div className={cn("ms-auto flex flex-wrap items-center justify-end sm:ms-0", isCenteredEmpty ? "gap-2" : "gap-1.5")}>
-                  {busy ? (
-                    <>
-                      {!sendLooksEmpty ? (
-                        <>
-                          <button
-                            type="button"
-                            dir="ltr"
-                            onClick={() => onSubmit(otherSend)}
-                            aria-label={otherSend === "queue" ? "Queue message for after this reply" : "Steer this reply"}
-                            title={otherSend === "queue" ? `Send after this reply (${modKey}+Enter)` : `Add to this reply now (${modKey}+Enter)`}
-                            className="hit-expand composer-control inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 max-[359px]:px-2.5 text-xs font-semibold motion-safe:active:scale-[0.96] sm:min-h-9.5 sm:rounded-xl sm:text-sm"
-                          >
-                            {otherSend === "queue" ? (
-                              <ListPlus className="size-4" aria-hidden="true" />
-                            ) : (
-                              <CornerDownRight className="size-4" aria-hidden="true" />
-                            )}
-                            <span>{otherSend === "queue" ? "Queue" : "Steer"}</span>
-                          </button>
-                          <button
-                            type="submit"
-                            dir="ltr"
-                            aria-label={busySendMode === "queue" ? "Queue message for after this reply" : "Steer this reply"}
-                            title={busySendMode === "queue" ? "Send after this reply (Enter)" : "Add to this reply now (Enter)"}
-                            className="hit-expand inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 max-[359px]:px-2.5 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
-                          >
-                            <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
-                            <ArrowUp className="size-3.5 max-[359px]:hidden sm:size-4" aria-hidden="true" />
-                          </button>
-                        </>
-                      ) : null}
-                      <Button
-                        variant="destructive"
-                        dir="ltr"
-                        onClick={onStop}
-                        aria-label="Stop reply"
-                        title="Stop reply (Esc)"
-                        className="hit-expand min-h-9 rounded-full px-3 max-[359px]:px-2.5 text-xs sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
-                      >
-                        <Square className="size-3 fill-current sm:size-3.5" aria-hidden="true" />
-                        <span>Stop</span>
-                      </Button>
-                    </>
-                  ) : (
-                    <button
-                      type="submit"
-                      dir="ltr"
-                      disabled={sendLooksEmpty}
-                      aria-label={send.aria}
-                      className={cn(
-                        "hit-expand inline-flex items-center justify-center gap-1.5 rounded-full text-sm font-semibold transition-[color,background-color,border-color,opacity,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:w-auto sm:rounded-xl sm:px-3.5",
-                        send.queues ? "h-9 px-3" : "size-9",
-                        sendLooksEmpty
-                          ? "composer-control border"
-                          : "bg-primary text-primary-foreground hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.97]",
-                      )}
-                    >
-                      <span className={send.queues ? undefined : "hidden sm:inline"}>{send.label}</span>
-                      {send.queues ? (
-                        <ListPlus className="size-4" aria-hidden="true" />
-                      ) : (
-                        <ArrowUp className="size-4" aria-hidden="true" />
-                      )}
-                    </button>
-                  )}
-                </div>
+              <div className="composer-tools ms-auto flex shrink-0 items-center gap-1">
+                <EffortPicker
+                  effort={effort}
+                  onChange={onEffortChange}
+                  iconOnly={isNarrow}
+                  onOpenChange={setEffortOpen}
+                />
+                {canMic ? (
+                  <button
+                    type="button"
+                    disabled={(busy && !recording) || micDisabled}
+                    title={recording ? "Finish dictation" : "Dictate"}
+                    aria-label={recording ? "Finish dictation" : "Dictate"}
+                    onClick={onToggleMic}
+                    className={cn(
+                      "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                      busy && !recording && "max-sm:hidden",
+                      recording
+                        ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"
+                        : "composer-control",
+                    )}
+                  >
+                    <Mic className="size-4" aria-hidden="true" />
+                  </button>
+                ) : null}
+                {canMic && profile.hands_free ? (
+                  <button
+                    type="button"
+                    aria-pressed={handsFree}
+                    title={handsFree ? "Stop voice" : "Start voice"}
+                    aria-label={handsFree ? "Stop voice" : "Start voice"}
+                    onClick={onToggleHandsFree}
+                    className={cn(
+                      "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                      busy && "max-sm:hidden",
+                      handsFree
+                        ? "border-accent-border bg-primary text-primary-foreground hover:bg-primary-hover"
+                        : "composer-control",
+                    )}
+                  >
+                    <AudioLines className="size-5" aria-hidden="true" />
+                  </button>
+                ) : null}
               </div>
+              {busy ? (
+                <div className="ms-auto flex flex-wrap items-center justify-end gap-1.5">
+                  {!sendLooksEmpty ? (
+                    <>
+                      <button
+                        type="button"
+                        dir="ltr"
+                        onClick={() => onSubmit(otherSend)}
+                        aria-label={otherSend === "queue" ? "Queue message for after this reply" : "Steer this reply"}
+                        title={otherSend === "queue" ? `Send after this reply (${modKey}+Enter)` : `Add to this reply now (${modKey}+Enter)`}
+                        className="hit-expand composer-control inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3 max-[359px]:px-2.5 text-xs font-semibold motion-safe:active:scale-[0.96] sm:min-h-9.5 sm:rounded-xl sm:text-sm"
+                      >
+                        {otherSend === "queue" ? (
+                          <ListPlus className="size-4" aria-hidden="true" />
+                        ) : (
+                          <CornerDownRight className="size-4" aria-hidden="true" />
+                        )}
+                        <span>{otherSend === "queue" ? "Queue" : "Steer"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSubmit(busySendMode)}
+                        dir="ltr"
+                        aria-label={busySendMode === "queue" ? "Queue message for after this reply" : "Steer this reply"}
+                        title={busySendMode === "queue" ? "Send after this reply (Enter)" : "Add to this reply now (Enter)"}
+                        className="hit-expand inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-primary px-3 max-[359px]:px-2.5 text-xs font-semibold text-primary-foreground transition-[color,background-color,opacity,transform] duration-150 hover:bg-primary-hover active:opacity-90 motion-safe:active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
+                      >
+                        <span>{busySendMode === "queue" ? "Queue" : "Steer"}</span>
+                        <ArrowUp className="size-3.5 max-[359px]:hidden sm:size-4" aria-hidden="true" />
+                      </button>
+                    </>
+                  ) : null}
+                  <Button
+                    variant="destructive"
+                    dir="ltr"
+                    onClick={onStop}
+                    aria-label="Stop reply"
+                    title="Stop reply (Esc)"
+                    className="hit-expand min-h-9 rounded-full px-3 max-[359px]:px-2.5 text-xs sm:min-h-9.5 sm:rounded-xl sm:px-3.5 sm:text-sm"
+                  >
+                    <Square className="size-3 fill-current sm:size-3.5" aria-hidden="true" />
+                    <span>Stop</span>
+                  </Button>
+                </div>
+              ) : null}
             </div>
           </div>
         </form>
@@ -1154,18 +1154,22 @@ export function ChatView({
           isCenteredEmpty ? "pt-2.5" : "pt-0.5 md:pt-1.5",
         )}
       >
-        {busy ? (
-          <span className="hidden lg:inline">
-            <Kbd>Enter</Kbd> {busySendMode === "queue" ? "queue" : "steer"} · <Kbd>{modKey}</Kbd> + <Kbd>Enter</Kbd>{" "}
-            {otherSend === "queue" ? "queue" : "steer"} · <Kbd>Esc</Kbd> stop
-          </span>
-        ) : (
-          <span className="hidden lg:inline">
-            <Kbd>Enter</Kbd> {send.hint} · <Kbd>Shift</Kbd> + <Kbd>Enter</Kbd> line · <Kbd>/</Kbd> commands
-          </span>
-        )}
+        <div className="hidden flex-wrap items-center gap-x-4 gap-y-1 lg:flex">
+          <span className="whitespace-nowrap"><Kbd>Enter</Kbd> {busy ? busySendMode : send.hint}</span>
+          {busy ? (
+            <>
+              <span className="whitespace-nowrap"><Kbd>{modKey}+Enter</Kbd> {otherSend}</span>
+              <span className="whitespace-nowrap"><Kbd>Esc</Kbd> stop</span>
+            </>
+          ) : (
+            <>
+              <span className="whitespace-nowrap"><Kbd>Shift+Enter</Kbd> new line</span>
+              <span className="whitespace-nowrap"><Kbd>/</Kbd> commands</span>
+            </>
+          )}
+        </div>
 
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1">
+        <div className={cn("flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1", !isCenteredEmpty && "ml-auto")}>
           {inputValue.length >= 8000 ? (
             <span
               className={cn(
@@ -1328,9 +1332,8 @@ export function ChatView({
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-          <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-between gap-5 px-3.5 pt-6 pb-2.5">
-            {/* Anchored from the top like the desktop one: a notice or queue under it never moves it. */}
-            <div className="mt-[clamp(0rem,6dvh,3rem)] flex flex-col items-center gap-1.5 text-center">
+          <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-center gap-5 px-3.5 py-4">
+            <div className="flex flex-col items-center gap-1.5 text-center">
               <img
                 src="/mark.svg"
                 alt=""
@@ -1341,38 +1344,6 @@ export function ChatView({
               <h2 className="font-display text-[1.4rem] font-semibold tracking-[-0.025em] text-foreground">
                 How can I help?
               </h2>
-              <p className="max-w-[32ch] text-[0.8125rem] leading-relaxed text-muted-foreground">
-                Ask anything, attach an image, or tap the mic to speak.
-              </p>
-            </div>
-
-            <div
-              role="group"
-              aria-label="Starter prompts"
-              className="empty-chat-starters grid grid-cols-1 gap-2 min-[360px]:grid-cols-2"
-            >
-              {STARTER_PROMPTS.map(({ label, prompt, Icon }) => (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => {
-                    onInputChange(prompt);
-                    inputRef.current?.focus();
-                  }}
-                  className="empty-chat-starter-card group flex min-h-12 flex-col items-start justify-between gap-1 rounded-xl border border-border bg-subtle px-3 py-2 text-left transition-[color,background-color,border-color,transform] duration-150 hover:border-border-strong hover:bg-hover active:bg-active motion-safe:active:scale-[0.985] min-[360px]:last:odd:col-span-2"
-                >
-                  <span className="inline-flex items-center gap-1.5 text-[0.8rem] font-semibold text-foreground">
-                    <Icon
-                      className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
-                      aria-hidden="true"
-                    />
-                    <span>{label}</span>
-                  </span>
-                  <span className="empty-chat-starter-desc line-clamp-2 text-[0.72rem] leading-snug text-muted-foreground">
-                    {prompt}
-                  </span>
-                </button>
-              ))}
             </div>
           </div>
         </div>
@@ -1399,33 +1370,8 @@ export function ChatView({
             <h2 className="font-display text-2xl font-semibold tracking-[-0.03em] text-foreground sm:text-3xl">
               How can I help?
             </h2>
-            <p className="max-w-[42ch] text-sm text-muted-foreground sm:text-[0.95rem]">
-              Ask a question, plan a project, or speak with the microphone.
-            </p>
           </div>
-
           {composerSection}
-
-          <div
-            role="group"
-            aria-label="Starter prompts"
-            className="empty-chat-starters mt-2 flex flex-wrap justify-center gap-2.5 sm:gap-3 md:mt-4"
-          >
-            {STARTER_PROMPTS.map(({ label, prompt, Icon }) => (
-              <button
-                key={label}
-                type="button"
-                onClick={() => {
-                  onInputChange(prompt);
-                  inputRef.current?.focus();
-                }}
-                className="group inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-subtle px-3.5 text-xs font-medium text-muted-foreground transition-[color,background-color,border-color,transform] duration-150 hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active motion-safe:active:scale-[0.985] md:min-h-9"
-              >
-                <Icon className="size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" aria-hidden="true" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
         </div>
       </div>
     );
@@ -1448,13 +1394,13 @@ export function ChatView({
             <ol
               ref={messageListRef}
               aria-label="Messages"
-              className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-7 p-0 pt-2 pb-16"
+              className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-7 p-0 pt-2 pb-3"
             >
-              {messages.map((msg, i) => (
+              {messages.slice(start).map((msg, i) => (
                 <MessageRow
                   key={msg.id}
                   msg={msg}
-                  asked={msg.role === "assistant" ? askedBefore[i] : undefined}
+                  asked={msg.role === "assistant" ? askedBefore[start + i] : undefined}
                   live={msg.streaming ? (liveRun ?? undefined) : undefined}
                   assistantName={assistantName}
                   speechEnabled={Boolean(profile.speech)}
@@ -1472,6 +1418,16 @@ export function ChatView({
           )}
         </div>
 
+        {!showJump && canJumpBack && latest?.role === "assistant" && !isStreaming ? (
+          <button type="button" className="self-center mb-2 min-h-9 shrink-0 rounded-full border border-border bg-elevated px-3 text-xs whitespace-nowrap text-foreground shadow-float"
+            onClick={() => {
+              const question = messageListRef.current?.lastElementChild?.previousElementSibling;
+              followRef.current = false;
+              (question ?? messageListRef.current?.lastElementChild)?.scrollIntoView({ block: "start" });
+            }}>
+            Jump to start of reply
+          </button>
+        ) : null}
         {showJump ? <JumpToBottom streaming={isStreaming} onJump={scrollToBottom} /> : null}
       </div>
 

@@ -32,52 +32,114 @@ def _inline_markdown(raw: str) -> str:
     )
 
 
-def _render_block_line(stripped: str, out: list[str], *, in_list: bool) -> bool:
-    """Render one non-code markdown line; return updated `in_list` state."""
-    if not stripped:
-        if in_list:
-            out.append("</ul>")
-        return False
-    if heading := re.match(r"^(#{1,6})\s+(.*)$", stripped):
-        if in_list:
-            out.append("</ul>")
-        level = len(heading.group(1))
-        out.append(f"<h{level}>{_inline_markdown(heading.group(2))}</h{level}>")
-        return False
-    if stripped.startswith(("- ", "* ")):
-        if not in_list:
-            out.append("<ul>")
-        out.append(f"<li>{_inline_markdown(stripped[2:])}</li>")
-        return True
-    if in_list:
-        out.append("</ul>")
-    out.append(f"<p>{_inline_markdown(stripped)}</p>")
-    return False
+_LIST_ITEM_RE = re.compile(r"^(?:(\d{1,9})[.)]|[-+*])\s+(.*)$")
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+_TABLE_SEPARATOR_RE = re.compile(r":?-+:?")
+_TABLE_PIPE_RE = re.compile(r"(?<!\\)\|")
+
+
+def _table_cells(line: str) -> list[str]:
+    cells = _TABLE_PIPE_RE.split(line.removeprefix("|"))
+    if not cells[-1].strip():
+        cells.pop()
+    return [cell.strip().replace(r"\|", "|") for cell in cells]
+
+
+def _table_row(cells: list[str], aligns: list[str], *, header: bool = False) -> str:
+    tag = "th" if header else "td"
+    scope = ' scope="col"' if header else ""
+    fields = []
+    for index, align in enumerate(aligns):
+        value = _inline_markdown(cells[index]) if index < len(cells) else ""
+        alignment = f' class="text-{align}"' if align else ""
+        fields.append(f"<{tag}{scope}{alignment}>{value}</{tag}>")
+    return f"<tr>{''.join(fields)}</tr>"
+
+
+def _table_alignment(separator: str) -> str:
+    if separator.startswith(":"):
+        return "center" if separator.endswith(":") else "start"
+    return "end" if separator.endswith(":") else ""
+
+
+def _render_paragraph_or_table(line: str, lines: list[str], index: int, out: list[str]) -> int:
+    headers = _table_cells(line) if _TABLE_PIPE_RE.search(line) else []
+    delimiters = _table_cells(lines[index].strip()) if headers and index < len(lines) else []
+    if (
+        not delimiters
+        or len(headers) != len(delimiters)
+        or not all(_TABLE_SEPARATOR_RE.fullmatch(cell) for cell in delimiters)
+    ):
+        out.append(f"<p>{_inline_markdown(line)}</p>")
+        return index
+
+    aligns = [_table_alignment(cell) for cell in delimiters]
+    out.extend(
+        (
+            '<div class="artifact-table"><table>',
+            "<thead>",
+            _table_row(headers, aligns, header=True),
+            "</thead><tbody>",
+        )
+    )
+    index += 1
+    while index < len(lines):
+        row = lines[index].strip()
+        if (
+            not _TABLE_PIPE_RE.search(row)
+            or row.startswith(("#", "```"))
+            or _LIST_ITEM_RE.match(row)
+        ):
+            break
+        out.append(_table_row(_table_cells(row), aligns))
+        index += 1
+    out.append("</tbody></table></div>")
+    return index
+
+
+def _render_code_block(lines: list[str], index: int, out: list[str]) -> int:
+    start = index
+    while index < len(lines) and not lines[index].strip().startswith("```"):
+        index += 1
+    code = "\n".join(lines[start:index])
+    out.append(f"<pre><code>{html.escape(code)}</code></pre>")
+    return index + 1
 
 
 def render_markdown_html(text: str) -> str:
-    """Convert Markdown `text` to escaped, script-free HTML for the read-only viewer."""
+    """Render headings, flat lists, pipe tables, fenced code and inline Markdown as safe HTML."""
     out: list[str] = []
-    in_code = False
-    code_lines: list[str] = []
-    in_list = False
-    for line in text.splitlines():
-        if line.strip().startswith("```"):
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            if in_code:
-                out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
-                code_lines = []
-            in_code = not in_code
-        elif in_code:
-            code_lines.append(line)
+    lines = text.splitlines()
+    index = 0
+    list_tag = ""
+    while index < len(lines):
+        stripped = lines[index].strip()
+        index += 1
+        item = _LIST_ITEM_RE.fullmatch(stripped)
+        if item:
+            tag = "ol" if item[1] else "ul"
+            if tag != list_tag:
+                if list_tag:
+                    out.append(f"</{list_tag}>")
+                start = f' start="{int(item[1])}"' if item[1] and int(item[1]) != 1 else ""
+                out.append(f"<{tag}{start}>")
+                list_tag = tag
+            out.append(f"<li>{_inline_markdown(item[2])}</li>")
+            continue
+        if list_tag:
+            out.append(f"</{list_tag}>")
+            list_tag = ""
+        if not stripped:
+            continue
+        if stripped.startswith("```"):
+            index = _render_code_block(lines, index, out)
+        elif heading := _HEADING_RE.fullmatch(stripped):
+            level = min(6, len(heading[1]) + 1)
+            out.append(f"<h{level}>{_inline_markdown(heading[2])}</h{level}>")
         else:
-            in_list = _render_block_line(line.strip(), out, in_list=in_list)
-    if in_code:
-        out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
-    if in_list:
-        out.append("</ul>")
+            index = _render_paragraph_or_table(stripped, lines, index, out)
+    if list_tag:
+        out.append(f"</{list_tag}>")
     return "\n".join(out)
 
 
@@ -171,19 +233,26 @@ def render_signin_gate(
             f'<a class="primary" href="/artifact-auth/discord/start?artifact={safe_id}">'
             "Sign in with Discord</a>"
         )
+    providers_available = bool(buttons)
     if viewer is not None:
         who = html.escape(viewer.email or viewer.discord_id or viewer.name)
         notice = (
-            f"<p>Signed in as <strong>{who}</strong>, which is not on this artifact's "
+            f'<p class="artifact-gate-notice">Signed in as <strong>{who}</strong>'
+            ", which is not on this artifact's "
             "share list.</p>"
+        )
+        buttons.append(
             f'<form method="post" action="/artifact-auth/logout?artifact={safe_id}">'
-            '<button type="submit" class="plain">Sign out and try another account</button></form>'
+            '<button type="submit" class="artifact-gate-switch">'
+            "Sign out and try another account</button></form>"
         )
     else:
         notice = (
             "<p>This shared artifact is restricted to specific people. Sign in below to view it. "
             "This sign-in is view-only and separate from Jarvis chat access.</p>"
         )
-    actions = " ".join(buttons) if buttons else "<p>No sign-in provider is configured.</p>"
-    body = f'<h1>Sign in to view artifact</h1>\n{notice}\n<p class="doc-foot">{actions}</p>'
+    actions = " ".join(buttons)
+    unavailable = "" if providers_available else "<p>No sign-in provider is configured.</p>"
+    action_group = f'<div class="artifact-gate-actions">{actions}</div>' if actions else ""
+    body = f"<h1>Sign in to view artifact</h1>\n{notice}\n{unavailable}{action_group}"
     return _page_shell("Sign in to view artifact", body)

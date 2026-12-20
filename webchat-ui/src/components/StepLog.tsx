@@ -105,6 +105,11 @@ const Call = memo(function Call({ step }: { step: StepItem }) {
     : step.summary && step.status === "blocked" ? `${STEP_RESULT.blocked}: ${step.summary}` : STEP_RESULT[step.status];
   const hasBody = Boolean(step.input || output);
   const args = step.call || step.detail;
+  const status = STEP_RESULT[step.status];
+  const name = [stepName(step), args, status,
+    step.seconds === undefined ? undefined : secondsText(step.seconds),
+    result === status ? undefined : result.startsWith(`${status}:`) ? result.slice(status.length + 1).trim() : result,
+  ].filter(Boolean).join(", ");
   const chevron = hasBody ? <ChevronRight className="step-chev" aria-hidden="true" /> : null;
   const head = (
     <>
@@ -119,7 +124,9 @@ const Call = memo(function Call({ step }: { step: StepItem }) {
             </>
           ) : <span className="step-tail"><b>{stepName(step)}</b>{chevron}</span>}
         </span>
-        <span className="sr-only">{STEP_RESULT[step.status]}</span>
+        {(peek || (result !== status && !result.startsWith(`${status}:`))) ? (
+          <span className="sr-only">{status}</span>
+        ) : null}
         {step.seconds !== undefined ? <span className="step-time">{secondsText(step.seconds)}</span> : null}
       </span>
       <span className="step-result">
@@ -136,7 +143,7 @@ const Call = memo(function Call({ step }: { step: StepItem }) {
   if (!hasBody) return <div className="step step-static" data-status={step.status}>{head}</div>;
   return (
     <details className="step" data-status={step.status}>
-      <summary>{head}</summary>
+      <summary aria-label={name}>{head}</summary>
       <div className="step-body">
         {step.input ? <Panel title="Arguments" text={step.input} /> : null}
         {output ? (
