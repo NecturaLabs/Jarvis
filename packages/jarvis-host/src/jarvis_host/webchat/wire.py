@@ -52,7 +52,11 @@ def clean_compacted(raw: object) -> dict[str, int] | None:
     before, after = _count(raw.get("before")), _count(raw.get("after"))
     if before is None or after is None:
         return None
-    return {"before": before, "after": after}
+    result = {"before": before, "after": after}
+    for flag in ("estimated", "conversation", "trimmed"):
+        if raw.get(flag) is True:
+            result[flag] = True
+    return result
 
 
 def clean_todos(raw: object) -> list[dict[str, str]] | None:

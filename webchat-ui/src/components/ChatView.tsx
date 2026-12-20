@@ -68,6 +68,7 @@ interface ChatViewProps {
   profile: Profile;
   assistantName: string;
   messages: ChatMessage[];
+  onLoadSteps?: (request: string) => Promise<void>;
   chatLoading: boolean;
   refreshingChat: boolean;
   chatViewKey: number;
@@ -205,6 +206,7 @@ export const MessageRow = React.memo(function MessageRow({
   isPlaying,
   isLoadingAudio,
   onTogglePlay,
+  onLoadSteps,
   onDismissNote,
   onOpenLightbox,
   onExpandVisual,
@@ -219,6 +221,7 @@ export const MessageRow = React.memo(function MessageRow({
   isPlaying: boolean;
   isLoadingAudio: boolean;
   onTogglePlay: (turn: number) => void;
+  onLoadSteps?: (request: string) => Promise<void>;
   onDismissNote: (id: string) => void;
   onOpenLightbox: (state: LightboxState) => void;
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
@@ -227,6 +230,7 @@ export const MessageRow = React.memo(function MessageRow({
   /** What this reply's run waits for, while it runs. */
   live?: LiveRun;
 }) {
+  const [loadingSteps, setLoadingSteps] = React.useState(false);
   const copyText = msg.role === "user"
     ? [msg.content, ...(msg.steers ?? []).filter((steer) => steer.taken).map((steer) => steer.text)]
       .filter((part) => part.trim()).join("\n\n")
@@ -344,6 +348,15 @@ export const MessageRow = React.memo(function MessageRow({
   return (
     <li className="min-w-0">
       <span className="sr-only" translate="no">{assistantName}: </span>
+      {msg.deferred_steps && msg.request && onLoadSteps && (
+        <button type="button" className="mb-2 text-sm text-muted-foreground hover:text-foreground" disabled={loadingSteps}
+          onClick={() => {
+            setLoadingSteps(true);
+            void onLoadSteps(msg.request!).finally(() => setLoadingSteps(false));
+          }}>
+          {loadingSteps ? "Loading steps…" : "Show earlier steps"}
+        </button>
+      )}
       <ReplyContent
         content={site ? msg.content.replace(/\n\n\[Open site\]\([^\n]*\) · (private|public) · revision \d+$/, "") : msg.content}
         streaming={msg.streaming}
@@ -442,6 +455,7 @@ export function ChatView({
   onToggleHandsFree,
   onCancelRequest,
   onTogglePlayTurn,
+  onLoadSteps,
   onDismissSystemNote,
   onRunSlashCommand,
   onOpenLightbox,
@@ -1245,6 +1259,7 @@ export function ChatView({
                   isPlaying={msg.turn !== undefined && playingTurn === msg.turn}
                   isLoadingAudio={msg.turn !== undefined && loadingTurn === msg.turn}
                   onTogglePlay={onTogglePlayTurn}
+                  onLoadSteps={onLoadSteps}
                   onDismissNote={onDismissSystemNote}
                   onOpenLightbox={onOpenLightbox}
                   onExpandVisual={onExpandVisual}

@@ -55,6 +55,7 @@ class ContextUse:
     memory_budget: int
     turns: int
     summarized: bool
+    estimated: bool = False
 
 
 type Outcome = Literal["completed", "stopped", "failed"]  # how a request ended

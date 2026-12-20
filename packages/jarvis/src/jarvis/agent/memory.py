@@ -223,13 +223,38 @@ class AgentMemory(AgentBase):
             label = "User" if self._registry.web_root else "Owner"
             transcript.append(f"{label}: {request['content']}\nAssistant: {reply['content']}")
         try:
-            return self._summary_call(
-                SUMMARY_PROMPT.format(words=SUMMARY_TOKENS * 2 // 3),
-                "\n\n".join(transcript),
-                tokens=SUMMARY_TOKENS,
-            )
+            return self._summary_pieces(transcript)
         except ModelCancelledError:
             return None  # stopped while it waited for the model's turn: it drops turns instead
+
+    def _summary_pieces(self, transcript: list[str]) -> str | None:
+        text = "\n\n".join(transcript)
+        room = max(1, int(self._limits.context_tokens / self._ratio) - 2 * SUMMARY_TOKENS - 600)
+        if self._registry.web_root and room < SUMMARY_TOKENS:
+            return None
+        pieces = [text]
+        if self._registry.web_root:
+            pieces = _summary_chunks(transcript, room * 2)
+        summary = ""
+        for chunk in pieces:
+            piece = chunk
+            prefix = f"Previous summary:\n{summary}\n\n" if summary else ""
+            if self._registry.web_root:
+                piece = (
+                    '<data origin="memory">'
+                    + (prefix + piece).replace("<", "&lt;").replace(">", "&gt;")
+                    + "</data>"
+                )
+                prefix = ""
+            result = self._summary_call(
+                SUMMARY_PROMPT.format(words=SUMMARY_TOKENS * 2 // 3),
+                prefix + piece,
+                tokens=SUMMARY_TOKENS,
+            )
+            if not result:
+                return None
+            summary = result
+        return summary or None
 
     def _summary_timeout(self) -> float:
         request = current_request()
@@ -267,6 +292,8 @@ class AgentMemory(AgentBase):
             return None
         summary = message_text(message).strip()
         if message.get("finish_reason") == "length":
+            if self._registry.web_root:
+                return None
             summary = whole_sentences(summary)  # the cap cut it: keep what it finished saying
         return summary or None
 
@@ -381,24 +408,29 @@ class AgentMemory(AgentBase):
         if shed:
             self._audit.record("memory_work_shed", turns=shed, tokens=memory.cost())
             done.append(f"left out the tool calls and results of {_requests(shed, 'the oldest')}")
+        trimmed = True
         if memory.over_budget():
             if self.compact():
+                trimmed = False
                 done.append("summarized the oldest requests")
             if memory.over_budget():  # no summary, or one that left too little room
+                trimmed = True
                 summarized = bool(memory.summary)
                 dropped = memory.drop_to_fit()
                 self._audit.record("memory_trimmed", turns=dropped)
                 done.append(f"forgot {_requests(dropped, 'the oldest')}" if dropped else "")
                 if summarized and not memory.summary:
                     done.append("forgot the summary of older requests")
-        self._settle_fit(before, done, hooks)
+        self._settle_fit(before, done, hooks, trimmed=trimmed)
 
-    def _settle_fit(self, before: int, done: list[str], hooks: Hooks) -> None:
+    def _settle_fit(
+        self, before: int, done: list[str], hooks: Hooks, *, trimmed: bool = False
+    ) -> None:
         """Save what condensing changed and tell the owner how, once something was done."""
         if not done:
             return
         self._save_memory()
-        self._condensed(before, [what for what in done if what], hooks)
+        self._condensed(before, [what for what in done if what], hooks, trimmed=trimmed)
 
     def _read_cost(self) -> int:
         """Return what this side's next request reads of the conversation: its view when shared."""
@@ -435,7 +467,7 @@ class AgentMemory(AgentBase):
         self._audit.record("memory_summarized", turns=len(folded), view=shared.channel)
         done.append("summarized the oldest requests")
 
-    def _condensed(self, before: int, done: list[str], hooks: Hooks) -> None:
+    def _condensed(self, before: int, done: list[str], hooks: Hooks, *, trimmed: bool) -> None:
         """Tell the owner in one line how the conversation was condensed, and show what is left.
 
         The context meter shows the last model call's figure until the next call; once the
@@ -446,6 +478,16 @@ class AgentMemory(AgentBase):
         if after >= before or not done:
             return
         self._last_used = 0
+        if self._registry.web_root and hooks.compacted is not None:
+            hooks.compacted(
+                {
+                    "before": round((self._fixed + before) * self._ratio),
+                    "after": self.context_use().used,
+                    "estimated": True,
+                    "conversation": True,
+                    "trimmed": trimmed,
+                }
+            )
         hooks.condensed(
             f"Condensed the conversation to make room: {' and '.join(done)} "
             f"({before:,} to {after:,} tokens)."
@@ -561,3 +603,29 @@ class AgentMemory(AgentBase):
         if any(t is kept for t in self._memory.turns):
             self._memory.turns = [t for t in self._memory.turns if t is not kept]
             self._save_memory()
+
+
+def _summary_chunks(turns: list[str], limit: int) -> list[str]:
+    """Prefer whole turns. Account for escaping when splitting one oversized turn."""
+    chunks: list[str] = []
+    part = ""
+    size = 0
+    for turn in turns:
+        cost = len(turn) + 3 * (turn.count("<") + turn.count(">"))
+        if size and cost + size + 2 > limit:
+            chunks.append(part)
+            part, size = "", 0
+        if cost > limit:
+            for ch in turn:
+                width = 4 if ch in "<>" else 1
+                if size + width > limit:
+                    chunks.append(part)
+                    part, size = "", 0
+                part += ch
+                size += width
+        else:
+            part += ("\n\n" if part else "") + turn
+            size += cost + 2
+    if part:
+        chunks.append(part)
+    return chunks

@@ -19,7 +19,7 @@ work, cleans up its own partial changes as needed and follows your latest direct
    For Google, pass the email address in place of the ID.
    They must sign in to the web chat once and accept the terms.
 3. Optionally give them a tier (T1 is the default): `jarvisctl webchat tier --state-dir … T2 <id>`, or
-   open **Usage** in the sidebar.
+   open **Usage** in the top navigation as an owner.
 4. [Build the site](playbook/testers.md#publish-a-cli-build) with the public page and gateway origins.
 
 ## What the tester does
@@ -141,7 +141,9 @@ unknown delivery or a rate limit.
 
 Between requests, use `/compact` to summarize earlier turns in the same session.
 Jarvis keeps the latest exchange intact and saves the summary for `/resume`.
-If it cannot produce a summary, your conversation stays unchanged.
+Wait for the current request to finish. Jarvis skips small exchanges and
+declines another compaction on the same history. A failed, incomplete or
+longer summary leaves your conversation unchanged.
 Use `/context` to see the current token estimate.
 
 The footer keeps `CTX` visible during a turn once context usage is available.

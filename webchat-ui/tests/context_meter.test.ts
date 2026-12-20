@@ -152,3 +152,8 @@ describe("the context an opened chat shows", () => {
     expect(openedContext({ messages: words }, undefined)).toBeNull();
   });
 });
+
+test("a restored estimate keeps the number of turns still in context", () => {
+  const chat = {messages: Array(10).fill({role:"user",content:"example"}), context: {used:500,window:8000,estimated:true,turns:2}};
+  expect(openedContext(chat,8000)).toEqual(chat.context);
+});

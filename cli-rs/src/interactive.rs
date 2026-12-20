@@ -865,7 +865,11 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             .map(String::from)
     {
         rt.conv.meta["timings"][uid] = json!(timing);
-        rt.conv.save(&rt.p)?;
+        if let Err(error) = rt.conv.save(&rt.p) {
+            ui.notice(format!(
+                "Reply saved, but timing could not be updated. {error}"
+            ));
+        }
     }
     ui.emit(event);
     if !files.is_empty()
@@ -939,9 +943,12 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             ui.notice("Nothing to compact. The latest exchange stays intact.");
         }
         "/compact" => {
-            rt.compact(&cancel)?;
-            ui.status(rt, false);
-            ui.notice("Earlier turns summarized.");
+            if rt.compact(&cancel)? {
+                ui.status(rt, false);
+                ui.notice("Earlier turns summarized.");
+            } else {
+                ui.notice("There is too little older context to save space by compacting.");
+            }
         }
         "/sources" => {
             let names: Vec<_> = (1..=rt.sources.len()).map(|n| format!("S{n}")).collect();
@@ -1029,6 +1036,12 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                     .iter()
                     .find(|m| m["id"] == name)
                     .is_some_and(|m| m["vision"] == true);
+                rt.context = models
+                    .iter()
+                    .find(|m| m["id"] == name)
+                    .and_then(|m| m["context_length"].as_u64())
+                    .unwrap_or(49152)
+                    .clamp(1024, 1048576) as usize;
                 rt.selected = Some(name.clone());
                 rt.model = name;
                 ui.send_status(rt, false, StatusUpdate::ModelSelected);

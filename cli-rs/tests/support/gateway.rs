@@ -77,7 +77,9 @@ pub fn serve_with(
                         calls.push(request);
                         continue;
                     }
-                    let finish = if msg["tool_calls"].is_array() {
+                    let finish = if msg["cut"] == true {
+                        "length"
+                    } else if msg["tool_calls"].is_array() {
                         "tool_calls"
                     } else {
                         "stop"

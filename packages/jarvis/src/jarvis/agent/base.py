@@ -412,7 +412,8 @@ class AgentBase:
         """Return how full the model's context is."""
         memory = self._memory.cost()
         return ContextUse(
-            used=self._last_used or self._fixed + memory,
+            used=self._last_used or round((self._fixed + memory) * self._ratio),
+            estimated=not self._last_used,
             window=self._limits.context_tokens,
             fixed=self._fixed,
             memory=memory,

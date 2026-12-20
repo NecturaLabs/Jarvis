@@ -40,7 +40,7 @@ export function readContext(event: StreamEvent): ContextFigure | null {
 /** What an opened chat holds for the meter: its words, and the figure its last request measured. */
 export interface OpenedChat {
   messages: { role: string; content: string }[];
-  context?: { used: number; window: number };
+  context?: { used: number; window: number; estimated?: boolean; turns?: number };
 }
 
 /**
@@ -55,7 +55,7 @@ export function openedContext(chat: OpenedChat | null, windowSize?: number): Con
   const turns = Math.floor(messages.length / 2);
   const measured = chat?.context;
   if (measured && whole(measured.used) && whole(measured.window) && measured.window > 0) {
-    return { used: Math.min(windowSize, measured.used), window: windowSize, turns, estimated: false };
+    return { used: Math.min(windowSize, measured.used), window: windowSize, turns: measured.turns ?? turns, estimated: measured.estimated === true };
   }
   const chars = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
   const used = Math.min(windowSize, Math.round(chars / 3.8) + 600);

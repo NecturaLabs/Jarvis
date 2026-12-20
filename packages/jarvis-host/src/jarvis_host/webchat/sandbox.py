@@ -476,6 +476,8 @@ def clean_stats(raw: object) -> dict[str, object]:
             turns = ctx.get("turns")
             if type(turns) is int and turns >= 0:
                 entry["turns"] = turns
+            if ctx.get("estimated") is True:
+                entry["estimated"] = True
             clean["context"] = entry
     _work_stats(clean, raw)
     return clean

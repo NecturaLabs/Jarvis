@@ -108,7 +108,7 @@ import {
   type RunEnd,
   type SteerAnswer,
 } from "@/lib/queueView";
-import { endingOf } from "@/lib/stoppedTurn";
+import { endingOf, stoppedText } from "@/lib/stoppedTurn";
 import type {
   AccessData,
   AccessibilityPrefs,
@@ -141,7 +141,7 @@ import type {
   WorkspaceFileData,
 } from "@/types";
 
-const MAX_CACHE_CHATS = 20;
+const MAX_CACHE_CHATS = 5;
 
 /** The server's answer to following a chat that has no run going on. */
 const NO_RUN = /^No run is going on/u;
@@ -212,6 +212,8 @@ function toChatMessages(
     todos: m.role === "assistant" && Array.isArray(m.todos) && m.todos.length ? normalizeTodos(m.todos) : undefined,
     sent: m.role === "user" && typeof m.sent === "number" && Number.isSafeInteger(m.sent) && m.sent > 0 ? m.sent : undefined,
     turn: m.role === "assistant" ? turn++ : undefined,
+    request: m.request,
+    deferred_steps: m.deferred_steps,
     stopped: m.role === "assistant" && m.stopped === true ? true : undefined,
   }));
 }
@@ -779,6 +781,12 @@ export function App() {
     if (!chat?.id) return;
     const map = chatCacheRef.current;
     map.delete(chat.id);
+    // Avoid retaining entire tool logs from long chats after navigation.
+    let size = 0;
+    for (const message of chat.messages) {
+      size += message.content.length + (message.steps ? JSON.stringify(message.steps).length : 0);
+      if (size > 500_000) return;
+    }
     map.set(chat.id, {
       ...chat,
       title: chat.title || "",
@@ -876,6 +884,22 @@ export function App() {
       apiFetch(path, body, () => connectRef.current(), signal),
     [],
   );
+
+  const loadSteps = React.useCallback(async (request: string) => {
+    const chat = activeChatIdRef.current;
+    const view = chatViewTokenRef.current;
+    const epoch = sessionEpochRef.current;
+    if (!chat) return;
+    const current = () => view === chatViewTokenRef.current && epoch === sessionEpochRef.current && activeChatIdRef.current === chat;
+    try {
+      const data = await (await api(`/api/chat?chat=${encodeURIComponent(chat)}&activity=${encodeURIComponent(request)}`)).json();
+      if (current() && Array.isArray(data.steps)) {
+        setMessages(prev => prev.map(m => m.request === request ? { ...m, steps: data.steps, deferred_steps: false } : m));
+      }
+    } catch (error) {
+      if (current() && !(error instanceof SessionEndedError)) setErrorText("Could not load earlier steps.");
+    }
+  }, [api]);
 
   const updateChatTitle = React.useCallback((id: string, title: string) => {
     const cached = chatCacheRef.current.get(id);
@@ -1165,7 +1189,7 @@ export function App() {
       if (cached) renderLoadedChat(cached);
       try {
         const chat = (await (
-          await api(`/api/chat?chat=${encodeURIComponent(id)}`)
+          await api(`/api/chat?paged=1&chat=${encodeURIComponent(id)}`)
         ).json()) as ChatDetail;
         if (epoch !== sessionEpochRef.current || viewToken !== chatViewTokenRef.current) return;
         cacheChat(chat);
@@ -1199,7 +1223,7 @@ export function App() {
     try {
       const requestedChat = currentUrlChatId();
       const initPath = requestedChat
-        ? `/api/me?init=1&chat=${encodeURIComponent(requestedChat)}`
+        ? `/api/me?init=1&paged=1&chat=${encodeURIComponent(requestedChat)}`
         : "/api/me?init=1";
       const next = await loadInitialProfile(() => call(initPath));
       if (next.status) applyServiceStatus(next.status, next);
@@ -2108,13 +2132,14 @@ export function App() {
       const abort = new AbortController();
       playAbortRef.current = abort;
       try {
-        const reply = messagesRef.current.filter((m) => m.role === "assistant")[turn]?.content ?? "";
+        const selected = messagesRef.current.find(m => m.role === "assistant" && m.turn === turn);
+        const reply = selected?.content ?? "";
         const cacheKey = keptAudioKey(targetChat, turn, reply);
         let kept: Blob | null = (cacheKey && keptAudioRef.current.get(cacheKey)) || null;
         if (!kept) {
           const audio = (await playsOpus()) ? { audio: "opus" } : {};
           await streamReplyAudio(
-            () => api("/api/speak", { chat: targetChat, turn, stream: true, ...audio }, abort.signal),
+            () => api("/api/speak", { chat: targetChat, turn, request: selected?.request, stream: true, ...audio }, abort.signal),
             (data, whole, mime) => {
               if (whole) kept = new Blob([Uint8Array.from(window.atob(data), (c) => c.charCodeAt(0))], { type: mime });
               else player.enqueueBase64(data);
@@ -2389,7 +2414,7 @@ export function App() {
   /** Read the open chat's queue (and the run it may have started) from the server again. */
   const syncQueue = React.useCallback(async (chat: string) => {
     try {
-      const detail = (await (await api(`/api/chat?chat=${encodeURIComponent(chat)}`)).json()) as ChatDetail;
+      const detail = (await (await api(`/api/chat?paged=1&chat=${encodeURIComponent(chat)}`)).json()) as ChatDetail;
       applyQueue(chat, readQueue(detail.queue));
       if (detail.running && !driverRef.current && activeChatIdRef.current === chat) void attachRunRef.current(detail);
     } catch (err) {
@@ -2657,6 +2682,8 @@ export function App() {
     syncLive();
 
     let startedChat = priorChat;
+    let followedRequest = attach ? attach.request || undefined : reqId;
+    let recovered = false;
     let firstTurnPersisted = false;
     let sawOperations = false;
     let startedTitle = activeChatTitle;
@@ -2796,6 +2823,7 @@ export function App() {
             chat: priorChat ?? null,
             message: trimmed,
             request: reqId,
+            announce: true,
             clip: sentClip,
             effort,
             ...(wantStreamSpeak ? { speak: true, ...(opus ? { audio: "opus" } : {}) } : {}),
@@ -2804,10 +2832,13 @@ export function App() {
 
       const handleEvent = (event: StreamEvent) => {
         if (!sameSession()) return;
+        if (event.recovered) recovered = true;
         run = reduceRun(run, event, Date.now());
         if (event.type === "run" && typeof event.started_at === "number") {
+          if (event.chat) startedChat = event.chat;
+          if (event.title) startedTitle = event.title;
           startedAtMs = event.started_at * 1000;
-          if (event.request) requestIdRef.current = event.request;
+          if (event.request) requestIdRef.current = followedRequest = event.request;
           if (event.chat) setRunInfo({ chat: event.chat, title: event.title ?? "", started_at: event.started_at });
         }
         syncLive();
@@ -2822,13 +2853,13 @@ export function App() {
         } else if (event.type === "queued") {
           setStatusText(waitingLine(run.queuedPlace ?? 1));
         } else if (event.type === "compacted" && typeof event.before === "number" && typeof event.after === "number") {
-          const note = compactionNote(event.before, event.after);
+          const note = compactionNote(event.before, event.after, event);
           if (isSameView()) {
             setMessages((prev) => prev.map((m) => m.id === asstMsgId ? { ...m, steps: addNote(m.steps ?? [], note) } : m));
           }
         } else if (event.type === "resumed") {
           if (isSameView()) {
-            setMessages((prev) => prev.map((m) => m.id === asstMsgId ? { ...m, steps: addNote(m.steps ?? [], resumedNote()) } : m));
+            setMessages((prev) => prev.map((m) => m.id === asstMsgId ? { ...m, steps: addNote((m.steps ?? []).map(step => step.status === "running" ? { ...step, status: "unconfirmed" as const } : step), resumedNote()) } : m));
           }
         } else if (event.type === "todos") {
           const todos = run.todos;
@@ -2895,14 +2926,14 @@ export function App() {
         } else if (event.type === "done" && typeof event.text === "string") {
           const finalText = event.text;
           doneText = finalText;
-          const resolvedTurn = typeof event.turn === "number" ? event.turn : priorAssistantCount;
+          const resolvedTurn = priorAssistantCount;
           doneTurn = resolvedTurn;
           if (streamPlayer?.isPlaying) setPlayingTurn(resolvedTurn);
           setLastTimings(event.timings || null);
           if (startedChat && sameSession()) {
             const id = startedChat;
             firstTurnPersisted = true;
-            setChats((prev) => settleChatRow(prev, id, true));
+            setChats((prev) => settleChatRow(prev, id, true, recovered ? startedTitle || "New chat" : undefined));
             // An effort chosen while the reply ran is this chat's now, saved or not before it.
             if (isSameView() && effortRef.current !== effort) keepEffort(id, effortRef.current);
             // Invalidate or refresh cache for this chat so returning never flashes stale turns
@@ -2923,6 +2954,7 @@ export function App() {
                         streaming: false,
                         steps: m.steps && settleOperations(m.steps),
                         turn: resolvedTurn,
+                        request: event.request ?? followedRequest,
                         timings: event.timings,
                         site: event.site,
                         replyImages: Array.isArray(event.reply_images) ? event.reply_images : undefined,
@@ -2932,7 +2964,7 @@ export function App() {
               );
               moveMeter.cancel();
               if (event.context?.window) {
-                setContextState({ ...event.context, estimated: false });
+                setContextState({ ...event.context, estimated: event.context.estimated === true });
               }
             }
           });
@@ -2945,11 +2977,12 @@ export function App() {
           outcome = "Reply stopped.";
           end = "stopped";
           stoppedSaved = event.saved === true;
+          streamBuf = stoppedText(streamBuf, event);
           // A stopped turn the server saved is part of the chat now, as a finished one would be.
           if (stoppedSaved && startedChat && sameSession()) {
             const id = startedChat;
             firstTurnPersisted = true;
-            setChats((prev) => settleChatRow(prev, id, true));
+            setChats((prev) => settleChatRow(prev, id, true, recovered ? startedTitle || "New chat" : undefined));
             chatCacheRef.current.delete(id);
             if (!priorChat) void pollChatTitle(id);
             // As after `done`: a reload opens the chat the stopped turn was saved in.
@@ -2966,10 +2999,11 @@ export function App() {
       };
 
       const stream = streamRun(res, {
+        request: followedRequest,
         follow: (after) => {
           const chat = startedChat;
           if (!chat) throw new Error("The connection ended before Jarvis finished. Try again.");
-          return api("/api/run/follow", { chat, after }, driver.abort.signal);
+          return api("/api/run/follow", { chat, after, request: followedRequest }, driver.abort.signal);
         },
         onEvent: handleEvent,
         onLink: (link) => {
@@ -3048,7 +3082,7 @@ export function App() {
                       content: kept ? streamBuf : streamBuf || "Reply couldn’t finish.",
                       streaming: false,
                       steps: m.steps && settleOperations(m.steps, kept),
-                      ...(kept ? { stopped: true, turn: priorAssistantCount } : {}),
+                      ...(kept ? { stopped: true, turn: priorAssistantCount, request: followedRequest } : {}),
                     }
                   : m,
               ),
@@ -3063,7 +3097,7 @@ export function App() {
             // queue started is first in the paused queue again instead, also when a reload follows it.
             if (attach.words && end === "error" && !attach.queued) {
               const { chat, words } = attach;
-              void api(`/api/chat?chat=${encodeURIComponent(chat)}`)
+              void api(`/api/chat?paged=1&chat=${encodeURIComponent(chat)}`)
                 .then(async (res) => readQueue(((await res.json()) as ChatDetail).queue))
                 .catch(() => EMPTY_QUEUE)
                 .then((queue) => {
@@ -3111,7 +3145,9 @@ export function App() {
         }
       }
 
-      if (endedChat && sameSession()) {
+      if (recovered && !followsOn && endedChat && isSameView()) {
+        await openChat(endedChat, false);
+      } else if (endedChat && sameSession()) {
         if (followsOn) {
           // The server starts the chat's next message by itself: read that run as one that waited for this reply.
           const next = waiting.items[0]?.text ?? unreadSteers[0] ?? "";
@@ -3475,7 +3511,6 @@ export function App() {
           setDeleteError("");
           setDeleteDialog({ ids, title });
         }}
-        whitelistActive={activeView === "whitelist"}
         usageActive={activeView === "usage"}
         onOpenUsage={() => {
           closeDrawer();
@@ -3485,7 +3520,6 @@ export function App() {
         onOpenInstall={showInstaller ? () => changeView("install") : undefined}
         onOpenSettings={() => void openSettings()}
         onOpenConnections={() => void openConnections()}
-        onOpenWhitelist={() => changeView("whitelist")}
         onOpenAccessibility={() => {
           setDrawerOpen(false);
           setA11yOpen(true);
@@ -3537,6 +3571,7 @@ export function App() {
               profile={profile}
               assistantName={assistantName}
               messages={messages}
+              onLoadSteps={loadSteps}
               chatLoading={chatLoading && !cachedView}
               refreshingChat={chatLoading}
               chatViewKey={chatViewTokenRef.current}

@@ -3796,3 +3796,18 @@ def test_workspace_browser_upload_preserves_document_bytes_and_refuses_overwrite
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_speech_uses_request_after_the_oldest_turn_is_evicted(site: tuple[Server, str]) -> None:
+    server, origin = site
+    _consent(origin)
+    chats = Chats(server.site.root / "profiles" / "local" / "chat.sqlite3")
+    chat = "c" * 32
+    for i in range(101):
+        chats.add(chat, "title", "question", f"answer {i}", i + 1, request=f"{i:032x}")
+    for i, status in ((99, 200), (0, 404)):
+        body = json.dumps({"chat": chat, "turn": 99, "request": f"{i:032x}"}).encode()
+        code, _, audio = _call(origin, "POST", "/api/speak", body)
+        assert code == status
+        if code == 200:
+            assert audio.endswith(b"|answer 99")

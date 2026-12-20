@@ -104,3 +104,11 @@ describe("a run of hundreds of steps is not cut", () => {
     expect(steps.at(-1)!.step_id).toBe(2105);
   });
 });
+
+test("remember tool calls count as steps alongside synthetic notes", () => {
+  const rows = calls(RECENT_STEPS + GROUP_STEPS);
+  rows[0] = { ...call(1), action: "note", name: "Remember" };
+  rows.unshift({ ...resumedNote(), step_id: -1 });
+  expect(foldCalls(rows).groups).toHaveLength(1);
+  expect(groupLabel(foldCalls(rows).groups[0]!, 1).title).toBe("39 earlier steps");
+});

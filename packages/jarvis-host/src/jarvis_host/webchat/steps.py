@@ -680,10 +680,59 @@ class StepTrace:
     rows: dict[int, StepRow] = field(default_factory=dict)
     size: int = 0
 
+    offset: int = 0
+
+    def compactions(self, send: Callable[..., None]) -> Callable[[dict[str, int]], None]:
+        """Record the same compaction a live subscriber receives."""
+
+        def relay(info: dict[str, int]) -> None:
+            self.observe({"type": "compacted", **info})
+            send("compacted", **info)
+
+        return relay
+
+    def resumed_step(self, raw: dict[str, object]) -> dict[str, object]:
+        """Keep a new worker's local step numbers distinct from earlier attempts."""
+        step = raw.get("step_id")
+        if self.offset and type(step) is int:
+            return {**raw, "step_id": step + self.offset}
+        return raw
+
+    def _note(self, raw: dict[str, object]) -> None:
+        label = "Resumed after a restart"
+        if raw["type"] == "compacted":
+            before, after = raw.get("before"), raw.get("after")
+            if type(before) is not int or type(after) is not int:
+                return
+            verb = "Trimmed" if raw.get("trimmed") else "Compacted"
+            what = (
+                " conversation"
+                if raw.get("conversation")
+                else " work"
+                if raw.get("estimated")
+                else ""
+            )
+            label = f"{verb}{what} {before:,} to {after:,} tokens"
+        else:
+            self.offset = max((key for key in self.rows if key > 0), default=0)
+            for row in self.rows.values():
+                if row["status"] == "running":
+                    row["status"] = "unconfirmed"
+        index = -len(self.rows) - 1
+        self.rows[index] = StepRow(step_id=index, action="note", label=label, status="done")
+        self.size += _weight(self.rows[index])
+        return
+
     def observe(self, raw: dict[str, object]) -> None:
         """Retain only checked fields; an outcome or a result is written once."""
         kind = raw.get("kind")
         step_id = raw.get("step_id")
+        if raw.get("type") in {"compacted", "resumed"}:
+            self._note(raw)
+            return
+        self._operation(raw, kind, step_id)
+
+    def _operation(self, raw: dict[str, object], kind: object, step_id: object) -> None:
         old = self.rows.get(step_id) if type(step_id) is int else None
         before = _weight(old) if old is not None else 0
         if kind == "tool":
@@ -713,7 +762,7 @@ class StepTrace:
 
     def acted(self) -> bool:
         """Whether a step other than a thought was shown: the request did some work."""
-        return any(row["action"] != "thought" for row in self.rows.values())
+        return any(row["action"] != "thought" and row["step_id"] > 0 for row in self.rows.values())
 
     def saved(self) -> str:
         """Save confirmed outcomes, label unfinished attempts honestly, and stay within bounds.
@@ -765,6 +814,16 @@ def _lighten(rows: Sequence[Mapping[str, object]], limit: int) -> int:
     return total
 
 
+def _saved_note(entry: Mapping[str, object]) -> bool:
+    key = entry.get("step_id")
+    return (
+        entry.get("action") == "note"
+        and type(key) is int
+        and key < 0
+        and isinstance(entry.get("label"), str)
+    )
+
+
 def read_trace(value: str) -> list[StepRow]:
     """Read a bounded history snapshot; malformed data must not break chat loading."""
     if len(value) > _MAX_SAVED:
@@ -775,11 +834,25 @@ def read_trace(value: str) -> list[StepRow]:
         return []
     if not isinstance(rows, list):
         return []
+    return _read_rows(rows)
+
+
+def _read_rows(rows: list[object]) -> list[StepRow]:
     result: list[StepRow] = []
     for raw in rows[:MAX_STEPS]:
         entry = obj(raw)
         status, action = entry.get("status"), entry.get("action")
         if not isinstance(status, str) or not isinstance(action, str) or status not in _OUTCOMES:
+            continue
+        if _saved_note(entry):
+            result.append(
+                StepRow(
+                    step_id=-len(result) - 1,
+                    action="note",
+                    label=shown(str(entry["label"]), 100),
+                    status="done",
+                )
+            )
             continue
         if action == "thought":
             if row := _thought_row(entry):

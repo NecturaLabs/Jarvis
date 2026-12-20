@@ -261,7 +261,12 @@ def _stats(agent: Agent) -> dict[str, object]:
         stats["tps"] = round(rate, 1)
     ctx = agent.context_use()
     if ctx.window > 0:
-        stats["context"] = {"used": ctx.used, "window": ctx.window, "turns": ctx.turns}
+        stats["context"] = {
+            "used": ctx.used,
+            "window": ctx.window,
+            "turns": ctx.turns,
+            "estimated": ctx.estimated,
+        }
     return stats
 
 
@@ -1004,7 +1009,7 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
         if proof.record.intent:
             stats["intent"] = proof.record.intent
     if remembered is not None:
-        _keep_newest(agent, restored[0], remembered, had_summary=restored[1])
+        _keep_newest(agent, restored[0], remembered, prior=summary if restored[1] else None)
     finished = proof.finish(web_reply(reply))
     if (
         remembered is not None
@@ -1108,7 +1113,7 @@ def _keep_newest(
     before: list[Turn],
     remembered: dict[str, object],
     *,
-    had_summary: bool = False,
+    prior: dict[str, object] | None = None,
 ) -> None:
     """Put the turn this request added and any updated summary into `remembered`."""
     newest = agent.memory.turns[-1] if agent.memory.turns else None
@@ -1118,11 +1123,37 @@ def _keep_newest(
         and (kept := snapshot_turn(newest)) is not None
     ):
         remembered["memory"] = kept
-    folded = sum(1 for old in before if not any(old is kept for kept in agent.memory.turns))
-    if (
-        kept_summary := snapshot_summary(agent.memory, folded, had_summary=had_summary)
-    ) is not None:
-        remembered["summary"] = kept_summary
+    memory = agent.memory
+    removed = next(
+        (i for i, old in enumerate(before) if any(old is t for t in memory.turns)), len(before)
+    )
+    if not removed:
+        return
+    covered = next(
+        (
+            i
+            for i, old in enumerate(before[:removed], 1)
+            if old is memory.folded_through and memory.summary
+        ),
+        0,
+    )
+    if covered == removed:
+        if (snapshot := snapshot_summary(memory, covered)) is not None:
+            remembered["summary"] = snapshot
+            return
+        covered = 0
+    # Failed summaries and overflow trims still need a durable, explicitly lossy
+    # record. Never claim the previous summary alone covers the missing exchanges.
+    previous = memory.summary if covered else str((prior or {}).get("summary", ""))
+    missing = before[covered:removed]
+    size = min(512, 5400 // len(missing))
+    excerpts = [f"Request: {t.request[:size]}\nReply: {t.reply[:size]}" for t in missing]
+    remembered["summary"] = {
+        "summary": "\n".join([previous[-3000:], "Earlier exchanges (excerpts only):", *excerpts]),
+        "folded": removed,
+        "private": True,
+        "outside": True,
+    }
 
 
 def main() -> None:

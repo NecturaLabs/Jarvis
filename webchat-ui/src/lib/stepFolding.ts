@@ -1,4 +1,4 @@
-import { NOTE_ACTION } from "@/lib/operationActivity";
+import { isActivityNote } from "@/lib/operationActivity";
 import type { StepItem } from "@/types";
 
 /** How many of the newest steps stay in view, each on its own line. */
@@ -12,7 +12,7 @@ export interface StepGroup {
   steps: StepItem[];
 }
 
-const isStep = (row: StepItem) => row.action !== NOTE_ACTION;
+const isStep = (row: StepItem) => !isActivityNote(row);
 
 /**
  * Split a log's calls into folded groups of older steps and the newest ones in view. A group is

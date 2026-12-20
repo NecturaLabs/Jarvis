@@ -125,3 +125,10 @@ describe("the title a chat has before the server names it", () => {
     expect(provisionalTitle("")).toBe("New chat");
   });
 });
+
+
+test("a saved reply recovered before started creates its missing chat row only once", () => {
+  const recovered = settleChatRow([], "new", true, "Recovered");
+  expect(recovered).toEqual([{ id: "new", title: "Recovered" }]);
+  expect(settleChatRow(recovered, "new", true, "Later")).toBe(recovered);
+});

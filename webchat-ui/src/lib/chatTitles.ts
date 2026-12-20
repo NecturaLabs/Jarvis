@@ -35,7 +35,11 @@ export function settleChatRow(
   chats: ChatListItem[],
   id: string,
   persisted: boolean,
+  recoveredTitle?: string,
 ): ChatListItem[] {
+  if (persisted && recoveredTitle && !chats.some(chat => chat.id === id)) {
+    return [{ id, title: recoveredTitle }, ...chats].slice(0, 100);
+  }
   const optimistic = chats.findIndex((chat) => chat.id === id && chat.unsaved);
   if (optimistic < 0) return chats;
   if (!persisted) return chats.filter((_, index) => index !== optimistic);

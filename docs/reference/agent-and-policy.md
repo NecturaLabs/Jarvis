@@ -77,6 +77,10 @@ and a notice that some text was cleared. The shortened result fits in 400
 characters. Outside text stays in its data wrapper. Status notes follow it.
 The separate summary call receives the same kind of excerpt with a larger
 budget. These cuts affect the model’s working context only.
+A Web run stops asking for work summaries after a failure. It trims older
+results as needed. Cross-turn summaries track the last exchange actually
+included. When a trim removes other turns, Web keeps bounded excerpts and
+marks them as outside and private.
 
 ### `agent/usage.py`
 

@@ -6,6 +6,8 @@ import {
   Brain,
   FolderOpen,
   Globe,
+  Gauge,
+  ShieldCheck,
   Menu,
   MessageSquare,
   Plus,
@@ -46,10 +48,24 @@ export function Header({
 }: HeaderProps) {
   const [showTitle, setShowTitle] = React.useState(false);
 
+  const owner = profile.owner && !profile.local;
+  const ownerPage = owner && (activeView === "whitelist" || activeView === "usage");
+  const ownerTabs = owner && (
+    <>
+      <TabsTrigger value="whitelist" title="Whitelist">
+        <ShieldCheck aria-hidden="true" />
+        <span>Whitelist</span>
+      </TabsTrigger>
+      <TabsTrigger value="usage" title="Account limits">
+        <Gauge aria-hidden="true" />
+        <span>Usage</span>
+      </TabsTrigger>
+    </>
+  );
   const showTitleInBar = (activeView === "chat" && hasConversation)
-    || activeView === "whitelist" || activeView === "usage" || activeView === "install";
+    || (!owner && activeView === "usage") || activeView === "install";
   return (
-    <header data-title={showTitleInBar || undefined} className="app-header flex min-h-12 items-center justify-between gap-2 border-b border-border bg-surface/95 px-2.5 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1 backdrop-blur-md md:grid md:min-h-13 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center md:gap-2 md:bg-surface md:px-3 md:py-1.5 md:backdrop-blur-none lg:gap-3 lg:px-4">
+    <header data-owner={owner || undefined} data-owner-page={ownerPage || undefined} data-title={showTitleInBar || undefined} className="app-header flex min-h-12 items-center justify-between gap-2 border-b border-border bg-surface/95 px-2.5 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1 backdrop-blur-md md:grid md:min-h-13 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center md:gap-2 md:bg-surface md:px-3 md:py-1.5 md:backdrop-blur-none lg:gap-3 lg:px-4">
       {/* Left: menu button (mobile + tablet < lg) + active view/chat title */}
       <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
         <Button
@@ -65,7 +81,7 @@ export function Header({
 
         <h1 className={cn(
           "min-w-0 truncate font-display text-base font-semibold leading-tight tracking-[-0.015em] text-foreground",
-          !showTitleInBar && "md:sr-only",
+          ownerPage ? "sr-only" : !showTitleInBar && "md:sr-only",
         )}>
           {activeView === "chat" && hasConversation ? (
             <button type="button" dir="auto" title={heading} onClick={() => setShowTitle(true)}
@@ -115,6 +131,7 @@ export function Header({
               <AudioLines className="size-3.5" aria-hidden="true" />
               <span>Speech</span>
             </TabsTrigger>
+            {ownerTabs}
           </TabsList>
         </Tabs>
       </div>
@@ -149,6 +166,12 @@ export function Header({
           </Button>
         ) : null}
       </div>
+      {owner && (
+        <Tabs value={activeView} onValueChange={value => onChangeView(value as ActiveView)}
+          className="mobile-owner-tabs md:hidden">
+          <TabsList aria-label="Owner tools">{ownerTabs}</TabsList>
+        </Tabs>
+      )}
     </header>
   );
 }

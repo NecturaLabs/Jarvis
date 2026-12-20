@@ -395,6 +395,7 @@ impl History {
         if chunk.is_empty() {
             return;
         }
+        self.move_stream_to_end();
         let index = *self.stream.get_or_insert_with(|| {
             self.blocks.push(Block::new(Role::Reply, String::new()));
             self.blocks.len() - 1
@@ -412,7 +413,26 @@ impl History {
         self.blocks.push(block);
     }
 
+    fn move_stream_to_end(&mut self) {
+        if let Some(i) = self.stream
+            && i + 1 < self.blocks.len()
+        {
+            self.blocks[i..].rotate_left(1);
+            let last = self.blocks.len() - 1;
+            self.stream = Some(last);
+            if let Some((block, _)) = &mut self.anchor {
+                if *block == i {
+                    *block = last;
+                } else if *block > i && *block <= last {
+                    *block -= 1;
+                }
+            }
+        }
+    }
     pub fn commit(&mut self, answer: &str, stats: String) {
+        if !answer.is_empty() {
+            self.move_stream_to_end();
+        }
         if let Some(i) = self.stream.take() {
             let b = &mut self.blocks[i];
             b.text = if answer.is_empty() {

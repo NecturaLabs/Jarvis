@@ -11,19 +11,31 @@ import json
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis.memory import Conversation, Turn, saved_turn
+from jarvis.memory import STEERED, Conversation, Turn, saved_turn
 
 if TYPE_CHECKING:
     from jarvis_host.webchat.store import Message
 
-MAX_TURN_MEMORY = 96 * 1024  # characters of one kept turn, as JSON
-MAX_SENT_MEMORY = 384 * 1024  # characters of kept turns one request carries, newest first
+MAX_TURN_MEMORY = 96 * 1024  # bytes of one kept turn, as JSON
+MAX_SENT_MEMORY = 384 * 1024  # bytes of kept turns one request carries, newest first
 MAX_SUMMARY_CHARS = 16 * 1024  # characters of a persisted cross-turn conversation summary
 MAX_FOLDED_TURNS = 10_000
 
 
 def _size(memory: dict[str, Any]) -> int:
-    return len(json.dumps(memory, ensure_ascii=False))
+    return len(json.dumps(memory, ensure_ascii=False).encode())
+
+
+def _marks(kept: dict[str, Any]) -> dict[str, Any]:
+    marks = {
+        key: kept[key]
+        for key in ("outside", "private", "actions", "looked", "uid")
+        if kept.get(key)
+    }
+    for key in ("actions", "looked"):
+        if key in marks:
+            marks[key] = str(marks[key])[:256]
+    return marks
 
 
 def snapshot_turn(turn: Turn) -> dict[str, Any] | None:
@@ -32,7 +44,7 @@ def snapshot_turn(turn: Turn) -> dict[str, Any] | None:
     if _size(kept) <= MAX_TURN_MEMORY:
         return kept
     kept = asdict(replace(turn, work=[]))
-    return kept if _size(kept) <= MAX_TURN_MEMORY else None
+    return kept if _size(kept) <= MAX_TURN_MEMORY else _marks(kept) or None
 
 
 def clean_turn_memory(raw: object) -> dict[str, Any] | None:
@@ -65,24 +77,47 @@ def remembered_turn(user: Message, assistant: Message) -> Turn:
         except TypeError, ValueError, OverflowError:
             pass
         else:
-            return replace(turn, request=user["content"], reply=assistant["content"], at=0.0)
+            prefix = STEERED.replace("owner", "user") + " "
+            additions = [
+                str(m["content"])[len(prefix) :]
+                for m in turn.work
+                if m.get("role") == "user" and str(m.get("content", "")).startswith(prefix)
+            ]
+            words = user["content"]
+            if additions:
+                suffix = "".join("\n\n" + text for text in additions)
+                if words == turn.request + suffix:
+                    words = turn.request
+                else:
+                    turn.work = [
+                        m
+                        for m in turn.work
+                        if not (
+                            m.get("role") == "user" and str(m.get("content", "")).startswith(prefix)
+                        )
+                    ]
+            return replace(turn, request=words, reply=assistant["content"], at=0.0)
     return Turn(user["content"], assistant["content"])
 
 
 def sent_memory(history: list[Message]) -> list[Message]:
     """Return `history` with the newest kept turns that fit `MAX_SENT_MEMORY`, the rest without."""
-    room = MAX_SENT_MEMORY
+    marks = [_marks(m.get("memory") or {}) for m in history]
+    room = MAX_SENT_MEMORY - sum(_size(mark) for mark in marks if mark)
+    overflowed = False
     sent: list[Message] = []
-    for message in reversed(history):
+    for message, mark in zip(reversed(history), reversed(marks), strict=True):
         kept = message.get("memory")
         line = message
         if kept is not None:
-            size = _size(kept)
-            if size <= room:
+            size = _size(kept) - (_size(mark) if mark else 0)
+            if not overflowed and size <= room:
                 room -= size
             else:
-                room = 0  # older turns go without theirs, so a kept turn never skips a newer one
+                overflowed = True
                 line = cast("Message", {k: v for k, v in message.items() if k != "memory"})
+                if mark:
+                    line["memory"] = mark
         sent.append(line)
     sent.reverse()
     return sent

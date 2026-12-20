@@ -92,13 +92,17 @@ where you started. Any chats and files from a separate profile stay separate.
 
 ### Owner whitelist management
 
-Signed-in owners can open the **Whitelist** page from the sidebar or with `/whitelist`.
-Bookmark `?view=whitelist` to return to it. Approve Google emails or Discord IDs and
-filter active and pending accounts. Each row shows the sign-in methods, invitation date,
-first sign-in, last visit and last activity. Review the account before revoking access,
-including when you enter the email for a pending invite.
-A person is listed once however they are let in: a Google email and a Discord ID whose sign-ins
-are linked to one profile, or that share one verified email, are one row showing both IDs.
+Signed-in owners can open **Whitelist** in the top navigation or with `/whitelist`.
+On a phone, look for the shield at the top of the screen. Bookmark `?view=whitelist`
+to return to the page. Choose **Add person** to approve a Google email or Discord ID.
+
+Search by name or ID. Members and pending invites appear in separate groups.
+Open the **⋯** menu beside a person for activity times, approval IDs or access removal.
+To filter the list, refresh it or revoke by Google email, open **List options** beside
+the search field. Check the account in the confirmation before revoking access.
+
+When Google and Discord sign-ins share a profile or a verified email, the person
+appears once. The menu offers a separate copy action for each approval ID.
 Revoking a person removes every approval of theirs and ends all their sessions at once (HTTP 404
 when an email or ID does not match).
 Owner accounts—including secondary providers linked to an owner's profile—can only be changed from
@@ -113,10 +117,11 @@ accounts get their limits with the initial chat data, then with the service stat
 every 15 seconds while the page is visible. Returning to the page refreshes both
 with the current chat state. Public status contains no account details.
 
-Open **Usage** in the sidebar. Testers see their five-hour and weekly use,
+Testers can open **Usage** in the sidebar to see their five-hour and weekly use,
 transfer limits and reset times. Web chat and linked computers share those limits.
 
-Owners see each account’s tier, its five-hour and weekly use, when it was last active and how many computers are signed in. From there an owner can change a
+Owners open **Usage** in the top navigation (the gauge on a phone).
+It shows each account’s tier, five-hour and weekly use, last activity and signed-in computers. From there an owner can change a
 tier, reset an account's use, pause it (its web chat and its computers are refused until it is
 resumed) or sign out individual computers with **Unlink**. Every change is recorded in the account audit log. The
 list never shows anyone's chats or workspace files. Personal limits come from `/api/usage?status=1`.
@@ -529,7 +534,8 @@ run. Deleting a chat deletes its queue.
 
 The meter and the plan reach the page as events while the run works: `context` (`used`, `window`,
 `estimated`) after every model call and, as an estimate, after every tool result; `compacted`
-(`before`, `after`) when the request's own history was compacted; and `todos` for the todo list,
+(`before`, `after`) for work or conversation compaction. The event marks estimates
+and distinguishes a trim from a summary. The page also receives the todo list,
 which is also saved with the reply. The worker sends a heartbeat every 10 seconds; one that is
 silent for 60 seconds is ended. Every line a worker writes is checked: known keys, bounded sizes
 and types, and what does not pass is dropped.
@@ -559,8 +565,16 @@ private action record before continuing. It keeps the mode, steering order, outs
 elapsed time and used calls. If an action may have run after the checkpoint or the record
 is damaged, the reply reports an interruption. Jarvis leaves the workspace in place for
 inspection. A stopped run stays stopped. A run cut three times or a removed profile ends
-recovery. Event numbers continue across restart. Following an existing run from another
-tab only replays events and never repeats the work.
+recovery. The service keeps a private copy of attached images during recovery
+and removes it when the run ends. Earlier steps and restart notes stay with
+the answer. Unfinished attempts appear as unconfirmed. Event numbers continue
+across restarts even when the journal reaches its size limit.
+
+The page follows a request by chat, request ID and event number. If the run
+finished while disconnected, the server returns its saved answer, including
+the saved portion of a stopped reply. Following
+a run never repeats its work. Playback also uses the request ID so an older
+reply leaving the chat cannot change which answer plays.
 
 **Delete chat** in **Chat actions** removes a chat from the profile's list after confirmation while
 no reply runs. The chat can't be opened again; its transcript moves under `transcripts/deleted/`
@@ -781,7 +795,7 @@ server, which sends it when the run ends; in a new chat that is a new chat made 
 The context meter (below the composer, in chat options and via `/context`) moves while a model call
 writes, from the last figure the server reported plus the tokens streamed so far, at most once a
 second. It always shows one figure. A chat opened again shows the figure its last request
-measured, which the server keeps with the chat (`context` in `GET /api/chat`); a chat saved
+reported, including whether it was an estimate. The server saves that figure (`context` in `GET /api/chat`); a chat saved
 before that was kept shows a guess from its words, marked `~`. When Jarvis compacts a long run's context by itself, the
 meter drops to the new size and the step log adds one line, such as `Compacted 118k to 22k
 tokens`. A run that was cut by a restart and picked up again adds a line saying so.
@@ -802,9 +816,11 @@ panel sits on the message box, as wide as the box; in a short window it leaves o
 the level does. It sets how hard Jarvis thinks at the start of each request in that chat, as
 `client.effort` does in the terminal, and Jarvis may still think harder on a hard request. Each chat keeps its own effort,
 including one chosen while a reply runs; a new chat starts at **High** (see
-[Thinking in the web chat](models.md#thinking-in-the-web-chat)). Long web chats keep their full
-unfolded history and persist cross-turn conversation summaries across workers so earlier turns are not
-truncated or re-summarized on every follow-up.
+[Thinking in the web chat](models.md#thinking-in-the-web-chat)). The chat shows the latest 100 exchanges. It loads the
+eight most recent activity logs when opened. Choose **Show earlier steps** on
+an older reply to fetch its log. Earlier exchanges may remain in model context
+as a summary or short excerpts. These are lossy. The separate transcript
+archive has its own retention settings.
 
 ### What Jarvis did
 

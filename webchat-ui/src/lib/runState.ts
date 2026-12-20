@@ -82,7 +82,7 @@ export function reduceRun(state: RunState, event: StreamEvent, now: number): Run
     case "compacted": {
       const after = event.after;
       if (!state.context || typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) return state;
-      return { ...state, context: { ...state.context, used: after, estimated: false }, streamed: 0 };
+      return { ...state, context: { ...state.context, used: after, estimated: event.estimated === true }, streamed: 0 };
     }
     case "todos":
       return { ...state, todos: normalizeTodos(event.todos) };

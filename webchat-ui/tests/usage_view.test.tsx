@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { Header } from "../src/components/Header";
 import { Sidebar } from "../src/components/Sidebar";
 import { UsageView } from "../src/components/UsageView";
 
@@ -11,19 +12,31 @@ function sidebar(owner: boolean, local = false) {
       chats={[]} busy={false} drawerOpen theme="system"
       usageActive onOpenUsage={noop} onCloseDrawer={noop} onNewChat={noop}
       onOpenChat={noop} onRequestRenameChat={noop} onRequestDeleteChats={noop}
-      onOpenSettings={noop} onOpenConnections={noop} onOpenWhitelist={noop}
+      onOpenSettings={noop} onOpenConnections={noop}
       onOpenAccessibility={noop} onOpenDiagnostics={noop} onCycleTheme={noop} onLogout={noop}
     />,
   );
 }
 
-test("Usage is a current sidebar destination for testers and owners, outside Whitelist", () => {
-  for (const owner of [false, true]) {
-    const html = sidebar(owner);
-    expect(html).toMatch(/<button[^>]*aria-current="page"[^>]*>[^]*?Usage<\/span>/);
-    expect(html.includes(">Whitelist</span>")).toBe(owner);
+test("only the personal Usage page remains in the sidebar", () => {
+  expect(sidebar(false)).toMatch(/<button[^>]*aria-current="page"[^>]*>[^]*?Usage<\/span>/);
+  for (const html of [sidebar(true), sidebar(true, true), sidebar(false, true)]) {
+    expect(html).not.toContain(">Usage</span>");
+    expect(html).not.toContain(">Whitelist</span>");
   }
-  expect(sidebar(true, true)).not.toContain(">Usage</span>");
+});
+
+test("top navigation has both owner destinations only for signed-in owners", () => {
+  const noop = () => {};
+  for (const [owner, local] of [[true, false], [true, true], [false, false]]) {
+    const html = renderToStaticMarkup(<Header profile={{ name:"Sam", subject:"sample", owner, local }}
+      activeView="whitelist" heading="Whitelist" status={null} fileActionsRef={null}
+      hasConversation={false} drawerOpen={false} onToggleDrawer={noop} onChangeView={noop}
+      onOpenMobileOptions={noop} onNewChat={noop} />);
+    for (const label of ["Whitelist", "Usage"]) {
+      expect(html.includes(">" + label + "</span>")).toBe(owner && !local);
+    }
+  }
 });
 
 test("only owners get account management and testers see their own limits", () => {
@@ -35,7 +48,7 @@ test("only owners get account management and testers see their own limits", () =
   expect(owner).not.toContain("Your limits");
 });
 
-test("Usage opens directly from the sidebar, outside settings and whitelist dialogs", async () => {
+test("Personal Usage opens from the sidebar outside settings", async () => {
   const source = (path: string) => Bun.file(new URL("../src/" + path, import.meta.url)).text();
   expect(await source("components/Dialogs.tsx")).not.toMatch(/UsageSection|AccountsSection|UsageView/);
   expect(await source("App.tsx")).toContain('changeView("usage")');

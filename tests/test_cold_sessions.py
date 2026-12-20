@@ -1,6 +1,7 @@
 """Cold sessions: transcripts and recordings compressed once quiet, restored when needed."""
 
 import os
+import threading
 import time
 import wave
 from typing import TYPE_CHECKING
@@ -8,6 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
+from jarvis import transcript
 from jarvis.transcript import (
     COLD_SUFFIX,
     Transcript,
@@ -124,3 +126,63 @@ def test_the_real_opus_round_trip_is_small_and_keeps_the_recording_s_shape(tmp_p
     with wave.open(str(clip)) as back:
         assert (back.getframerate(), back.getnchannels(), back.getsampwidth()) == (24_000, 1, 2)
         assert abs(back.getnframes() - 24_000) < 2_400
+
+
+def test_oversized_archive_stays_readable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _kept(tmp_path)
+    monkeypatch.setattr("jarvis.transcript.MAX_THAWED", path.stat().st_size - 1)
+    assert not freeze_transcript(path)
+    assert path.exists()
+
+
+def test_append_during_compression_is_preserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    path = _kept(tmp_path)
+    compress = transcript.zstd.compress
+
+    def interleave(data: bytes, level: int) -> bytes:
+        Transcript(tmp_path, "web").reply(SESSION, "concurrent", seconds=1.0)
+        return compress(data, level)
+
+    monkeypatch.setattr(transcript.zstd, "compress", interleave)
+    assert not freeze_transcript(path)
+    assert "concurrent" in path.read_text()
+
+
+def test_cold_input_is_never_frozen_again(tmp_path: Path) -> None:
+    path = _kept(tmp_path)
+    assert freeze_transcript(path)
+    cold = next(tmp_path.rglob("*.zst"))
+    assert not freeze_transcript(cold)
+    assert cold.exists()
+
+
+def test_append_while_thawing_waits_for_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _kept(tmp_path)
+    assert freeze_transcript(path)
+    writing = threading.Event()
+    attempted = threading.Event()
+    publish = transcript.write_atomic_bytes
+
+    def paused(target: Path, data: bytes, mode: int) -> None:
+        writing.set()
+        assert attempted.wait(3)
+        publish(target, data, mode)
+
+    monkeypatch.setattr(transcript, "write_atomic_bytes", paused)
+
+    def append() -> None:
+        assert writing.wait(3)
+        attempted.set()
+        Transcript(tmp_path, "web").reply(SESSION, "new record", seconds=1.0)
+
+    thread = threading.Thread(target=append, daemon=True)
+    thread.start()
+    assert transcript.thaw_transcript(path)
+    thread.join(4)
+    assert not thread.is_alive()
+    assert "new record" in path.read_text()

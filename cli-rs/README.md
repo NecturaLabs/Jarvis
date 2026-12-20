@@ -81,8 +81,18 @@ Memory listings use the local calendar date. The JSON fields `saved`,
 under the MIT license for these time conversions.
 
 `/compact` summarizes earlier turns and keeps the latest exchange intact.
-The context estimate includes the summary. If another terminal saves first,
-the CLI reports the conflict and leaves the newer conversation on disk.
+Only one terminal can compact a session at a time. Wait for the current
+request to finish. Jarvis skips small exchanges and declines a second attempt
+on unchanged history. Incomplete summaries leave history intact. Before
+replacing older turns it saves a private copy in
+`sessions/<session-id>.before-compact` until the next compaction or purge.
+
+Long requests can summarize earlier tool work in the prompt. The saved turn
+keeps its work separately. At the 32 MiB save limit the oldest tool details
+go first. If dialogue alone exceeds the limit the previous save stays readable.
+After a conflict use `/resume` to load the newer copy. The meter uses the
+selected model’s window and updates during a request. A length limit on plain
+text can trigger up to three continuations with tools disabled.
 
 Only the current sign-in can reopen a native conversation. A Python terminal
 conversation without an account binding stays readable in its original
@@ -111,7 +121,9 @@ gateway is unavailable. Opening an editor thread does not renew a login.
 Opening the same session twice reports that it is busy. If the sign-in
 changes, the next prompt releases the old session. A failed effort change
 leaves the previous setting active. Disconnecting cancels pending work and
-releases the session even if the editor stops reading replies.
+releases the session even if the editor stops reading replies. The editor
+receives checked answers in bounded chunks. Loading a session replays saved
+tool names, outcomes and plan entries when full detail was enabled.
 
 A tool can replace or clear its task list. Items on that list grant no
 additional permissions. After a command ends the turn, the client stops

@@ -48,7 +48,7 @@ async function loadMessageRow() {
 async function renderRow(msg: ChatMessage, asked?: string) {
   const MessageRow = await loadMessageRow();
   return renderToStaticMarkup(
-    <MessageRow msg={msg} asked={asked} assistantName="Jarvis" speechEnabled responseMode="streamed" reduceMotion
+    <MessageRow msg={msg} onLoadSteps={async () => {}} asked={asked} assistantName="Jarvis" speechEnabled responseMode="streamed" reduceMotion
       isPlaying={false} isLoadingAudio={false} onTogglePlay={() => {}}
       onDismissNote={() => {}} onOpenLightbox={() => {}} onExpandVisual={() => {}} />,
   );
@@ -144,4 +144,10 @@ test("the jump-to-bottom button sits centred under the conversation at every wid
     if (previous) Object.defineProperty(globalThis, "document", previous);
     else Reflect.deleteProperty(globalThis, "document");
   }
+});
+
+test("only a saved reply with deferred activity offers to fetch its steps", async () => {
+  const message: ChatMessage = { id: "r", role: "assistant", request: "key", content: "Finished" };
+  expect(await renderRow({ ...message, deferred_steps: true })).toContain("Show earlier steps");
+  expect(await renderRow(message)).not.toContain("Show earlier steps");
 });

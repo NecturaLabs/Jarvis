@@ -1,5 +1,6 @@
 """A web request is a run the server owns: it outlives the page, which follows it again."""
 
+import io
 import json
 import threading
 import time
@@ -8,12 +9,14 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
 import pytest
+from PIL import Image
 
 from jarvis.agent.constants import STOPPED
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis_host.webchat import runs
 from jarvis_host.webchat.chat import (
+    ChatBusyError,
     ChatDrainingError,
     ChatElsewhereError,
     ChatService,
@@ -28,6 +31,8 @@ from jarvis_host.webchat.terms import TERMS_VERSION
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
     from pathlib import Path
+
+    from jarvis.pictures import Picture
 
 
 def _model() -> StrataModel:
@@ -1087,3 +1092,187 @@ def test_restart_after_a_committed_turn_advances_its_queue(tmp_path: Path, resum
     second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile))
     _until(lambda: second.run_of("mine") is None, "next turn to finish")
     assert again.words == ["Next"]
+
+
+def test_restore_keeps_cursor_after_journal_cap_and_repairs_torn_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
+) -> None:
+    path = tmp_path / "run.ndjson"
+    monkeypatch.setattr(runs, "FILE_BYTES", 100)
+    run = make_run(path)
+    for _ in range(10):
+        run.emit("draft", text="x" * 50)
+    run.suspend()
+    with path.open("ab") as stream:
+        stream.write(b'{"seq":')
+    again = Run.restore(path, "p", "c", "r")
+    assert again.seq == run.seq
+    again.emit("resumed")
+    again.suspend()
+    final = Run.restore(path, "p", "c", "r")
+    assert final.seq == run.seq + 1
+    assert _events(final)[-1]["type"] == "resumed"
+    final.remove()
+    assert not list(tmp_path.iterdir())
+
+
+def test_follow_targets_the_committed_request_even_during_its_successor(tmp_path: Path) -> None:
+    service, sandbox = _open()
+    server, origin = _site(tmp_path, service)
+    try:
+        key = "a" * 32
+        first = _send_and_leave(origin, {"message": "First", "request": key}, read=2)
+        chat = first[0]["id"]
+        sandbox.gate.set()
+        _until(lambda: service.run_of("local") is None)
+        body = {"chat": chat, "after": 2, "request": key}
+        replay = json.loads(_post(origin, "/api/run/follow", body).content)
+        assert replay["type"] == "done"
+        assert replay["text"] == "Finished."
+        assert replay["request"] == key
+        sandbox.gate.clear()
+        sandbox.started.clear()
+        _send_and_leave(origin, {"chat": chat, "message": "Second", "request": "b" * 32}, read=2)
+        assert sandbox.started.wait(5)
+        assert json.loads(_post(origin, "/api/run/follow", body).content) == replay
+    finally:
+        sandbox.gate.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_another_service_cannot_process_the_same_profile(tmp_path: Path) -> None:
+    first, sandbox = _open()
+    second, peer = _open()
+    chats = _chats(tmp_path)
+    try:
+        first.start_run(chats, None, "First", request="a" * 32)
+        assert sandbox.started.wait(5)
+        with pytest.raises(ChatBusyError):
+            second.start_run(chats, None, "Another", request="b" * 32)
+    finally:
+        sandbox.gate.set()
+        peer.gate.set()
+        _until(lambda: first.run_of("local") is None and second.run_of("local") is None)
+
+
+def test_restarting_keeps_attached_picture_and_prior_activity(tmp_path: Path) -> None:
+    chats = _chats(tmp_path, "mine")
+    chats.recent()
+    first = ChatService(_model(), sandbox=cast("Any", _Scripted(_partial)), vision=True)
+    data = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(data, format="PNG")
+    image = str(first.images.store_pending(chats.file.parent, data.getvalue())["image"])
+    run = first.start_run(chats, None, "Inspect", request="a" * 32, images=[image])
+    _until(lambda: any(e["type"] == "draft" for e in _events(run)))
+    assert first.drain(wait_s=10) == 1
+    received: list[Picture] = []
+
+    def finish(**kw: object) -> str:
+        received.extend(cast("list[Picture]", kw["pictures"]))
+        step = cast("Callable[[dict[str,object]],None]", kw["step"])
+        step({"kind": "tool", "step_id": 1, "op": "web_search", "detail": "second search"})
+        step({"kind": "tool_done", "step_id": 1, "outcome": "done"})
+        return "Finished."
+
+    second = ChatService(_model(), sandbox=cast("Any", _Scripted(finish)), vision=True)
+    assert second.resume_runs(tmp_path, lambda _: chats) == 1
+    _until(lambda: second.run_of("mine") is None)
+    assert len(received) == 1
+    assert received[0].width == 4
+    saved = chats.get(run.chat, with_images=True)
+    assert saved is not None
+    rows = saved[1][-1]["steps"]
+    assert [s["action"] for s in rows] == ["search", "note", "search"]
+    assert rows[0]["status"] == "unconfirmed"
+    assert rows[-1]["status"] == "done"
+    _until(lambda: not list((tmp_path / "runs" / "mine").iterdir()))
+
+
+def test_chat_activity_loads_in_bounded_pages_by_request(tmp_path: Path) -> None:
+    service, _ = _open()
+    server, origin = _site(tmp_path, service)
+    chats = _chats(tmp_path)
+    chat = "c" * 32
+    try:
+        for n in range(12):
+            chats.add(
+                chat,
+                "title",
+                str(n),
+                "ok",
+                n,
+                request=f"{n:032x}",
+                activity=json.dumps(
+                    [
+                        {
+                            "step_id": 1,
+                            "action": "search",
+                            "label": "Searching the web",
+                            "status": "done",
+                        }
+                    ]
+                ),
+            )
+        with httpx.Client(base_url=origin, trust_env=False) as client:
+            details = client.get(f"/api/chat?chat={chat}&paged=1").json()
+            assert len(details["messages"]) == 24
+            assert len([m for m in details["messages"] if m.get("deferred_steps")]) == 4
+            result = client.get(f"/api/chat?chat={chat}&activity={0:032x}").json()
+            assert result["steps"][0]["action"] == "search"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_new_chat_can_follow_before_first_step(tmp_path: Path) -> None:
+    service, sandbox = _open()
+    server, origin = _site(tmp_path, service)
+    try:
+        request = "b" * 32
+        first = _send_and_leave(
+            origin, {"request": request, "message": "wait", "announce": True}, 1
+        )
+        assert first[0]["type"] == "run"
+        assert first[0]["request"] == request
+        assert first[0]["chat"]
+    finally:
+        sandbox.gate.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_clean_restore_respects_bytes_already_in_the_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
+) -> None:
+    path = tmp_path / "run.ndjson"
+    first = make_run(path)
+    first.emit("draft", text="already written")
+    first.suspend()
+    size = path.stat().st_size
+    monkeypatch.setattr(runs, "FILE_BYTES", size)
+    second = Run.restore(path, "p", "c", "r")
+    second.emit("draft", text="beyond cap")
+    second.suspend()
+    assert path.stat().st_size == size
+    final = Run.restore(path, "p", "c", "r")
+    assert final.seq == first.seq + 1
+    final.remove()
+
+
+def test_finished_request_cannot_resume_while_speech_drains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    speaking = _Speaking()
+    speaking.ends = threading.Event()
+    monkeypatch.setattr(ChatService, "_make_speaker", lambda *_a, **_k: speaking)
+    service = ChatService(_model(), sandbox=cast("Any", _Scripted(_answers("Done."))))
+    chats = _chats(tmp_path, "mine")
+    run = service.start_run(chats, None, "Hello", request="a" * 32, speak=True)
+    try:
+        _until(lambda: run.finished and not service.holds("mine"))
+        assert run.file is not None
+        assert not run.file.with_suffix(".json").exists()
+    finally:
+        speaking.ends.set()
+        _until(lambda: run.closed)

@@ -12,6 +12,48 @@ use std::{
 };
 use uuid::Uuid;
 
+pub fn message_chars(items: &[Value]) -> usize {
+    items
+        .iter()
+        .map(|v| {
+            let text = if let Some(parts) = v["content"].as_array() {
+                parts
+                    .iter()
+                    .map(|part| match part["type"].as_str() {
+                        Some("image_url") => 3 * 1024, // vision tokens, independent of transport encoding
+                        _ => part["text"].as_str().map_or(0, |s| s.chars().count()),
+                    })
+                    .sum()
+            } else {
+                v["content"].as_str().map_or(0, |s| s.chars().count())
+            };
+            let calls = v
+                .get("tool_calls")
+                .map_or(0, |c| c.to_string().chars().count());
+            (text + calls).div_ceil(3) * 3 + 24
+        })
+        .sum()
+}
+
+fn escaped_prefix(mut text: &str, room: usize) -> String {
+    take_escaped(&mut text, room)
+}
+
+pub fn take_escaped(text: &mut &str, mut room: usize) -> String {
+    let mut end = 0;
+    for ch in text.chars() {
+        let size = if matches!(ch, '<' | '>') { 4 } else { 1 };
+        if room < size {
+            break;
+        }
+        room -= size;
+        end += ch.len_utf8();
+    }
+    let (prefix, rest) = text.split_at(end);
+    *text = rest;
+    crate::agent::inert(prefix)
+}
+
 pub fn digest(input: &str) -> String {
     format!("{:x}", Sha256::digest(input.as_bytes()))
 }
@@ -80,16 +122,63 @@ fn session_lock(p: &Profile) -> Result<fs::File> {
             {
                 std::thread::sleep(Duration::from_millis(10));
             }
+            Ok(guard) => {
+                let root = p.state.join("sessions");
+                recover_pending(&root, false)?;
+                recover_pending(&root.join("editor"), true)?;
+                return Ok(guard);
+            }
             result => return result,
         }
     }
 }
 
+// The session lock serializes publication. If the process died after renaming
+// the conversation, finish publishing exactly the metadata for that revision.
+fn recover_pending(root: &Path, editor: bool) -> Result<()> {
+    let path = root.join(".pending");
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let directory = ProfileDir::open(root, false)?;
+    let pending = read_json(&path)?;
+    let sid = pending["session"]
+        .as_str()
+        .context("Invalid pending session")?;
+    let key = if editor {
+        editor_id(sid).context("Invalid editor session")?
+    } else {
+        ensure!(scoped_id(sid), "Invalid pending session");
+        sid
+    };
+    let file = root.join(format!("{key}.conv.json"));
+    if file.try_exists()?
+        && pending["revision"].as_str().is_some_and(scoped_id)
+        && read_json(&file)?["revision"] == pending["revision"]
+        && pending["metadata"].is_object()
+    {
+        directory.private(
+            &format!("{sid}.json"),
+            &serde_json::to_vec(&pending["metadata"])?,
+        )?;
+    }
+    directory.remove(".pending")?;
+    directory.sync()?;
+    Ok(())
+}
+
+const SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
+
 fn read_json(path: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&read_file(
         path,
         false,
-        32 * 1024 * 1024,
+        if path.to_string_lossy().ends_with(".conv.json") {
+            // Older clients could publish snapshots larger than their own read limit.
+            (SNAPSHOT_BYTES * 8) as u64
+        } else {
+            SNAPSHOT_BYTES as u64
+        },
     )?)?)
 }
 
@@ -612,17 +701,87 @@ impl Conversation {
         ProfileDir::open(&path, false).ok().map(|_| path)
     }
 
-    pub fn save_turn(&mut self, p: &Profile, media: &[jarvis_media::Original]) -> Result<()> {
-        if media.is_empty() {
-            return self.save(p);
+    pub fn compact_lease(&self) -> Result<Option<fs::File>> {
+        let Some(root) = &self.root else {
+            return Ok(None);
+        };
+        let guard =
+            editor_lease(&root.join(format!("{}.compact.lock", self.sid))).map_err(|e| {
+                if e.downcast_ref::<io::Error>().is_some_and(|v| {
+                    matches!(
+                        v.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::AlreadyExists
+                    )
+                }) {
+                    e.context("Compaction is already running for this session")
+                } else {
+                    e
+                }
+            })?;
+        self.verify_revision()?;
+        Ok(Some(guard))
+    }
+
+    // Called with the session's compact lease held. A failed or ineffective
+    // attempt must not be repeated by a queued command or another terminal.
+    pub fn claim_compaction(&self, p: &Profile, input: &str) -> Result<bool> {
+        let Some(root) = &self.root else {
+            return Ok(true);
+        };
+        let _guard = session_lock(p)?;
+        ensure!(
+            self.retained() && self.current_owner(p),
+            "Session unavailable"
+        );
+        self.verify_revision()?;
+        let name = format!("{}.compact-attempt", self.sid);
+        let key = digest(input);
+        if root.join(&name).try_exists()? && read_file(&root.join(&name), false, 64)? == key {
+            return Ok(false);
         }
+        ProfileDir::open(root, false)?.private(&name, key.as_bytes())?;
+        Ok(true)
+    }
+
+    pub fn verify_revision(&self) -> Result<()> {
+        if let (Some(root), Some(old)) = (&self.root, &self.old) {
+            ensure!(
+                digest(&read_json(&self.path(root))?.to_string()) == *old,
+                "Session changed. Resume it before continuing."
+            );
+        }
+        Ok(())
+    }
+
+    pub fn backup_for_compaction(&self, p: &Profile) -> Result<()> {
+        if let Some(root) = &self.root {
+            let _guard = session_lock(p)?;
+            ensure!(
+                self.retained() && self.current_owner(p),
+                "Session unavailable"
+            );
+            self.verify_revision()?;
+            let directory = ProfileDir::open(root, false)?;
+            directory.private(
+                &format!("{}.before-compact", self.sid),
+                &serde_json::to_vec(&self.data)?,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn save_turn(&mut self, p: &Profile, media: &[jarvis_media::Original]) -> Result<()> {
         let old = self.old.clone();
-        let result = self.save_attachments(p, media);
+        let result = if media.is_empty() {
+            self.save(p)
+        } else {
+            self.save_attachments(p, media)
+                .context("Could not save the attached media with this conversation")
+        };
         if result.is_err() && self.old == old {
-            // Do not let a later save resurrect an unpublished attachment reference.
             self.data["turns"].as_array_mut().unwrap().pop();
         }
-        result.context("Could not save the attached media with this conversation")
+        result
     }
 
     fn save_attachments(&mut self, p: &Profile, media: &[jarvis_media::Original]) -> Result<()> {
@@ -691,6 +850,16 @@ impl Conversation {
         self.persist(p)
     }
     fn persist(&mut self, p: &Profile) -> Result<()> {
+        let previous = (self.data.clone(), self.meta.clone(), self.old.clone());
+        let result = self.publish(p);
+        if result.is_err() && previous.2 == self.old {
+            self.data = previous.0;
+            self.meta = previous.1;
+        }
+        result
+    }
+
+    fn publish(&mut self, p: &Profile) -> Result<()> {
         let Some(root) = &self.root else {
             return Ok(());
         };
@@ -751,28 +920,68 @@ impl Conversation {
                 );
             }
         }
-        let bytes = serde_json::to_vec(&self.data)?;
+        let mut bytes = serde_json::to_vec(&self.data)?;
+        if bytes.len() > SNAPSHOT_BYTES {
+            let mut reduced = self.data.clone();
+            let mut remaining = bytes.len();
+            for turn in reduced["turns"].as_array_mut().unwrap() {
+                if remaining <= SNAPSHOT_BYTES {
+                    break;
+                }
+                if let Some(work) = turn.get_mut("work").filter(|v| v.is_array()) {
+                    remaining -= serde_json::to_vec(work)?.len() - 2;
+                    *work = json!([]);
+                }
+            }
+            ensure!(
+                remaining <= SNAPSHOT_BYTES,
+                "Conversation too large to save. Use /compact first."
+            );
+            self.data = reduced;
+            bytes = serde_json::to_vec(&self.data)?;
+            self.meta["context_tokens"] = json!(self.token_estimate());
+        }
         let directory = ProfileDir::open(root, false)?;
-        directory.private(
-            file.file_name()
-                .and_then(|n| n.to_str())
-                .context("Invalid session file")?,
-            &bytes,
+        // Stage both files before publishing either. The conversation is the commit point.
+        let name = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .context("Invalid session file")?;
+        let meta_name = format!("{}.json", self.sid);
+        for target in [name, meta_name.as_str()] {
+            match directory.metadata(target) {
+                Ok(meta) => ensure!(meta.regular && meta.single, "Invalid session file"),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let snapshot = directory.stage(&bytes, 0o600, || Ok(()))?;
+        let pending = serde_json::to_vec(
+            &json!({"session":self.sid,"revision":self.data["revision"],"metadata":self.meta}),
         )?;
+        ensure!(
+            pending.len() <= SNAPSHOT_BYTES,
+            "Session metadata too large"
+        );
+        let staged = directory.stage(&serde_json::to_vec(&self.meta)?, 0o600, || Ok(()))?;
+        directory.private(".pending", &pending)?;
+        snapshot.publish(name, true)?;
         self.old = Some(digest(&self.data.to_string()));
-        directory.private(
-            &format!("{}.json", self.sid),
-            &serde_json::to_vec(&self.meta)?,
-        )?;
+        directory.sync()?;
+        if staged.publish(&meta_name, true).is_err() {
+            return recover_pending(root, self.editor);
+        }
+        directory.sync()?;
+        directory.remove(".pending")?;
         Ok(())
     }
     pub fn turns(&self) -> &[Value] {
         self.data["turns"].as_array().map_or(&[], Vec::as_slice)
     }
     pub fn token_estimate(&self) -> usize {
-        let summary = self.data["summary"].as_str().unwrap_or_default();
-        (summary.chars().count() + self.data["turns"].to_string().chars().count()).div_ceil(4)
+        message_chars(&self.messages(usize::MAX)).div_ceil(3)
     }
+    #[cfg(test)]
     pub fn transcript(&self) -> Vec<Value> {
         self.replay(false)
     }
@@ -783,11 +992,14 @@ impl Conversation {
     fn replay(&self, timings: bool) -> Vec<Value> {
         let mut entries = vec![];
         if let Some(summary) = self.data["summary"].as_str().filter(|v| !v.is_empty()) {
-            entries.push(json!({"role":"assistant","content":summary}));
+            entries.push(json!({"role":"summary","content":summary}));
         }
         for turn in self.turns() {
             entries.push(json!({"role":"user","content":turn["request"]}));
             let mut reply = json!({"role":"assistant","content":turn["reply"]});
+            if self.editor && turn["activity"].is_array() {
+                reply["activity"] = turn["activity"].clone();
+            }
             if timings
                 && let Some(uid) = turn["uid"]
                     .as_str()
@@ -806,12 +1018,41 @@ impl Conversation {
     }
     pub fn messages(&self, limit: usize) -> Vec<Value> {
         let mut chosen = Vec::new();
-        let mut used = 0;
+        let mut messages = Vec::new();
+        if let Some(summary) = self.data["summary"].as_str().filter(|s| !s.is_empty()) {
+            let room = if self.turns().is_empty() {
+                limit
+            } else {
+                limit / 3
+            };
+            if room > 160 {
+                let text = escaped_prefix(summary, room - 160);
+                messages.push(json!({"role":"user","content":format!("Previous conversation summary:\n<data origin=\"memory\">{text}</data>")}));
+                messages.push(json!({"role":"assistant","content":"Understood."}));
+            }
+        }
+        let mut used = message_chars(&messages);
         for t in self.turns().iter().rev() {
-            let mut items =
-                vec![json!({"role":"user","content":t["request"].as_str().unwrap_or("")})];
+            let full = t["request"].as_str().unwrap_or("");
+            let mut prompt = full;
+            for user in t["work"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter(|v| v["role"] == "user")
+            {
+                if let Some(rest) = user["content"]
+                    .as_str()
+                    .and_then(|s| prompt.strip_suffix(s))
+                    .and_then(|s| s.strip_suffix('\n'))
+                {
+                    prompt = rest;
+                }
+            }
+            let mut items = vec![json!({"role":"user","content":prompt})];
             for v in t["work"].as_array().into_iter().flatten() {
-                if matches!(v["role"].as_str(), Some("assistant" | "tool"))
+                if matches!(v["role"].as_str(), Some("assistant" | "tool" | "user"))
                     && v["content"].is_string()
                 {
                     let mut item = json!({"role":v["role"],"content":v["content"]});
@@ -820,7 +1061,16 @@ impl Conversation {
                     } else if v["tool_calls"].is_array() {
                         item["tool_calls"] = v["tool_calls"].clone();
                     }
-                    items.push(item);
+                    if item["role"] == "user" && items.last().is_some_and(|v| v["role"] == "user") {
+                        let prev = items.last_mut().unwrap();
+                        prev["content"] = json!(format!(
+                            "{}\n{}",
+                            prev["content"].as_str().unwrap_or_default(),
+                            item["content"].as_str().unwrap_or_default()
+                        ));
+                    } else {
+                        items.push(item);
+                    }
                 }
             }
             let done = t["actions"]
@@ -848,15 +1098,26 @@ impl Conversation {
                 _ => "",
             };
             items.push(json!({"role":"assistant","content":format!("[actions taken: {done}] {answered}{reply}")}));
-            used += items.iter().map(|v| v.to_string().len()).sum::<usize>();
-            if used > limit {
+            let room = limit.saturating_sub(used);
+            if message_chars(&items) > room {
+                let last = items.pop().unwrap();
+                items.truncate(1);
+                items[0]["content"] = json!(full);
+                items.push(last);
+            }
+            if message_chars(&items) > room && chosen.is_empty() && room >= 150 {
+                let share = (room - 48) / 6 * 3;
+                items[0]["content"] = json!(full.chars().take(share).collect::<String>());
+                let text = t["reply"].as_str().unwrap_or_default();
+                let excerpt = escaped_prefix(text, share - 32);
+                items[1]["content"] = json!(format!("<data origin=\"memory\">{excerpt}</data>"));
+            }
+            let cost = message_chars(&items);
+            if cost > room {
                 break;
             }
+            used += cost;
             chosen.push(items);
-        }
-        let mut messages = Vec::new();
-        if let Some(summary) = self.data["summary"].as_str().filter(|s| !s.is_empty()) {
-            messages.push(json!({"role":"assistant","content":format!("Previous conversation summary:\n{summary}")}));
         }
         messages.extend(chosen.into_iter().rev().flatten());
         messages

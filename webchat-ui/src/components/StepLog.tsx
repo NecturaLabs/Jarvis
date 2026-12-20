@@ -1,6 +1,6 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
 import { memo, useEffect, useState } from "react";
-import { NOTE_ACTION, STEP_RESULT, stepName } from "@/lib/operationActivity";
+import { isActivityNote, STEP_RESULT, stepName } from "@/lib/operationActivity";
 import { formatDuration, languageDir, replyLabels, type ReplyLanguage } from "@/lib/replyLanguage";
 import { MODEL_BUSY_AFTER_MS, MODEL_BUSY_NOTE, elapsedWords, waitingLine } from "@/lib/runWords";
 import { RECENT_STEPS, foldCalls, groupLabel, type StepGroup } from "@/lib/stepFolding";
@@ -165,7 +165,7 @@ function Note({ step }: { step: StepItem }) {
 }
 
 function StepRow({ step }: { step: StepItem }) {
-  return step.action === NOTE_ACTION ? <Note step={step} /> : <Call step={step} />;
+  return isActivityNote(step) ? <Note step={step} /> : <Call step={step} />;
 }
 
 /**
