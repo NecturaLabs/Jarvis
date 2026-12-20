@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The terminal and editor stop repeated searches sooner when every match comes
+  from an unchanged file Jarvis already read in full.
+
 - The terminal and Web show progress while Jarvis checks the answer. Discarded
   drafts stay out of speech, saved partial replies, replay and terminal scrollback.
 - Send now prioritizes one queued message. Stop advances the queue after cancellation.

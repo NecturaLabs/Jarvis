@@ -871,7 +871,7 @@ impl Runtime {
                 if fresh {
                     state.file_revision(&self.local, name, &args, &result);
                 }
-                rejected_batch &= state.stagnant(name, &result);
+                rejected_batch &= state.stagnant(name, &args, &result);
                 guard.observe(name, &args, &result);
                 let ok = result["ok"] == true;
                 if ok && tools::lookup(name).is_some_and(|s| s["effect"] == true) {
@@ -1625,10 +1625,33 @@ impl Turn {
             self.seen.remove(&key);
         }
     }
-    fn stagnant(&mut self, name: &str, result: &Value) -> bool {
+    fn stagnant(&mut self, name: &str, args: &Value, result: &Value) -> bool {
         if matches!(name, "list_files" | "search_files" | "read_file") {
             if result["ok"] != true {
                 return true;
+            }
+            // A search can quote different lines while supplying nothing
+            // beyond a complete, already delivered revision. A partial read
+            // cannot establish that, and subsequent pages still count.
+            let revision = |row: &Value| {
+                digest(&json!(["complete", row["path"], row["revision"]]).to_string())
+            };
+            if args["offset"].as_u64().unwrap_or(0) == 0 {
+                if name == "read_file"
+                    && args["from_line"].as_u64().unwrap_or(1) == 1
+                    && result["truncated"] == false
+                {
+                    self.evidence.insert(revision(result));
+                }
+                if name == "search_files"
+                    && let Some(rows) = result["entries"].as_array()
+                    && !rows.is_empty()
+                    && rows
+                        .iter()
+                        .all(|row| self.evidence.contains(&revision(row)))
+                {
+                    return true;
+                }
             }
             // Different searches may deliver exactly the same observations.
             // Cursor hashes bind the query itself, so compare delivered rows.

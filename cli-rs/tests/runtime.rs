@@ -2097,3 +2097,27 @@ fn unrelated_empty_searches_end_in_a_checked_report() {
     assert!(requests[3]["tools"].is_array());
     assert!(requests[4]["tools"].is_null());
 }
+
+#[test]
+fn rediscovering_lines_in_a_fully_read_file_does_not_buy_another_batch() {
+    let (tmp, mut command, socket) = fixture();
+    fs::write(
+        tmp.path().join("project/main.py"),
+        "def check(user):\n    # administrators\n    return True\n",
+    )
+    .unwrap();
+    let mut replies = vec![call("read_file", json!({"path":"main.py"}))];
+    for query in ["check", "admin", "return"] {
+        replies.push(call("search_files", json!({"query":query})));
+    }
+    replies.push(json!({"role":"assistant","content":"The function always returns true."}));
+    let server = serve(socket, replies);
+    let output = command
+        .args(["--agent", "--read-only", "-p", "Inspect the function."])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let requests = server.join().unwrap();
+    assert!(requests[3]["tools"].is_array());
+    assert!(requests[4]["tools"].is_null());
+}

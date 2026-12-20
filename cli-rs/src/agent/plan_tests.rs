@@ -424,16 +424,29 @@ fn inspection_progress_tracks_pages_revisions_and_direction_but_keeps_denials() 
     let args = json!({"path":"demo"});
     let mut page = json!({"ok":true,"path":"demo","text":"same","next_offset":4,"revision":"a"});
     assert!(turn.new_call("read_file", &args));
-    assert!(!turn.stagnant("read_file", &page));
-    assert!(turn.stagnant("read_file", &page));
+    assert!(!turn.stagnant("read_file", &json!({}), &page));
+    assert!(turn.stagnant("read_file", &json!({}), &page));
     page["next_offset"] = json!(8);
-    assert!(!turn.stagnant("read_file", &page));
+    assert!(!turn.stagnant("read_file", &json!({}), &page));
     page["revision"] = json!("b");
-    assert!(!turn.stagnant("read_file", &page));
-    assert!(!turn.stagnant("read_guide", &json!({"ok":true})));
+    assert!(!turn.stagnant("read_file", &json!({}), &page));
+    assert!(!turn.stagnant("read_guide", &json!({}), &json!({"ok":true})));
     turn.denied = true;
     turn.steered();
     assert!(turn.new_call("read_file", &args));
-    assert!(!turn.stagnant("read_file", &page));
+    assert!(!turn.stagnant("read_file", &json!({}), &page));
     assert!(!turn.offered("write_file"));
+}
+
+#[test]
+fn searching_after_a_partial_read_or_revision_change_can_still_add_evidence() {
+    let mut turn = Turn::default();
+    let partial = json!({"ok":true,"path":"x","revision":"r","text":"tail","truncated":false});
+    let result =
+        |rev: &str| json!({"ok":true,"entries":[{"path":"x","revision":rev}],"text":"match"});
+    assert!(!turn.stagnant("read_file", &json!({"offset":4}), &partial));
+    assert!(!turn.stagnant("search_files", &json!({}), &result("r")));
+    let full = json!({"ok":true,"path":"x","revision":"r","text":"all","truncated":false});
+    assert!(!turn.stagnant("read_file", &json!({}), &full));
+    assert!(!turn.stagnant("search_files", &json!({}), &result("new")));
 }

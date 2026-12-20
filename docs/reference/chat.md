@@ -43,7 +43,8 @@ File reads, searches and directory listings have separate continuation revisions
 Keep the same operation, path and search query when continuing a page. A mismatched
 cursor can also mean the arguments differ. Three consecutive batches without new
 inspection results lead to a report of what Jarvis learned and what it could not check.
-New pages, changed files and guide text count as progress. A new direction can reopen
+New pages, changed files and guide text count as progress. A search that repeats
+lines from a file already read in full adds no new evidence. A new direction can reopen
 reads while an earlier refusal stays in force. Editor receipts include the source
 number for a cited read and keep the file body private.
 
