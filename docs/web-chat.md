@@ -365,12 +365,11 @@ working across both names. Build the page with
 The CLI & ACP page offers the pinned Cargo build of the Rust client (`jarvis-rs`)
 and uses the site's configured gateway for the sign-in command. Update the pinned
 revision in `webchat-ui/src/components/InstallClient.tsx` when changing the build.
+The site build does not publish Python CLI wheels, Python installer scripts, or the
+legacy Python `cli/latest.json` update feed.
 
-Netlify supplies the public page origin automatically. The client shows `b` followed by the release commit count.
-Use a full checkout or set `JARVIS_BUILD_NUMBER` to the result of
-`git rev-list --count HEAD` from a full checkout of that revision.
-Publish builds in order. Without a page origin the build
-omits the client download and installer. Deploy the folder and start the backend with --origin <backend origin> and
+Netlify supplies the public page origin automatically. Without a page origin the build
+omits the installer view. Deploy the folder and start the backend with --origin <backend origin> and
 --page <page origin>. Register the backend's /auth/callback, /auth/google/callback and
 /spotify/callback with the providers you enable. The backend answers the page's own requests (CORS with credentials) and no other
 site's. GET /api/status tells anyone whether Jarvis can answer, without naming the model or

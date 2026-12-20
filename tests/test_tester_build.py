@@ -4,8 +4,6 @@ import hashlib
 import io
 import json
 import os
-import runpy
-import shutil
 import subprocess
 import sys
 import time
@@ -29,8 +27,6 @@ from jarvis.policy import action_hash
 from jarvis.tui import monitor
 from jarvis.tui.app import TuiOptions, run_tui
 from jarvis.tui.console import TuiConsole
-
-_POWERSHELL = shutil.which("pwsh")
 
 
 def test_build_and_isolation_check_pass(tmp_path: Path) -> None:
@@ -655,115 +651,3 @@ def test_explicit_publisher_build_number(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("JARVIS_BUILD_NUMBER", "0")
     with pytest.raises(ValueError, match="JARVIS_BUILD_NUMBER"):
         build_user_wheel.release_number()
-
-
-@pytest.mark.parametrize(
-    "scenario", ["success", "checksum", "login", "download", "install", "bootstrap"]
-)
-def test_generated_installer(tmp_path: Path, scenario: str) -> None:
-
-    site = runpy.run_path(str(Path(build_user_wheel.__file__).with_name("webchat_site.py")))
-    site["_installers"]("https://api.example.org", "https://site.example.org", tmp_path, 42)
-    wheel = next(tmp_path.rglob("*.whl"))
-    if scenario == "checksum":
-        wheel.write_bytes(b"broken")
-    folder = tmp_path / "tool bin"
-    folder.mkdir()
-    env = dict(
-        os.environ,
-        HOME=str(tmp_path),
-        USERPROFILE=str(tmp_path),
-        TMPDIR=str(tmp_path),
-        TEST_WHEEL=str(wheel),
-        TEST_BIN=str(folder),
-        TEST_CASE=scenario,
-        XDG_DATA_HOME=str(tmp_path / "data"),
-        LOCALAPPDATA=str(tmp_path / "local"),
-    )
-    if os.name == "nt":
-        script = tmp_path / "run.ps1"
-        script.write_text(
-            r"""
-function uv {
-  $global:LASTEXITCODE = 0
-  if ($args -contains 'dir') { return $env:TEST_BIN }
-  if ($env:TEST_CASE -eq 'install') { $global:LASTEXITCODE = 1; return }
-  if ($args -contains 'install') {
-    Set-Content -LiteralPath "$env:TEST_BIN/receipt" -Value $args[-1]
-  }
-}
-if ($env:TEST_CASE -eq 'bootstrap') {
-  function Get-Command { param($Name, $ErrorAction) }
-}
-function Invoke-WebRequest {
-  param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec, $ErrorAction)
-  if ($env:TEST_CASE -eq 'download') { throw 'download failed' }
-  if ($Uri -like 'https://astral.sh/*') {
-    Set-Content -LiteralPath $OutFile -Value 'exit 1'
-    return
-  }
-  Copy-Item -LiteralPath $env:TEST_WHEEL -Destination $OutFile
-}
-& ([scriptblock]::Create((Get-Content -Raw "$PSScriptRoot/install.ps1")))
-""",
-            encoding="utf-8",
-        )
-        shutil.copyfile(Path(sys.base_prefix) / "python.exe", folder / "jarvis.exe")
-        env["PATH"] = sys.base_prefix + os.pathsep + env["PATH"]
-        (tmp_path / "login").write_text(
-            "import os,sys;sys.exit(int(os.environ['TEST_CASE']=='login'))"
-        )
-        env["PYTHONHOME"] = sys.base_prefix
-        assert _POWERSHELL
-        command = [_POWERSHELL, "-NoProfile", "-File", str(script)]
-    else:
-        tools = tmp_path / "tools"
-        tools.mkdir()
-        for name, body in {
-            "curl": """
-[ "$TEST_CASE" != download ] || exit 22
-case "$*" in
-  *astral.sh*) while [ "$1" != -o ]; do shift; done; echo 'exit 1' > "$2"; exit 0 ;;
-esac
-while [ "$1" != -o ]; do shift; done
-cp "$TEST_WHEEL" "$2"
-""",
-            "uv": """
-[ "$TEST_CASE" != install ] || exit 1
-case " $* " in
-  *" dir "*) echo "$TEST_BIN" ;;
-  *" install "*) for arg do last=$arg; done; echo "$last" > "$TEST_BIN/receipt" ;;
-esac
-""",
-            "jarvis": '[ "$1" = login ] && [ "$TEST_CASE" != login ]',
-        }.items():
-            path = (folder if name == "jarvis" else tools) / name
-            path.write_text("#!/bin/sh\nset -eu\n" + body)
-            path.chmod(0o755)
-        if scenario == "bootstrap":
-            (tools / "uv").unlink()
-            for utility in ("cp", "mkdir", "mv", "rm", "mktemp", "sh", "shasum"):
-                (tools / utility).symlink_to(Path("/usr/bin") / utility)
-            env["PATH"] = str(tools)
-        else:
-            env["PATH"] = os.pathsep.join([str(tools), "/usr/bin", "/bin"])
-        command = ["/bin/sh", str(tmp_path / "install.sh")]
-    done = subprocess.run(
-        command, env=env, cwd=tmp_path, capture_output=True, text=True, check=False, timeout=40
-    )
-    if scenario == "success":
-        assert done.returncode == 0, done.stderr
-        done = subprocess.run(
-            command, env=env, cwd=tmp_path, capture_output=True, text=True, check=False, timeout=40
-        )
-    output = done.stdout + done.stderr
-    receipt = folder / "receipt"
-    assert (done.returncode == 0) == (scenario == "success"), output
-    if scenario in {"download", "checksum", "install", "bootstrap"}:
-        assert not receipt.exists()
-        assert "Nothing installed" not in output
-    else:
-        assert Path(receipt.read_text().strip()).read_bytes() == wheel.read_bytes()
-        assert str(folder) in output
-        assert ("Jarvis is ready" in output) == (scenario == "success")
-        assert ("login" in output) if scenario == "login" else ("PATH" in output)

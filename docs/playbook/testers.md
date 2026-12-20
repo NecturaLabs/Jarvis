@@ -53,12 +53,11 @@ the session and start another. Check both names in `/resume` after the delay.
 
 ## Verify the service installer
 
-Build the site with its public `--page` and backend `--api` origins. The site builder uses
-`tools/build_user_wheel.py` to package the client and fills in `scripts/install-client.sh`
-and `scripts/install-client.ps1`. Both download the same wheel and verify its SHA-256
-before installing it. Run `tools/check_user_package.py --wheel <path>` on the wheel
-under `cli/`. Check a fresh sign-in and an update with an existing account. A different
-gateway must leave that sign-in alone.
+Build the site with its public `--page` and backend `--api` origins. The site enables the
+**CLI & ACP** view for the Rust client (`jarvis-rs`) pinned in
+`webchat-ui/src/components/InstallClient.tsx` and publishes no Python CLI wheel,
+`install.sh`/`install.ps1`, or `cli/latest.json` auto-update feed. Check a fresh sign-in
+against the configured gateway. A different gateway must leave that sign-in alone.
 
 ## Monitor usage and cache hits
 
@@ -105,11 +104,11 @@ the served template. To check the mapping, run
 
 ## Publish a CLI build
 
-Build Jarvis Web from the full Git history with the production page and gateway origins.
-The installer and both update modes use the same wheel. The site build records the commit
-count and UTC date in the wheel and writes the count, version and checksum to
-`cli/latest.json`. Verify the package before deploying the site. The tag workflow only
-checks package isolation. It publishes no CLI files.
+The Python CLI is decommissioned from site publishing and auto-updates; only native Rust
+builds (`cli-rs/distribution/`) receive updates going forward. For the site's Cargo
+install view, update the pinned commit in `webchat-ui/src/components/InstallClient.tsx`,
+rebuild `webchat-ui`, and build Jarvis Web with the production page and gateway origins.
+The tag workflow only checks package isolation. It publishes no CLI files.
 
 ## Check a CLI repair
 

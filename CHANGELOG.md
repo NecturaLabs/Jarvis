@@ -13,7 +13,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the account's hourly download limit.
 - ACP editor sessions expose a `mode` config option (`coding` and `planning`) that switches
   between full and read-only project tools and persists across session reloads.
-- Jarvis Web's CLI & ACP install view offers only the pinned Rust CLI (`jarvis-rs`) Cargo install and sign-in commands.
+- Jarvis Web's CLI & ACP install view offers only the pinned Rust CLI (`jarvis-rs`) Cargo install and sign-in commands, and `tools/webchat_site.py` no longer publishes Python CLI wheels, Python installer scripts, or the Python `cli/latest.json` auto-update feed.
 
 - The Rust client preview supports gateway selection, trust management, local memory,
   tool discovery, conversation export and removal. It adds interactive chat,

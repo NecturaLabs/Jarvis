@@ -15,7 +15,6 @@ import hashlib
 import json
 import os
 import re
-import runpy
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -102,41 +101,26 @@ def _copy_voice_demos(out: Path) -> str:
     return digest.hexdigest()[:8]
 
 
-def _installers(api: str, page: str, out: Path, build_number: int | None) -> str:
-    """Publish the same client and gateway as the page. Only interpolate HTTPS origins.
+def _installers(api: str, page: str) -> str:
+    """Enable the site's Rust CLI install view. Only interpolate HTTPS origins.
 
     Raises:
-        ValueError: an origin is unsafe in a command or an HTML attribute.
+        ValueError: an origin is unsafe in an HTML attribute.
     """
     for value in (api, page):
         if not re.fullmatch(r"https://[a-z0-9.-]+(?::[0-9]+)?", value):
             raise ValueError("Expected a plain HTTPS origin for the client installer.")
-    tools = Path(__file__).resolve().parent
-    builder = runpy.run_path(str(tools / "build_user_wheel.py"))
-    wheel: Path = builder["build_wheel"](
-        out / "cli", server_url=api, update_source=page, build_number=build_number
-    )
-    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
-    release = wheel.parent / digest[:16]
-    release.mkdir(exist_ok=True)
-    for asset in (wheel, wheel.with_suffix(".whl.sha256")):
-        asset.replace(release / asset.name)
-    url = f"{page}/cli/{release.name}/{wheel.name}#sha256={digest}"
-    for ext in ("sh", "ps1"):
-        script = (tools.parent / "scripts" / f"install-client.{ext}").read_text(encoding="utf-8")
-        body = script.replace("@WHEEL@", url).replace("@GATEWAY@", api)
-        (out / f"install.{ext}").write_text(body, encoding="utf-8", newline="\n")
     return f'<meta name="jarvis-install" content="{page}">'
 
 
-def build(api: str, out: Path, *, page: str = "", build_number: int | None = None) -> None:
+def build(api: str, out: Path, *, page: str = "") -> None:
     """Write the page, pointed at `api`, with content-hashed assets and host settings into `out`.
 
     Raises:
         SystemExit: the page has no place to name the backend.
     """
     out.mkdir(parents=True, exist_ok=True)
-    client = _installers(api, page, out, build_number) if page else ""
+    client = _installers(api, page) if page else ""
     hashed: dict[str, str] = {}
     for name in LEAF_ASSETS:
         data = (UI / name).read_bytes()
