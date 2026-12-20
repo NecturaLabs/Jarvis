@@ -550,7 +550,7 @@ class _Unbiased:
 _NO_BIAS = "does not support token biases"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class StrataModel:
     """Talks to `strata serve` over its OpenAI API."""
 

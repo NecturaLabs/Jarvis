@@ -1208,3 +1208,24 @@ def test_prompt_pin_survives_notes_that_mention_today_and_tool_history() -> None
         assert mark == {"message": 0, "chars": len(fixed)}
         pins.append(json.dumps([body["tools"], body["messages"][0]["content"][: mark["chars"]]]))
     assert pins[0] == pins[1]
+
+
+def test_local_gateway_reuses_a_live_client_across_relays(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = StrataModel(ModelConfig(base_url=Config().model_base_url()), "key")
+    seen: list[httpx.Request] = []
+    clients: list[httpx.Client] = []
+
+    def client(_model: StrataModel, _timeout: float) -> httpx.Client:
+        result = httpx.Client(
+            base_url="https://example.invalid", transport=_answering({"content": "ok"}, seen)
+        )
+        clients.append(result)
+        return result
+
+    monkeypatch.setattr(StrataModel, "_client", client)
+    for _ in range(2):
+        with model.relay("POST", "/chat/completions", {}, stream=True) as reply:
+            assert reply.status == 200
+            assert json.loads(reply.content())["choices"][0]["message"]["content"] == "ok"
+    assert len(seen) == 2
+    assert len(clients) == 1

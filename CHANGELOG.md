@@ -968,6 +968,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Fixed a gateway disconnect before the first reply when the gateway and
+  Strata run on the same machine.
+
 - Fixed a crash on the first secure WebSocket connection in CLI build b2253.
   Chat could stop with “Stream reader stopped” before sending the first prompt.
   Voice connections used the same affected setup.
