@@ -1756,3 +1756,222 @@ fn stale_priority_and_edit_never_cancel_or_change_another_chat() -> Result<()> {
     assert!(!chat.ui.cancel.load(Ordering::Acquire));
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn preauthorized_discovery_is_isolated_from_the_start() -> Result<()> {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return Ok(());
+    }
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    chat.rt.change_mode("yolo")?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    chat.ui.status(&chat.rt, false);
+    fs::write(
+        chat.rt.folder.join("test_fixture.py"),
+        r#"import os, unittest
+class Isolation(unittest.TestCase):
+    def test_project(self):
+        self.assertEqual(os.getcwd(), '/project')
+        self.assertFalse(os.access('.', os.W_OK))
+        self.assertEqual(os.listdir('/sys') if os.path.isdir('/sys') else [], [])
+        self.assertEqual(os.environ['HOME'], '/tmp')
+        with open('/tmp/scratch','w') as f:
+            f.write('ok')
+        print('ISOLATED_OK')
+"#,
+    )?;
+    let args = json!({"mode":"check","command":"/usr/bin/python3 -m unittest discover"});
+    let server = gateway::serve(
+        socket,
+        vec![
+            json!({"role":"assistant","tool_calls":[{"id":"test","type":"function","function":{"name":"run_command","arguments":args.to_string()}}]}),
+            json!({"content":"Here is the exit status."}),
+        ],
+    );
+    chat.ui.process(
+        &mut chat.rt,
+        json!({"type":"submit","text":"Run unit tests"}),
+    );
+    let calls = server.join().unwrap();
+    let last = calls[1]["messages"].as_array().unwrap().last().unwrap();
+    assert!(field(last, "content").contains("ISOLATED_OK"), "{last}");
+    assert_eq!(chat.rt.receipts[0]["exit_code"], 0);
+    assert!(!chat.rt.folder.join("__pycache__").exists());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn send_now_transfers_one_isolated_process_and_records_one_outcome() -> Result<()> {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return Ok(());
+    }
+    for terminal in [
+        "cancelled",
+        "unverified",
+        "timeout",
+        "completed",
+        "changed_owner",
+        "revoked",
+        "expired",
+        "teardown",
+    ] {
+        let mut chat = Chat::new()?;
+        chat.rt.change_mode("yolo")?;
+        chat.ui.status(&chat.rt, false);
+        jobs::install(&chat.ui, &mut chat.rt);
+        let sid = chat.rt.conv.sid.clone();
+        let long = matches!(
+            terminal,
+            "timeout" | "revoked" | "cancelled" | "expired" | "teardown"
+        );
+        let delay = if long { "60" } else { "0.3" };
+        fs::write(
+            chat.rt.folder.join("test_sample.py"),
+            format!(
+                "import unittest, time, os\nclass TestJob(unittest.TestCase):\n    def test_snapshot(self):\n        self.assertEqual(os.getcwd(), '/project')\n        time.sleep({delay})\n        print('FIXTURE_RESULT')\n"
+            ),
+        )?;
+        chat.rt
+            .local
+            .set_timeout(Duration::from_secs(if terminal == "timeout" {
+                1
+            } else {
+                8
+            }));
+        let cancel = chat.ui.cancel.clone();
+        let args = json!({"mode":"check","command":"/usr/bin/python3 -m unittest discover"});
+        let path = chat.rt.folder.clone();
+        let state = chat.rt.p.state.clone();
+        let live = chat.ui.live.clone();
+        let tx = chat.ui.tx.clone();
+        chat.ui.settling(true);
+        let result = thread::scope(|scope| -> Result<Value> {
+            let local = &mut chat.rt.local;
+            let wait = scope.spawn(|| {
+                local.execute("run_command", &args, &[], &cancel, &mut |_| {
+                    panic!("unexpected approval")
+                })
+            });
+            let tx = tx.clone();
+            loop {
+                let event = chat.events.recv_timeout(Duration::from_secs(3))?;
+                if event["transferable"] == true {
+                    break;
+                }
+            }
+            let mut snapshot = live.lock().unwrap();
+            snapshot.route(
+                &json!({"type":"queue","id":"chosen","session_id":sid,"text":"next"}),
+                &tx,
+                &cancel,
+            );
+            snapshot.route(
+                &json!({"type":"send_now","id":"chosen","session_id":sid}),
+                &tx,
+                &cancel,
+            );
+            let start = chat.events.try_iter().find(|e| e["type"] == "job").unwrap();
+            assert_eq!(start["state"], "running");
+            assert_eq!(chat.events.try_recv()?["phase"], "stopping");
+            assert_eq!(chat.events.try_recv()?["items"][0]["id"], "chosen");
+            let id = field(&start, "id");
+            snapshot.jobs.stop("wrong-id");
+            match terminal {
+                "cancelled" => snapshot.jobs.stop(id),
+                "teardown" => snapshot.jobs.shutdown(),
+                "expired" => {
+                    let file = state.join("tester-auth.json");
+                    let mut grant: Value = serde_json::from_slice(&fs::read(&file)?)?;
+                    grant["expires_at"] = json!(1.0);
+                    crate::profile::atomic(&file, grant.to_string().as_bytes())?;
+                }
+                "revoked" => {
+                    jarvis_local::untrust(&path, &state).unwrap();
+                }
+                "unverified" => fs::write(path.join("later"), "new revision")?,
+                _ => {}
+            }
+            drop(snapshot);
+            let result = wait.join().unwrap();
+            assert_eq!(result["attempt"], id);
+            assert_eq!(result["background"], true);
+            Ok(result)
+        })?;
+        chat.ui.settling(false);
+        assert!(cancel.load(Ordering::Acquire));
+        let end = chat.events.recv_timeout(Duration::from_secs(5))?;
+        assert_eq!(end["id"], result["attempt"]);
+        assert_eq!(end["session_id"], sid);
+        assert_eq!(
+            end["state"],
+            if matches!(terminal, "revoked" | "expired" | "teardown") {
+                "cancelled"
+            } else if terminal == "changed_owner" {
+                "completed"
+            } else {
+                terminal
+            },
+            "{end}"
+        );
+        let rows: Vec<Value> = fs::read_to_string(state.join("audit.jsonl"))?
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<std::result::Result<_, _>>()?;
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r["event"] == "tool_outcome" && r["attempt"] == end["id"])
+                .count(),
+            1
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r["event"] == "check_handoff")
+                .count(),
+            1
+        );
+        if terminal == "changed_owner" {
+            let file = state.join("tester-auth.json");
+            let mut grant: Value = serde_json::from_slice(&fs::read(&file)?)?;
+            grant["login_id"] = json!("other");
+            crate::profile::atomic(&file, grant.to_string().as_bytes())?;
+        }
+        let reports = chat.ui.reports();
+        if matches!(
+            terminal,
+            "cancelled" | "revoked" | "expired" | "teardown" | "changed_owner"
+        ) {
+            assert!(reports.is_empty());
+        } else {
+            assert!(reports[0].contains(terminal));
+        }
+        assert!(chat.ui.reports().is_empty());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn check_name_never_bypasses_a_permission_prompt() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    jobs::install(&chat.ui, &mut chat.rt);
+    let mut prompts = 0;
+    let result = chat.rt.local.execute(
+        "run_command",
+        &json!({"mode":"check","command":"/usr/bin/python3 -m unittest discover"}),
+        &[],
+        &chat.ui.cancel,
+        &mut |event| {
+            assert_eq!(event["kind"], "command");
+            prompts += 1;
+            "deny".into()
+        },
+    );
+    assert_eq!(prompts, 1);
+    assert_eq!(result["category"], "denied");
+    assert!(!chat.events.try_iter().any(|e| e["transferable"] == true));
+    Ok(())
+}

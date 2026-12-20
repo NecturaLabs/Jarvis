@@ -1,6 +1,8 @@
 //! Own all non-rendering state on one worker. Route interrupts independently
 //! so a blocked gateway read or local command cannot hold the terminal.
 mod followups;
+#[cfg(target_os = "linux")]
+mod jobs;
 #[cfg(test)]
 mod slash_tests;
 use crate::{
@@ -26,6 +28,8 @@ use std::{
 #[derive(Clone, Default)]
 struct LiveSnapshot {
     followups: followups::Followups,
+    #[cfg(target_os = "linux")]
+    jobs: jobs::Jobs,
     profile: Option<Profile>,
     session_id: String,
     title: String,
@@ -46,6 +50,8 @@ impl LiveSnapshot {
     fn sync(&mut self, rt: &Runtime, wake_listening: bool, context: ContextEstimate) {
         self.profile = Some(rt.p.clone());
         if self.session_id != rt.conv.sid {
+            #[cfg(target_os = "linux")]
+            self.jobs.shutdown();
             self.followups = followups::Followups::default();
             self.session_id = rt.conv.sid.clone();
         }
@@ -86,6 +92,10 @@ fn field<'a>(event: &'a Value, k: &str) -> &'a str {
 }
 impl Drop for Terminal {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Ok(live) = self.live.lock() {
+            live.jobs.shutdown();
+        }
         // The input router also holds a sender until the display exits.
         let _ = self.tx.send(json!({"type":"exit"}));
     }
@@ -117,6 +127,8 @@ impl Terminal {
         if matches!(kind, "interrupt" | "cancel") {
             self.cancel.store(false, Ordering::Release);
         }
+        #[cfg(target_os = "linux")]
+        jobs::install(self, rt);
         if let Err(err) = handle(rt, self, event) {
             self.emit(json!({"type":"error","text":storage::redacted(&err.to_string())}));
         }
@@ -213,6 +225,11 @@ impl Interaction for Terminal {
         }
         self.choose(true, &msg, &choices)
             .unwrap_or_else(|| "deny".into())
+    }
+    #[cfg(target_os = "linux")]
+    fn reports(&mut self) -> Vec<String> {
+        let live = self.live.lock().unwrap();
+        live.jobs.reports(&live.session_id)
     }
     fn settling(&mut self, active: bool) {
         if let Ok(mut live) = self.live.lock() {
@@ -397,6 +414,15 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     let router = thread::spawn(move || {
         for message in input {
             let kind = field(&message, "type");
+            #[cfg(target_os = "linux")]
+            if kind == "job_stop" {
+                if let Ok(live) = router_live.lock()
+                    && message["session_id"] == live.session_id
+                {
+                    live.jobs.stop(field(&message, "id"));
+                }
+                continue;
+            }
             if matches!(kind, "exit" | "interrupt" | "cancel") {
                 if kind == "exit" {
                     router_exit.store(true, Ordering::Release);
@@ -796,6 +822,8 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             return Ok(());
         }
         "mode" => {
+            #[cfg(target_os = "linux")]
+            ui.live.lock().unwrap().jobs.shutdown();
             rt.change_mode(field(&event, "mode"))?;
             ui.status(rt, false);
             return Ok(());

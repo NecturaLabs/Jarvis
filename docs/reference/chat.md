@@ -181,6 +181,22 @@ Jarvis checks that it can open the private audit log before dispatching an edit
 or command. It releases the lock after each write, even during a concurrent
 process launch. If another process holds the lock, Jarvis refuses the action.
 
+On Linux, **Send now** can leave an already authorized Python unit test
+running. Look for the job in the terminal to stop it separately. Jarvis
+keeps the same process, output limit and deadline. It checks project trust,
+sign-in and session ownership while it runs. Closing the session stops the job.
+
+This applies only to a direct system `python3 -m unittest` check, optionally
+with `discover`, in a trusted project. From the start, Bubblewrap runs the
+check without network access, with private scratch space and a read-only
+snapshot of up to 8 MiB and 1,024 entries. A changed or incomplete revision
+leaves the result unverified. A zero exit alone cannot prove the tests ran.
+
+Commands that need approval, arbitrary shells, edits and servers stay in
+the foreground. So do checks when isolation is unavailable or the snapshot
+would omit files, including links or skipped folders. Set
+`background_checks = false` under `[client]` to keep all checks in the foreground.
+
 Use `jarvis --read-only` for planning or review. This also works with `-p` and
 `jarvis acp --read-only`. The agent can inspect trusted project files but cannot
 write them, launch commands or previews, or change a remote workspace.

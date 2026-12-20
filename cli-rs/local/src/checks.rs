@@ -509,6 +509,31 @@ impl Local {
                 "",
             )?;
         }
+        #[cfg(target_os = "linux")]
+        if check
+            && !needs_preview
+            && !self.journal.recovering()
+            && let Some(supervisor) = &self.supervisor
+            && let Some(job) = crate::isolated::Check::eligible(self, &stages)
+        {
+            self.check(cancel)?;
+            let before = self.inventory(cancel);
+            if let Some(result) = supervisor.run(job, cancel) {
+                let status = if result["ok"] == true && !before.incomplete {
+                    "verified"
+                } else if result["reason"] == "failed" {
+                    "failed"
+                } else {
+                    "unverified"
+                };
+                let actual = result["exit_code"]
+                    .as_i64()
+                    .map_or_else(|| "None".into(), |x| x.to_string());
+                self.journal
+                    .observe(&key, "exit", status, &actual, &before.key());
+                return Ok(result);
+            }
+        }
         let mut simple = false;
         if needs_preview {
             let mut review_write = false;

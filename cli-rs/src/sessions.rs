@@ -672,6 +672,28 @@ impl Conversation {
                 }))
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn job_guard(&self, p: Profile) -> std::sync::Arc<dyn Fn() -> bool + Send + Sync> {
+        // No history, access token or file lease travels with a check.
+        let binding = Self {
+            sid: self.sid.clone(),
+            root: self.root.clone(),
+            folder: self.folder.clone(),
+            generation: self.generation.clone(),
+            old: self.old.as_ref().map(|_| String::new()),
+            meta: json!({"owner":self.meta["owner"],"project":self.meta["project"]}),
+            data: Value::Null,
+            editor: false,
+            lease: None,
+        };
+        std::sync::Arc::new(move || {
+            binding.retained()
+                && binding.current_owner(&p)
+                && binding.meta["owner"]
+                    .as_str()
+                    .is_some_and(|id| jarvis_gateway::grant_current(&p.state, id))
+        })
+    }
     pub fn retained(&self) -> bool {
         let Some(root) = self.root.as_deref() else {
             return true;

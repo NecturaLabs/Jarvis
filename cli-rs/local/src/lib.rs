@@ -6,6 +6,8 @@ mod calc;
 mod checks;
 mod files;
 mod instructions;
+#[cfg(target_os = "linux")]
+pub mod isolated;
 mod process;
 mod provenance;
 mod recovery;
@@ -213,6 +215,8 @@ pub struct Local {
     journal: recovery::Journal,
     scratch: Option<(PathBuf, Identity)>,
     turn: Turn,
+    #[cfg(target_os = "linux")]
+    pub supervisor: Option<std::sync::Arc<dyn isolated::Supervisor>>,
     timeout: Duration,
     budget: usize,
 }
@@ -239,6 +243,8 @@ impl Local {
         let project = digest(format!("{}:{}:{}", root.display(), identity.0, identity.1));
         let journal = recovery::Journal::load(&state, session, project)?;
         let mut local = Self {
+            #[cfg(target_os = "linux")]
+            supervisor: None,
             root,
             identity,
             state,
@@ -562,7 +568,11 @@ impl Local {
             .to_owned();
         let uncertain = out["uncertain"] == true;
         let started = out["dispatched"].as_bool().unwrap_or(out["ok"] == true);
-        let receipt = json!({"event":"tool_outcome","version":1,"attempt":random_id().unwrap_or_else(|_|digest(now().to_string())),
+        let attempt = out["attempt"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| random_id().unwrap_or_else(|_| digest(now().to_string())));
+        let receipt = json!({"event":if out["background"]==true {"check_handoff"}else{"tool_outcome"},"version":1,"attempt":attempt,
             "op":op,"environment":"local","phase":if started{"run"}else{"gate"},"source":source,
             "reason":reason,"mode":mode,"changes":out["changes"].as_u64().unwrap_or(0),"incomplete":out["incomplete"]==true,
             "authorization":if started||reason=="launch_failed"{"allowed"}else{"withheld"},"started":started,

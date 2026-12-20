@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- On Linux, Send now can keep an isolated, preauthorized Python unit test
+  running. Stop it separately in the terminal. A changed project leaves
+  the result unverified.
+
 - Local actions release audit, trust and recovery locks as soon as each write
   finishes. Starting another process no longer prolongs those locks.
 

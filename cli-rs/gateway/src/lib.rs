@@ -38,6 +38,14 @@ pub fn saved_account(state: &std::path::Path) -> Result<String, String> {
     Ok(store::digest(&format!("{}\0{}", grant.server, grant.scope)))
 }
 
+/// Background work cannot renew an expired grant or follow a new account.
+pub fn grant_current(state: &std::path::Path, account: &str) -> bool {
+    store::load(state).is_ok_and(|(grant, _)| {
+        grant.expires > store::unix_seconds()
+            && store::digest(&format!("{}\0{}", grant.server, grant.scope)) == account
+    })
+}
+
 /// A gateway pinned to the saved server and device grant across token rotations.
 pub struct Gateway {
     session: auth::Session,
