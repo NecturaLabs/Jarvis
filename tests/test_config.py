@@ -698,3 +698,13 @@ def test_privacy_settings_survive_a_save_and_a_load(tmp_path: Path) -> None:
         "keep_days": 0,
         "audit_text": "digest",
     }
+
+
+def test_client_temp_dir_validation(tmp_path: Path) -> None:
+    empty = config.Config.model_validate({"client": {"temp_dir": "   "}})
+    assert not empty.client.temp_dir
+    valid = config.Config.model_validate({"client": {"temp_dir": str(tmp_path)}})
+    assert valid.client.temp_dir == str(tmp_path)
+    for bad in ("relative/scratch", f"{tmp_path}\0bad"):
+        with pytest.raises(ValueError, match="temp_dir"):
+            config.Config.model_validate({"client": {"temp_dir": bad}})

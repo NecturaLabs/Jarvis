@@ -154,7 +154,8 @@ def _summarize_chunk(
 ) -> str | None:
     for stricter in (False, True):
         if cancelled():
-            return None
+            msg = "Compaction cancelled"
+            raise ChatStoppedError(msg)
         system = (
             f"{base_system} Be even more concise: stay strictly under "
             f"{max(60, SUMMARY_TOKENS * 3 // 10)} words and keep only essential facts."

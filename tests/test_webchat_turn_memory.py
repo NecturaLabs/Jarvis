@@ -22,8 +22,13 @@ from jarvis.model import StrataModel
 from jarvis_host.pc.boundary import Boundary, FileBoundaryError
 from jarvis_host.webchat import worker
 from jarvis_host.webchat import worker as worker_module
-from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.compact import compact_chat
+from jarvis_host.webchat.chat import (
+    ChatBusyError,
+    ChatDrainingError,
+    ChatService,
+    ChatStoppedError,
+)
+from jarvis_host.webchat.compact import CompactOptions, compact_chat, compact_request
 from jarvis_host.webchat.runs import ProfileLease
 from jarvis_host.webchat.sandbox import Limits, WorkerEvents
 from jarvis_host.webchat.store import Chats
@@ -31,6 +36,7 @@ from jarvis_host.webchat.turn_memory import (
     MAX_SENT_MEMORY,
     MAX_TURN_MEMORY,
     clean_turn_memory,
+    format_rehydration,
     sent_memory,
     snapshot_turn,
     trim_tail_boundary,
@@ -789,3 +795,197 @@ def test_trim_tail_boundary_never_cuts_mid_word() -> None:
     text = "First line.\nSecond line with important context.\nThird line kept."
     trimmed = trim_tail_boundary(text, 40)
     assert trimmed == "important context.\nThird line kept."
+    assert trim_tail_boundary("short", 40) == "short"
+    assert trim_tail_boundary("x" * 50, 10) == "x" * 10
+    assert trim_tail_boundary("alpha beta gamma delta", 12) == "gamma delta"
+
+
+def test_format_rehydration_and_clean_summary_edge_cases() -> None:
+    assert not format_rehydration(None)
+    assert not format_rehydration({"todos": [], "touched": []})
+    rendered = format_rehydration(
+        {
+            "todos": [
+                {"status": "in_progress", "content": "Ship fix"},
+                {"status": "completed", "content": "Write tests"},
+            ],
+            "touched": ["src/app.py", "docs/web-chat.md"],
+        }
+    )
+    assert "- [>] Ship fix" in rendered
+    assert "- [x] Write tests" in rendered
+    assert "Touched files: src/app.py, docs/web-chat.md" in rendered
+
+
+def test_web_compact_edge_cases_and_request_wrapper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = "d" * 32
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json=(
+                    {
+                        "data": [
+                            {
+                                "id": "fixture",
+                                "status": {"value": "loaded"},
+                                "context_length": 16384,
+                            }
+                        ]
+                    }
+                    if req.url.path.endswith("/models")
+                    else {
+                        "choices": [
+                            {
+                                "message": {"role": "assistant", "content": "cut"},
+                                "finish_reason": "length",
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+                    }
+                ),
+            )
+        ),
+    )
+    service = ChatService(model)
+    chats = Chats(tmp_path / "chat.sqlite3")
+
+    # Invalid chat ID and missing chat.
+    assert compact_chat(service, chats, "p1", {"chat": "bad"})[1] == 400
+    assert compact_chat(service, chats, "p1", {"chat": cid})[1] == 404
+
+    # Too few turns or too little text to compact returns 200 with compacted=False.
+    chats.add(cid, "Short", "hi", "hello", 1)
+    short_body, short_status = compact_chat(service, chats, "p1", {"chat": cid})
+    assert short_status == 200
+    assert short_body["compacted"] is False
+    chats.add(cid, "Short", "how are you", "good", 2)
+    short_body2, short_status2 = compact_chat(service, chats, "p1", {"chat": cid})
+    assert short_status2 == 200
+    assert short_body2["compacted"] is False
+
+    # Length-capped twice returns 502 and leaves history unchanged.
+    big_cid = "e" * 32
+    chats.add(
+        big_cid,
+        "Big",
+        "details " * 500,
+        "reply " * 100,
+        1,
+        memory={
+            "request": "details",
+            "actions": "ran checks",
+            "looked": "read logs",
+            "reply": "reply",
+            "work": [
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "x1", "function": {"name": "edit_file", "arguments": "not-json"}},
+                        {
+                            "id": "x2",
+                            "function": {"name": "edit_file", "arguments": '{"path":"a.py"}'},
+                        },
+                    ],
+                }
+            ],
+        },
+    )
+    chats.add(big_cid, "Big", "recent", "ok", 2)
+    assert compact_chat(service, chats, "p1", {"chat": big_cid})[1] == 502
+    assert chats.memory_summary(big_cid) is None
+
+    # Revoked approval cancels before model call.
+    body, status = compact_chat(
+        service, chats, "p1", {"chat": big_cid}, CompactOptions(alive=lambda: False)
+    )
+    assert status == 409
+    assert "cancelled" in str(body["error"]).lower()
+
+    # Busy, draining, stopped, and BlockingIOError refusal codes.
+    for exc, expected in (
+        (ChatBusyError("busy"), 409),
+        (ChatDrainingError("draining"), 503),
+        (ChatStoppedError("stopped"), 409),
+    ):
+
+        def _raise(*_a: object, _e: Exception = exc, **_kw: object) -> object:
+            raise _e
+
+        with monkeypatch.context() as mp:
+            mp.setattr(ChatService, "admit", _raise)
+            assert compact_chat(service, chats, "p1", {"chat": big_cid})[1] == expected
+
+    with monkeypatch.context() as mp:
+
+        def _block(_self: object, _folder: object) -> None:
+            raise BlockingIOError
+
+        mp.setattr(ProfileLease, "acquire", _block)
+        assert compact_chat(service, chats, "p1", {"chat": big_cid})[1] == 409
+    assert not service.holds("p1")
+
+
+def test_web_compact_request_enforces_account_limit_before_activity(tmp_path: Path) -> None:
+    cid = "f" * 32
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(lambda _req: httpx.Response(500)),
+    )
+    service = ChatService(model)
+    chats = Chats(tmp_path / "chat.sqlite3")
+    chats.add(cid, "Short", "hi", "hello", 1)
+    touched_activity: list[tuple[str, str]] = []
+
+    class _FakeUsage:
+        def __init__(self, msg: str | None) -> None:
+            self._msg = msg
+
+        def refusal(self, _now: float, *, clock_time: bool = False) -> str | None:
+            del clock_time
+            return self._msg
+
+    class _FakeUsageStore:
+        def __init__(self, msg: str | None) -> None:
+            self._msg = msg
+
+        def usage(self, _profile: str) -> _FakeUsage:
+            return _FakeUsage(self._msg)
+
+    class _FakeAuthStore:
+        @staticmethod
+        def touch_activity(profile: str, kind: str) -> None:
+            touched_activity.append((profile, kind))
+
+        @staticmethod
+        def approved(_profile: str) -> bool:
+            return True
+
+    class _FakeSite:
+        def __init__(self, msg: str | None) -> None:
+            self.chat = service
+            self.auth_store = _FakeAuthStore()
+            self._usage = _FakeUsageStore(msg)
+
+        def usage_store(self) -> _FakeUsageStore:
+            return self._usage
+
+    denied_body, denied_status = compact_request(
+        cast("Any", _FakeSite("Limit reached")), chats, "p1", {"chat": cid}
+    )
+    assert denied_status == 429
+    assert denied_body["limit"] is True
+    assert touched_activity == []
+
+    admitted_body, admitted_status = compact_request(
+        cast("Any", _FakeSite(None)), chats, "p1", {"chat": cid}
+    )
+    assert admitted_status == 200
+    assert admitted_body["compacted"] is False
+    assert touched_activity == [("p1", "Compacted a chat")]
