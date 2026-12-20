@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EffortGlyph, EffortPicker, blurCloses, changedLevel, clickCloses, forgetsPressOnLeave, liftedOff, scriptPlacement } from "../src/components/EffortPicker";
+import { MobileEffort, EffortGlyph, EffortPicker, blurCloses, changedLevel, clickCloses, forgetsPressOnLeave, liftedOff, scriptPlacement } from "../src/components/EffortPicker";
 import { EFFORT_ABOUT } from "../src/lib/effort";
 
 describe("the effort picker", () => {
@@ -174,4 +174,15 @@ describe("the effort picker", () => {
     expect(panel).not.toMatch(/inset-inline:\s*1rem/);
     expect(panel).toMatch(/@media \(max-height: 30rem\)\s*\{\s*\.effort-about \{ display: none; \}/);
   });
+});
+
+test("the phone label pairs the assistant name with the current effort and opens Chat options", () => {
+  for (const [level, label] of [["none", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]] as const) {
+    const html = renderToStaticMarkup(<MobileEffort name="Jarvis" level={level} onOpen={() => {}} />);
+    expect(html).toContain(`aria-label="Jarvis ${label}, open Chat options"`);
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).toContain(">Jarvis</span>");
+    expect(html).toContain(`>${label}</span>`);
+    expect(html).not.toContain("<svg");
+  }
 });

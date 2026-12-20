@@ -15,10 +15,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   remain in **Usage** after the removal of the status button.
 - On phones, switch tabs from the side menu during a conversation. Owners
   can find **Whitelist** and **Usage** at the bottom. Longer drafts expand
-  above the round buttons without moving Send and show the thinking effort icon.
+  above the round buttons without moving Send.
 - Web keeps a prioritized steer tied to the browser session that issued it.
   After a restart, Send now authorizes just the selected restored message.
-
+- New Web chats open with one greeting based on local time. On phones, tap
+  the name and effort level below a longer draft to open Chat options.
 - The terminal and editor stop repeated searches sooner when every match comes
   from an unchanged file Jarvis already read in full.
 
