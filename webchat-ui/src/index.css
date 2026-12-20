@@ -120,8 +120,8 @@
   --code-head: #1b1c20;
   --ink: #ececef;
   --muted: #a4a6ad;
-  --rule: #24262b;
-  --strong-rule: #343740;
+  --rule: #303136;
+  --strong-rule: #45474e;
   --control-border: #787a81;
   --accent: #ececef;
   --accent-hover: #ffffff;
@@ -205,8 +205,8 @@
     --code-head: #ececef;
     --ink: #18181b;
     --muted: #52525b;
-    --rule: #e4e4e7;
-    --strong-rule: #d0d0d5;
+    --rule: #dedfe3;
+    --strong-rule: #bfc1c8;
     --control-border: #71717a;
     --accent: #18181b;
     --accent-hover: #2c2d33;
@@ -280,8 +280,8 @@
   --code-head: #ececef;
   --ink: #18181b;
   --muted: #52525b;
-  --rule: #e4e4e7;
-  --strong-rule: #d0d0d5;
+  --rule: #dedfe3;
+  --strong-rule: #bfc1c8;
   --control-border: #71717a;
   --accent: #18181b;
   --accent-hover: #2c2d33;
@@ -558,6 +558,8 @@
 }
 
 @layer base {
+  /* Unspecified borders use the divider color instead of inheriting text color. */
+  *, ::before, ::after { border-color: var(--rule); }
   html {
     background: var(--rail);
     -webkit-tap-highlight-color: transparent;
@@ -676,13 +678,8 @@
 .step-panel pre:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .step-line { display: grid; grid-template-columns: 3ch minmax(0, 1fr); column-gap: 1.5ch; min-block-size: 1lh; }
 .step-ln { color: var(--muted); text-align: end; user-select: none; opacity: 0.7; }
-.step-thought > summary { color: var(--muted); }
-.step-thought .step-call { font-style: italic; }
-/* The mono face has no Hebrew or Arabic letters, and their type has no italic (a browser would only
-   slant it): in those languages the label and the timer are set upright in the sans. */
-.step-thought .step-call:is(:lang(he), :lang(ar)), .step-status-time:is(:lang(he), :lang(ar)) { font-family: var(--font-sans-stack); font-style: normal; }
-.step-thought .step-body p { margin: 0; max-inline-size: 65ch; font-family: var(--font-sans-stack); font-size: 0.875rem; font-style: italic; line-height: 1.375rem; color: var(--muted); white-space: pre-wrap; }
-.step-thought .step-body p + p { margin-block-start: 0.75rem; }
+/* The mono face has no Hebrew or Arabic letters. */
+.step-status-time:is(:lang(he), :lang(ar)) { font-family: var(--font-sans-stack); font-style: normal; }
 .step-glyph { inline-size: 0.875rem; block-size: 0.875rem; margin-block-start: 0.1875rem; justify-self: center; color: var(--muted); }
 .step-status { display: flex; align-items: center; gap: 0.5rem; min-block-size: 2.5rem; font-size: 0.875rem; color: var(--muted); }
 .step-status .step-glyph { margin: 0; inline-size: 1rem; block-size: 1rem; }
@@ -1084,7 +1081,7 @@ main[tabindex="-1"]:focus-visible { outline: none; }
   border-color: var(--strong-rule);
 }
 
-/* Thinking effort: a small panel with a stepped slider, anchored above its trigger in the composer.
+/* Thinking effort: a small panel with a stepped slider, anchored above its trigger below the composer.
    The panel's layout utility is `open:grid`, never a bare display utility: one on the popover itself
    would override the browser's `display: none` for a closed popover and leave it always shown. */
 .effort-trigger { anchor-name: var(--effort-anchor); }
@@ -1454,10 +1451,17 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
   aside .mobile-nav-btn { flex-direction: column !important; min-height: 44px !important; }
 }
 
+.speaker-label {
+  margin: 0 0.875rem 0.25rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
 .reply-bubble {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: inherit;
+  gap: 0.75rem;
   justify-self: start;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -1482,24 +1486,13 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
   padding: 3px;
   border-radius: 1.5rem;
   background-color: var(--elevated);
-  border-color: var(--control-border);
 }
-.composer-field.chat-composer:not([data-dragging]):hover,
-:root[data-pointer-focus] .composer-field.chat-composer:focus-within:not([data-dragging]) {
-  border-color: var(--muted);
+.composer-row > .composer-control:not(:hover) {
+  background: transparent;
+  border-color: transparent;
 }
-.chat-composer :is(.composer-row > .composer-control, .effort-trigger):enabled {
-  background: light-dark(#e9ecf0, #333740);
-  border-color: light-dark(#bfc5cd, #565b67);
-  color: var(--ink);
-}
-.chat-composer :is(.composer-row > .composer-control, .effort-trigger):enabled:is(:hover, .effort-trigger-open) {
-  border-color: var(--control-border);
-  background: var(--active);
-}
-:root[data-contrast="high"] .chat-composer .composer-control:enabled,
 .context-actions button {
-  border-color: var(--control-border);
+  border-color: var(--strong-rule);
 }
 .context-actions button:enabled:hover {
   border-color: var(--muted);
@@ -1526,25 +1519,26 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
     border-radius: 1.5rem;
     background-color: var(--elevated);
   }
-  .composer-row .draft-effort { display: none; position: relative; }
-  /* The effort label shares the field. Underline it when focus returns from Chat options. */
-  :root .composer-row .draft-effort:focus-visible { outline: none !important; }
-  .draft-effort:focus-visible::before {
-    content: "";
-    position: absolute;
-    inset-inline: 0.25rem;
-    bottom: 0.25rem;
-    height: 2px;
-    background: currentColor;
-  }
-  :root[data-contrast="high"] .draft-effort:focus-visible::before { height: 3px; }
-  @media (forced-colors: active) {
-    .draft-effort:focus-visible::before { background: Highlight; forced-color-adjust: none; }
-  }
-  .composer-row[data-expanded] .draft-effort { display: flex; flex: 1 1 0; max-inline-size: max-content; }
-  .draft-effort:active { background: var(--active); }
-  .composer-row:not([data-expanded]) .draft-mic { display: none; }
 }
+.composer-row .draft-effort { display: none; position: relative; }
+/* The effort label shares the field. Underline it when focus returns from Chat options. */
+:root .composer-row .draft-effort:focus-visible { outline: none !important; }
+.draft-effort:focus-visible::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0.25rem;
+  bottom: 0.25rem;
+  height: 2px;
+  background: currentColor;
+}
+:root[data-contrast="high"] .draft-effort:focus-visible::before { height: 3px; }
+@media (forced-colors: active) {
+  .draft-effort:focus-visible::before { background: Highlight; forced-color-adjust: none; }
+}
+.composer-row[data-expanded] .draft-effort { display: flex; flex: 1 1 0; flex-wrap: wrap; align-content: center; gap: 0 0.25rem; max-inline-size: max-content; }
+.draft-effort:active { background: var(--active); }
+.composer-row:not([data-expanded]) .draft-mic { display: none; }
+.chat-dock:has(.composer-row[data-expanded]) .effort-trigger:not([aria-expanded="true"]) { display: none; }
 
 /* The same folder becomes a compact navigator beside the preview. */
 .folder-pane { container: folder / inline-size; }

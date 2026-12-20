@@ -9,7 +9,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { EffortPicker, MobileEffort } from "@/components/EffortPicker";
+import { EffortPicker, DraftEffort } from "@/components/EffortPicker";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
 import { NoticeLine } from "@/components/NoticeLine";
 import { composerSend } from "@/lib/noticeWords";
@@ -31,7 +31,7 @@ import {
 import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
 import { composerLayout, keepsComposerFocus, wrapsInline } from "@/lib/composerFocus";
 import { ContextDisclosure } from "./StatusDetails";
-import { formatReplyTiming, replyRate } from "@/lib/replyTiming";
+import { formatReplyTiming, replyRate, thoughtTiming } from "@/lib/replyTiming";
 import { sentTime, TimeFormatContext } from "@/lib/sentTime";
 import { TypedTexts } from "@/lib/typedTexts";
 import { cn, detectTextDir } from "@/lib/utils";
@@ -297,8 +297,8 @@ export const MessageRow = React.memo(function MessageRow({
   if (msg.role === "user") {
     return (
       <li className="flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
+        <span className="speaker-label self-end">You</span>
         <div className="min-w-0 user-bubble text-[0.96rem] leading-relaxed">
-          <span className="sr-only">You: </span>
           {msg.thumbs?.length ? (
             <div className="mb-2 flex flex-wrap gap-2">
               {msg.thumbs.map((src, i) => (
@@ -359,6 +359,7 @@ export const MessageRow = React.memo(function MessageRow({
   const completed = finished ? msg.sent : undefined;
   const rate = replyRate(msg.timings?.tps);
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
+  const thought = finished ? thoughtTiming(msg.steps, lang) : "";
   const stopped = finished && msg.stopped === true;
   const actions = finished && msg.content.trim() ? {
     copied,
@@ -370,7 +371,6 @@ export const MessageRow = React.memo(function MessageRow({
 
   return (
     <li className="min-w-0">
-      <span className="sr-only" translate="no">{assistantName}: </span>
       {msg.deferred_steps && msg.request && onLoadSteps && (
         <button type="button" className="mb-2 text-sm text-muted-foreground hover:text-foreground" disabled={loadingSteps}
           onClick={() => {
@@ -381,6 +381,7 @@ export const MessageRow = React.memo(function MessageRow({
         </button>
       )}
       <ReplyContent
+        speaker={assistantName}
         content={site ? msg.content.replace(/\n\n\[Open site\]\([^\n]*\) · (private|public) · revision \d+$/, "") : msg.content}
         streaming={msg.streaming}
         responseMode={responseMode}
@@ -398,20 +399,21 @@ export const MessageRow = React.memo(function MessageRow({
       ) : null}
 
       {/* The buttons start the line, under the reply's first letter; the timing follows them. */}
-      {actions || completed || timing || stopped ? (
+      {actions || completed || timing || thought || stopped ? (
         <div className="mt-2 -ms-2.5 flex min-h-9 flex-wrap items-center gap-x-2 [@media(pointer:coarse)]:-ms-3.5">
           {actions ? <ReplyActions label="Reply actions" {...actions} /> : null}
-          {completed ? (
-            <span className="inline-flex flex-wrap items-center gap-x-1 text-xs tabular-nums text-muted-foreground">
-              <SentTime at={completed} duration={formatReplyTiming(msg.timings?.reply_s, undefined, lang)} />
-              {rate && <span dir="ltr">· {rate}</span>}
+          {completed || timing || thought ? (
+            <span className={cn("inline-flex flex-wrap items-center gap-x-1 text-xs tabular-nums text-muted-foreground", !actions && "ms-2.5")}>
+              {completed ? (
+                <>
+                  <SentTime at={completed} duration={formatReplyTiming(msg.timings?.reply_s, undefined, lang)} />
+                  {rate && <span dir="ltr">· {rate}</span>}
+                </>
+              ) : timing ? <span lang={lang} dir={languageDir(lang)}>{timing}</span> : null}
+              {thought && <span lang={lang} dir={languageDir(lang)}>{completed || timing ? "· " : ""}{thought}</span>}
             </span>
-          ) : timing ? (
-            <p lang={lang} dir={languageDir(lang)} className={cn("m-0 text-xs tabular-nums text-muted-foreground", !actions && "ms-2.5")}>
-              {timing}
-            </p>
           ) : null}
-          {stopped ? <StoppedMark className={cn(!actions && !timing && "ms-2.5")} /> : null}
+          {stopped ? <StoppedMark className={cn(!actions && !timing && !thought && !completed && "ms-2.5")} /> : null}
         </div>
       ) : null}
       {actions ? <span className="sr-only" role="status">{notice}</span> : null}
@@ -857,7 +859,7 @@ export function ChatView({
       observer.disconnect();
       row.removeAttribute("data-expanded");
     };
-  }, [inputRef, inputValue, layout, isMobileLayout, busy, profile.vision, recording]);
+  }, [inputRef, inputValue, layout, isMobileLayout, busy, profile.vision, recording, handsFree, canMic, profile.hands_free, sendLooksEmpty]);
 
   // The running reply's todo list sits above the message box until its run ends.
   const docked = runTodos(messages);
@@ -879,7 +881,7 @@ export function ChatView({
         }
       }}
       className={cn(
-        "mx-auto w-full max-w-[48rem]",
+        "chat-dock mx-auto w-full max-w-[48rem]",
         isCenteredEmpty ? "pt-1" : "px-3 pt-1.5 pb-2 md:px-6 md:pb-3.5",
       )}
     >
@@ -1049,7 +1051,7 @@ export function ChatView({
                   aria-label="Attach image"
                   onClick={() => fileInputRef.current?.click()}
                   className={cn(
-                    "hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                    "hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96]",
                     busy && "hidden",
                   )}
                 >
@@ -1103,14 +1105,9 @@ export function ChatView({
                 }}
               />
 
-              {isMobileLayout && (
-                <MobileEffort name={assistantName} level={effort} onOpen={onOpenMobileOptions} />
-              )}
+              <DraftEffort name={assistantName} level={effort} onOpen={onOpenMobileOptions} />
               <div className="composer-tools ms-auto flex shrink-0 items-center gap-1 empty:hidden">
-                {!isMobileLayout && (
-                  <EffortPicker effort={effort} onChange={onEffortChange} onOpenChange={setEffortOpen} />
-                )}
-                {canMic && (!isMobileLayout || recording || !busy) ? (
+                {canMic && (recording || !busy) ? (
                   <button
                     type="button"
                     disabled={(busy && !recording) || micDisabled}
@@ -1118,9 +1115,8 @@ export function ChatView({
                     aria-label={recording ? "Finish dictation" : "Dictate"}
                     onClick={onToggleMic}
                     className={cn(
-                      "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
+                      "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96]",
                       !recording && !sendLooksEmpty && "draft-mic",
-                      busy && !recording && "max-sm:hidden",
                       recording
                         ? "border-destructive bg-destructive text-destructive-foreground hover:brightness-95"
                         : "composer-control",
@@ -1129,7 +1125,7 @@ export function ChatView({
                     <Mic className="size-4" aria-hidden="true" />
                   </button>
                 ) : null}
-                {canMic && profile.hands_free && (!isMobileLayout || (!busy && sendLooksEmpty)) ? (
+                {canMic && profile.hands_free && (!busy || handsFree) ? (
                   <button
                     type="button"
                     aria-pressed={handsFree}
@@ -1137,8 +1133,8 @@ export function ChatView({
                     aria-label={handsFree ? "Stop voice" : "Start voice"}
                     onClick={onToggleHandsFree}
                     className={cn(
-                      "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96] sm:size-9.5 sm:rounded-xl",
-                      busy && "max-sm:hidden",
+                      "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96]",
+                      !handsFree && !sendLooksEmpty && "draft-mic",
                       handsFree
                         ? "border-accent-border bg-primary text-primary-foreground hover:bg-primary-hover"
                         : "composer-control",
@@ -1179,7 +1175,7 @@ export function ChatView({
           )}
         </div>
 
-        <div className={cn("flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1", !isCenteredEmpty && "ml-auto")}>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1 md:min-h-9.5">
           {inputValue.length >= 8000 ? (
             <span
               className={cn(
@@ -1193,6 +1189,9 @@ export function ChatView({
 
           <ComposerStatus text={statusText} />
 
+          {!isMobileLayout && (
+            <EffortPicker effort={effort} onChange={onEffortChange} onOpenChange={setEffortOpen} />
+          )}
           {hasMessages && contextState?.window ? (
             <div className="hidden shrink-0 md:block">
               <ContextDisclosure state={contextState} busy={busy} onNewChat={onNewChat}

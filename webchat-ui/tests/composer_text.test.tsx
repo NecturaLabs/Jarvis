@@ -57,10 +57,14 @@ describe("what the composer's box holds", () => {
 
 test("the composer puts attachments before the message and voice after dictation", () => {
   const source = readFileSync(new URL("../src/components/ChatView.tsx", import.meta.url), "utf8");
-  const controls = ['aria-label="Attach image"', "<textarea", "<EffortPicker", '"Dictate"', '"Start voice"'];
+  const controls = ['aria-label="Attach image"', "<textarea", "<DraftEffort", '"Dictate"', '"Start voice"', "</form>", "<EffortPicker"];
   const positions = controls.map(control => source.indexOf(control));
   expect(positions.every(position => position >= 0)).toBe(true);
   expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  const row = source.slice(source.indexOf('className="composer-row'), source.indexOf("</form>"));
+  expect(row).not.toContain("isMobileLayout");
+  expect(row).toContain("profile.hands_free && (!busy || handsFree)");
+  expect(row).toContain('!handsFree && !sendLooksEmpty && "draft-mic"');
   expect(source).toContain('enterKeyHint="send"');
   expect(source).not.toContain('type="submit"');
 });

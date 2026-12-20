@@ -1,3 +1,4 @@
+import type { StepItem } from "@/types";
 import { formatDuration, replyLabels, type ReplyLanguage } from "@/lib/replyLanguage";
 
 export function replyRate(tps?: number): string {
@@ -12,4 +13,11 @@ export function formatReplyTiming(elapsed: number | undefined, tps?: number, lan
   const duration = replyLabels(lang).doneIn(formatDuration(elapsed, lang));
   const rate = replyRate(tps);
   return rate ? `${duration} · ${rate}` : duration;
+}
+
+export function thoughtTiming(steps: StepItem[] | undefined, lang: ReplyLanguage): string {
+  const seconds = steps?.reduce((sum, step) =>
+    step.action === "thought" && step.seconds && step.seconds > 0 ? sum + step.seconds : sum, 0);
+  if (!seconds || !Number.isFinite(seconds) || seconds < 0.1) return "";
+  return replyLabels(lang).thoughtFor(formatDuration(seconds, lang, { tenths: true }));
 }

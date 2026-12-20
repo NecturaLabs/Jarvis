@@ -6,25 +6,24 @@
 
 interface Labels {
   thinking: string;
-  thought: string;
   thoughtFor: (took: string) => string;
   doneIn: (took: string) => string;
 }
 
 const LABELS = {
-  en: { thinking: "Thinking…", thought: "Thought", thoughtFor: (t) => `Thought for ${t}`, doneIn: (t) => `Done in ${t}` },
-  he: { thinking: "חושב…", thought: "חשיבה", thoughtFor: (t) => `חשב במשך ${t}`, doneIn: (t) => `הושלם תוך ${t}` },
-  ar: { thinking: "يفكّر…", thought: "فكّر", thoughtFor: (t) => `فكّر لمدة ${t}`, doneIn: (t) => `اكتمل خلال ${t}` },
-  es: { thinking: "Pensando…", thought: "Pensó", thoughtFor: (t) => `Pensó durante ${t}`, doneIn: (t) => `Listo en ${t}` },
-  fr: { thinking: "Réflexion…", thought: "A réfléchi", thoughtFor: (t) => `A réfléchi pendant ${t}`, doneIn: (t) => `Terminé en ${t}` },
-  de: { thinking: "Denkt nach…", thought: "Hat nachgedacht", thoughtFor: (t) => `Hat ${t} nachgedacht`, doneIn: (t) => `Fertig in ${t}` },
-  it: { thinking: "Sta pensando…", thought: "Ha pensato", thoughtFor: (t) => `Ha pensato per ${t}`, doneIn: (t) => `Completato in ${t}` },
-  pt: { thinking: "Pensando…", thought: "Pensou", thoughtFor: (t) => `Pensou por ${t}`, doneIn: (t) => `Concluído em ${t}` },
-  ru: { thinking: "Думает…", thought: "Подумал", thoughtFor: (t) => `Думал ${t}`, doneIn: (t) => `Готово за ${t}` },
-  hi: { thinking: "सोच रहा है…", thought: "सोचा", thoughtFor: (t) => `${t} तक सोचा`, doneIn: (t) => `${t} में पूरा हुआ` },
-  ja: { thinking: "考え中…", thought: "考えました", thoughtFor: (t) => `${t}考えました`, doneIn: (t) => `${t}で完了` },
-  zh: { thinking: "思考中…", thought: "已思考", thoughtFor: (t) => `思考了 ${t}`, doneIn: (t) => `用时 ${t}` },
-  ko: { thinking: "생각 중…", thought: "생각함", thoughtFor: (t) => `${t} 동안 생각함`, doneIn: (t) => `${t} 만에 완료` },
+  en: { thinking: "Thinking…", thoughtFor: (t) => `Thought for ${t}`, doneIn: (t) => `Done in ${t}` },
+  he: { thinking: "חושב…", thoughtFor: (t) => `חשב במשך ${t}`, doneIn: (t) => `הושלם תוך ${t}` },
+  ar: { thinking: "يفكّر…", thoughtFor: (t) => `فكّر لمدة ${t}`, doneIn: (t) => `اكتمل خلال ${t}` },
+  es: { thinking: "Pensando…", thoughtFor: (t) => `Pensó durante ${t}`, doneIn: (t) => `Listo en ${t}` },
+  fr: { thinking: "Réflexion…", thoughtFor: (t) => `A réfléchi pendant ${t}`, doneIn: (t) => `Terminé en ${t}` },
+  de: { thinking: "Denkt nach…", thoughtFor: (t) => `Hat ${t} nachgedacht`, doneIn: (t) => `Fertig in ${t}` },
+  it: { thinking: "Sta pensando…", thoughtFor: (t) => `Ha pensato per ${t}`, doneIn: (t) => `Completato in ${t}` },
+  pt: { thinking: "Pensando…", thoughtFor: (t) => `Pensou por ${t}`, doneIn: (t) => `Concluído em ${t}` },
+  ru: { thinking: "Думает…", thoughtFor: (t) => `Думал ${t}`, doneIn: (t) => `Готово за ${t}` },
+  hi: { thinking: "सोच रहा है…", thoughtFor: (t) => `${t} तक सोचा`, doneIn: (t) => `${t} में पूरा हुआ` },
+  ja: { thinking: "考え中…", thoughtFor: (t) => `${t}考えました`, doneIn: (t) => `${t}で完了` },
+  zh: { thinking: "思考中…", thoughtFor: (t) => `思考了 ${t}`, doneIn: (t) => `用时 ${t}` },
+  ko: { thinking: "생각 중…", thoughtFor: (t) => `${t} 동안 생각함`, doneIn: (t) => `${t} 만에 완료` },
 } satisfies Record<string, Labels>;
 
 export type ReplyLanguage = keyof typeof LABELS;

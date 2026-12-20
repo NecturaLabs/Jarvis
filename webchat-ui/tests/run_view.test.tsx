@@ -43,15 +43,14 @@ describe("a long step log", () => {
     expect(html.match(/class="step-note"/g)).toHaveLength(2);
   });
 
-  test("hundreds of thoughts are drawn only once the row is opened", () => {
+  test("thought-only runs leave no log, regardless of length", () => {
     const thoughts: StepItem[] = Array.from({ length: 80 }, (_, i) => ({
       step_id: 1000 + i, action: "thought", label: "Thinking", status: "done", text: `idea number ${i}`, seconds: 1,
     }));
     const html = renderToStaticMarkup(<StepLog steps={thoughts} />);
-    expect(html).toContain("Thought for 1m 20s");
+    expect(html).toBe("");
     expect(html).not.toContain("idea number 3");
-    // A few thoughts are drawn at once, as they always were.
-    expect(renderToStaticMarkup(<StepLog steps={thoughts.slice(0, 3)} />)).toContain("idea number 2");
+    expect(renderToStaticMarkup(<StepLog steps={thoughts.slice(0, 3)} />)).toBe("");
   });
 });
 

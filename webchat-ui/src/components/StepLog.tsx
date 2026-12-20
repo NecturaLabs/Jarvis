@@ -3,7 +3,7 @@ import { memo, useEffect, useState } from "react";
 import { isActivityNote, STEP_RESULT, stepName } from "@/lib/operationActivity";
 import { formatDuration, languageDir, replyLabels, type ReplyLanguage } from "@/lib/replyLanguage";
 import { MODEL_BUSY_AFTER_MS, MODEL_BUSY_NOTE, elapsedWords, waitingLine } from "@/lib/runWords";
-import { RECENT_STEPS, foldCalls, groupLabel, type StepGroup } from "@/lib/stepFolding";
+import { foldCalls, groupLabel, type StepGroup } from "@/lib/stepFolding";
 import { cn } from "@/lib/utils";
 import type { StepItem } from "@/types";
 
@@ -66,30 +66,6 @@ function Panel({ title, meta, text, numbered = false }: {
         )) : text}
       </pre>
     </section>
-  );
-}
-
-/** All of a reply's thinking as one row: each thought in turn, for the time they took together. */
-function Thought({ thoughts, lang, lazy = false }: { thoughts: StepItem[]; lang: ReplyLanguage; lazy?: boolean }) {
-  const labels = replyLabels(lang);
-  // Hundreds of thoughts are only drawn once the row is opened.
-  const [open, setOpen] = useState(false);
-  const seconds = thoughts.reduce((sum, step) => sum + (step.seconds ?? 0), 0);
-  const took = seconds >= 0.1
-    ? labels.thoughtFor(formatDuration(seconds, lang, { tenths: true }))
-    : labels.thought;
-  return (
-    <details className="step step-thought" dir={languageDir(lang)} onToggle={lazy ? (event) => setOpen(event.currentTarget.open) : undefined}>
-      <summary>
-        <JarvisMark className="step-glyph" />
-        <span className="step-head"><span className="step-call" lang={lang}>{took}<ChevronRight className="step-chev" aria-hidden="true" /></span></span>
-      </summary>
-      {!lazy || open ? (
-        <div className="step-body">
-          {thoughts.map((step, i) => <p key={step.step_id ?? i} dir="auto">{step.text}</p>)}
-        </div>
-      ) : null}
-    </details>
   );
 }
 
@@ -193,14 +169,10 @@ const FoldedGroup = memo(function FoldedGroup({ group, groups }: { group: StepGr
   );
 });
 
-/**
- * A reply's steps as a coding agent's log shows its work, each opening in full: its thinking first,
- * as one row that later thoughts add to, then each call in order. A long run folds its older steps
- * into groups that open on demand, so the newest stay in view.
- */
-export function StepLog({ steps, lang = "en" }: { steps: StepItem[]; lang?: ReplyLanguage }) {
-  const thoughts = steps.filter((step) => step.action === "thought");
+/** Keep only calls and activity notes in the transcript. Thinking is a live status. */
+export function StepLog({ steps }: { steps: StepItem[] }) {
   const calls = steps.filter((step) => step.action !== "thought");
+  if (!calls.length) return null;
   const { groups, recent } = foldCalls(calls);
   const batches: StepItem[][] = [];
   for (const step of recent) {
@@ -211,11 +183,6 @@ export function StepLog({ steps, lang = "en" }: { steps: StepItem[]; lang?: Repl
   }
   return (
     <ol className="step-log" aria-label="Steps">
-      {thoughts.length ? (
-        <li key="thinking" data-status="done">
-          <Thought thoughts={thoughts} lang={lang} lazy={thoughts.length > RECENT_STEPS} />
-        </li>
-      ) : null}
       {groups.map((group) => (
         <li key={`group-${group.key}`} data-status="done"><FoldedGroup group={group} groups={groups.length} /></li>
       ))}

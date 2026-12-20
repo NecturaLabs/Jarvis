@@ -8,10 +8,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- Jarvis Web shows your messages in rounded blue bubbles on the right and replies in neutral
-  bubbles on the left. Long drafts expand above the controls
+- Web shows total thinking time beside the timestamp and token rate below the reply.
+  The expandable Thought row is gone. Fields and panels share neutral borders in both themes.
+
+- Jarvis Web labels rounded blue bubbles on the right **You** and neutral bubbles on the left **Jarvis**.
+  Long drafts expand above the controls
   without moving Send on any screen size.
-  On phones, keyboard focus underlines the effort label after you close Chat options.
+  Keyboard focus underlines the effort label after you close Chat options.
+- The desktop message box now shows the same buttons as on phones. The desktop
+  effort slider opens below short drafts. **Start voice** now stays beside **Dictate**
+  under longer drafts, and **Stop voice** stays available while listening.
 - **Compact** and **New chat** in the context panel now have visible borders and backgrounds.
 
 - The guide benchmark can pair terminal, one-shot and editor trials on the
@@ -23,7 +29,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   can find **Whitelist** and **Usage** at the bottom.
 - Web keeps a prioritized steer tied to the browser session that issued it.
   After a restart, Send now authorizes just the selected restored message.
-- New Web chats open with one greeting based on local time. On phones, tap
+- New Web chats open with one greeting based on local time. Tap
   the name and effort level below a longer draft to open Chat options.
 - The terminal and editor stop repeated searches sooner when every match comes
   from an unchanged file Jarvis already read in full.
@@ -815,11 +821,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - The web chat has a copy button under each message you sent, not only under Jarvis's replies,
   beside when you sent it (`6:45 AM`, `Yesterday 6:45 AM`, then the date). Send times are kept
-  with each saved turn from now on. A reply no longer has a header with Jarvis's mark and name:
-  its copy and playback buttons sit once, at its bottom left, followed by its timing. The
+  with each saved turn from now on. Each reply’s copy and playback buttons sit once, at its bottom left, followed by its timing. The
   thinking and timing lines read in the reply's language, in 13 languages, with durations in that
-  language's units (spelled out in Hebrew and Arabic: `הושלם תוך 4.35 שניות`). A reply's thinking
-  is one `Thought for …` row at the top that each later thought adds to.
+  language's units (spelled out in Hebrew and Arabic: `הושלם תוך 4.35 שניות`).
 
 - Where the browser is offered (the chat, by default), `web_read` reads a page it found no text on,
   one built by scripts, in a headless browser of its own that closes right after (#164), and says so.
@@ -1370,7 +1374,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   has, and the request goes on. It must answer only after two messages in a row in which every
   call was a repeat.
 
-- In the web chat, a Hebrew or Arabic reply's `Thought for …` line and its thinking timer are set in
+- In the web chat, the Hebrew and Arabic thinking timers use
   the page's own type instead of the code type, which has no Hebrew or Arabic letters and spaced the
   line unevenly. The phone's bottom tabs read at 11 px, up from 10.5 px.
 
