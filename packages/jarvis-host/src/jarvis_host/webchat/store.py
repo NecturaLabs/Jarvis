@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -39,7 +40,8 @@ class Message(TypedDict):
     content: str
     request: NotRequired[str]
     deferred_steps: NotRequired[bool]
-    sent: NotRequired[int]  # a request's: when it was sent, Unix milliseconds
+    sent: NotRequired[int]  # request submission or answer completion, Unix milliseconds
+    timings: NotRequired[dict[str, float]]  # measured reply time and generation rate only
     site: NotRequired[dict[str, object]]
     reply_images: NotRequired[list[ReplyImage]]
     steps: NotRequired[list[StepRow]]
@@ -198,6 +200,10 @@ class _ChatDatabase:
                     );
                     CREATE TABLE IF NOT EXISTS turn_sent (
                         turn INTEGER PRIMARY KEY, at INTEGER NOT NULL,
+                        FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
+                    );
+                    CREATE TABLE IF NOT EXISTS turn_completion (
+                        turn INTEGER PRIMARY KEY, at INTEGER NOT NULL, reply_s REAL, tps REAL,
                         FOREIGN KEY (turn) REFERENCES turn(seq) ON DELETE CASCADE
                     );
                     CREATE TABLE IF NOT EXISTS chat_web_state (
@@ -359,15 +365,18 @@ class Chats(_ChatDatabase):
                         (key,),
                     )
                 )
-            for seq, message, reply, request in db.execute(
-                "SELECT seq,message,reply,l.request FROM turn t "
+            for seq, message, reply, request, at_ms, elapsed, rate in db.execute(
+                "SELECT seq,message,reply,l.request,c.at,c.reply_s,c.tps FROM turn t "
                 "LEFT JOIN turn_link l ON t.seq=l.turn "
+                "LEFT JOIN turn_completion c ON t.seq=c.turn "
                 "WHERE t.chat=? ORDER BY seq",
                 (key,),
             ):
                 answer = Message(
                     role="assistant", content=without_echoes(str(reply), keep_first=not with_memory)
                 )
+                if with_images:
+                    _show_completion(answer, _completion(at_ms, elapsed, rate))
                 _identify(answer, request, seq, identified=identified)
                 if seq in images:
                     answer["reply_images"] = images[seq]
@@ -388,8 +397,9 @@ class Chats(_ChatDatabase):
         with self._open() as db:
             row = db.execute(
                 "SELECT t.reply,s.turn IS NOT NULL,"
-                "(SELECT COUNT(*) FROM turn WHERE chat=t.chat AND seq<t.seq) "
+                "(SELECT COUNT(*) FROM turn WHERE chat=t.chat AND seq<t.seq), c.at,c.reply_s,c.tps "
                 "FROM turn t JOIN turn_link l ON l.turn=t.seq "
+                "LEFT JOIN turn_completion c ON c.turn=t.seq "
                 "LEFT JOIN turn_stopped s ON s.turn=t.seq "
                 "WHERE t.chat=? AND l.request=?",
                 (key, request),
@@ -397,6 +407,7 @@ class Chats(_ChatDatabase):
         if row is None:
             return None
         return {
+            **_completion(row[3], row[4], row[5]),
             "text": without_echoes(row[0], keep_first=True),
             "turn": row[2],
             "request": request,
@@ -588,6 +599,7 @@ class Chats(_ChatDatabase):
         activity: str = "",
         effort: str = "",
         sent: int = 0,
+        timings: dict[str, float] | None = None,
         mode: str = "",
         site: dict[str, object] | None = None,
         todos: Sequence[dict[str, str]] = (),
@@ -599,6 +611,7 @@ class Chats(_ChatDatabase):
     ) -> list[ReplyImage]:
         """Save a completed turn as one transaction and bound how much each profile keeps.
 
+        Supply `timings` on completion to retain the measured fields and completion time.
         `sent` is when the request was sent, in Unix milliseconds (0 when not known). `memory` is
         the turn the worker kept of it (`turn_memory`), which the chat's next request reads.
         `context` is the window use its request measured (`{"used", "window"}`), which the page
@@ -647,6 +660,7 @@ class Chats(_ChatDatabase):
             ).lastrowid
             _keep_link(db, turn, request, context)
             _keep_turn_extras(db, turn, activity=activity, todos=todos, sent=sent)
+            _keep_completion(db, turn, stamp, timings, stopped=stopped)
             _save_site(db, turn, site, stopped=stopped)
             if stopped:
                 db.execute("INSERT INTO turn_stopped VALUES (?)", (turn,))
@@ -757,6 +771,61 @@ def _save_site(
         db.execute("INSERT INTO turn_site VALUES (?,?)", (turn, json.dumps(site)))
 
 
+class _Completion(TypedDict, total=False):
+    sent: int
+    timings: dict[str, float]
+
+
+def _completion(at: object, elapsed: object, rate: object) -> _Completion:
+    """Project measured fields only, including on recovery from an interrupted broadcast."""
+    if type(at) is not int or at <= 0:
+        return {}
+    kept: _Completion = {"sent": at}
+    metrics: dict[str, float] = {}
+    if (
+        isinstance(elapsed, int | float)
+        and not isinstance(elapsed, bool)
+        and math.isfinite(elapsed)
+        and elapsed >= 0
+    ):
+        metrics["reply_s"] = elapsed
+    if (
+        isinstance(rate, int | float)
+        and not isinstance(rate, bool)
+        and math.isfinite(rate)
+        and rate > 0
+    ):
+        metrics["tps"] = rate
+    if metrics:
+        kept["timings"] = metrics
+    return kept
+
+
+def _show_completion(answer: Message, values: _Completion) -> None:
+    if "sent" in values:
+        answer["sent"] = values["sent"]
+    if "timings" in values:
+        answer["timings"] = values["timings"]
+
+
+def _keep_completion(
+    db: sqlite3.Connection,
+    turn: int | None,
+    stamp: int,
+    timings: dict[str, float] | None,
+    *,
+    stopped: bool,
+) -> None:
+    if timings is None or stopped:
+        return
+    ms = stamp // 1_000_000
+    metrics = _completion(ms, timings.get("reply_s"), timings.get("tps")).get("timings", {})
+    db.execute(
+        "INSERT INTO turn_completion VALUES (?, ?, ?, ?)",
+        (turn, ms, metrics.get("reply_s"), metrics.get("tps")),
+    )
+
+
 def _keep_turn_extras(
     db: sqlite3.Connection,
     turn: int | None,
@@ -830,19 +899,25 @@ def turn_seqs(chats: Chats, key: str) -> list[int]:
         ]
 
 
-def save_compaction(
+def save_compaction(  # ruff: ignore[too-many-parameters] - exact history revision plus the new summary
     chats: Chats,
     key: str,
     upto_seq: int,
     summary: dict[str, Any],
     *,
     context: object = None,
+    expected: list[int] | None = None,
 ) -> bool:
     """Persist a manual `/compact` boundary pinned by `upto_seq` without deleting visible turns."""
     cleaned = clean_summary({**summary, "folded": 1})
     if cleaned is None or cleaned.get("clear") or upto_seq <= 0:
         return False
     with chats._open() as db:  # ruff: ignore[private-member-access] - store module helper
+        db.execute("BEGIN IMMEDIATE")
+        if expected is not None and expected != [
+            row[0] for row in db.execute("SELECT seq FROM turn WHERE chat = ? ORDER BY seq", (key,))
+        ]:
+            return False
         exists = db.execute(
             "SELECT 1 FROM turn WHERE chat = ? AND seq = ?", (key, upto_seq)
         ).fetchone()

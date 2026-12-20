@@ -1285,6 +1285,7 @@ class ClientConfig(_Section):
     speak_replies: bool = False
     effort: Effort = "high"
     temp_dir: Annotated[str, AfterValidator(check_client_temp_dir)] = ""
+    background_checks: bool = Field(default=True, strict=True)
 
 
 class Config(_Section):

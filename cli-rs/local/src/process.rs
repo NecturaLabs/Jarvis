@@ -247,7 +247,7 @@ impl Exit {
 
 impl Local {
     fn collect(
-        &self,
+        active: impl Fn() -> bool,
         child: &mut Child,
         deadline: Instant,
         cancel: &AtomicBool,
@@ -264,7 +264,7 @@ impl Local {
                 return Ok(Exit::stopped("timeout", true));
             }
             if now >= next_trust {
-                if !self.allowed() {
+                if !active() {
                     return Ok(Exit::stopped("cancelled", true));
                 }
                 next_trust = now + Duration::from_millis(50);
@@ -326,8 +326,7 @@ impl Local {
         let Ok(mut child) = cmd.spawn() else {
             return Exit::stopped("launch_failed", false);
         };
-        let result = self
-            .collect(&mut child, deadline, cancel)
+        let result = Self::collect(|| self.allowed(), &mut child, deadline, cancel)
             .unwrap_or_else(|_| Exit::stopped("output_failed", true));
         if result.uncertain {
             stop(&mut child);
@@ -374,4 +373,23 @@ impl Local {
         }
         unreachable!("a validated command has a stage")
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn isolated_exit(
+    child: &mut Child,
+    deadline: Instant,
+    cancel: &AtomicBool,
+    active: impl Fn() -> bool,
+) -> io::Result<Value> {
+    let exit = Local::collect(active, child, deadline, cancel)?;
+    if exit.uncertain {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    Ok(
+        json!({"exit_code":exit.code,"ok":exit.code==Some(0),"dispatched":true,"origin":"shell","reason":exit.reason,
+        "category":exit.reason,"text":exit.text,"truncated":exit.truncated,"test_tail":exit.test_tail,
+        "note":"Isolated snapshot. Direct process exit only. Verify the tested behavior separately."}),
+    )
 }

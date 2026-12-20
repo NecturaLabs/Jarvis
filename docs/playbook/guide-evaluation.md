@@ -93,6 +93,73 @@ small set of related questions cannot establish a three percent upper bound.
 That takes at least 99 independent representative negatives with zero errors
 at one-sided 95 percent confidence.
 
+## Matched native comparison
+
+Start with the development screen. Use the same warm local server and settings
+for both binaries. Keep the ordinary catalogue first. An optional `--common`
+diagnostic removes terminal-only schemas from requests to the model. It cannot
+grant tools. Keep that diagnostic in its own folder.
+
+```sh
+uv run python tools/guide_run.py screen "$OUT/screen" --matched --seed 277 \
+  --key-file "$KEY" --model "$MODEL" --base-binary "$OLD_CLI" --candidate-binary "$NEW_CLI"
+uv run python tools/guide_eval.py "$OUT/screen" --matched
+```
+
+The runner shuffles all six combinations of revision and channel within
+each case and repetition. Each channel has its own directory. The private
+manifest records the seed, model, binaries, fixture, guides and scorer hashes,
+effort, review policy and budget. Keep the server configuration alongside it.
+Sampling fields come from the recorded payload or the server defaults.
+Use repeated `--only ID` options for development checks. The locked run
+refuses a subset. A worker failure leaves its cell in place and stops the
+run. Retain partial runs and use a new folder for the next measurement.
+
+Measure a case from launch through completion. Gateway arrival includes process
+startup and connection. Header time includes the upstream response wait. Neither
+is a standalone network measurement. The relay forwards chunks immediately
+and records the first content, reasoning or tool delta. The terminal clock
+starts at process launch and stops at the first checked answer line. ACP uses
+its first checked chunk. A one-shot process exit is only an upper bound.
+Record a missing value as unmeasured. Keep title, summary and tool time
+separate. Aggregate server counters can supply prefill and decode times when
+exactly one request completed. A conflicting count marks a block for a quiet
+repeat. Keep the original block. Separate cold starts from warm measurements.
+
+Use `edits --channel editor --approve-edit --only edit-0` with an output
+directory and the same binary and server options to exercise explicit
+approval. Repeat without `--approve-edit` for denial. The scripted reviewer
+accepts at most one exact diff to the synthetic `main.py`. It checks the path,
+old and new bytes for narrow edits and whole-file review. It cannot approve a
+command. Piped terminal input and one-shot lack an equivalent review form.
+Report that difference separately. Use `research`, `preferences` and `edits`
+with their matching case files. Use the separate coding and interruption
+protocol below for multiline tasks. A scripted prior answer exercises session
+history in the interactive clients and wire history in one-shot.
+
+Only after screening and validation pass, run the frozen comparison
+and an independent set of one-shot negatives.
+
+```sh
+uv run python tools/guide_run.py locked "$OUT/locked" --matched --seed 277 \
+  --key-file "$KEY" --model "$MODEL" --base-binary "$OLD_CLI" --candidate-binary "$NEW_CLI"
+uv run python tools/guide_run.py neutral "$OUT/negative" --seed 277 \
+  --key-file "$KEY" --model "$MODEL" --base-binary "$OLD_CLI" --candidate-binary "$NEW_CLI"
+uv run python tools/guide_eval.py "$OUT/locked" --matched --negatives "$OUT/negative"
+```
+
+The locked schedule has 120 cases, three repetitions and six cells per
+block, or 2,160 trials. The scorer checks unique pairs and reports the
+same-channel gates, individual wins and losses, security and multi-guide
+cases, and mixed, simple and guide-required timings. The 95% paired intervals
+resample whole families with all repetitions. Compare editor minus terminal
+on shared tasks. The entire interval must fit within ±3 percentage points
+for task success and ±5 points for timely sets. Check the one-sided 95%
+upper bound on stray selections across 100 independent negative topics.
+Partial and diagnostic runs print their evidence and exit without qualifying.
+Inspect claims, capabilities, denials and independent coding checks before
+making a shipping decision. A passing automated gate covers only its inputs.
+
 ## Check research and edits separately
 
 Use `--cases tools/guide_research.json` with those case IDs for public-source

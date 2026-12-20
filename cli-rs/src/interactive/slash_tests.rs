@@ -383,7 +383,7 @@ fn compact_without_older_turns_keeps_the_current_exchange() -> Result<()> {
 }
 
 #[test]
-fn a_paused_stream_displays_the_last_complete_burst() -> Result<()> {
+fn a_paused_stream_reports_activity_without_committing_words() -> Result<()> {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", listener.local_addr()?))?;
@@ -428,19 +428,25 @@ fn a_paused_stream_displays_the_last_complete_burst() -> Result<()> {
             chat.rt
                 .turn("Show the draft", &AtomicBool::new(false), &mut chat.ui)
         });
-        let mut visible = String::new();
-        while let Ok(event) = chat.events.recv_timeout(Duration::from_secs(2)) {
-            if event["type"] == "delta" {
-                visible.push_str(event["text"].as_str().unwrap());
-                if visible == expected {
-                    break;
-                }
-            }
-        }
+        let activity = chat.events.recv_timeout(Duration::from_secs(3))?;
         release.send(())?;
         server.join().unwrap()?;
         assert_eq!(client.join().unwrap()?, expected);
-        assert_eq!(visible, expected);
+        assert_eq!(activity["type"], "progress");
+        assert_eq!(activity["phase"], "generating");
+        assert!(activity.get("text").is_none());
+        let observed = chat.events.try_recv()?;
+        assert_eq!(observed["estimated_tokens"], 2);
+        assert!(observed.get("text").is_none());
+        let committed: Vec<_> = chat
+            .events
+            .try_iter()
+            .filter(|e| e["type"] == "delta")
+            .collect();
+        assert_eq!(
+            committed,
+            [json!({"type":"delta","accepted":true,"text":expected})]
+        );
         Ok(())
     })
 }
@@ -704,7 +710,8 @@ fn mixed_results_and_stream_rate_follow_the_saved_turn_only() -> Result<()> {
         });
         loop {
             let event = chat.events.recv_timeout(Duration::from_secs(4))?;
-            let delta = event["type"] == "delta";
+            let delta =
+                event["type"] == "progress" && event["observed"] == true && !events.is_empty();
             events.push(event);
             if delta {
                 seen.send(())?;
@@ -779,9 +786,12 @@ fn cancellation_is_neutral_before_and_after_the_first_word() -> Result<()> {
                 )
             });
             if after {
-                let delta = chat.events.recv_timeout(Duration::from_secs(3))?;
-                assert_eq!(delta["type"], "delta");
-                assert_eq!(delta["text"], "Visible words.");
+                let mut delta = chat.events.recv_timeout(Duration::from_secs(3))?;
+                while delta["type"] == "progress" && delta["observed"] != true {
+                    delta = chat.events.recv_timeout(Duration::from_secs(3))?;
+                }
+                assert_eq!(delta["type"], "progress");
+                assert!(delta.get("text").is_none());
                 cancel.store(true, Ordering::Release);
                 resume.send(())?;
             }
@@ -793,7 +803,7 @@ fn cancellation_is_neutral_before_and_after_the_first_word() -> Result<()> {
         let events: Vec<_> = chat
             .events
             .try_iter()
-            .filter(|e| e["type"] != "status")
+            .filter(|e| e["type"] != "status" && e["type"] != "progress")
             .collect();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["type"], "answer");
@@ -995,7 +1005,10 @@ fn cancelling_a_long_command_review_emits_only_one_neutral_outcome() -> Result<(
                 json!({"type":"submit","text":"Review"}),
             )
         });
-        let review = chat.events.recv_timeout(Duration::from_secs(3))?;
+        let mut review = chat.events.recv_timeout(Duration::from_secs(3))?;
+        while review["type"] == "progress" {
+            review = chat.events.recv_timeout(Duration::from_secs(3))?;
+        }
         assert_eq!(review["type"], "approval");
         assert!(field(&review, "text").contains(&command));
         assert_eq!(review["choices"], json!(["once", "session", "deny"]));
@@ -1663,5 +1676,312 @@ fn scratch_persists_tool_output_and_keeps_tool_results_read_only() -> Result<()>
         &mut |_| "deny".into(),
     );
     assert_eq!(blocked["ok"], false, "{blocked}");
+    Ok(())
+}
+
+#[test]
+fn queue_controls_resolve_ids_and_never_consume_a_second_copy() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    let sid = chat.rt.conv.sid.clone();
+    for id in ["one", "two", "three"] {
+        chat.ui
+            .defer(json!({"type":"queue","id":id,"kind":"message","session_id":sid,"text":"same"}));
+    }
+    chat.ui
+        .defer(json!({"type":"recall","id":"two","session_id":sid}));
+    chat.ui
+        .defer(json!({"type":"queue_edit","id":"one","session_id":sid,"text":"edited"}));
+    chat.ui
+        .defer(json!({"type":"send_now","id":"three","session_id":sid}));
+    let events: Vec<_> = chat
+        .events
+        .try_iter()
+        .filter(|v| v["type"] == "pending")
+        .collect();
+    assert_eq!(events.len(), 6);
+    let view = &events.last().unwrap()["items"];
+    assert_eq!(view.as_array().unwrap().len(), 2);
+    assert_eq!(view[0]["id"], "three");
+    assert_eq!(view[1]["text"], "edited");
+    Ok(())
+}
+
+#[test]
+fn busy_compact_is_deferred_exactly_once() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    let (relay, rx) = mpsc::channel();
+    handle_busy_slash(
+        "/compact decisions",
+        &chat.ui.live,
+        &chat.ui.tx,
+        &relay,
+        &Arc::new(AtomicBool::new(false)),
+    );
+    assert_eq!(rx.try_recv()?["type"], "pending_ready");
+    assert!(rx.try_recv().is_err());
+    let pending = chat
+        .events
+        .try_iter()
+        .find(|v| v["type"] == "pending")
+        .unwrap();
+    assert_eq!(pending["items"][0]["kind"], "compact");
+    assert_eq!(pending["items"][0]["text"], "/compact decisions");
+    Ok(())
+}
+
+#[test]
+fn stale_priority_and_edit_never_cancel_or_change_another_chat() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    chat.ui
+        .defer(json!({"type":"queue","id":"a","kind":"message","text":"/compact literal"}));
+    for event in [
+        json!({"type":"send_now","id":"a","session_id":"stale"}),
+        json!({"type":"queue_edit","id":"a","text":"changed","session_id":"stale"}),
+    ] {
+        chat.ui.defer(event);
+    }
+    assert!(!chat.ui.cancel.load(Ordering::Acquire));
+    let mut live = chat.ui.live.lock().unwrap();
+    let claimed = live.claim(&chat.ui.tx, false).unwrap();
+    assert_eq!(claimed["text"], "/compact literal");
+    assert_eq!(claimed["kind"], "message");
+    assert!(!live.route(
+        &json!({"type":"send_now","id":"a"}),
+        &chat.ui.tx,
+        &chat.ui.cancel
+    ));
+    assert!(!chat.ui.cancel.load(Ordering::Acquire));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn preauthorized_discovery_is_isolated_from_the_start() -> Result<()> {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return Ok(());
+    }
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    chat.rt.change_mode("yolo")?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    chat.ui.status(&chat.rt, false);
+    fs::write(
+        chat.rt.folder.join("test_fixture.py"),
+        r#"import os, unittest
+class Isolation(unittest.TestCase):
+    def test_project(self):
+        self.assertEqual(os.getcwd(), '/project')
+        self.assertFalse(os.access('.', os.W_OK))
+        self.assertEqual(os.listdir('/sys') if os.path.isdir('/sys') else [], [])
+        self.assertEqual(os.environ['HOME'], '/tmp')
+        with open('/tmp/scratch','w') as f:
+            f.write('ok')
+        print('ISOLATED_OK')
+"#,
+    )?;
+    let args = json!({"mode":"check","command":"/usr/bin/python3 -m unittest discover"});
+    let server = gateway::serve(
+        socket,
+        vec![
+            json!({"role":"assistant","tool_calls":[{"id":"test","type":"function","function":{"name":"run_command","arguments":args.to_string()}}]}),
+            json!({"content":"Here is the exit status."}),
+        ],
+    );
+    chat.ui.process(
+        &mut chat.rt,
+        json!({"type":"submit","text":"Run unit tests"}),
+    );
+    let calls = server.join().unwrap();
+    let last = calls[1]["messages"].as_array().unwrap().last().unwrap();
+    assert!(field(last, "content").contains("ISOLATED_OK"), "{last}");
+    assert_eq!(chat.rt.receipts[0]["exit_code"], 0);
+    assert!(!chat.rt.folder.join("__pycache__").exists());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn send_now_transfers_one_isolated_process_and_records_one_outcome() -> Result<()> {
+    if !std::path::Path::new("/usr/bin/bwrap").exists() {
+        return Ok(());
+    }
+    for terminal in [
+        "cancelled",
+        "unverified",
+        "timeout",
+        "completed",
+        "changed_owner",
+        "revoked",
+        "expired",
+        "teardown",
+    ] {
+        let mut chat = Chat::new()?;
+        chat.rt.change_mode("yolo")?;
+        chat.ui.status(&chat.rt, false);
+        jobs::install(&chat.ui, &mut chat.rt);
+        let sid = chat.rt.conv.sid.clone();
+        let long = matches!(
+            terminal,
+            "timeout" | "revoked" | "cancelled" | "expired" | "teardown"
+        );
+        let delay = if long { "60" } else { "0.3" };
+        fs::write(
+            chat.rt.folder.join("test_sample.py"),
+            format!(
+                "import unittest, time, os\nclass TestJob(unittest.TestCase):\n    def test_snapshot(self):\n        self.assertEqual(os.getcwd(), '/project')\n        time.sleep({delay})\n        print('FIXTURE_RESULT')\n"
+            ),
+        )?;
+        chat.rt
+            .local
+            .set_timeout(Duration::from_secs(if terminal == "timeout" {
+                1
+            } else {
+                8
+            }));
+        let cancel = chat.ui.cancel.clone();
+        let args = json!({"mode":"check","command":"/usr/bin/python3 -m unittest discover"});
+        let path = chat.rt.folder.clone();
+        let state = chat.rt.p.state.clone();
+        let live = chat.ui.live.clone();
+        let tx = chat.ui.tx.clone();
+        chat.ui.settling(true);
+        let result = thread::scope(|scope| -> Result<Value> {
+            let local = &mut chat.rt.local;
+            let wait = scope.spawn(|| {
+                local.execute("run_command", &args, &[], &cancel, &mut |_| {
+                    panic!("unexpected approval")
+                })
+            });
+            let tx = tx.clone();
+            loop {
+                let event = chat.events.recv_timeout(Duration::from_secs(3))?;
+                if event["transferable"] == true {
+                    break;
+                }
+            }
+            let mut snapshot = live.lock().unwrap();
+            snapshot.route(
+                &json!({"type":"queue","id":"chosen","session_id":sid,"text":"next"}),
+                &tx,
+                &cancel,
+            );
+            snapshot.route(
+                &json!({"type":"send_now","id":"chosen","session_id":sid}),
+                &tx,
+                &cancel,
+            );
+            let start = chat.events.try_iter().find(|e| e["type"] == "job").unwrap();
+            assert_eq!(start["state"], "running");
+            assert_eq!(chat.events.try_recv()?["phase"], "stopping");
+            assert_eq!(chat.events.try_recv()?["items"][0]["id"], "chosen");
+            let id = field(&start, "id");
+            snapshot.jobs.stop("wrong-id");
+            match terminal {
+                "cancelled" => snapshot.jobs.stop(id),
+                "teardown" => snapshot.jobs.shutdown(),
+                "expired" => {
+                    let file = state.join("tester-auth.json");
+                    let mut grant: Value = serde_json::from_slice(&fs::read(&file)?)?;
+                    grant["expires_at"] = json!(1.0);
+                    crate::profile::atomic(&file, grant.to_string().as_bytes())?;
+                }
+                "revoked" => {
+                    jarvis_local::untrust(&path, &state).unwrap();
+                }
+                "unverified" => fs::write(path.join("later"), "new revision")?,
+                _ => {}
+            }
+            drop(snapshot);
+            let result = wait.join().unwrap();
+            assert_eq!(result["attempt"], id);
+            assert_eq!(result["background"], true);
+            Ok(result)
+        })?;
+        chat.ui.settling(false);
+        assert!(cancel.load(Ordering::Acquire));
+        let end = chat.events.recv_timeout(Duration::from_secs(5))?;
+        assert_eq!(end["id"], result["attempt"]);
+        assert_eq!(end["session_id"], sid);
+        assert_eq!(
+            end["state"],
+            if matches!(terminal, "revoked" | "expired" | "teardown") {
+                "cancelled"
+            } else if terminal == "changed_owner" {
+                "completed"
+            } else {
+                terminal
+            },
+            "{end}"
+        );
+        let rows: Vec<Value> = fs::read_to_string(state.join("audit.jsonl"))?
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<std::result::Result<_, _>>()?;
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r["event"] == "tool_outcome" && r["attempt"] == end["id"])
+                .count(),
+            1
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r["event"] == "check_handoff")
+                .count(),
+            1
+        );
+        if terminal == "changed_owner" {
+            let file = state.join("tester-auth.json");
+            let mut grant: Value = serde_json::from_slice(&fs::read(&file)?)?;
+            grant["login_id"] = json!("other");
+            crate::profile::atomic(&file, grant.to_string().as_bytes())?;
+        }
+        let reports = chat.ui.reports();
+        if matches!(
+            terminal,
+            "cancelled" | "revoked" | "expired" | "teardown" | "changed_owner"
+        ) {
+            assert!(reports.is_empty());
+        } else {
+            assert!(reports[0].contains(terminal));
+        }
+        assert!(chat.ui.reports().is_empty());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn check_name_never_bypasses_a_permission_prompt() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    jobs::install(&chat.ui, &mut chat.rt);
+    let mut prompts = 0;
+    let result = chat.rt.local.execute(
+        "run_command",
+        &json!({"mode":"check","command":"/usr/bin/python3 -m unittest discover"}),
+        &[],
+        &chat.ui.cancel,
+        &mut |event| {
+            assert_eq!(event["kind"], "command");
+            prompts += 1;
+            "deny".into()
+        },
+    );
+    assert_eq!(prompts, 1);
+    assert_eq!(result["category"], "denied");
+    assert!(!chat.events.try_iter().any(|e| e["transferable"] == true));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn disabling_background_checks_keeps_the_supervisor_out_of_the_dispatch_path() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.p.settings = "[client]\nbackground_checks = false".parse()?;
+    jobs::install(&chat.ui, &mut chat.rt);
+    assert!(chat.rt.local.supervisor.is_none());
     Ok(())
 }

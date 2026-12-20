@@ -355,6 +355,10 @@ impl Runtime {
             let _ = self.conv.record_compaction_attempt(&self.p, &claim_input);
             return Ok(false);
         }
+        ensure!(
+            !cancel.load(Ordering::Acquire) && self.active(),
+            "Compaction cancelled"
+        );
         self.conv.backup_for_compaction(&self.p)?;
         let old = self.conv.data.clone();
         let meta = self.conv.meta.clone();
@@ -387,7 +391,7 @@ pub(super) fn has_calls(msg: &Value) -> bool {
 
 #[derive(Default)]
 pub(super) struct Window {
-    through: usize,
+    pub(super) through: usize,
     attempted: usize,
     failed: bool,
     summary: String,

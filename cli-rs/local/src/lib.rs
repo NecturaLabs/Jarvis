@@ -6,6 +6,8 @@ mod calc;
 mod checks;
 mod files;
 mod instructions;
+#[cfg(target_os = "linux")]
+pub mod isolated;
 mod process;
 mod provenance;
 mod recovery;
@@ -29,6 +31,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use storage::Dir as ProfileDir;
 use storage::{Dir, Identity};
+
+// Serialize the foreground and supervisor within this process. Another
+// process holding the lock still causes a prompt, fail-closed refusal.
+static AUDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const LIMIT: usize = 256 * 1024;
 const SCAN: usize = 16 * 1024 * 1024;
@@ -209,6 +215,8 @@ pub struct Local {
     journal: recovery::Journal,
     scratch: Option<(PathBuf, Identity)>,
     turn: Turn,
+    #[cfg(target_os = "linux")]
+    pub supervisor: Option<std::sync::Arc<dyn isolated::Supervisor>>,
     timeout: Duration,
     budget: usize,
 }
@@ -235,6 +243,8 @@ impl Local {
         let project = digest(format!("{}:{}:{}", root.display(), identity.0, identity.1));
         let journal = recovery::Journal::load(&state, session, project)?;
         let mut local = Self {
+            #[cfg(target_os = "linux")]
+            supervisor: None,
             root,
             identity,
             state,
@@ -289,6 +299,12 @@ impl Local {
         if let Ok(path) = self.resolve(path) {
             self.turn.inspections.remove(&self.label(&path));
             self.forget_pages(&path);
+        }
+    }
+    /// New direction or lost context permits rereading, never replaying effects.
+    pub fn revisit_inspections(&mut self) {
+        for key in self.turn.pages.drain().flat_map(|(_, keys)| keys) {
+            self.turn.seen.remove(&key);
         }
     }
     fn forget_pages(&mut self, path: &std::path::Path) {
@@ -496,12 +512,7 @@ impl Local {
                 self.turn.outside.insert(text.clone());
             }
         }
-        let log = Dir::open(&self.state, true)
-            .and_then(|dir| dir.lock_file("audit.jsonl"))
-            .and_then(|file| {
-                file.unlock()?;
-                Ok(file)
-            });
+        let log = Self::audit_file(&self.state);
         let mut out = if log.is_err() && matches!(name, "run_command" | "write_file") {
             Error::blocked(
                 "audit_unavailable",
@@ -557,7 +568,11 @@ impl Local {
             .to_owned();
         let uncertain = out["uncertain"] == true;
         let started = out["dispatched"].as_bool().unwrap_or(out["ok"] == true);
-        let receipt = json!({"event":"tool_outcome","version":1,"attempt":random_id().unwrap_or_else(|_|digest(now().to_string())),
+        let attempt = out["attempt"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| random_id().unwrap_or_else(|_| digest(now().to_string())));
+        let receipt = json!({"event":if out["background"]==true {"check_handoff"}else{"tool_outcome"},"version":1,"attempt":attempt,
             "op":op,"environment":"local","phase":if started{"run"}else{"gate"},"source":source,
             "reason":reason,"mode":mode,"changes":out["changes"].as_u64().unwrap_or(0),"incomplete":out["incomplete"]==true,
             "authorization":if started||reason=="launch_failed"{"allowed"}else{"withheld"},"started":started,
@@ -596,9 +611,19 @@ impl Local {
         out
     }
 
-    fn audit(mut file: std::fs::File, receipt: &Value) -> io::Result<()> {
+    fn audit_file(state: &std::path::Path) -> io::Result<std::fs::File> {
+        let _guard = AUDIT.lock().map_err(|_| storage::invalid())?;
+        let file = Dir::open(state, true)?.lock_file("audit.jsonl")?;
+        file.unlock()?;
+        Ok(file)
+    }
+
+    fn audit(file: std::fs::File, receipt: &Value) -> io::Result<()> {
+        let _guard = AUDIT.lock().map_err(|_| storage::invalid())?;
         file.try_lock().map_err(io::Error::from)?;
-        if !storage::inspect(&file)?.single {
+        let mut lease = storage::Lease(file);
+        let file = &mut lease.0;
+        if !storage::inspect(file)?.single {
             return Err(storage::invalid());
         }
         let mut record = receipt.clone();
@@ -665,4 +690,19 @@ impl Local {
             .finish(if ok { "ok" } else { "uncertain" }, &[path.to_owned()], !ok)
             .map_err(|e| e.text)
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn audit_releases_its_lock_before_inherited_descriptors_close() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = Dir::open(temp.path(), false).unwrap();
+    let file = dir.lock_file("audit.jsonl").unwrap();
+    file.unlock().unwrap();
+    // A concurrent spawn can keep the open file description until exec.
+    let inherited = file.try_clone().unwrap();
+    Local::audit(file, &json!({"event":"fixture"})).unwrap();
+    let next = dir.lock_file("audit.jsonl").unwrap();
+    next.unlock().unwrap();
+    drop(inherited);
 }

@@ -39,6 +39,15 @@ Open `/status` for the full details. Shift+Tab changes permissions.
 Recording and exit hints take priority in narrow terminals. The interactive client scrolls
 the launch line into native history. Pipes and one-shot commands keep the shell in place.
 
+File reads, searches and directory listings have separate continuation revisions.
+Keep the same operation, path and search query when continuing a page. A mismatched
+cursor can also mean the arguments differ. Three consecutive batches without new
+inspection results lead to a report of what Jarvis learned and what it could not check.
+New pages, changed files and guide text count as progress. A search that repeats
+lines from a file already read in full adds no new evidence. A new direction can reopen
+reads while an earlier refusal stays in force. Editor receipts include the source
+number for a cited read and keep the file body private.
+
 ## While Jarvis replies
 
 Enter steers the current turn by default. Pick **Enter while working** in
@@ -46,9 +55,11 @@ Enter steers the current turn by default. Pick **Enter while working** in
 Once the answer starts appearing, new steers go to the front of the queue.
 Press Up in an empty prompt to edit a pending message.
 
-Ctrl+Enter interrupts the turn and sends pending messages and your draft together.
+Ctrl+Enter prioritizes one message. The others remain separate.
+A queued `/compact [focus]` runs after the current turn. Interrupt and compact
+stops the turn first. Jarvis waits for active tools to settle before moving on.
 Use Ctrl+X then Ctrl+S if your terminal sends plain Enter for Ctrl+Enter.
-Commands and attachments stay in the draft until the regular prompt returns.
+Direct shell input and attachments require an idle prompt.
 The queue lasts for this session. Esc or Ctrl+C interrupts the current turn.
 Check for changes before retrying an interrupted command.
 
@@ -58,7 +69,8 @@ A blank line separates the Thinking indicator from the previous action.
 Progress messages stay in the conversation when the next action starts.
 After a successful action, an opening “Done” and the description of that
 action count as one result. Jarvis still checks for failures, even on a second edit.
-Long replies keep streaming past 4,000 characters and reflow on resize.
+During generation the terminal reports activity. Text appears once Jarvis has checked the answer
+and saved the turn. Long replies reflow on resize, including replies over 4,000 characters.
 Scrolling preserves your place even between paragraphs as a reply finishes.
 A blank line separates
 each answer from its elapsed time and
@@ -165,6 +177,26 @@ Esc cancels. `tui/live.py` coordinates the running turn and pauses for approvals
 from displayed results and `tui/diff.py` limits the number of lines shown for an edit.
 
 ## Local edits and checks
+
+Jarvis checks that it can open the private audit log before dispatching an edit
+or command. It releases the lock after each write, even during a concurrent
+process launch. If another process holds the lock, Jarvis refuses the action.
+
+On Linux, **Send now** can leave an already authorized Python unit test
+running. Look for the job in the terminal to stop it separately. Jarvis
+keeps the same process, output limit and deadline. It checks project trust,
+sign-in and session ownership while it runs. Closing the session stops the job.
+
+This applies only to a direct system `python3 -m unittest` check, optionally
+with `discover`, in a trusted project. From the start, Bubblewrap runs the
+check without network access, with private scratch space and a read-only
+snapshot of up to 8 MiB and 1,024 entries. A changed or incomplete revision
+leaves the result unverified. A zero exit alone cannot prove the tests ran.
+
+Commands that need approval, arbitrary shells, edits and servers stay in
+the foreground. So do checks when isolation is unavailable or the snapshot
+would omit files, including links or skipped folders. Set
+`background_checks = false` under `[client]` to keep all checks in the foreground.
 
 Use `jarvis --read-only` for planning or review. This also works with `-p` and
 `jarvis acp --read-only`. The agent can inspect trusted project files but cannot

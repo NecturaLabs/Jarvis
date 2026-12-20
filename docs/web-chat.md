@@ -528,13 +528,22 @@ and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile
 to its profile: another profile's follow, stop or chat load finds nothing. A stream that falls more
 than 8 MiB behind is let go; the page follows again from the last number it read.
 
+For completed replies, `done.sent` is the completion time in Unix milliseconds.
+The assistant message in `GET /api/chat` and the recovered `done` event carry
+the same `sent` value and the measured `timings.reply_s` and `timings.tps`
+when available. Missing measurements and older reply times stay absent.
+The model receives none of these display fields.
+
 Messages typed to wait for a run are the server's too, kept per chat (ADR 0055) in
 `queues/<profile>.json` of the service's state folder (mode 0600), so every tab and device sees the
 same queue and the messages send with no page open. `POST /api/queue/add` queues a message in a chat
 (`chat`), in the running request's chat (`request`), or in a new chat, whose ID it returns; it goes
 last, or at `at`, a 0-based index (0 to 1000, clamped to the queue's length), which is how the page
 puts back a message it removed. `/api/queue/edit`, `/api/queue/remove` and `/api/queue/send` take the chat and the message's `id`.
-Send now steers the message into the chat's running request, or starts it when nothing runs. A chat
+Send now moves that item first, interrupts generation and waits for active tools to settle.
+Prioritizing a steer in a different browser keeps it bound to the session that issued it.
+The server keeps that binding in memory only. After a restart, **Send now** authorizes
+only the selected message using the current browser session. A chat
 holds at most 20 queued messages and a profile 40. `GET /api/chat` returns the chat's queue
 (`queue: {items, held}`). A new chat is not saved until its first reply ends, so one whose
 first messages only wait for a run elsewhere is listed by `/api/me` and `/api/chats` all the
@@ -548,7 +557,15 @@ first again, until **Send now** or a new message there. Nothing starts after a s
 profile or a restart. Signing out drops what that browser session queued, the words its runs never
 read, and messages kept over a restart, which records no session; revoking a profile deletes its
 queue file. A page following a chat whose queue is about to send waits up to five seconds for that
-run. Deleting a chat deletes its queue.
+run. Deleting a chat deletes its queue. A queued command has `kind: "compact"`.
+Entries without a kind are messages, including text beginning with a slash.
+Set `identified: true` on a steer to receive its ID and a `steers` event.
+A chat detail response lists unread steers. The same edit, remove and send routes
+accept a steer ID up to worker dispatch. A stale mutation returns HTTP 404. If the turn ends first, the same ID
+identifies the queued message. Manual compaction reports counts or a reason and
+keeps the summary private on the server.
+The server rechecks the account limit and the original browser session before dispatch.
+After a restart, resend entries whose browser session can no longer be verified.
 
 The meter and the plan reach the page as events while the run works: `context` (`used`, `window`,
 `estimated`) after every model call and, as an estimate, after every tool result; `compacted`
@@ -601,8 +618,12 @@ page names the signed-in person as Owner or Tester under their name.
 
 **Play** under a reply speaks it in the profile's chosen voice (Kokoro or
 BlueTTS v3, switching to the configured fallback voice or a gender-matched installed model when
-a reply's language requires it). Each new reply is synthesized sentence by sentence while its
-text streams and kept with its chat. **Play** starts at once either way: a kept reply plays whole
+a reply's language requires it). Speech uses only accepted text. While a tool or correction can still change the answer,
+the page shows activity. The tool-free preview can show plain text early.
+A stopped reply and a reconnect keep only accepted words and activity.
+The server replaces legacy drafts and unmarked text with progress before sending
+them to subscribers or writing the run log. Replaying an older log uses the same rule.
+Jarvis saves each spoken reply with its chat. **Play** starts at once either way: a kept reply plays whole
 (in a media element, which a phone keeps playing with its screen locked), and a reply still being
 spoken plays the sentences spoken so far, then each as it is spoken, without speaking anything
 twice; speaking runs many times faster than playing, so playback never waits after the first
@@ -712,8 +733,8 @@ reply's language (Hebrew, Arabic, Spanish, French, German, Italian, Portuguese, 
 Japanese, Chinese and Korean, else English), with durations in that language's units, spelled out
 in Hebrew and Arabic; until the
 reply has words of its own, the request's language stands in. In Hebrew and Arabic those lines
-run right to left, while the buttons keep their places. Streaming shows words
-as they arrive; Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
+run right to left, while the buttons keep their places. Streaming shows accepted text
+as it arrives. Blocks waits for each paragraph, list, or code block to finish. Both modes handle a response delivered in one network chunk.
 
 ### Steer, queue and effort
 
@@ -725,8 +746,10 @@ been shown yet (Jarvis thinking, or writing a tool call), and once the answer's 
 the answer is finished and your words are sent next, first in the queue.
 **Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
 queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
-heard after the reply before it. **Send now** interrupts the current reply and puts only the
-selected message first. Other messages and your draft stay in place. Edit or remove a waiting
+heard after the reply before it. **Send now** interrupts generation and puts only the
+selected message first. An active tool settles before that message starts. Web runs shell
+commands in the foreground because even a read-only shell sees live files and shares the
+lifetime of its turn. Other messages and your draft stay in place. Edit or remove a waiting
 message in its row. Up in an empty box edits the last one. Steered words wait first in the
 queue if the reply ended before it read them, or if the server could not hand them to it. Words
 steered when no reply runs are sent as a new message, or, while the page still waits for its reply

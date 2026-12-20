@@ -72,7 +72,7 @@ fn stored(root: &Path, state: &Path) -> bool {
 fn update(path: &str, state: &Path, add: bool) -> io::Result<bool> {
     let state = absolute(state)?;
     let dir = Dir::open(&state, true)?;
-    let _lock = dir.lock_file("trusted-folders.lock")?;
+    let _lock = dir.lease("trusted-folders.lock")?;
     let mut set = folders(&state)?;
     let changed = if add {
         set.insert(path.to_owned())

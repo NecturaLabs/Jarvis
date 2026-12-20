@@ -343,11 +343,17 @@ impl Interaction for Editor {
                         if self.check { "Direct check" } else { "Shell" }
                     )
                 } else if ok {
-                    String::new()
+                    e["source"]
+                        .as_u64()
+                        .map(|n| format!("[S{n}]"))
+                        .unwrap_or_default()
                 } else {
                     match e["reason"].as_str() {
                         Some("denied" | "edit_denied" | "refused") => {
                             "Permission refused. No action taken."
+                        }
+                        Some("cursor_mismatch") => {
+                            "Use the revision from the same operation, path and query."
                         }
                         Some("stale" | "stale_revision") => {
                             "The target changed. Inspect its current contents."

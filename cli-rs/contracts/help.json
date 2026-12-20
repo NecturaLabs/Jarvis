@@ -57,7 +57,8 @@
     "wake_enabled",
     "speak_replies",
     "effort",
-    "temp_dir"
+    "temp_dir",
+    "background_checks"
   ],
   "validation_url": "https://errors.pydantic.dev/2.14/v/",
   "help": {

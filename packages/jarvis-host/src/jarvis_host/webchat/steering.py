@@ -12,6 +12,7 @@ import threading
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 from jarvis.config import EFFORTS
 from jarvis_host.webchat.store import chat_id
@@ -29,18 +30,40 @@ class Steering:
     """One request's added words: how many went to its worker and how many the agent took."""
 
     words: list[str] = field(default_factory=list[str])
+    ids: list[str] = field(default_factory=list[str])
     sent: int = 0
     taken: int = 0
     closed: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def add(self, text: str) -> bool:
+    def add(self, text: str, key: str = "") -> bool:
         """Keep `text` for the worker; False once the request ended or holds `MAX_STEERS`."""
         with self._lock:
             if self.closed or len(self.words) >= MAX_STEERS:
                 return False
             self.words.append(text)
+            self.ids.append(key or uuid4().hex)
             return True
+
+    def change(
+        self, key: str, *, text: str | None = None, transfer: Callable[[str], None] | None = None
+    ) -> str | None:
+        """Edit or claim a steer before the worker takes delivery.
+
+        A transfer reserves space in the server queue before releasing the inbox
+        entry, under the same lock used to mark words sent.
+        """
+        with self._lock:
+            if self.closed or key not in self.ids[self.sent :]:
+                return None
+            index = self.ids.index(key)
+            if text is not None:
+                self.words[index] = text
+                return text
+            if transfer is not None:
+                transfer(self.words[index])
+            self.ids.pop(index)
+            return self.words.pop(index)
 
     def pending(self) -> list[str]:
         """Return the words not yet sent to the worker, marking them sent."""
@@ -60,6 +83,14 @@ class Steering:
                 return None
             self.taken = count
             return count
+
+    def waiting(self) -> list[dict[str, str]]:
+        """Preserve identity when unread words fall back to the message queue."""
+        with self._lock:
+            return [
+                {"id": self.ids[i], "text": self.words[i]}
+                for i in range(self.taken, len(self.words))
+            ]
 
     def left(self) -> tuple[str, ...]:
         """Return the words the agent never took: they wait first in the chat's queue."""

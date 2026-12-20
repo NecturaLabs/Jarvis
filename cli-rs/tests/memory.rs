@@ -215,10 +215,14 @@ fn changed_while_prompting_is_kept_even_with_the_same_revision() {
         .spawn()
         .unwrap();
     let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
+    // Keep the pipe open until the prompt has flushed. Dropping it after
+    // the first line could kill the child while it was printing the question.
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    stdout.read_line(&mut line).unwrap();
     assert!(line.starts_with("[1] "), "{line}");
+    let mut prompt = Vec::new();
+    stdout.read_until(b']', &mut prompt).unwrap();
+    assert_eq!(prompt, b"Forget this memory for good? [y/N]");
     db.execute("UPDATE memories SET changed=0.25 WHERE id=1", [])
         .unwrap();
     child.stdin.take().unwrap().write_all(b"yes\n").unwrap();

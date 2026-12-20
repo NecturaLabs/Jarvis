@@ -708,3 +708,12 @@ def test_client_temp_dir_validation(tmp_path: Path) -> None:
     for bad in ("relative/scratch", f"{tmp_path}\0bad"):
         with pytest.raises(ValueError, match="temp_dir"):
             config.Config.model_validate({"client": {"temp_dir": bad}})
+
+
+def test_background_checks_are_an_independent_boolean_client_setting() -> None:
+    assert config.ClientConfig().background_checks
+    assert not config.Config.model_validate(
+        {"client": {"background_checks": False}}
+    ).client.background_checks
+    with pytest.raises(ValueError, match="background_checks"):
+        config.Config.model_validate({"client": {"background_checks": "false"}})

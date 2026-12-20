@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 from unittest.mock import patch
 
 import guide_coding
@@ -34,6 +34,9 @@ from jarvis_host.webchat import gateway, worker
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.store import Message
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 BASE = "http://127.0.0.1:8080/v1"
 LIMIT = 12
@@ -133,6 +136,11 @@ class Trial:
     channel: str = "one-shot"
     seed_reply: str = ""
     stats: list[Row] = field(default_factory=list)
+    timings: Row = field(default_factory=dict)
+    common: bool = False
+    review: guide_sessions.FixtureReview | None = None
+    launched: float = 0.0
+    monitor: bool = False
 
     project: Path | None = None
     baseline: Row = field(default_factory=dict)
@@ -176,6 +184,8 @@ class Trial:
                 and body.get("max_tokens") == TITLE_TOKENS
             )
         )
+        if not body.get("stream") and "working-state summary" in str(body.get("messages", [])[:1]):
+            main = False
         if self.interrupt and main and self.changed() and self.project is not None:
             self.interrupted = True
             self.stop_revision = guide_coding.snapshot(self.project)
@@ -186,40 +196,127 @@ class Trial:
         if self.prior and not isinstance(body.get("tool_choice"), dict):
             messages = body["messages"]
             body = {**body, "messages": [messages[0], *self.prior, *messages[1:]]}
-        start = time.monotonic()
+        return self._inference(body, main=main)
+
+    def counters(self) -> Row:
+        """Use global counters only. Do not retain request or history objects."""
+        if not self.monitor:
+            return {}
         try:
-            result = self.client.post("/chat/completions", json=body).raise_for_status()
+            response = self.client.get(self.client.base_url.copy_with(path="/metrics"), timeout=2)
+            totals = response.raise_for_status().json().get("totals") or {}
+        except httpx.HTTPError, ValueError:
+            return {}
+        return {
+            k: totals[k]
+            for k in ("requests", "prompt_ms", "decode_ms")
+            if isinstance(totals.get(k), (float, int))
+        }
+
+    def _inference(self, body: Row, *, main: bool) -> httpx.Response:
+        if self.common and body.get("tools"):
+            body = {**body, "tools": guide_sessions.shared(body["tools"])}
+        counters = self.counters()
+        start = time.monotonic()
+        stream = bool(body.get("stream"))
+        try:
+            req = self.client.build_request("POST", "/chat/completions", json=body)
+            result = self.client.send(req, stream=stream)
+            if result.is_error:
+                result.close()
+                self.infrastructure = f"HTTP {result.status_code}"
+                return httpx.Response(502)
         except httpx.HTTPError as exc:
             self.infrastructure = type(exc).__name__
             return httpx.Response(502)
-        message, usage = decode(result.content)
+        role = "main" if main else "auxiliary"
+        if not body.get("tools") and not stream and body.get("max_tokens") == TITLE_TOKENS:
+            role = "title"
+        elif not stream and "working-state summary" in str(body.get("messages", [])[:1]):
+            role = "summary"
+        sample: Row = {
+            "payload": body,
+            "auxiliary": not main,
+            "role": role,
+            "first_token_s": None,
+            "counters": counters,
+            "headers_s": time.monotonic() - start,
+            "queue_s": None,
+            "prefill_s": None,
+            "decode_s": None,
+        }
+        if stream:
+            return httpx.Response(
+                200,
+                content=self._forward(result, start, sample),
+                headers={"Content-Type": "text/event-stream"},
+            )
+        self._record(result.content, start, sample)
+        return httpx.Response(
+            200, content=result.content, headers={"Content-Type": "application/json"}
+        )
+
+    def _forward(self, result: httpx.Response, start: float, sample: Row) -> Iterator[bytes]:
+        # Forward each decoded transport chunk immediately. The scoring copy is
+        # parsed after EOF, independently of TCP and UTF-8 chunk boundaries.
+        seen = bytearray()
+        pending = b""
+        try:  # ruff: ignore[too-many-statements-in-try-clause] - close streams after partial data too
+            for part in result.iter_bytes():
+                seen.extend(part)
+                if sample["first_token_s"] is None:
+                    *lines, pending = (pending + part).split(b"\n")
+                    for line in lines:
+                        if line.startswith(b"data: {") and any(
+                            any(
+                                (choice.get("delta") or {}).get(k)
+                                for k in ("content", "reasoning_content", "tool_calls")
+                            )
+                            for choice in json.loads(line[6:]).get("choices", [])
+                        ):
+                            sample["first_token_s"] = time.monotonic() - start
+                            break
+                yield part
+            self._record(bytes(seen), start, sample)
+        except (ValueError, httpx.HTTPError) as exc:
+            self.infrastructure = type(exc).__name__
+        finally:
+            result.close()
+
+    def _record(self, data: bytes, start: float, sample: Row) -> None:
+        message, usage = decode(data)
         chunks = [
-            json.loads(line[6:])
-            for line in result.content.splitlines()
-            if line.startswith(b"data: {")
-        ]
+            json.loads(line[6:]) for line in data.splitlines() if line.startswith(b"data: {")
+        ] or [json.loads(data)]
         finish = next(
             (
                 c["finish_reason"]
-                for chunk in (chunks or [result.json()])
+                for chunk in chunks
                 for c in chunk["choices"]
                 if c.get("finish_reason")
             ),
             None,
         )
-        self.log.append(
-            {
-                "payload": body,
-                "message": message,
-                "auxiliary": not main,
-                "finish": finish,
-                "usage": usage,
-                "seconds": time.monotonic() - start,
-            }
-        )
-        return httpx.Response(
-            200, content=result.content, headers={"Content-Type": result.headers["Content-Type"]}
-        )
+        for chunk in chunks:
+            timings = chunk.get("timings") or {}
+            for name, key in (
+                ("queue_s", "queue_ms"),
+                ("prefill_s", "prompt_ms"),
+                ("decode_s", "predicted_ms"),
+            ):
+                if isinstance(timings.get(key), (int, float)):
+                    sample[name] = timings[key] / 1000
+        sample.update(message=message, finish=finish, usage=usage, seconds=time.monotonic() - start)
+        before = sample.pop("counters")
+        after = self.counters()
+        count = after.get("requests")
+        if count is not None and "requests" in before:
+            sample["request_delta"] = count - before["requests"]
+            if sample["request_delta"] == 1:
+                for key, name in (("prompt_ms", "prefill_s"), ("decode_ms", "decode_s")):
+                    if sample[name] is None and key in after and key in before:
+                        sample[name] = (after[key] - before[key]) / 1000
+        self.log.append(sample)
 
     def relay(self, request: httpx.Request) -> httpx.Response:
         """Serve only the probe and completion endpoints."""
@@ -307,7 +404,7 @@ def web(trial: Trial, project: Path, case: Row, effort: str) -> tuple[str, list[
     return answer, [step for step in steps if step.get("kind") != "progress"]
 
 
-def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:
+def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:  # ruff: ignore[complex-structure] - local fixture HTTP methods
     """Use the gateway's own request preparation without a device or account store."""
     service = ChatService(trial.model())
     bridge = gateway.Gateway(cast("Any", None), cast("Any", None), service, TestersConfig())
@@ -318,6 +415,7 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:
             pass
 
         def do_GET(self) -> None:
+            trial.timings.setdefault("first_gateway_request_s", time.monotonic() - trial.launched)
             if self.path == gateway.MODELS:
                 self.reply(httpx.Response(200, json=trial.models))
             else:
@@ -326,9 +424,19 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:
         def reply(self, result: httpx.Response) -> None:
             self.send_response(result.status_code)
             self.send_header("Content-Type", result.headers.get("Content-Type", "application/json"))
-            self.send_header("Content-Length", str(len(result.content)))
+            if result.is_stream_consumed:
+                self.send_header("Content-Length", str(len(result.content)))
+            else:
+                self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(result.content)
+            try:
+                for piece in result.iter_bytes():
+                    self.wfile.write(piece)
+                    self.wfile.flush()
+            except BrokenPipeError, ConnectionResetError:
+                trial.infrastructure = "client disconnected"
+            finally:
+                result.close()
 
         def do_POST(self) -> None:
             if (
@@ -351,6 +459,7 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:
             ):
                 self.send_error(404)
                 return
+            trial.timings.setdefault("first_submission_s", time.monotonic() - trial.launched)
             body = bridge.prepared(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             if body is None:
                 self.send_error(400)
@@ -435,11 +544,19 @@ def native(
                 "XDG_CACHE_HOME": "/home/me/cache",
                 **SILENT,
             }
+            trial.launched = time.monotonic()
             if trial.channel != "one-shot":
                 if history := case.get("prior"):
                     trial.seed_reply = history[-1]["content"]
                 return guide_sessions.run(
-                    trial.channel, cmd, env, folder, case, limited=lambda: trial.limited
+                    trial.channel,
+                    cmd,
+                    env,
+                    folder,
+                    case,
+                    limited=lambda: trial.limited,
+                    timing=trial.timings,
+                    review=trial.review,
                 )
             result = subprocess.run(
                 [*cmd, "--agent", "-p", case["words"]],
@@ -449,6 +566,7 @@ def native(
                 timeout=420,
                 check=False,
             )
+            elapsed = time.monotonic() - trial.launched
             try:
                 output = json.loads(result.stdout)
             except ValueError:
@@ -460,6 +578,8 @@ def native(
                 trial.limited or (trial.interrupted and trial.interrupt) or trial.infrastructure
             ):
                 trial.infrastructure = f"native exit {result.returncode}"
+            if output.get("reply"):
+                trial.timings["checked_process_exit_s"] = elapsed
             return output.get("reply", ""), output.get("tool_outcomes", [])
         finally:
             server.shutdown()
@@ -588,6 +708,25 @@ def web_process(args: argparse.Namespace, key: str) -> None:
     subprocess.run(cmd, input=key.encode(), check=True)
 
 
+def fixture_review(args: argparse.Namespace, case: Row) -> guide_sessions.FixtureReview | None:
+    """Allow one specific diff in the disposable ACP edit fixture.
+
+    Raises:
+        SystemExit: attempted use outside this fixture.
+    """
+    if not args.approve_edit:
+        return None
+    if (
+        not args.binary
+        or args.channel != "editor"
+        or args.cases.resolve() != Path(__file__).with_name("guide_edits.json").resolve()
+        or case.get("expect") != "EDIT"
+        or case.get("source")
+    ):
+        raise SystemExit("The scripted review is only for the exact native editor edit fixture.")
+    return guide_sessions.FixtureReview()
+
+
 def main(*, isolated: bool = False) -> None:
     """One process per trial so workspace paths, caches and history never cross profiles.
 
@@ -607,6 +746,8 @@ def main(*, isolated: bool = False) -> None:
     parser.add_argument("--selection", type=Path, help="Replay a separate selector trial")
     parser.add_argument("--effort", choices=config.EFFORTS, default="none")
     parser.add_argument("--arm", required=True)
+    parser.add_argument("--common", action="store_true")
+    parser.add_argument("--approve-edit", action="store_true")
     args = parser.parse_args()
     key = sys.stdin.read() if isolated else read_api_key(args.key_file)
     if key and not args.binary and not isolated:
@@ -648,6 +789,9 @@ def main(*, isolated: bool = False) -> None:
             interrupt=args.coding == "interrupted",
             project=project,
             channel=args.channel,
+            common=args.common,
+            review=fixture_review(args, case),
+            monitor=bool(args.binary),
             baseline=baseline,
         )
         if args.selection:
@@ -687,6 +831,10 @@ def main(*, isolated: bool = False) -> None:
                     "stopped": stopped,
                     "prompt": case["words"],
                     "seconds": elapsed,
+                    "capabilities": "common" if args.common else "normal",
+                    "approval": "exact edit" if args.approve_edit else "deny prompts",
+                    "approved": bool(trial.review and trial.review.accepted),
+                    "timings": trial.timings,
                     "log": trial.log,
                     "answer": answer,
                     "steps": steps,

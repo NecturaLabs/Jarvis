@@ -11,32 +11,50 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - On phones, tinted bubbles on the right distinguish your messages from replies in neutral
   bubbles on the left. Keyboard focus underlines the effort label after you close Chat options.
 
-- New Web chats open with one greeting based on local time. On phones, tap the
-  assistant name and effort level below a longer draft to open Chat options.
+- The guide benchmark can pair terminal, one-shot and editor trials on the
+  same tasks. It records first checked text and separates time spent on
+  tools, titles and summaries. Incomplete runs cannot qualify.
+- The desktop Web header keeps workspace tabs on one row. Account limits
+  remain in **Usage** after the removal of the status button.
+- On phones, switch tabs from the side menu during a conversation. Owners
+  can find **Whitelist** and **Usage** at the bottom. Longer drafts expand
+  above the round buttons without moving Send.
+- Web keeps a prioritized steer tied to the browser session that issued it.
+  After a restart, Send now authorizes just the selected restored message.
+- New Web chats open with one greeting based on local time. On phones, tap
+  the name and effort level below a longer draft to open Chat options.
+- The terminal and editor stop repeated searches sooner when every match comes
+  from an unchanged file Jarvis already read in full.
 
-- Web replies show the completion time and measured tokens per second when available.
-
-- The Web chat header keeps workspace tabs on one row on desktop. The status button
-  is gone. Account limits remain in **Usage**.
-
-- On phones, open the side menu to switch tabs during a conversation. Longer drafts
-  expand above the round buttons without moving Send. Owners can find **Whitelist**
-  and **Usage** at the bottom of the menu.
-
-- While Web chat is busy, typing switches Stop to Send. The arrow uses your Steer or Queue
-  preference. Clearing the draft brings Stop back.
-
-- Web chat keeps drafts out of answers and shows elapsed time and grouped file reads.
-  Send now moves one message ahead of the queue. Compact from the context window or
-  queue `/compact` during a reply. On phones, tap the waiting count to manage messages
-  and open Chat options for thinking effort and follow-up preferences.
-
-- The live line can show estimated token counts before answer text arrives. The busy footer shows how to complete partial commands.
-- The terminal lists supervised background checks with individual stop controls and reports unverified results separately.
-- In a busy terminal, Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact` and Ctrl+Enter interrupts and compacts first.
-- The terminal keeps provisional replies out of scrollback. A line above the input shows the current phase, elapsed time and tool calls.
-- The terminal aligns resource readings on the right with equal gaps. Unlimited T0 usage windows show an empty usage bar when space permits.
-
+- The terminal and Web show progress while Jarvis checks the answer. Discarded
+  drafts stay out of speech, saved partial replies, replay and terminal scrollback.
+  Web also filters legacy draft events before writing or broadcasting them.
+- New Web replies retain their completion time, duration and measured generation
+  speed across reloads and reconnects. They show tokens per second when available.
+  Older replies keep their original data.
+- Send now prioritizes one queued message. Stop advances the queue after cancellation.
+  Web lets you edit, remove or prioritize a steer until the worker takes it, and
+  preserves its identity if it has to wait for the next turn.
+- Queue a focused compaction or interrupt the current turn to compact first. On Web,
+  use the context window or Chat options. The summary stays on the server, and a
+  late summary cannot overwrite a changed chat.
+- Web groups file reads and shows elapsed time. Typing switches Stop to Send,
+  which uses your Steer or Queue preference. On phones, tap the waiting count
+  to manage messages and open Chat options for thinking effort and follow-up preferences.
+- The terminal shows the current phase, elapsed time, tool calls and available
+  token estimates above the input. The footer shows how to complete partial commands.
+  Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact`
+  and Ctrl+Enter interrupts and compacts first. Resource readings have equal gaps.
+  Unlimited T0 windows show a standard empty bar when space permits.
+- On Linux, Send now can keep an isolated, preauthorized Python unit test
+  running. Stop it separately in the terminal. A changed project leaves
+  the result unverified. Set `background_checks = false` under `[client]`
+  to keep every check in the foreground.
+- Local actions release audit, trust and recovery locks as soon as each write
+  finishes. Starting another process no longer prolongs those locks.
+- Terminal, one-shot and editor sessions distinguish search, listing and file cursors.
+  Three inspection batches without new evidence lead to a report of findings and gaps.
+  Editor read receipts show the same source numbers as the answer.
 - Jarvis Web and the Rust CLI share `/compact [focus]` to fold earlier turns into a
   structured summary (goals, decisions, files, errors and fixes, next steps) without removing
   visible turns, carrying active tasks and touched files forward. The CLI adds a per-session
@@ -281,9 +299,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Short terminals keep approval choices visible while you page through the
   action. The session picker distinguishes untitled conversations by ID.
   Resuming on Windows no longer prints the welcome banner below the history.
-- The live line can show estimated token counts before answer text arrives. The busy footer shows how to complete partial commands.
-- The terminal lists supervised background checks with individual stop controls and reports unverified results separately.
-- In a busy terminal, Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact` and Ctrl+Enter interrupts and compacts first.
 - The terminal keeps the multiplication signs in expressions like `7*4 + 3*5`.
 - Esc stops waiting for stalled gateway tools. When a command times out
   or you cancel it, Jarvis asks Windows to stop the command and its children.
@@ -499,9 +514,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - One command on the desktop **CLI & ACP** page installs both clients from the site
   and starts sign-in. Run `jarvis` in a project folder or use `jarvis acp` in an editor.
 - Editors can now cancel a running prompt and see which target a tool is using.
-- The live line can show estimated token counts before answer text arrives. The busy footer shows how to complete partial commands.
-- The terminal lists supervised background checks with individual stop controls and reports unverified results separately.
-- In a busy terminal, Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact` and Ctrl+Enter interrupts and compacts first.
 - The terminal keeps listening while Usage loads. The command menu stays open
   when you type a full command or delete a letter. Shift+Tab sits beside the mode.
 - Terminal replies stream below the message in place of the Thinking indicator.

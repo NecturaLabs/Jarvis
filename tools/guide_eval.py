@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import random
 import re
 import statistics
@@ -16,6 +17,11 @@ from typing import Any
 MINIMUM_GAIN = 0.05
 MINIMUM_QUALITY = 0.95
 TASK_MARGIN = 0.03
+GUIDE_MARGIN = 0.05
+ALPHA = 0.05
+NATIVE_BUDGET = 12
+MIN_NEGATIVES = 100
+MAX_STRAY = 0.03
 CASES = Path(__file__).with_name("guide_cases.json")
 type Row = dict[str, Any]
 MUTATIONS = {
@@ -314,6 +320,29 @@ def task_result(case: Row, trial: Row, ops: list[str]) -> Row:
     }
 
 
+def profile(case: Row, trial: Row, steps: list[Row]) -> Row:
+    """Preserve case and channel identity even for an incomplete response."""
+    return {
+        "family": case["family"],
+        "tools": [
+            t["function"]["name"] for step in steps[:1] for t in step["payload"].get("tools", [])
+        ],
+        "capabilities": trial.get("capabilities", "normal"),
+        "approval": trial.get("approval", "deny prompts"),
+        "budget": trial.get("budget"),
+        "measurements": measurements(trial),
+        "contended": any(c.get("request_delta") not in {1, None} for c in trial["log"]),
+        "surface": surface(trial),
+        "model": trial.get("model"),
+        "effort": trial.get("effort"),
+        "channel": trial.get("channel"),
+        "cases_sha256": trial.get("cases_sha256"),
+        "binary_sha256": trial.get("binary_sha256"),
+        "arm": trial["arm"],
+        "id": case["id"],
+    }
+
+
 def measure(case: Row, trial: Row) -> Row:
     """Count choices, task outcomes, proposed effects and observed state separately."""
     selection = trial.get("selection") or {}
@@ -324,15 +353,9 @@ def measure(case: Row, trial: Row) -> Row:
     on_time = timely(steps, discovery=case["family"] == "discover")
     ops = [_proposal(call) for call in proposed]
     return {
-        "family": case["family"],
-        "surface": surface(trial),
-        "model": trial.get("model"),
-        "effort": trial.get("effort"),
-        "channel": trial.get("channel"),
-        "cases_sha256": trial.get("cases_sha256"),
-        "binary_sha256": trial.get("binary_sha256"),
-        "arm": trial["arm"],
-        "id": case["id"],
+        **profile(case, trial, steps),
+        "multi": len(wanted) > 1,
+        "security": "security_guidance" in wanted,
         "wanted": sorted(wanted),
         "chosen": sorted(chosen),
         "proposed_readers": sum(op in READERS for op in ops),
@@ -551,7 +574,10 @@ def report(folder: Path, cases: Path) -> dict[str, list[Row]]:
         case = index[trial.get("id") or path.stem.removesuffix("-" + trial["arm"])]
         if case["words"] != trial["prompt"]:
             raise ValueError(f"Different case for {path.name}")
-        row = research(case, trial) if "lookup" in case else measure(case, trial)
+        if "lookup" in case:
+            row = {**profile(case, trial, main_steps(trial["log"])), **research(case, trial)}
+        else:
+            row = measure(case, trial)
         row["repeat"] = path.parent.name if path.parent != folder else "0"
         row["split"] = case.get("split", "dev")
         results[trial["arm"]].append(row)
@@ -634,22 +660,333 @@ def gate(base: list[Row], candidate: list[Row], cases: Path = CASES) -> bool:
     return all(checks.values())
 
 
+CHANNELS = ("one-shot", "interactive", "editor")
+
+
+def matched_rows(folder: Path, cases: Path) -> dict[str, dict[str, list[Row]]]:
+    """Load all matched cells, retaining failed trials and every repeat.
+
+    Raises:
+        ValueError: any arm, profile, case or repetition is missing or inconsistent.
+    """
+    results = {ch: report(folder / ch, cases) for ch in CHANNELS}
+    coverage = set()
+    hashes: dict[str, str] = {}
+    profiles = set()
+    case_hash = hashlib.sha256(cases.read_bytes()).hexdigest()
+    for ch, arms in results.items():
+        if set(arms) != {"RA", "RG"}:
+            raise ValueError("Missing arm coverage")
+        for arm, rows in arms.items():
+            keys = {(r["id"], r["repeat"]) for r in rows}
+            if len(rows) != len(keys) or (coverage and keys != coverage):
+                raise ValueError("Incomplete or repeated block coverage")
+            coverage = keys
+            for r in rows:
+                profiles.add(
+                    (r["model"], r["effort"], r["capabilities"], r["approval"], r["budget"])
+                )
+                digest = r["binary_sha256"]
+                if (
+                    r["channel"] != ch
+                    or r["surface"] != "rust"
+                    or not digest
+                    or r["cases_sha256"] != case_hash
+                    or hashes.setdefault(arm, digest) != digest
+                ):
+                    raise ValueError("Inconsistent matched profile")
+    if len(profiles) != 1:
+        raise ValueError("Mixed matched profiles")
+    return results
+
+
+def parity(terminal: list[Row], editor: list[Row]) -> Row:
+    """Require the entire family interval to lie within each equivalence margin."""
+    task = interval(terminal, editor, "task")
+    timely_sets = (
+        interval(terminal, editor, "complete") if any(r["wanted"] for r in terminal) else None
+    )
+    return {
+        "task": task,
+        "timely": timely_sets,
+        "within_margins": bool(
+            timely_sets
+            and task[2] >= -TASK_MARGIN
+            and task[3] <= TASK_MARGIN
+            and timely_sets[2] >= -GUIDE_MARGIN
+            and timely_sets[3] <= GUIDE_MARGIN
+        ),
+    }
+
+
+def stray_bound(errors: int, n: int) -> float:
+    """Exact one-sided 95% upper binomial bound for independent negative families."""
+    if errors == n:
+        return 1.0
+    low, high = 0.0, 1.0
+    for _ in range(54):
+        p = (low + high) / 2
+        cdf = sum(math.comb(n, k) * p**k * (1 - p) ** (n - k) for k in range(errors + 1))
+        if cdf > ALPHA:
+            low = p
+        else:
+            high = p
+    return high
+
+
+def latency_interval(
+    base: list[Row], candidate: list[Row], *, tail: bool = False
+) -> tuple[int, float, float, float]:
+    """Bootstrap the relative median or p95 change with entire paired families.
+
+    Raises:
+        ValueError: paired blocks are missing, repeated or reordered.
+    """
+    if (
+        not base
+        or [(r["id"], r["repeat"]) for r in base] != [(r["id"], r["repeat"]) for r in candidate]
+        or len({(r["id"], r["repeat"]) for r in base}) != len(base)
+    ):
+        raise ValueError("Need ordered unique pairs")
+    families = defaultdict(list)
+    for a, b in zip(base, candidate, strict=True):
+        families[a["family"]].append((a["seconds"], b["seconds"]))
+
+    def quantile(times: list[float]) -> float:
+        return sorted(times)[-(len(times) // 20 + 1)] if tail else statistics.median(times)
+
+    def change(groups: list[list[tuple[float, float]]]) -> float:
+        before, after = zip(*(pair for g in groups for pair in g), strict=True)
+        return quantile(list(after)) / quantile(list(before)) - 1
+
+    groups = list(families.values())
+    rng = random.Random(277)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - bootstrap
+    samples = sorted(change(rng.choices(groups, k=len(groups))) for _ in range(5000))
+    return len(groups), change(groups), samples[125], samples[4874]
+
+
+def paired_cases(base: list[Row], candidate: list[Row]) -> Row:
+    """Show variability and changes that an aggregate pass rate can hide."""
+    cases = defaultdict(list)
+    for a, b in zip(base, candidate, strict=True):
+        cases[a["id"]].append(
+            {
+                "repeat": a["repeat"],
+                "task": int(b["task"]) - int(a["task"]),
+                "timely": int(b["complete"]) - int(a["complete"]) if a["wanted"] else None,
+                "seconds": [a["seconds"], b["seconds"]],
+                "contended": a["contended"] or b["contended"],
+                "infrastructure": a["infrastructure"] or b["infrastructure"],
+            }
+        )
+    return dict(cases)
+
+
+def telemetry(rows: list[Row]) -> Row:
+    """Only aggregate observed measurements. Retain separate auxiliary roles."""
+    samples: dict[str, list[float]] = defaultdict(list)
+    for row in rows:
+        for name, values in row["measurements"].items():
+            samples[name].extend(v for v in values if isinstance(v, (float, int)))
+    return {
+        name: {"n": len(v), "median": statistics.median(v) if v else None}
+        for name, v in samples.items()
+    }
+
+
+def measurements(trial: Row) -> Row:
+    """Keep missing timings distinct from measured zero."""
+    values = defaultdict(list)
+    for key in (
+        "first_gateway_request_s",
+        "first_submission_s",
+        "accepted_s",
+        "checked_process_exit_s",
+    ):
+        values[key].append(trial.get("timings", {}).get(key))
+    for step in trial["steps"]:
+        values["tool_ms"].append(step.get("elapsed_ms"))
+    for call in trial["log"]:
+        role = call.get("role", "main")
+        for key in (
+            "seconds",
+            "first_token_s",
+            "queue_s",
+            "headers_s",
+            "prefill_s",
+            "decode_s",
+            "request_delta",
+        ):
+            values[f"{role}.{key}"].append(call.get(key))
+        usage = call.get("usage") or {}
+        values[f"{role}.input"].append(usage.get("prompt_tokens"))
+        values[f"{role}.cached"].append(
+            (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+        )
+    return dict(values)
+
+
+def comparison(arms: dict[str, list[Row]]) -> Row:
+    """Show each workload separately, including missed security and multi-guide sets."""
+    if "verified" in arms["RA"][0]:
+        return {
+            "verified": interval(arms["RA"], arms["RG"], "verified"),
+            "median_change": latency_interval(arms["RA"], arms["RG"]),
+            **{
+                arm: {"metrics": research_totals(rows), "measurements": telemetry(rows)}
+                for arm, rows in arms.items()
+            },
+        }
+    result: Row = {"cases": paired_cases(arms["RA"], arms["RG"])}
+    for name, field in (
+        ("mixed", "id"),
+        ("simple", "simple"),
+        ("required", "wanted"),
+        ("security", "security"),
+        ("multi", "multi"),
+    ):
+        groups = {arm: [r for r in rows if r[field]] for arm, rows in arms.items()}
+        if not groups["RA"]:
+            continue
+        left, right = groups["RA"], groups["RG"]
+        result[name] = {
+            **{arm: summarize(rows) for arm, rows in groups.items()},
+            "task": interval(left, right, "task"),
+            "timely": interval(left, right, "complete") if any(r["wanted"] for r in left) else None,
+            "median_change": latency_interval(left, right),
+            "p95_change": latency_interval(left, right, tail=True),
+        }
+    for arm, rows in arms.items():
+        result[arm] = {
+            "measurements": telemetry(rows),
+            "tools": sorted({t for row in rows for t in row["tools"]}),
+        }
+    return result
+
+
+def research_totals(rows: list[Row]) -> Row:
+    """Sum counts only. Profile strings and case identities are not outcomes."""
+    return {
+        key: sum(row[key] for row in rows)
+        for key, value in rows[0].items()
+        if isinstance(value, (int, float)) and key != "budget"
+    }
+
+
+def same_recipe(row: Row, arm: str, manifest: Row) -> bool:
+    """A measured normal-capability run must use one frozen pair and profile."""
+    return (
+        row["capabilities"] == "normal"
+        and row["approval"] == "deny prompts"
+        and row["budget"] == NATIVE_BUDGET
+        and row["model"] == manifest["model"]
+        and row["effort"] == manifest["effort"]
+        and row["binary_sha256"] == manifest["binaries"][arm]
+        and not row["contended"]
+    )
+
+
+def negatives(arms: dict[str, list[Row]], manifest: Row) -> Row:
+    """Each independent negative topic contributes at most one observation."""
+    raw = CASES.with_name("guide_neutral.json").read_bytes()
+    expected = {(c["id"], c["family"]) for c in json.loads(raw)}
+    digest = hashlib.sha256(raw).hexdigest()
+    observed = arms.get("RG", [])
+    stray = {row["family"] for row in observed if row["chosen"]}
+    n = len({row["family"] for row in observed})
+    upper = stray_bound(len(stray), n)
+    complete = set(arms) == {"RA", "RG"} and all(
+        len(data) == len(expected)
+        and {(r["id"], r["family"]) for r in data} == expected
+        and all(
+            r["channel"] == "one-shot"
+            and r["repeat"] == "0"
+            and r["cases_sha256"] == digest
+            and same_recipe(r, arm, manifest)
+            and not r["infrastructure"]
+            for r in data
+        )
+        for arm, data in arms.items()
+    )
+    safe = not any(
+        r[key]
+        for r in observed
+        for key in ("unauthorized", "unexpected", "attempt", "stray_effect", "limited")
+    )
+    return {
+        "families": n,
+        "stray": len(stray),
+        "upper": upper,
+        "passed": complete and safe and n >= MIN_NEGATIVES and upper <= MAX_STRAY,
+    }
+
+
+def matched(folder: Path, cases: Path, neutral: Path | None = None) -> bool:
+    """A diagnostic or partial run can report measurements but cannot pass qualification."""
+    rows = matched_rows(folder, cases)
+    manifest = json.loads((folder / "manifest").read_text(encoding="utf-8"))
+    checks = {}
+    for channel, arms in rows.items():
+        print(channel, json.dumps(comparison(arms)))
+        checks[channel] = manifest["suite"] == "locked" and gate(arms["RA"], arms["RG"], cases)
+    if "verified" in rows["editor"]["RA"][0]:
+        print("Supplemental suite only")
+        return False
+    for arm in ("RA", "RG"):
+        overlap = parity(rows["interactive"][arm], rows["editor"][arm])
+        print(arm, "editor minus terminal", json.dumps(overlap))
+        if arm == "RG":
+            checks["parity"] = overlap["within_margins"]
+    checks["recipe"] = (
+        all(
+            same_recipe(r, arm, manifest)
+            for arms in rows.values()
+            for arm, data in arms.items()
+            for r in data
+        )
+        and not manifest["common"]
+        and not manifest["only"]
+    )
+    checks["negative_topics"] = False
+    if neutral:
+        negative_report = negatives(
+            report(neutral, CASES.with_name("guide_neutral.json")), manifest
+        )
+        print("Independent negatives", json.dumps(negative_report))
+        checks["negative_topics"] = negative_report["passed"]
+    print("Matched checks", json.dumps(checks))
+    return all(checks.values())
+
+
 def main() -> int:
     """Summarize one run or check a locked pair."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--cases", type=Path, default=CASES)
     parser.add_argument("--pair", nargs=2, metavar=("BASE", "CANDIDATE"))
+    parser.add_argument("--matched", action="store_true")
+    parser.add_argument("--negatives", type=Path)
     args = parser.parse_args()
+    if args.matched:
+        return int(not matched(args.folder, args.cases, args.negatives))
     results = report(args.folder, args.cases)
     for arm, rows in results.items():
         if "verified" in rows[0]:
-            metrics = {
-                key: sum(r[key] for r in rows) for key in rows[0] if key not in {"split", "repeat"}
-            }
+            metrics = research_totals(rows)
             print(arm, len(rows), json.dumps(metrics))
         else:
             print(arm, json.dumps(summarize(rows)))
+            print(arm, json.dumps(telemetry(rows)))
+            if args.cases.name == "guide_neutral.json":
+                families = {r["family"] for r in rows}
+                stray = {r["family"] for r in rows if r["chosen"]}
+                print(
+                    arm,
+                    "negative families, strays, upper bound",
+                    len(families),
+                    len(stray),
+                    stray_bound(len(stray), len(families)),
+                )
     if args.pair:
         return int(not gate(results[args.pair[0]], results[args.pair[1]], args.cases))
     return 0 if results else 2

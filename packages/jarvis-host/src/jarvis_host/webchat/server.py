@@ -179,6 +179,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, port: int, site: Site, *, bind: bool = True) -> None:
         """Bind the site's local port with a bounded number of connections."""
         self.site = site
+        site.chat.queue_refusal = lambda p, k, o: run_control.queue_refusal(self.site, p, k, o)
         site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
         self._connections = threading.BoundedSemaphore(

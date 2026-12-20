@@ -14,6 +14,15 @@ use std::{
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::*;
 
+// A concurrent fork may hold another descriptor until exec. End the
+// critical section here even if that descriptor outlives this handle.
+pub(crate) struct Lease(pub File);
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub type Identity = (u64, u64);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -297,6 +306,10 @@ impl Dir {
             return Err(invalid());
         }
         Ok((data, before))
+    }
+
+    pub(crate) fn lease(&self, name: &str) -> io::Result<Lease> {
+        self.lock_file(name).map(Lease)
     }
 
     pub fn lock_file(&self, name: &str) -> io::Result<File> {

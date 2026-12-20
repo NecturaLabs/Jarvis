@@ -54,9 +54,22 @@ class Queued:
     web_owner: bool = False
     session: str = ""  # the browser session that queued it: never written to disk
 
+    kind: str = "message"
+    priority: bool = False
+
+    def selected(self, session: str, *, owner: bool) -> Queued:
+        """Only an explicit selection can authorize a restored, sessionless entry."""
+        if self.session:
+            return self
+        return replace(self, session=session, web_owner=self.web_owner and owner)
+
     def shown(self) -> dict[str, str]:
         """What a page is told of it."""
-        return {"id": self.id, "text": self.text}
+        return {
+            "id": self.id,
+            "text": self.text,
+            **({"kind": "compact"} if self.kind == "compact" else {}),
+        }
 
 
 @dataclass(slots=True)
@@ -120,7 +133,9 @@ class Queues:
             if found.held and not found.items and at is None and not front:
                 found.held = False  # a new message, not one put back where the pause left it
             if front:
-                found.items.insert(0, item)
+                found.items.insert(
+                    int(bool(found.items and found.items[0].priority and not item.priority)), item
+                )
             elif at is None:
                 found.items.append(item)
             else:
@@ -144,7 +159,25 @@ class Queues:
             found = self._chats(root).get(chat)
             for n, item in enumerate(found.items if found else []):
                 if item.id == key and found is not None:
+                    if item.kind == "compact" and not compact_text(text):
+                        return False
                     found.items[n] = replace(item, text=text)
+                    self._save(root)
+                    return True
+            return False
+
+    def prioritize(self, root: Path, chat: str, key: str, *, session: str, owner: bool) -> bool:
+        """Move one entry without a remove/reinsert race against dispatch."""
+        with self._lock:
+            found = self._chats(root).get(chat)
+            if found is None:
+                return False
+            for index, item in enumerate(found.items):
+                if item.id == key:
+                    found.items.pop(index)
+                    found.items.insert(
+                        0, replace(item.selected(session, owner=owner), priority=True)
+                    )
                     self._save(root)
                     return True
             return False
@@ -163,7 +196,7 @@ class Queues:
             self._save(root)
             return item
 
-    def pop(self, root: Path, chat: str) -> Queued | None:
+    def pop(self, root: Path, chat: str, *, require_session: bool = False) -> Queued | None:
         """Take the chat's first message to start it, unless its queue is held.
 
         Until `started`, the chat still `expects` a run, so a page waits for it to follow it.
@@ -172,6 +205,12 @@ class Queues:
             chats = self._chats(root)
             found = chats.get(chat)
             if found is None or found.held or not found.items:
+                return None
+            # Only a direct Send now can reauthorize a sessionless entry.
+            # Leave it visible throughout, including across competing tabs.
+            if require_session and not found.items[0].session:
+                found.held = True
+                self._save(root)
                 return None
             self._starting.setdefault(root.name, []).append(chat)
             item = found.items.pop(0)
@@ -297,6 +336,11 @@ def _chat_key(chat: object) -> bool:
         return False
 
 
+def compact_text(words: str) -> bool:
+    """Validate the syntax of an explicitly typed command."""
+    return words.split(maxsplit=1)[:1] == ["/compact"]
+
+
 def _item(raw: object) -> Queued | None:
     if not isinstance(raw, dict):
         return None
@@ -304,9 +348,31 @@ def _item(raw: object) -> Queued | None:
     flags = [raw.get(name) for name in ("speak", "opus", "web_owner")]
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_WORDS:
         return None
-    if not _chat_key(key) or type(at) is not int or effort not in {"", *config.EFFORTS}:
+    if (
+        not _chat_key(key)
+        or type(at) is not int
+        or not isinstance(effort, str)
+        or effort not in {"", *config.EFFORTS}
+    ):
         return None
     if not all(isinstance(flag, bool) for flag in flags):
         return None
     speak, opus, web_owner = (bool(flag) for flag in flags)
-    return Queued(text, str(key), at, speak, opus, str(effort), web_owner)
+    kind = raw.get("kind", "message")
+    if (
+        not isinstance(kind, str)
+        or kind not in {"message", "compact"}
+        or (kind == "compact" and not compact_text(text))
+    ):
+        return None
+    return Queued(
+        text,
+        str(key),
+        at,
+        speak,
+        opus,
+        str(effort),
+        web_owner,
+        kind=str(kind),
+        priority=raw.get("priority") is True,
+    )

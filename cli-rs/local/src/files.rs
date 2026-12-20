@@ -30,14 +30,30 @@ fn size(n: u64) -> String {
     }
 }
 
-fn page_note(revision: &str, offset: usize, more: bool, read: bool) -> String {
-    let only = if read { " for read_file only" } else { "" };
+fn cursor(op: &str) -> &'static str {
+    match op {
+        "read_file" => "read_file only, same path",
+        "search_files" => "search_files only, same path and query",
+        _ => "list_files only, same path",
+    }
+}
+fn mismatch(op: &str) -> Error {
+    Error::new(
+        "stale",
+        "cursor_mismatch",
+        format!(
+            "Revision mismatch. Use the revision for {}. Restart this operation without offset or revision.",
+            cursor(op)
+        ),
+    )
+}
+fn page_note(revision: &str, offset: usize, more: bool, op: &str) -> String {
     let end = if more {
         format!("Truncated. Continue with offset={offset} and this revision.")
     } else {
         "Complete.".into()
     };
-    format!("Local revision {revision}{only}. {end}")
+    format!("Local revision {revision} for {}. {end}", cursor(op))
 }
 
 pub struct Inspection {
@@ -97,9 +113,14 @@ impl Rows {
         }
     }
     fn finish(self, args: &Value) -> Result<Value> {
+        let op = if args["query"].is_string() {
+            "search_files"
+        } else {
+            "list_files"
+        };
         let rev = format!("{:x}", self.hash.finalize());
         if args.get("revision").is_some_and(|v| v != &rev) {
-            return Err(Error::stale());
+            return Err(mismatch(op));
         }
         if self.more && self.entries.is_empty() {
             return Err(Error::invalid("Entry exceeds the available result budget."));
@@ -112,7 +133,7 @@ impl Rows {
         };
         Ok(
             json!({"ok":true,"text":body,"entries":self.entries,"prose":self.prose.join("\n"),
-            "note":page_note(&rev,end,self.more,false),"revision":rev,"next_offset":end,
+            "note":page_note(&rev,end,self.more,op),"revision":rev,"next_offset":end,
             "origin":"file","truncated":self.more}),
         )
     }
@@ -162,7 +183,7 @@ impl Local {
     fn read_page(&mut self, path: &Path, args: &Value) -> Result<Value> {
         let (bytes, info) = storage::read(path, SCAN)?;
         if args.get("revision").is_some_and(|v| v != &info.revision) {
-            return Err(Error::stale());
+            return Err(mismatch("read_file"));
         }
         let content = text(bytes)?;
         let mut start = args["offset"].as_u64().unwrap_or(0) as usize;
@@ -223,7 +244,7 @@ impl Local {
             .get(&label)
             .is_some_and(|d| *d == digest(&content));
         let mut result = json!({"ok":true,"text":page,"path":label,"origin":"file",
-            "note":page_note(&info.revision,offset,more,true),"revision":info.revision,
+            "note":page_note(&info.revision,offset,more,"read_file"),"revision":info.revision,
             "next_offset":offset,"truncated":more,"reference":format!("{label} · line {line} · revision {}",&info.revision[..12])});
         if self.in_tool_results(path) {
             result["persisted_output"] = json!(true);
@@ -241,6 +262,8 @@ impl Local {
             ..Rows::default()
         };
         let query = args["query"].as_str().map(str::to_lowercase);
+        rows.hash
+            .update(json!([self.label(scope), query]).to_string());
         if let Some(q) = &query
             && let Ok((parent, leaf)) = split(scope)
             && !Dir::open(parent, false)?.metadata(leaf)?.dir

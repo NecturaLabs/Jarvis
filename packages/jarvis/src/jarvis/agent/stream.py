@@ -166,7 +166,7 @@ class ReplyStream:
         """
         if self._hooks.cancelled() or (self._hooks.steering() and self._cut_for_steer()):
             raise StreamStopped
-        if delta.thinking:
+        if self._hooks.defer_answer or delta.thinking:
             return
         if delta.call is None:
             if self._source in {"", "text"}:

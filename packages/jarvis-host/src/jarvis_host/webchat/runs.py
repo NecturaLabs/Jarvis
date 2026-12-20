@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
     from pathlib import Path
 
+    from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.steps import StepTrace
 
 MEMORY_BYTES = 4 * 1024 * 1024  # the newest events kept in memory
@@ -129,6 +130,8 @@ class Run:
         self.words = words  # what the request said, for a page that did not send it
         self.started_at = time.time() if started_at is None else started_at
         self.file = file
+        self.inbox: Steering | None = None
+        self.issuer = ""  # browser session digest, never part of replay or a public event
         self.seq = 0
         self._reserved = 0
         self.finished = False  # a terminal event was made: the request is over
@@ -181,6 +184,10 @@ class Run:
         with self._lock:
             if self.closed or self._cut:
                 return
+            if _provisional(kind, values.get("accepted")):
+                # Keep the event number, but no payload can be replayed as prose.
+                kind = "progress"
+                values = {"phase": "generating"}
             if kind in LIVE_ONLY:
                 line = _line({"type": kind, **values})
             else:
@@ -309,6 +316,10 @@ class Run:
         """Whether the run was cut by a restart rather than ended."""
         return self._cut
 
+    def steers(self) -> list[dict[str, str]]:
+        """Return pending directions only for this request."""
+        return self.inbox.waiting() if self.inbox else []
+
     def info(self, *, chat: bool = True) -> dict[str, object]:
         """Say what this run is, for a page that was closed to follow it again."""
         info: dict[str, object] = {
@@ -338,6 +349,10 @@ def _line(payload: dict[str, object]) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode() + b"\n"
 
 
+def _provisional(kind: object, accepted: object) -> bool:
+    return kind == "draft" or (kind == "text" and accepted is not True)
+
+
 def _file_events(file: Path) -> Iterator[tuple[int, bytes]]:
     """Yield `(seq, line)` for each numbered event in a run's file, skipping damaged lines."""
     try:
@@ -354,7 +369,12 @@ def _file_events(file: Path) -> Iterator[tuple[int, bytes]]:
                 continue
             seq = event.get("seq") if isinstance(event, dict) else None
             if type(seq) is int and seq > 0:
-                yield seq, raw
+                if _provisional(event.get("type"), event.get("accepted")):
+                    # Older journals contain replaceable text. Keep the sequence
+                    # cursor even when no words are safe to replay.
+                    yield seq, _line({"type": "progress", "phase": "generating", "seq": seq})
+                else:
+                    yield seq, raw
 
 
 def write_private(path: Path, data: bytes) -> None:
