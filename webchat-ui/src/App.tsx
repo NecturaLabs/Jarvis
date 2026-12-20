@@ -3642,10 +3642,20 @@ export function App() {
 
   if (!profile) return null;
 
+  const inConversation = activeView === "chat" && Boolean(activeChatId || messages.length);
+  const mobileNav = (
+    <MobileNav
+      showOwnerTools={inConversation && profile.owner && !profile.local}
+      activeView={workspaceTab}
+      showFiles={Boolean(profile.sandbox)}
+      onChangeView={chooseTab}
+    />
+  );
   const workspace = (
     <TimeFormatContext.Provider value={prefs.timeFormat}>
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)]">
       <Sidebar
+        mobileNav={inConversation ? mobileNav : null}
         profile={profile}
         chats={shownChats}
         activeChatId={activeView === "chat" ? activeChatId : undefined}
@@ -3689,7 +3699,6 @@ export function App() {
       >
 
         <Header
-          status={statusData}
           heading={headerHeading}
           fileActionsRef={setFileActions}
           hasConversation={Boolean(activeChatId || messages.length)}
@@ -3989,11 +3998,7 @@ export function App() {
           </div>
         ) : null}
 
-        <MobileNav
-          activeView={workspaceTab}
-          showFiles={Boolean(profile.sandbox)}
-          onChangeView={chooseTab}
-        />
+        {!inConversation && mobileNav}
       </main>
 
       {/* Dialogs & Mobile Sheets */}

@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The Web chat header keeps workspace tabs on one row on desktop. The status button
+  is gone. Account limits remain in **Usage**.
+
+- On phones, open the side menu to switch tabs during a conversation. Longer drafts
+  expand above the buttons so you can read the full line without moving Send.
+
 - While Web chat is busy, typing switches Stop to Send. The arrow uses your Steer or Queue
   preference. Clearing the draft brings Stop back.
 

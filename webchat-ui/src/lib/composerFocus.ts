@@ -16,3 +16,12 @@ export function keepsComposerFocus({ before, after, hadFocus, lost }: {
 }): boolean {
   return before !== after && hadFocus && lost;
 }
+
+/** scrollHeight is an integer, while a line and its padding can occupy fractional pixels. */
+export function wrapsInline(
+  scrollHeight: number,
+  style: Pick<CSSStyleDeclaration, "lineHeight" | "paddingTop" | "paddingBottom">,
+): boolean {
+  const line = parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  return scrollHeight > Math.ceil(line);
+}

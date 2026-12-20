@@ -1,3 +1,6 @@
+import { MobileNav } from "../src/components/MobileNav";
+import { Header } from "../src/components/Header";
+import type { Profile } from "../src/types";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { serviceLabel, ContextDisclosure } from "../src/components/StatusDetails";
@@ -36,5 +39,29 @@ test("the context window pairs manual compaction with New chat", () => {
     expect(html).toContain(busy ? "Interrupt and compact" : ">Compact<");
     expect(html).toContain("New chat");
     expect(html).not.toContain("<details");
+  }
+});
+
+test("the chat header keeps workspace navigation without a service status control", () => {
+  const html = renderToStaticMarkup(<Header
+    heading="Export" hasConversation activeView="chat" drawerOpen={false}
+    profile={{ owner: true, sandbox: true } as Profile} fileActionsRef={null}
+    onChangeView={() => {}} onNewChat={() => {}} onToggleDrawer={() => {}} onOpenMobileOptions={() => {}}
+  />);
+  expect(html).toContain("Workspace view");
+  expect(html).toContain("Usage");
+  expect(html).not.toContain("Jarvis status");
+  expect(html).not.toContain("Owner tools");
+  expect(html).not.toContain("lucide-chevron-down");
+});
+
+test("the conversation drawer includes administration only for owners", () => {
+  for (const owner of [false, true]) {
+    const html = renderToStaticMarkup(<MobileNav
+      activeView="chat" showFiles={true} showOwnerTools={owner} onChangeView={() => {}}
+    />);
+    expect(html.includes("Whitelist")).toBe(owner);
+    expect(html.includes("Usage")).toBe(owner);
+    expect(html).toContain("Speech");
   }
 });

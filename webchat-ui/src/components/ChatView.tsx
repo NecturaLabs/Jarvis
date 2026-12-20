@@ -29,7 +29,7 @@ import {
   numberFormat,
 } from "@/lib/api";
 import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
-import { composerLayout, keepsComposerFocus } from "@/lib/composerFocus";
+import { composerLayout, keepsComposerFocus, wrapsInline } from "@/lib/composerFocus";
 import { ContextDisclosure } from "./StatusDetails";
 import { formatReplyTiming } from "@/lib/replyTiming";
 import { sentTime, TimeFormatContext } from "@/lib/sentTime";
@@ -296,7 +296,7 @@ export const MessageRow = React.memo(function MessageRow({
   if (msg.role === "user") {
     return (
       <li className="flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
-        <div className="min-w-0 rounded-2xl border border-user-bubble-border bg-user-bubble px-4 py-3 text-[0.96rem] leading-relaxed text-foreground">
+        <div className="min-w-0 rounded-[1.25rem] border border-user-bubble-border bg-user-bubble px-3.5 py-2 md:rounded-2xl md:px-4 md:py-3 text-[0.96rem] leading-relaxed text-foreground">
           <span className="sr-only">You: </span>
           {msg.thumbs?.length ? (
             <div className="mb-2 flex flex-wrap gap-2">
@@ -825,6 +825,31 @@ export function ChatView({
       inputRef.current?.focus({ preventScroll: true });
     }
   }, [layout, inputRef]);
+  // Measure the inline layout before paint. Measuring the wider layout instead would
+  // alternate between one and two rows for a draft that just barely wraps.
+  React.useLayoutEffect(() => {
+    const box = inputRef.current;
+    const row = box?.parentElement;
+    if (!box || !row || !isMobileLayout) return;
+    const fit = () => {
+      row.removeAttribute("data-expanded");
+      if (!box.value) return;
+      if (wrapsInline(box.scrollHeight, getComputedStyle(box))) row.setAttribute("data-expanded", "");
+    };
+    fit();
+    let width = row.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === row.clientWidth) return;
+      width = row.clientWidth;
+      fit();
+    });
+    observer.observe(row);
+    return () => {
+      observer.disconnect();
+      row.removeAttribute("data-expanded");
+    };
+  }, [inputRef, inputValue, layout, isMobileLayout, busy, profile.vision, recording]);
+
   // The running reply's todo list sits above the message box until its run ends.
   const docked = runTodos(messages);
   const reply = messages.find((msg) => msg.streaming);
@@ -1243,7 +1268,7 @@ export function ChatView({
             <ol
               ref={messageListRef}
               aria-label="Messages"
-              className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-7 p-0 pt-2 pb-3"
+              className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-3.5 p-0 pb-3 md:gap-7 md:pt-2"
             >
               {messages.slice(start).map((msg, i) => (
                 <MessageRow
@@ -1281,7 +1306,7 @@ export function ChatView({
         {showJump ? <JumpToBottom streaming={isStreaming} onJump={scrollToBottom} /> : null}
       </div>
 
-      <footer>{composerSection}</footer>
+      <footer className="max-md:pb-[env(safe-area-inset-bottom)]">{composerSection}</footer>
     </div>
   );
 }

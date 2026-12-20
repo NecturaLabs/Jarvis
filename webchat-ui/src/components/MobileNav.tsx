@@ -1,14 +1,15 @@
-import { AudioLines, Brain, FolderOpen, Globe, MessageSquare } from "lucide-react";
+import { AudioLines, Brain, FolderOpen, Gauge, Globe, MessageSquare, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ActiveView } from "@/types";
 
 interface MobileNavProps {
   activeView: ActiveView;
   showFiles: boolean;
+  showOwnerTools?: boolean;
   onChangeView: (view: ActiveView) => void;
 }
 
-export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProps) {
+export function MobileNav({ activeView, showFiles, showOwnerTools, onChangeView }: MobileNavProps) {
   const items: { id: ActiveView; label: string; Icon: typeof MessageSquare }[] = [
     { id: "chat", label: "Chat", Icon: MessageSquare },
     ...(showFiles
@@ -21,9 +22,17 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
     { id: "voices", label: "Speech", Icon: AudioLines },
   ];
 
+  if (showOwnerTools) {
+    items.push(
+      { id: "whitelist", label: "Whitelist", Icon: ShieldCheck },
+      { id: "usage", label: "Usage", Icon: Gauge },
+    );
+  }
+
   return (
     <nav
       aria-label="Workspace navigation"
+      data-owner={showOwnerTools || undefined}
       className="mobile-nav-bar grid auto-cols-fr grid-flow-col gap-0.5 border-t border-border bg-surface/95 px-2 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] backdrop-blur-md md:hidden"
     >
       {items.map(({ id, label, Icon }) => {
@@ -31,6 +40,7 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
         return (
           <button
             key={id}
+            data-admin={id === "whitelist" || id === "usage" || undefined}
             type="button"
             aria-current={active ? "page" : undefined}
             onClick={() => onChangeView(id)}
