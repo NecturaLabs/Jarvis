@@ -2606,7 +2606,12 @@ def test_download_after_research_uses_only_supplied_url(
 
 
 @pytest.mark.parametrize(
-    "words", ["Create total.py and run check.py.", "Run check.py and write total.py."]
+    "words",
+    [
+        "Create total.py and run check.py.",
+        "Run check.py and write total.py.",
+        "Create ./total.py and run check.py.",
+    ],
 )
 def test_classifier_cannot_treat_a_requested_check_file_as_the_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str
@@ -3149,7 +3154,13 @@ def test_workspace_project_spelling_preserves_the_named_folder(
         ("write_file", {"path": "outside.py", "content": "other"}),
         scope_reply=vote,
     )
-    worker.answer(model, [], f"Fix the app in {project}", lambda _: None, stats=stats)
+    worker.answer(
+        model,
+        [],
+        f"Fix the app in {project}" + ("." if project == "/workspace" else ""),
+        lambda _: None,
+        stats=stats,
+    )
     assert (tmp_path / "demo/main.py").exists() is allowed
     assert (tmp_path / "outside.py").exists() is (allowed and project != "/workspace/demo")
     assert cast("dict[str, object]", stats["intent"])["status"] == ("change" if allowed else "read")
@@ -3225,3 +3236,129 @@ def test_dotted_project_reference_cannot_become_the_entire_workspace(
         lambda _: None,
     )
     assert not (tmp_path / "outside.py").exists()
+
+
+@pytest.mark.parametrize("words", ["Describe the layout (briefly).", "Explain `main.py`."])
+def test_sentence_punctuation_does_not_name_the_workspace_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    model = _model(
+        [],
+        ("write_file", {"path": "unexpected.py", "content": "bad"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "project": "."}),
+    )
+    worker.answer(model, [], words, lambda _: None)
+    assert not (tmp_path / "unexpected.py").exists()
+
+
+def test_named_check_script_is_not_the_command_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    (tmp_path / "check.py").write_text("assert True", encoding="utf-8")
+    runs: list[dict[str, object]] = []
+
+    def check(args: dict[str, object]) -> Result:
+        runs.append(args)
+        return Result("Exit status 0.", Origin.SHELL)
+
+    op = Operation(
+        "run_command",
+        "test",
+        {"type": "object", "properties": {"command": {"type": "string"}}},
+        check,
+    )
+    monkeypatch.setattr(worker, "operation", lambda: op)
+    model = _model(
+        [],
+        ("run_command", {"command": "python check.py"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "project": "check.py"}),
+    )
+    worker.answer(
+        model, [], "Create total.py and run check.py.", lambda _: None, workspace_shell=True
+    )
+    assert runs == [{"command": "python check.py"}]
+
+
+def test_project_type_is_fixed_before_the_first_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    target = tmp_path / "demo"
+    target.mkdir()
+    runs: list[dict[str, object]] = []
+
+    def check(args: dict[str, object]) -> Result:
+        runs.append(args)
+        if len(runs) == 1:
+            target.rename(tmp_path / "moved")
+            target.write_text("replacement", encoding="utf-8")
+        return Result("Exit status 0.", Origin.SHELL)
+
+    op = Operation(
+        "run_command",
+        "test",
+        {"type": "object", "properties": {"command": {"type": "string"}}},
+        check,
+    )
+    monkeypatch.setattr(worker, "operation", lambda: op)
+    model = _model(
+        [],
+        ("run_command", {"command": "build"}),
+        ("run_command", {"command": "test"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "project": "demo"}),
+    )
+    worker.answer(model, [], "Build and test demo.", lambda _: None, workspace_shell=True)
+    assert [args.get("project") for args in runs] == ["demo", "demo"]
+
+
+def test_continued_check_script_preserves_named_outputs_and_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    (tmp_path / "check.py").write_text("assert True", encoding="utf-8")
+    runs: list[dict[str, object]] = []
+
+    def check(args: dict[str, object]) -> Result:
+        runs.append(args)
+        return Result("Exit status 0.", Origin.SHELL)
+
+    op = Operation(
+        "run_command",
+        "test",
+        {"type": "object", "properties": {"command": {"type": "string"}}},
+        check,
+    )
+    monkeypatch.setattr(worker, "operation", lambda: op)
+    words = "Create total.py and run check.py."
+    model = _model(
+        [],
+        ("write_file", {"path": "unrelated.py", "content": "bad"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "project": "check.py"}),
+    )
+    session = "20260101-000000-abcdef"
+    worker.answer(model, [], words, lambda _: None, session=session, run_id="a" * 32)
+    assert not (tmp_path / "unrelated.py").exists()
+    decisions: list[dict[str, Any]] = []
+    resumed = _model(
+        [],
+        ("write_file", {"path": "total.py", "content": "ok"}),
+        ("run_command", {"command": "python check.py"}),
+        ("write_file", {"path": "other.py", "content": "bad"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "continuation": True}),
+        decisions=decisions,
+    )
+    worker.answer(
+        resumed,
+        [{"role": "user", "content": words}, {"role": "assistant", "content": "Incomplete."}],
+        "Continue.",
+        lambda _: None,
+        session=session,
+        run_id="b" * 32,
+        workspace_shell=True,
+    )
+    assert json.loads(decisions[0]["messages"][-1]["content"])["unfinished_user"] == words
+    assert (tmp_path / "total.py").read_text() == "ok"
+    assert runs == [{"command": "python check.py"}]
+    assert not (tmp_path / "other.py").exists()

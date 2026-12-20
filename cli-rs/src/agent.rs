@@ -574,6 +574,7 @@ impl Runtime {
             // A steer received during generation supersedes every unstarted call.
             let mut steers = ui.steer();
             if steers.is_empty()
+                && continuation.is_empty()
                 && state.edit_requested.is_none()
                 && !state.denied
                 && !self.local.edit_denied()

@@ -224,7 +224,8 @@ This also applies to simple file commands that Auto-accept edits would
 run automatically. The check counts toward model usage. It uses the current
 request and steering messages. A new steer invalidates its answer.
 When you supply both a prompt and piped input, only the prompt goes to
-the check. With no prompt, the pipe supplies the request.
+the check. Name target files in the prompt because the CLI treats the pipe
+as outside data. With no prompt, the pipe supplies the request.
 
 If the check cannot confirm an edit, one-shot Ask blocks the proposed change.
 Interactive Auto-accept edits asks you to review the exact diff or command.

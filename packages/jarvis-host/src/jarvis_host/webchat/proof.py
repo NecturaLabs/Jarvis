@@ -208,6 +208,8 @@ class Record(BaseModel):
     write_refused: bool = False
     refused_targets: list[str] = Field(default_factory=list, max_length=MAX_RECEIPTS)
     prior_project: str = Field(default="", max_length=512)
+    # Omit the default so existing checkpoint digests remain valid.
+    prior_project_file: bool = Field(default=False, strict=True, exclude_if=lambda flag: not flag)
     reviews: dict[str, str] = Field(default_factory=dict, max_length=MAX_COPIES)
 
 
@@ -399,6 +401,7 @@ class Proof:
         self._prior_task = ""
         self._prior_goal = ""
         self.prior_project = ""
+        self.prior_project_file = False
         self._load(resume, recovering=recovering)
         self.edits.reviews = self.record.reviews
 
@@ -433,6 +436,7 @@ class Proof:
             if not prior.pending:
                 self._prior_task, self._prior_goal = prior.task, prior.unfinished_goal
                 self.prior_project = prior.prior_project
+                self.prior_project_file = prior.prior_project_file
             self.record.checks = [c for c in prior.checks if c.state != "verified"]
             self.record.unresolved = prior.unresolved
             self.record.builds = prior.builds
@@ -460,6 +464,7 @@ class Proof:
         ):
             rec.unfinished_goal = self.task.get("goal", rec.task)
             rec.prior_project = self.project()
+            rec.prior_project_file = self._named_file(rec.prior_project)
         else:
             rec.unfinished_goal = ""
 
@@ -691,19 +696,43 @@ class Proof:
         )
         return bool(_EXPLICIT_READ_ONLY.search(words) or _DRAFT_ONLY.search(words))
 
+    def _continued_project(self) -> str:
+        # The stored name was resolved against the earlier user turn. The immediately
+        # preceding instruction can refer to it without repeating that name.
+        return self.prior_project if self.task.get("constraints") else ""
+
     def project(self) -> str:
         """Retain the named target even if a directory disappears or becomes a file."""
         root = self.edits.root
         project = self.task.get("project", "").strip().removeprefix("./").rstrip("/")
-        if self.task.get("constraints") and self.prior_project:
-            project = self.prior_project
+        continued = self._continued_project()
+        if continued:
+            project = continued
         base = root / project
         if not project or not base.is_relative_to(root) or ".." in base.parts or base == root:
             return ""
         current = self.task.get("words", "") + "\n" + self.task.get("constraints", "")
-        if project not in current and project != self.task.get("referenced_project"):
+        if (
+            not continued
+            and project not in current
+            and project != self.task.get("referenced_project")
+        ):
             return ""
         return str(base.relative_to(root))
+
+    def bind_target(self) -> None:
+        """Bind the file exception once, before any operation can change the target type."""
+        project = self.project()
+        self.task.pop("named_file", None)
+        if not project or self.task.get("referenced_project") or self._continued_project():
+            return
+        if (self.edits.root / project).is_file(follow_symlinks=False):
+            self.task["named_file"] = project
+
+    def _named_file(self, project: str) -> bool:
+        if self._continued_project():
+            return bool(project and project == self.prior_project and self.prior_project_file)
+        return bool(project and project == self.task.get("named_file"))
 
     def in_project(self, value: str) -> bool:
         """Compare the bound absolute path and the user's project in one namespace."""
@@ -717,10 +746,11 @@ class Proof:
             return True
         # A classifier can mistake a named check file for the project. In that case
         # keep only separately named outputs from this instruction in scope.
-        if base.is_file() and not self.task.get("referenced_project"):
+        if self._named_file(project):
             name = re.escape(str(target.relative_to(root)))
-            return bool(
-                re.search(rf"(?<![\w./-]){name}(?![\w/-]|\.\w)", self.task.get("words", ""))
+            pattern = rf"(?<![\w./-])(?:\./|/workspace/)?{name}(?![\w/-]|\.\w)"
+            return any(
+                re.search(pattern, self.task.get(key, "")) for key in ("words", "constraints")
             )
         return False
 
@@ -789,7 +819,13 @@ class Proof:
         ):
             checked["read_only"] = True
         if project := self.project():
-            checked["project"] = project
+            if self._named_file(project):
+                # The shell expects a directory. Keep a nested script inside its folder.
+                parent = (self.edits.root / project).parent
+                if parent != self.edits.root:
+                    checked["project"] = str(parent.relative_to(self.edits.root))
+            else:
+                checked["project"] = project
         if request.outside & {"web", "picture", "transcript", "spotify"} or (
             (scope == "SHELL" or self.strict_shell_sources)
             and _script_saw_untrusted_output(request)

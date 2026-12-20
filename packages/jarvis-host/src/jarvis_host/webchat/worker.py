@@ -757,7 +757,7 @@ def _bind_task(
         return label
     constraints = candidate.get("constraints", "")
     if target in {".", "./", "/workspace", "/workspace/"} and any(
-        re.search(rf"(?<![\w./-]){re.escape(target)}(?![\w/-])", text)
+        re.search(rf"(?<!\S){re.escape(target)}(?=\s|$|[,!?]|\.(?:\s|$))", text)
         for text in (words, constraints)
     ):
         candidate["project"] = ""
@@ -781,10 +781,10 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
     *,
     previous: str = "",
     unfinished: str = "",
-    task: dict[str, str] | None = None,
+    proof: Proof,
 ) -> Callable[[Request], str]:
     """Ask the same metered model only on a proposed mutation, without outside content."""
-    details: dict[str, str] = task if task is not None else {}
+    details = proof.task
     decision: tuple[str, str] | None = None
 
     def classify(request: Request, words: str, left: float) -> dict[str, object]:
@@ -879,6 +879,7 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
             label = _bind_task(candidate, words, unfinished, label, previous)
             metrics["status"] = label.lower()
             details.update(candidate, words=words, scope=label)
+            proof.bind_target()
         decision = (words, label)
         return decision[1]
 
@@ -1006,7 +1007,7 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
         proof.record.intent,
         previous=previous[:3000],
         unfinished=unfinished,
-        task=proof.task,
+        proof=proof,
     )
     if proof.reconcile:
         return INTERRUPTED
