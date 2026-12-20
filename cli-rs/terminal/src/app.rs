@@ -441,6 +441,7 @@ impl App {
             return;
         }
         match kind {
+            "job" => self.job(&event),
             "pending" => self.snapshot(&event),
             "exit" => self.done = true,
             "status" => {

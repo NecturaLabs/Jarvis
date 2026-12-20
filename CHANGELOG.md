@@ -8,6 +8,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The terminal lists supervised background checks with individual stop controls and reports unverified results separately.
 - In a busy terminal, Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact` and Ctrl+Enter interrupts and compacts first.
 - The terminal keeps provisional replies out of scrollback. A line above the input shows the current phase, elapsed time and tool calls.
 - The terminal aligns resource readings on the right with equal gaps. Unlimited T0 usage windows show a neutral ∞ track when space permits.
@@ -256,6 +257,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Short terminals keep approval choices visible while you page through the
   action. The session picker distinguishes untitled conversations by ID.
   Resuming on Windows no longer prints the welcome banner below the history.
+- The terminal lists supervised background checks with individual stop controls and reports unverified results separately.
 - In a busy terminal, Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact` and Ctrl+Enter interrupts and compacts first.
 - The terminal keeps the multiplication signs in expressions like `7*4 + 3*5`.
 - Esc stops waiting for stalled gateway tools. When a command times out
@@ -472,6 +474,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - One command on the desktop **CLI & ACP** page installs both clients from the site
   and starts sign-in. Run `jarvis` in a project folder or use `jarvis acp` in an editor.
 - Editors can now cancel a running prompt and see which target a tool is using.
+- The terminal lists supervised background checks with individual stop controls and reports unverified results separately.
 - In a busy terminal, Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact` and Ctrl+Enter interrupts and compacts first.
 - The terminal keeps listening while Usage loads. The command menu stays open
   when you type a full command or delete a letter. Shift+Tab sits beside the mode.

@@ -9,15 +9,60 @@ pub(super) struct Pending {
     pub draft: Draft,
 }
 
+#[derive(Clone, PartialEq)]
+enum Selection {
+    Item(String),
+    Job(String),
+}
+
 #[derive(Default)]
 pub(super) struct Queue {
     pub items: Vec<Pending>,
     serial: u64,
-    selected: Option<String>,
+    selected: Option<Selection>,
+    jobs: Vec<(String, String)>,
     editing: Option<(String, Draft)>,
 }
 
+impl Queue {
+    fn selections(&self) -> impl Iterator<Item = Selection> + '_ {
+        self.items
+            .iter()
+            .map(|p| Selection::Item(p.id.clone()))
+            .chain(self.jobs.iter().map(|(id, _)| Selection::Job(id.clone())))
+    }
+}
+
 impl App {
+    pub(super) fn job(&mut self, event: &Value) {
+        let id = field(event, "id");
+        if id.is_empty() || event["session_id"] != self.data["session_id"] {
+            return;
+        }
+        let jobs = &mut self.pending.jobs;
+        let index = jobs.iter().position(|j| j.0 == id);
+        let state = field(event, "state");
+        match state {
+            "running" if index.is_none() => {
+                let name = masked(field(event, "name")).replace(['\n', '\t'], " ");
+                jobs.push((id.into(), name));
+            }
+            "completed" | "failed" | "cancelled" | "timeout" | "unverified" => {
+                if let Some(i) = index {
+                    let (_, name) = jobs.remove(i);
+                    let role = if matches!(state, "failed" | "timeout" | "unverified") {
+                        Role::Notice
+                    } else {
+                        Role::Info
+                    };
+                    self.history
+                        .push(role, &format!("Background · {name} · {state}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn enqueue(&mut self, draft: Draft, route: &str, front: bool) -> String {
         let text = draft.expand();
         let kind = match text.split_whitespace().next() {
@@ -95,6 +140,7 @@ impl App {
     pub(super) fn clear_pending(&mut self) {
         self.restore_draft();
         self.pending.items.clear();
+        self.pending.jobs.clear();
         self.pending.selected = None;
     }
 
@@ -150,33 +196,48 @@ impl App {
             }
             return true;
         }
-        let items = &self.pending.items;
+        let queue = &self.pending;
         if ctrl && key.code == K::Char('p') {
             self.pending.selected = if self.pending.selected.is_some() {
                 None
             } else {
-                items.first().map(|p| p.id.clone())
+                queue.selections().next()
             };
             return true;
         }
-        let Some(id) = self.pending.selected.clone() else {
+        let Some(selected) = self.pending.selected.clone() else {
             return false;
         };
-        let Some(i) = items.iter().position(|p| p.id == id) else {
+        let found = queue.selections().position(|p| p == selected);
+        let Some(i) = found else {
             self.pending.selected = None;
             self.say("That item left the queue.");
             return true;
         };
         self.pending.selected = None;
-        match key.code {
-            K::Up | K::Down => {
-                let next = if key.code == K::Up {
-                    i + items.len() - 1
-                } else {
-                    i + 1
-                };
-                self.pending.selected = Some(items[next % items.len()].id.clone());
+        let len = self.pending.items.len() + self.pending.jobs.len();
+        if matches!(key.code, K::Up | K::Down) {
+            let next = if key.code == K::Up {
+                i + len - 1
+            } else {
+                i + 1
+            };
+            let selection = self.pending.selections().nth(next % len);
+            self.pending.selected = selection;
+            return true;
+        }
+        let id = match selected {
+            Selection::Job(id) => {
+                if key.code == K::Delete {
+                    self.send(
+                        json!({"type":"job_stop","id":id,"session_id":self.data["session_id"]}),
+                    );
+                }
+                return true;
             }
+            Selection::Item(id) => id,
+        };
+        match key.code {
             K::Enter if ctrl => self.prioritize(&id),
             K::Enter if key.modifiers.is_empty() => self.edit_pending(i),
             K::Delete => {
@@ -190,23 +251,40 @@ impl App {
 
     pub(crate) fn queue_rows(&self, width: usize, room: usize) -> Vec<Row> {
         let items = &self.pending.items;
-        if items.is_empty() && !self.editing() || room == 0 {
+        let total = items.len() + self.pending.jobs.len();
+        if total == 0 && !self.editing() || room == 0 {
             return vec![];
         }
         let mut rows = vec![];
-        let focused = items
-            .iter()
-            .position(|p| Some(&p.id) == self.pending.selected.as_ref());
+        let focused = self
+            .pending
+            .selections()
+            .position(|p| Some(&p) == self.pending.selected.as_ref());
         let hint = if self.editing() {
             "Editing · Enter save · Esc cancel"
+        } else if focused.is_some_and(|i| i >= items.len()) {
+            "↕ · Del stop check · Esc back"
         } else if focused.is_some() {
             "↕ · Enter edit · Del remove · Ctrl+Enter now"
         } else {
-            "Ctrl+P · Edit, remove or send now"
+            if self.pending.jobs.is_empty() {
+                "Ctrl+P · Edit, remove or send now"
+            } else {
+                "Ctrl+P · Manage queue and running checks"
+            }
         };
         let count = room.saturating_sub(1).min(3);
         let start = (focused.unwrap_or_default() + 1).saturating_sub(count);
-        for (i, p) in items.iter().enumerate().skip(start).take(count) {
+        for i in start..total.min(start + count) {
+            let selected = focused == Some(i);
+            let prefix = if selected { "❯" } else { "·" };
+            let ink = if selected { Ink::Selected } else { Ink::Plain };
+            let Some(p) = items.get(i) else {
+                let name = &self.pending.jobs[i - items.len()].1;
+                let line = format!("{prefix} Running {}/{}  {name}", i + 1, total);
+                rows.push(Row::new(&fit(&line, width), ink));
+                continue;
+            };
             let label = if p.steer {
                 "Steer"
             } else if p.kind == "compact" {
@@ -215,13 +293,8 @@ impl App {
                 "Queue"
             };
             let text = masked(&p.draft.text).replace(['\n', '\t'], " ");
-            let selected = focused == Some(i);
-            let prefix = if selected { "❯" } else { "·" };
-            let line = format!("{prefix} {label} {}/{}  {text}", i + 1, items.len());
-            rows.push(Row::new(
-                &fit(&line, width),
-                if selected { Ink::Selected } else { Ink::Plain },
-            ));
+            let line = format!("{prefix} {label} {}/{}  {text}", i + 1, total);
+            rows.push(Row::new(&fit(&line, width), ink));
         }
         rows.push(Row::new(&fit(hint, width), Ink::Muted));
         rows

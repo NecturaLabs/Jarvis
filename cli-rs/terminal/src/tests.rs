@@ -2942,3 +2942,36 @@ fn busy_commands_and_duplicate_messages_keep_their_ids_and_draft() {
     assert_eq!(app.draft.text, "draft");
     assert!(rx.try_recv().is_err());
 }
+#[test]
+fn compact_now_and_background_stop_are_individually_bound() {
+    let (mut app, rx) = start();
+    enter(&mut app, "review");
+    rx.try_iter().for_each(drop);
+    app.paste("/compact dates");
+    modified(&mut app, K::Enter, M::CONTROL);
+    let now = rx.try_recv().unwrap();
+    assert_eq!(now["type"], "interrupt_compact");
+    assert_eq!(now["text"], "/compact dates");
+    for id in ["first", "second"] {
+        app.receive(json!({"type":"job","session_id":"fixture","id":id,"state":"running","name":"Export check"}));
+    }
+    app.receive(json!({"type":"pending","session_id":"fixture","items":[]}));
+    app.receive(json!({"type":"status","busy":false}));
+    app.receive(
+        json!({"type":"job","session_id":"other","id":"bad","state":"running","name":"MARKER"}),
+    );
+    let body = screen(&mut app, 46, 16).join("\n");
+    assert!(
+        !body.contains("MARKER") && body.contains("Export check"),
+        "{body}"
+    );
+    ctrl(&mut app, 'p');
+    key(&mut app, K::Down);
+    key(&mut app, K::Delete);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"type":"job_stop","id":"second","session_id":"fixture"})
+    );
+    app.receive(json!({"type":"job","session_id":"fixture","id":"second","state":"unverified","name":"Export check"}));
+    assert!(screen(&mut app, 80, 22).join("\n").contains("unverified"));
+}

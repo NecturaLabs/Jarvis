@@ -33,6 +33,8 @@ does not grant permission to run every command in it.
   confirms it. Esc declines.
 - Arrows in the draft margin point to hidden lines. Page Up scrolls the
   conversation. Click the jump hint or press Ctrl+End to follow new text.
+- Running background checks stay visible until their final outcome arrives.
+  Select one with Ctrl+P and the arrows, then press Delete to request a stop.
 - Press Ctrl+P and use the arrows to select a pending item. Enter edits it,
   Delete removes it and Ctrl+Enter sends just that item now. Esc returns to
   your draft. Up on an empty input edits a pending item directly.
@@ -78,6 +80,7 @@ Pass a JSON object with `version`, `build`, `date`, `model`, `folder`, `effort`,
 | `approval` | `id` matches the request. `choice` is the exact selected string. Treat null, missing, stale and unrecognized values as denial. |
 | `steer`, `queue` | Each item has a unique `id`, `session_id`, `text` and `kind` (message, compact or command). A steer after streaming starts becomes `queue` with `front: true`. |
 | `queue_edit`, `recall`, `send_now` | Edit in place with new `text`, remove or prioritize one item by `id` and `session_id`. |
+| `job_stop` | Request a stop for one running check by `id` and `session_id`. A `job` event reports its state. |
 | `interrupt_compact` | A typed compact entry to run before the rest of the queue, once the current turn stops. |
 | `ptt` | Ctrl+G requests a dictation toggle. Set `ptt_key` to an unused key such as `c-r`, `f4`, `s-f5` or `c-space`. Supported names include F1 through F24 and navigation keys. Modifiers must match exactly. Reply with recording status and any transcript. Esc during idle recording sends `cancel`. |
 | `choice` | Non-permission picker result with `id` and exact `choice` or null on cancellation. |
