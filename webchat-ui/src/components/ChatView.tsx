@@ -9,7 +9,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { EffortGlyph, EffortPicker } from "@/components/EffortPicker";
+import { EffortPicker, MobileEffort } from "@/components/EffortPicker";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
 import { NoticeLine } from "@/components/NoticeLine";
 import { composerSend } from "@/lib/noticeWords";
@@ -29,7 +29,6 @@ import {
   numberFormat,
 } from "@/lib/api";
 import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
-import { EFFORT_LABELS } from "@/lib/effort";
 import { composerLayout, keepsComposerFocus, wrapsInline } from "@/lib/composerFocus";
 import { ContextDisclosure } from "./StatusDetails";
 import { formatReplyTiming, replyRate } from "@/lib/replyTiming";
@@ -1108,14 +1107,7 @@ export function ChatView({
               />
 
               {isMobileLayout && (
-                <button type="button" className="draft-effort min-w-0 items-center"
-                  aria-haspopup="dialog" aria-label={`Thinking effort ${EFFORT_LABELS[effort]}, open Chat options`}
-                  onClick={onOpenMobileOptions}>
-                  <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border-strong bg-subtle px-3 py-1.5 text-[0.8125rem] font-medium text-muted-foreground">
-                    <EffortGlyph level={effort} />
-                    <span className="truncate">{EFFORT_LABELS[effort]}</span>
-                  </span>
-                </button>
+                <MobileEffort name={assistantName} level={effort} onOpen={onOpenMobileOptions} />
               )}
               <div className="composer-tools ms-auto flex shrink-0 items-center gap-1 empty:hidden">
                 {!isMobileLayout && (

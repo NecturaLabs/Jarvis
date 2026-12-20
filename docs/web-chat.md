@@ -944,7 +944,7 @@ chat carries on under the current settings.
 **Chat**, **Memory** and **Speech** appear on every profile. Profiles with a workspace
 also have **Files** and **Sites**. Find **Artifacts** inside **Files**. On phones, the tabs move from
 the bottom bar into the side menu when you open a conversation. The menu also holds recent
-chats and account controls. When a draft wraps, it fills the width above the buttons. Tap the effort level below it to open **Chat options**. Tap the conversation
+chats and account controls. When a draft wraps, it fills the width above the buttons. Tap the name and effort level below it, such as **Jarvis High**, to open **Chat options**. Tap the conversation
 title to read it in full. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 

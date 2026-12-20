@@ -8,11 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- New Web chats open with one greeting based on local time. On phones, the bars
-  and effort level share one button below a longer draft.
+- New Web chats open with one greeting based on local time. On phones, tap the
+  assistant name and effort level below a longer draft to open Chat options.
 
 - Web replies show the completion time and measured tokens per second when available.
-  Longer drafts on phones show the thinking effort icon beside the level.
 
 - The Web chat header keeps workspace tabs on one row on desktop. The status button
   is gone. Account limits remain in **Usage**.

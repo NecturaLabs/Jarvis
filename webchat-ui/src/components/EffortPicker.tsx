@@ -46,6 +46,21 @@ export function liftedOff(box: Pick<DOMRect, "left" | "right" | "top" | "bottom"
   return x < box.left || x > box.right || y < box.top || y > box.bottom;
 }
 
+export function MobileEffort({ name, level, onOpen }: {
+  name: string;
+  level: EffortLevel;
+  onOpen: () => void;
+}) {
+  const label = EFFORT_LABELS[level];
+  return (
+    <button type="button" className="draft-effort min-w-0 items-center gap-1 px-1 text-[0.9375rem]"
+      aria-haspopup="dialog" aria-label={`${name} ${label}, open Chat options`} onClick={onOpen}>
+      <span className="truncate font-medium text-foreground" translate="no">{name}</span>
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+    </button>
+  );
+}
+
 /** Three rising bars, as many lit as the level is high: none for Off, all three for High. */
 export function EffortGlyph({ level, className }: { level: EffortLevel; className?: string }) {
   const lit = Math.max(0, EFFORT_LEVELS.indexOf(level));
