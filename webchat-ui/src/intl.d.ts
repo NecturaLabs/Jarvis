@@ -8,6 +8,7 @@ declare namespace Intl {
   }
 
   interface DurationInput {
+    hours?: number;
     minutes?: number;
     seconds?: number;
     milliseconds?: number;

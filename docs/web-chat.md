@@ -724,7 +724,7 @@ to see tokens used and remaining, total capacity and the number of exchanges. Ea
 Below the reply, the copy and playback row lines up with the Jarvis label. The same line shows when Jarvis
 finished and the measured speed in tokens per second. Today’s replies show the time without
 a date and include the total recorded thinking time, for example `9:20 PM · 91.2 TPS · Thought for 2.1s`.
-The buttons and timing stay on one line. On narrow screens, scroll the timing details sideways. Hover over the time for the full date and elapsed time. Saved replies show only the figures
+The buttons and timing stay on one line. On narrow screens, scroll the timing details sideways. Long thinking times include hours, for example `1h 2m 3s`. Hover over the time for the full date and elapsed time. Saved replies show only the figures
 recorded for that reply.
 Your prompts appear in blue bubbles on the right and replies in neutral bubbles on the left.
 Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the

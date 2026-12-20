@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { formatReplyTiming } from "../src/lib/replyTiming";
+import { formatReplyTiming, thoughtTiming } from "../src/lib/replyTiming";
 
 test("reports compact minutes and seconds with a TPS label", () => {
   expect(formatReplyTiming(130.34, 91.2)).toBe("Done in 2m 10.34s · 91.2\u00a0TPS");
@@ -20,4 +20,12 @@ test("omits unavailable timing or rate instead of displaying a misleading value"
   expect(formatReplyTiming(-2, 90)).toBe("");
   expect(formatReplyTiming(Number.NaN, 90)).toBe("");
   expect(formatReplyTiming(undefined, 90)).toBe("");
+});
+
+test("thinking time combines all thought steps before formatting hours", () => {
+  const step = { action: "thought", label: "Thinking", status: "done" } as const;
+  expect(thoughtTiming([
+    { ...step, step_id: 1, seconds: 3500 },
+    { ...step, step_id: 2, seconds: 223 },
+  ], "en")).toBe("Thought for 1h 2m 3s");
 });

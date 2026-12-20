@@ -49,3 +49,12 @@ test("a sent time reads like a chat app's: the time today, Yesterday, then the d
   expect(sentTime(new Date(2025, 11, 7, 6, 45).getTime(), now, "en-US").short).toBe("Dec 7, 2025, 6:45 AM");
   expect(sentTime(new Date(2026, 11, 9, 6, 45).getTime(), now, "en-US").full).toBe("Wednesday, December 9, 2026 at 6:45 AM");
 });
+
+test("durations carry rounded seconds into hours, including spelled-out units", () => {
+  expect(formatDuration(3599.4, "en", { tenths: true })).toBe("59m 59s");
+  expect(formatDuration(3599.6, "en", { tenths: true })).toBe("1h");
+  expect(formatDuration(3600, "en")).toBe("1h");
+  expect(formatDuration(3723.45, "en")).toBe("1h 2m 3.45s");
+  expect(formatDuration(10800, "he")).toBe("3 שעות");
+  expect(formatDuration(10800, "ar")).toBe("3 ساعات");
+});
