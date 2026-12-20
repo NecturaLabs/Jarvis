@@ -291,7 +291,9 @@ def start_next(
     if service.draining or service.holds(root.name) or (alive is not None and not alive()):
         return None
     chat = prefer if prefer and service.queues.has(root, prefer) else service.queues.oldest(root)
-    item = service.queues.pop(root, chat) if chat else None
+    # Signed-in sites supply a profile liveness check. Their restored entries
+    # lack an issuing session, so they must wait for explicit selection.
+    item = service.queues.pop(root, chat, require_session=alive is not None) if chat else None
     if chat is None or item is None:
         return None
     return _start(service, chats, chat, item, alive)
@@ -540,13 +542,15 @@ def _send(service: ChatService, chats: Chats, body: dict[str, object], sender: S
     if (active := service.run_of(profile, chat)) is not None:
 
         def promote(words: str) -> None:
-            entry = replace(_queued(words, body, sender, priority=True), id=key)
+            entry = replace(
+                _queued(words, body, sender, priority=True), id=key, session=active.issuer
+            )
             service.queues.add(root, chat, entry, front=True)
 
         try:
-            if not service.queues.prioritize(root, chat, key) and not (
-                active.inbox and active.inbox.change(key, transfer=promote)
-            ):
+            if not service.queues.prioritize(
+                root, chat, key, session=sender.session, owner=sender.web_owner
+            ) and not (active.inbox and active.inbox.change(key, transfer=promote)):
                 return {"error": GONE}, HTTPStatus.NOT_FOUND
         except QueueFullError:
             return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
@@ -561,6 +565,7 @@ def _send(service: ChatService, chats: Chats, body: dict[str, object], sender: S
         _put_back(service, root, chat, item)
         busy = {"busy_chat": other.chat} if other is not None else {}
         return {"error": BUSY_ELSEWHERE, **busy}, HTTPStatus.CONFLICT
+    item = item.selected(sender.session, owner=sender.web_owner)
     if (run := _start(service, chats, chat, item, sender.alive)) is None:
         return _not_started(service, chats, chat)
     view = service.queues.view(root, chat)

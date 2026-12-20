@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web keeps a prioritized steer tied to the browser session that issued it.
+  After a restart, Send now authorizes just the selected restored message.
+
 - The terminal and editor stop repeated searches sooner when every match comes
   from an unchanged file Jarvis already read in full.
 

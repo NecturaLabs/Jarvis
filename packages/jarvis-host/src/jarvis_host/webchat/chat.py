@@ -761,6 +761,7 @@ class ChatService:
             target=self._drive, args=(job, request), name="jarvis-web-run", daemon=True
         )
         job.run.inbox = job.ticket.steering
+        job.run.issuer = job.ticket.session
         with self._turn:
             self._runs[job.run.profile] = job
             self._drivers = [t for t in self._drivers if t.is_alive()]

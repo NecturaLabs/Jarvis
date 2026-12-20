@@ -1,5 +1,6 @@
 """A web chat's queue is the server's: it sends itself when a run ends (ADR 0055)."""
 
+import hashlib
 import json
 import sqlite3
 import stat
@@ -961,3 +962,49 @@ def test_steer_controls_target_only_unsent_ids(site: tuple[ChatService, _Worker,
     assert _post(origin, "/api/queue/remove", selected).status_code == 404
     assert [e["id"] for e in _chat(origin, chat)["queue"]["items"]] == [ids[1]]
     service.stop_profile("local")
+
+
+def test_promoting_a_steer_from_another_browser_keeps_the_issuing_session(
+    signed_in: tuple[ChatService, _Worker, str, dict[str, str]],
+) -> None:
+    service, worker, origin, ids = signed_in
+    issued_by = hashlib.sha256(ids["owner_a"].encode()).hexdigest()
+    chat = _start(origin, "Long.", "a" * 32, token=ids["owner_a"])
+    _until(worker.running.is_set)
+    add = {"identified": True, "chat": chat, "message": "Later."}
+    key = _post(origin, "/api/steer", add, ids["owner_a"]).json()["id"]
+    refusal = service.queue_refusal
+    assert refusal is not None
+    checked: list[bool] = []
+
+    def confirm(profile: str, session: str, owner: bool) -> str:
+        checked.append(session == issued_by)
+        return refusal(profile, session, owner)
+
+    service.queue_refusal = confirm
+    selected = {"chat": chat, "id": key}
+    assert _post(origin, "/api/queue/send", selected, ids["owner_b"]).status_code == 200
+    _until(lambda: len(worker.words) == 2)
+    assert checked == [True]
+    assert _post(origin, "/auth/logout", {}, ids["owner_a"]).status_code == 204
+    _until(lambda: service.run_of(ids["owner_profile"]) is None)
+
+
+def test_explicit_send_reauthorizes_only_the_selected_restored_message(
+    tmp_path: Path, signed_in: tuple[ChatService, _Worker, str, dict[str, str]]
+) -> None:
+    service, worker, origin, ids = signed_in
+    root = tmp_path / "profiles" / ids["owner_profile"]
+    chat = "d" * 32
+    kept = Queues()
+    first = Queued("After restart.")
+    kept.add(root, chat, first)
+    kept.add(root, chat, Queued("Still waiting."))
+    kept.hold(root, chat, held=True)
+    service.queues = Queues()
+    worker.gate(first.text).set()
+    sent = _post(origin, "/api/queue/send", {"chat": chat, "id": first.id}, ids["owner_b"])
+    assert sent.status_code == 200
+    _until(lambda: service.run_of(ids["owner_profile"]) is None)
+    assert worker.words == [first.text]
+    assert _texts(service.queues.view(root, chat)) == ["Still waiting."]

@@ -57,6 +57,12 @@ class Queued:
     kind: str = "message"
     priority: bool = False
 
+    def selected(self, session: str, *, owner: bool) -> Queued:
+        """Only an explicit selection can authorize a restored, sessionless entry."""
+        if self.session:
+            return self
+        return replace(self, session=session, web_owner=self.web_owner and owner)
+
     def shown(self) -> dict[str, str]:
         """What a page is told of it."""
         return {
@@ -160,7 +166,7 @@ class Queues:
                     return True
             return False
 
-    def prioritize(self, root: Path, chat: str, key: str) -> bool:
+    def prioritize(self, root: Path, chat: str, key: str, *, session: str, owner: bool) -> bool:
         """Move one entry without a remove/reinsert race against dispatch."""
         with self._lock:
             found = self._chats(root).get(chat)
@@ -169,7 +175,9 @@ class Queues:
             for index, item in enumerate(found.items):
                 if item.id == key:
                     found.items.pop(index)
-                    found.items.insert(0, replace(item, priority=True))
+                    found.items.insert(
+                        0, replace(item.selected(session, owner=owner), priority=True)
+                    )
                     self._save(root)
                     return True
             return False
@@ -188,7 +196,7 @@ class Queues:
             self._save(root)
             return item
 
-    def pop(self, root: Path, chat: str) -> Queued | None:
+    def pop(self, root: Path, chat: str, *, require_session: bool = False) -> Queued | None:
         """Take the chat's first message to start it, unless its queue is held.
 
         Until `started`, the chat still `expects` a run, so a page waits for it to follow it.
@@ -197,6 +205,12 @@ class Queues:
             chats = self._chats(root)
             found = chats.get(chat)
             if found is None or found.held or not found.items:
+                return None
+            # Only a direct Send now can reauthorize a sessionless entry.
+            # Leave it visible throughout, including across competing tabs.
+            if require_session and not found.items[0].session:
+                found.held = True
+                self._save(root)
                 return None
             self._starting.setdefault(root.name, []).append(chat)
             item = found.items.pop(0)

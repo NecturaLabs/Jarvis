@@ -131,6 +131,7 @@ class Run:
         self.started_at = time.time() if started_at is None else started_at
         self.file = file
         self.inbox: Steering | None = None
+        self.issuer = ""  # browser session digest, never part of replay or a public event
         self.seq = 0
         self._reserved = 0
         self.finished = False  # a terminal event was made: the request is over

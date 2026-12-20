@@ -537,7 +537,10 @@ same queue and the messages send with no page open. `POST /api/queue/add` queues
 (`chat`), in the running request's chat (`request`), or in a new chat, whose ID it returns; it goes
 last, or at `at`, a 0-based index (0 to 1000, clamped to the queue's length), which is how the page
 puts back a message it removed. `/api/queue/edit`, `/api/queue/remove` and `/api/queue/send` take the chat and the message's `id`.
-Send now moves that item first, interrupts generation and waits for active tools to settle. A chat
+Send now moves that item first, interrupts generation and waits for active tools to settle.
+Prioritizing a steer in a different browser keeps it bound to the session that issued it.
+The server keeps that binding in memory only. After a restart, **Send now** authorizes
+only the selected message using the current browser session. A chat
 holds at most 20 queued messages and a profile 40. `GET /api/chat` returns the chat's queue
 (`queue: {items, held}`). A new chat is not saved until its first reply ends, so one whose
 first messages only wait for a run elsewhere is listed by `/api/me` and `/api/chats` all the
