@@ -150,11 +150,7 @@ impl App {
             vec![]
         };
         if top > 0 {
-            if matches!(self.panel, Some(Panel::Settings(_))) {
-                rows.push(Row::default());
-            } else {
-                rows.push(Row::new(&"▁".repeat(w), Ink::Rule));
-            }
+            rows.push(Row::new(&"▁".repeat(w), Ink::Rule));
         }
         // Keep question blocks separate when every transcript row already fits.
         // On short screens content and approval choices have priority.

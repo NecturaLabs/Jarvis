@@ -276,21 +276,17 @@ impl Reading {
 fn append_meters(row: &mut Row, meters: &[Reading], mut room: usize) {
     // Align changing percentages in three-digit slots when the extra cells fit.
     let spare = |m: &Reading| 4usize.saturating_sub(m.percent.len());
-    let stable = take(&mut room, meters.iter().map(spare).sum());
-    let gaps = meters.len().saturating_sub(1);
-    let gap = 1 + (room / gaps.max(1)).min(2);
-    let mut pad = room - (gap - 1) * gaps + 1;
-    for (i, m) in meters.iter().enumerate() {
-        let extra = if stable { spare(m) } else { 0 };
-        let last = i + 1 == meters.len();
-        if last {
-            pad += extra;
-        }
+    let Some((last, rest)) = meters.split_last() else {
+        return;
+    };
+    let stable = take(&mut room, rest.iter().map(spare).sum());
+    let mut pad = room + 1;
+    for m in rest.iter().chain([last]) {
         row.push(&" ".repeat(pad), Ink::Plain);
         row.push(&m.label, Ink::Plain);
         row.push(" ", Ink::Plain);
         row.push(&m.percent, m.ink);
-        pad = gap + extra;
+        pad = 1 + if stable { spare(m) } else { 0 };
     }
 }
 
@@ -475,7 +471,22 @@ fn status(data: &Value, w: usize) -> Vec<Row> {
     let mut rows = vec![];
     let column = fields.iter().map(|(key, ..)| cells(key)).max().unwrap_or(0) + 2;
     for (key, value, ink) in fields {
-        if column + cells(&value) <= w {
+        if w >= 44 {
+            let stop = (w / 3).clamp(column + 2, 22);
+            for (index, part) in Row::new(&value, ink)
+                .wrap(w - stop, "", ink)
+                .into_iter()
+                .enumerate()
+            {
+                let mut row = Row::new("  ", Ink::Muted);
+                if index == 0 {
+                    row.push(&key, Ink::Muted);
+                }
+                row.push(&" ".repeat(stop - row.width), Ink::Muted);
+                append(&mut row, part);
+                rows.push(row);
+            }
+        } else if column + cells(&value) <= w {
             let mut row = Row::new(&key, Ink::Muted);
             row.push(&" ".repeat(column - row.width), Ink::Muted);
             row.push(&value, ink);
@@ -525,27 +536,34 @@ fn reset_time(value: &Value, mode: &str) -> Option<Row> {
         .ok()?
         .to_zoned(jiff::tz::TimeZone::system());
     let mut row = Row::new("Resets ", Ink::Muted);
-    row.push(
-        &format!(
-            "{} {}",
-            local.date(),
-            clock(local.hour(), local.minute(), mode)
-        ),
-        Ink::Plain,
-    );
+    let today = jiff::Zoned::now().date();
+    let date = local.date();
+    if date != today {
+        let prefix = if (1..7).contains(&(date - today).get_days()) {
+            date.strftime("%a").to_string()
+        } else {
+            date.to_string()
+        };
+        row.push(&format!("{prefix} "), Ink::Plain);
+    }
+    row.push(&clock(local.hour(), local.minute(), mode), Ink::Plain);
     Some(row)
 }
 
-fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize) -> Vec<Row> {
+fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize, compact: bool) -> Vec<Row> {
     let value = &data["usage"][key];
     let mut row = Row::new(label, Ink::Bold);
-    let column = 12;
-    row.push(&" ".repeat(column - row.width), Ink::Muted);
+    let column = if !compact {
+        w - "99.99M / 99.99M tokens".len()
+    } else {
+        12
+    };
     let limit = value["limit"].as_u64();
     let Some(used) = value["used"]
         .as_u64()
         .filter(|_| limit.is_some() || value["limit"].is_null())
     else {
+        row.push(&" ".repeat(column - row.width), Ink::Muted);
         row.push("Unavailable", Ink::Muted);
         return row.wrap(w, "", Ink::Muted);
     };
@@ -559,7 +577,14 @@ fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize) -> Vec<Ro
         figures.push(&amount(max, bytes), Ink::Plain);
     }
     if !bytes {
-        figures.push(" tokens", Ink::Muted);
+        figures.push(
+            if used == 1 && limit.is_none() {
+                " token"
+            } else {
+                " tokens"
+            },
+            Ink::Muted,
+        );
     }
     let mut summary = Row::default();
     if ratio.is_some() {
@@ -573,7 +598,9 @@ fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize) -> Vec<Ro
     } else {
         summary.push("Unlimited", Ink::Muted);
     }
-    let compact = w < 41 || figures.width + column > w;
+    let column = column.min(w.saturating_sub(figures.width)).max(12);
+    let compact = compact || figures.width + column > w;
+    row.push(&" ".repeat(column - row.width), Ink::Muted);
     let (first, second) = if compact {
         (summary, figures)
     } else {
@@ -586,7 +613,7 @@ fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize) -> Vec<Ro
     let track = if compact {
         w.saturating_sub("99.99M / 99.99M tokens".len() + 2).min(8)
     } else {
-        w.saturating_sub(12).min(62)
+        column - 2
     };
     let track = track.min(w.saturating_sub(second.width + 2));
     if let Some(ratio) = ratio
@@ -596,7 +623,11 @@ fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize) -> Vec<Ro
         meter(&mut line, ratio, track, ink);
         line.push("  ", Ink::Muted);
     } else {
-        let indent = if compact { track + 2 } else { column };
+        let indent = if ratio.is_none() && !compact {
+            0
+        } else {
+            track + 2
+        };
         if second.width + indent <= w {
             line.push(&" ".repeat(indent), Ink::Muted);
         }
@@ -618,6 +649,9 @@ pub(crate) fn usage_page(
     room: usize,
     selected: usize,
 ) -> (Vec<Row>, usize, usize) {
+    let inset = w >= 41;
+    let w = if inset { (w - 4).min(74) } else { w };
+    let mut breaks = vec![];
     let usage = &data["usage"];
     let windows = [
         ("five_hours", "Five hours", false),
@@ -635,13 +669,23 @@ pub(crate) fn usage_page(
     let mut visible = 0;
     let mut transfers = false;
     for &(key, label, bytes) in &windows[selected..] {
-        let mut group = window(data, key, label, bytes, w);
+        let mut group = window(data, key, label, bytes, w, !inset);
         if visible > 0 && rows.len() + group.len() > room {
             break;
         }
         let mut headings = vec![];
         if bytes && !transfers {
-            headings.push(Row::new(&fit("Hourly transfers", w), Ink::Active));
+            headings.push(Row::new(
+                &fit(
+                    if w >= 34 {
+                        "Hourly transfers (cloud workspace)"
+                    } else {
+                        "Hourly transfers"
+                    },
+                    w,
+                ),
+                Ink::Active,
+            ));
             transfers = true;
         }
         if visible == 0 {
@@ -654,7 +698,7 @@ pub(crate) fn usage_page(
             if paused {
                 heading.push("  Paused", Ink::Warn);
             }
-            if !bytes && w > 40 && heading.width <= w && group.len() + headings.len() < room {
+            if !bytes && heading.width <= w && group.len() + headings.len() < room {
                 headings.insert(0, heading);
             } else {
                 let first = &mut group[0];
@@ -667,13 +711,30 @@ pub(crate) fn usage_page(
             }
         }
         if rows.len() + group.len() + headings.len() <= room {
+            if !headings.is_empty() && !rows.is_empty() {
+                breaks.push(rows.len());
+            }
             rows.extend(headings);
+        }
+        if !rows.is_empty() {
+            breaks.push(rows.len());
         }
         rows.extend(group.into_iter().take(room - rows.len()));
         visible += usize::from(room > 0);
         if rows.len() == room {
             break;
         }
+    }
+    if inset {
+        for row in &mut rows {
+            let mut padded = Row::new("  ", Ink::Plain);
+            append(&mut padded, std::mem::take(row));
+            *row = padded;
+        }
+    }
+    // Remove whitespace before sacrificing a complete window on short screens.
+    for index in breaks.into_iter().take(room - rows.len()).rev() {
+        rows.insert(index, Row::default());
     }
     (rows, visible, total)
 }

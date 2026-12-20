@@ -775,6 +775,9 @@ impl Config {
                 header = Row::new(&fit(&format!("{focus}{}", TABS[self.tab]), w), Ink::Active);
             }
             rows.push(header);
+            if h >= 18 {
+                rows.push(Row::default());
+            }
         }
         if search {
             let edge = if self.searching {
@@ -825,7 +828,10 @@ impl Config {
             } else {
                 format!("{name} · {current}")
             };
-            rows.push(Row::new(&fit(&heading, w), Ink::Bold));
+            rows.push(Row::new(&fit(&format!("  {heading}"), w), Ink::Bold));
+        }
+        if h >= 18 && (search || self.editing.is_some()) {
+            rows.push(Row::default());
         }
         self.room = h.saturating_sub(rows.len() + usize::from(h >= 2));
         let mut metrics = None;
@@ -867,7 +873,7 @@ impl Config {
         if h >= 2 {
             let compact = |label: &'static str, keys| if cells(label) <= w { label } else { keys };
             let (keys, short) = if self.tab != 1 {
-                ("R refresh  ESC close  ←→ section  ↑↓ scroll", "←→ ↑↓ R ESC")
+                ("←→ section  ↑↓ scroll  R refresh  ESC close", "←→ ↑↓ R ESC")
             } else if self.editing.is_some() {
                 ("↑↓ move  ENTER select  ← back  ESC back", "↑↓ ENTER ← ESC")
             } else if self.heading {
@@ -884,7 +890,7 @@ impl Config {
                 )
             };
             let mut range = String::new();
-            if self.tab != 1 && self.last > 0 {
+            if self.tab != 1 && self.last > 0 && metrics != Some(self.room) {
                 range = format!(
                     "  {}-{}/{}",
                     self.selected + 1,
@@ -900,10 +906,16 @@ impl Config {
             } else {
                 short
             };
-            if h >= 18 && rows.len() + 2 < h {
+            if rows.len() + 1 < h {
                 rows.push(Row::default());
             }
-            rows.push(hints(&format!("{keys}{range}"), w));
+            let spaced = format!("  {}{range}", keys.replace("  ", " · "));
+            let label = if cells(&spaced) <= w {
+                spaced
+            } else {
+                format!("{keys}{range}")
+            };
+            rows.push(hints(&label, w));
             if h >= 18 && rows.len() < h {
                 rows.push(Row::default());
             }

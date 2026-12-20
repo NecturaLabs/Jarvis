@@ -345,3 +345,102 @@ fn usage_full_percent_and_minimum_nonzero_fill_match_the_reference() {
     assert_eq!(tiny.text().matches('▏').count(), 1);
     assert!(!tiny.text().contains('█'));
 }
+
+#[test]
+fn desktop_footer_groups_readings() {
+    let text = footer(&fixture(), 120, false, None).text();
+    assert!(
+        text.ends_with("CTX 9%   CPU 12%  RAM 46%  GPU 8%   VRAM 31%"),
+        "{text}"
+    );
+}
+
+#[test]
+fn desktop_usage_aligns_values_and_separates_groups() {
+    let lines = usage_page(&usage(), 100, 22, 0)
+        .0
+        .iter()
+        .map(Row::text)
+        .collect::<Vec<_>>();
+    assert_eq!(lines[1], "");
+    assert_eq!(lines[2].find("1 /"), Some(54));
+    assert_eq!(cells(lines[3].split("<1%").next().unwrap()), 54);
+    assert!(
+        lines
+            .iter()
+            .any(|s| s.contains("Hourly transfers (cloud workspace)"))
+    );
+    assert_eq!(lines.last().unwrap(), "  Unlimited");
+}
+
+#[test]
+fn today_reset_only_shows_the_local_clock() {
+    let now = jiff::Zoned::now();
+    assert_eq!(
+        reset_time(&json!({"resets":now.timestamp().as_second()}), "24h")
+            .unwrap()
+            .text(),
+        format!("Resets {}", clock(now.hour(), now.minute(), "24h"))
+    );
+}
+
+#[test]
+fn status_paths_keep_the_value_column_on_desktop() {
+    let data = json!({"folder": "long-path/".repeat(14)});
+    let lines = panel(&data, 0, 80);
+    let project = lines
+        .iter()
+        .position(|r| r.text().contains("Project"))
+        .unwrap();
+    assert!(
+        lines[project]
+            .text()
+            .starts_with("  Project             long-path")
+    );
+    assert_eq!(
+        lines[project + 1].text().find(|c: char| !c.is_whitespace()),
+        Some(22)
+    );
+}
+
+#[test]
+fn owner_windows_show_counts_without_tracks_or_resets() {
+    let mut data = json!({"usage":{"tier":"T0"}});
+    for key in ["five_hours", "week", "upload", "download"] {
+        data["usage"][key] = json!({"used":42,"limit":null,"resets_at":1800000000});
+    }
+    for width in [60, 80, 120] {
+        let (rows, visible, _) = usage_page(&data, width, 18, 0);
+        let lines = rows.iter().map(Row::text).collect::<Vec<_>>();
+        assert_eq!(visible, 4);
+        assert_eq!(lines.iter().filter(|l| *l == "  Unlimited").count(), 4);
+        assert_eq!(lines.iter().filter(|l| l.contains("42")).count(), 4);
+        assert!(!lines.join("").contains(['░', '█', '%']));
+        assert!(!lines.join("").contains("Resets"));
+    }
+}
+
+#[test]
+fn one_unlimited_token_uses_the_singular() {
+    let data = json!({"usage":{"five_hours":{"used":1,"limit":null}}});
+    let rows = usage_page(&data, 60, 18, 0).0;
+    assert!(rows.iter().any(|row| row.text().ends_with("1 token")));
+}
+
+#[test]
+fn narrow_usage_keeps_the_tier_and_pause_warning() {
+    for width in 31..=45 {
+        let rows = usage_page(&usage(), width, 14, 0).0;
+        let text = rows.iter().map(Row::text).collect::<String>();
+        assert!(
+            text.contains("Paused") && text.contains("T1"),
+            "{width}: {text}"
+        );
+    }
+}
+
+#[test]
+fn short_usage_keeps_pause_warning_inline() {
+    let rows = usage_page(&usage(), 40, 3, 0).0;
+    assert!(rows[0].text().contains("Paused"));
+}

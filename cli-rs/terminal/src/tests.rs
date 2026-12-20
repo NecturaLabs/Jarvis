@@ -1965,7 +1965,7 @@ fn polish_settings_focus_and_search() {
         );
         assert!(rows.iter().any(|s| s.contains("high  Current")));
         if h >= 12 {
-            assert!(rows[3].is_empty());
+            assert_eq!(rows[3], "▁".repeat(w));
         }
     }
     key(&mut app, K::Esc);
@@ -2235,7 +2235,7 @@ fn header_thresholds_hold_in_both_directions_with_update() {
                             rows[0].contains("▄███▄"),
                             w >= 38 && (target.is_empty() || w == 80)
                         );
-                        assert_eq!(rows[3].is_empty(), config);
+                        assert_eq!(rows[3], "▁".repeat(w));
                         if !target.is_empty() {
                             assert!(rows[0].contains("restart to update"));
                         }
@@ -2737,4 +2737,20 @@ fn queued_input_crossing_a_resize_cannot_confirm_a_different_review() {
     let mut draft = [enter.clone()].into_iter();
     assert!(!collect_input(&mut pending, false, false, || Ok(draft.next())).unwrap());
     assert_eq!(pending, [enter]);
+}
+
+#[test]
+fn settings_keep_the_banner_rule_and_separate_the_tabs() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "/config");
+    for _ in 0..3 {
+        let rows = screen(&mut app, 90, 32);
+        assert_eq!(rows[3], "▁".repeat(90));
+        let tab = rows
+            .iter()
+            .position(|s| s.contains("Config") && s.contains("Usage"))
+            .unwrap();
+        assert!(rows[tab + 1].is_empty());
+        key(&mut app, K::Right);
+    }
 }

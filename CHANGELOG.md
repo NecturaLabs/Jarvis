@@ -907,6 +907,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The native terminal keeps the line below the banner when settings open.
+  Footer readings sit closer together. Usage aligns amounts with percentages
+  and separates unlimited token and transfer totals.
+
 - The native Windows test archive links the Visual C++ runtime statically so a clean
   machine can start it without installing the redistributable.
 
