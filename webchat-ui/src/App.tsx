@@ -1,6 +1,6 @@
 import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
-import { type Draft, ChatDrafts, readDestination, workspaceUrl } from "@/lib/workspaceState";
+import { type Draft, ChatDrafts, ImageSend, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
 import * as React from "react";
 import { serviceLabel } from "@/components/StatusDetails";
 import { AccountUsage, UsageView } from "@/components/UsageView";
@@ -360,6 +360,9 @@ export function App() {
   const [liveChatId, setLiveChatId] = React.useState<string | undefined>(undefined);
 
   // Images & Lightbox
+  const [imageSend, setImageSend] = React.useState<{
+    request: ImageSend; epoch: number; uploading?: boolean; ids?: string[];
+  } | null>(null);
   const [pendingImages, renderImages] = React.useState<PendingImage[]>([]);
   const setPendingImages = React.useCallback((
     next: React.SetStateAction<PendingImage[]>, target = activeDraft.current,
@@ -370,6 +373,7 @@ export function App() {
   const switchDraft = React.useCallback((chat?: string) => {
     const draft = drafts.open(chat);
     if (activeDraft.current === draft) return;
+    setImageSend(null);
     activeDraft.current = draft;
     renderInput(draft.text);
     renderImages(draft.images);
@@ -554,7 +558,7 @@ export function App() {
   const lastVersionCheckRef = React.useRef(0);
   const memoryOffsetRef = React.useRef(0);
   const memorySearchTimerRef = React.useRef(0);
-  const uploadChainRef = React.useRef<Promise<void>>(Promise.resolve());
+  const openingMic = React.useRef<Promise<void> | null>(null);
 
   const [systemReducedMotion, setSystemReducedMotion] = React.useState(
     () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -1846,94 +1850,38 @@ export function App() {
 
   /* --- Image Attachments ------------------------------------------------------------- */
 
-  const attachFiles = React.useCallback(
-    (files: File[], target = activeDraft.current) => {
-      if (!profile?.vision || busy) return;
-      const epoch = sessionEpochRef.current;
-      uploadChainRef.current = uploadChainRef.current.then(async () => {
-        if (epoch !== sessionEpochRef.current) return;
-        setErrorText("");
-        for (const file of files) {
-          if (epoch !== sessionEpochRef.current) return;
-          if (!file || file.size <= 0) continue;
-          if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-            setErrorText("Attach a PNG, JPEG, WebP, GIF or BMP image.");
-            continue;
-          }
-          if (file.size > MAX_IMAGE_BYTES) {
-            setErrorText("Images must be 10 MB or smaller.");
-            continue;
-          }
-          const localId = crypto.randomUUID();
-          const objUrl = URL.createObjectURL(file);
-          let capped = false;
-          setPendingImages((prev) => {
-            if (prev.length >= MAX_IMAGES) {
-              capped = true;
-              return prev;
-            }
-            return [
-              ...prev,
-              {
-                localId,
-                id: "",
-                name: file.name || "image",
-                file,
-                url: objUrl,
-                width: 0,
-                height: 0,
-                uploading: true,
-              },
-            ];
-          }, target);
-          if (capped) {
-            URL.revokeObjectURL(objUrl);
-            setErrorText(`You can attach up to ${MAX_IMAGES} images per message.`);
-            break;
-          }
-          try {
-            const res = await call("/api/image", {
-              method: "POST",
-              headers: { "Content-Type": file.type },
-              body: file,
-            });
-            const data = (await res.json().catch(() => ({}))) as {
-              image?: string;
-              width?: number;
-              height?: number;
-              error?: string;
-              terms?: boolean;
-            };
-            if (epoch !== sessionEpochRef.current) return;
-            if (res.status === 401 || (res.status === 403 && data.terms)) {
-              await connect();
-              return;
-            }
-            if (!res.ok || !data.image) throw new Error(data.error || "Jarvis couldn’t read that image.");
-            setPendingImages((prev) =>
-              prev.map((item) =>
-                item.localId === localId
-                  ? {
-                      ...item,
-                      id: data.image!,
-                      width: data.width || 0,
-                      height: data.height || 0,
-                      uploading: false,
-                    }
-                  : item,
-              ), target,
-            );
-          } catch (err) {
-            URL.revokeObjectURL(objUrl);
-            setPendingImages((prev) => prev.filter((item) => item.localId !== localId), target);
-            if (target !== activeDraft.current) continue;
-            setErrorText(failureText(err, "Could not upload image."));
-          }
-        }
-      });
-    },
-    [profile?.vision, busy, connect],
-  );
+  const attachFiles = React.useCallback((files: File[], target = activeDraft.current) => {
+    if (!profile?.vision) return;
+    setErrorText("");
+    for (const file of files) {
+      if (!file.size || !ALLOWED_IMAGE_TYPES.has(file.type)) {
+        setErrorText("Attach a PNG, JPEG, WebP, GIF or BMP image.");
+      } else if (file.size > MAX_IMAGE_BYTES) {
+        setErrorText("Images must be 10 MB or smaller.");
+      } else if (target.images.length >= MAX_IMAGES) {
+        setErrorText(`You can attach up to ${MAX_IMAGES} images per message.`);
+        break;
+      } else {
+        setPendingImages([...target.images, previewImage(file)], target);
+      }
+    }
+  }, [profile?.vision, setPendingImages]);
+
+  const uploadImage = React.useCallback(async (file: File, signal: AbortSignal) => {
+    const res = await call("/api/image", {
+      method: "POST", headers: { "Content-Type": file.type }, body: file, signal,
+    });
+    const data: { image?: unknown; error?: string; terms?: boolean } = await res.json().catch(() => ({}));
+    signal.throwIfAborted();
+    if (res.status === 401 || (res.status === 403 && data?.terms)) {
+      await connect();
+      throw new SessionEndedError();
+    }
+    if (!res.ok || typeof data?.image !== "string" || !data.image) {
+      throw new Error(data?.error || "Jarvis couldn’t read that image.");
+    }
+    return data.image;
+  }, [connect]);
 
   /** Reload for an update, keeping the message being written: its text and attached images. */
   const reloadForUpdate = React.useCallback(async () => {
@@ -2139,6 +2087,11 @@ export function App() {
   }, [connect]);
 
   const toggleMic = React.useCallback(async () => {
+    if (openingMic.current) {
+      await openingMic.current.catch(() => {});
+      await dictationRef.current?.finish();
+      return;
+    }
     if (dictationRef.current) {
       await dictationRef.current.finish();
       return;
@@ -2176,7 +2129,8 @@ export function App() {
       },
     );
     try {
-      await dictation.open();
+      openingMic.current = dictation.open();
+      await openingMic.current;
       dictationRef.current = dictation;
     } catch (err) {
       setDictating(null);
@@ -2185,6 +2139,8 @@ export function App() {
           ? "Allow microphone access in your browser to speak to Jarvis."
           : err instanceof MicrophoneError ? err.message : "Jarvis couldn’t open your microphone.",
       );
+    } finally {
+      openingMic.current = null;
     }
   }, [transcribeWhole]);
 
@@ -2675,12 +2631,19 @@ export function App() {
     action?: BusySendMode,
     followUp = false,
     attach?: AttachedRun,
+    imageIds: string[] = [],
   ) => {
     const draft = activeDraft.current;
     const trimmed = attach ? "" : (overrideText !== undefined ? overrideText : inputValue).trim();
     if (!attach && chatLoading) return;
-    if (!attach && overrideText === undefined && pendingImages.some((i) => i.uploading)) return;
-    const attached = attach || overrideText !== undefined ? [] : pendingImages.filter((i) => Boolean(i.id));
+    const attached = attach || overrideText !== undefined ? [] : pendingImages;
+    if (attached.length && !imageIds.length) {
+      const request = new ImageSend(draft);
+      const epoch = sessionEpochRef.current;
+      setErrorText("");
+      setImageSend(current => current ?? { request, epoch });
+      return;
+    }
     if (!attach && !trimmed && !attached.length) return;
     // The next action replaces what the notice line said about the last one.
     if (!attach) showNotice("");
@@ -2750,7 +2713,6 @@ export function App() {
     for (const u of sentUrls) {
       if (u.startsWith("blob:")) sentBlobUrlsRef.current.add(u);
     }
-    const imageIds = attached.map((i) => i.id);
     const priorChat = attach?.chat ?? activeChatIdRef.current;
     const viewToken = chatViewTokenRef.current;
     const sessionEpoch = sessionEpochRef.current;
@@ -3232,7 +3194,7 @@ export function App() {
                   if (sameSession() && restoresAfterFailedFollow(words, queue)) restoreWords(draft, words);
                 });
             }
-          } else if (busyChat) {
+          } else if (busyChat && !attached.length) {
             // Jarvis works in another chat: the message waits in the server's queue and sends when that run ends.
             void queueWords(trimmed, { chat: priorChat });
           } else {
@@ -3246,7 +3208,7 @@ export function App() {
           }
           if (attached.length && !imagesTaken) {
             for (const i of attached) sentBlobUrlsRef.current.delete(i.url);
-            setPendingImages(attached);
+            setPendingImages([...attached, ...draft.images]);
           }
         }
       }
@@ -3325,6 +3287,40 @@ export function App() {
   ]);
 
   submitOverrideRef.current = handleSubmit;
+
+  // The server queue carries words only. Keep an image send in this tab until it
+  // can go as one request, with the exact files and text the person chose.
+  const cancelImageSend = React.useCallback(() => {
+    imageSend?.request.cancel();
+    setImageSend(null);
+  }, [imageSend]);
+  const imageRequest = imageSend?.request;
+  React.useLayoutEffect(() => () => imageRequest?.cancel(), [imageRequest]);
+  React.useEffect(() => {
+    if (!imageSend) return;
+    const { request, epoch, ids, uploading } = imageSend;
+    const current = () => epoch === sessionEpochRef.current && request.matches(activeDraft.current);
+    if (!current() || gateState || activeView !== "chat" || !profile?.vision || dictating) {
+      cancelImageSend();
+      return;
+    }
+    if (busy || runInfo || chatLoading || manualCompact || requestIdRef.current ||
+        runInfoRef.current || waitsForRun(openQueue()) || uploading) return;
+    if (ids) {
+      setImageSend(null);
+      void handleSubmit(undefined, undefined, false, undefined, ids);
+      return;
+    }
+    setImageSend({ ...imageSend, uploading: true });
+    void request.upload(uploadImage).then(uploaded => {
+      if (uploaded && current()) setImageSend({ request, epoch, ids: uploaded });
+    }).catch(err => {
+      if (!current()) return;
+      setImageSend(null);
+      if (!(err instanceof SessionEndedError)) setErrorText(failureText(err, "Could not upload image."));
+    });
+  }, [imageSend, inputValue, pendingImages, activeChatId, gateState, activeView, profile?.vision,
+    dictating, busy, runInfo, chatLoading, manualCompact, queueState, openQueue, handleSubmit, uploadImage, cancelImageSend]);
 
   /** Send what the box holds; while it is being dictated, once the last words are in it. */
   const submitComposer = (action?: BusySendMode) => {
@@ -3745,7 +3741,7 @@ export function App() {
               busy={busy && !otherRun}
               inputValue={inputValue}
               errorText={errorText}
-              notice={notice}
+              notice={imageSend?.uploading ? { text: "Uploading images…", undo: cancelImageSend } : notice}
               onNoticeHold={holdNotice}
               chatId={activeChatId}
               statusText={statusText}
@@ -3757,7 +3753,6 @@ export function App() {
               onStopOtherRun={() => void stopOtherRun()}
               pendingImages={pendingImages}
               recording={recording}
-              micDisabled={dictating === "opening" || dictating === "finishing"}
               playingTurn={playingTurn}
               loadingTurn={loadingTurn}
               slashCommands={slashCommands}

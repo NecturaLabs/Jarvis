@@ -698,7 +698,11 @@ at p90). With noise turned down, measured 2026-12-11 on twelve readings of 3 to 
 
 When the model can read pictures, testers can attach images to a message (the attach button,
 paste, drag and drop, or /image): PNG, JPEG, WebP, GIF or BMP, up to 10 MB and 24 million pixels
-each, and up to 4 per message. The server decodes each one and saves it again as PNG or JPEG
+each, and up to 4 per message. Thumbnails stay in the browser until you send the message.
+Select **×** on a thumbnail to remove it. If Jarvis is busy, the draft waits in this tab until
+the reply finishes. Editing the draft, removing an image, leaving the chat or reloading cancels
+that send. During an upload, **Undo** cancels it and keeps the draft.
+Images and text go together as a new message. The server decodes each one and saves it again as PNG or JPEG
 from its pixels alone, which drops its metadata, comments and colour profile. It waits in
 uploads/<profile>/ in the state directory, outside the profile's sandbox, until its message is
 sent. Then it is removed from there and goes to the turn. A profile can have up to 16 images
@@ -993,9 +997,10 @@ does while replying (**Steer** to add to the reply by default, or **Queue** to s
 **Browser notifications** for replies that finish in a background tab. While a prompt runs, the
 browser tab title and favicon update to show progress and mark unread replies. The message field follows the direction of your text.
 When a draft wraps, it fills the width above the buttons. Select the name and effort level below a wrapped draft, such as **Jarvis High**, to open **Chat options**. The **+** button on the left attaches
-an image when the model supports images. In an empty box, choose **Dictate** or **Start voice** on the right.
-While Jarvis replies, the round button shows a square for **Stop**.
-When you type, the button shows an arrow for **Send**. Both buttons return when the draft wraps. **Stop voice** stays available while listening. Press Enter or the Send key on the phone keyboard to send a message.
+an image when the model supports images. The attachment and voice controls stay visible when available.
+You can attach images and dictate while Jarvis replies.
+A draft or attachment shows **Send**. Clearing the box shows
+**Stop** if Jarvis is working and neither button otherwise. Press Enter or the Send key on the phone keyboard to send a message.
 Shift+Enter inserts a new line.
 
 If Jarvis Chat can’t connect, check your connection and choose **Try again**.

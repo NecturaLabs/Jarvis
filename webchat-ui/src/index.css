@@ -1529,7 +1529,7 @@ ol[aria-label="Messages"] {
   background-clip: padding-box;
 }
 .composer-row > textarea { align-self: center; flex-basis: 0; font-size: 1.0625rem; }
-.composer-row:not(:has(> .composer-control:enabled), [data-expanded]) { padding-inline-start: 0.75rem; }
+.composer-row:not(:has(> .composer-control), [data-expanded]) { padding-inline-start: 0.75rem; }
 .composer-row[data-expanded] > textarea {
   order: -1;
   flex-basis: 100%;
@@ -1560,7 +1560,6 @@ ol[aria-label="Messages"] {
 }
 .composer-row[data-expanded] .draft-effort { display: flex; flex: 1 1 0; flex-wrap: wrap; align-content: center; gap: 0 0.25rem; max-inline-size: max-content; }
 .draft-effort:active { background: var(--active); }
-.composer-row:not([data-expanded]) .draft-mic { display: none; }
 .chat-dock:has(.composer-row[data-expanded]) .effort-trigger:not([aria-expanded="true"]) { display: none; }
 
 /* The same folder becomes a compact navigator beside the preview. */

@@ -66,3 +66,20 @@ test("the busy composer swaps one button between Stop and Send", async () => {
     expect(html).not.toContain("bg-destructive");
   }
 });
+
+test("the empty idle box has no action and an attachment keeps Send enabled", async () => {
+  const { ComposerAction } = await import("../src/components/ChatView");
+  const render = (busy: boolean, empty: boolean) => renderToStaticMarkup(
+    <ComposerAction busy={busy} empty={empty} label="Send message"
+      onStop={() => {}} onSend={() => {}} />,
+  );
+  expect(render(false, true)).toBe("");
+  for (const busy of [false, true]) {
+    const upload = render(busy, false);
+    expect(upload.match(/<button/g)).toHaveLength(1);
+    expect(upload).toContain("Send message");
+    expect(upload).not.toContain('disabled=""');
+    expect(upload).not.toContain("Stop reply");
+    expect(render(busy, true)).not.toContain("Send message");
+  }
+});

@@ -63,8 +63,11 @@ test("the composer puts attachments before the message and voice after dictation
   expect(positions).toEqual([...positions].sort((a, b) => a - b));
   const row = source.slice(source.indexOf('className="composer-row'), source.indexOf("</form>"));
   expect(row).not.toContain("isMobileLayout");
-  expect(row).toContain("profile.hands_free && (!busy || handsFree)");
-  expect(row).toContain('!handsFree && !sendLooksEmpty && "draft-mic"');
+  expect(row).not.toContain("disabled=");
+  expect(row).toContain("{canMic ? (");
+  expect(row).toContain("{canMic && profile.hands_free ? (");
+  expect(row).not.toContain("draft-mic");
+  expect(row).not.toContain('busy && "hidden"');
   expect(source).toContain('enterKeyHint="send"');
   expect(source).not.toContain('type="submit"');
 });
