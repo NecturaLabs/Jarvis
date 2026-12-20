@@ -81,3 +81,8 @@ export function amountWords(window: UsageWindow, unit: "tokens" | "bytes"): stri
   if (window.limit === null) return `${words(window.used)}${suffix}, no limit`;
   return `${words(window.used)} of ${words(window.limit)}${suffix}`;
 }
+
+export function usageTone(window: UsageWindow) {
+  const fraction = share(window);
+  return fraction >= 1 ? "exhausted" : fraction >= 0.8 ? "warning" : "normal";
+}

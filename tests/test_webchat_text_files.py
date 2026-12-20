@@ -85,3 +85,25 @@ def test_permanent_artifacts_folder_cannot_be_removed_or_replaced(tmp_path: Path
     workspaces.delete_file(tmp_path, "artifacts/plans/test.md")
     with pytest.raises(ValueError, match="reserved"):
         workspaces.delete_file(tmp_path, "artifacts")
+
+
+def test_folder_totals_cover_nested_and_empty_directories_without_following_links(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jarvis_host.webchat import workspaces  # ruff: ignore[import-outside-top-level]
+
+    (tmp_path / "empty").mkdir()
+    folder = tmp_path / "notes"
+    (folder / "nested").mkdir(parents=True)
+    (folder / "nested" / "empty").write_bytes(b"")
+    (folder / "text").write_bytes(b"hello")
+    (folder / "nested" / "more").write_bytes(b"world!")
+    (folder / "outside").symlink_to(tmp_path)
+    (folder / "duplicate").symlink_to(folder / "text")
+    totals = workspaces.folder_totals(tmp_path, "")
+    assert totals["empty"] == {"files": 0, "bytes": 0}
+    assert totals["notes"] == {"files": 3, "bytes": 11}
+    assert workspaces.folder_totals(tmp_path, "notes") == {"notes/nested": {"files": 2, "bytes": 6}}
+    monkeypatch.setattr(workspaces, "MAX_TOTAL_ENTRIES", 1)
+    assert "notes" not in workspaces.folder_totals(tmp_path, "")

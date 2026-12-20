@@ -446,25 +446,39 @@ class Handler(HttpHandler):
         if params.get("init") == ["1"]:
             payload["status"] = self._status()
             if user is not None and consented:
-                history = self._history(self._profile(user))
-                payload["chats"] = run_control.chat_list(self._site.chat, history)
-                payload["assistant"] = _assistant_name(history.file.parent)
-                if key_list := params.get("chat"):
-                    payload["active"] = self._load_chat(history, key_list[0])
+                payload.update(self._initial_workspace(user, params.get("chat", [])))
         self._json(payload)
 
-    def _load_chat(self, history: Chats, raw_key: str) -> dict[str, object] | None:
-        return run_control.chat_detail(self._site.chat, history, raw_key)
+    def _initial_workspace(self, user: Identity, keys: list[str]) -> dict[str, object]:
+        profile = self._profile(user)
+        history = self._history(profile)
+        data: dict[str, object] = {
+            "chats": run_control.chat_list(self._site.chat, history),
+            "assistant": _assistant_name(history.file.parent),
+        }
+        if self._site.auth_store is not None:
+            data["usage"] = self._site.usage_store().usage(profile).entry()
+        if keys:
+            data["active"] = run_control.chat_detail(self._site.chat, history, keys[0])
+        return data
 
     def _read_for(self, user: Identity, path: str, query: str) -> None:
-        history = self._history(self._profile(user))
+        account = self._profile(user)
+        if path == "/api/usage" and query == "status=1":
+            extra: dict[str, object] = {"status": self._status(), "subject": self._subject(user)}
+            self._json(*accounts.usage_page(self._site.usage_store(), account, extra))
+            return
+        if path in accounts.READS:
+            self._json(*accounts.read(self._site, user, account, path))
+            return
+        history = self._history(account)
         simple: dict[str, Callable[[], None]] = {
-            "/api/diagnostics": lambda: self._json(self._diagnostics(self._profile(user))),
+            "/api/diagnostics": lambda: self._json(self._diagnostics(account)),
             "/api/chats": lambda: self._json(run_control.chat_list(self._site.chat, history)),
             "/api/download": lambda: self._workspace(
                 workspace_api.download(
                     self._site.chat,
-                    self._profile(user),
+                    account,
                     query,
                     meter=workspace_api.Meter(self._site.usage_store()),
                 )
@@ -476,29 +490,19 @@ class Handler(HttpHandler):
             ),
             "/api/wake": lambda: self._json(self._wake_info()),
             "/api/vad/model": self._vad_model,
-            "/api/devices": lambda: self._json(
-                devices_payload(self._site.computers(), self._profile(user))
-            ),
+            "/api/devices": lambda: self._json(devices_payload(self._site.computers(), account)),
             "/api/voice-preview": lambda: self._voice_preview(query),
         }
         simple.update(
             dict.fromkeys(
-                accounts.READS,
-                lambda: self._json(*accounts.read(self._site, user, self._profile(user), path)),
-            )
-        )
-        simple.update(
-            dict.fromkeys(
                 artifact_api.OWNER_READS,
-                lambda: self._workspace(
-                    artifact_api.owner_read(self._site, self._profile(user), path, query)
-                ),
+                lambda: self._workspace(artifact_api.owner_read(self._site, account, path, query)),
             )
         )
         simple.update(
             dict.fromkeys(
                 site_api.OWNER_READS,
-                lambda: self._workspace(site_api.owner_read(self._site, self._profile(user), path)),
+                lambda: self._workspace(site_api.owner_read(self._site, account, path)),
             )
         )
         if handler := simple.get(path):
@@ -525,20 +529,12 @@ class Handler(HttpHandler):
             )
             return
         if path in {"/api/files", "/api/file"}:
-            self._workspace(
-                workspace_api.files(
-                    self._site.chat,
-                    self._profile(user),
-                    path,
-                    query,
-                    meter=workspace_api.Meter(self._site.usage_store()),
-                )
-            )
+            meter = workspace_api.Meter(self._site.usage_store())
+            self._workspace(workspace_api.files(self._site.chat, account, path, query, meter=meter))
             return
-        key = ""
         try:
             (key,) = parse_qs(query, max_num_fields=4).get("chat", [])
-            found = self._load_chat(history, key)
+            found = run_control.chat_detail(self._site.chat, history, key)
         except ValueError:
             found = None
         if found is None:

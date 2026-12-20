@@ -3,7 +3,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Copy,
   Disc3,
   Download,
@@ -39,6 +38,7 @@ import {
 import { ProfileLoadNotice, ProfileLoading } from "@/components/ui/profile-load";
 import { Switch } from "@/components/ui/switch";
 import { DevicesSection } from "@/components/DevicesView";
+import { useVisibleClock } from "@/lib/refreshable";
 import { approvalsOf, PROVIDER_NAME } from "@/lib/access";
 import { failureText } from "@/lib/connection";
 import {
@@ -59,7 +59,6 @@ import type {
   ContextState,
   DiagnosticsData,
   LightboxState,
-  Profile,
   ProfileSettingsData,
   ResponseMode,
   TextSizeMode,
@@ -371,7 +370,7 @@ export function ConnectionsDialog({
   );
 }
 
-/* --- Owner-only Whitelist & User Management Dialog ----------------------------------- */
+/* --- Owner-only Whitelist page ----------------------------------- */
 
 const shortDateFmt = new Intl.DateTimeFormat(undefined, {
   month: "short",
@@ -462,7 +461,7 @@ function SlidingSegmentGroup<T extends string>({
           }
           className={cn(
             "hit-expand-sm relative z-10 px-2 text-xs font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring sm:px-2.5",
-            compact ? "min-h-8.5 rounded-md md:min-h-8" : "min-h-9 rounded-lg",
+            compact ? "min-h-9.5 rounded-md pointer-coarse:min-h-11" : "min-h-9 rounded-lg",
             value === opt.value
               ? "text-foreground"
               : "text-muted-foreground hover:text-foreground",
@@ -482,9 +481,7 @@ function SlidingSegmentGroup<T extends string>({
   );
 }
 
-export function WhitelistDialog({
-  open,
-  onOpenChange,
+export function WhitelistView({
   data,
   loading,
   refreshing,
@@ -496,8 +493,6 @@ export function WhitelistDialog({
   onAllow,
   onRevoke,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   data: AccessData | null;
   loading: boolean;
   refreshing: boolean;
@@ -532,18 +527,10 @@ export function WhitelistDialog({
     }
   }, [data, provider]);
 
-  React.useEffect(() => {
-    if (!open) {
-      setConfirmKey(null);
-      setAccount("");
-      setFormHint("");
-      setRevokeEmail("");
-      setRevokeHint("");
-      setStatusFilter("all");
-      setSearchQuery("");
-      setCopiedId(null);
-    }
-  }, [open]);
+  useVisibleClock();
+  const busy = submitting || revokingEmail || revokingKey !== null;
+  const [reviewEmail, setReviewEmail] = React.useState("");
+  const [copyFailed, setCopyFailed] = React.useState("");
 
   const cleanDiscordInput = (raw: string) => {
     const trimmed = raw.trim();
@@ -617,10 +604,15 @@ export function WhitelistDialog({
       setRevokeHint("Enter the full Google email address to revoke.");
       return;
     }
+    if (reviewEmail !== cleaned) {
+      setReviewEmail(cleaned);
+      return;
+    }
     setRevokingEmail(true);
     try {
       const ok = await onRevoke("google", cleaned, cleaned.toLowerCase());
       if (ok) {
+        setReviewEmail("");
         setRevokeEmail("");
         setRevokeHint("");
       }
@@ -630,7 +622,7 @@ export function WhitelistDialog({
   };
 
   const handleCopyId = async (id: string) => {
-    if (!navigator.clipboard?.writeText) return;
+    setCopyFailed("");
     try {
       await navigator.clipboard.writeText(id);
       setCopiedId(id);
@@ -638,7 +630,7 @@ export function WhitelistDialog({
         setCopiedId((cur) => (cur === id ? null : cur));
       }, 1800);
     } catch {
-      // Clipboard blocked
+      setCopyFailed(id);
     }
   };
 
@@ -646,8 +638,8 @@ export function WhitelistDialog({
   const bothProviders = Boolean(data?.providers.google && data?.providers.discord);
   const activeCount = entries.filter((e) => e.active).length;
   const pendingCount = entries.length - activeCount;
-  const showFilterTabs = activeCount > 0 && pendingCount > 0;
-  const showSearch = entries.length > 3;
+  const showFilterTabs = statusFilter !== "all" || (activeCount > 0 && pendingCount > 0);
+  const showSearch = entries.length > 3 || !!searchQuery;
 
   const filteredEntries = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -668,25 +660,24 @@ export function WhitelistDialog({
   }, [entries, statusFilter, searchQuery, recentLabels]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        closeLabel="Close whitelist"
-        className="flex max-h-[88dvh] flex-col overflow-hidden sm:max-h-[min(48rem,86dvh)] sm:w-[min(42rem,calc(100%-2rem))]"
-      >
-        <DialogHeader className="shrink-0">
-          <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="size-4.5 text-muted-foreground sm:size-5" aria-hidden="true" />
-            <span>Whitelist & users</span>
-          </DialogTitle>
-          <DialogDescription>
-            Approve Google emails or Discord IDs, monitor tester activity, and revoke access instantly.
-          </DialogDescription>
-        </DialogHeader>
+    <section aria-label="Whitelist" className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      onKeyDown={event => {
+        if (event.key === "Escape") { setConfirmKey(null); setReviewEmail(""); }
+      }}>
+      <div className="mx-auto grid w-full max-w-[55rem] grid-cols-1 gap-4 px-3.5 py-5 sm:px-6 sm:py-8">
+        <div className="grid gap-1">
+          <h2 className="flex items-center gap-2 font-display text-xl font-semibold tracking-tight">
+            <ShieldCheck className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            Approve access
+          </h2>
+          <p className="text-sm text-muted-foreground">Add an account to let someone sign in to Jarvis.</p>
+        </div>
 
-        {statusText ? (
-          <div className="mb-3 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-border bg-subtle px-3 py-2">
+        {statusText && data ? (
+          <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-border bg-subtle px-3 py-2">
             <div className="min-w-0 flex-1">
-              <StatusMessage text={statusText} tone={statusTone} />
+              <p role={statusTone === "error" ? "alert" : "status"} className={cn("text-sm wrap-anywhere",
+                statusTone === "error" && "text-error-text", statusTone === "warn" && "text-warn")}>{statusText}</p>
             </div>
             <button
               type="button"
@@ -699,7 +690,7 @@ export function WhitelistDialog({
           </div>
         ) : null}
 
-        <div className="min-h-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto overscroll-contain pb-1 pr-0.5">
+        <div className="grid min-w-0 grid-cols-1 gap-6">
           {loading ? (
             <WhitelistSkeleton />
           ) : data ? (
@@ -708,7 +699,7 @@ export function WhitelistDialog({
               <form
                 noValidate
                 onSubmit={handleAdd}
-                className="grid gap-2.5 rounded-xl border border-border bg-subtle p-3"
+                className="grid grid-cols-1 gap-2.5 border-b border-border pb-6 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center"
               >
                 {bothProviders ? (
                   <SlidingSegmentGroup
@@ -722,6 +713,7 @@ export function WhitelistDialog({
                       ] as const
                     }
                     onSelect={(next) => {
+                      if (submitting) return;
                       setProvider(next);
                       setAccount("");
                       setFormHint("");
@@ -733,7 +725,7 @@ export function WhitelistDialog({
                   </span>
                 )}
 
-                <div className="flex flex-col gap-2 sm:flex-row">
+                <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
                   <label htmlFor="whitelist-account" className="sr-only">
                     {provider === "google" ? "Google email address" : "Discord user ID"}
                   </label>
@@ -745,6 +737,7 @@ export function WhitelistDialog({
                     autoComplete="off"
                     spellCheck={false}
                     value={account}
+                    disabled={submitting}
                     onChange={(e) => {
                       setAccount(e.target.value);
                       if (formHint) setFormHint("");
@@ -752,18 +745,18 @@ export function WhitelistDialog({
                     placeholder={
                       provider === "google"
                         ? "tester@example.com"
-                        : "Discord user ID (e.g. 123456789012345678)"
+                        : "Discord user ID"
                     }
-                    className="jarvis-field min-h-10 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
+                    className="jarvis-field min-h-11 min-w-0 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
                   />
-                  <Button type="submit" disabled={submitting || !account.trim()} className="min-h-10 shrink-0">
+                  <Button type="submit" disabled={busy || !account.trim()} className="min-h-11 shrink-0">
                     <Plus className="size-4" aria-hidden="true" />
                     <span>{submitting ? "Adding…" : "Approve"}</span>
                   </Button>
                 </div>
 
                 {formHint ? (
-                  <p role="alert" className="text-xs text-error-text">
+                  <p role="alert" className="col-span-full text-sm text-error-text">
                     {formHint}
                   </p>
                 ) : null}
@@ -772,32 +765,31 @@ export function WhitelistDialog({
               {/* Approved list */}
               <section
                 aria-labelledby="whitelist-count-label"
-                className="overflow-hidden rounded-xl border border-border bg-subtle"
+                className="min-w-0"
               >
-                <div className="flex flex-col gap-2 border-b border-border bg-surface/60 px-3.5 py-2.5">
+                <div className="flex flex-col gap-3 border-b border-border pb-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <h3
                         id="whitelist-count-label"
-                        className="text-xs font-semibold text-foreground"
+                        className="text-base font-semibold text-foreground"
                       >
-                        People with access ·{" "}
-                        <span className="tabular-nums">{entries.length}</span>
+                        People with access
                       </h3>
-                      <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-                        {activeCount} active
-                        {pendingCount > 0 ? ` · ${pendingCount} pending` : ""}
-                        {data.providers.google ? " · Google emails hashed on disk" : ""}
-                      </p>
+                      {!showFilterTabs && entries.length > 0 && (
+                        <p className="mt-0.5 text-sm tabular-nums text-muted-foreground">
+                          {activeCount ? `${activeCount} active` : `${pendingCount} pending`}
+                        </p>
+                      )}
                     </div>
                     <Button
                       variant="ghost"
                       size="icon"
-                      disabled={refreshing}
+                      disabled={refreshing || busy}
                       onClick={onRefresh}
                       aria-label="Refresh whitelist"
                       title="Refresh whitelist"
-                      className="hit-expand size-8 shrink-0"
+                      className="hit-expand size-10 shrink-0 pointer-coarse:size-11"
                     >
                       <RefreshCw
                         className={cn("size-3.5", refreshing && "animate-spin")}
@@ -812,7 +804,7 @@ export function WhitelistDialog({
                         <div
                           role="group"
                           aria-label="Filter accounts by status"
-                          className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-background/60 p-0.5"
+                          className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border bg-background/60 p-0.5"
                         >
                           {(
                             [
@@ -829,7 +821,7 @@ export function WhitelistDialog({
                                 aria-pressed={active}
                                 onClick={() => setStatusFilter(tab.value)}
                                 className={cn(
-                                  "hit-expand-sm min-h-7 rounded-md px-2 text-xs font-medium tabular-nums transition-colors",
+                                  "hit-expand-sm min-h-9 rounded-md pointer-coarse:min-h-11 px-2 text-xs font-medium tabular-nums transition-colors",
                                   active
                                     ? "bg-elevated font-semibold text-foreground shadow-xs"
                                     : "text-muted-foreground hover:text-foreground",
@@ -843,7 +835,7 @@ export function WhitelistDialog({
                       ) : null}
 
                       {showSearch ? (
-                        <label className="composer-field flex min-w-0 flex-1 basis-40 items-center gap-1.5 rounded-lg border px-2.5 sm:max-w-56">
+                        <label className="composer-field flex min-w-0 flex-1 basis-40 items-center gap-1.5 rounded-lg border px-2.5 sm:ml-auto sm:max-w-72">
                           <Search
                             className="pointer-events-none size-3.5 shrink-0 text-muted-foreground"
                             aria-hidden="true"
@@ -855,7 +847,7 @@ export function WhitelistDialog({
                             onChange={(e) => setSearchQuery(e.target.value)}
                             placeholder="Filter name or ID…"
                             aria-label="Filter people with access"
-                            className="search-input min-h-8 w-full min-w-0 border-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-xs"
+                            className="search-input min-h-10 w-full min-w-0 border-0 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:text-xs"
                           />
                         </label>
                       ) : null}
@@ -863,6 +855,11 @@ export function WhitelistDialog({
                   ) : null}
                 </div>
 
+                {copyFailed && <label className="mt-3 grid gap-1 text-sm">
+                  Clipboard unavailable. Copy the ID below.
+                  <input className="jarvis-field min-h-11 min-w-0 rounded-lg border px-3" readOnly
+                    value={copyFailed} onFocus={event => event.target.select()} />
+                </label>}
                 <p className="sr-only" aria-live="polite">
                   {copiedId ? "ID copied." : ""}
                 </p>
@@ -906,9 +903,9 @@ export function WhitelistDialog({
                         .join(" and ");
 
                       return (
-                        <li key={rowKey} className="flex min-w-0 flex-col gap-2.5 px-3.5 py-3">
-                          <div className="flex min-w-0 items-start justify-between gap-2">
-                            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <li key={rowKey} className="flex min-w-0 flex-col gap-2.5 py-4">
+                          <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 basis-48 items-start gap-2.5">
                               <span
                                 aria-hidden="true"
                                 className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground sm:size-8.5"
@@ -932,7 +929,7 @@ export function WhitelistDialog({
                               </span>
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <strong className="min-w-0 truncate text-[0.875rem] font-semibold text-foreground">
+                                  <strong className="min-w-0 wrap-anywhere text-[0.9375rem] font-semibold text-foreground">
                                     {displayName}
                                   </strong>
                                   {signIns.map((name) => (
@@ -977,7 +974,7 @@ export function WhitelistDialog({
                                           onClick={() => void handleCopyId(approval.id)}
                                           aria-label={`Copy ${PROVIDER_NAME[approval.provider]} ID for ${displayName}`}
                                           title="Copy ID"
-                                          className="hit-expand inline-grid size-6 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
+                                          className="hit-expand inline-grid size-8 shrink-0 pointer-coarse:size-11 place-items-center rounded text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                                         >
                                           {copiedId === approval.id ? (
                                             <Check className="size-3.5 text-ok" aria-hidden="true" />
@@ -996,8 +993,10 @@ export function WhitelistDialog({
                               <Button
                                 variant="outline"
                                 size="xs"
+                                disabled={busy}
+                                aria-label={`Revoke access for ${displayName}`}
                                 onClick={() => setConfirmKey(rowKey)}
-                                className="hit-expand-sm min-h-8 shrink-0 px-2.5 hover:border-error-border hover:bg-error-tint hover:text-error-text sm:min-h-7 sm:px-2"
+                                className="hit-expand-sm min-h-8 shrink-0 px-2.5 hover:border-error-border hover:bg-error-tint hover:text-error-text pointer-coarse:min-h-11 sm:px-3"
                               >
                                 <UserMinus className="size-3.5" aria-hidden="true" />
                                 <span>Revoke</span>
@@ -1017,14 +1016,14 @@ export function WhitelistDialog({
                                   ? `This removes their ${approvalWords} and ends every session now.`
                                   : "Their sessions end now."}
                               </p>
-                              <div className="flex items-center justify-end gap-2">
+                              <div className="flex flex-wrap items-center justify-end gap-2">
                                 <Button
                                   variant="ghost"
                                   size="xs"
                                   autoFocus
                                   disabled={isRevoking}
                                   onClick={() => setConfirmKey(null)}
-                                  className="min-h-8 px-3 sm:min-h-7"
+                                  className="min-h-9 px-3 pointer-coarse:min-h-11"
                                 >
                                   Cancel
                                 </Button>
@@ -1035,7 +1034,7 @@ export function WhitelistDialog({
                                   onClick={() =>
                                     void handleRevoke(entry.provider, entry.id, rowKey, displayName)
                                   }
-                                  className="min-h-8 px-3 sm:min-h-7"
+                                  className="min-h-9 px-3 pointer-coarse:min-h-11"
                                 >
                                   {isRevoking ? "Revoking…" : "Revoke access"}
                                 </Button>
@@ -1044,48 +1043,20 @@ export function WhitelistDialog({
                           ) : null}
 
                           {entry.active ? (
-                            <div className="grid gap-1.5 text-xs tabular-nums sm:pl-11">
-                              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                                <span className="font-medium text-foreground">
-                                  {entry.last_activity || "Signed in"}
-                                </span>
-                                <span title={lastActTime.title} className="text-muted-foreground">
-                                  {lastActTime.text}
-                                </span>
+                            <dl className="grid grid-cols-1 gap-x-3 gap-y-2 text-xs tabular-nums min-[460px]:grid-cols-2 sm:grid-cols-[1.5fr_1fr_1fr_1fr] sm:ps-11">
+                              <div className="min-w-0">
+                                <dt className="text-muted-foreground">Last activity</dt>
+                                <dd title={lastActTime.title} className="mt-0.5 font-medium wrap-anywhere">
+                                  {entry.last_activity || "Signed in"} · {lastActTime.text}
+                                </dd>
                               </div>
-                              <dl className="m-0 grid grid-cols-3 gap-x-2">
-                                <div className="min-w-0">
-                                  <dt className="flex items-center gap-1 text-muted-foreground">
-                                    <Clock className="size-3 shrink-0" aria-hidden="true" />
-                                    <span className="truncate">Seen</span>
-                                  </dt>
-                                  <dd
-                                    title={lastSeen.title}
-                                    className="m-0 mt-0.5 truncate font-medium text-foreground"
-                                  >
-                                    {lastSeen.text}
-                                  </dd>
+                              {([["Seen", lastSeen], ["Joined", joined], ["Invited", invited]] as const).map(([key, date]) => (
+                                <div key={key} className="flex flex-wrap justify-between gap-x-1 min-[460px]:block">
+                                  <dt className="text-muted-foreground">{key}</dt>
+                                  <dd title={date.title} className="font-medium min-[460px]:mt-0.5">{date.text}</dd>
                                 </div>
-                                <div className="min-w-0">
-                                  <dt className="truncate text-muted-foreground">Joined</dt>
-                                  <dd
-                                    title={joined.title}
-                                    className="m-0 mt-0.5 truncate font-medium text-foreground"
-                                  >
-                                    {joined.text}
-                                  </dd>
-                                </div>
-                                <div className="min-w-0">
-                                  <dt className="truncate text-muted-foreground">Invited</dt>
-                                  <dd
-                                    title={invited.title}
-                                    className="m-0 mt-0.5 truncate font-medium text-foreground"
-                                  >
-                                    {invited.text}
-                                  </dd>
-                                </div>
-                              </dl>
-                            </div>
+                              ))}
+                            </dl>
                           ) : (
                             <p
                               title={invited.title}
@@ -1102,12 +1073,13 @@ export function WhitelistDialog({
               </section>
 
               {data.providers.google ? (
-                <details className="rounded-xl border border-border bg-subtle px-3.5 py-2.5 text-xs">
-                  <summary className="flex min-h-9 cursor-pointer items-center font-medium text-muted-foreground hover:text-foreground sm:min-h-7">
-                    Revoke a pending Google invite by email address
+                <details className="border-t border-border pt-3 text-sm">
+                  <summary className="min-h-11 cursor-pointer py-3 font-medium text-muted-foreground hover:text-foreground">
+                    Revoke a Google invite by email
                   </summary>
+                  <p className="text-xs text-muted-foreground">Google email addresses are stored as hashes. Enter the original address to find the invite.</p>
                   <form noValidate onSubmit={handleRevokeByEmail} className="mt-2.5 grid gap-2">
-                    <div className="flex flex-col gap-2 sm:flex-row">
+                    <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
                       <label htmlFor="revoke-google-email" className="sr-only">
                         Google email to revoke
                       </label>
@@ -1117,25 +1089,31 @@ export function WhitelistDialog({
                         type="email"
                         autoComplete="off"
                         value={revokeEmail}
+                        disabled={revokingEmail}
                         onChange={(e) => {
+                          setReviewEmail("");
                           setRevokeEmail(e.target.value);
                           if (revokeHint) setRevokeHint("");
                         }}
                         placeholder="name@example.com"
-                        className="jarvis-field min-h-10 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-9 sm:text-xs"
+                        className="jarvis-field min-h-11 min-w-0 flex-1 rounded-lg border px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:outline-none sm:min-h-9 sm:text-xs"
                       />
                       <Button
                         type="submit"
                         variant="destructive-outline"
                         size="sm"
-                        disabled={revokingEmail || !revokeEmail.trim()}
-                        className="min-h-9.5 sm:min-h-9"
+                        disabled={busy || !revokeEmail.trim()}
+                        className="min-h-11"
                       >
-                        {revokingEmail ? "Revoking…" : "Revoke email"}
+                        {revokingEmail ? "Revoking…" : reviewEmail ? "Revoke access" : "Review"}
                       </Button>
                     </div>
+                    {reviewEmail && <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="min-w-0 wrap-anywhere">Revoke access for {reviewEmail}? Their sessions will end.</p>
+                      <Button type="button" variant="outline" autoFocus onClick={() => setReviewEmail("")}>Cancel</Button>
+                    </div>}
                     {revokeHint ? (
-                      <p role="alert" className="text-xs text-error-text">
+                      <p role="alert" className="col-span-full text-sm text-error-text">
                         {revokeHint}
                       </p>
                     ) : null}
@@ -1148,15 +1126,15 @@ export function WhitelistDialog({
               <p role="alert" className="text-sm text-error-text">
                 {statusText || "Could not load the whitelist."}
               </p>
-              <Button variant="outline" size="sm" disabled={refreshing} onClick={onRefresh}>
+              <Button variant="outline" size="sm" disabled={refreshing || busy} onClick={onRefresh}>
                 <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden="true" />
                 <span>Try again</span>
               </Button>
             </div>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </section>
   );
 }
 
@@ -1594,7 +1572,7 @@ export function ProfileSettingsDialog({
                   onClick={onOpenVoices}
                   className="min-h-9 pointer-coarse:min-h-10"
                 >
-                  Open Voices
+                  Open Speech
                 </Button>
               </div>
 
@@ -1935,22 +1913,16 @@ export function DiagnosticsDialog({
 export function MobileOptionsDialog({
   open,
   onOpenChange,
-  profile,
-  speakReplies,
   contextState,
   responseMode,
-  onToggleSpeak,
   onChangeResponseMode,
   onOpenAccessibility,
   onOpenDiagnostics,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  profile: Profile;
-  speakReplies: boolean;
   contextState: ContextState | null;
   responseMode: ResponseMode;
-  onToggleSpeak: () => void;
   onChangeResponseMode: (mode: ResponseMode) => void;
   onOpenAccessibility: () => void;
   onOpenDiagnostics: () => void;
@@ -1965,31 +1937,11 @@ export function MobileOptionsDialog({
       <DialogContent closeLabel="Close chat options">
         <DialogHeader>
           <DialogTitle>Chat options</DialogTitle>
-          <DialogDescription>Configure reply modes, delivery style, and context usage.</DialogDescription>
+          <DialogDescription>Choose how replies appear and check context usage.</DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5">
         <div className="grid gap-3">
-          {profile.speech ? (
-            <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-subtle">
-              {profile.speech ? (
-                <label
-                  htmlFor="sheet-sw-speak"
-                  className="flex min-h-13 cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-hover/60"
-                >
-                  <span className="grid gap-0.5">
-                    <strong className="text-[0.875rem] font-semibold text-foreground">Speak replies</strong>
-                    <small className="text-xs text-muted-foreground">
-                      Read new Jarvis replies aloud automatically
-                    </small>
-                  </span>
-                  <Switch id="sheet-sw-speak" checked={speakReplies} onCheckedChange={onToggleSpeak} />
-                </label>
-              ) : null}
-
-            </div>
-          ) : null}
-
           <div className="grid gap-1.5">
             <span id="sheet-resp-label" className="text-xs font-semibold text-muted-foreground">
               Response delivery

@@ -6,8 +6,10 @@ When several requests open a new profile’s chat database together, one sets it
 the others read or save messages. Other profiles can open their databases independently.
 
 On a site built with a public page origin, **CLI & ACP** opens a separate page
-from the desktop sidebar after sign-in. One command [installs both clients](testers.md) and
-starts sign-in with the same gateway as the page.
+from the desktop sidebar after sign-in. Choose your system and copy the command
+to [install both clients](testers.md). If the clipboard is unavailable, the page selects
+the command for manual copying. Run `jarvis` in a new terminal to sign in, then use
+`jarvis acp` as the agent command in an editor that supports ACP.
 
 ## Run it
 
@@ -90,9 +92,11 @@ where you started. Any chats and files from a separate profile stay separate.
 
 ### Owner whitelist management
 
-Signed-in owners see a **Whitelist** item in the sidebar (also `/whitelist`) to approve Google
-emails or Discord user IDs, filter active and pending people, and see for each person their
-sign-in methods, invitation date, join date (first login), last seen time and last activity.
+Signed-in owners can open the **Whitelist** page from the sidebar or with `/whitelist`.
+Bookmark `?view=whitelist` to return to it. Approve Google emails or Discord IDs and
+filter active and pending accounts. Each row shows the sign-in methods, invitation date,
+first sign-in, last visit and last activity. Review the account before revoking access,
+including when you enter the email for a pending invite.
 A person is listed once however they are let in: a Google email and a Discord ID whose sign-ins
 are linked to one profile, or that share one verified email, are one row showing both IDs.
 Revoking a person removes every approval of theirs and ends all their sessions at once (HTTP 404
@@ -102,13 +106,21 @@ the server CLI, and Google emails remain hashed on disk.
 
 ### Usage
 
+Open **Jarvis status** at the top right of Chat for availability, occupied slots,
+waiting requests and your limits. At 80% a warning appears in amber. At 100% the
+limit turns red. The panel and your **Usage** page share one update. Signed-in
+accounts get their limits with the initial chat data, then with the service status
+every 15 seconds while the page is visible. Returning to the page refreshes both
+with the current chat state. Public status contains no account details.
+
 Open **Usage** in the sidebar. Testers see their five-hour and weekly use,
 transfer limits and reset times. Web chat and linked computers share those limits.
 
 Owners see each account’s tier, its five-hour and weekly use, when it was last active and how many computers are signed in. From there an owner can change a
 tier, reset an account's use, pause it (its web chat and its computers are refused until it is
 resumed) or sign out individual computers with **Unlink**. Every change is recorded in the account audit log. The
-list never shows anyone's chats or workspace files. The page reads `/api/usage` for testers and `/api/accounts` for owners.
+list never shows anyone's chats or workspace files. Personal limits come from `/api/usage?status=1`.
+The owner’s account list comes from `/api/accounts`.
 Only owners can make changes with `POST /api/accounts/tier`, `/reset`, `/reset-all`, `/pause` and `/unlink`. Other users receive HTTP 404.
 
 Choose **Reset usage** on an account or **Reset usage for everyone** above the list. Select all
@@ -343,7 +355,9 @@ require Spotify's tester allowlist. The site's audio preference is stored for th
 ## Workspace files
 
 In **Files**, search the current folder, switch between list and grid, or sort by name,
-date or size. Folders come first. Use the arrow keys to move through the list. Select a
+date or size. Folders come first. Their file counts and combined sizes include subfolders
+and load separately so you can open a preview right away. Jarvis skips symbolic links
+and leaves incomplete totals unavailable. Use the arrow keys to move through the list. Select a
 file to open its preview beside the list on wider screens or in place of the list on phones.
 The tab keeps up to eight previews in memory and reuses them only for matching file
 revisions in the current listing. **Reload** clears them and checks for changes.
@@ -630,9 +644,13 @@ The signed-in profile determines how replies address the user; it does not chang
 
 ## Following a reply
 
+A new chat opens with a greeting. On taller screens, you can resume a recent chat
+or open a shortcut. The shortcuts depend on the features available to your profile.
+
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
-composer shows the context meter at the right on desktop after a chat starts. A reply has no
+composer shows the context meter at the right on desktop after a chat starts. Open it
+to see tokens used and remaining, total capacity and the number of exchanges. A reply has no
 header: copy and playback are icon buttons at its bottom left, after its text. When the server
 reports elapsed time and generation speed, the same line follows them with it, for example
 `Done in 4m 20s · 91.2 TPS` (tokens per second); replies opened from history have no timing.
@@ -851,7 +869,7 @@ With the chat link in focus, Shift+F10 opens the same actions. Your title takes 
 The default Web personality describes how Jarvis helps with research, writing, code and sites
 in the signed-in workspace. Desktop settings are separate.
 Profile settings let each tester customize Jarvis's personality (up to 4,000 characters) and jump
-to **Voices** without losing an unsaved personality. The **Voices** tab lists the
+to **Speech** without losing an unsaved personality. The **Speech** tab lists the
 curated local Kokoro (American and British English) and BlueTTS v3 (Hebrew and English) voices
 with model and gender filters, instant pre-generated MP3 previews (`/voice-demos/<id>.mp3`,
 defaulting to `kokoro:af_heart`), and separate primary and language-fallback voice slots. Jarvis's
@@ -860,10 +878,11 @@ comes across, below every other rule, never as what it is. Earlier replies in a 
 as history; the model is told that replies made under an earlier personality don't bind it, so a
 chat carries on under the current settings.
 
-**Chat**, **Memory** and **Voices** appear on every profile. Profiles with a workspace
+**Chat**, **Memory** and **Speech** appear on every profile. Profiles with a workspace
 also have **Files** and **Sites**. Find **Artifacts** inside **Files**. On phones these destinations move to
 the bottom bar. The menu opens recent chats and account controls. Tap the conversation
-title to read it in full or open **Chat options** to change spoken replies.
+title to read it in full. In **Speech**, turn on **Speak replies** for this device.
+Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
 Back, Forward and reload restore the current destination. File and artifact paths appear
 in the URL fragment. A copied address includes that path and still requires access to

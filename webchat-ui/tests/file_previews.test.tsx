@@ -27,3 +27,25 @@ test("a document with a text-like header never becomes editable as plain text", 
     expect(html).not.toContain("# Example");
   }
 });
+
+test("folder rows show the count and combined contents, not the directory inode size", () => {
+  const noop = () => undefined;
+  const entries = [
+    { path: "notes", name: "notes", kind: "dir" as const, size: 4096, totals: { files: 1, bytes: 512 } },
+    { path: "images", name: "images", kind: "dir" as const, size: 4096, totals: { files: 2, bytes: 8192 } },
+  ];
+  const html = renderToStaticMarkup(
+    <FilesView onArtifacts={noop} layout={{ order: "name", grid: true }} onLayoutChange={noop}
+      dirData={{ path: "", entries }} currentPath="" loadingDir={false} selectedFile={null}
+      openingFilePath="" loadingFile={false} fileError="" errorText="" canRename canEdit
+      onLoadDir={noop} onOpenFile={noop} onClearMobileFile={noop} mobileDetailOpen={false}
+      onDownload={noop} onRequestRename={noop} onUploadDocument={async () => {}}
+      onSaveFile={async () => {}} onAskJarvis={noop} onOpenLightbox={noop} onExpandVisual={noop} />,
+  );
+  expect(html).toContain("0 files");
+  expect(html).toContain("1 file<");
+  expect(html).toContain("2 files");
+  expect(html).toContain("512\u00a0B");
+  expect(html).toContain("8.0\u00a0KB");
+  expect(html).not.toContain("4.0\u00a0KB");
+});

@@ -43,6 +43,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis Web shows availability, queue length and personal limits together in Chat.
+  Status and usage refresh together, with warnings at 80% and 100%. Open the
+  context meter for the remaining tokens and total capacity.
+- New chats offer recent conversations and shortcuts. Files shows folder counts
+  and sizes. Memory puts search and saved instructions together. Speak replies
+  moved to Speech, where unsaved voice choices survive a change of tab.
+- Whitelist is now an owner page with account search and a review step for
+  revoking by email. CLI & ACP walks through installation and first sign-in.
+
 - In Jarvis Web, Files can filter a folder, sort by name, size or date and switch between
   list and grid. Markdown opens in Preview. The tab reuses previews for matching file revisions.
 - Artifacts now live in a permanent folder in Files. Old links still open, and the

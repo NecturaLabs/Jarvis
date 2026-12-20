@@ -18,7 +18,7 @@ export function MobileNav({ activeView, showFiles, onChangeView }: MobileNavProp
         ]
       : []),
     { id: "memory", label: "Memory", Icon: Brain },
-    { id: "voices", label: "Voices", Icon: AudioLines },
+    { id: "voices", label: "Speech", Icon: AudioLines },
   ];
 
   return (

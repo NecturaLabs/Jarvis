@@ -12,6 +12,7 @@ test("site offers a single native install command and first-run instructions", (
   expect(html).toContain(">jarvis</code>");
   expect(html).toContain(">jarvis acp</code>");
   expect(html).toContain("first time");
+  expect(html).toContain('<ol aria-label="Installation steps"');
   expect(html).not.toMatch(/sign-in command|login --server|jarvis-rs|cargo install|Python 3.14|uv tool|jarvis update|--yolo/);
   expect(installCommand("https://chat.example.org", true)).toContain("https://chat.example.org/install.ps1");
   expect(installCommand("https://chat.example.org", false)).toContain('curl --disable -fsSL --proto "=https"');

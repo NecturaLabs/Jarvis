@@ -67,3 +67,17 @@ test("artifacts live inside Files and legacy artifact links open the same item",
   expect(readDestination(new URL("/?view=artifacts#item=" + path, base))).toEqual(readDestination(url));
   expect(readDestination(new URL(workspaceUrl("files", undefined, "", "artifacts"), base)).view).toBe("files");
 });
+
+test("Speech recognizes bookmarks saved before the rename", () => {
+  const base = "https://example.invalid";
+  expect(workspaceUrl("voices")).toBe("/?view=speech");
+  for (const alias of ["voices", "speech"]) {
+    expect(readDestination(new URL("/?view=" + alias, base)).view).toBe("voices");
+  }
+});
+
+test("the owner can bookmark Whitelist without exposing the account being edited", () => {
+  const url = new URL(workspaceUrl("whitelist", "chat-1"), "https://example.invalid");
+  expect(url.search).toBe("?chat=chat-1&view=whitelist");
+  expect(readDestination(url)).toEqual({ view: "whitelist", item: "", folder: "" });
+});

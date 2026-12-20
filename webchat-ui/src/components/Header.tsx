@@ -10,46 +10,44 @@ import {
   MessageSquare,
   Plus,
   SlidersHorizontal,
-  Volume2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import type { ActiveView, Profile } from "@/types";
+import { StatusDetails } from "./StatusDetails";
+import type { ActiveView, Profile, ServiceStatus } from "@/types";
 
 interface HeaderProps {
   heading: string;
+  status: ServiceStatus | null;
   fileActionsRef: React.Ref<HTMLDivElement>;
   hasConversation: boolean;
   activeView: ActiveView;
   profile: Profile;
-  speakReplies: boolean;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   onChangeView: (view: ActiveView) => void;
-  onToggleSpeak: () => void;
   onOpenMobileOptions: () => void;
   onNewChat: () => void;
 }
 
 export function Header({
   heading,
+  status,
   fileActionsRef,
   hasConversation,
   activeView,
   profile,
-  speakReplies,
   drawerOpen,
   onToggleDrawer,
   onChangeView,
-  onToggleSpeak,
   onOpenMobileOptions,
   onNewChat,
 }: HeaderProps) {
   const [showTitle, setShowTitle] = React.useState(false);
 
   const showTitleInBar = (activeView === "chat" && hasConversation)
-    || activeView === "usage" || activeView === "install";
+    || activeView === "whitelist" || activeView === "usage" || activeView === "install";
   return (
     <header data-title={showTitleInBar || undefined} className="app-header flex min-h-12 items-center justify-between gap-2 border-b border-border bg-surface/95 px-2.5 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1 backdrop-blur-md md:grid md:min-h-13 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center md:gap-2 md:bg-surface md:px-3 md:py-1.5 md:backdrop-blur-none lg:gap-3 lg:px-4">
       {/* Left: menu button (mobile + tablet < lg) + active view/chat title */}
@@ -115,33 +113,15 @@ export function Header({
             </TabsTrigger>
             <TabsTrigger value="voices">
               <AudioLines className="size-3.5" aria-hidden="true" />
-              <span>Voices</span>
+              <span>Speech</span>
             </TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
 
-      <div className="flex min-w-0 items-center justify-end gap-1">
+      <div className="flex min-w-0 shrink-0 items-center justify-end gap-1">
         <div ref={fileActionsRef} className="flex items-center gap-1 empty:hidden" />
-        {activeView === "chat" && profile.speech ? (
-          <button
-            type="button"
-            aria-pressed={speakReplies}
-            aria-label="Speak replies"
-            onClick={onToggleSpeak}
-            title="Automatically speak Jarvis's replies aloud"
-            className={cn(
-              "hidden md:inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-semibold transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-[0.98] xl:px-2.5",
-              speakReplies
-                ? "bg-accent-tint text-foreground hover:bg-hover active:bg-active"
-                : "bg-transparent text-muted-foreground hover:bg-hover hover:text-foreground active:bg-active",
-            )}
-          >
-            <Volume2 className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="speak-label hidden xl:inline">Speak replies</span>
-          </button>
-        ) : null}
-
+        {activeView === "chat" && <StatusDetails status={status} />}
         {/* Mobile-only Chat Options trigger + New Chat */}
         {activeView === "chat" ? (
           <Button

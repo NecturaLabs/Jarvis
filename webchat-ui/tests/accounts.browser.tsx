@@ -85,8 +85,8 @@ const tests = {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Fixture draft");
     field.dispatchEvent(new Event("input", { bubbles: true }));
     await wait(() => document.body.textContent?.includes("Unsaved changes"), "edit setup did not set draft");
-    button(/open voice/i)!.click();
-    await wait(() => !dialog(), "profile did not leave for Voices");
+    button(/^open speech$/i)!.click();
+    await wait(() => !dialog(), "profile did not leave for Speech");
     button(/reopen profile/i)!.click();
     await wait(() => document.querySelector("textarea"), "profile did not reopen");
     assert(document.querySelector("textarea")!.value === "Fixture draft", "voice update erased personality draft");

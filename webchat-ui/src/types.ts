@@ -37,7 +37,7 @@ export interface RunInfo {
   /** When it began, in Unix seconds. */
   started_at: number;
 }
-export type ActiveView = "chat" | "install" | "usage" | "files" | "artifacts" | "sites" | "memory" | "voices";
+export type ActiveView = "chat" | "install" | "whitelist" | "usage" | "files" | "artifacts" | "sites" | "memory" | "voices";
 
 /** One hosted workspace site as returned by `/api/sites`. */
 export interface SiteItem {
@@ -243,6 +243,7 @@ export interface Profile {
   assistant?: string;
   context_window?: number;
   status?: ServiceStatus;
+  usage?: import("./lib/usage").Usage;
   chats?: ChatSummary[];
   active?: ChatDetail | null;
   /** A run going on in one of the profile's chats, if any. */
@@ -311,7 +312,10 @@ export interface DiagnosticsData {
   version: string;
 }
 
+export interface FolderTotals { files: number; bytes: number }
+
 export interface WorkspaceEntry {
+  totals?: FolderTotals;
   name: string;
   path: string;
   kind: "dir" | "file";

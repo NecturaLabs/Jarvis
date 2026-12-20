@@ -14,6 +14,7 @@ import {
   amountWords,
   resetWords,
   share,
+  usageTone,
 } from "@/lib/usage";
 
 async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -42,6 +43,7 @@ function Bar({
   now: number;
 }) {
   const full = share(window);
+  const tone = usageTone(window);
   const reset = resetWords(window.resets, now);
   return (
     <div className="grid gap-1">
@@ -58,7 +60,7 @@ function Bar({
         className="h-2 overflow-hidden rounded-full bg-hover"
       >
         <div
-          className={full >= 1 ? "h-full bg-error-text" : full >= 0.8 ? "h-full bg-warn" : "h-full bg-foreground/70"}
+          className={tone === "exhausted" ? "h-full bg-error-text" : tone === "warning" ? "h-full bg-warn" : "h-full bg-foreground/70"}
           style={{ width: `${full * 100}%` }}
         />
       </div>
@@ -86,6 +88,9 @@ export function UsageBars({ usage, now }: { usage: Usage; now: number }) {
   );
 }
 
+type Limits = Pick<ReturnType<typeof useRefreshable<Usage>>, "data" | "loading" | "updatedAt" | "error" | "reload">;
+export const AccountUsage = React.createContext<Limits | null>(null);
+
 export function UsageView({ owner }: { owner: boolean }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -102,7 +107,17 @@ async function loadUsage(signal: AbortSignal): Promise<Usage> {
 }
 
 function UsageSection() {
-  const { data: usage, loading, updatedAt, error, reload } = useRefreshable(loadUsage, "Couldn’t load your usage.");
+  const shared = React.useContext(AccountUsage);
+  return shared ? <PersonalUsage resource={shared} /> : <StandaloneUsage />;
+}
+
+function StandaloneUsage() {
+  const resource = useRefreshable(loadUsage, "Couldn’t load your usage.");
+  return <PersonalUsage resource={resource} />;
+}
+
+function PersonalUsage({ resource }: { resource: Limits }) {
+  const { data: usage, loading, updatedAt, error, reload } = resource;
   const now = useVisibleClock();
   return (
     <section aria-labelledby="usage-title" className="grid gap-5">
@@ -313,12 +328,14 @@ function loadAccounts(signal: AbortSignal): Promise<Accounts> {
 
 /** The owner's Accounts page: every account's tier, bars and computers. Never its files or chats. */
 function AccountsSection() {
+  const personal = React.useContext(AccountUsage);
   const { data, loading, updatedAt, error, reload, replace } = useRefreshable(loadAccounts, "Couldn’t load accounts.");
   const [busy, setBusy] = React.useState(false);
   const act: AccountAction = async (path, body) => {
     setBusy(true);
     try {
       replace(await request<Accounts>(path, body));
+      void personal?.reload();
     } finally {
       setBusy(false);
     }

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Check, Loader2, Play, RotateCcw, Square } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { ProfileLoadNotice, ProfileLoading } from "@/components/ui/profile-load";
 import { failureText } from "@/lib/connection";
@@ -169,6 +170,10 @@ function buildSections(all: VoiceInfo[], keepIds: string[]): VoiceSection[] {
 }
 
 interface VoiceCatalogueViewProps {
+  onDirtyChange?: (value: boolean) => void;
+  previewError?: string;
+  speakReplies?: boolean;
+  onToggleSpeak?: () => void;
   data: ProfileSettingsData | null;
   loading: boolean;
   profileError: string;
@@ -180,6 +185,10 @@ interface VoiceCatalogueViewProps {
 }
 
 export function VoiceCatalogueView({
+  onDirtyChange,
+  previewError,
+  speakReplies,
+  onToggleSpeak,
   data,
   loading,
   profileError,
@@ -210,6 +219,8 @@ export function VoiceCatalogueView({
   const savedFallback = data?.fallback_voice || "";
   const { primary, fallback } = draft ?? { primary: savedPrimary, fallback: savedFallback };
   const dirty = data !== null && (primary !== savedPrimary || fallback !== savedFallback);
+
+  React.useEffect(() => onDirtyChange?.(dirty || saving), [dirty, saving, onDirtyChange]);
 
   const allVoices = data?.voices || [];
   const primaryObj = React.useMemo(
@@ -267,6 +278,7 @@ export function VoiceCatalogueView({
   };
 
   const handleSave = async () => {
+    if (saving || !dirty) return;
     setSaving(true);
     setErrorText("");
     try {
@@ -301,7 +313,7 @@ export function VoiceCatalogueView({
         title={isPlaying ? "Stop preview" : `Preview ${v.name}`}
         onClick={() => onTogglePreview(v.id)}
         className={cn(
-          "inline-grid size-9 shrink-0 cursor-pointer place-items-center rounded-full border pointer-coarse:size-10 transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60",
+          "inline-grid size-9 shrink-0 cursor-pointer place-items-center rounded-full border pointer-coarse:size-11 transition-[color,background-color,border-color,transform] duration-150 motion-safe:active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60",
           isPlaying
             ? "border-accent-border bg-primary text-primary-foreground shadow-xs"
             : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
@@ -320,10 +332,21 @@ export function VoiceCatalogueView({
 
   const showFloatingBar = dirty || saving || Boolean(errorText);
 
+  const speechControl = onToggleSpeak && (
+    <label className="flex min-h-12 cursor-pointer items-center justify-between gap-4">
+      <span className="grid gap-0.5">
+        <strong className="text-base font-semibold">Speak replies</strong>
+        <span className="text-sm text-muted-foreground">Read new replies aloud on this device.</span>
+      </span>
+      <Switch aria-label="Speak replies" checked={Boolean(speakReplies)} onCheckedChange={onToggleSpeak} />
+    </label>
+  );
+
   if (!data) {
     return (
-      <section aria-label="Voices" className="min-h-0 flex-1 overflow-y-auto bg-surface">
-        <div className="mx-auto w-full max-w-5xl px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8">
+      <section aria-label="Speech" className="min-h-0 flex-1 overflow-y-auto bg-surface">
+        <div className="mx-auto w-full max-w-[58rem] px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8">
+          {speechControl}
           {profileError ? (
             <ProfileLoadNotice error={profileError} stale={false} onRetry={onRetry} />
           ) : loading ? (
@@ -342,135 +365,86 @@ export function VoiceCatalogueView({
 
   return (
     <section
-      aria-label="Voices"
+      aria-label="Speech"
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-surface"
     >
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div
           className={cn(
-            "mx-auto flex w-full max-w-5xl flex-col gap-4 px-3.5 py-4 sm:gap-5 sm:px-6 sm:py-6 lg:px-8",
-            showFloatingBar ? "pb-24 sm:pb-24" : "pb-10",
+            "mx-auto flex w-full max-w-[58rem] flex-col gap-4 px-3.5 py-4 sm:gap-5 sm:px-6 sm:py-6 lg:px-8",
+            "pb-5",
           )}
         >
+          {speechControl}
           {profileError ? <ProfileLoadNotice error={profileError} stale onRetry={onRetry} /> : null}
           {loading && !profileError ? <p role="status" className="text-sm text-muted-foreground">Refreshing voices…</p> : null}
-          <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
-            <div className="min-w-0">
-              <p className="m-0 text-xs leading-relaxed text-muted-foreground sm:mt-1 sm:text-sm">
-                Audition local voices and assign your primary and language-fallback voices.
-              </p>
-            </div>
-
-            <div className="hidden items-center gap-3 sm:flex">
-              {dirty ? (
-                <span className="text-xs font-medium text-warn">Unsaved changes</span>
-              ) : savedFlash ? (
-                <span role="status" className="text-xs font-medium text-ok">
-                  Saved for next reply
-                </span>
-              ) : null}
-              <Button
-                type="button"
-                disabled={!data || !dirty || saving}
-                onClick={() => void handleSave()}
-              >
-                {savedFlash ? (
-                  <>
-                    <Check className="size-4" aria-hidden="true" />
-                    <span>Saved</span>
-                  </>
-                ) : saving ? (
-                  "Saving…"
-                ) : (
-                  "Save voices"
-                )}
-              </Button>
-            </div>
-          </div>
-
-          {savedFlash ? (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-xl border border-ok/30 bg-subtle px-3 py-2 text-xs font-medium text-ok sm:hidden"
-            >
-              <Check className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>Voice settings saved for your next reply.</span>
-            </div>
-          ) : null}
+          {savedFlash && !dirty && <p role="status" className="text-sm text-ok">Voices saved for your next reply.</p>}
 
           {/* Active Primary + Fallback Slot Bar (sibling interactive buttons — zero nested buttons) */}
           <div
             role="group"
             aria-label="Active voice slots"
-            className="grid divide-y divide-border overflow-hidden rounded-2xl border border-border bg-subtle sm:grid-cols-2 sm:divide-x sm:divide-y-0 sm:rounded-xl"
+            className="grid grid-cols-2 gap-2.5"
           >
             {/* Primary Slot */}
             <div
               className={cn(
-                "flex min-w-0 items-center gap-2 pr-2 transition-colors sm:pr-3.5",
-                slot === "primary" ? "bg-elevated" : "hover:bg-hover/60",
+                "flex min-w-0 flex-wrap items-center gap-1 rounded-xl border transition-colors sm:pe-2",
+                slot === "primary" ? "border-foreground/60 bg-subtle" : "border-border hover:bg-hover",
               )}
             >
               <button
                 type="button"
                 aria-pressed={slot === "primary"}
                 onClick={() => setSlot("primary")}
-                className="flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring sm:min-h-16 sm:px-4 sm:py-3"
+                className="flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-1 rounded-xl px-2.5 py-2 text-start focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring sm:min-h-16 sm:px-4 sm:py-3"
               >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold text-muted-foreground">Primary voice</span>
-                  {slot === "primary" ? (
-                    <span className="rounded-full border border-accent-border bg-accent-tint px-1.5 py-0.5 text-[11px] font-semibold leading-none text-foreground">
-                      Selecting
-                    </span>
-                  ) : null}
+                <div className="flex items-center gap-1">
+                  <span className="text-xs font-semibold text-muted-foreground">Primary<span className="max-[360px]:sr-only"> voice</span></span>
+                  {slot === "primary" && <Check className="size-3.5" aria-hidden="true" />}
                 </div>
-                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <strong className="truncate text-sm font-semibold text-foreground">
+                <div className="flex w-full min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <strong className="min-w-0 wrap-anywhere text-sm font-semibold text-foreground">
                     {primaryObj ? primaryObj.name : "Unavailable"}
                   </strong>
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="hidden text-xs text-muted-foreground md:inline">
                     {primaryObj ? voiceOriginOf(primaryObj) : ""}
                   </span>
                 </div>
               </button>
-              {primaryObj ? renderPreviewButton(primaryObj) : null}
+              {primaryObj && <div className="hidden sm:block">{renderPreviewButton(primaryObj)}</div>}
             </div>
 
             {/* Fallback Slot */}
             <div
               className={cn(
-                "flex min-w-0 items-center gap-2 pr-2 transition-colors sm:pr-3.5",
-                slot === "fallback" ? "bg-elevated" : "hover:bg-hover/60",
+                "flex min-w-0 flex-wrap items-center gap-1 rounded-xl border transition-colors sm:pe-2",
+                slot === "fallback" ? "border-foreground/60 bg-subtle" : "border-border hover:bg-hover",
               )}
             >
               <button
                 type="button"
                 aria-pressed={slot === "fallback"}
                 onClick={() => setSlot("fallback")}
-                className="flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-0.5 px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring sm:min-h-16 sm:px-4 sm:py-3"
+                className="flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col justify-center gap-1 rounded-xl px-2.5 py-2 text-start focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring sm:min-h-16 sm:px-4 sm:py-3"
               >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold text-muted-foreground">Fallback voice</span>
-                  {slot === "fallback" ? (
-                    <span className="rounded-full border border-info-border bg-info-tint px-1.5 py-0.5 text-[11px] font-semibold leading-none text-info">
-                      Selecting
-                    </span>
-                  ) : null}
+                <div className="flex items-center gap-1">
+                  <span className="text-xs font-semibold text-muted-foreground">Fallback<span className="max-[360px]:sr-only"> voice</span></span>
+                  {slot === "fallback" && <Check className="size-3.5" aria-hidden="true" />}
                 </div>
-                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <strong className="truncate text-sm font-semibold text-foreground">
+                <div className="flex w-full min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <strong className="min-w-0 wrap-anywhere text-sm font-semibold text-foreground">
                     {fallbackObj ? fallbackObj.name : "Automatic"}
                   </strong>
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="hidden text-xs text-muted-foreground md:inline">
                     {fallbackObj
                       ? voiceOriginOf(fallbackObj)
-                      : "Matches gender on language switch"}
+                      : "Matches the reply language"}
                   </span>
                 </div>
               </button>
               {fallbackObj ? (
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
                   <button
                     type="button"
                     title="Reset fallback to automatic"
@@ -483,90 +457,34 @@ export function VoiceCatalogueView({
                   >
                     <RotateCcw className="size-3.5" aria-hidden="true" />
                   </button>
-                  {renderPreviewButton(fallbackObj)}
+                  <div className="hidden sm:block">{renderPreviewButton(fallbackObj)}</div>
                 </div>
               ) : null}
             </div>
           </div>
 
-          {/* Filter Toolbar (mobile: compact iOS-proportioned segmented rows; desktop: single clean bar) */}
-          <div className="flex flex-col gap-2 border-b border-border pb-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:pb-3">
-            <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
-              <div className="no-scrollbar -mx-3.5 overflow-x-auto px-3.5 sm:mx-0 sm:overflow-visible sm:px-0">
-                <div
-                  role="group"
-                  aria-label="Filter voices by model"
-                  className="inline-flex w-max rounded-lg border border-border bg-field p-0.5 text-xs"
-                >
-                  {(
-                    [
-                      ["all", "All", "All models"],
-                      ["kokoro", "Kokoro · EN", "Kokoro · EN"],
-                      ...(hasPocketTTS
-                        ? [["pockettts", "Pocket TTS", "Pocket TTS · EN"] as const]
-                        : []),
-                      ...(hasBlueTTS
-                        ? [["bluetts", "BlueTTS · עברית", "BlueTTS · עברית + EN"] as const]
-                        : []),
-                    ] as const
-                  ).map(([key, shortLabel, fullLabel]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-pressed={engineFilter === key}
-                      onClick={() => setEngineFilter(key)}
-                      className={cn(
-                        "hit-expand-sm min-h-8 min-w-9 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors md:min-w-0",
-                        engineFilter === key
-                          ? "bg-elevated text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      <span className="sm:hidden">{shortLabel}</span>
-                      <span className="hidden sm:inline">{fullLabel}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <div
-                  role="group"
-                  aria-label="Filter voices by gender"
-                  className="inline-flex rounded-lg border border-border bg-field p-0.5 text-xs"
-                >
-                  {(
-                    [
-                      ["all", "All"],
-                      ["female", "Female"],
-                      ["male", "Male"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-pressed={genderFilter === key}
-                      onClick={() => setGenderFilter(key)}
-                      className={cn(
-                        "hit-expand-sm min-h-8 min-w-9 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors md:min-w-0",
-                        genderFilter === key
-                          ? "bg-elevated text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                <span className="text-xs tabular-nums text-muted-foreground sm:hidden">
-                  {visibleCount} {visibleCount === 1 ? "voice" : "voices"}
-                </span>
-              </div>
-            </div>
-
-            <span className="hidden text-xs tabular-nums text-muted-foreground sm:inline">
-              {visibleCount} curated {visibleCount === 1 ? "voice" : "voices"}
+          <div className="voice-filters flex flex-wrap items-center gap-2">
+            <label className="min-w-0 flex-1 sm:flex-none">
+              <span className="sr-only">Filter voices by model</span>
+              <select value={engineFilter} onChange={event => setEngineFilter(event.target.value as EngineFilter)}
+                className="jarvis-field min-h-10 w-full rounded-lg border px-2 text-base sm:text-sm pointer-coarse:min-h-11">
+                <option value="all">All models</option>
+                {allSections.some(section => section.engine === "kokoro") && <option value="kokoro">Kokoro</option>}
+                {hasPocketTTS && <option value="pockettts">Pocket TTS</option>}
+                {hasBlueTTS && <option value="bluetts">BlueTTS</option>}
+              </select>
+            </label>
+            <label className="min-w-0 flex-1 sm:flex-none">
+              <span className="sr-only">Filter voices by gender</span>
+              <select value={genderFilter} onChange={event => setGenderFilter(event.target.value as GenderFilter)}
+                className="jarvis-field min-h-10 w-full rounded-lg border px-2 text-base sm:text-sm pointer-coarse:min-h-11">
+                <option value="all">All genders</option>
+                <option value="female">Female</option>
+                <option value="male">Male</option>
+              </select>
+            </label>
+            <span role="status" className="ms-auto hidden text-sm tabular-nums text-muted-foreground sm:inline">
+              {visibleCount} {visibleCount === 1 ? "voice" : "voices"}
             </span>
           </div>
 
@@ -600,10 +518,10 @@ export function VoiceCatalogueView({
                 </span>
                 <div className="min-w-0">
                   <strong className="block text-sm font-semibold text-foreground">
-                    Automatic fallback (Recommended)
+                    Automatic fallback
                   </strong>
                   <p className="m-0 mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                    Picks the best installed voice for the reply’s language while matching your primary voice’s gender.
+                    Matches the language of the reply and the gender of your primary voice.
                   </p>
                 </div>
               </div>
@@ -612,9 +530,13 @@ export function VoiceCatalogueView({
 
           {/* Voice Catalogue Sections */}
           {visibleCount === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {allVoices.length ? "No voices match these filters." : "No voices are installed."}
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <p role="status">{allVoices.length ? "No voices match these filters." : "No voices are installed."}</p>
+              {allVoices.length > 0 && <Button variant="secondary" onClick={() => {
+                setEngineFilter("all");
+                setGenderFilter("all");
+              }}>Clear filters</Button>}
+            </div>
           ) : (
             <div className="grid gap-6">
               {filteredSections.map((section) => (
@@ -626,10 +548,9 @@ export function VoiceCatalogueView({
                     </span>
                   </div>
 
-                  {/* Mobile (<640px): Native audio-app inset grouped list (Play left · Info center · Check right) */}
                   <ul
                     aria-label={section.title}
-                    className="m-0 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-subtle p-0 list-none sm:hidden"
+                    className="m-0 grid list-none gap-2 p-0 md:grid-cols-2"
                   >
                     {section.voices.map((v) => {
                       const isPrimary = primary === v.id;
@@ -646,8 +567,8 @@ export function VoiceCatalogueView({
                         <li
                           key={v.id}
                           className={cn(
-                            "flex items-center gap-2.5 pl-3 pr-1 transition-colors",
-                            isPrimary || isFallback ? "bg-elevated" : "bg-subtle",
+                            "flex min-w-0 items-center gap-3 rounded-xl border ps-3 pe-1 transition-colors",
+                            isSelectedForSlot ? "border-foreground/50 bg-subtle" : "border-border hover:bg-subtle",
                           )}
                         >
                           {renderPreviewButton(v)}
@@ -666,30 +587,30 @@ export function VoiceCatalogueView({
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <strong className="text-[0.9rem] font-semibold text-foreground">
+                                <strong className="wrap-anywhere text-[0.95rem] font-semibold text-foreground">
                                   {v.name}
                                 </strong>
                                 {isPrimary ? (
-                                  <span className="shrink-0 rounded-full border border-accent-border bg-accent-tint px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-foreground">
+                                  <span className="shrink-0 rounded-full border border-accent-border bg-accent-tint px-1.5 py-0.5 text-xs font-semibold leading-none text-foreground">
                                     Primary
                                   </span>
                                 ) : isFallback ? (
-                                  <span className="shrink-0 rounded-full border border-info-border bg-info-tint px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-info">
+                                  <span className="shrink-0 rounded-full border border-info-border bg-info-tint px-1.5 py-0.5 text-xs font-semibold leading-none text-info">
                                     Fallback
                                   </span>
                                 ) : engine === "bluetts" ? (
-                                  <span className="shrink-0 rounded-full border border-info-border bg-info-tint px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-info">
+                                  <span className="shrink-0 rounded-full border border-info-border bg-info-tint px-1.5 py-0.5 text-xs font-medium leading-none text-info">
                                     עברית + EN
                                   </span>
                                 ) : null}
                               </div>
                               {subtitleParts ? (
-                                <p className="m-0 mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground">
+                                <p className="m-0 mt-0.5 wrap-anywhere text-xs leading-snug text-muted-foreground">
                                   {subtitleParts}
                                 </p>
                               ) : null}
                               {lockedAsPrimary ? (
-                                <span className="mt-0.5 block text-[11px] font-medium text-muted-foreground">
+                                <span className="mt-0.5 block text-xs font-medium text-muted-foreground">
                                   Already your primary voice
                                 </span>
                               ) : null}
@@ -715,90 +636,6 @@ export function VoiceCatalogueView({
                       );
                     })}
                   </ul>
-
-                  {/* Tablet & Desktop (>=640px): Spacious 2/3-col studio card grid */}
-                  <div className="hidden gap-2.5 sm:grid sm:grid-cols-2 lg:grid-cols-3">
-                    {section.voices.map((v) => {
-                      const isPrimary = primary === v.id;
-                      const isFallback = fallback === v.id;
-                      const isSelectedForSlot = slot === "primary" ? isPrimary : isFallback;
-                      const lockedAsPrimary = slot === "fallback" && isPrimary;
-                      const engine = voiceEngineOf(v);
-                      const gender = voiceGenderOf(v);
-                      const genderLabel = gender === "female" ? "Female" : gender === "male" ? "Male" : "";
-                      const description = cleanAbout(v.about);
-                      const subtitleParts = [genderLabel, description].filter(Boolean).join(" · ");
-
-                      return (
-                        <div
-                          key={v.id}
-                          className={cn(
-                            "flex items-center gap-2 rounded-xl border pr-2.5 transition-[color,background-color,border-color,box-shadow] duration-150",
-                            isPrimary
-                              ? "border-foreground/50 bg-elevated shadow-xs"
-                              : isFallback
-                                ? "border-info-border bg-elevated shadow-xs"
-                                : "border-border bg-subtle hover:border-border-strong hover:bg-hover",
-                          )}
-                        >
-                          <button
-                            type="button"
-                            disabled={lockedAsPrimary}
-                            aria-pressed={isSelectedForSlot}
-                            aria-label={
-                              lockedAsPrimary
-                                ? `${v.name}, currently set as primary voice`
-                                : `Set ${v.name} as ${slot} voice`
-                            }
-                            onClick={() => assignVoice(v.id)}
-                            className="flex h-full min-w-0 flex-1 cursor-pointer flex-col justify-center gap-1 rounded-l-xl px-3.5 py-3 text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-ring disabled:cursor-default disabled:opacity-75"
-                          >
-                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                              <span
-                                aria-hidden="true"
-                                className={cn(
-                                  "inline-grid size-4 shrink-0 place-items-center rounded-full border transition-colors",
-                                  isPrimary
-                                    ? "border-primary bg-primary text-primary-foreground"
-                                    : isFallback
-                                      ? "border-info bg-info text-primary-foreground"
-                                      : "border-border-strong bg-surface",
-                                )}
-                              >
-                                {isPrimary || isFallback ? (
-                                  <Check className="size-2.5 stroke-[3]" />
-                                ) : null}
-                              </span>
-                              <strong className="truncate text-sm font-semibold text-foreground">
-                                {v.name}
-                              </strong>
-                              {isPrimary ? (
-                                <span className="shrink-0 rounded-full border border-accent-border bg-surface px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-foreground">
-                                  Primary
-                                </span>
-                              ) : isFallback ? (
-                                <span className="shrink-0 rounded-full border border-info-border bg-info-tint px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-info">
-                                  Fallback
-                                </span>
-                              ) : engine === "bluetts" ? (
-                                <span className="shrink-0 rounded-full border border-info-border bg-info-tint px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-info">
-                                  עברית + EN
-                                </span>
-                              ) : null}
-                            </div>
-
-                            {subtitleParts ? (
-                              <p className="m-0 line-clamp-2 pl-5.5 text-xs leading-snug text-muted-foreground">
-                                {subtitleParts}
-                              </p>
-                            ) : null}
-                          </button>
-
-                          {renderPreviewButton(v)}
-                        </div>
-                      );
-                    })}
-                  </div>
                 </div>
               ))}
             </div>
@@ -806,11 +643,12 @@ export function VoiceCatalogueView({
         </div>
       </div>
 
+      {previewError && <p role="alert" className="shrink-0 border-t border-border px-4 py-2 text-sm text-error-text">{previewError}</p>}
       {/* Sticky floating unsaved-changes action bar (reachable from anywhere in the list on mobile & desktop) */}
       {showFloatingBar ? (
-        <div className="border-t border-border bg-elevated/95 px-3.5 py-2.5 backdrop-blur-md sm:px-6">
-          <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2.5">
-            <div className="min-w-0 flex-1">
+        <div className="max-h-[45%] shrink-0 overflow-y-auto border-t border-border bg-elevated px-3.5 py-2.5 sm:px-6">
+          <div className="mx-auto flex w-full max-w-[58rem] flex-wrap items-center justify-between gap-2.5">
+            <div className="min-w-0 basis-full sm:flex-1">
               {errorText ? (
                 <span role="alert" className="block wrap-anywhere text-xs font-medium text-error-text">
                   {errorText}
@@ -825,7 +663,7 @@ export function VoiceCatalogueView({
                 </div>
               )}
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="ms-auto flex shrink-0 items-center gap-2">
               <Button
                 type="button"
                 variant="ghost"

@@ -45,7 +45,7 @@ export function FileBrowser({ layout, onLayoutChange, folder, entries, truncated
     const saved = typeof history !== "undefined" && history.state?.listReturn;
     return saved?.folder === folder && typeof saved.query === "string" ? saved.query : "";
   });
-  const items = React.useMemo(() => folderEntries(entries, query, order, !folder), [entries, query, order, folder]);
+  const items = React.useMemo(() => folderEntries(entries, query, order, !folder, truncated), [entries, query, order, folder, truncated]);
   const search = React.useRef<HTMLInputElement>(null);
 
   return (
@@ -76,7 +76,7 @@ export function FileBrowser({ layout, onLayoutChange, folder, entries, truncated
       {truncated && <p role="status" className="px-3 text-xs text-muted-foreground">Showing the first {entries.length} entries. Search covers these items.</p>}
       {!grid && items.length > 0 && (
         <div className="file-columns text-xs font-medium text-muted-foreground" aria-hidden="true">
-          <span>Name</span><span>Type</span><span>Modified</span><span>Size</span>
+          <span>Name</span><span>Contents</span><span>Modified</span><span>Size</span>
         </div>
       )}
       <ul aria-label="Workspace files" className={grid ? "file-tiles" : "file-rows"}>
@@ -84,11 +84,14 @@ export function FileBrowser({ layout, onLayoutChange, folder, entries, truncated
           const folder = entry.kind === "dir";
           const permanent = folder && entry.path === "artifacts";
           const { icon: Icon, type } = describe(entry);
+          const total = entry.totals;
+          const count = total ? `${total.files.toLocaleString()} ${total.files === 1 ? "file" : "files"}` : "";
+          const size = folder ? total ? formatBytes(total.bytes) : "—" : formatBytes(entry.size);
           const when = entry.mtime ? new Date(entry.mtime * 1000) : null;
           const filename = folder ? entry.name + ".zip" : entry.name;
           return (
             <li key={entry.kind + entry.path} className={cn("file-entry", selected === entry.path && "bg-active")}>
-              <button type="button" data-entry={entry.path} title={entry.name} aria-label={permanent ? "Artifacts" : undefined} aria-current={selected === entry.path || undefined}
+              <button type="button" data-entry={entry.path} title={entry.name} aria-label={permanent ? "Artifacts" : undefined} aria-description={folder && count ? `${count}, ${size}` : undefined} aria-current={selected === entry.path || undefined}
                 className="file-open" onClick={event => open(entry, event.currentTarget)}
                 onKeyDown={event => {
                   if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
@@ -103,11 +106,14 @@ export function FileBrowser({ layout, onLayoutChange, folder, entries, truncated
                   <Icon aria-hidden="true" className={cn("shrink-0", folder ? "fill-accent-tint text-accent-text" : "text-muted-foreground")} />
                   <span dir="auto" className="line-clamp-2 min-w-0 wrap-anywhere">{entry.name}</span>
                 </span>
-                <span className="file-type">{type}</span>
+                <span className="file-type">{count || type}</span>
                 <span className="file-date">{when ? (
                   <time dateTime={when.toISOString()}>{modified.format(when)}</time>
                 ) : permanent ? "" : "—"}</span>
-                <span className="file-size tabular-nums">{folder ? "" : formatBytes(entry.size)}</span>
+                <span className="file-size tabular-nums">
+                  {count && <span className="compact-count">{count}</span>}
+                  <span>{size}</span>
+                </span>
               </button>
               <div className="file-actions">
                 {(!permanent || entries.some(item => item.kind === "dir" && item.path === "artifacts")) && (

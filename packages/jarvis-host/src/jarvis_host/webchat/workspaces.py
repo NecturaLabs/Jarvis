@@ -13,7 +13,7 @@ import threading
 import time
 import unicodedata
 import zipfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from jarvis.artifacts import ARTIFACTS_DIR
@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 
 WORKSPACE_BYTES = 10_000_000_000
 MAX_LIST_ENTRIES = 200
+MAX_TOTAL_ENTRIES = 100_000
+_total_scans = threading.BoundedSemaphore(2)
 MAX_PREVIEW_BYTES = 131_072
 MAX_EDIT_BYTES = MAX_PREVIEW_BYTES
 MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
@@ -161,6 +163,60 @@ def list_dir(root: Path, rel: str = "") -> dict[str, object]:
         os.close(dir_fd)
     entries.sort(key=lambda item: (item["kind"] != "dir", str(item["name"]).lower()))
     return {"path": prefix, "entries": entries, "truncated": truncated}
+
+
+def _count_tree(parent: int, name: str, depth: int, budget: list[int]) -> tuple[int, int]:
+    """Count regular file entries and logical bytes. Never open their contents.
+
+    Raises:
+        WorkspaceTooLargeError: the tree exceeds the depth or entry budget.
+    """
+    if depth > MAX_PATH_DEPTH:
+        raise WorkspaceTooLargeError
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+    count = size = 0
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                budget[0] -= 1
+                if budget[0] < 0:
+                    raise WorkspaceTooLargeError
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    count += 1
+                    size += info.st_size
+                elif stat.S_ISDIR(info.st_mode):
+                    files, total = _count_tree(fd, entry.name, depth + 1, budget)
+                    count += files
+                    size += total
+    finally:
+        os.close(fd)
+    return count, size
+
+
+def folder_totals(root: Path, rel: str) -> dict[str, dict[str, int]]:
+    """Summarize the child folders of one listing, omitting incomplete totals."""
+    totals: dict[str, dict[str, int]] = {}
+    if not _total_scans.acquire(blocking=False):
+        return totals
+    try:
+        rows = cast("list[dict[str, object]]", list_dir(root, rel)["entries"])
+        parent = _open_dir(root, _clean_parts(root, rel))
+        budget = [MAX_TOTAL_ENTRIES]
+        try:
+            for row in rows:
+                if row["kind"] != "dir" or budget[0] < 0:
+                    continue
+                try:
+                    count, size = _count_tree(parent, str(row["name"]), 1, budget)
+                except OSError, WorkspaceTooLargeError:
+                    continue
+                totals[str(row["path"])] = {"files": count, "bytes": size}
+        finally:
+            os.close(parent)
+    finally:
+        _total_scans.release()
+    return totals
 
 
 def read_preview(root: Path, rel: str, *, limit: int = MAX_PREVIEW_BYTES) -> dict[str, object]:

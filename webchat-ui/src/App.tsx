@@ -2,7 +2,8 @@ import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { type Draft, ChatDrafts, readDestination, workspaceUrl } from "@/lib/workspaceState";
 import * as React from "react";
-import { UsageView } from "@/components/UsageView";
+import { serviceLabel } from "@/components/StatusDetails";
+import { AccountUsage, UsageView } from "@/components/UsageView";
 import { InstallClient, hasInstaller } from "@/components/InstallClient";
 import { ChatView } from "@/components/ChatView";
 import { DeviceApprovalDialog } from "@/components/DevicesView";
@@ -16,7 +17,7 @@ import {
   MobileOptionsDialog,
   ProfileSettingsDialog,
   RenameFileDialog,
-  WhitelistDialog,
+  WhitelistView,
 } from "@/components/Dialogs";
 import { ArtifactsView } from "@/components/ArtifactsView";
 import { SitesView } from "@/components/SitesView";
@@ -135,6 +136,7 @@ import type {
   SteerNote,
   StreamEvent,
   TurnTimings,
+  FolderTotals,
   WorkspaceDirData,
   WorkspaceFileData,
 } from "@/types";
@@ -227,39 +229,16 @@ function deriveStatus(s: ServiceStatus | null): {
     };
   }
   if (s.model && s.line) {
-    const busyCount = s.line.waiting + s.line.running;
-    if (!s.model.reachable) {
-      return {
-        state: "partial",
-        label: "Offline",
-        detail: "Jarvis is up, but its model server isn’t answering.",
-      };
+    const label = serviceLabel(s);
+    if (label === "Starting") return { state: "partial", label, detail: "Jarvis is loading its model." };
+    if (label === "Unavailable") {
+      return { state: "partial", label, detail: "Jarvis can’t answer right now." };
     }
-    if (s.model.state === "loading") {
-      return {
-        state: "partial",
-        label: "Starting",
-        detail: "Jarvis is loading its model.",
-      };
-    }
-    if (s.model.state === "failed") {
-      return {
-        state: "partial",
-        label: "Failed",
-        detail: "Jarvis’s model failed to load.",
-      };
-    }
-    return busyCount
-      ? {
-          state: "up",
-          label: "Active",
-          detail: `Jarvis is online, with ${busyCount} ${busyCount === 1 ? "request" : "requests"} in progress.`,
-        }
-      : {
-          state: "up",
-          label: "Ready",
-          detail: "Jarvis is online and ready.",
-        };
+    const { running, slots, waiting } = s.line;
+    return {
+      state: "up", label,
+      detail: `${running} of ${slots} slots in use. ${waiting} waiting.`,
+    };
   }
   return { state: "unknown", label: "Checking…", detail: "Checking Jarvis…" };
 }
@@ -423,6 +402,8 @@ export function App() {
   // Audio playback & recording
   const [playingTurn, setPlayingTurn] = React.useState<number | null>(null);
   const [loadingTurn, setLoadingTurn] = React.useState<number | null>(null);
+  const [voiceDirty, setVoiceDirty] = React.useState(false);
+  const [previewError, setPreviewError] = React.useState("");
   const [previewVoiceId, setPreviewVoiceId] = React.useState<string | null>(null);
   const [previewLoadingVoiceId, setPreviewLoadingVoiceId] = React.useState<string | null>(null);
   const [dictating, setDictating] = React.useState<"opening" | "recording" | "finishing" | null>(null);
@@ -490,7 +471,8 @@ export function App() {
   }>({ text: "", tone: "" });
   const [disconnectingSpotify, setDisconnectingSpotify] = React.useState(false);
   const [linkingProvider, setLinkingProvider] = React.useState<"discord" | "google" | null>(null);
-  const [whitelistOpen, setWhitelistOpen] = React.useState(false);
+  const whitelistRequest = React.useRef(0);
+  const whitelistWrite = React.useRef(false);
   const [whitelistLoading, setWhitelistLoading] = React.useState(false);
   const [whitelistRefreshing, setWhitelistRefreshing] = React.useState(false);
   const [whitelistData, setWhitelistData] = React.useState<AccessData | null>(null);
@@ -541,6 +523,7 @@ export function App() {
   }, []);
   const audioReqIdRef = React.useRef(0);
   const sentBlobUrlsRef = React.useRef<Set<string>>(new Set());
+  const countingFolders = React.useRef<AbortController | null>(null);
   const filesDirReqRef = React.useRef(0);
   const [previews] = React.useState(() => new PreviewCache());
   const readingFile = React.useRef<AbortController | null>(null);
@@ -703,7 +686,8 @@ export function App() {
     }
   }, []);
 
-  const headerHeading = activeView === "usage" ? "Usage" :
+  const headerHeading = activeView === "whitelist" ? "Whitelist" :
+    activeView === "usage" ? "Usage" :
     activeView === "install" ? "CLI & ACP" :
     activeView === "files" || activeView === "artifacts"
       ? activeView === "files" && !filesPath ? "My files" : "Files"
@@ -712,7 +696,7 @@ export function App() {
           : activeView === "memory"
           ? "Memory"
           : activeView === "voices"
-            ? "Voices"
+            ? "Speech"
             : activeChatTitle || "New chat";
 
   React.useEffect(() => {
@@ -739,7 +723,9 @@ export function App() {
     }
 
     let baseTitle: string;
-    if (activeView === "usage") {
+    if (activeView === "whitelist") {
+      baseTitle = "Whitelist · Jarvis";
+    } else if (activeView === "usage") {
       baseTitle = "Usage · Jarvis";
     } else if (activeView === "install") {
       baseTitle = "CLI & ACP · Jarvis";
@@ -754,7 +740,7 @@ export function App() {
     } else if (activeView === "memory") {
       baseTitle = "Memory · Jarvis Chat";
     } else if (activeView === "voices") {
-      baseTitle = "Voices · Jarvis Chat";
+      baseTitle = "Speech · Jarvis Chat";
     } else {
       baseTitle = activeChatTitle ? `${activeChatTitle} · Jarvis Chat` : "Jarvis Chat";
     }
@@ -821,8 +807,22 @@ export function App() {
     }
   }, [updateAvailable]);
 
+  const statusRequest = React.useRef(0);
+  const [accountLimits, setAccountLimits] = React.useState<{
+    subject: string | null;
+    data: NonNullable<Profile["usage"]>;
+    updatedAt: number;
+  } | null>(null);
+  const [limitsLoading, setLimitsLoading] = React.useState(false);
   const applyServiceStatus = React.useCallback(
-    (s: ServiceStatus | null) => {
+    (s: ServiceStatus | null, account?: Pick<Profile, "subject" | "usage">) => {
+      statusRequest.current++;
+      setLimitsLoading(false);
+      if (account?.usage) {
+        setAccountLimits({ subject: account.subject, data: account.usage, updatedAt: Date.now() });
+      } else if (account) {
+        setAccountLimits(null);
+      }
       setStatusData(s);
       if (typeof s?.ui_build === "string" && s.ui_build) {
         if (initialBuildRef.current === null) {
@@ -836,18 +836,38 @@ export function App() {
     [checkFrontendUpdate],
   );
 
+  // The header and Usage share this request, including manual refresh and wake from sleep.
   const pollStatus = React.useCallback(async (): Promise<ServiceStatus | null> => {
+    const request = ++statusRequest.current;
+    const personal = profile?.consented && !profile.local && profile.subject;
     try {
+      if (personal) {
+        setLimitsLoading(true);
+        const response = await call("/api/usage?status=1");
+        if (!response.ok) throw new Error();
+        const data = await response.json() as Pick<Profile, "subject" | "status" | "usage">;
+        if (request !== statusRequest.current) return null;
+        if (data.subject !== activeSubjectRef.current) {
+          setAccountLimits(null);
+          void connectRef.current();
+          return null;
+        }
+        if (!data.status || !data.usage) throw new Error();
+        applyServiceStatus(data.status, data);
+        return data.status;
+      }
       const res = await call("/api/status");
       if (!res.ok) throw new Error();
       const data = (await res.json()) as ServiceStatus;
-      applyServiceStatus(data);
+      if (request === statusRequest.current) applyServiceStatus(data);
       return data;
     } catch {
-      applyServiceStatus(null);
+      if (request === statusRequest.current) applyServiceStatus(null);
       return null;
+    } finally {
+      if (request === statusRequest.current) setLimitsLoading(false);
     }
-  }, [applyServiceStatus]);
+  }, [applyServiceStatus, profile]);
 
   const connectRef = React.useRef<() => Promise<void>>(async () => {});
 
@@ -986,52 +1006,43 @@ export function App() {
     }
   }, [api]);
 
-  const openWhitelist = React.useCallback(async () => {
+  const loadWhitelist = React.useCallback(async (refresh = false) => {
+    if (whitelistWrite.current) return;
     const epoch = sessionEpochRef.current;
-    setDrawerOpen(false);
-    setWhitelistOpen(true);
-    setWhitelistLoading(true);
+    const request = ++whitelistRequest.current;
+    const current = () => epoch === sessionEpochRef.current && request === whitelistRequest.current;
+    setWhitelistLoading(!refresh);
+    setWhitelistRefreshing(refresh);
     setWhitelistStatus({ text: "", tone: "" });
     try {
       const data = (await (await api("/api/access")).json()) as AccessData;
-      if (epoch !== sessionEpochRef.current) return;
-      setWhitelistData(data);
+      if (current()) setWhitelistData(data);
     } catch (err) {
-      if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
+      if (err instanceof SessionEndedError || !current()) return;
       setWhitelistStatus({
         text: failureText(err, "Could not load the whitelist."),
         tone: "error",
       });
     } finally {
-      if (epoch === sessionEpochRef.current) setWhitelistLoading(false);
-    }
-  }, [api]);
-
-  const refreshWhitelist = React.useCallback(async () => {
-    const epoch = sessionEpochRef.current;
-    setWhitelistRefreshing(true);
-    try {
-      const data = (await (await api("/api/access")).json()) as AccessData;
-      if (epoch !== sessionEpochRef.current) return;
-      setWhitelistData(data);
-      setWhitelistStatus((prev) => (prev.tone === "error" ? { text: "", tone: "" } : prev));
-    } catch (err) {
-      if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
-      setWhitelistStatus({
-        text: failureText(err, "Could not refresh the whitelist."),
-        tone: "error",
-      });
-    } finally {
-      if (epoch === sessionEpochRef.current) setWhitelistRefreshing(false);
+      if (current()) {
+        setWhitelistLoading(false);
+        setWhitelistRefreshing(false);
+      }
     }
   }, [api]);
 
   const allowWhitelistEntry = React.useCallback(
     async (provider: "google" | "discord", account: string): Promise<boolean> => {
+      if (whitelistWrite.current) return false;
+      whitelistWrite.current = true;
+      const epoch = sessionEpochRef.current;
+      whitelistRequest.current++;
+      setWhitelistRefreshing(false);
       try {
         const res = (await (
           await api("/api/access/allow", { provider, account })
         ).json()) as AccessData & { id?: string; already_approved?: boolean };
+        if (epoch !== sessionEpochRef.current) return false;
         setWhitelistData({ entries: res.entries, providers: res.providers });
         if (res.id && provider === "google") {
           setWhitelistRecentLabels((prev) => ({ ...prev, [res.id!]: account.trim().toLowerCase() }));
@@ -1043,13 +1054,15 @@ export function App() {
         );
         return true;
       } catch (err) {
-        if (!(err instanceof SessionEndedError)) {
+        if (epoch === sessionEpochRef.current && !(err instanceof SessionEndedError)) {
           setWhitelistStatus({
             text: failureText(err, "Could not approve account."),
             tone: "error",
           });
         }
         return false;
+      } finally {
+        if (epoch === sessionEpochRef.current) whitelistWrite.current = false;
       }
     },
     [api],
@@ -1061,10 +1074,16 @@ export function App() {
       target: string,
       displayLabel?: string,
     ): Promise<boolean> => {
+      if (whitelistWrite.current) return false;
+      whitelistWrite.current = true;
+      const epoch = sessionEpochRef.current;
+      whitelistRequest.current++;
+      setWhitelistRefreshing(false);
       try {
         const res = (await (
           await api("/api/access/revoke", { provider, id: target })
         ).json()) as AccessData;
+        if (epoch !== sessionEpochRef.current) return false;
         setWhitelistData({ entries: res.entries, providers: res.providers });
         setWhitelistStatus({
           text: displayLabel ? `Revoked access for ${displayLabel}.` : "Access revoked.",
@@ -1072,13 +1091,15 @@ export function App() {
         });
         return true;
       } catch (err) {
-        if (!(err instanceof SessionEndedError)) {
+        if (epoch === sessionEpochRef.current && !(err instanceof SessionEndedError)) {
           setWhitelistStatus({
             text: failureText(err, "Could not revoke account."),
             tone: "error",
           });
         }
         return false;
+      } finally {
+        if (epoch === sessionEpochRef.current) whitelistWrite.current = false;
       }
     },
     [api],
@@ -1181,16 +1202,23 @@ export function App() {
         ? `/api/me?init=1&chat=${encodeURIComponent(requestedChat)}`
         : "/api/me?init=1";
       const next = await loadInitialProfile(() => call(initPath));
-      if (next.status) applyServiceStatus(next.status);
+      if (next.status) applyServiceStatus(next.status, next);
 
       const nextSubj = next.subject ?? null;
       if (activeSubjectRef.current !== null && nextSubj !== activeSubjectRef.current) {
         sessionEpochRef.current += 1;
+        whitelistWrite.current = false;
+        setWhitelistData(null);
+        setWhitelistRecentLabels({});
+        setWhitelistStatus({ text: "", tone: "" });
         setSiteDirty(false);
+        setVoiceDirty(false);
+        setPreviewError("");
         lastFilesView.current = "files";
         setManageSite("");
         drafts.clear();
         previews.clear();
+        countingFolders.current?.abort();
         readingFile.current?.abort();
         switchDraft();
         setSettingsData(null);
@@ -1369,11 +1397,11 @@ export function App() {
         hiddenAtRef.current = Date.now();
         return;
       }
-      void pollStatus();
       void checkFrontendUpdate(true);
       // A phone that slept leaves a connection that looks open: read the run again from where it was.
       if (Date.now() - hiddenAtRef.current > 3000) driverRef.current?.cut?.();
-      void refreshRunRef.current();
+      if (profile?.consented) void refreshRunRef.current();
+      else void pollStatus();
     };
     const onStorage = (e: StorageEvent) => {
       if (e.key === "jarvis-auth-event") void connect();
@@ -1411,6 +1439,7 @@ export function App() {
     async (path: string) => {
       const epoch = sessionEpochRef.current;
       const req = ++filesDirReqRef.current;
+      countingFolders.current?.abort();
       if (path !== filesPath) {
         readingFile.current?.abort();
         fileReadReqRef.current++;
@@ -1430,6 +1459,24 @@ export function App() {
         if (epoch !== sessionEpochRef.current || req !== filesDirReqRef.current) return;
         setFilesPath(data.path || "");
         setDirData(data);
+        // Browsing and previewing never wait for a recursive metadata scan.
+        if (data.entries.some(entry => entry.kind === "dir")) {
+          const controller = new AbortController();
+          countingFolders.current = controller;
+          const params = new URLSearchParams({ path, totals: "1" });
+          void api(`/api/files?${params}`, undefined, controller.signal)
+            .then(response => response.json())
+            .then(({ folders }: { folders?: Record<string, FolderTotals> }) => {
+              if (!folders || controller.signal.aborted || req !== filesDirReqRef.current ||
+                  epoch !== sessionEpochRef.current) return;
+              setDirData(current => current !== data ? current : {
+                ...data,
+                entries: data.entries.map(entry => entry.kind === "dir"
+                  ? { ...entry, totals: folders[entry.path] } : entry),
+              });
+            })
+            .catch(() => { /* Keep the listing usable when a total is unavailable. */ });
+        }
       } catch (err) {
         if (
           err instanceof SessionEndedError ||
@@ -1598,8 +1645,9 @@ export function App() {
     (next: ActiveView, destination?: ReturnType<typeof readDestination>) => {
       const needsWorkspace = next === "files" || next === "artifacts" || next === "sites";
       const allowed = (needsWorkspace && !profile?.sandbox) || (next === "usage" && profile?.local)
+        || (next === "whitelist" && (!profile?.owner || profile.local))
         || (next === "install" && !showInstaller) ? "chat" : next;
-      if (activeView === "voices" && allowed !== "voices") stopAudio();
+      if (activeView === "voices" && allowed !== "voices") { stopAudio(); setPreviewError(""); }
       setDrawerOpen(false);
       setActiveView(allowed);
       if (allowed === "files" || allowed === "artifacts") lastFilesView.current = allowed;
@@ -1631,13 +1679,14 @@ export function App() {
         else visit(allowed, artifactPath);
       } else {
         if (!destination) visit(allowed);
+        if (allowed === "whitelist") void loadWhitelist();
         if (allowed === "memory") void loadMemories({ reset: true });
         if (allowed === "voices" && (!settingsData || profileError)) void loadProfileSettings();
       }
     },
     [activeView, profile, showInstaller, stopAudio, filesPath, mobileFileDetail, openingFilePath,
       selectedFile, fileDirty, previews, visit, loadWorkspaceDir, openWorkspaceFile, artifactPath, loadMemories,
-      settingsData, profileError, loadProfileSettings],
+      settingsData, profileError, loadProfileSettings, loadWhitelist],
   );
 
   const workspaceTab = activeView === "artifacts" ? "files" : activeView;
@@ -1656,14 +1705,14 @@ export function App() {
   }, [profile]);
 
   React.useEffect(() => {
-    if (!fileDirty && !artifactDirty && !siteDirty) return;
+    if (!fileDirty && !artifactDirty && !siteDirty && !voiceDirty) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [fileDirty, artifactDirty, siteDirty]);
+  }, [fileDirty, artifactDirty, siteDirty, voiceDirty]);
 
   /* --- Modes & Slash Commands -------------------------------------------------------- */
 
@@ -1780,7 +1829,7 @@ export function App() {
       if (cmd.name === "/memory") { changeView("memory"); return; }
       if (cmd.name === "/settings") { void openSettings(); return; }
       if (cmd.name === "/connections") { void openConnections(); return; }
-      if (cmd.name === "/whitelist") { void openWhitelist(); return; }
+      if (cmd.name === "/whitelist") { changeView("whitelist"); return; }
       if (cmd.name === "/accessibility") { setA11yOpen(true); return; }
       if (cmd.name === "/diagnostics") { openDiagnostics(); return; }
       if (cmd.name === "/image") { document.getElementById("image-input")?.click(); return; }
@@ -1871,7 +1920,6 @@ export function App() {
       changeView,
       openSettings,
       openConnections,
-      openWhitelist,
       openDiagnostics,
       handleLogout,
       profile?.sandbox,
@@ -1981,15 +2029,15 @@ export function App() {
 
   /** Reload for an update, keeping the message being written: its text and attached images. */
   const reloadForUpdate = React.useCallback(async () => {
-    if (fileDirty || artifactDirty || siteDirty) {
-      changeView(fileDirty ? "files" : artifactDirty ? "artifacts" : "sites");
+    if (fileDirty || artifactDirty || siteDirty || voiceDirty) {
+      changeView(fileDirty ? "files" : artifactDirty ? "artifacts" : siteDirty ? "sites" : "voices");
       return;
     }
     const scope = JSON.stringify([activeSubjectRef.current, activeChatIdRef.current]);
     const files = pendingImages.map((image) => image.file);
     await withDeadline(keepDraft(inputRef.current?.value ?? inputValue, files, scope), 1500);
     window.location.reload();
-  }, [inputValue, pendingImages, fileDirty, artifactDirty, siteDirty, changeView]);
+  }, [inputValue, pendingImages, fileDirty, artifactDirty, siteDirty, voiceDirty, changeView]);
 
   // After such a reload, once the user is signed in, has agreed to the terms and no reply runs
   // (images attach only then), the kept draft returns to the message box, the images uploaded again.
@@ -2105,6 +2153,7 @@ export function App() {
 
   const toggleVoicePreview = React.useCallback(
     async (voiceId: string) => {
+      setPreviewError("");
       if (previewVoiceId === voiceId) {
         stopAudio();
         return;
@@ -2118,6 +2167,11 @@ export function App() {
       if (!isCustom && !/^[a-z0-9_]+$/.test(demoFile)) return;
       const req = ++audioReqIdRef.current;
       setPreviewLoadingVoiceId(voiceId);
+      const failed = () => {
+        if (req !== audioReqIdRef.current) return;
+        stopAudio();
+        setPreviewError(`Couldn’t play the ${entry?.name || "voice"} preview. Try again.`);
+      };
       let objectUrl: string | null = null;
       try {
         if (!(await mayStart(req))) return;
@@ -2144,16 +2198,16 @@ export function App() {
         };
         audio.addEventListener("ended", () => {
           cleanup();
-          stopAudio();
+          if (req === audioReqIdRef.current) stopAudio();
         });
         audio.addEventListener("error", () => {
           cleanup();
-          if (req === audioReqIdRef.current) stopAudio();
+          failed();
         });
         await audio.play();
       } catch {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
-        if (req === audioReqIdRef.current) stopAudio();
+        failed();
       } finally {
         if (req === audioReqIdRef.current) setPreviewLoadingVoiceId(null);
       }
@@ -3165,13 +3219,18 @@ export function App() {
 
   /** Ask the server which chat of the profile has a run going, and what is left to show of it. */
   const refreshRun = React.useCallback(async () => {
+    const request = ++statusRequest.current;
     try {
       const next = (await (await api("/api/me?init=1")).json()) as Profile;
+      if (next.subject !== activeSubjectRef.current) {
+        if (request === statusRequest.current) void connectRef.current();
+        return;
+      }
+      if (request === statusRequest.current && next.status) applyServiceStatus(next.status, next);
       // This page reads its own run as it goes.
       if (driverRef.current) return;
       const before = runInfoRef.current;
       setRunInfo(next.run ?? null);
-      if (next.status) applyServiceStatus(next.status);
       if (before && !next.run) chatCacheRef.current.delete(before.chat);
       if (Array.isArray(next.chats) && (before?.chat !== next.run?.chat || !next.run)) {
         const fresh = chatRows(next.chats);
@@ -3180,7 +3239,7 @@ export function App() {
       // A run begun elsewhere in the chat that is open: load it and follow it.
       if (next.run && next.run.chat === activeChatIdRef.current) void openChat(next.run.chat, false);
     } catch {
-      // Unreachable for now; the next check asks again.
+      if (request === statusRequest.current) applyServiceStatus(null);
     }
   }, [api, applyServiceStatus, openChat, setRunInfo]);
   refreshRunRef.current = refreshRun;
@@ -3395,7 +3454,7 @@ export function App() {
 
   if (!profile) return null;
 
-  return (
+  const workspace = (
     <TimeFormatContext.Provider value={prefs.timeFormat}>
     <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)]">
       <Sidebar
@@ -3416,6 +3475,7 @@ export function App() {
           setDeleteError("");
           setDeleteDialog({ ids, title });
         }}
+        whitelistActive={activeView === "whitelist"}
         usageActive={activeView === "usage"}
         onOpenUsage={() => {
           closeDrawer();
@@ -3425,7 +3485,7 @@ export function App() {
         onOpenInstall={showInstaller ? () => changeView("install") : undefined}
         onOpenSettings={() => void openSettings()}
         onOpenConnections={() => void openConnections()}
-        onOpenWhitelist={() => void openWhitelist()}
+        onOpenWhitelist={() => changeView("whitelist")}
         onOpenAccessibility={() => {
           setDrawerOpen(false);
           setA11yOpen(true);
@@ -3443,29 +3503,37 @@ export function App() {
       >
 
         <Header
+          status={statusData}
           heading={headerHeading}
           fileActionsRef={setFileActions}
           hasConversation={Boolean(activeChatId || messages.length)}
           activeView={workspaceTab}
           profile={profile}
-          speakReplies={speakReplies}
           drawerOpen={drawerOpen}
           onToggleDrawer={() => setDrawerOpen((o) => !o)}
           onChangeView={chooseTab}
-          onToggleSpeak={toggleSpeak}
           onOpenMobileOptions={() => setMobileOptionsOpen(true)}
           onNewChat={startNewChat}
         />
 
         <UpdateNotice
           shown={updateAvailable && !updateDismissed}
-          editing={fileDirty || artifactDirty || siteDirty}
+          editing={fileDirty || artifactDirty || siteDirty || voiceDirty}
           onReload={() => void reloadForUpdate()}
           onDismiss={() => setUpdateDismissed(true)}
         />
 
         {activeView === "chat" ? (
             <ChatView
+              home={{
+                recent: shownChats,
+                onChat: id => void openChat(id),
+                onShortcut: destination => {
+                  if (destination === "settings") void openSettings();
+                  else if (destination === "accessibility") setA11yOpen(true);
+                  else changeView(destination);
+                },
+              }}
               profile={profile}
               assistantName={assistantName}
               messages={messages}
@@ -3518,6 +3586,21 @@ export function App() {
               onExpandVisual={expandVisual}
               inputRef={inputRef}
             />
+        ) : null}
+
+        {activeView === "whitelist" && profile.owner && !profile.local ? (
+          <WhitelistView
+            data={whitelistData}
+            loading={whitelistLoading}
+            refreshing={whitelistRefreshing}
+            recentLabels={whitelistRecentLabels}
+            statusText={whitelistStatus.text}
+            statusTone={whitelistStatus.tone}
+            onRefresh={() => void loadWhitelist(true)}
+            onDismissStatus={() => setWhitelistStatus({ text: "", tone: "" })}
+            onAllow={allowWhitelistEntry}
+            onRevoke={revokeWhitelistEntry}
+          />
         ) : null}
 
         {activeView === "usage" && !profile.local ? (
@@ -3697,8 +3780,13 @@ export function App() {
           />
         ) : null}
 
-        {activeView === "voices" ? (
+        {activeView === "voices" || voiceDirty ? (
+          <div className={activeView === "voices" ? "contents" : "hidden"}>
           <VoiceCatalogueView
+            onDirtyChange={setVoiceDirty}
+            previewError={previewError}
+            speakReplies={speakReplies}
+            onToggleSpeak={profile.speech ? toggleSpeak : undefined}
             key={profile.subject}
             data={settingsData}
             loading={profileLoading}
@@ -3709,6 +3797,7 @@ export function App() {
             onTogglePreview={(voiceId) => void toggleVoicePreview(voiceId)}
             onSaveVoices={saveProfile}
           />
+          </div>
         ) : null}
 
         <MobileNav
@@ -3773,23 +3862,6 @@ export function App() {
         }}
       />
 
-      {profile.owner && !profile.local ? (
-        <WhitelistDialog
-          open={whitelistOpen}
-          onOpenChange={setWhitelistOpen}
-          data={whitelistData}
-          loading={whitelistLoading}
-          refreshing={whitelistRefreshing}
-          recentLabels={whitelistRecentLabels}
-          statusText={whitelistStatus.text}
-          statusTone={whitelistStatus.tone}
-          onRefresh={() => void refreshWhitelist()}
-          onDismissStatus={() => setWhitelistStatus({ text: "", tone: "" })}
-          onAllow={allowWhitelistEntry}
-          onRevoke={revokeWhitelistEntry}
-        />
-      ) : null}
-
       <AccessibilityDialog
         open={a11yOpen}
         onOpenChange={setA11yOpen}
@@ -3850,11 +3922,8 @@ export function App() {
       <MobileOptionsDialog
         open={mobileOptionsOpen}
         onOpenChange={setMobileOptionsOpen}
-        profile={profile}
-        speakReplies={speakReplies}
         contextState={contextState}
         responseMode={prefs.responseMode}
-        onToggleSpeak={toggleSpeak}
         onChangeResponseMode={(responseMode) => updatePrefs({ ...prefs, responseMode })}
         onOpenAccessibility={() => setA11yOpen(true)}
         onOpenDiagnostics={openDiagnostics}
@@ -4048,5 +4117,14 @@ export function App() {
       />
     </div>
     </TimeFormatContext.Provider>
+  );
+  return profile.local ? workspace : (
+    <AccountUsage.Provider key={profile.subject} value={{
+      data: accountLimits?.subject === profile.subject ? accountLimits.data : null,
+      updatedAt: accountLimits?.subject === profile.subject ? accountLimits.updatedAt : null,
+      error: statusData && accountLimits?.subject === profile.subject ? "" : "Couldn’t refresh your usage.",
+      loading: limitsLoading,
+      reload: async () => { await pollStatus(); },
+    }}>{workspace}</AccountUsage.Provider>
   );
 }

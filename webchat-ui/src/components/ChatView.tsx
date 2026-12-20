@@ -1,4 +1,5 @@
 import * as React from "react";
+import { HomeGreeting, HomePanels, type HomeProps } from "@/components/ChatHome";
 import {
   ArrowDown,
   ArrowUp,
@@ -27,12 +28,11 @@ import { ChatThreadSkeleton } from "@/components/ui/skeleton";
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_MESSAGE_LEN,
-  formatTokens,
   numberFormat,
 } from "@/lib/api";
 import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
 import { composerLayout, keepsComposerFocus } from "@/lib/composerFocus";
-import { contextFigure } from "@/lib/runWords";
+import { ContextDisclosure } from "./StatusDetails";
 import { formatReplyTiming } from "@/lib/replyTiming";
 import { sentTime, TimeFormatContext } from "@/lib/sentTime";
 import { TypedTexts } from "@/lib/typedTexts";
@@ -64,6 +64,7 @@ interface SlashSuggestion {
 }
 
 interface ChatViewProps {
+  home: HomeProps;
   profile: Profile;
   assistantName: string;
   messages: ChatMessage[];
@@ -394,6 +395,7 @@ function Kbd({ children }: { children: React.ReactNode }) {
 }
 
 export function ChatView({
+  home,
   profile,
   assistantName,
   messages,
@@ -452,14 +454,10 @@ export function ChatView({
   const lastViewRef = React.useRef(chatViewKey);
   const lastStreamRef = React.useRef<string | undefined>(undefined);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
-  const ctxWrapRef = React.useRef<HTMLDivElement | null>(null);
-  const ctxTriggerRef = React.useRef<HTMLButtonElement | null>(null);
-  const ctxDialogRef = React.useRef<HTMLDivElement | null>(null);
   const [showJump, setShowJump] = React.useState(false);
   const [dragOver, setDragOver] = React.useState(false);
   const [slashIndex, setSlashIndex] = React.useState(0);
   const [slashDismissed, setSlashDismissed] = React.useState(false);
-  const [ctxOpen, setCtxOpen] = React.useState(false);
   const [effortOpen, setEffortOpen] = React.useState(false);
   // The queued message being edited in its row.
   const [editingId, setEditingId] = React.useState<string | null>(null);
@@ -488,36 +486,6 @@ export function ChatView({
       mqMobile.removeEventListener("change", onMobile);
     };
   }, []);
-
-  const closeCtxPopover = React.useCallback((restoreFocus = false) => {
-    setCtxOpen(false);
-    if (restoreFocus) {
-      window.setTimeout(() => ctxTriggerRef.current?.focus({ preventScroll: true }), 0);
-    }
-  }, []);
-
-  // Focus popover on open and dismiss on outside click or Escape
-  React.useEffect(() => {
-    if (!ctxOpen) return;
-    ctxDialogRef.current?.focus({ preventScroll: true });
-    const onDocClick = (e: MouseEvent) => {
-      if (ctxWrapRef.current && !ctxWrapRef.current.contains(e.target as Node)) {
-        closeCtxPopover(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        closeCtxPopover(true);
-      }
-    };
-    document.addEventListener("mousedown", onDocClick);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [ctxOpen, closeCtxPopover]);
 
   // While a request is being said, Esc drops it, whatever has the focus; a reply goes on.
   const hearing = voice.kind === "hearing";
@@ -800,10 +768,6 @@ export function ChatView({
     }
   };
 
-  const { pct: ctxPct, level: ctxLevel } = contextState?.window ? contextFigure(contextState) : { pct: 0, level: "" };
-  const ctxRemaining = contextState?.window
-    ? Math.max(0, contextState.window - contextState.used)
-    : 0;
   // The run's own working time, for the queue's line, moving as the run goes on.
   const workedSeconds = useWorkedSeconds(liveRun?.startedAt);
 
@@ -1184,143 +1148,8 @@ export function ChatView({
           <ComposerStatus text={statusText} />
 
           {hasMessages && contextState?.window ? (
-            <div ref={ctxWrapRef} className="relative hidden shrink-0 md:block">
-              <button
-                ref={ctxTriggerRef}
-                type="button"
-                aria-expanded={ctxOpen}
-                aria-haspopup="dialog"
-                onClick={() => setCtxOpen((o) => !o)}
-                title="Inspect context window usage"
-                className={cn(
-                  "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs tabular-nums transition-colors",
-                  ctxLevel === "high"
-                    ? "border-error-border bg-error-tint text-error-text"
-                    : ctxLevel === "warn"
-                      ? "border-warn-border bg-warn-tint text-warn"
-                      : ctxOpen
-                        ? "border-accent-border bg-accent-tint text-accent-text"
-                        : "border-border bg-subtle text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground",
-                )}
-              >
-                <span className="h-1.5 w-8 overflow-hidden rounded-full bg-track" aria-hidden="true">
-                  <span
-                    className={cn(
-                      "block h-full rounded-full transition-[width]",
-                      ctxLevel === "high"
-                        ? "bg-error-text"
-                        : ctxLevel === "warn"
-                          ? "bg-warn"
-                          : "bg-primary",
-                    )}
-                    style={{ width: `${ctxPct}%` }}
-                  />
-                </span>
-                <span>
-                  Context {contextState.estimated && contextState.used > 0 ? "~" : ""}
-                  {formatTokens(contextState.used)} / {formatTokens(contextState.window)}
-                  {contextState.used > 0 ? ` (${ctxPct}%)` : ""}
-                </span>
-              </button>
-
-              {ctxOpen ? (
-                <div
-                  ref={ctxDialogRef}
-                  role="dialog"
-                  tabIndex={-1}
-                  aria-label="Context window usage"
-                  className="animate-popover-enter absolute bottom-[calc(100%+0.5rem)] end-0 z-30 grid w-72 max-w-[calc(100vw-2rem)] gap-3 rounded-xl border border-border-strong bg-elevated p-3.5 text-left text-foreground shadow-dialog focus:outline-none"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <strong className="text-xs font-semibold text-foreground">
-                      Context window
-                    </strong>
-                    <span
-                      className={cn(
-                        "text-xs font-semibold tabular-nums",
-                        ctxLevel === "high"
-                          ? "text-error-text"
-                          : ctxLevel === "warn"
-                            ? "text-warn"
-                            : "text-accent-text",
-                      )}
-                    >
-                      {ctxPct}% used
-                    </span>
-                  </div>
-
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-track" aria-hidden="true">
-                    <div
-                      className={cn(
-                        "h-full rounded-full transition-[width]",
-                        ctxLevel === "high"
-                          ? "bg-error-text"
-                          : ctxLevel === "warn"
-                            ? "bg-warn"
-                            : "bg-primary",
-                      )}
-                      style={{ width: `${ctxPct}%` }}
-                    />
-                  </div>
-
-                  <dl className="m-0 grid gap-1.5 text-xs tabular-nums">
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-muted-foreground">Used</dt>
-                      <dd className="m-0 font-medium text-foreground">
-                        {contextState.estimated && contextState.used > 0 ? "~" : ""}
-                        {numberFormat.format(contextState.used)} tokens
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-muted-foreground">Remaining</dt>
-                      <dd className="m-0 font-medium text-foreground">
-                        {contextState.estimated && contextState.used > 0 ? "~" : ""}
-                        {numberFormat.format(ctxRemaining)} tokens
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-muted-foreground">Capacity</dt>
-                      <dd className="m-0 font-medium text-foreground">
-                        {numberFormat.format(contextState.window)} tokens
-                      </dd>
-                    </div>
-                    {contextState.turns > 0 ? (
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-muted-foreground">Exchanges</dt>
-                        <dd className="m-0 font-medium text-foreground">
-                          {contextState.turns} {contextState.turns === 1 ? "turn" : "turns"}
-                        </dd>
-                      </div>
-                    ) : null}
-                  </dl>
-
-                  <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                    Jarvis compacts a long run by itself. Start a new chat to reset the window.
-                  </p>
-
-                  <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      disabled={busy}
-                      onClick={() => {
-                        setCtxOpen(false);
-                        onNewChat();
-                      }}
-                    >
-                      <Plus className="size-3.5" aria-hidden="true" />
-                      <span>New chat</span>
-                    </Button>
-                    <button
-                      type="button"
-                      onClick={() => closeCtxPopover(true)}
-                      className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
-                    >
-                      Close
-                    </button>
-                  </div>
-                </div>
-              ) : null}
+            <div className="hidden shrink-0 md:block">
+              <ContextDisclosure state={contextState} busy={busy} onNewChat={onNewChat} />
             </div>
           ) : null}
         </div>
@@ -1328,12 +1157,16 @@ export function ChatView({
     </div>
   );
 
+  const homePanels = isEmpty ? (
+    <HomePanels {...home} sandbox={Boolean(profile.sandbox)} local={Boolean(profile.local)} />
+  ) : null;
   if (isEmpty && isMobileLayout) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
           <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-center gap-5 px-3.5 py-4">
-            <div className="flex flex-col items-center gap-1.5 text-center">
+            <div className="flex flex-col items-center gap-2 text-center">
+              <HomeGreeting key={chatViewKey} name={profile.name} />
               <img
                 src="/mark.svg"
                 alt=""
@@ -1345,6 +1178,7 @@ export function ChatView({
                 How can I help?
               </h2>
             </div>
+            {homePanels}
           </div>
         </div>
 
@@ -1358,8 +1192,9 @@ export function ChatView({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
         {/* The heading is anchored from the top, not centred with what is under it: the notice and the
             queue that appear above the box grow downwards and never move it. */}
-        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-start gap-4 px-3 pb-6 pt-[clamp(1.5rem,22dvh,16rem)] md:px-6 md:pb-[10dvh]">
+        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-start gap-4 px-3 pb-6 pt-[clamp(1.5rem,13dvh,12rem)] md:px-6 md:pb-[10dvh]">
           <div className="flex max-w-xl flex-col items-center gap-2.5 text-center sm:gap-3.5">
+            <HomeGreeting key={chatViewKey} name={profile.name} />
             <img
               src="/mark.svg"
               alt=""
@@ -1372,6 +1207,7 @@ export function ChatView({
             </h2>
           </div>
           {composerSection}
+          {homePanels}
         </div>
       </div>
     );

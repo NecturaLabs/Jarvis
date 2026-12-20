@@ -39,6 +39,7 @@ interface SidebarProps {
   onOpenChat: (id: string) => void;
   onRequestRenameChat: (chat: ChatListItem) => void;
   onRequestDeleteChats: (ids: string[], title?: string) => void;
+  whitelistActive?: boolean;
   usageActive: boolean;
   onOpenUsage: () => void;
   installActive?: boolean;
@@ -71,6 +72,7 @@ export function Sidebar({
   onOpenChat,
   onRequestRenameChat,
   onRequestDeleteChats,
+  whitelistActive,
   usageActive,
   onOpenUsage,
   installActive,
@@ -474,8 +476,12 @@ export function Sidebar({
             {showWhitelist ? (
               <button
                 type="button"
+                aria-current={whitelistActive ? "page" : undefined}
                 onClick={onOpenWhitelist}
-                className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]"
+                className={cn(
+                  "flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 px-2.5 text-left text-[0.78rem] font-medium transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:text-[0.83rem]",
+                  whitelistActive ? "bg-active text-foreground" : "bg-surface/50 text-muted-foreground lg:bg-transparent",
+                )}
               >
                 <ShieldCheck className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
                 <span className="truncate">Whitelist</span>

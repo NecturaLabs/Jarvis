@@ -1,12 +1,12 @@
 import type { ActiveView, PendingImage } from "@/types";
 
-const destinations: ActiveView[] = ["chat", "files", "artifacts", "sites", "memory", "voices", "usage", "install"];
+const destinations: ActiveView[] = ["chat", "files", "artifacts", "sites", "memory", "voices", "usage", "install", "whitelist"];
 
 /** Personal paths stay in the fragment, out of HTTP requests and server logs. */
 export function workspaceUrl(view: ActiveView, chat?: string, item = "", folder = "") {
   const params = new URLSearchParams();
   if (chat) params.set("chat", chat);
-  if (view !== "chat") params.set("view", view === "artifacts" ? "files" : view);
+  if (view !== "chat") params.set("view", view === "artifacts" ? "files" : view === "voices" ? "speech" : view);
   const detail = new URLSearchParams();
   if (view === "artifacts") detail.set("folder", "artifacts");
   if (item) detail.set("item", item);
@@ -18,7 +18,8 @@ export function workspaceUrl(view: ActiveView, chat?: string, item = "", folder 
 }
 
 export function readDestination(url: URL) {
-  const requested = destinations.find((v) => v === url.searchParams.get("view")) ?? "chat";
+  const key = url.searchParams.get("view");
+  const requested = key === "speech" ? "voices" : destinations.find((v) => v === key) ?? "chat";
   const hash = new URLSearchParams(url.hash.slice(1));
   // Older ?view=artifacts bookmarks and the permanent folder share the same editor.
   const view = requested === "files" && hash.get("folder") === "artifacts" && !hash.has("browse")

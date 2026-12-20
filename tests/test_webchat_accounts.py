@@ -11,7 +11,7 @@ import pytest
 from jarvis import config
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
-from jarvis.model import StrataModel
+from jarvis.model import ModelStatus, StrataModel
 from jarvis_host.webchat.__main__ import print_usage
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
@@ -245,3 +245,23 @@ def test_bulk_reset_needs_an_owner_explicit_scope_and_confirmation(running: Runn
         running.tester,
         running.owner,
     }
+
+
+def test_status_and_limits_share_one_signed_in_snapshot(
+    running: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status = ModelStatus(reachable=True, latency_ms=1, state="loaded")
+    monkeypatch.setattr(StrataModel, "probe", lambda _self: status)
+    running.usage().record(running.tester, Spent(300, 20))
+    with running.page(running.tester_cookie) as page:
+        initial = page.get("/api/me?init=1").json()
+        assert initial["usage"]["five_hours"]["used"] == 320
+        running.usage().record(running.tester, Spent(10, 5))
+        current = page.get("/api/usage?status=1").json()
+        assert current["usage"]["five_hours"]["used"] == 335
+        assert current["status"]["line"] == initial["status"]["line"]
+        assert current["subject"] == initial["subject"]
+        assert "usage" not in page.get("/api/status").json()
+    with running.page("") as page:
+        assert "usage" not in page.get("/api/me?init=1").json()
+        assert page.get("/api/usage?status=1").status_code == 401

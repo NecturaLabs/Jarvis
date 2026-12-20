@@ -37,3 +37,10 @@ test("the root always includes one Artifacts folder, pinned across sort orders",
   expect(folderEntries([], "", "name", false)).toHaveLength(0);
   expect(folderEntries([], "missing", "name", true)).toHaveLength(0);
 });
+
+test("Largest uses folder contents and keeps Artifacts pinned", () => {
+  const alphabetic = { ...rows[2], name: "A", path: "A", totals: { files: 1, bytes: 10 } };
+  const large = { ...rows[2], totals: { files: 3, bytes: 200 } };
+  const result = folderEntries([alphabetic, large], "", "size", true);
+  expect(result.map(entry => entry.name)).toEqual(["Artifacts", "notes", "A"]);
+});

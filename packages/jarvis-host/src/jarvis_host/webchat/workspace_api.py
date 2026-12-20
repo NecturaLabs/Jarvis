@@ -29,6 +29,7 @@ from jarvis_host.webchat.workspaces import (
     delete_file,
     download_file,
     download_zip,
+    folder_totals,
     list_dir,
     read_preview,
     rename_file,
@@ -118,6 +119,15 @@ def _mount(chat: ChatService, profile: str) -> Path | Answer:
         return Answer.error(HTTPStatus.SERVICE_UNAVAILABLE, NOT_MOUNTED)
 
 
+def _workspace_read(mount: Path, path: str, rel: str, totals: str) -> dict[str, object]:
+    if path == "/api/files" and totals == "1":
+        return {"folders": folder_totals(mount, rel)}
+    if path.endswith("/files"):
+        return list_dir(mount, rel)
+    limit = MAX_ARTIFACT_BYTES if path == "/api/artifact" else MAX_PREVIEW_BYTES
+    return read_preview(mount, rel, limit=limit)
+
+
 def files(
     chat: ChatService,
     profile: str,
@@ -129,26 +139,21 @@ def files(
     """List a folder (`/api/files`) or preview a file (`/api/file`) of the profile's workspace."""
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
-    params = _params(query, "path")
+    params = _params(query, "path", "totals")
     if params is None:
         return Answer.error(HTTPStatus.NOT_FOUND, "This path could not be read.")
     mount = _mount(chat, profile)
     if isinstance(mount, Answer):
         return mount
     is_list = path.endswith("/files")
-    preview_limit = MAX_ARTIFACT_BYTES if path == "/api/artifact" else MAX_PREVIEW_BYTES
     try:
-        data = (
-            list_dir(mount, params[0])
-            if is_list
-            else read_preview(mount, params[0], limit=preview_limit)
-        )
+        data = _workspace_read(mount, path, params[0], params[1])
     except ValueError, OSError:
         return Answer.error(HTTPStatus.NOT_FOUND, "This path could not be read.")
-    if is_list:
+    if is_list and "folders" not in data:
         data["used"] = chat.sandbox.workspaces.used(profile)
         data["size"] = WORKSPACE_BYTES
-    elif meter is not None:
+    if not is_list and meter is not None:
         content = data.get("content")
         size = len(content.encode("utf-8")) if isinstance(content, str) else 0
         if refused := meter.charge(profile, "download", size):

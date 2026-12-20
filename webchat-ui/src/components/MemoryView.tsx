@@ -60,18 +60,18 @@ function InstructionList({
   return (
     <section
       aria-labelledby="instructions-heading"
-      className="overflow-hidden rounded-xl border border-border bg-surface"
+      className="grid min-w-0 gap-1.5"
     >
-      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 border-b border-border bg-subtle px-3 py-2 sm:px-3.5">
-        <h2 id="instructions-heading" className="m-0 text-xs font-semibold text-foreground">
+      <div className="flex items-baseline gap-2">
+        <h2 id="instructions-heading" className="m-0 text-base font-semibold text-foreground">
           Instructions
         </h2>
-        <p className="m-0 text-xs text-muted-foreground">How you asked Jarvis to act, in every chat</p>
+        <p className="m-0 text-xs text-muted-foreground">All chats</p>
       </div>
       <ul
         aria-label="Instructions"
         className={cn(
-          "m-0 grid list-none divide-y divide-border p-0 transition-opacity",
+          "m-0 grid list-none divide-y divide-border rounded-xl border border-border p-0 transition-opacity",
           dimmed && "opacity-60",
         )}
       >
@@ -80,7 +80,7 @@ function InstructionList({
             key={`${note.number}:${note.text}`}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-3 py-2.5 hover:bg-subtle/70 sm:px-3.5 sm:py-3"
           >
-            <p dir="auto" className="m-0 min-w-0 pt-1 text-[0.92rem] leading-relaxed text-foreground sm:text-[0.94rem]">
+            <p dir="auto" className="m-0 min-w-0 wrap-anywhere pt-1 text-[0.92rem] leading-relaxed text-foreground sm:text-[0.94rem]">
               {note.text}
             </p>
             <button
@@ -89,7 +89,7 @@ function InstructionList({
               aria-label={`Forget “${note.text.slice(0, 60)}”`}
               disabled={dimmed}
               onClick={() => onRequestForget(note)}
-              className="hit-expand inline-grid size-8.5 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text"
+              className="hit-expand inline-grid size-8.5 pointer-coarse:size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text"
             >
               <Trash2 className="size-4" aria-hidden="true" />
             </button>
@@ -150,7 +150,7 @@ export function MemoryView({
       aria-label="Memory"
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-1.5 md:px-5 md:py-2">
+      <div className="mx-auto flex w-full max-w-[58rem] items-center justify-between gap-2 px-3.5 pt-3 md:px-6 md:pt-6">
         <form
           role="search"
           dir={searchDir}
@@ -158,7 +158,7 @@ export function MemoryView({
             e.preventDefault();
             onSearchImmediate(draftQuery.trim());
           }}
-          className="composer-field flex min-w-0 flex-1 items-center gap-2 rounded-xl border ps-3 pe-1.5 shadow-field sm:max-w-md"
+          className="composer-field flex min-w-0 flex-1 items-center gap-2 rounded-lg border ps-3 pe-1.5"
         >
           <Search
             className="pointer-events-none size-4 shrink-0 text-muted-foreground"
@@ -196,11 +196,6 @@ export function MemoryView({
         </form>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-          {!replacing && count > 0 ? (
-            <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-              {numberFormat.format(count)} kept
-            </span>
-          ) : null}
           <Button
             variant="ghost"
             size="sm"
@@ -208,7 +203,7 @@ export function MemoryView({
             title="Reload"
             disabled={pending}
             onClick={onReload}
-            className="hit-expand size-8.5 p-0 sm:h-8 sm:w-auto sm:px-2.5"
+            className="hit-expand size-8.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 p-0 sm:h-8 sm:w-auto sm:px-2.5"
           >
             <RotateCw
               className={cn("size-3.5", pending && "motion-safe:animate-spin")}
@@ -226,12 +221,7 @@ export function MemoryView({
       ) : null}
 
       <div aria-busy={pending} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4 pb-8 md:px-6">
-        <div className="mx-auto grid max-w-[52rem] gap-3.5">
-          <p className="text-[0.8125rem] leading-relaxed text-muted-foreground sm:text-sm">
-            What Jarvis remembers about you across chats, and the instructions you gave it. Select
-            any topic pill to filter. Forgetting a memory permanently wipes its words.
-          </p>
-
+        <div className="mx-auto grid min-w-0 w-full max-w-[55rem] gap-6">
           {notes.length > 0 ? (
             <InstructionList notes={notes} dimmed={actionsDisabled} onRequestForget={onRequestForgetNote} />
           ) : null}
@@ -239,8 +229,12 @@ export function MemoryView({
           {replacing || (loading && items.length === 0) ? (
             <MemoryListSkeleton />
           ) : items.length > 0 ? (
-            <div className="overflow-hidden rounded-xl border border-border bg-surface">
-              <div className="flex flex-wrap items-center gap-2.5 border-b border-border bg-subtle px-3 py-1.5 sm:gap-3 sm:px-3.5 sm:py-2">
+            <div className="grid min-w-0 gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold">
+                  {query ? "Search results" : "Saved memories"}
+                  <span className="ms-2 text-sm font-normal tabular-nums text-muted-foreground">{numberFormat.format(count)}</span>
+                </h2>
                 <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-xs font-medium text-muted-foreground">
                   <Checkbox
                     checked={allState}
@@ -249,26 +243,23 @@ export function MemoryView({
                   />
                   <span>Select all shown</span>
                 </label>
-                <span className="flex-1 text-xs tabular-nums text-muted-foreground" role="status">
-                  {selectedCount ? `${selectedCount} selected` : ""}
-                </span>
-                <Button
-                  variant={selectedCount > 0 ? "destructive-outline" : "outline"}
+                {selectedCount > 0 && <Button
+                  variant="destructive-outline"
                   size="sm"
-                  disabled={actionsDisabled || selectedCount === 0}
+                  disabled={actionsDisabled}
                   onClick={() =>
                     onRequestForget(items.filter((it) => selectedIds.has(it.id)))
                   }
                   className="hit-expand-sm min-h-8"
                 >
-                  {selectedCount > 0 ? `Forget selected (${selectedCount})` : "Forget selected"}
-                </Button>
+                  Forget selected ({selectedCount})
+                </Button>}
               </div>
 
               <ul
                 aria-label="Memories"
                 className={cn(
-                  "m-0 grid list-none divide-y divide-border p-0 transition-opacity",
+                  "m-0 grid list-none divide-y divide-border rounded-xl border border-border p-0 transition-opacity",
                   loading && "opacity-60",
                 )}
               >
@@ -291,9 +282,9 @@ export function MemoryView({
                         />
                       </div>
 
-                      <div className="grid min-w-0 gap-1.5">
+                      <div className="grid min-w-0 grid-cols-1 gap-1.5">
                         <div className="flex items-start justify-between gap-2">
-                          <p dir="auto" className="min-w-0 flex-1 text-[0.92rem] leading-relaxed text-foreground sm:text-[0.94rem]">
+                          <p dir="auto" className="min-w-0 flex-1 wrap-anywhere text-[0.92rem] leading-relaxed text-foreground sm:text-[0.94rem]">
                             {item.text}
                           </p>
                           <button
@@ -302,7 +293,7 @@ export function MemoryView({
                             aria-label={`Forget “${item.text.slice(0, 60)}”`}
                             disabled={actionsDisabled}
                             onClick={() => onRequestForget([item])}
-                            className="hit-expand -mt-0.5 -mr-1 inline-grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text sm:hidden"
+                            className="hit-expand -mt-0.5 -mr-1 inline-grid size-8 pointer-coarse:size-11 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text sm:hidden"
                           >
                             <Trash2 className="size-3.5" aria-hidden="true" />
                           </button>
@@ -324,7 +315,7 @@ export function MemoryView({
                                     setDraftQuery(topic);
                                     onSearchImmediate(topic);
                                   }}
-                                  className="hit-expand-sm inline-flex min-h-6.5 items-center justify-center rounded-full border border-border bg-subtle px-2.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
+                                  className="inline-flex min-h-7 max-w-full wrap-anywhere pointer-coarse:min-h-10 items-center justify-center rounded-full border border-border bg-subtle px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
                                 >
                                   {topic}
                                 </button>
@@ -334,6 +325,7 @@ export function MemoryView({
                               <li>
                                 <Badge
                                   variant="warn"
+                                  className="whitespace-normal wrap-anywhere"
                                   title="A web page, a file or a command's output was in the request that saved it."
                                 >
                                   Saved while reading outside text
@@ -350,7 +342,7 @@ export function MemoryView({
                         aria-label={`Forget “${item.text.slice(0, 60)}”`}
                         disabled={actionsDisabled}
                         onClick={() => onRequestForget([item])}
-                        className="hidden size-8.5 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text sm:inline-grid"
+                        className="hidden size-8.5 pointer-coarse:size-11 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-error-text sm:inline-grid"
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
                       </button>

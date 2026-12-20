@@ -1419,6 +1419,8 @@ def test_workspace_explorer_lists_and_reads_files_and_blocks_symlinks_and_traver
             body = listing.json()
             assert [entry["name"] for entry in body["entries"]] == ["sub", "bin.dat", "notes.txt"]
             assert body["used"] == 4096
+            totals = client.get("/api/files?totals=1")
+            assert totals.json()["folders"] == {"sub": {"files": 1, "bytes": 12}}
 
             sub_file = client.get("/api/file?path=sub/app.py")
             assert sub_file.status_code == 200
