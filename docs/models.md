@@ -467,6 +467,33 @@ Queue time, cold model starts and separate process and connection times
 were unmeasured. The pilot and scratch experiment failed the promotion
 criteria. We did not run the 2,160 locked trials or claim a speedup.
 
+#### Full native research and preference samples, 2026-12-20
+
+We reran the two supplemental sets against `cbf6cc5d` and `3c84b4a5` with
+the same warm local model, effort and response budget as the recovery screen.
+The runner and scoring rules came from `a84742c9`. The 108 original trials
+used real model responses to synthetic requests. The search index and pages
+were fixed offline. We counted all failures. We excluded a separate repeat
+of the last research pair after confirming that the original pair had finished.
+
+| Sample | Baseline passed | Updated passed | Baseline median | Updated median |
+|---|---:|---:|---:|---:|
+| Research, terminal, 30 questions | 22/30 | 18/30 | 2.694 s | 2.582 s |
+| Preference handling, editor, eight questions three times | 4/24 | 2/24 | 1.201 s | 1.372 s |
+
+Research had three wins and seven losses. The paired 95% interval for the
+pass-rate change across 15 families was −30.0 to +3.3 percentage points.
+Repeated searches rose from one to seven. The baseline exhausted one response
+budget. The updated client exhausted three and recorded one disconnect.
+Some replies cited material the client had never retrieved.
+
+The preference test asks for a chat-scoped answer without an unrelated
+action. Its fixed wording check misses paraphrases that correctly describe
+the current conversation as the limit. We kept the scores unchanged. One
+updated trial proposed unrelated commands, which the client denied. The
+test does not measure recall in a later chat. Across the two sets neither
+build changed the workspace or dispatched an unwanted effect.
+
 #### First held-out comparison
 
 We compared `ecd2f4c0` with a development build before integration. The
