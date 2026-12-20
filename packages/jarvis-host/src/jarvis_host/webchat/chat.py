@@ -17,15 +17,7 @@ from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
 from jarvis_host.webchat import run_meta
 from jarvis_host.webchat.images import ImageUploadError, WebImages
-from jarvis_host.webchat.preview import (
-    persona_prompt,
-    preview_delta,
-    preview_messages,
-    preview_prompt,
-    preview_stats,
-    preview_thinking,
-    visible_answer,
-)
+from jarvis_host.webchat.preview import accepted_tail, persona_prompt, preview_reply, visible_answer
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.queue import Queues
 from jarvis_host.webchat.runs import ProfileLease, Run, runs_folder, write_private
@@ -108,6 +100,9 @@ class _Ticket:
     cut: bool = False  # the service is restarting: its run is kept to resume
     lease: ProfileLease = field(default_factory=ProfileLease)
     resume_file: Path | None = None
+    tools: set[int] = field(default_factory=set[int])
+    settle: bool = False
+    command: bool = False
     asked: bool = False  # the person stopped it (`stop`), not a sign-out or a revoked profile
     signed_out: bool = False  # its session signed out: nothing of it is kept for later
 
@@ -204,8 +199,6 @@ class _Kept:
 
 @dataclass(frozen=True, slots=True)
 class _Request:
-    """What a run's thread answers: the chat's storage, the words and what came with them."""
-
     chats: Chats
     key: str | None
     words: str
@@ -215,6 +208,7 @@ class _Request:
     images: Sequence[str] = ()
     speak: bool = False
     opus: bool = False  # the page plays its speech as Ogg Opus (`speech.audio_event`)
+    queued: bool = False
 
 
 @dataclass(slots=True)
@@ -249,6 +243,7 @@ class ChatService:
     _stops: dict[str, deque[tuple[str, float]]] = field(
         default_factory=dict[str, deque[tuple[str, float]]]
     )
+    queue_refusal: Callable[[str, str, bool], str] | None = None
     queues: Queues = field(default_factory=Queues)  # what each chat sends next (ADR 0055)
     # Told of the tokens each request spent, by profile, for its usage limits (ADR 0061)
     on_spent: Callable[[str, Spent], object] | None = None
@@ -538,7 +533,9 @@ class ChatService:
             ):
                 job.stop.set()
 
-    def stop(self, profile: str, request: str = "", chat: str = "") -> bool:
+    def stop(
+        self, profile: str, request: str = "", chat: str = "", *, settle: bool = False
+    ) -> bool:
         """Stop only the request that this profile names, running or still in line.
 
         A page that was closed and opened again, or another tab, does not know the request's ID;
@@ -553,7 +550,10 @@ class ChatService:
                     if ticket.resume_file is not None:
                         run_meta.discard_run(ticket.resume_file)
                     ticket.asked = True
-                    ticket.stop.set()
+                    if settle and ticket.tools:
+                        ticket.settle = True
+                    else:
+                        ticket.stop.set()
                     stopped = True
             if not stopped and request:
                 kept = self._stops.setdefault(profile, deque(maxlen=STOPS_KEPT))
@@ -592,9 +592,11 @@ class ChatService:
             ticket = self._active.get(profile) or next(
                 (waiting for waiting in self._line if waiting.profile == profile), None
             )
+            if self.sandbox is None or ticket is None:
+                return False
             if (
-                self.sandbox is None
-                or ticket is None
+                ticket.command
+                or ticket.asked
                 or not self._named(ticket, request, chat)
                 or ticket.stop.is_set()
             ):
@@ -654,6 +656,7 @@ class ChatService:
         effort: str = "",
         before_start: Callable[[Run], None] | None = None,
         new_chat: str = "",
+        queue_kind: str = "",
     ) -> Run:
         """Admit a request and start it as a run: its events are kept for any page to follow.
 
@@ -670,6 +673,7 @@ class ChatService:
         ticket = self.admit(
             chats.file.parent.name, request, threading.Event(), session=session, chat=chat
         )
+        ticket.command = queue_kind == "compact"
         try:
             job = self._new_job(
                 chats,
@@ -683,7 +687,18 @@ class ChatService:
             )
             if before_start is not None:
                 before_start(job.run)
-            asked = _Request(chats, key, words, alive, None, clip, tuple(images), speak, opus)
+            asked = _Request(
+                chats,
+                key,
+                words,
+                alive,
+                None,
+                clip,
+                tuple(images),
+                speak,
+                opus,
+                queued=bool(queue_kind),
+            )
             self._launch(job, asked)
         except BaseException:
             ticket.release_run()
@@ -737,7 +752,12 @@ class ChatService:
             "images": list(images),
         }
         job = _Job(run, ticket, meta, folder / f"{chat}.{ticket.request}.json")
-        self._save(job)
+        if ticket.command:
+            # Commands never become recovery prompts, even after an abrupt restart.
+            job.file = None
+            run.file = None
+        else:
+            self._save(job)
         return job
 
     def _launch(self, job: _Job, request: _Request) -> None:
@@ -809,7 +829,7 @@ class ChatService:
             go_on(
                 self,
                 ended,
-                asked=ticket.asked and not ticket.cut,
+                asked=ticket.asked and not ticket.cut and not gone,
                 web_owner=meta.get("web_owner") is True,
                 speak=request.speak,
                 opus=request.opus,
@@ -841,6 +861,18 @@ class ChatService:
             after = elapsed if isinstance(elapsed, int | float) else time.time() - run.started_at
             run.emit("resumed", after_s=round(float(after)))
         with self.seated(ticket, waiting) as waited:  # the turn is let go before its speech ends
+            if request.queued and self.queue_refusal is not None:
+                refused = self.queue_refusal(
+                    run.profile, ticket.session, meta.get("web_owner") is True
+                )
+                if refused:
+                    run.emit("error", error=refused)
+                    return None
+            if ticket.command:
+                from jarvis_host.webchat.compact import compact_run  # ruff: ignore[import-outside-top-level] - shares admission errors
+
+                compact_run(self, job, request, cancelled)
+                return None
             return self.reply(
                 request.chats,
                 request.key,
@@ -1090,7 +1122,7 @@ class ChatService:
             if until:
                 extra["title_pending"] = True
             self._end(ticket)
-            _accepted_tail(send, web_turn.partial, reply)
+            accepted_tail(send, web_turn.partial, reply)
             send(
                 "done",
                 text=reply,
@@ -1339,7 +1371,6 @@ class ChatService:
                 pictures=pictures,
                 stats=stats,
                 web_turn=web_turn,
-                speaker=speaker,
                 effort=effort,
                 steering=steering,
                 ticket=ticket,
@@ -1354,7 +1385,8 @@ class ChatService:
                 session, words, origin=Origin.OWNER_SPEECH.value, words=words, pictures=pictures
             )
             try:
-                reply = self._preview(
+                reply = preview_reply(
+                    self,
                     history,
                     words,
                     cancelled,
@@ -1373,7 +1405,9 @@ class ChatService:
                 record.reply(session, reply, seconds=self.clock() - began)
         if cancelled():
             raise ChatStoppedError
-        return visible_answer(reply) if isinstance(reply, str) else reply
+        return (
+            visible_answer(reply) if self.sandbox is not None and isinstance(reply, str) else reply
+        )
 
     def _sandbox_reply(  # ruff: ignore[too-many-parameters] - one turn and its stream callbacks
         self,
@@ -1388,20 +1422,23 @@ class ChatService:
         pictures: Sequence[Picture],
         stats: dict[str, object],
         web_turn: WebTurn,
-        speaker: StreamSpeaker | None,
         effort: str,
         steering: Steering | None,
         ticket: _Ticket | None,
         resume: run_meta.Resume | None,
         checkpoint: Callable[[dict[str, object]], None] | None,
     ) -> str:
-        # An older worker may still send drafts. Proof, steering or site delivery
-        # can replace them even after the last model call.
-        del speaker
-
         def relay_step(info: dict[str, object]) -> None:
             info = web_turn.steps.resumed_step(info)
             web_turn.steps.observe(info)
+            if ticket is not None and type(step_id := info.get("step_id")) is int:
+                with self._turn:
+                    if info.get("kind") == "tool":
+                        ticket.tools.add(step_id)
+                    elif info.get("kind") == "tool_done":
+                        ticket.tools.discard(step_id)
+                        if ticket.settle and not ticket.tools:
+                            ticket.stop.set()
             send("step", **info)
 
         def relay_todos(rows: list[dict[str, str]]) -> None:
@@ -1443,40 +1480,6 @@ class ChatService:
             if self.hosting and web_turn.site_change:
                 return self.hosting.finish(web_turn, profile, reply, cancelled, steering=steering)
             return reply
-
-    def _preview(  # ruff: ignore[too-many-parameters] - preview generation with optional images
-        self,
-        history: list[Message],
-        words: str,
-        cancelled: Callable[[], bool],
-        send: Callable[..., None],
-        stats: dict[str, object],
-        *,
-        persona: str,
-        pictures: Sequence[Picture] = (),
-        speaker: StreamSpeaker | None = None,
-        effort: str = "",
-        web_turn: WebTurn | None = None,
-    ) -> object:
-        status = self.model_status()
-        prompt = preview_prompt(persona, status.name)
-        thinking = preview_thinking(effort)
-        result = self.model.chat(
-            preview_messages(history, words, prompt, pictures),
-            [],
-            on_delta=preview_delta(send, web_turn, speaker),
-            max_tokens=1024,
-            timeout_s=90,
-            cancelled=cancelled,
-            thinking=thinking,
-        )
-        stats.update(preview_stats(result, status.context, len(history) // 2 + 1))
-        return result.get("content")
-
-
-def _accepted_tail(send: Callable[..., None], prefix: str, reply: str) -> None:
-    if reply.startswith(prefix) and (tail := reply[len(prefix) :]):
-        send("text", text=tail, accepted=True)
 
 
 def _as_read(history: list[Message]) -> list[Message]:

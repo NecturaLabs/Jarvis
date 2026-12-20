@@ -1,5 +1,6 @@
 //! Own all non-rendering state on one worker. Route interrupts independently
 //! so a blocked gateway read or local command cannot hold the terminal.
+mod followups;
 #[cfg(test)]
 mod slash_tests;
 use crate::{
@@ -24,6 +25,7 @@ use std::{
 
 #[derive(Clone, Default)]
 struct LiveSnapshot {
+    followups: followups::Followups,
     profile: Option<Profile>,
     session_id: String,
     title: String,
@@ -43,7 +45,10 @@ struct LiveSnapshot {
 impl LiveSnapshot {
     fn sync(&mut self, rt: &Runtime, wake_listening: bool, context: ContextEstimate) {
         self.profile = Some(rt.p.clone());
-        self.session_id = rt.conv.sid.clone();
+        if self.session_id != rt.conv.sid {
+            self.followups = followups::Followups::default();
+            self.session_id = rt.conv.sid.clone();
+        }
         self.title = field(&rt.conv.meta, "title").to_owned();
         self.selected = rt.selected.clone();
         self.gateway_server = rt.gateway.server().to_owned();
@@ -88,6 +93,24 @@ impl Drop for Terminal {
 
 impl Terminal {
     fn process(&mut self, rt: &mut Runtime, event: Value) {
+        let event = if event["type"] == "pending_ready" {
+            let Some(next) = self
+                .live
+                .lock()
+                .ok()
+                .and_then(|mut live| live.claim(&self.tx, false))
+            else {
+                return;
+            };
+            if !rt.active() || next["session_id"] != rt.conv.sid {
+                self.notice("Session changed. The pending request was not sent.");
+                return;
+            }
+            self.cancel.store(false, Ordering::Release);
+            next
+        } else {
+            event
+        };
         // The router can see Esc before this worker picks up the submission.
         // An interrupt carries its own replacement request.
         let kind = field(&event, "type");
@@ -101,16 +124,14 @@ impl Terminal {
     fn defer(&mut self, msg: Value) {
         match field(&msg, "type") {
             "exit" => self.stopping = true,
-            "recall" => {
-                if let Some(i) = self.pending.iter().rposition(|e| e["text"] == msg["text"]) {
-                    self.pending.remove(i);
+            "queue" | "steer" | "recall" | "queue_edit" | "send_now" | "interrupt_compact" => {
+                if let Ok(mut live) = self.live.lock()
+                    && live.route(&msg, &self.tx, &self.cancel)
+                {
+                    self.pending.push_back(json!({"type":"pending_ready"}));
                 }
             }
-            "interrupt" => {
-                self.pending.clear();
-                self.pending.push_front(msg);
-            }
-            "queue" if msg["front"] == true => self.pending.push_front(msg),
+            "interrupt" => self.pending.push_front(msg),
             "cancel" | "approval" | "choice" => {}
             _ => self.pending.push_back(msg),
         }
@@ -193,21 +214,23 @@ impl Interaction for Terminal {
         self.choose(true, &msg, &choices)
             .unwrap_or_else(|| "deny".into())
     }
+    fn settling(&mut self, active: bool) {
+        if let Ok(mut live) = self.live.lock() {
+            live.settling(active, &self.cancel);
+        }
+    }
     fn steer(&mut self) -> Vec<String> {
         while let Ok(event) = self.rx.try_recv() {
             self.defer(event);
         }
         let mut words = vec![];
-        self.pending.retain(|v| {
-            if v["type"] == "steer" {
-                words.push(field(v, "text").to_owned());
-                false
-            } else {
-                true
+        if let Ok(mut live) = self.live.lock() {
+            while let Some(item) = live.claim(&self.tx, true) {
+                let _ = self
+                    .tx
+                    .send(json!({"type":"accepted","id":item["id"],"text":item["text"]}));
+                words.push(field(&item, "text").to_owned());
             }
-        });
-        for word in &words {
-            self.emit(json!({"type":"accepted","text":word}));
         }
         words
     }
@@ -379,6 +402,17 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
                     router_exit.store(true, Ordering::Release);
                 }
                 signal.store(true, Ordering::Release);
+            }
+            if matches!(
+                kind,
+                "queue" | "steer" | "recall" | "queue_edit" | "send_now" | "interrupt_compact"
+            ) {
+                if let Ok(mut live) = router_live.lock()
+                    && live.route(&message, &router_tx, &signal)
+                {
+                    let _ = relay.send(json!({"type":"pending_ready"}));
+                }
+                continue;
             }
             if kind == "busy_slash" {
                 handle_busy_slash(
@@ -602,10 +636,26 @@ fn handle_busy_slash(
             let _ = tx.send(json!({"type":"status","title":title}));
             let _ = relay.send(json!({"type":"sync_state","key":"title","value":title}));
         }
+        "/compact" | "/new" | "/resume" | "/model" | "/clear" | "/mode" => {
+            let kind = if cmd == "/compact" {
+                "compact"
+            } else {
+                "command"
+            };
+            if let Ok(mut live) = live.lock()
+                && live.route(
+                    &json!({"type":"queue","kind":kind,"text":text}),
+                    tx,
+                    exiting,
+                )
+            {
+                let _ = relay.send(json!({"type":"pending_ready"}));
+            }
+        }
         "/wake" => {
             let lower = arg.to_ascii_lowercase();
             if matches!(lower.as_str(), "on" | "start" | "off" | "stop") {
-                let _ = relay.send(json!({"type":"queue","text":text}));
+                let _ = relay.send(json!({"type":"queue","kind":"command","text":text}));
                 send_notice(format!("Queued {text} for after this turn."));
             } else {
                 send_notice(format!(
@@ -727,7 +777,6 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         return Ok(());
     }
     let kind = field(&event, "type");
-    let spoken = kind == "spoken";
     let cancel = ui.cancel.clone();
     match kind {
         "verified_update" => {
@@ -803,9 +852,11 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             || (rt.active() && rt.vision && kind == "submit" && !text.starts_with(['/', '!'])),
         "Only attach media to a new message with a vision model."
     );
-    if !spoken && text.starts_with('/') {
+    let command = kind == "submit"
+        || (kind == "queue" && matches!(field(&event, "kind"), "compact" | "command"));
+    if command && text.starts_with('/') {
         if kind == "queue" {
-            ui.emit(json!({"type":"accepted","text":text}));
+            ui.emit(json!({"type":"accepted","id":event["id"],"text":text}));
         }
         slash(rt, ui, text)?;
         ui.emit(json!({"type":"status","busy":false}));
@@ -815,11 +866,11 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         return Ok(());
     }
     if matches!(kind, "spoken" | "queue" | "steer" | "interrupt") {
-        ui.emit(json!({"type":"accepted","text":text}));
+        ui.emit(json!({"type":"accepted","id":event["id"],"text":text}));
         ui.emit(json!({"type":"status","busy":true}));
     }
     let start = Instant::now();
-    let direct = !spoken && text.starts_with('!');
+    let direct = kind == "submit" && text.starts_with('!');
     let result = if direct {
         rt.direct_command(text, &cancel, ui)
     } else {
@@ -879,7 +930,7 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     }
     ui.send_status(rt, false, StatusUpdate::Background);
     #[cfg(feature = "voice")]
-    if let Err(e) = ui.voice.speak(rt, spoken, &reply, &cancel) {
+    if let Err(e) = ui.voice.speak(rt, kind == "spoken", &reply, &cancel) {
         ui.notice(format!("Voice: {e}"));
     }
     if field(&rt.conv.meta, "title").is_empty()
@@ -943,7 +994,9 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             ui.notice("Nothing to compact. The latest exchange stays intact.");
         }
         "/compact" => {
+            ui.emit(json!({"type":"progress","phase":"compacting"}));
             if rt.compact(arg, &cancel)? {
+                ui.emit(json!({"type":"compacted","summary":rt.conv.data["summary"]}));
                 ui.status(rt, false);
                 ui.notice("Earlier turns summarized.");
             } else {

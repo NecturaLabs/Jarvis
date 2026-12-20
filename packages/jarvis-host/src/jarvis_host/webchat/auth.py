@@ -438,8 +438,10 @@ class AuthStore:
 
     def session(self, token: str) -> Identity | None:
         """Check that this browser session is current and the account remains approved."""
-        if not token:
-            return None
+        return self.session_by_key(_digest(token)) if token else None
+
+    def session_by_key(self, key: str) -> Identity | None:
+        """Recheck a session without retaining its cookie."""
         now = _now()
         with self._open() as db:
             row = db.execute(
@@ -453,7 +455,7 @@ class AuthStore:
                 "JOIN email_account a ON a.principal = s.principal "
                 "JOIN approved_profile e ON e.profile = a.profile "
                 "WHERE s.token = ? AND s.expires > ?",
-                (_digest(token), now),
+                (key, now),
             ).fetchone()
             if row and now - int(row[5] or 0) >= LAST_SEEN_INTERVAL:
                 db.execute(

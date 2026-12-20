@@ -435,6 +435,9 @@ fn a_paused_stream_reports_activity_without_committing_words() -> Result<()> {
         assert_eq!(activity["type"], "progress");
         assert_eq!(activity["phase"], "generating");
         assert!(activity.get("text").is_none());
+        let observed = chat.events.try_recv()?;
+        assert_eq!(observed["estimated_tokens"], 2);
+        assert!(observed.get("text").is_none());
         let committed: Vec<_> = chat
             .events
             .try_iter()
@@ -1673,5 +1676,83 @@ fn scratch_persists_tool_output_and_keeps_tool_results_read_only() -> Result<()>
         &mut |_| "deny".into(),
     );
     assert_eq!(blocked["ok"], false, "{blocked}");
+    Ok(())
+}
+
+#[test]
+fn queue_controls_resolve_ids_and_never_consume_a_second_copy() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    let sid = chat.rt.conv.sid.clone();
+    for id in ["one", "two", "three"] {
+        chat.ui
+            .defer(json!({"type":"queue","id":id,"kind":"message","session_id":sid,"text":"same"}));
+    }
+    chat.ui
+        .defer(json!({"type":"recall","id":"two","session_id":sid}));
+    chat.ui
+        .defer(json!({"type":"queue_edit","id":"one","session_id":sid,"text":"edited"}));
+    chat.ui
+        .defer(json!({"type":"send_now","id":"three","session_id":sid}));
+    let events: Vec<_> = chat
+        .events
+        .try_iter()
+        .filter(|v| v["type"] == "pending")
+        .collect();
+    assert_eq!(events.len(), 6);
+    let view = &events.last().unwrap()["items"];
+    assert_eq!(view.as_array().unwrap().len(), 2);
+    assert_eq!(view[0]["id"], "three");
+    assert_eq!(view[1]["text"], "edited");
+    Ok(())
+}
+
+#[test]
+fn busy_compact_is_deferred_exactly_once() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    let (relay, rx) = mpsc::channel();
+    handle_busy_slash(
+        "/compact decisions",
+        &chat.ui.live,
+        &chat.ui.tx,
+        &relay,
+        &Arc::new(AtomicBool::new(false)),
+    );
+    assert_eq!(rx.try_recv()?["type"], "pending_ready");
+    assert!(rx.try_recv().is_err());
+    let pending = chat
+        .events
+        .try_iter()
+        .find(|v| v["type"] == "pending")
+        .unwrap();
+    assert_eq!(pending["items"][0]["kind"], "compact");
+    assert_eq!(pending["items"][0]["text"], "/compact decisions");
+    Ok(())
+}
+
+#[test]
+fn stale_priority_and_edit_never_cancel_or_change_another_chat() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.ui.status(&chat.rt, false);
+    chat.ui
+        .defer(json!({"type":"queue","id":"a","kind":"message","text":"/compact literal"}));
+    for event in [
+        json!({"type":"send_now","id":"a","session_id":"stale"}),
+        json!({"type":"queue_edit","id":"a","text":"changed","session_id":"stale"}),
+    ] {
+        chat.ui.defer(event);
+    }
+    assert!(!chat.ui.cancel.load(Ordering::Acquire));
+    let mut live = chat.ui.live.lock().unwrap();
+    let claimed = live.claim(&chat.ui.tx, false).unwrap();
+    assert_eq!(claimed["text"], "/compact literal");
+    assert_eq!(claimed["kind"], "message");
+    assert!(!live.route(
+        &json!({"type":"send_now","id":"a"}),
+        &chat.ui.tx,
+        &chat.ui.cancel
+    ));
+    assert!(!chat.ui.cancel.load(Ordering::Acquire));
     Ok(())
 }

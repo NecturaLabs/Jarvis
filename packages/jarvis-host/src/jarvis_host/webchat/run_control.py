@@ -22,7 +22,7 @@ from jarvis_host.webchat.chat import (
     transcript_folder,
 )
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, image_id
-from jarvis_host.webchat.queue import MAX_QUEUED, Queued, QueueFullError, QueueView
+from jarvis_host.webchat.queue import MAX_QUEUED, Queued, QueueFullError, QueueView, compact_text
 from jarvis_host.webchat.run_meta import MAX_INPUT
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN
 from jarvis_host.webchat.speech import audio_format, clip_id
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.runs import Run, Subscription
+    from jarvis_host.webchat.server import Site
     from jarvis_host.webchat.store import Chats
 
 _REFUSED = (ChatBusyError, ChatDrainingError, ChatStoppedError, sqlite3.Error, OSError)
@@ -153,6 +154,8 @@ def chat_detail(
         detail["context"] = context
     if run is not None:
         detail["running"] = run.info(chat=False)
+    if summary := history.memory_summary(key):
+        detail["compact_summary"] = summary.get("summary", "")
     detail["queue"] = queue
     return detail
 
@@ -302,6 +305,7 @@ def _start(
             item.text,
             request=request,
             session=item.session,
+            queue_kind=item.kind,
             alive=alive,
             web_owner=item.web_owner,
             speak=item.speak,
@@ -396,7 +400,14 @@ def _steer(service: ChatService, chats: Chats, body: dict[str, object], sender: 
     return {"steered": False, "chat": chat, "queue": view}, HTTPStatus.OK
 
 
-def _queued(words: str, body: dict[str, object], sender: Sender) -> Queued:
+def _queued(
+    words: str,
+    body: dict[str, object],
+    sender: Sender,
+    *,
+    kind: str = "message",
+    priority: bool = False,
+) -> Queued:
     """A message to wait, sent the way the page asks: speech, its format and thinking effort."""
     speak, effort = body.get("speak") is True, body.get("effort")
     return Queued(
@@ -406,15 +417,25 @@ def _queued(words: str, body: dict[str, object], sender: Sender) -> Queued:
         effort=effort if isinstance(effort, str) and effort in config.EFFORTS else "",
         web_owner=sender.web_owner,
         session=sender.session,
+        kind=kind,
+        priority=priority,
     )
 
 
-def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:
+def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:  # ruff: ignore[too-many-return-statements] - separate input and admission failures
     """Queue a message in a chat named by its ID, by its running request, or in a new chat.
 
     It goes last, or at index `at` (0-based, clamped to the queue's length) when the page puts
     back a message it removed.
     """
+    kind = body.get("kind", "message")
+    interrupt = body.get("interrupt") is True
+    if (
+        not isinstance(kind, str)
+        or kind not in {"message", "compact"}
+        or (interrupt and kind != "compact")
+    ):
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
     words, profile = _words(body), chats.file.parent.name
     if words is None:
         return {"error": WORDS}, HTTPStatus.BAD_REQUEST
@@ -428,13 +449,26 @@ def _add(service: ChatService, chats: Chats, body: dict[str, object], sender: Se
     at = body.get("at")
     if at is not None and (type(at) is not int or not 0 <= at <= MAX_AT):
         return {"error": INVALID}, HTTPStatus.BAD_REQUEST
+    if kind == "compact" and (not chat or not compact_text(words)):
+        return {"error": INVALID}, HTTPStatus.BAD_REQUEST
     chat = chat or uuid4().hex  # a new chat: its first message waits for a run elsewhere
+    active = service.run_of(profile, chat) if interrupt else None
+    if active and request and request != active.request:
+        return {"error": NO_RUN}, HTTPStatus.CONFLICT
     try:
-        service.queues.add(chats.file.parent, chat, _queued(words, body, sender), at=at)
+        service.queues.add(
+            chats.file.parent,
+            chat,
+            _queued(words, body, sender, kind=str(kind), priority=interrupt),
+            at=at,
+            front=interrupt,
+        )
     except QueueFullError:
         return {"error": FULL}, HTTPStatus.TOO_MANY_REQUESTS
     view = _tell(service, chats, chat)
-    started = start_next(service, chats, sender.alive)  # nothing ran by the time it came
+    if active is not None:
+        service.stop(profile, active.request, chat)
+    started = start_next(service, chats, sender.alive, prefer=chat if interrupt else "")
     return {
         "chat": chat,
         "queue": service.queues.view(chats.file.parent, chat) if started else view,
@@ -468,19 +502,22 @@ def _remove(service: ChatService, chats: Chats, body: dict[str, object], _sender
     return {"item": item.shown(), "queue": _tell(service, chats, named[0])}, HTTPStatus.OK
 
 
-def _send(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:
-    """Send a queued message now: steer it into the chat's run, or start it when none runs."""
+def _send(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:  # ruff: ignore[too-many-return-statements] - distinguish stale, busy and refused starts
+    """Prioritize one selected entry and settle this chat's active tools before dispatch."""
     if (named := _item(body)) is None:
         return {"error": INVALID}, HTTPStatus.BAD_REQUEST
     root, (chat, key) = chats.file.parent, named
     profile = root.name
+    if (active := service.run_of(profile, chat)) is not None:
+        if not service.queues.prioritize(root, chat, key):
+            return {"error": GONE}, HTTPStatus.NOT_FOUND
+        view = _tell(service, chats, chat)
+        interrupted = service.stop(profile, active.request, chat, settle=True)
+        if not interrupted:
+            start_next(service, chats, sender.alive, prefer=chat)
+        return {"interrupted": interrupted, "queue": view}, HTTPStatus.OK
     if (item := service.queues.remove(root, chat, key)) is None:
         return {"error": GONE}, HTTPStatus.NOT_FOUND
-    if service.run_of(profile, chat) is not None:
-        joined = service.steer(profile, "", item.text, chat)
-        if not joined:
-            _put_back(service, root, chat, item)
-        return {"steered": joined, "queue": _tell(service, chats, chat)}, HTTPStatus.OK
     if (other := service.run_of(profile)) is not None or service.holds(profile):
         _put_back(service, root, chat, item)
         busy = {"busy_chat": other.chat} if other is not None else {}
@@ -585,3 +622,13 @@ def delete_chats(
         if service.queues.drop(history.file.parent, key) and key not in deleted:
             deleted = [*deleted, key]
     return {"deleted": deleted}, HTTPStatus.OK
+
+
+def queue_refusal(site: Site, profile: str, key: str, owner: bool) -> str:  # ruff: ignore[boolean-annotated-positional-parameter] - dispatch callback
+    """Verify the issuing session and usage at dispatch."""
+    store = site.auth_store
+    if store is not None:
+        user = store.session_by_key(key) if key else None
+        if user is None or user.profile != profile or (owner and not user.owner):
+            return "Browser session changed. Send the message again from this session."
+    return site.usage_store().usage(profile).refusal(time.time(), clock_time=False) or ""

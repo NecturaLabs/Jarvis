@@ -20,6 +20,7 @@ use std::{
 pub trait Interaction {
     fn emit(&mut self, event: Value);
     fn approve(&mut self, request: Value) -> String;
+    fn settling(&mut self, _active: bool) {}
     fn steer(&mut self) -> Vec<String> {
         vec![]
     }
@@ -451,9 +452,11 @@ impl Runtime {
             self.receipts.push(public_receipt(&receipt));
             result
         } else {
+            ui.settling(true);
             let result = self
                 .local
                 .execute("run_command", &args, &[], cancel, &mut |q| ui.approve(q));
+            ui.settling(false);
             self.receipts
                 .push(public_receipt(local_receipt(&result, ui)));
             self.local
@@ -832,7 +835,10 @@ impl Runtime {
                     }
                     json!({"ok":true,"text":ANSWER_RECORDED})
                 } else {
-                    self.execute(name, &args, &mut state, cancel, ui)?
+                    ui.settling(true);
+                    let execution = self.execute(name, &args, &mut state, cancel, ui);
+                    ui.settling(false);
+                    execution?
                 };
                 if self.channel == "interactive" && self.vision && name.starts_with("preview_") {
                     screenshots.extend(
@@ -1222,6 +1228,7 @@ fn measured_completion(
     let mut first = None;
     let mut span = Duration::ZERO;
     let mut chars = 0;
+    let mut activity = 0usize;
     let mut next = Instant::now();
     ui.emit(json!({"type":"progress","phase":"generating"}));
     let response = gateway.complete(
@@ -1233,8 +1240,13 @@ fn measured_completion(
                 span = now.duration_since(*first.get_or_insert(now));
                 chars += text.chars().count();
             }
-            if now >= next && !cancel.load(Ordering::Acquire) {
-                ui.emit(json!({"type":"progress","phase":"generating","observed":true}));
+            let count = |value:&Value| value.as_str().map_or(0, |s| s.chars().count());
+            activity += count(&delta["content"]) + count(&delta["reasoning_content"]);
+            for call in delta["tool_calls"].as_array().into_iter().flatten() {
+                activity += count(&call["function"]["name"]) + count(&call["function"]["arguments"]);
+            }
+            if activity > 0 && now >= next && !cancel.load(Ordering::Acquire) {
+                ui.emit(json!({"type":"progress","phase":"generating","observed":true,"estimated_tokens":activity.div_ceil(4)}));
                 next = now + Duration::from_millis(200);
             }
         },

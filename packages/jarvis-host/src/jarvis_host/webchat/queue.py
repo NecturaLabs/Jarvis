@@ -54,9 +54,16 @@ class Queued:
     web_owner: bool = False
     session: str = ""  # the browser session that queued it: never written to disk
 
+    kind: str = "message"
+    priority: bool = False
+
     def shown(self) -> dict[str, str]:
         """What a page is told of it."""
-        return {"id": self.id, "text": self.text}
+        return {
+            "id": self.id,
+            "text": self.text,
+            **({"kind": "compact"} if self.kind == "compact" else {}),
+        }
 
 
 @dataclass(slots=True)
@@ -120,7 +127,9 @@ class Queues:
             if found.held and not found.items and at is None and not front:
                 found.held = False  # a new message, not one put back where the pause left it
             if front:
-                found.items.insert(0, item)
+                found.items.insert(
+                    int(bool(found.items and found.items[0].priority and not item.priority)), item
+                )
             elif at is None:
                 found.items.append(item)
             else:
@@ -144,7 +153,23 @@ class Queues:
             found = self._chats(root).get(chat)
             for n, item in enumerate(found.items if found else []):
                 if item.id == key and found is not None:
+                    if item.kind == "compact" and not compact_text(text):
+                        return False
                     found.items[n] = replace(item, text=text)
+                    self._save(root)
+                    return True
+            return False
+
+    def prioritize(self, root: Path, chat: str, key: str) -> bool:
+        """Move one entry without a remove/reinsert race against dispatch."""
+        with self._lock:
+            found = self._chats(root).get(chat)
+            if found is None:
+                return False
+            for index, item in enumerate(found.items):
+                if item.id == key:
+                    found.items.pop(index)
+                    found.items.insert(0, replace(item, priority=True))
                     self._save(root)
                     return True
             return False
@@ -297,6 +322,11 @@ def _chat_key(chat: object) -> bool:
         return False
 
 
+def compact_text(words: str) -> bool:
+    """Validate the syntax of an explicitly typed command."""
+    return words.split(maxsplit=1)[:1] == ["/compact"]
+
+
 def _item(raw: object) -> Queued | None:
     if not isinstance(raw, dict):
         return None
@@ -304,9 +334,31 @@ def _item(raw: object) -> Queued | None:
     flags = [raw.get(name) for name in ("speak", "opus", "web_owner")]
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_WORDS:
         return None
-    if not _chat_key(key) or type(at) is not int or effort not in {"", *config.EFFORTS}:
+    if (
+        not _chat_key(key)
+        or type(at) is not int
+        or not isinstance(effort, str)
+        or effort not in {"", *config.EFFORTS}
+    ):
         return None
     if not all(isinstance(flag, bool) for flag in flags):
         return None
     speak, opus, web_owner = (bool(flag) for flag in flags)
-    return Queued(text, str(key), at, speak, opus, str(effort), web_owner)
+    kind = raw.get("kind", "message")
+    if (
+        not isinstance(kind, str)
+        or kind not in {"message", "compact"}
+        or (kind == "compact" and not compact_text(text))
+    ):
+        return None
+    return Queued(
+        text,
+        str(key),
+        at,
+        speak,
+        opus,
+        str(effort),
+        web_owner,
+        kind=str(kind),
+        priority=raw.get("priority") is True,
+    )

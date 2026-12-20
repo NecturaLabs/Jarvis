@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Send now prioritizes one queued message. Stop advances the queue after cancellation.
+  You can queue a focused compaction or interrupt the current turn to compact first.
+  A late summary cannot overwrite a changed Web chat.
+
 - The terminal and Web show activity while Jarvis checks the answer. A tool call or
   correction can no longer leave a draft in Web speech, saved partial replies or replay.
 

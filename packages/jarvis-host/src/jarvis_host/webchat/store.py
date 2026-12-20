@@ -830,19 +830,25 @@ def turn_seqs(chats: Chats, key: str) -> list[int]:
         ]
 
 
-def save_compaction(
+def save_compaction(  # ruff: ignore[too-many-parameters] - exact history revision plus the new summary
     chats: Chats,
     key: str,
     upto_seq: int,
     summary: dict[str, Any],
     *,
     context: object = None,
+    expected: list[int] | None = None,
 ) -> bool:
     """Persist a manual `/compact` boundary pinned by `upto_seq` without deleting visible turns."""
     cleaned = clean_summary({**summary, "folded": 1})
     if cleaned is None or cleaned.get("clear") or upto_seq <= 0:
         return False
     with chats._open() as db:  # ruff: ignore[private-member-access] - store module helper
+        db.execute("BEGIN IMMEDIATE")
+        if expected is not None and expected != [
+            row[0] for row in db.execute("SELECT seq FROM turn WHERE chat = ? ORDER BY seq", (key,))
+        ]:
+            return False
         exists = db.execute(
             "SELECT 1 FROM turn WHERE chat = ? AND seq = ?", (key, upto_seq)
         ).fetchone()

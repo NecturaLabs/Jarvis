@@ -46,9 +46,11 @@ Enter steers the current turn by default. Pick **Enter while working** in
 Once the answer starts appearing, new steers go to the front of the queue.
 Press Up in an empty prompt to edit a pending message.
 
-Ctrl+Enter interrupts the turn and sends pending messages and your draft together.
+Ctrl+Enter prioritizes one message. The others remain separate.
+A queued `/compact [focus]` runs after the current turn. Interrupt and compact
+stops the turn first. Jarvis waits for active tools to settle before moving on.
 Use Ctrl+X then Ctrl+S if your terminal sends plain Enter for Ctrl+Enter.
-Commands and attachments stay in the draft until the regular prompt returns.
+Direct shell input and attachments require an idle prompt.
 The queue lasts for this session. Esc or Ctrl+C interrupts the current turn.
 Check for changes before retrying an interrupted command.
 

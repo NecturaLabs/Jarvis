@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from jarvis.model import Delta
     from jarvis.pictures import Picture
+    from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.speech import StreamSpeaker
     from jarvis_host.webchat.store import Message
     from jarvis_host.webchat.web_state import WebTurn
@@ -212,3 +213,41 @@ def preview_messages(
     )
     items.append({"role": "user", "content": user_content})
     return items
+
+
+def preview_reply(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] - preview generation with optional images
+    service: ChatService,
+    history: list[Message],
+    words: str,
+    cancelled: Callable[[], bool],
+    send: Callable[..., None],
+    stats: dict[str, object],
+    *,
+    persona: str,
+    pictures: Sequence[Picture] = (),
+    speaker: StreamSpeaker | None = None,
+    effort: str = "",
+    web_turn: WebTurn | None = None,
+) -> object:
+    """Run the tool-free call and filter its final text before transcript storage."""
+    status = service.model_status()
+    prompt = preview_prompt(persona, status.name)
+    thinking = preview_thinking(effort)
+    result = service.model.chat(
+        preview_messages(history, words, prompt, pictures),
+        [],
+        on_delta=preview_delta(send, web_turn, speaker),
+        max_tokens=1024,
+        timeout_s=90,
+        cancelled=cancelled,
+        thinking=thinking,
+    )
+    stats.update(preview_stats(result, status.context, len(history) // 2 + 1))
+    answer = result.get("content")
+    return visible_answer(answer) if isinstance(answer, str) else answer
+
+
+def accepted_tail(send: Callable[..., None], prefix: str, reply: str) -> None:
+    """Publish only the suffix that a tool-free stream did not already commit."""
+    if reply.startswith(prefix) and (tail := reply[len(prefix) :]):
+        send("text", text=tail, accepted=True)

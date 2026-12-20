@@ -20,6 +20,7 @@ from jarvis_host.webchat.chat import (
     ChatElsewhereError,
     ChatStoppedError,
 )
+from jarvis_host.webchat.preview import visible_answer
 from jarvis_host.webchat.runs import ProfileLease, runs_folder
 from jarvis_host.webchat.store import chat_id, save_compaction, turn_seqs
 from jarvis_host.webchat.turn_memory import remembered_turn
@@ -28,7 +29,7 @@ from jarvis_host.webchat.usage import Spent
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis_host.webchat.chat import ChatService
+    from jarvis_host.webchat.chat import ChatService, _Job, _Request
     from jarvis_host.webchat.server import Site
     from jarvis_host.webchat.store import Chats, Message
 
@@ -65,6 +66,7 @@ class _Plan:
     messages: list[Message]
     prior: dict[str, Any] | None
     upto_seq: int
+    seqs: list[int]
     fold_count: int
     formatted: list[str]
     kept_tokens: int
@@ -171,7 +173,7 @@ def _summarize_chunk(
             cancelled=cancelled,
         )
         spent[0] += Spent.from_usage(message.get("usage"))
-        text = message_text(message).strip()
+        text = visible_answer(message_text(message)).strip()
         if message.get("finish_reason") == "length":
             continue
         if text:
@@ -259,6 +261,7 @@ def _plan_compaction(
         focus=focus,
         messages=messages,
         prior=prior,
+        seqs=seqs,
         upto_seq=active_seqs[len(fold_pairs) - 1],
         fold_count=len(fold_pairs),
         formatted=formatted,
@@ -297,12 +300,15 @@ def _commit_compaction(
         "private": True,
         **_extract_rehydration(planned.messages, planned.prior),
     }
-    if not save_compaction(history, planned.key, planned.upto_seq, payload, context=context):
+    if not save_compaction(
+        history, planned.key, planned.upto_seq, payload, context=context, expected=planned.seqs
+    ):
         return {
             "error": "Chat changed before compaction could be saved. History is unchanged.",
         }, HTTPStatus.CONFLICT
     return {
         "compacted": True,
+        "summary": summary,
         "folded": planned.fold_count,
         "before": before_tokens,
         "after": after_tokens,
@@ -388,11 +394,7 @@ def compact_chat(
 
     try:
         with service.seated(ticket, waiting=lambda _place: cancelled()):
-            planned = _plan_compaction(history, key, focus)
-            if not isinstance(planned, _Plan):
-                return planned
-            summary = _summarize_web(service, planned, cancelled, spent)
-            return _commit_compaction(service, history, planned, summary)
+            return compact_seated(service, history, key, focus, cancelled, spent)
     except ChatStoppedError:
         return {"error": "Compaction was cancelled."}, HTTPStatus.CONFLICT
     except ModelError, ModelCancelledError:
@@ -403,3 +405,67 @@ def compact_chat(
         lease.release()
         if service.on_spent is not None and (spent[0].prompt or spent[0].completion):
             service.on_spent(profile, spent[0])
+
+
+def compact_seated(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] - the caller owns the model seat and token counter
+    service: ChatService,
+    history: Chats,
+    key: str,
+    focus: str,
+    cancelled: Callable[[], bool],
+    spent: list[Spent],
+) -> tuple[dict[str, object], HTTPStatus]:
+    """Use the caller's existing profile lease and model seat.
+
+    Raises:
+        ChatStoppedError: Authority was lost or the caller stopped before saving.
+    """
+    planned = _plan_compaction(history, key, _clean_focus(focus))
+    if not isinstance(planned, _Plan):
+        return planned
+    summary = _summarize_web(service, planned, cancelled, spent)
+    if cancelled():
+        raise ChatStoppedError
+    return _commit_compaction(service, history, planned, summary)
+
+
+def compact_run(
+    service: ChatService, job: _Job, request: _Request, cancelled: Callable[[], bool]
+) -> None:
+    """Compact a queued command without readmitting it or adding an exchange.
+
+    Raises:
+        ChatStoppedError: The caller stopped before the summary was saved.
+    """
+    run = job.run
+    run.emit("started", kind="compact", id=run.chat, title=run.title)
+    run.emit("progress", phase="compacting")
+    spent = [Spent()]
+    try:
+        if request.key is None:
+            result: dict[str, object] = {
+                "compacted": False,
+                "reason": "Nothing to compact yet.",
+            }
+        else:
+            result, _ = compact_seated(
+                service,
+                request.chats,
+                run.chat,
+                request.words.removeprefix("/compact"),
+                cancelled,
+                spent,
+            )
+    except ModelError, ModelCancelledError:
+        if cancelled():
+            raise ChatStoppedError from None
+        result = {"error": "Compaction failed. History is unchanged."}
+    finally:
+        if service.on_spent is not None and (spent[0].prompt or spent[0].completion):
+            service.on_spent(run.profile, spent[0])
+    service._end(job.ticket)  # ruff: ignore[private-member-access] - finish the admitted run
+    if "error" in result:
+        run.emit("error", **result)
+    else:
+        run.emit("compacted", **result)
+        run.emit("done", kind="compact", text="", **result)

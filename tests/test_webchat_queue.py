@@ -306,16 +306,22 @@ def test_a_steer_the_request_cannot_take_waits_first_in_its_chats_queue(
     assert _texts(refused.json()["queue"]) == ["One too many.", "Queued."]
 
 
-def test_send_now_steers_a_queued_message_into_the_running_reply(
+def test_send_now_stops_then_runs_only_the_selected_message_first(
     site: tuple[ChatService, _Worker, str],
 ) -> None:
     _service, worker, origin = site
     chat = _start(origin, "Long.", "a" * 32)
     _until(worker.running.is_set)
+    _post(origin, "/api/queue/add", {"chat": chat, "message": "Later."})
     added = _post(origin, "/api/queue/add", {"chat": chat, "message": "Now."}).json()
-    key = added["queue"]["items"][0]["id"]
+    key = added["queue"]["items"][1]["id"]
     sent = _post(origin, "/api/queue/send", {"chat": chat, "id": key})
-    assert sent.json() == {"steered": True, "queue": {"items": [], "held": False}}
+    assert sent.json()["interrupted"] is True
+    _until(lambda: len(worker.words) == 2)
+    assert worker.words == ["Long.", "Now."]
+    assert _texts(_chat(origin, chat)["queue"]) == ["Later."]
+    worker.gate("Now.").set()
+    _until(lambda: worker.words[-1] == "Later.")
 
 
 def test_a_queued_message_can_be_edited_or_removed_and_the_queue_is_bounded(
@@ -846,3 +852,79 @@ def test_first_reply_and_simultaneous_readers_initialize_chat_once(
     assert saved
     assert saved[1][-1]["content"] == "Answer"
     assert len(initializations) == 1
+
+
+def test_interrupt_compact_uses_lease_once_before_other_messages(
+    tmp_path: Path, site: tuple[ChatService, _Worker, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, worker, origin = site
+    chats = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
+    chat = "d" * 32
+    chats.add(chat, "Title", "Early " * 800, "Response", 1)
+    chats.add(chat, "Title", "Latest", "Still here", 2)
+    calls: list[str] = []
+
+    def summary(
+        _model: object, messages: list[dict[str, str]], *_args: object, **_kw: object
+    ) -> dict[str, str]:
+        assert service.holds("local")
+        calls.append(messages[1]["content"])
+        return {"content": "Checked summary."}
+
+    monkeypatch.setattr(StrataModel, "chat", summary)
+    _start(origin, "First", "a" * 32, chat)
+    _until(worker.running.is_set)
+    _post(origin, "/api/queue/add", {"chat": chat, "message": "/compact literal"})
+    result = _post(
+        origin,
+        "/api/queue/add",
+        {
+            "chat": chat,
+            "kind": "compact",
+            "message": "/compact decisions",
+            "interrupt": True,
+        },
+    )
+    assert result.status_code == 200
+    assert result.json()["queue"]["items"][0]["kind"] == "compact"
+    _until(lambda: len(worker.words) == 2)
+    assert len(calls) == 1
+    assert "decisions" in calls[0]
+    assert worker.words == ["First", "/compact literal"]
+    assert _chat(origin, chat)["compact_summary"] == "Checked summary."
+
+
+def test_compact_command_does_not_change_type_on_edit_or_restart(tmp_path: Path) -> None:
+    root, chat = tmp_path / "profiles" / "mine", "a" * 32
+    queues = Queues()
+    item = Queued("/compact literal")
+    queues.add(root, chat, item)
+    file = queue_file(root)
+    data = json.loads(file.read_text())
+    data["chats"][chat]["items"][0]["kind"] = "compact"
+    file.write_text(json.dumps(data))
+    again = Queues()
+    assert not again.edit(root, chat, item.id, "ordinary text")
+    assert again.edit(root, chat, item.id, "/compact changes")
+    assert Queues().view(root, chat)["items"][0]["kind"] == "compact"
+
+
+def test_late_compaction_cannot_overwrite_a_new_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jarvis_host.webchat.compact import compact_chat  # ruff: ignore[import-outside-top-level]
+
+    chat = "d" * 32
+    chats = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
+    chats.add(chat, "Title", "Earlier " * 800, "Response", 1)
+    chats.add(chat, "Title", "Latest", "Still here", 2)
+    service = ChatService(_model())
+
+    def summary(*_args: object, **_kw: object) -> dict[str, str]:
+        chats.add(chat, "Title", "New", "Revision", 3)
+        return {"content": "Out of date."}
+
+    monkeypatch.setattr(StrataModel, "chat", summary)
+    _, status = compact_chat(service, chats, "local", {"chat": chat})
+    assert status == 409
+    assert chats.memory_summary(chat) is None

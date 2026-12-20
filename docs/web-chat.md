@@ -551,7 +551,10 @@ first again, until **Send now** or a new message there. Nothing starts after a s
 profile or a restart. Signing out drops what that browser session queued, the words its runs never
 read, and messages kept over a restart, which records no session; revoking a profile deletes its
 queue file. A page following a chat whose queue is about to send waits up to five seconds for that
-run. Deleting a chat deletes its queue.
+run. Deleting a chat deletes its queue. A queued command has `kind: "compact"`.
+Entries without a kind are messages, including text beginning with a slash.
+The server rechecks the account limit and the original browser session before dispatch.
+After a restart, resend entries whose browser session can no longer be verified.
 
 The meter and the plan reach the page as events while the run works: `context` (`used`, `window`,
 `estimated`) after every model call and, as an estimate, after every tool result; `compacted`
@@ -728,8 +731,13 @@ been shown yet (Jarvis thinking, or writing a tool call), and once the answer's 
 the answer is finished and your words are sent next, first in the queue.
 **Queue** (Ctrl+Enter, or ⌘+Enter on a Mac) holds a message until the reply's text is done;
 queued messages are sent one at a time, in order, and with **Speak replies** on each one's reply is
-heard after the reply before it, not over it. Each queued message can be sent at once (**Steer now** while a reply runs, **Send
-now** otherwise), edited or removed, and ↑ in an empty box edits the last one. Steered words wait first in the
+heard after the reply before it, not over it. Use **Send now** to put one message first and interrupt generation.
+An active tool settles before the message starts. You can edit or remove other
+entries until dispatch. ↑ in an empty box edits the last one.
+A queued `/compact [focus]` is a command. **Interrupt and compact** stops this turn
+and runs the command before other messages. If compaction fails, the history stays intact.
+Web runs shell commands in the foreground. Even a read-only local shell sees a live
+mount and shares the lifetime of its turn. Steered words wait first in the
 queue if the reply ended before it read them, or if the server could not hand them to it. Words
 steered when no reply runs are sent as a new message, or, while the page still waits for its reply
 to end, go back to the box with `Jarvis is finishing its reply. Your message is back in the box.` A command (`/new`, `/theme`) typed
