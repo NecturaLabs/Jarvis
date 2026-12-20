@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Standalone `jarvis update` now explains how to reinstall the client from Jarvis Web.
+
 - The native CLI starts device sign-in on the first interactive launch when a gateway is configured.
   Piped commands and editor sessions never start sign-in.
 - Sandboxed Jarvis Web accounts can host workspace folders as public or private links

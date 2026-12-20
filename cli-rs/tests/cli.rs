@@ -215,3 +215,16 @@ fn subcommand_parsers_do_not_inherit_unknown_conflicts() {
         assert!(result["output"].is_string(), "{cmd}");
     }
 }
+
+#[test]
+fn standalone_updates_use_the_install_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let response = run(tmp.path(), &["update"], 0);
+    assert_eq!(response["updated"], false);
+    assert!(
+        response["instruction"]
+            .as_str()
+            .unwrap()
+            .contains("rerun the install command")
+    );
+}

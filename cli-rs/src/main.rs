@@ -450,11 +450,14 @@ fn dispatch(mut args: Args, agent: bool) -> Result<Reply> {
                 json!({"updated":update.updated,"build":update.build}),
             ))
         }
-        Action::Update => Ok(Reply::fields(
-            0,
-            "Use a managed installation for updates.",
-            json!({"updated":false,"instruction":"For automatic updates, install Jarvis from CLI & ACP on Jarvis Web."}),
-        )),
+        Action::Update => {
+            let instruction = "To update, close Jarvis and rerun the install command from CLI & ACP on Jarvis Web.";
+            Ok(Reply::fields(
+                0,
+                instruction,
+                json!({"updated":false,"instruction":instruction}),
+            ))
+        }
         #[cfg(feature = "voice")]
         Action::Listen { no_speak } => audio::listen(p, &args, no_speak, &cancel),
         #[cfg(not(feature = "voice"))]

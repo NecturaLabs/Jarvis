@@ -1,8 +1,8 @@
 # Native Jarvis client
 
-This development build installs alongside the Python CLI. Keep using
-`jarvis` for normal work. The [design decision](../docs/adr/0065-native-client.md)
-explains what needs verification before the switch.
+Jarvis Web installs the standalone client as `jarvis`. Run it to sign in and
+open a chat. Use `jarvis acp` in your editor. The development binary keeps
+the name `jarvis-rs` so it can run alongside an installed copy.
 
 From this directory, run `cargo test --locked` and `cargo build --release --locked`.
 Run `target/release/jarvis-rs --agent server` to inspect the gateway for
