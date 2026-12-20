@@ -1108,12 +1108,13 @@ export function ChatView({
               />
 
               {isMobileLayout && (
-                <button type="button" className="draft-effort min-w-0 items-center gap-1 px-1 text-sm hover:bg-hover"
+                <button type="button" className="draft-effort min-w-0 items-center"
                   aria-haspopup="dialog" aria-label={`Thinking effort ${EFFORT_LABELS[effort]}, open Chat options`}
                   onClick={onOpenMobileOptions}>
-                  <EffortGlyph level={effort} />
-                  <span className="truncate">{EFFORT_LABELS[effort]}</span>
-                  <span className="text-muted-foreground">{effort === "none" ? "" : "effort"}</span>
+                  <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border-strong bg-subtle px-3 py-1.5 text-[0.8125rem] font-medium text-muted-foreground">
+                    <EffortGlyph level={effort} />
+                    <span className="truncate">{EFFORT_LABELS[effort]}</span>
+                  </span>
                 </button>
               )}
               <div className="composer-tools ms-auto flex shrink-0 items-center gap-1 empty:hidden">
@@ -1223,19 +1224,7 @@ export function ChatView({
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
           <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-center gap-5 px-3.5 py-4">
-            <div className="flex flex-col items-center gap-2 text-center">
-              <HomeGreeting key={chatViewKey} name={profile.name} />
-              <img
-                src="/mark.svg"
-                alt=""
-                width={36}
-                height={36}
-                className="empty-chat-mark block shrink-0 rounded-xl"
-              />
-              <h2 className="font-display text-[1.4rem] font-semibold tracking-[-0.025em] text-foreground">
-                How can I help?
-              </h2>
-            </div>
+            <HomeGreeting name={profile.name} />
             {homePanels}
           </div>
         </div>
@@ -1251,19 +1240,7 @@ export function ChatView({
         {/* The heading is anchored from the top, not centred with what is under it: the notice and the
             queue that appear above the box grow downwards and never move it. */}
         <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-start gap-4 px-3 pb-6 pt-[clamp(1.5rem,13dvh,12rem)] md:px-6 md:pb-[10dvh]">
-          <div className="flex max-w-xl flex-col items-center gap-2.5 text-center sm:gap-3.5">
-            <HomeGreeting key={chatViewKey} name={profile.name} />
-            <img
-              src="/mark.svg"
-              alt=""
-              width={48}
-              height={48}
-              className="empty-chat-mark block shrink-0 max-[480px]:hidden"
-            />
-            <h2 className="font-display text-2xl font-semibold tracking-[-0.03em] text-foreground sm:text-3xl">
-              How can I help?
-            </h2>
-          </div>
+          <HomeGreeting name={profile.name} />
           {composerSection}
           {homePanels}
         </div>

@@ -693,7 +693,7 @@ The signed-in profile determines how replies address the user; it does not chang
 
 ## Following a reply
 
-A new chat opens with a greeting. On taller screens, you can resume a recent chat
+A new chat greets you according to the local time on your device. On taller screens, you can resume a recent chat
 or open a shortcut. The shortcuts depend on the features available to your profile.
 
 Sending a prompt moves the conversation to the newest message and follows the reply as it grows.

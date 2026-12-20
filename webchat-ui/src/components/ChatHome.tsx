@@ -1,18 +1,21 @@
-import * as React from "react";
+import { useVisibleClock } from "@/lib/refreshable";
 import { Accessibility, ArrowUpRight, ChevronRight, FileStack, Gauge, MessageSquare, Settings2 } from "lucide-react";
 import type { ChatListItem } from "@/types";
 
-export function greeting(name: string | null, hour: number, random: number) {
+export function greeting(name: string | null, hour: number) {
   const first = name?.trim().split(/\s+/)[0];
   const personal = first && /^[\p{L}\p{M}'’-]{1,24}$/u.test(first) ? `, ${first}` : "";
   const time = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
-  const greetings = [`Good ${time}`, "Good to see you", "Welcome back", "Glad you’re here"];
-  return `${greetings[Math.floor(random * greetings.length)]}${personal}.`;
+  return `Good ${time}${personal}.`;
 }
 
 export function HomeGreeting({ name }: { name: string | null }) {
-  const [message] = React.useState(() => greeting(name, new Date().getHours(), Math.random()));
-  return <p dir="auto" className="home-greeting text-base font-medium text-muted-foreground">{message}</p>;
+  const now = useVisibleClock();
+  return (
+    <h2 dir="auto" className="max-w-xl text-center font-display text-[1.4rem] font-semibold tracking-[-0.025em] wrap-anywhere md:text-3xl">
+      {greeting(name, new Date(now * 1000).getHours())}
+    </h2>
+  );
 }
 
 export interface HomeProps {

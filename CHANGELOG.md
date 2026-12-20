@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- New Web chats open with one greeting based on local time. On phones, the bars
+  and effort level share one button below a longer draft.
+
 - Web replies show the completion time and measured tokens per second when available.
   Longer drafts on phones show the thinking effort icon beside the level.
 
