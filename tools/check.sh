@@ -39,6 +39,10 @@ workflows() {
   actionlint -shellcheck="${shellcheck}"
 }
 
+native_inventory() (
+  cd cli-rs && uv run --no-sync python -B -m parity.coverage_map
+)
+
 webchat_ui() {
   bun run --cwd webchat-ui check \
     && (cd webchat-ui && bun test) \
@@ -79,7 +83,7 @@ step "licence information (REUSE)" uv run reuse lint
 step "dependency licences and sources" uv run python tools/check_licences.py
 step "docs" uv run python tools/check_docs.py
 step "no private details" uv run python tools/check_private.py
-step "user package isolation" uv run python tools/check_user_package.py
+step "native test inventory" native_inventory
 
 if getent hosts pypi.org >/dev/null 2>&1; then
   step "known vulnerabilities" audit

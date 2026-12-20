@@ -6,7 +6,7 @@ connects to the gateway for model calls, public web research, Spotify and speech
 `jarvisctl`, the voice service, direct Strata access and web account administration.
 Only the public voice activity detector runs on clients. Wake models stay on the host.
 
-The [native client](adr/0065-native-client.md) is under development alongside the Python CLI.
+Jarvis Web offers the [native client](adr/0065-native-client.md). The host still imports shared Python code.
 
 Living design document: update it in place when the design changes. Drafted 2026-11-20 and reviewed by
 Codex (gpt-6.1-sol) as co-author; decisions with lasting consequences are also recorded in `docs/adr/`.
@@ -23,7 +23,7 @@ through the existing sandboxed `run_command` operation.
 
 | Phase | Status | Built, and where it differs from the text below |
 |---|---|---|
-| 0. Project setup | Built | The uv workspace builds the client and host separately. CI checks the client wheel for host code, dependencies and model weights. |
+| 0. Project setup | Built | The uv workspace separates shared Python code from the host. The native workflow checks six Rust targets. |
 | 1. Strata | Mostly built | `jarvisctl setup` writes the Strata profile, from the model's own Strata run config (`strata.run_config`, since 2026-11-23; nothing model-specific in Jarvis), and `jarvis-strata.service` (lazy load, idle unload, `MemoryHigh`/`MemoryMax`, `CPUWeight`, a start limit, sandboxing options, 127.0.0.1, API key). Defaults differ from the sketch: `expert_vram_gib` 1.0, no `--mmap-experts` flag, `idle_unload_s` 86400 (24 hours, so the model stays loaded; 300 until 2026-11-22), `memory_max` 40G, context 49,152. The repository records the [router benchmark baseline](evals/baseline.json) and has a relative eval gate; the absolute model qualification target remains open (#17). A start, restart, mode switch or load that would leave less than `strata.min_free_ram_mib` (4 GiB) of `MemAvailable` after the model file is read into RAM is refused ([ADR 0029](adr/0029-refuse-a-load-that-does-not-fit.md), `ramguard.py`). `jarvisctl run` loads the model at start (owner decision 2026-11-21: keep it loaded). |
 | 2. Ears | Mostly built | `pw-record` capture, the LiveKit wake word, Silero VAD and the state machine (IDLE, CAPTURE, TRANSCRIBE, THINK, SPEAK, FOLLOW_UP; CONFIRM went with [ADR 0041](adr/0041-nothing-asks-before-an-action.md)). Transcription is **path B** (`voxtype transcribe`, with Jarvis's own `-c` settings); path A (the daemon contract) is not built, and neither is volume lowering over MPRIS. |
 | 3. Boundaries, setup and voice | Partly built | Built: versioned config with migrations from schema 1 through schema 4, the policy engine and its decision table (run or deny; nothing asks before an action since 2026-12-02, [ADR 0041](adr/0041-nothing-asks-before-an-action.md)), provenance, the audit log, the agent loop, Kokoro and Piper voices, and optional local RVC conversion for spoken output. Not built: the Textual wizard (`jarvisctl setup` takes flags instead), quiet hours. The `confirm` and `strong` classes, spoken confirmation and the confirm key were removed by ADR 0041. |

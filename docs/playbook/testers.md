@@ -84,18 +84,18 @@ editor. A second installation must preserve the selected gateway and sign-in.
   separate from `access.sqlite3` and Jarvis web chat approval.
 - Shared HTML artifacts render only inside a sandboxed `<iframe sandbox="" srcdoc="...">`.
 
-## Check the tester package
+## Check the native client
 
-Run the three **Tester CLI** jobs before publishing. Each installs the wheel into a fresh Python 3.14
-environment and checks it with `tools/check_user_package.py`. Running the checks in the owner environment
-alone can hide missing distribution metadata or dependencies. The wheel tests need both `pytest` and
-`pytest-timeout` at the versions pinned in `pyproject.toml`.
+The **Native client** workflow runs the [verification script](../../cli-rs/verify.sh) independently
+on x64 and ARM64 runners for Linux, macOS and Windows. Open the job for the affected target.
+Each job signs its manifests with a temporary key. GitHub keeps the test archives and manifests for seven days.
+Keep the archives out of the public installer.
 
 ## Verify the editor client
 
 Run `uv run pytest -q -m "not local" tests/test_client_acp.py`. The pipe test
 uses the installed interpreter with an isolated home and an offline gateway.
-Check both `acp` and `acp --coding` in a fresh wheel environment. Keep stdin open
+For the native client, start `jarvis acp` in a disposable profile. Keep stdin open
 until the prompt response arrives. EOF cancels work, including pending approvals.
 Compare effort names at the client boundary before the gateway maps them to
 the served template. To check the mapping, run
@@ -104,7 +104,8 @@ the served template. To check the mapping, run
 ## Publish a CLI build
 
 The **Web client binaries** workflow builds the native client on each supported
-platform. Download all six `web-*` artifacts from the same checked commit with
+platform. Run it manually to rebuild a branch or tag.
+Download all six `web-*` artifacts from the same checked commit with
 `gh run download <run> --pattern 'web-*' --dir <folder>`. Put the six executables
 in one directory. Record their SHA-256 digests by target in
 the installer templates’ `sha256.json` file and the corresponding source commit in the installer

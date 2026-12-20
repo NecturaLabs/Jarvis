@@ -1,6 +1,7 @@
 name: Web client binaries
 
 on:
+  workflow_dispatch:
   push:
     branches: ["bugfix/**", "feature/**", "build/**"]
     paths: ["cli-rs/**", ".github/workflows/web-client.yml"]

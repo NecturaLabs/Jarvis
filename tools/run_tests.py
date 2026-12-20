@@ -34,7 +34,10 @@ OK_EXITS = frozenset({0, PYTEST_EMPTY_EXIT})
 MAX_SAFE_TMP_LEN = 32
 # Heavy suites whose runtime per byte exceeds average; weighting keeps shards balanced.
 HEAVY_WEIGHTS = {
-    "tests/test_chat.py": 8,
+    "tests/test_product_rules.py": 8,
+    "tests/test_guards.py": 3,
+    "tests/test_control.py": 4,
+    "tests/test_tester_build.py": 4,
     "tests/test_cli.py": 3,
     "tests/test_webchat_service.py": 3,
     "tests/test_voice_first_audio_tool.py": 3,
@@ -64,7 +67,10 @@ def _shard_files(root: Path, files: Sequence[Path], workers: int) -> list[list[P
     buckets: list[list[Path]] = [[] for _ in range(count)]
     loads = [0] * count
     sized = sorted(
-        ((p, (root / p).stat().st_size * HEAVY_WEIGHTS.get(p.as_posix(), 1)) for p in files),
+        (
+            (p, max(1, (root / p).stat().st_size) * HEAVY_WEIGHTS.get(p.as_posix(), 1))
+            for p in files
+        ),
         key=lambda item: (-item[1], item[0].as_posix()),
     )
     for path, weight in sized:
@@ -72,6 +78,17 @@ def _shard_files(root: Path, files: Sequence[Path], workers: int) -> list[list[P
         buckets[idx].append(path)
         loads[idx] += weight
     return [b for b in buckets if b]
+
+
+def partition_files(root: Path, files: Sequence[Path], index: int, total: int) -> list[Path]:
+    """Select a one-based CI partition independently of the runner's CPU count.
+
+    Raises:
+        ValueError: a partition would be missing or empty.
+    """
+    if not 1 <= index <= total <= len(files):
+        raise ValueError(f"Invalid partition {index}/{total} for {len(files)} test files")
+    return _shard_files(root, files, total)[index - 1]
 
 
 def _short_temp_parent() -> str | None:
@@ -138,12 +155,15 @@ def _execute_shards(
     return results
 
 
-def _combine_coverage(root: Path, base_tmp: Path) -> int:
-    cov_files = sorted(str(p) for p in base_tmp.glob(".coverage.*"))
-    if not cov_files:
-        return 0
+def combine_coverage(root: Path, base_tmp: Path, workers: int) -> int:
+    """Require one coverage file from every worker before combining the results."""
+    cov_files = [base_tmp / f".coverage.{idx}" for idx in range(1, workers + 1)]
+    for path in cov_files:
+        if not path.is_file() or not path.stat().st_size:
+            print(f"run_tests: missing coverage data in {path}", file=sys.stderr)
+            return 1
     combine = subprocess.run(
-        [sys.executable, "-m", "coverage", "combine", "--keep", *cov_files],
+        [sys.executable, "-W", "error", "-m", "coverage", "combine", "--keep", *cov_files],
         cwd=root,
         check=False,
     )
@@ -177,6 +197,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=0,
         help="pass --durations=N to each shard (0 disables)",
     )
+    parser.add_argument(
+        "--partition",
+        type=int,
+        nargs=2,
+        metavar=("INDEX", "TOTAL"),
+        help="run one of TOTAL disjoint groups of test files (INDEX starts at 1)",
+    )
     parser.add_argument("files", nargs="*", help="test files to run (default: all tests/test_*.py)")
     args, extra = parser.parse_known_args(argv)
     if extra and extra[0] == "--":
@@ -188,6 +215,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("run_tests: no test files matched.", file=sys.stderr)
         return PYTEST_EMPTY_EXIT
 
+    if args.partition:
+        try:
+            files = partition_files(root, files, *args.partition)
+        except ValueError as exc:
+            parser.error(str(exc))
     shards = _shard_files(root, files, args.workers)
     if args.coverage and (root / ".coverage").exists():
         (root / ".coverage").unlink()
@@ -207,7 +239,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if code not in OK_EXITS or args.durations > 0:
                 print(f"\n--- shard {idx} (exit {code}) ---")
                 sys.stdout.write(out)
-        if args.coverage and (cov_exit := _combine_coverage(root, base_tmp)) != 0:
+        if args.coverage and (cov_exit := combine_coverage(root, base_tmp, len(shards))) != 0:
             return cov_exit
 
     wall = time.monotonic() - started

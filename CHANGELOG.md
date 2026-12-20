@@ -33,6 +33,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- CI runs static checks alongside three test partitions and reports combined coverage.
+  Native builds run independently on six targets. CI dropped the dedicated Python
+  wheel jobs and tag checks. Weekly runs exclude workspace packages from dependency
+  audits and repeat two wake clip tests.
+
 - The Rust CLI (`jarvis-rs`) now streams model steps over the persistent gateway
   WebSocket (`/gateway/v1/chat/ws`) with startup pre-warming, `TCP_NODELAY`,
   opt-in in-band cancellation (immediately aborting upstream Strata streams even

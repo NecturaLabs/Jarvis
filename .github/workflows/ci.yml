@@ -28,8 +28,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: Lint, types and tests
+  static:
+    name: Static checks and webchat
     # GitHub-hosted only: in a public repository a pull request can change this file, so its code
     # must never reach a persistent machine.
     runs-on: ubuntu-latest
@@ -45,7 +45,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       # One pin per tool: bump the version and its sha256 together. The org allows only listed actions, so
       # uv and bun come from their release archives rather than third-party setup actions.
@@ -56,8 +55,7 @@ jobs:
           tools=$RUNNER_TEMP/ci-tools
           mkdir -p "$tools/bin"
           # Fetch all pinned archives in parallel; every download verifies its sha256.
-          ci_fetch https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz \
-            a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5 uv-0.13.9.tar.gz &
+          ci_install_python &
           p_uv=$!
           ci_fetch https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz \
             8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 shellcheck-v0.11.0.tar.xz &
@@ -74,11 +72,9 @@ jobs:
           ci_fetch https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip \
             94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb bun-1.4.5.zip &
           p_bun=$!
-          wait "$p_uv" "$p_sc" "$p_sf" "$p_ec" "$p_al" "$p_bun"
-          tar -xzf "$CI_TOOL_CACHE/uv-0.13.9.tar.gz" -C "$tools"
-          cp "$tools/uv-x86_64-unknown-linux-gnu/uv" "$tools/uv-x86_64-unknown-linux-gnu/uvx" "$tools/bin/"
-          UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python "$tools/bin/uv" python install --no-bin 3.14
-          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
+          for pid in "$p_uv" "$p_sc" "$p_sf" "$p_ec" "$p_al" "$p_bun"; do
+            wait "$pid"
+          done
           tar -xJf "$CI_TOOL_CACHE/shellcheck-v0.11.0.tar.xz" -C "$tools"
           cp "$tools/shellcheck-v0.11.0/shellcheck" "$tools/bin/"
           install -m 0755 "$CI_TOOL_CACHE/shfmt_v3.14.1" "$tools/bin/shfmt"
@@ -90,10 +86,7 @@ jobs:
           install -m 0755 "$tools/actionlint/actionlint" "$tools/bin/actionlint"
           unzip -q "$CI_TOOL_CACHE/bun-1.4.5.zip" -d "$tools/bun"
           install -m 0755 "$tools/bun/bun-linux-x64/bun" "$tools/bin/bun"
-          echo "$tools/bin" >> "$GITHUB_PATH"
 
-      # Fail-fast static checks run before the test suite, so broken lint, docs, licences or stale webchat
-      # assets fail in seconds instead of waiting for every test.
       # actionlint runs shellcheck over every run: step, but skips that rule without a word when shellcheck
       # is missing, so its path is looked up first and a missing one fails the step.
       - name: Lint the workflows
@@ -106,7 +99,7 @@ jobs:
         run: uv sync --locked
 
       - name: Lint and type check with ty
-        run: uv run .lint/check.sh
+        run: uv run --no-sync .lint/check.sh
 
       - name: Webchat UI typecheck, tests and bundle freshness
         run: |
@@ -119,183 +112,79 @@ jobs:
           git status --porcelain -- packages/jarvis-host/src/jarvis_host/webchat/ui | tee /dev/stderr | (! grep -q .)
 
       - name: Licence information (REUSE)
-        run: uv run reuse lint
+        run: uv run --no-sync reuse lint
 
       - name: Dependency licences and lock sources
-        run: uv run python tools/check_licences.py
+        run: uv run --no-sync python tools/check_licences.py
 
       - name: Docs match the tracked files
-        run: uv run python tools/check_docs.py
+        run: uv run --no-sync python tools/check_docs.py
 
       - name: No private details (the general rules; the private list stays on the maintainer's PC)
-        run: uv run python tools/check_private.py
+        run: uv run --no-sync python tools/check_private.py
 
-      - name: User package isolation (no host modules, deps or commands)
-        run: uv run python tools/check_user_package.py
+      - name: Native test inventory
+        working-directory: cli-rs
+        run: uv run --no-sync python -B -m parity.coverage_map
 
       - name: Known vulnerabilities in the locked dependencies
         run: |
           set -euo pipefail
           uv export --frozen --all-groups --no-emit-project --no-emit-workspace --no-hashes -q > "$RUNNER_TEMP/requirements.txt"
-          uv run pip-audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt"
+          uv run --no-sync pip-audit --strict --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt"
 
-      # Parallel sharded tests under branch coverage across all runner vCPUs, combined into .coverage.
-      - name: Unit tests, under coverage
-        run: uv run python tools/run_tests.py --coverage --durations=10
-
-      - name: Coverage table
-        run: uv run coverage report
-
-      # The floor is in pyproject.toml; the files are the source entries of .github/CODEOWNERS.
-      - name: Coverage floor of the security-sensitive files
-        run: uv run python tools/check_coverage.py
-
-  tester-linux:
-    name: Tester CLI (Linux)
+  tests:
+    name: Test partition ${{ matrix.part }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     env:
       UV_PYTHON_PREFERENCE: managed
-
+      PART: ${{ matrix.part }}
+      TOTAL: ${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
-      - name: Install pinned uv and Python 3.14
+      - name: Install pinned uv and Python
         run: |
           set -euo pipefail
           . tools/ci-tool-install.sh
-          tools=$RUNNER_TEMP/ci-tools
-          mkdir -p "$tools/bin"
-          ci_fetch https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz \
-            a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5 uv-0.13.9.tar.gz
-          tar -xzf "$CI_TOOL_CACHE/uv-0.13.9.tar.gz" -C "$tools"
-          cp "$tools/uv-x86_64-unknown-linux-gnu/uv" "$tools/bin/uv"
-          UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python "$tools/bin/uv" python install --no-bin 3.14
-          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
-          echo "$tools/bin" >> "$GITHUB_PATH"
+          ci_install_python
 
-      - name: Build, verify and test user wheel
+      - name: Sync the locked environment
+        run: uv sync --locked
+
+      - name: Unit tests, under coverage
         run: |
           set -euo pipefail
-          uv venv --python 3.14 "$RUNNER_TEMP/user-venv"
-          "$RUNNER_TEMP/user-venv/bin/python" tools/build_user_wheel.py --out "$RUNNER_TEMP/dist"
-          wheel=$(find "$RUNNER_TEMP/dist" -maxdepth 1 -name 'jarvis-*.whl' | head -n 1)
-          uv pip install --python "$RUNNER_TEMP/user-venv/bin/python" "$wheel" pytest==9.2.0 pytest-timeout==2.4.0
-          "$RUNNER_TEMP/user-venv/bin/python" tools/check_user_package.py --wheel "$wheel"
-          "$RUNNER_TEMP/user-venv/bin/jarvis" --help >/dev/null
-          "$RUNNER_TEMP/user-venv/bin/jarvis" status --agent
-          "$RUNNER_TEMP/user-venv/bin/jarvis" tools --agent >/dev/null
-          "$RUNNER_TEMP/user-venv/bin/jarvis" trust --agent
-          PYTHONPATH=tools "$RUNNER_TEMP/user-venv/bin/pytest" -q -o addopts="" \
-            tests/test_tester_build.py
+          uv run --no-sync python tools/run_tests.py --coverage --durations=10 --partition "$PART" "$TOTAL"
+          mv .coverage "part-$PART"
 
-  tester-macos:
-    name: Tester CLI (macOS)
-    runs-on: macos-latest
-    permissions:
-      contents: read
-    timeout-minutes: 15
-    env:
-      UV_PYTHON_PREFERENCE: managed
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          persist-credentials: false
-          fetch-depth: 0
+          name: coverage-${{ matrix.part }}
+          path: part-${{ matrix.part }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
-      - name: Install pinned uv and Python 3.14
-        run: |
-          set -euo pipefail
-          tools=$RUNNER_TEMP/ci-tools
-          mkdir -p "$tools/bin"
-          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 5 \
-            https://github.com/astral-sh/uv/releases/download/0.13.9/uv-aarch64-apple-darwin.tar.gz \
-            -o "$tools/uv.tar.gz"
-          echo "5aeca67f2283f75235de40d0bd9c0a5bbc5fce23b6d48b3bf9fa1b2db08382ca  $tools/uv.tar.gz" | shasum -a 256 -c --quiet
-          tar -xzf "$tools/uv.tar.gz" -C "$tools"
-          cp "$tools/uv-aarch64-apple-darwin/uv" "$tools/bin/uv"
-          UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python "$tools/bin/uv" python install --no-bin 3.14
-          echo "UV_PYTHON_INSTALL_DIR=$RUNNER_TEMP/uv-python" >> "$GITHUB_ENV"
-          echo "$tools/bin" >> "$GITHUB_PATH"
-
-      - name: Build, verify and test user wheel
-        run: |
-          set -euo pipefail
-          uv venv --python 3.14 "$RUNNER_TEMP/user-venv"
-          "$RUNNER_TEMP/user-venv/bin/python" tools/build_user_wheel.py --out "$RUNNER_TEMP/dist"
-          wheel=$(find "$RUNNER_TEMP/dist" -maxdepth 1 -name 'jarvis-*.whl' | head -n 1)
-          uv pip install --python "$RUNNER_TEMP/user-venv/bin/python" "$wheel" pytest==9.2.0 pytest-timeout==2.4.0
-          "$RUNNER_TEMP/user-venv/bin/python" tools/check_user_package.py --wheel "$wheel"
-          "$RUNNER_TEMP/user-venv/bin/jarvis" --help >/dev/null
-          "$RUNNER_TEMP/user-venv/bin/jarvis" status --agent
-          "$RUNNER_TEMP/user-venv/bin/jarvis" tools --agent >/dev/null
-          "$RUNNER_TEMP/user-venv/bin/jarvis" trust --agent
-          PYTHONPATH=tools "$RUNNER_TEMP/user-venv/bin/pytest" -q -o addopts="" \
-            tests/test_tester_build.py
-
-  tester-windows:
-    name: Tester CLI (Windows)
+  installer:
+    name: Native installer (Windows)
     runs-on: windows-latest
     permissions:
       contents: read
-    timeout-minutes: 15
-    env:
-      UV_PYTHON_PREFERENCE: managed
-
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-
-      - name: Install pinned uv and Python 3.14
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $tools = Join-Path $env:RUNNER_TEMP "ci-tools"
-          New-Item -ItemType Directory -Force -Path $tools | Out-Null
-          $zip = Join-Path $tools "uv.zip"
-          Invoke-WebRequest -Uri "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip
-          $expected = "edd61f7f5728a56cc62455386661860bdfc7bab65872f39b0c25bdcc1d8e1beb"
-          $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) {
-            throw "uv sha256 mismatch: expected $expected, got $actual"
-          }
-          Expand-Archive -Path $zip -DestinationPath $tools -Force
-          $uvExe = (Get-ChildItem -Path $tools -Filter "uv.exe" -Recurse | Select-Object -First 1).FullName
-          $binDir = Split-Path -Parent $uvExe
-          $pyDir = Join-Path $env:RUNNER_TEMP "uv-python"
-          $env:UV_PYTHON_INSTALL_DIR = $pyDir
-          & $uvExe python install --no-bin 3.14
-          "UV_PYTHON_INSTALL_DIR=$pyDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $binDir | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-
-      - name: Build, verify and test user wheel
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $venv = Join-Path $env:RUNNER_TEMP "user-venv"
-          $dist = Join-Path $env:RUNNER_TEMP "dist"
-          uv venv --python 3.14 $venv
-          $py = Join-Path $venv "Scripts\python.exe"
-          $jarvis = Join-Path $venv "Scripts\jarvis.exe"
-          & $py tools/build_user_wheel.py --out $dist
-          $wheel = (Get-ChildItem -Path $dist -Filter "jarvis-*.whl" | Select-Object -First 1).FullName
-          uv pip install --python $py $wheel "pytest==9.2.0" "pytest-timeout==2.4.0"
-          & $py tools/check_user_package.py --wheel $wheel
-          & $jarvis --help | Out-Null
-          & $jarvis status --agent
-          & $jarvis tools --agent | Out-Null
-          & $jarvis trust --agent
-          $env:PYTHONPATH = "tools"
-          & $py -m pytest -q -o addopts="" tests/test_tester_build.py
-
       - name: Check the native installer preserves existing files
         shell: pwsh
         run: |
@@ -317,3 +206,55 @@ jobs:
             if ($_.Exception.Message -notlike 'Move the existing link*') { throw }
           }
           if ((Get-Content -LiteralPath $original) -ne 'preserve') { throw 'Installer changed a linked file' }
+
+  # Both protected branches require this exact check. A skipped job would count as passing.
+  check:
+    name: Lint, types and tests
+    needs: [static, tests, installer]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    env:
+      UV_PYTHON_PREFERENCE: managed
+    steps:
+      - name: Require every upstream job to succeed
+        if: needs.static.result != 'success' || needs.tests.result != 'success' || needs.installer.result != 'success'
+        run: |
+          echo "::error::A required job failed or was skipped. Check the job list for details."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned uv and Python
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          ci_install_python
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: coverage-parts
+          merge-multiple: true
+
+      - name: Combine all test partitions
+        run: |
+          set -euo pipefail
+          uv sync --locked --only-group dev
+          # Explicit paths make a missing artifact fatal. Coverage otherwise warns and skips bad data.
+          PYTHONWARNINGS=error uv run --no-sync coverage combine coverage-parts/part-{1,2,3}
+
+      - name: Coverage table
+        run: uv run --no-sync coverage report
+
+      - name: Coverage floor of the security-sensitive files
+        run: |
+          set -euo pipefail
+          status=0
+          uv run --no-sync python tools/check_coverage.py 2>&1 | tee "$RUNNER_TEMP/floor.txt" || status=$?
+          grep '^Branch coverage of ' "$RUNNER_TEMP/floor.txt" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

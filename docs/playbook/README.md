@@ -10,6 +10,16 @@ traps found along the way. Add a trap the moment it costs time.
 3. Tests marked `local` use real hardware or services. For optional checks on your own setup, see
    [Manual checks](owner-runs.md). The `run-silent` skill says what an agent may start.
 
+### Reproduce a CI failure
+
+Open the failed job under **CI**. For example, reproduce partition 2 with
+`uv run python tools/run_tests.py --partition 2 3 --workers 4 --coverage --durations=10`.
+The first number is one-based. Use the same commit because file sizes affect assignment.
+Each partition reports its slowest tests per worker. Only the combined data from all three
+partitions can tell you whether the security coverage floor passed. The required
+**Lint, types and tests** job fails if a partition, the static checks or the Windows installer check
+fails or is skipped.
+
 ## Launch and capture
 
 - `uv run jarvisctl doctor` and `--help` are safe to run anywhere. For commands that use live services or audio,

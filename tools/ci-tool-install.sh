@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
-# Pinned CI tool installs: a pin per tool (version, URL and sha256 written in the workflow, bumped
+# Pinned CI tool installs: a pin per tool (version, URL and sha256 bumped
 # together), a download kept in a cache and verified by its sha256 on every use, and Python packages
 # installed only from a requirements file whose every line carries hashes. Nothing is installed from a
 # floating version, and nothing unverified is ever used.
@@ -39,4 +39,19 @@ ci_pip_install() {
   python3 -m venv "$1" || return 1
   "$1/bin/pip" install -q --disable-pip-version-check --cache-dir "${CI_TOOL_CACHE}/pip" --retries 5 \
     --only-binary :all: --require-hashes -r "$2"
+}
+
+# Linux workflows use the same verified uv archive and managed Python.
+ci_install_python() {
+  local tools
+  : "${RUNNER_TEMP:?}" "${GITHUB_ENV:?}" "${GITHUB_PATH:?}"
+  tools=${RUNNER_TEMP}/ci-tools
+  mkdir -p "${tools}/bin"
+  ci_fetch https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz \
+    a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5 uv-0.13.9.tar.gz
+  tar -xzf "${CI_TOOL_CACHE}/uv-0.13.9.tar.gz" -C "${tools}"
+  cp "${tools}/uv-x86_64-unknown-linux-gnu/uv" "${tools}/bin/"
+  UV_PYTHON_INSTALL_DIR=${RUNNER_TEMP}/uv-python "${tools}/bin/uv" python install --no-bin 3.14
+  echo "UV_PYTHON_INSTALL_DIR=${RUNNER_TEMP}/uv-python" >>"${GITHUB_ENV}"
+  echo "${tools}/bin" >>"${GITHUB_PATH}"
 }

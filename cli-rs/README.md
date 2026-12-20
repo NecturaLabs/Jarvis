@@ -21,7 +21,7 @@ root compare its output with the committed snapshot using
 The snapshot represents all optional services. A running client must also
 check availability, channel, trust and permission mode before dispatch.
 
-The PR workflow builds standalone archives for Linux, macOS and Windows
+The **Native client** workflow builds standalone archives for Linux, macOS and Windows
 on x64 and ARM64. These archives are test artifacts. They do not update
 the public installer.
 

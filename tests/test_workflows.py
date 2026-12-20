@@ -654,3 +654,44 @@ def test_untrusted_expressions_are_fine_in_env_and_if() -> None:
     )
     assert "github.event.pull_request.title" in text
     assert injection_problems("good.yml", text) == []
+
+
+def test_weekly_stress_targets_still_exist() -> None:
+    workflow_text = (WORKFLOW_DIR / "repeat-tests.yml").read_text(encoding="utf-8")
+    targets = re.findall(r'"(tests/test_\w+\.py)::(test_\w+)"', workflow_text)
+    assert targets
+    for filename, function in targets:
+        source = (WORKFLOW_DIR.parents[1] / filename).read_text(encoding="utf-8")
+        assert f"def {function}(" in source
+
+
+def test_advisory_checks_audit_the_same_external_packages() -> None:
+    exports = []
+    for name in ("ci.yml", "advisories.yml"):
+        text = (WORKFLOW_DIR / name).read_text(encoding="utf-8")
+        exports.append(next(line.strip() for line in text.splitlines() if "uv export " in line))
+    assert "--no-emit-workspace" in exports[0]
+    assert exports[0] == exports[1]
+
+
+def test_required_ci_check_rejects_a_failed_or_skipped_job() -> None:
+    ci = jobs(parse((WORKFLOW_DIR / "ci.yml").read_text(encoding="utf-8")))
+    gate = ci["check"]
+    name = gate.items["name"]
+    assert isinstance(name, Scalar)
+    assert name.text == "Lint, types and tests"
+    assert {"static", "tests", "installer"} <= ci.keys()
+    needs = gate.items["needs"]
+    assert isinstance(needs, Scalar)
+    assert set(needs.text.strip("[]").split(", ")) == ci.keys() - {"check"}
+    condition = gate.items.get("if")
+    assert isinstance(condition, Scalar)
+    assert "always()" in condition.text
+    rejection = steps(gate)[0]
+    guard = rejection.items["if"]
+    command = rejection.items["run"]
+    assert isinstance(guard, Scalar)
+    assert isinstance(command, Scalar)
+    assert "exit 1" in command.text
+    for job in ci.keys() - {"check"}:
+        assert f"needs.{job}.result != 'success'" in guard.text

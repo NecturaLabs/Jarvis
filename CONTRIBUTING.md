@@ -111,12 +111,14 @@ The pre-commit hook runs lint and selects non-local tests from staged paths: the
 file through imports, however many modules away, and a few fast contract tests every time. It skips pytest
 when only CI-only files (`tests/conftest.py`, `pyproject.toml`, `uv.lock`) are staged. To see the selection and
 the number of files, run `uv run python tools/affected_tests.py --staged`.
-CI runs the full non-local suite under coverage, prints the table and the 25 slowest tests, and fails when the
-branch coverage of the security-sensitive files (the `/src/jarvis/` entries of `.github/CODEOWNERS`) falls below
+CI splits the full non-local suite across three Linux runners. Each worker prints its ten slowest test
+phases. The [playbook](docs/playbook/README.md#reproduce-a-ci-failure) explains how to rerun a partition.
+CI prints the merged table and fails when the combined statement and branch coverage of the
+security-sensitive Python files (the package source entries in `.github/CODEOWNERS`) falls below
 the floor in `pyproject.toml` (`tools/check_coverage.py`). Add tests with a change to those files; raise the floor
 when coverage rises. Each week the Repeat tests workflow runs the voice and stream tests three times, each time in
-a random order, and prints the seed of a round that fails. It also runs each test that once failed in CI without a
-related change 200 times and reports how many runs failed. The Development mode workflow runs the non-local tests
+a random order, and prints the seed of a round that fails. It also runs two wake clip regression tests in fresh processes
+200 times each and reports how many runs failed. The Development mode workflow runs the non-local tests
 each week with Python's [development mode](https://docs.python.org/3/library/devmode.html) on (`PYTHONDEVMODE=1`).
 Rerun `tools/install-hooks.sh` after updating to refresh the installed hooks. A committed CodeQL workflow
 (`.github/workflows/codeql.yml`) analyses the Python code and the workflows; it runs by hand until the
