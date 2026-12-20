@@ -725,7 +725,7 @@ header: copy and playback are icon buttons at its bottom left, after its text. T
 finished and the measured speed in tokens per second, for example `9:20 PM · 91.2 TPS`.
 Hover over the time for the full date and elapsed time. Saved replies show only the figures
 recorded for that reply.
-Your prompts appear in tinted bubbles on the right and replies in neutral bubbles on the left.
+Your prompts appear in blue bubbles on the right and replies in neutral bubbles on the left.
 Each message you sent ends with when you sent it (`6:45 AM` today, `Yesterday 6:45 AM`, then the
 date; hover for the full date) and its own copy button, at the bubble's bottom right. Messages
 saved before send times were kept show only the button. The thinking and timing lines read in the

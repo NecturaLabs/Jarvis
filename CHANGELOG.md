@@ -8,7 +8,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- Jarvis Web shows your messages in tinted bubbles on the right and replies in neutral
+- Jarvis Web shows your messages in rounded blue bubbles on the right and replies in neutral
   bubbles on the left. Long drafts expand above the controls
   without moving Send on any screen size.
   On phones, keyboard focus underlines the effort label after you close Chat options.

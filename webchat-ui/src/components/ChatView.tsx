@@ -297,7 +297,7 @@ export const MessageRow = React.memo(function MessageRow({
   if (msg.role === "user") {
     return (
       <li className="flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
-        <div className="min-w-0 rounded-[1.25rem] border border-user-bubble-border bg-user-bubble px-3.5 py-2 text-[0.96rem] leading-relaxed text-foreground">
+        <div className="min-w-0 user-bubble text-[0.96rem] leading-relaxed">
           <span className="sr-only">You: </span>
           {msg.thumbs?.length ? (
             <div className="mb-2 flex flex-wrap gap-2">
