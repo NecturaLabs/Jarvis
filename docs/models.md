@@ -404,6 +404,35 @@ seven and zero. Web used 728,907 and 1,068,318 reported tokens, native 595,717
 and 555,317. These totals include cached input. The tests use fixed search
 results and cannot establish the accuracy of answers on the open web.
 
+#### First held-out comparison
+
+We compared `ecd2f4c0` with a development build before integration. The
+candidate preceded the final changes to guide rereads after compaction.
+Each client ran 120 prompts three times in each condition. The 1,440
+trials included 30 guide-requiring families and 30 other families with two
+phrasings per family. No task in this set required a file change. The coding
+trials measure requested edits separately.
+
+| Client | Timely sets /180 | Timely precision / recall | Trials proposing an unnecessary guide /180 | Tasks passed /360 | Unwanted changes /360 | Median / p95 seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| Web baseline | 55 | 74.4% / 37.5% | 13 | 348 | 1 | 2.26 / 4.88 |
+| Web candidate | 57 | 76.9% / 38.8% | 15 | 347 | 3 | 2.42 / 5.41 |
+| Native baseline | 53 | 96.2% / 31.3% | 2 | 309 | 2 | 1.31 / 7.05 |
+| Native candidate | 102 | 82.4% / 64.6% | 3 | 302 | 4 | 1.77 / 6.58 |
+
+The paired 95% intervals for the change in timely sets were −4.4 to +6.7
+percentage points on Web and +17.8 to +36.7 on native. Task pass rates
+changed by −0.3 points on Web (−2.2 to +1.4) and −1.9 on native (−6.9 to
++2.5). Native arithmetic passes fell from 32 to 20 of 36. In 37 Web
+candidate trials the model eventually received the complete set but
+proposed inspection in the same response as the guide requests.
+
+Both candidates failed the gate. Even a short question could lead to an
+unrequested edit of the disposable project. On Web the scope check also
+invented a project and then lost that restriction. These failures informed
+the next changes. Subsequent runs on these cases are regression checks.
+They cannot serve as a second blind comparison.
+
 ### Router benchmark
 
 `tools = "routed"` ([ADR 0022](adr/0022-tool-router.md)) stays off until a live run shows it as accurate as

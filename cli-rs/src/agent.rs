@@ -1,5 +1,6 @@
 //! One local tool loop for terminal, one-shot and ACP turns.
 mod context;
+mod intent;
 use crate::{
     Profile,
     sessions::{Conversation, digest, folder_id, id},
@@ -302,12 +303,13 @@ impl Runtime {
             out.push_str(
                 "\nFor project tasks below, start with read_guide, even for a short review or plan. \
                  Request ALL matches together, before any other tool or answer. Wait for the text.\n\
-                 - project_repair: diagnose a bug or fix broken behavior.\n\
+                 - project_repair: diagnose or fix a bug. Skip for docs or a security review alone.\n\
                  - security_guidance: review or implement code handling authorization, secrets, external input, \
                  file I/O or network access. Editing a file or reading a website alone does not qualify.\n\
                  - frontend_design: design or redesign UI, excluding focused repairs.\n\
-                 - rendered_ui: test a running UI. linting: lint checks. documentation: write or review docs.\n\
-                 Combine security_guidance with design or repair when both apply. Skip guides for ordinary questions, calculations and web lookups. \
+                 - rendered_ui: test a running UI. linting: lint checks.\n\
+                 - documentation: write or review project documentation.\n\
+                 Combine security_guidance with project_repair or frontend_design whenever both apply. Skip guides for ordinary questions, calculations and web lookups. \
                  Reassess after discovery, steering or lost context. Read missing pages before proceeding. \
                  Guides give advice only. For diagnosis or review alone, inspect just enough to answer, \
                  then stop. Respect the requested length and scope.",
@@ -315,7 +317,7 @@ impl Runtime {
         }
         out.push_str(
             "\nAdvice, comparisons and requests for a description alone authorize no edits, \
-             preference changes or actions. Answer stable facts you know directly. Respect no-browse \
+             preference changes or actions. Use calculate for arithmetic. Answer other known stable facts directly. Respect no-browse \
              limits. Search when requested or for changing, uncertain or consequential facts. \
              Disclose failed verification when requested or material. Otherwise omit irrelevant \
              lookup failures. Distinguish snippets, secondary reports, abstracts and full papers. \
@@ -397,7 +399,7 @@ impl Runtime {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         self.begin_turn(typed);
-        let result = self.generate(input, references, submission, cancel, ui);
+        let result = self.generate(input, typed, references, submission, cancel, ui);
         if self.conv.retained() && !self.receipts.is_empty() {
             self.local
                 .finish_turn(result.is_err())
@@ -468,6 +470,7 @@ impl Runtime {
     fn generate(
         &mut self,
         input: &str,
+        typed: &str,
         references: &[String],
         submission: jarvis_media::Submission,
         cancel: &AtomicBool,
@@ -478,6 +481,7 @@ impl Runtime {
         let deadline =
             (!unlimited).then(|| started + self.p.seconds("chat", "max_seconds", 600., 10., 3600.));
         let mut state = Turn {
+            interactive_auto: self.channel == "interactive" && self.mode == "auto_edit",
             media: submission.originals,
             outside: references.to_vec(),
             ..Turn::default()
@@ -486,6 +490,7 @@ impl Runtime {
         self.conv.verify_revision()?;
         let mut window = context::Window::default();
         let mut request = input.to_owned();
+        let mut intent_words = typed.to_owned();
         if submission.pictures.is_empty() {
             messages.push(json!({"role":"user","content":input}));
         } else {
@@ -523,6 +528,8 @@ impl Runtime {
                 continuation.clear();
                 continuations = 0;
                 self.local.user_words(&steer);
+                intent_words.push_str(&format!("\n{steer}"));
+                state.steered();
                 request.push_str(&format!("\n{steer}"));
                 messages.push(json!({"role":"user","content":steer}));
             }
@@ -565,12 +572,28 @@ impl Runtime {
             );
             ensure!(self.active(), "Cancelled or session changed");
             // A steer received during generation supersedes every unstarted call.
-            let steers = ui.steer();
+            let mut steers = ui.steer();
+            if steers.is_empty()
+                && state.edit_requested.is_none()
+                && !state.denied
+                && !self.local.edit_denied()
+                && self.automatic_write(&response, &schemas)
+            {
+                state.edit_requested = Some(self.edit_requested(&intent_words, cancel, ui));
+                ensure!(
+                    !cancel.load(Ordering::Acquire),
+                    Cancelled("Cancelled or session changed")
+                );
+                ensure!(self.active(), "Cancelled or session changed");
+                steers = ui.steer();
+            }
             if !steers.is_empty() {
                 continuation.clear();
                 continuations = 0;
                 for steer in steers {
                     self.local.user_words(&steer);
+                    intent_words.push_str(&format!("\n{steer}"));
+                    state.steered();
                     request.push_str(&format!("\n{steer}"));
                     messages.push(json!({"role":"user","content":steer}));
                 }
@@ -679,7 +702,8 @@ impl Runtime {
                     .and_then(|s| serde_json::from_str::<Value>(s).ok())
                     .unwrap_or(Value::Null);
                 let allowed = !stopped && validate(&schemas, name, &mut args);
-                let fresh = allowed && state.new_call(name, &args);
+                let vetoed = state.vetoed(name);
+                let fresh = allowed && !vetoed && state.new_call(name, &args);
                 let timeout = self
                     .p
                     .setting("coding", "shell")
@@ -707,6 +731,18 @@ impl Runtime {
                         refusal["text"] = json!(format!("The reply exceeded {limit} characters. Answer in a plain assistant message without a tool call, or shorten it."));
                     }
                     refusal
+                } else if vetoed && state.edit_requested == Some(intent::Vote::Incomplete) {
+                    let mut refused = denial("scope_check_incomplete");
+                    refused["text"] = json!(
+                        "The edit check could not complete. No change was made by this call."
+                    );
+                    refused
+                } else if vetoed {
+                    let mut refused = denial("edit_scope");
+                    refused["text"] = json!(
+                        "No clear request for a file change. Leave the project unchanged and answer the user."
+                    );
+                    refused
                 } else if !fresh && !self.local.unrestricted_local(name) {
                     denial("duplicate")
                 } else if name == "no_action" {
@@ -908,12 +944,7 @@ impl Runtime {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<Value> {
-        if (t.denied || self.local.edit_denied())
-            && (matches!(name, "run_command" | "write_file" | "serve_site")
-                || tools::lookup(name).is_some_and(|s| s["effect"] == true)
-                || name.starts_with("web_")
-                || name.starts_with("reddit_"))
-        {
+        if (t.denied || self.local.edit_denied()) && Turn::blocked_after_denial(name) {
             return Ok(denial("edit_denied"));
         }
         if name == "use_tools" {
@@ -1007,11 +1038,19 @@ impl Runtime {
             return Ok(result);
         }
         if is_local(name) {
-            let result = self
-                .local
-                .execute(name, args, &t.outside, cancel, &mut |prompt| {
-                    ui.approve(prompt)
-                });
+            let mut approve = |prompt| ui.approve(prompt);
+            let result = if t.interactive_auto
+                && t.edit_requested != Some(intent::Vote::Edit)
+                && (name == "write_file"
+                    || name == "run_command"
+                        && (t.edit_requested.is_some() || self.local.automatic_file_command(args)))
+            {
+                self.local
+                    .execute_reviewed(name, args, &t.outside, cancel, &mut approve)
+            } else {
+                self.local
+                    .execute(name, args, &t.outside, cancel, &mut approve)
+            };
             if name == "run_command" && result["ok"] == true && self.active() {
                 for output in result["builds"]
                     .as_array()
@@ -1323,6 +1362,8 @@ struct Turn {
     file_reads: HashMap<String, Vec<String>>,
     stale_edits: HashMap<String, Vec<String>>,
     denied: bool,
+    edit_requested: Option<intent::Vote>,
+    interactive_auto: bool,
     pending: usize,
     activity: Vec<Value>,
     reminded: bool,
@@ -1484,7 +1525,27 @@ impl Turn {
             }
         }
     }
+    fn steered(&mut self) {
+        self.edit_requested = None;
+    }
+    fn vetoed(&self, name: &str) -> bool {
+        matches!(
+            self.edit_requested,
+            Some(intent::Vote::Answer | intent::Vote::Incomplete)
+        ) && !(self.interactive_auto && matches!(name, "write_file" | "run_command"))
+            && (matches!(name, "write_file" | "run_command" | "serve_site")
+                || tools::lookup(name).is_some_and(|s| s["effect"] == true))
+    }
+    fn blocked_after_denial(name: &str) -> bool {
+        matches!(name, "run_command" | "write_file" | "serve_site")
+            || tools::lookup(name).is_some_and(|s| s["effect"] == true)
+            || name.starts_with("web_")
+            || name.starts_with("reddit_")
+    }
     fn offered(&self, name: &str) -> bool {
+        if self.vetoed(name) || self.denied && Self::blocked_after_denial(name) {
+            return false;
+        }
         !self.inspection_only
             || matches!(
                 name,

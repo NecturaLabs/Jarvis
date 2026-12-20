@@ -375,9 +375,9 @@ def doctor_notes(folder: Path | None = None) -> list[str]:
 
 
 _WEB_PURPOSES = {
-    "coding-workspace": "Build, debug, fix or verify workspace code, including focused repairs.",
+    "coding-workspace": "Diagnose, review, build, repair or test workspace code.",
     "security-guidance": (
-        "Implement or review code handling access, secrets, untrusted input, file I/O or "
+        "Also read for code handling access, secrets, untrusted input, file I/O or "
         "network requests. Editing a file alone does not qualify."
     ),
     "frontend-design": "Design a new interface or redesign one. Skip for a focused bug fix.",
@@ -398,13 +398,12 @@ def web_section(skills: tuple[Skill, ...]) -> str:
         return ""
     routes = "\n".join(f"  - read_skill {skill.name}: {web_purpose(skill)}" for skill in skills)
     return (
-        "- For matching tasks, start with read_skill for ALL matches together, even for "
-        "a short review or plan. Skip unrelated skills.\n"
+        "- First call read_skill for ALL applicable guides together, before inspecting files, "
+        "planning or answering. Skip guides for ordinary questions and calculations.\n"
         f"{routes}\n"
-        "- Skills: include both the task and any security aspect. Call only the readers in "
-        "this batch. Wait for all parts before dependent "
-        "work. Discover only what you need to decide. Reassess after discoveries or a change "
-        "of goal. Reread missing guidance if context was lost."
+        "- Skills: combine task and security guides. Batch readers alone. Wait for every part "
+        "before dependent work. Inspect first only when needed to choose. Reassess after "
+        "discovery or steering. Reread lost guidance."
     )
 
 

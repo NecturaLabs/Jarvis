@@ -427,7 +427,9 @@ def native(
             if trial.channel != "one-shot":
                 if history := case.get("prior"):
                     trial.seed_reply = history[-1]["content"]
-                return guide_sessions.run(trial.channel, cmd, env, folder, case)
+                return guide_sessions.run(
+                    trial.channel, cmd, env, folder, case, limited=lambda: trial.limited
+                )
             result = subprocess.run(
                 [*cmd, "--agent", "-p", case["words"]],
                 env=env,

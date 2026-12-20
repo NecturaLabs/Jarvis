@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 BENCH = Path(__file__).with_name("guide_bench.py")
 RESEARCH = Path(__file__).with_name("guide_research.json")
+NEUTRAL = Path(__file__).with_name("guide_neutral.json")
+EXTRA = {"research": RESEARCH, "neutral": NEUTRAL}
 
 
 def blocks(
@@ -39,8 +41,8 @@ def cases_for(suite: str) -> list[str]:
     """Keep the short development screen and independent research sessions distinct."""
     if suite == "coding":
         return list(guide_coding.TASKS)
-    if suite == "research":
-        return [row["id"] for row in json.loads(RESEARCH.read_text(encoding="utf-8"))]
+    if suite in EXTRA:
+        return [row["id"] for row in json.loads(EXTRA[suite].read_text(encoding="utf-8"))]
     rows = json.loads(CASES.read_text(encoding="utf-8"))
     if suite == "screen":
         return [row["id"] for row in rows[:72]]
@@ -68,8 +70,8 @@ def exercise(args: argparse.Namespace, arm: str, name: str) -> bytes:
         cmd.extend(["--coding", name, "--effort", "low"])
     else:
         cmd.extend(["--case", name])
-        if args.suite == "research":
-            cmd.extend(["--cases", str(RESEARCH)])
+        if args.suite in EXTRA:
+            cmd.extend(["--cases", str(EXTRA[args.suite])])
     result = subprocess.run(cmd, env=env, check=True, capture_output=True, timeout=900)
     trial = json.loads(result.stdout)
     if trial["model"] != args.model or trial["id"] != name or trial["arm"] != arm:
@@ -80,7 +82,9 @@ def exercise(args: argparse.Namespace, arm: str, name: str) -> bytes:
 def main() -> None:
     """Write one private, non-overwriting trial tree per invocation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=("screen", "validation", "locked", "research", "coding"))
+    parser.add_argument(
+        "suite", choices=("screen", "validation", "locked", "research", "neutral", "coding")
+    )
     parser.add_argument("output", type=Path)
     parser.add_argument("--key-file", type=Path, required=True)
     parser.add_argument("--model", required=True)

@@ -366,3 +366,29 @@ fn equivalent_guide_pages_share_the_same_retry_budget() {
         &json!({"id":"frontend_design","target":"react"})
     ));
 }
+
+#[test]
+fn steering_resets_scope_without_resetting_a_real_denial() {
+    let mut turn = Turn {
+        edit_requested: Some(intent::Vote::Answer),
+        ..Turn::default()
+    };
+    for name in ["run_command", "write_file", "workspace_write"] {
+        assert!(turn.vetoed(name));
+        assert!(!turn.offered(name));
+    }
+    assert!(turn.offered("read_guide"));
+    assert!(turn.offered("web_read"));
+    assert!(turn.offered("web_search"));
+    turn.interactive_auto = true;
+    assert!(turn.offered("write_file"));
+    assert!(turn.offered("run_command"));
+    assert!(!turn.offered("workspace_write"));
+    turn.steered();
+    assert!(turn.offered("write_file"));
+    assert!(turn.edit_requested.is_none());
+    turn.denied = true;
+    turn.steered();
+    assert!(!turn.offered("write_file"));
+    assert!(!turn.offered("run_command"));
+}

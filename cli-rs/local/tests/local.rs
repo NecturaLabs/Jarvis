@@ -1356,3 +1356,76 @@ fn a_full_file_without_the_final_newline_is_not_a_fragment() {
     assert_eq!(call(&mut local, "write_file", args)["started"], false);
     assert_eq!(fs::read_to_string(path).unwrap(), before);
 }
+
+#[test]
+fn uncertain_auto_edits_and_file_commands_need_exact_review() {
+    for (op, args) in [
+        ("write_file", json!({"path":"new.txt","content":"demo"})),
+        ("run_command", json!({"command":"mkdir reports"})),
+    ] {
+        let f = Fixture::new();
+        let mut local = f.local("auto_edit", false);
+        let mut reviewed = false;
+        let result =
+            local.execute_reviewed(op, &args, &[], &AtomicBool::new(false), &mut |prompt| {
+                reviewed = true;
+                assert_eq!(prompt["choices"], json!(["once", "deny"]));
+                if op == "run_command" {
+                    assert_eq!(prompt["command"], args["command"]);
+                } else {
+                    assert_eq!(prompt["new"], "demo");
+                    assert!(prompt["old"].is_null());
+                }
+                "deny".into()
+            });
+        assert!(reviewed);
+        assert_eq!(result["ok"], false);
+        assert!(!f.root.join("reports").exists());
+        assert!(!f.root.join("new.txt").exists());
+        assert!(!local.commands_approved());
+        local.user_words("Continue with another edit");
+        assert!(local.edit_denied(), "{op}");
+        let next = call(
+            &mut local,
+            "write_file",
+            json!({"path":"other.txt","content":"unchanged"}),
+        );
+        assert_eq!(next["ok"], false);
+        assert!(!f.root.join("other.txt").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn automatic_file_commands_use_the_existing_simple_command_check() {
+    let f = Fixture::new();
+    let local = f.local("auto_edit", false);
+    assert!(local.automatic_file_command(&json!({"command":"mkdir reports"})));
+    assert!(!local.automatic_file_command(&json!({"command":"ls"})));
+    assert!(!local.automatic_file_command(&json!({"command":"mkdir reports","mode":"check"})));
+    assert!(!local.automatic_file_command(&json!({"command":"mkdir reports && ls"})));
+}
+
+#[cfg(unix)]
+#[test]
+fn reviewed_simple_file_command_rechecks_the_operand_before_dispatch() {
+    let f = Fixture::new();
+    let mut local = f.local("auto_edit", false);
+    fs::write(f.root.join("draft"), "text").unwrap();
+    let args = json!({"command":"cp draft copy"});
+    assert!(local.automatic_file_command(&args));
+    let result = local.execute_reviewed(
+        "run_command",
+        &args,
+        &[],
+        &AtomicBool::new(false),
+        &mut |prompt| {
+            assert_eq!(prompt["command"], "cp draft copy");
+            fs::create_dir(f.root.join("copy")).unwrap();
+            "once".into()
+        },
+    );
+    assert!(!f.root.join("copy/draft").exists());
+    assert_eq!(result["reason"], "stale", "{result}");
+    assert_eq!(result["tool_outcome"]["started"], false);
+}

@@ -177,6 +177,7 @@ impl Mode {
 struct Turn {
     message: u64,
     batch: bool,
+    review_automatic: bool,
     owner: String,
     evidence: Vec<provenance::Evidence>,
     outside: HashSet<String>,
@@ -435,6 +436,21 @@ impl Local {
                 self.forget_pages(&path);
             }
         }
+        result
+    }
+
+    /// Require a one-action review in Auto without changing the session's mode or grants.
+    pub fn execute_reviewed(
+        &mut self,
+        name: &str,
+        args: &Value,
+        outside: &[String],
+        cancel: &AtomicBool,
+        approve: &mut dyn FnMut(Value) -> String,
+    ) -> Value {
+        self.turn.review_automatic = self.mode == Mode::Auto;
+        let result = self.execute(name, args, outside, cancel, approve);
+        self.turn.review_automatic = false;
         result
     }
 

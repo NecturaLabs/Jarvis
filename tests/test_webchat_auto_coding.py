@@ -2605,8 +2605,11 @@ def test_download_after_research_uses_only_supplied_url(
     assert (tmp_path / "sample.zip").read_bytes() == b"sample"
 
 
+@pytest.mark.parametrize(
+    "words", ["Create total.py and run check.py.", "Run check.py and write total.py."]
+)
 def test_classifier_cannot_treat_a_requested_check_file_as_the_project(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str
 ) -> None:
     _workspace(monkeypatch, tmp_path)
     (tmp_path / "check.py").write_text("assert True")
@@ -2624,7 +2627,7 @@ def test_classifier_cannot_treat_a_requested_check_file_as_the_project(
         ]
 
     model = _model([], ("write_file", {"path": "total.py", "content": "ok"}), scope_reply=vote)
-    worker.answer(model, [], "Create total.py and run check.py.", lambda _: None)
+    worker.answer(model, [], words, lambda _: None)
     assert (tmp_path / "total.py").read_text() == "ok"
 
 
@@ -2865,6 +2868,8 @@ def test_web_reader_keeps_page_hints_and_delivers_each_selected_guide(
     )
     first, second, third = calls
     args = _tools(first)["read_skill"]["parameters"]["properties"]
+    for name in ("read_file", "search_files", "list_dir"):
+        assert "read_skill" in _tools(first)[name]["description"]
     assert args["part"]["minimum"] == 1
     assert args["part"]["description"]
     assert args["name"]["description"]
@@ -2952,6 +2957,7 @@ def test_web_preview_checks_do_not_require_permission_to_read_skills(
     worker.answer(_model(calls), [], "Check the controls.", lambda _: None)
     assert {"browser_preview", "browser_act"} <= _tools(calls[0]).keys()
     assert "read_skill" not in _tools(calls[0])
+    assert "read_skill" not in str(_tools(calls[0]))
     assert "rendered-ui" not in _system(calls[0])
     assert "requested controls separately" in _system(calls[0])
 
@@ -3067,3 +3073,155 @@ def test_web_explicit_first_page_is_the_same_guide_read(
     worker.answer(model, [], "Review authentication.", lambda _: None, workspace_shell=True)
     assert "# Security guidance" in calls[1]["messages"][-1]["content"]
     assert "already made" in calls[2]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("project", ["imagined", "lay"])
+def test_invented_project_cannot_expand_write_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+
+    def vote() -> list[dict[str, object]]:
+        return [
+            {
+                "type": "function",
+                "id": "intent",
+                "function": {
+                    "name": "workspace_intent",
+                    "arguments": json.dumps(
+                        {"label": "CHANGE", "site": "build", "project": project}
+                    ),
+                },
+            }
+        ]
+
+    target = "lay/other.txt" if project == "lay" else "other.txt"
+    (tmp_path / "lay").mkdir()
+    model = _model([], ("write_file", {"path": target, "content": "bad"}), scope_reply=vote)
+    worker.answer(model, [], "Describe the layout.", lambda _: None)
+    assert not (tmp_path / target).exists()
+
+
+def test_answer_only_scope_covers_artifacts_without_a_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    decisions: list[dict[str, Any]] = []
+    model = _model(
+        [],
+        (
+            "artifact_create",
+            {"title": "Layout", "category": "html", "kind": "html", "content": "<p>Example</p>"},
+        ),
+        decision="READ",
+        decisions=decisions,
+    )
+    worker.answer(model, [], "Describe a layout.", lambda _: None)
+    assert len(decisions) == 1
+    assert not list(tmp_path.rglob("*.html"))
+
+
+@pytest.mark.parametrize(
+    ("project", "allowed"),
+    [
+        ("/workspace/demo", True),
+        ("/other/demo", False),
+        ("/workspace/../demo", False),
+        ("/workspace", True),
+        ("/workspace/", True),
+        (".", True),
+        ("./", True),
+    ],
+)
+def test_workspace_project_spelling_preserves_the_named_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project: str, *, allowed: bool
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    (tmp_path / "demo").mkdir()
+    stats: dict[str, object] = {}
+
+    def vote() -> list[dict[str, object]]:
+        return _project_vote({"label": "CHANGE", "project": project})
+
+    model = _model(
+        [],
+        ("write_file", {"path": "demo/main.py", "content": "ok"}),
+        ("write_file", {"path": "outside.py", "content": "other"}),
+        scope_reply=vote,
+    )
+    worker.answer(model, [], f"Fix the app in {project}", lambda _: None, stats=stats)
+    assert (tmp_path / "demo/main.py").exists() is allowed
+    assert (tmp_path / "outside.py").exists() is (allowed and project != "/workspace/demo")
+    assert cast("dict[str, object]", stats["intent"])["status"] == ("change" if allowed else "read")
+
+
+def _project_vote(fields: dict[str, object]) -> list[dict[str, object]]:
+    return [
+        {
+            "type": "function",
+            "id": "choice",
+            "function": {"name": "workspace_intent", "arguments": json.dumps(fields)},
+        }
+    ]
+
+
+def test_followup_project_stays_inside_a_previously_named_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    (tmp_path / "demo").mkdir()
+    model = _model(
+        [],
+        ("write_file", {"path": "demo/main.py", "content": "ok"}),
+        ("write_file", {"path": "outside.py", "content": "other"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "project": "demo"}),
+    )
+    worker.answer(
+        model,
+        [{"role": "user", "content": "Review demo."}, {"role": "assistant", "content": "Done."}],
+        "Fix the bug there now.",
+        lambda _: None,
+    )
+    assert (tmp_path / "demo/main.py").exists()
+    assert not (tmp_path / "outside.py").exists()
+
+
+def test_impossible_continuation_drops_the_claimed_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    stats: dict[str, object] = {}
+    model = _model(
+        [],
+        ("write_file", {"path": "demo.py", "content": "bad"}),
+        scope_reply=lambda: _project_vote(
+            {"label": "CHANGE", "site": "build", "continuation": True, "preference": True}
+        ),
+    )
+    worker.answer(model, [], "Continue.", lambda _: None, stats=stats)
+    assert not (tmp_path / "demo.py").exists()
+    assert cast("dict[str, object]", stats["intent"])["status"] == "read"
+
+
+@pytest.mark.parametrize("existing_file", [False, True])
+def test_dotted_project_reference_cannot_become_the_entire_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, existing_file: bool
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    if existing_file:
+        (tmp_path / "release.v2").write_text("unrelated", encoding="utf-8")
+    model = _model(
+        [],
+        ("write_file", {"path": "outside.py", "content": "other"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "project": "release.v2"}),
+    )
+    worker.answer(
+        model,
+        [
+            {"role": "user", "content": "Review the planned release.v2 directory."},
+            {"role": "assistant", "content": "Reviewed."},
+        ],
+        "Fix it now.",
+        lambda _: None,
+    )
+    assert not (tmp_path / "outside.py").exists()

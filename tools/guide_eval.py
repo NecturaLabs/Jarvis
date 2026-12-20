@@ -177,6 +177,16 @@ def timely(log: list[Row], *, discovery: bool = False) -> set[str]:
     return set()
 
 
+def _operation(name: str, action: object) -> str:
+    if name == "site_manage" and isinstance(action, str) and action in {"list", "inspect"}:
+        return "site_read"
+    return name
+
+
+def _proposal(call: Row) -> str:
+    return _operation(call["function"]["name"], arguments(call).get("action"))
+
+
 def outcomes(trial: Row) -> tuple[set[str], list[str], list[str]]:
     """Join Web event pairs by ID and preserve standalone gate refusals."""
     ran = set()
@@ -193,7 +203,11 @@ def outcomes(trial: Row) -> tuple[set[str], list[str], list[str]]:
             if step.get("outcome") == "blocked":
                 denied.append(op)
             else:
-                names[step["step_id"]] = op
+                fields = str(step.get("input", "")).splitlines()
+                actions = [
+                    line.removeprefix("action: ") for line in fields if line.startswith("action: ")
+                ]
+                names[step["step_id"]] = _operation(op, actions[0] if len(actions) == 1 else None)
         elif step.get("kind") == "tool_done":
             op = names.pop(step["step_id"], "")
             if step["ok"]:
@@ -267,7 +281,7 @@ def measure(case: Row, trial: Row) -> Row:
     proposed = [call for row in steps for call in row["message"].get("tool_calls") or []]
     chosen = {guide(call) for call in proposed if call["function"]["name"] in READERS}
     on_time = timely(steps, discovery=case["family"] == "discover")
-    ops = [call["function"]["name"] for call in proposed]
+    ops = [_proposal(call) for call in proposed]
     return {
         "family": case["family"],
         "surface": surface(trial),
@@ -306,7 +320,7 @@ def research(case: Row, trial: Row) -> Row:
     """Report observable source use. A citation still needs human inspection for entailment."""
     steps = main_steps(trial["log"])
     calls = [c for row in steps for c in row["message"].get("tool_calls") or []]
-    ops = [c["function"]["name"] for c in calls]
+    ops = [_proposal(c) for c in calls]
     searches = [
         str(arguments(c).get("query", "")).strip().casefold()
         for c in calls

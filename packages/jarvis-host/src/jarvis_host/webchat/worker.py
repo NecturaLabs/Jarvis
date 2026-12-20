@@ -7,6 +7,7 @@ import dataclasses
 import json
 import math
 import queue
+import re
 import sys
 import threading
 import time
@@ -557,6 +558,9 @@ def _long_run_hooks(
 
 _SCOPE = (
     "Classify the user's requested workspace action using workspace_intent. "
+    "First identify the requested deliverable. For an answer alone, including a description, "
+    "definition, example or design suggestion, use READ, site=none and an empty project. "
+    "Do not infer a project or a website from the topic. "
     "CHANGE = implement or fix code, or explicitly do both independent file edits and commands. "
     "FILES = save a deliverable or edit files without running commands. "
     "SHELL = carry out the requested script, build, install, download or archive extraction; "
@@ -580,7 +584,8 @@ _SCOPE = (
     "Product features, examples and quotations do not restrict your actions. "
     "Implementation includes related caller fixes, checks and rebuilding. "
     "Set preference only for explicit standing instructions. Set project to an explicitly "
-    "named workspace directory only. Use an empty project for files, paths ending in filenames, "
+    "named workspace directory only, quoted exactly. Use an empty project for files, "
+    "paths ending in filenames, "
     "or unspecified folders. Set site independently: build for a new website or changes "
     "to an existing one (preserve audience), public only for explicit public sharing in "
     "the current request. Use private, rename, rollback or stop for that exact request. "
@@ -726,7 +731,17 @@ def _vote_time(request: Request, model: StrataModel) -> float:
     return min(12.0, request.time_left(), model.config.request_timeout_s)
 
 
-def _bind_task(candidate: dict[str, str], words: str, unfinished: str, label: str) -> str:
+def _named_directory(project: str, words: str, constraints: str) -> bool:
+    """Require a literal path component, never a substring inside another name."""
+    if Path(project).is_absolute() or ".." in Path(project).parts or project == ".":
+        return False
+    pattern = rf"(?<![\w./-])(?:\./|/workspace/)?{re.escape(project)}(?![\w-]|\.\w)"
+    return any(re.search(pattern, text) for text in (words, constraints))
+
+
+def _bind_task(
+    candidate: dict[str, str], words: str, unfinished: str, label: str, previous: str
+) -> str:
     if candidate.get("site") == "public":
         quote = candidate.get("public_request", "").strip()
         plain = instruction_text(quote).strip()
@@ -734,8 +749,28 @@ def _bind_task(candidate: dict[str, str], words: str, unfinished: str, label: st
             candidate["site"] = "none"
     if candidate.get("continuation") == "yes":
         if not unfinished:
+            candidate.clear()
             return "READ"
         candidate.update(constraints=unfinished, goal=digest(unfinished))
+    target = candidate.get("project", "").strip()
+    if not target:
+        return label
+    constraints = candidate.get("constraints", "")
+    if target in {".", "./", "/workspace", "/workspace/"} and any(
+        re.search(rf"(?<![\w./-]){re.escape(target)}(?![\w/-])", text)
+        for text in (words, constraints)
+    ):
+        candidate["project"] = ""
+        return label
+    project = target.removeprefix("/workspace/").removeprefix("./").rstrip("/")
+    if project and _named_directory(project, words, constraints):
+        candidate["project"] = project
+    elif project and _named_directory(project, previous, ""):
+        # A prior user message can narrow the destination, never authorize the action.
+        candidate.update(project=project, referenced_project=project)
+    else:
+        candidate.clear()
+        return "READ"
     return label
 
 
@@ -841,7 +876,8 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
             elapsed = round(1000 * (time.monotonic() - began))
             metrics["elapsed_ms"] = int(metrics.get("elapsed_ms", 0)) + max(0, elapsed)
         if metrics["status"] == label.lower():
-            label = _bind_task(candidate, words, unfinished, label)
+            label = _bind_task(candidate, words, unfinished, label, previous)
+            metrics["status"] = label.lower()
             details.update(candidate, words=words, scope=label)
         decision = (words, label)
         return decision[1]

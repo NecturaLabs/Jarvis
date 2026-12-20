@@ -50,7 +50,12 @@ uv run python tools/guide_run.py validation "$OUT/validation" \
 ```
 
 Use `screen` for 72 cases, `validation` for 24 or `locked` for 120 with three
-repetitions. The paired runner uses `WA` and `WG` for Web and `RA` and `RG`
+repetitions. Use `neutral` for 100 unrelated, answer-only questions, one per
+topic. Score that run with `--cases tools/guide_neutral.json`. This fixed
+sample tests unnecessary calls. It cannot estimate how often users will
+encounter them. Keep any replay after tuning separate from a blind test.
+
+The paired runner uses `WA` and `WG` for Web and `RA` and `RG`
 for the native CLI. Change only one factor per ablation. To compare a separate
 selector, run the following on a development or validation case.
 

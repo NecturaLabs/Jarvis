@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Before an automatic file edit in one-shot Ask or Auto-accept edits, the
+  native CLI checks whether you asked for a change. Web checks the project
+  folder against your request and relevant earlier instructions.
 - Web and the native CLI describe which guides apply together. In trusted
   projects the CLI can request a guide on the first turn. Both existing
   permission settings still apply.

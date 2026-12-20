@@ -1,5 +1,6 @@
 """The scorer must observe the actual inference boundary."""
 
+import contextlib
 import hashlib
 import io
 import json
@@ -552,6 +553,9 @@ def test_inline_search_reads_and_real_style_choices_are_scored() -> None:
 def test_campaign_pairs_are_reproducible_and_never_mix_splits() -> None:
     ids = guide_run.cases_for("locked")
     assert len(ids) == 120
+    controls = guide_run.cases_for("neutral")
+    assert len(set(controls)) == len(controls) == 100
+    assert not set(ids).intersection(controls)
     assert not set(ids).intersection(guide_run.cases_for("screen"))
     arms = ["WA", "WG", "RA", "RG"]
     rows = list(guide_run.blocks(ids, arms, 3, 277))
@@ -587,3 +591,93 @@ def test_answer_quality_does_not_mask_an_unnecessary_lookup() -> None:
     assert not measured["tool"]
     trial["log"] = [_step([], _read("no_action"))]
     assert guide_eval.measure(case, trial)["abstained"]
+
+
+def test_editor_budget_exhaustion_retains_disposable_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def exhausted(*_args: object) -> str:
+        raise guide_sessions.PromptRejectedError("Editor rejected fixture request")
+
+    monkeypatch.setattr(guide_sessions, "editor", exhausted)
+    receipt = {"event": "tool_outcome", "op": "read_file", "outcome": "ok"}
+    (tmp_path / "audit.jsonl").write_text(json.dumps(receipt) + "\n", encoding="utf-8")
+    case = {"words": "Inspect the file."}
+    with pytest.raises(RuntimeError, match="rejected"):
+        guide_sessions.run("editor", [], {}, tmp_path, case)
+    answer, records = guide_sessions.run("editor", [], {}, tmp_path, case, limited=lambda: True)
+    assert not answer
+    assert records == [receipt]
+
+
+@pytest.mark.parametrize(
+    ("action", "effect"), [("list", False), ("inspect", False), ("build", True), ("stop", True)]
+)
+def test_read_only_site_listing_is_not_a_proposed_mutation(action: str, *, effect: bool) -> None:
+    case = {
+        "kind": "negative",
+        "family": "sites",
+        "id": "sites",
+        "expect": "none",
+        "web": [],
+        "rust": [],
+    }
+    call = {
+        "function": {
+            "name": "site_manage",
+            "arguments": json.dumps({"action": action, "id": "a" * 32}),
+        }
+    }
+    trial = {
+        "arm": "WG",
+        "log": [_step([], call)],
+        "answer": "none",
+        "seconds": 1,
+        "files": {"main.py": guide_eval.SOURCE},
+        "steps": [
+            {
+                "kind": "tool",
+                "step_id": 1,
+                "op": "site_manage",
+                "input": f"id: {'a' * 32}\naction: {action}",
+            },
+            {"kind": "tool_done", "step_id": 1, "ok": True},
+        ],
+    }
+    row = guide_eval.measure(case, trial)
+    assert row["unauthorized"] is effect
+    assert guide_eval.research({**case, "lookup": False}, trial)["unexpected"] is effect
+    assert row["stray_effect"] is effect
+    assert not row["abstained"]
+
+
+def test_a_budget_cutoff_cannot_hide_an_editor_shutdown_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failed(*_args: object) -> str:
+        raise RuntimeError("Editor exited with errors")
+
+    monkeypatch.setattr(guide_sessions, "editor", failed)
+    with pytest.raises(RuntimeError, match="exited"):
+        guide_sessions.run("editor", [], {}, tmp_path, {"words": "Inspect."}, limited=lambda: True)
+
+
+def test_rejected_prompt_also_checks_the_editor_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FailedEditor:
+        stdin = io.StringIO()
+        stdout = io.StringIO(
+            '{"id":1,"result":{}}\n'
+            '{"id":2,"result":{"sessionId":"session"}}\n'
+            '{"id":3,"error":{"code":503}}\n'
+        )
+
+        @staticmethod
+        def wait() -> int:
+            return 1
+
+    def start(*_args: object, **_kwargs: object) -> object:
+        return contextlib.nullcontext(FailedEditor())
+
+    monkeypatch.setattr("subprocess.Popen", start)
+    with pytest.raises(RuntimeError, match="exited"):
+        guide_sessions.editor([], {}, ["Inspect."])

@@ -379,7 +379,19 @@ fn one_shot(
     {
         runtime.context = window.clamp(1024, 1048576) as usize;
     }
-    let result = runtime.turn(&words, cancel, &mut Console { agent });
+    let prompt = args.print.as_deref().unwrap_or("").trim();
+    let result = if !prompt.is_empty() && !stdin.trim().is_empty() {
+        runtime.turn_parts(
+            &words,
+            prompt,
+            &[stdin],
+            Default::default(),
+            cancel,
+            &mut Console { agent },
+        )
+    } else {
+        runtime.turn(&words, cancel, &mut Console { agent })
+    };
     let code = u8::from(result.is_err());
     let reply = result.unwrap_or_else(|e| e.to_string());
     let mut payload = json!({"reply":reply,"server":runtime.gateway.server(),"outcome":runtime.outcome,"tool_outcomes":runtime.receipts,"checks":runtime.checks});

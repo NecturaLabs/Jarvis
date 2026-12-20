@@ -217,6 +217,20 @@ needs a unique fragment. In Auto-accept edits and both YOLO modes, a match
 that spans the entire file follows the replacement rules. If a file changes during
 approval, read it again.
 
+A one-shot Ask request can create, append or make an exact edit without
+an interactive prompt. In that mode and in Auto-accept edits, the first
+valid `write_file` proposal triggers a short check with the same model.
+This also applies to simple file commands that Auto-accept edits would
+run automatically. The check counts toward model usage. It uses the current
+request and steering messages. A new steer invalidates its answer.
+When you supply both a prompt and piped input, only the prompt goes to
+the check. With no prompt, the pipe supplies the request.
+
+If the check cannot confirm an edit, one-shot Ask blocks the proposed change.
+Interactive Auto-accept edits asks you to review the exact diff or command.
+All access and revision checks still apply. Use `--read-only` to exclude
+edits, service changes and commands.
+
 In Ask, whole-file replacement requires a reason and diff review. Auto-accept
 edits can replace a file after a complete current read. Both YOLO modes can
 replace a file without review. Jarvis checks whole-file replacements

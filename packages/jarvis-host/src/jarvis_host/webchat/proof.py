@@ -326,7 +326,7 @@ _BRIEF_ARGS = {
 }
 
 
-def _web_help(op: Operation) -> Operation:
+def _web_help(op: Operation, *, guides: bool) -> Operation:
     params = op.parameters
     if "properties" in params:
         props = {}
@@ -349,6 +349,8 @@ def _web_help(op: Operation) -> Operation:
         .replace("the owner", "the user")
         .replace("The owner", "The user")
     )
+    if guides and op.name in {"read_file", "list_dir", "search_files"}:
+        description += " Wait for applicable read_skill results first."
     return replace(op, description=description, parameters=params)
 
 
@@ -535,9 +537,10 @@ class Proof:
     def registry(self, registry: Registry) -> Registry:
         """Use the same guard after every switch, preserving operation policy and lifecycle."""
         inventory = registry.get("list_dir") is not None
+        guides = registry.get("read_skill") is not None
         return registry.with_replaced(
             (
-                _web_help(self._operation(op, inventory=inventory))
+                _web_help(self._operation(op, inventory=inventory), guides=guides)
                 for name in registry.names()
                 if (op := registry.get(name)) is not None
             ),
@@ -689,7 +692,7 @@ class Proof:
         return bool(_EXPLICIT_READ_ONLY.search(words) or _DRAFT_ONLY.search(words))
 
     def project(self) -> str:
-        """Keep an explicitly named folder, never a file suggested by the model."""
+        """Retain the named target even if a directory disappears or becomes a file."""
         root = self.edits.root
         project = self.task.get("project", "").strip().removeprefix("./").rstrip("/")
         if self.task.get("constraints") and self.prior_project:
@@ -697,19 +700,29 @@ class Proof:
         base = root / project
         if not project or not base.is_relative_to(root) or ".." in base.parts or base == root:
             return ""
-        if (
-            project not in self.task.get("words", "") + "\n" + self.task.get("constraints", "")
-            or base.is_file()
-        ):
-            return ""
-        if not base.exists() and base.suffix:
+        current = self.task.get("words", "") + "\n" + self.task.get("constraints", "")
+        if project not in current and project != self.task.get("referenced_project"):
             return ""
         return str(base.relative_to(root))
 
     def in_project(self, value: str) -> bool:
         """Compare the bound absolute path and the user's project in one namespace."""
         root = self.edits.root
-        return (root / value).is_relative_to(root / self.project())
+        target = root / value
+        project = self.project()
+        base = root / project
+        if not target.is_relative_to(root) or ".." in target.parts:
+            return False
+        if target.is_relative_to(base):
+            return True
+        # A classifier can mistake a named check file for the project. In that case
+        # keep only separately named outputs from this instruction in scope.
+        if base.is_file() and not self.task.get("referenced_project"):
+            name = re.escape(str(target.relative_to(root)))
+            return bool(
+                re.search(rf"(?<![\w./-]){name}(?![\w/-]|\.\w)", self.task.get("words", ""))
+            )
+        return False
 
     def changed_output(self, path: str) -> bool:
         """A fresh build may use the entry file this request produced."""

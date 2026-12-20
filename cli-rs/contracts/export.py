@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from jarvis import config
-from jarvis.client import creds, instructions, runtime, trust
+from jarvis.client import creds, runtime, trust
 
 
 def capture(root: Path) -> str:
@@ -76,12 +76,10 @@ def capture(root: Path) -> str:
                 }
             )
         client.agent.release_operations()
-        return (
-            json.dumps(
-                {"system": instructions.SYSTEM, "tools": exported}, indent=2, ensure_ascii=False
-            )
-            + "\n"
-        )
+        guide = Path(__file__).resolve().parents[1] / "local/guides/system.md"
+        system = guide.read_text(encoding="utf-8").rstrip()
+        catalog = {"system": system, "tools": exported}
+        return json.dumps(catalog, indent=2, ensure_ascii=False) + "\n"
 
 
 if __name__ == "__main__":

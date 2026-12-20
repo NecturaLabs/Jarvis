@@ -229,8 +229,9 @@ def undo_rule(*, web: bool, offered: frozenset[str] | None) -> str:
 
 def _web_task() -> str:
     return (
-        "- Questions, plans, ideas, advice, comparisons and reviews are read-only unless a "
-        "change or save was requested. For review only, inspect and report. Preserve unrelated "
+        "- For questions, plans, ideas, descriptions, advice and comparisons alone, "
+        "answer in chat. For review only, inspect and report. Never save or "
+        "modify anything unless requested. Leave incidental defects alone. Preserve unrelated "
         "work. State assumptions. Clarify only material gaps. "
         "Finish independent work. Report failed, blocked or unverified checks."
     )

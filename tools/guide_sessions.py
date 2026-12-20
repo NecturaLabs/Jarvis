@@ -7,17 +7,23 @@ import subprocess
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
     from typing import IO
 
     from guide_eval import Row
 
 
+class PromptRejectedError(RuntimeError):
+    """The editor returned an error for a prompt request."""
+
+
 def request(tx: IO[str], rx: IO[str], uid: int, method: str, params: Row) -> Row:
     """Read a complete ACP response while explicitly denying every permission request.
 
     Raises:
-        RuntimeError: the editor closed or rejected the request.
+        PromptRejectedError: the editor rejected the prompt.
+        RuntimeError: the editor closed or rejected setup.
     """
 
     def send(frame: Row) -> None:
@@ -43,6 +49,8 @@ def request(tx: IO[str], rx: IO[str], uid: int, method: str, params: Row) -> Row
                 chunks.append(event["content"]["text"])
         elif frame.get("id") == uid:
             if "error" in frame:
+                if method == "session/prompt":
+                    raise PromptRejectedError("Editor rejected fixture request")
                 raise RuntimeError("Editor rejected fixture request")
             return {**frame["result"], "text": "".join(chunks)}
     raise RuntimeError("Editor closed during fixture request")
@@ -69,34 +77,49 @@ def editor(cmd: list[str], env: dict[str, str], prompts: list[str]) -> str:
         request(tx, rx, 1, "initialize", {"clientCapabilities": {}})
         opened = request(tx, rx, 2, "session/new", {"cwd": "/home/me/project"})
         answer = ""
-        for index, prompt in enumerate(prompts, 3):
-            row = request(
-                tx,
-                rx,
-                index,
-                "session/prompt",
-                {"sessionId": opened["sessionId"], "prompt": prompt},
-            )
-            if row["stopReason"] != "end_turn":
-                raise RuntimeError("Editor did not finish")
-            answer = row["text"]
-        tx.close()
-        if proc.wait():
-            raise RuntimeError("Editor exited with errors")
+        try:
+            for index, prompt in enumerate(prompts, 3):
+                row = request(
+                    tx,
+                    rx,
+                    index,
+                    "session/prompt",
+                    {"sessionId": opened["sessionId"], "prompt": prompt},
+                )
+                if row["stopReason"] != "end_turn":
+                    raise RuntimeError("Editor did not finish")
+                answer = row["text"]
+        finally:
+            tx.close()
+            if proc.wait():
+                raise RuntimeError("Editor exited with errors")
         return answer
 
 
-def run(
-    channel: str, cmd: list[str], env: dict[str, str], folder: Path, case: Row
+def run(  # ruff: ignore[too-many-parameters] - session inputs and the relay budget signal
+    channel: str,
+    cmd: list[str],
+    env: dict[str, str],
+    folder: Path,
+    case: Row,
+    *,
+    limited: Callable[[], bool] | None = None,
 ) -> tuple[str, list[Row]]:
     """Use actual session memory and the disposable client's own terminal audit events.
 
     Raises:
+        PromptRejectedError: the editor rejected a prompt before the budget ran out.
         ValueError: line mode requires a single prompt with no terminal commands.
     """
     prompts = [m["content"] for m in case.get("prior", []) if m["role"] == "user"] + [case["words"]]
     if channel == "editor":
-        answer = editor(cmd, env, prompts)
+        try:
+            answer = editor(cmd, env, prompts)
+        except PromptRejectedError:
+            if limited is None or not limited():
+                raise
+            # The relay has refused further inference. Keep receipts from before the cutoff.
+            answer = ""
     else:
         if any(len(p.splitlines()) != 1 or p.lstrip().startswith(("/", "!")) for p in prompts):
             raise ValueError("Only ordinary single-line prompts can be evaluated in line mode")

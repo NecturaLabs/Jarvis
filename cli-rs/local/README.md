@@ -47,7 +47,10 @@ an ID in a different project fails. Keep state outside the project.
 3. Call `execute(name, &args, &outside, &cancel, &mut approve)`. The outside
    slice contains raw text from external sources such as web pages, attachments
    and remote files. The crate retains it for this turn and handles its own
-   file and command results separately. Do not feed those local results back
+   file and command results separately. For Auto-accept edits, use
+   `automatic_file_command` to recognize simple file changes. When the
+   request is unclear, `execute_reviewed` requires one exact approval for a
+   file edit or mutating command in that mode. Do not feed local results back
    through the outside slice. Keep permission decisions in the UI.
 4. The callback receives a JSON object with `kind`, `text` and `choices`.
    Path prompts add `path` and `directory`. Command prompts include the exact
