@@ -96,13 +96,13 @@ Signed-in owners can open **Whitelist** in the top navigation or with `/whitelis
 On a phone, look for the shield at the top of the screen. Bookmark `?view=whitelist`
 to return to the page. Choose **Add person** to approve a Google email or Discord ID.
 
-Search by name or ID, or filter by active and pending accounts. Expand a row to see
-the invitation and available sign-in and activity times, or copy an approval ID.
-Pending invites show the invitation time until the person signs in.
-Review the account before revoking access, including when you enter the email for a
-pending invite.
-A person is listed once however they are let in: a Google email and a Discord ID whose sign-ins
-are linked to one profile, or that share one verified email, are one row showing both IDs.
+Search by name or ID. Members and pending invites appear in separate groups.
+Open the **⋯** menu beside a person for activity times, approval IDs or access removal.
+To filter the list, refresh it or revoke by Google email, open **List options** beside
+the search field. Check the account in the confirmation before revoking access.
+
+When Google and Discord sign-ins share a profile or a verified email, the person
+appears once. The menu offers a separate copy action for each approval ID.
 Revoking a person removes every approval of theirs and ends all their sessions at once (HTTP 404
 when an email or ID does not match).
 Owner accounts—including secondary providers linked to an owner's profile—can only be changed from

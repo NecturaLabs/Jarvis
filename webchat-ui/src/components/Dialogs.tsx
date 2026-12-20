@@ -35,7 +35,7 @@ import { ProfileLoadNotice, ProfileLoading } from "@/components/ui/profile-load"
 import { Switch } from "@/components/ui/switch";
 import { DevicesSection } from "@/components/DevicesView";
 import { useVisibleClock } from "@/lib/refreshable";
-import { AccessRow } from "@/components/AccessRow";
+import { AccessRow, DirectoryOptions, type PeopleFilter } from "@/components/AccessRow";
 import { approvalsOf } from "@/lib/access";
 import { failureText } from "@/lib/connection";
 import {
@@ -490,7 +490,8 @@ export function WhitelistView({
   const [revokeHint, setRevokeHint] = React.useState("");
   const [reviewEmail, setReviewEmail] = React.useState("");
   const [revokingEmail, setRevokingEmail] = React.useState(false);
-  const [statusFilter, setStatusFilter] = React.useState<"all" | "active" | "pending">("all");
+  const [statusFilter, setStatusFilter] = React.useState<PeopleFilter>("all");
+  const [byEmail, setByEmail] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
 
   React.useEffect(() => {
@@ -574,6 +575,7 @@ export function WhitelistView({
       const ok = await onRevoke("google", cleaned, cleaned.toLowerCase());
       if (ok) {
         setReviewEmail("");
+        setByEmail(false);
         setRevokeEmail("");
         setRevokeHint("");
       }
@@ -584,8 +586,6 @@ export function WhitelistView({
 
   const entries = data?.entries ?? [];
   const bothProviders = Boolean(data?.providers.google && data?.providers.discord);
-  const activeCount = entries.filter((e) => e.active).length;
-  const pendingCount = entries.length - activeCount;
   const canAdd = data?.providers.google || data?.providers.discord;
 
   const filteredEntries = React.useMemo(() => {
@@ -610,23 +610,29 @@ export function WhitelistView({
   return (
     <section aria-label="Whitelist" className="people-view flex min-h-0 flex-1 flex-col">
       <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="people-content mx-auto grid w-full max-w-[63rem] grid-cols-1 gap-5 px-3.5 py-5 sm:px-6 sm:py-8 lg:px-8">
-          <div className="people-top flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-display text-2xl font-semibold tracking-tight">People</h2>
-            <div className="flex items-center gap-2">
-              {data && <Button variant="ghost" size="icon" disabled={refreshing || loading || busy}
-                onClick={onRefresh} aria-label="Refresh whitelist" title="Refresh whitelist"
-                className="size-10 text-muted-foreground pointer-coarse:size-11">
-                <RefreshCw className={cn("size-4", refreshing && "animate-spin")} aria-hidden="true" />
-              </Button>}
-              {canAdd && <Button ref={opener} aria-expanded={adding} aria-controls={adding ? "approve-person" : undefined}
-                disabled={busy || loading} onClick={() => adding ? closeAdd() : setAdding(true)}
-                variant={adding ? "outline" : "default"} className="min-h-10 px-3 pointer-coarse:min-h-11">
-                {adding ? <X className="size-4" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />}
-                {adding ? "Cancel" : "Add person"}
-              </Button>}
-            </div>
+        <div className="people-content mx-auto grid w-full max-w-[54rem] grid-cols-1 gap-6 px-4 py-6 sm:px-7 sm:py-8">
+          <div className="people-toolbar">
+            <label className="composer-field flex min-w-0 flex-1 items-center gap-2 rounded-xl border px-3">
+              <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <input type="search" name="filter" autoComplete="off" value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Search" aria-label="Search people by name or ID"
+                className="search-input min-h-10 min-w-0 flex-1 border-0 bg-transparent text-base placeholder:text-muted-foreground focus:outline-none sm:text-sm pointer-coarse:min-h-11" />
+            </label>
+            {data && <DirectoryOptions filter={statusFilter} onFilter={setStatusFilter}
+              busy={busy || loading || refreshing} refresh={onRefresh}
+              onEmail={data.providers.google ? () => { setAdding(false); setByEmail(true); } : undefined} />}
+            {canAdd && <Button ref={opener} title={adding ? "Cancel" : "Add person"} aria-expanded={adding} aria-controls={adding ? "approve-person" : undefined}
+              disabled={busy || loading} onClick={() => {
+                if (adding) closeAdd();
+                else { setByEmail(false); setReviewEmail(""); setAdding(true); }
+              }}
+              variant={adding ? "outline" : "default"} className="people-add min-h-10 px-3 pointer-coarse:min-h-11">
+              {adding ? <X className="size-4" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />}
+              <span>{adding ? "Cancel" : "Add person"}</span>
+            </Button>}
           </div>
+          {refreshing && <p role="status" className="text-sm text-muted-foreground">Refreshing…</p>}
 
           <div className="grid min-w-0 grid-cols-1 gap-6">
             {loading ? (
@@ -704,69 +710,20 @@ export function WhitelistView({
                   ) : null}
                 </form>}
 
-                {entries.length > 0 ? <div className="grid min-w-0 grid-cols-1 gap-4">
-                  <div className="people-filters flex flex-wrap items-center justify-between gap-3">
-                    <label className="composer-field flex min-w-0 flex-1 basis-48 items-center gap-2 rounded-xl border px-3 sm:max-w-sm">
-                      <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                      <input type="search" name="filter" autoComplete="off" value={searchQuery}
-                        onChange={e => setSearchQuery(e.target.value)}
-                        placeholder="Search by name or ID" aria-label="Search people by name or ID"
-                        className="search-input min-h-10 min-w-0 flex-1 border-0 bg-transparent text-base placeholder:text-muted-foreground focus:outline-none sm:text-sm pointer-coarse:min-h-11" />
-                    </label>
-                    <div role="group" aria-label="Filter accounts by status"
-                      className="people-segments inline-flex items-center gap-0.5 rounded-xl border border-border bg-subtle p-0.5">
-                      {([["all", "All", entries.length], ["active", "Active", activeCount],
-                        ["pending", "Pending", pendingCount]] as const).map(([key, label, count]) => (
-                        <button type="button" key={key} aria-pressed={statusFilter === key}
-                          onClick={() => setStatusFilter(key)}
-                          className="flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-elevated aria-pressed:text-foreground aria-pressed:shadow-xs pointer-coarse:min-h-11">
-                          {label} <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <p role="status" className="sr-only">{filteredEntries.length} of {entries.length} accounts shown</p>
-                  {filteredEntries.length ? <div>
-                    <div className="person-grid person-heading text-xs font-medium text-muted-foreground" aria-hidden="true">
-                      <span>Account</span><span>Access</span><span className="person-activity">Last activity</span>
-                      <span className="person-invited">Invited</span>
-                    </div>
-                    <ul aria-label="People with access">
-                      {filteredEntries.map(entry => (
-                        <AccessRow key={JSON.stringify(approvalsOf(entry))} entry={entry} recentLabels={recentLabels}
-                          now={now} busy={busy || refreshing} onRemove={async (person, name) => {
-                            onDismissStatus();
-                            setRevoking(true);
-                            try {
-                              return await onRevoke(person.provider, person.id, name);
-                            } finally {
-                              setRevoking(false);
-                            }
-                          }} />
-                      ))}
-                    </ul>
-                  </div> : <div className="grid justify-items-center gap-3 py-9 text-sm text-muted-foreground">
-                    No people match these filters.
-                    <Button variant="outline" onClick={() => { setSearchQuery(""); setStatusFilter("all"); }}>
-                      Clear filters
-                    </Button>
-                  </div>}
-                </div> : <p className="py-8 text-center text-sm text-muted-foreground">
-                  {canAdd ? "No accounts yet. Add a person to let them sign in." : "No sign-in providers are available."}
-                </p>}
-
-                {data.providers.google ? (
-                  <details className="text-sm" onKeyDown={event => { if (event.key === "Escape") setReviewEmail(""); }}>
-                    <summary className="min-h-11 cursor-pointer py-3 font-medium text-muted-foreground hover:text-foreground">
-                      Revoke by Google email
-                    </summary>
-                    <p className="text-xs text-muted-foreground">Google email addresses are stored as hashes. Enter the original address to find the invite.</p>
-                    <form noValidate onSubmit={handleRevokeByEmail} className="mt-2.5 grid gap-2">
+                {byEmail && data.providers.google && (
+                    <form noValidate onSubmit={handleRevokeByEmail} className="grid gap-2 rounded-xl border border-border bg-subtle p-3 text-sm"
+                      onKeyDown={e => { if (e.key === "Escape") { setByEmail(false); setReviewEmail(""); } }}>
+                      <div className="flex items-center justify-between gap-2">
+                        <strong>Revoke by Google email</strong>
+                        <Button type="button" variant="ghost" size="icon" aria-label="Close email form"
+                          onClick={() => { setByEmail(false); setReviewEmail(""); }}><X className="size-4" /></Button>
+                      </div>
                       <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
                         <label htmlFor="revoke-google-email" className="sr-only">
                           Google email to revoke
                         </label>
                         <input
+                          autoFocus
                           id="revoke-google-email"
                           name="revoke-email"
                           type="email"
@@ -801,8 +758,50 @@ export function WhitelistView({
                         </p>
                       ) : null}
                     </form>
-                  </details>
-                ) : null}
+                )}
+
+                <p role="status" className="sr-only">{filteredEntries.length} of {entries.length} accounts shown</p>
+                {statusFilter !== "all" && (
+                  <button type="button" onClick={() => setStatusFilter("all")}
+                    className="inline-flex min-h-10 items-center gap-2 justify-self-start rounded-lg bg-subtle px-3 text-sm"
+                    aria-label="Show everyone">
+                    {statusFilter === "active" ? "Members only" : "Pending invites only"} <X className="size-4" />
+                  </button>
+                )}
+                {[true, false].map(active => {
+                  const rows = filteredEntries.filter(person => person.active === active);
+                  if (!rows.length) return null;
+                  const title = active ? "Members" : "Pending invites";
+                  return (
+                    <section key={title} aria-label={title} className="directory-group">
+                      <div className="directory-heading">
+                        <h2 className="font-semibold">{title}<span className="ms-2 font-normal text-muted-foreground">{rows.length}</span></h2>
+                        <span className="text-xs text-muted-foreground">{active ? "Last seen" : "Invited"}</span>
+                      </div>
+                      <ul>
+                        {rows.map(entry => (
+                          <AccessRow key={JSON.stringify(approvalsOf(entry))} entry={entry}
+                            recentLabels={recentLabels} now={now} busy={busy || refreshing}
+                            onRemove={async (person, name) => {
+                              onDismissStatus();
+                              setRevoking(true);
+                              try {
+                                return await onRevoke(person.provider, person.id, name);
+                              } finally {
+                                setRevoking(false);
+                              }
+                            }} />
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
+                {!filteredEntries.length && <div className="grid justify-items-center gap-3 py-9 text-sm text-muted-foreground">
+                  {entries.length ? "No people match these filters." : "No accounts yet."}
+                  {entries.length > 0 && <Button variant="outline" onClick={() => {
+                    setSearchQuery(""); setStatusFilter("all");
+                  }}>Clear filters</Button>}
+                </div>}
               </>
             ) : (
               <div className="flex flex-col items-start gap-3 rounded-xl border border-border bg-subtle p-4">

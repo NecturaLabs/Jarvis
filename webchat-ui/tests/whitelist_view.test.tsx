@@ -18,6 +18,10 @@ function directory(entries: AccessEntry[]) {
 test("the directory leads with people and defers IDs, removal and the approval form", () => {
   const html=directory([entry]);
   expect(html).toContain("Add person");
+  expect(html).toContain('aria-label="Actions for Alex"');
+  expect(html).toContain("Members");
+  expect(html).not.toContain("Last activity");
+  expect(html).not.toContain("Google email hash");
   expect(html).toContain('aria-expanded="false"');
   expect(html).toContain("Alex");
   expect(html).toContain("Google");
@@ -28,9 +32,12 @@ test("the directory leads with people and defers IDs, removal and the approval f
   expect(html).not.toContain('role="dialog"');
 });
 
-test("unnamed pending invitations are distinguishable before expanding", () => {
+test("unnamed pending invitations are distinguishable in their own group", () => {
   const html=directory(["3412", "7589"].map(suffix=>({...entry,id:"b".repeat(60)+suffix,
     label:"",active:false,linked_providers:[]})));
+  expect(html).toContain("Pending invites");
+  expect(html).not.toContain("Awaiting sign-in");
+  expect(html).not.toContain("Not yet");
   expect(html).toContain("3412");
   expect(html).toContain("7589");
   expect(html).not.toContain("bbbbbbbb");
