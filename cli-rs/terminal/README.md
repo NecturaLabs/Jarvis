@@ -87,8 +87,9 @@ Ctrl+V reads the clipboard on demand. Linux uses wl-paste or xclip. macOS reads 
 
 | `type` | Fields and handling |
 |---|---|
-| `delta` | Append `text` to the current live reply. |
-| `progress` | Keep `text` as a progress message. |
+| `delta` | Append only when `accepted: true`. Other text waits for the final answer. |
+| `progress` | Show the current `phase` above the composer. Optional `name` identifies the tool. Set `reduce_motion: true` in status for a static mark. |
+| `compacted` | Show a receipt with the optional `summary`. Ctrl+O toggles details. |
 | `tool` | Supply a human-readable summary in `text` and plain detail or a unified diff in `detail`. Supply `name`, a redacted `target` and `outcome` to group consecutive successful inspections. Other outcomes remain separate. The UI masks recognizable secrets and keeps the latest 64 results for `/steps`. |
 | `answer` | Replace the live reply with canonical `text`. Empty text commits the accumulated stream. Set `literal: true` for direct command output. Optional `timing` overrides computed statistics. Otherwise `elapsed` in seconds, `tps`, `clock`, `blocked` and `cancelled` refine the footer. |
 | `notice`, `error` | Display `text`. Errors end the turn and retain partial output. |

@@ -519,7 +519,7 @@ fn all_panels_fit_tiny_and_large_grids() {
             3 => app.paste("/"),
             _ => {
                 enter(&mut app, "hello");
-                app.receive(json!({"type":"delta","text":"**hello**\nworld"}));
+                app.receive(json!({"type":"delta","accepted":true,"text":"**hello**\nworld"}));
                 app.paste("work");
             }
         }
@@ -607,7 +607,7 @@ fn explicit_queue_never_jumps_ahead_of_other_messages() {
     let (mut app, rx) = start();
     enter(&mut app, "start");
     rx.recv().unwrap();
-    app.receive(json!({"type":"delta","text":"started"}));
+    app.receive(json!({"type":"delta","accepted":true,"text":"started"}));
     app.paste("later");
     ctrl(&mut app, 'q');
     assert_eq!(rx.recv().unwrap(), json!({"type":"queue","text":"later"}));
@@ -1852,7 +1852,7 @@ fn resizing_a_live_session_preserves_edit_position_scroll_and_menu_focus() {
     let body = (1..=60)
         .map(|i| format!("Row {i:02} holds its position.\n\n"))
         .collect::<String>();
-    app.receive(json!({"type":"delta","text":body}));
+    app.receive(json!({"type":"delta","accepted":true,"text":body}));
     let page = app.frame(112, 32);
     app.key(KeyEvent::new(K::PageUp, M::NONE), 112, page.history.len());
     let first = |rows: Vec<String>| rows.into_iter().find(|s| s.contains("Row ")).unwrap();
@@ -2049,7 +2049,7 @@ fn polish_draft_content_and_overflow() {
 fn polish_cancel_suppresses_late_suggestions() {
     let (mut app, _rx) = start();
     enter(&mut app, "wait");
-    app.receive(json!({"type":"delta","text":"partial result"}));
+    app.receive(json!({"type":"delta","accepted":true,"text":"partial result"}));
     app.paste("draft @example_");
     key(&mut app, K::Esc);
     app.receive(json!({"type":"answer","cancelled":true,"text":""}));
@@ -2342,7 +2342,7 @@ fn plain_report_ignores_previous_answer_status_and_preserves_cancelled_text() {
     let (tx, rx) = channel();
     let (input, events) = channel();
     for event in [
-        json!({"type":"delta","text":"kept words"}),
+        json!({"type":"delta","accepted":true,"text":"kept words"}),
         json!({"type":"answer","text":"","cancelled":true}),
         json!({"type":"status","session_id":"last","context_pct":3,"background":true}),
         json!({"type":"status","session_id":"correct","gateway":"fixture","context_pct":5}),
@@ -2802,12 +2802,56 @@ fn a_steer_and_a_tool_precede_the_final_streamed_reply() {
 fn midstream_notice_preserves_partial_and_compact_is_never_queued() {
     let (mut app, _rx) = start();
     enter(&mut app, "hello");
-    app.receive(json!({"type":"delta","text":"Alpha"}));
+    app.receive(json!({"type":"delta","accepted":true,"text":"Alpha"}));
     app.receive(json!({"type":"notice","text":"important"}));
-    app.receive(json!({"type":"delta","text":"Beta"}));
+    app.receive(json!({"type":"delta","accepted":true,"text":"Beta"}));
     let rows = app.history.plain("12h").collect::<Vec<_>>().join("\n");
     assert!(rows.contains("AlphaBeta"), "{rows}");
     app.draft.insert("/compact");
     assert!(!app.follow_label().contains("queue"));
     assert!(app.busy.is_some());
+}
+
+#[test]
+fn only_accepted_prefixes_reach_live_frames_and_interruptions() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "check");
+    for event in [
+        json!({"type":"delta","text":"MARKER"}),
+        json!({"type":"progress","phase":"checking","text":"MARKER"}),
+        json!({"type":"tool_start","name":"read_file","path":"MARKER"}),
+        json!({"type":"tool","name":"read_file","outcome":"ok","text":"Read notes"}),
+        json!({"type":"delta","accepted":true,"text":"Kept"}),
+        json!({"type":"answer","cancelled":true}),
+    ] {
+        app.receive(event);
+        for width in [36, 110] {
+            let body = screen(&mut app, width, 18).join("\n");
+            assert!(!body.contains("MARKER"), "{body}");
+        }
+    }
+    let body = app.history.plain("12h").collect::<Vec<_>>().join("\n");
+    assert_eq!(body.matches("Kept").count(), 1);
+    assert!(body.contains("Interrupted") && !body.contains("MARKER"));
+}
+
+#[test]
+fn activity_is_docked_and_receipt_is_folded() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "review");
+    for _ in 0..3 {
+        app.receive(json!({"type":"tool","name":"read_file","text":"Read notes","outcome":"ok"}));
+    }
+    app.receive(json!({"type":"progress","phase":"compacting"}));
+    let rows = screen(&mut app, 80, 22);
+    assert!(
+        rows[16].contains("Compacting") && rows[16].contains("3 calls"),
+        "{rows:?}"
+    );
+    app.receive(json!({"type":"compacted","summary":"Keep UTC"}));
+    app.receive(json!({"type":"status","busy":false}));
+    let body = screen(&mut app, 80, 22).join("\n");
+    assert!(body.contains("Compacted") && !body.contains("Keep UTC"));
+    ctrl(&mut app, 'o');
+    assert!(screen(&mut app, 80, 22).join("\n").contains("Keep UTC"));
 }

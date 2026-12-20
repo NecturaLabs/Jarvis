@@ -259,6 +259,7 @@ pub(crate) struct Busy {
     pub cancelled: bool,
     pub chars: usize,
     pub steps: usize,
+    pub phase: &'static str,
     first: Option<Instant>,
 }
 impl Busy {
@@ -269,6 +270,7 @@ impl Busy {
             cancelled: false,
             chars: 0,
             steps: 0,
+            phase: "Thinking",
             first: None,
         }
     }
@@ -284,7 +286,11 @@ impl Busy {
             parts.push(format!("no update for {}", format_elapsed(quiet)));
         }
         if self.steps > 0 {
-            parts.push(format!("step {}", self.steps));
+            parts.push(format!(
+                "{} call{}",
+                self.steps,
+                if self.steps == 1 { "" } else { "s" }
+            ));
         }
         if self.chars > 0 {
             parts.push(format!("~{} tokens", self.chars.div_ceil(4)));
@@ -517,9 +523,13 @@ impl App {
                     self.pointer = Default::default();
                 }
             }
-            "delta" => {
+            "delta"
+                if event["accepted"] == true
+                    && !self.busy.as_ref().is_some_and(|b| b.cancelled) =>
+            {
                 let b = self.begin();
                 b.changed = Instant::now();
+                b.phase = "Replying";
                 b.first.get_or_insert(b.changed);
                 b.chars += text.chars().count();
                 self.history.delta(text);
@@ -546,14 +556,31 @@ impl App {
                     self.history.push(Role::Info, &format!("{marker} {task}"));
                 }
             }
-            "progress" => {
-                self.begin().changed = Instant::now();
-                self.history.push(Role::Progress, text);
+            "progress" | "tool_start" => {
+                let b = self.begin();
+                b.changed = Instant::now();
+                b.phase = match field(&event, "phase") {
+                    "checking" => "Checking the answer",
+                    "compacting" => "Compacting",
+                    "stopping" => "Stopping",
+                    "generating" => "Thinking",
+                    _ if kind == "tool_start" || event["phase"] == "tool" => {
+                        match field(&event, "name") {
+                            "read_file" => "Reading files",
+                            "search_files" => "Searching files",
+                            "list_files" => "Looking through folders",
+                            _ => "Running a tool",
+                        }
+                    }
+                    _ => "Working",
+                };
             }
+            "compacted" => self.history.compacted(field(&event, "summary")),
             "tool" => {
                 let b = self.begin();
                 b.changed = Instant::now();
                 b.steps += 1;
+                b.phase = "Working";
                 if self.history.steps_full() {
                     self.close_steps();
                 }
@@ -896,8 +923,10 @@ impl App {
             }
             "/exit" => self.quit(),
             _ => {
-                if !slash || text.split_whitespace().next() == Some("/compact") {
+                if !slash {
                     self.begin();
+                } else if text.split_whitespace().next() == Some("/compact") {
+                    self.begin().phase = "Compacting";
                 }
                 let mut event = draft.message("submit");
                 event["text"] = json!(text);
@@ -1056,7 +1085,7 @@ impl App {
             return format!("Queued {} · {}", self.pending.len(), masked(&d.text));
         }
         if self.draft.text.is_empty() {
-            return self.busy.as_ref().map(Busy::details).unwrap_or_default();
+            return String::new();
         }
         if credential(&self.draft.expand()) {
             return "Keep passwords out of chat".into();

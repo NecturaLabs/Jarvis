@@ -259,12 +259,22 @@ pub(crate) fn run(
                         break;
                     }
                 }
-                "delta" => {
+                "delta" if event["accepted"] == true => {
                     started = true;
                     partial.push_str(text);
                 }
-                "progress" | "notice" => {
-                    started |= kind == "progress";
+                "progress" => {
+                    started = true;
+                    if event["phase"] == "compacting" {
+                        writeln!(out, "Compacting conversation…")?;
+                    }
+                }
+                "compacted" => writeln!(
+                    out,
+                    "Compacted conversation. {}",
+                    masked(field(&event, "summary"))
+                )?,
+                "notice" => {
                     writeln!(out, "{}", clean(text))?;
                     if event["disclosure"].is_string() {
                         out.flush()?;
