@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Local actions release audit, trust and recovery locks as soon as each write
+  finishes. Starting another process no longer prolongs those locks.
+
 - Web lets you edit, remove or prioritize a pending steer until the worker takes it.
 
 - Web preserves each steer’s identity if it has to wait for the next turn.

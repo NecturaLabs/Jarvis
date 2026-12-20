@@ -250,7 +250,7 @@ impl Journal {
 
     fn save(&mut self, blob: Option<&[u8]>) -> Result<()> {
         let dir = Dir::open(&self.path, true).map_err(|_| unavailable())?;
-        let _lock = dir.lock_file("task.lock").map_err(|_| unavailable())?;
+        let _lock = dir.lease("task.lock").map_err(|_| unavailable())?;
         let current = absent(dir.read(TASK, MAX_STATE))
             .map_err(|_| unavailable())?
             .map(|(bytes, _)| digest(bytes));

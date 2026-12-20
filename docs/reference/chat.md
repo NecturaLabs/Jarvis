@@ -177,6 +177,10 @@ from displayed results and `tui/diff.py` limits the number of lines shown for an
 
 ## Local edits and checks
 
+Jarvis checks that it can open the private audit log before dispatching an edit
+or command. It releases the lock after each write, even during a concurrent
+process launch. If another process holds the lock, Jarvis refuses the action.
+
 Use `jarvis --read-only` for planning or review. This also works with `-p` and
 `jarvis acp --read-only`. The agent can inspect trusted project files but cannot
 write them, launch commands or previews, or change a remote workspace.

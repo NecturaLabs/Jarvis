@@ -30,6 +30,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use storage::Dir as ProfileDir;
 use storage::{Dir, Identity};
 
+// Serialize the foreground and supervisor within this process. Another
+// process holding the lock still causes a prompt, fail-closed refusal.
+static AUDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const LIMIT: usize = 256 * 1024;
 const SCAN: usize = 16 * 1024 * 1024;
 
@@ -502,12 +506,7 @@ impl Local {
                 self.turn.outside.insert(text.clone());
             }
         }
-        let log = Dir::open(&self.state, true)
-            .and_then(|dir| dir.lock_file("audit.jsonl"))
-            .and_then(|file| {
-                file.unlock()?;
-                Ok(file)
-            });
+        let log = Self::audit_file(&self.state);
         let mut out = if log.is_err() && matches!(name, "run_command" | "write_file") {
             Error::blocked(
                 "audit_unavailable",
@@ -602,9 +601,19 @@ impl Local {
         out
     }
 
-    fn audit(mut file: std::fs::File, receipt: &Value) -> io::Result<()> {
+    fn audit_file(state: &std::path::Path) -> io::Result<std::fs::File> {
+        let _guard = AUDIT.lock().map_err(|_| storage::invalid())?;
+        let file = Dir::open(state, true)?.lock_file("audit.jsonl")?;
+        file.unlock()?;
+        Ok(file)
+    }
+
+    fn audit(file: std::fs::File, receipt: &Value) -> io::Result<()> {
+        let _guard = AUDIT.lock().map_err(|_| storage::invalid())?;
         file.try_lock().map_err(io::Error::from)?;
-        if !storage::inspect(&file)?.single {
+        let mut lease = storage::Lease(file);
+        let file = &mut lease.0;
+        if !storage::inspect(file)?.single {
             return Err(storage::invalid());
         }
         let mut record = receipt.clone();
@@ -671,4 +680,19 @@ impl Local {
             .finish(if ok { "ok" } else { "uncertain" }, &[path.to_owned()], !ok)
             .map_err(|e| e.text)
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn audit_releases_its_lock_before_inherited_descriptors_close() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = Dir::open(temp.path(), false).unwrap();
+    let file = dir.lock_file("audit.jsonl").unwrap();
+    file.unlock().unwrap();
+    // A concurrent spawn can keep the open file description until exec.
+    let inherited = file.try_clone().unwrap();
+    Local::audit(file, &json!({"event":"fixture"})).unwrap();
+    let next = dir.lock_file("audit.jsonl").unwrap();
+    next.unlock().unwrap();
+    drop(inherited);
 }
