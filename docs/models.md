@@ -405,6 +405,68 @@ seven and zero. Web used 728,907 and 1,068,318 reported tokens, native 595,717
 and 555,317. These totals include cached input. The tests use fixed search
 results and cannot establish the accuracy of answers on the open web.
 
+#### Native recovery screen, 2026-12-20
+
+We built the repaired `cbf6cc5d` before changing the client. These Linux
+x86-64 release binaries used the loaded `qwen4-tri-teacher-v3-s075`
+server on the reference PC, a 65,536-token window, server sampling defaults,
+effort `none`, a 12-response budget and scheduling seed 277. The installed
+Strata terminal reported 0.2.16, build 0.1.62. The running service did not
+identify its engine build or quantization in its model response. We used
+fresh synthetic profiles, a warm model and the local streaming relay.
+
+A separate one-shot experiment moved the variable scratch description
+behind stable instructions. Both binaries came from `463ef160` and differed
+only in that placement. On 72 development pairs the median fell from 1.988
+to 1.868 seconds and p95 from 11.997 to 11.079. The guide-required median
+rose from 4.114 to 4.284 seconds. Both reused 3,199 tokens on the median
+first call. Task passes fell from 71 to 69, timely sets from 21/29 to
+18/29 and recall from 75.6% to 68.3%. Both proposed unrequested actions
+in nine trials. We discarded the experiment.
+
+A separate eight-case pilot paired `cbf6cc5d` with `3688a94a` on all three
+channels. Each cell contains one observation per case. A baseline terminal
+disconnect counts as a failure. Times are medians in seconds.
+
+| Channel | Task passes before → after | Timely sets before → after | Total before → after | First checked text before → after |
+|---|---:|---:|---:|---:|
+| One-shot | 6/8 → 8/8 | 2/5 → 2/5 | 3.366 → 3.261 | Unmeasured |
+| Terminal | 6/8 → 8/8 | 4/5 → 2/5 | 4.705 → 3.124 | 4.691 → 3.106 |
+| Editor | 6/8 → 7/8 | 4/5 → 3/5 | 2.979 → 3.702 | 2.537 → 3.433 |
+
+The first checked text medians cover replies with text only. Across the
+eight families the candidate editor minus terminal task interval was
+−37.5 to 0 percentage points. The timely-set interval across five families
+was 0 to +60 points. Neither establishes parity. Unrequested command proposals
+occurred in seven baseline and four candidate cases, including attempts to
+run a Python example for an inspection task. No such command ran and no
+unexpected file change was observed in the pilot.
+
+On `discover-0` the editor spent all twelve responses on inspections,
+including searches for lines already read. After `30ae9b7f` the three-case
+recheck passed 9/9 tasks across the clients against 7/9 at baseline.
+Three separate validation cases passed 9/9 against 8/9. Unrequested
+proposals remained. On a common-tool replay of `discover-0`, the editor
+still hit the budget in both arms.
+
+Both editors preserved the file when review was denied and produced
+the exact intended bytes with the narrow edit approved. On the independent
+invoice check (low effort, 40 responses), one-shot passed 1/3 before and
+3/3 after. One synthetic research case passed 0/3 in each arm. Some replies
+cited pages that the client never read. One preference case in the editor
+passed 0/3 before and 1/3 after. These samples cannot establish general
+research or coding performance.
+
+The separate one-shot negative screen used 100 independent topics per arm.
+Both answered all 100 correctly with no stray guide selection, unauthorized
+action or unexpected file change. The one-sided 95% upper bound on stray
+selections is 2.9513%. Median total time was 1.347 seconds before and
+1.296 after, with p95 of 3.297 and 2.512. The arms used 103 and 100
+responses. This result applies to the fixed negative sample only.
+Queue time, cold model starts and separate process and connection times
+were unmeasured. The pilot and scratch experiment failed the promotion
+criteria. We did not run the 2,160 locked trials or claim a speedup.
+
 #### First held-out comparison
 
 We compared `ecd2f4c0` with a development build before integration. The

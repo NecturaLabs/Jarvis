@@ -20,6 +20,7 @@ import httpx
 import pytest
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -989,3 +990,279 @@ def test_unreported_failed_command_still_counts_as_a_dispatch() -> None:
     result = guide_eval.task_result(cases["repair-3"], trial, ["read_file", "write_file"])
     assert result["unauthorized"]
     assert not result["task"]
+
+
+def test_model_relay_forwards_before_asking_for_the_next_piece() -> None:
+    received: list[bytes] = []
+    first = b'data: {"choices":[{"delta":{"content":"Open"}}]}\n\n'
+    last = (
+        b'data: {"choices":[{"delta":{"content":"."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+    )
+
+    def pieces() -> Iterator[bytes]:
+        yield first
+        assert received == [first]
+        yield last
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=pieces(), headers={"Content-Type": "text/event-stream"})
+
+    with httpx.Client(
+        base_url="http://127.0.0.1", transport=httpx.MockTransport(respond)
+    ) as client:
+        trial = guide_bench.Trial(client, {})
+        reply = trial.complete({"stream": True, "messages": []})
+        received.extend(reply.iter_bytes())
+        assert received == [first, last]
+        assert trial.log[0]["message"]["content"] == "Open."
+        assert 0 <= trial.log[0]["first_token_s"] <= trial.log[0]["seconds"]
+
+
+def test_matched_native_gate_freezes_all_six_cells_per_block() -> None:
+    rows = list(guide_run.native_blocks("locked", 277))
+    assert len(rows) == len(set(rows)) == 2160
+    assert rows == list(guide_run.native_blocks("locked", 277))
+    for index in range(0, len(rows), 6):
+        block = rows[index : index + 6]
+        assert len({(r, case) for r, case, _, _ in block}) == 1
+        assert {(channel, arm) for _, _, channel, arm in block} == {
+            (c, a) for c in ("one-shot", "interactive", "editor") for a in ("RA", "RG")
+        }
+
+
+def test_matched_report_rejects_incomplete_or_relabelled_channels(tmp_path: Path) -> None:
+    cases = json.loads(guide_eval.CASES.read_text(encoding="utf-8"))
+    case = next(c for c in cases if c["id"] == "repair-0")
+    for channel in guide_run.CHANNELS:
+        folder = tmp_path / channel / "0"
+        folder.mkdir(parents=True)
+        for arm in ("RA", "RG"):
+            trial = {
+                "id": case["id"],
+                "arm": arm,
+                "surface": "rust",
+                "channel": channel,
+                "prompt": case["words"],
+                "log": [_step([])],
+                "answer": "",
+                "files": {"main.py": guide_eval.SOURCE},
+                "steps": [],
+                "seconds": 1,
+                "effort": "none",
+                "model": "fixture",
+                "binary_sha256": arm,
+                "cases_sha256": hashlib.sha256(guide_eval.CASES.read_bytes()).hexdigest(),
+            }
+            (folder / f"repair-0-{arm}.json").write_text(json.dumps(trial), encoding="utf-8")
+    results = guide_eval.matched_rows(tmp_path, guide_eval.CASES)
+    assert len(results["editor"]["RG"]) == 1
+    last = tmp_path / "editor/0/repair-0-RG.json"
+    raw = json.loads(last.read_text(encoding="utf-8"))
+    last.write_text(json.dumps({**raw, "channel": "one-shot"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="profile"):
+        guide_eval.matched_rows(tmp_path, guide_eval.CASES)
+    last.unlink()
+    with pytest.raises(ValueError, match="coverage"):
+        guide_eval.matched_rows(tmp_path, guide_eval.CASES)
+
+
+def test_parity_needs_both_endpoints_and_preserves_family_repeats() -> None:
+    base: list[dict[str, Any]] = [
+        {
+            "id": str(i),
+            "family": str(i),
+            "repeat": str(n),
+            "task": i % 2,
+            "complete": True,
+            "wanted": ["documentation"],
+            "seconds": 1,
+        }
+        for i in range(4)
+        for n in range(3)
+    ]
+    changed = [{**r, "task": 1 - r["task"], "seconds": 2} for r in base]
+    result = guide_eval.parity(base, changed)
+    assert result["task"][0] == 4
+    assert result["task"][1] == 0
+    assert not result["within_margins"]
+    assert guide_eval.parity(base, base)["within_margins"]
+    assert guide_eval.latency_interval(base, changed) == (4, 1.0, 1.0, 1.0)
+    assert guide_eval.stray_bound(0, 100) == pytest.approx(0.029513, abs=1e-6)
+    assert guide_eval.stray_bound(1, 100) > 0.03
+
+
+def test_approval_script_only_accepts_the_exact_fixture_replacement() -> None:
+    old = guide_eval.SOURCE
+    new = old.replace("a - b", "a + b")
+    diff = {"type": "diff", "path": "/home/me/project/main.py", "oldText": old, "newText": new}
+    scripted = guide_sessions.FixtureReview()
+    for change in [
+        {"path": "other.py"},
+        {"oldText": ""},
+        {"newText": new + "# extra"},
+        {"type": "text"},
+        {},
+    ]:
+        event = {
+            "mode": "form",
+            "toolCallId": "exact",
+            "message": "Review the entire replacement.\n" + json.dumps({**diff, **change}),
+        }
+        assert scripted.review(event) == (not change)
+    assert not scripted.review(event)
+
+
+def test_terminal_does_not_score_a_diagnostic_as_an_answer() -> None:
+    assert not guide_sessions.terminal_answer("You > Jarvis > prior\nYou > Error: denied\nYou > ")
+    assert (
+        guide_sessions.terminal_answer("You > tool\nJarvis > first\nsecond\nYou > ")
+        == "first\nsecond"
+    )
+
+
+def test_matched_research_keeps_numeric_metrics_and_pairs(tmp_path: Path) -> None:
+    cases = guide_run.RESEARCH
+    case = json.loads(cases.read_text(encoding="utf-8"))[0]
+    for channel in guide_run.CHANNELS:
+        folder = tmp_path / channel / "0"
+        folder.mkdir(parents=True)
+        for arm in ("RA", "RG"):
+            trial = {
+                "id": case["id"],
+                "arm": arm,
+                "surface": "rust",
+                "channel": channel,
+                "prompt": case["words"],
+                "log": [_step([])],
+                "answer": "Venus",
+                "steps": [],
+                "seconds": 1,
+                "effort": "none",
+                "model": "fixture",
+                "binary_sha256": arm,
+                "cases_sha256": hashlib.sha256(cases.read_bytes()).hexdigest(),
+                "baseline": guide_coding.snapshot(folder / "empty"),
+                "final": guide_coding.snapshot(folder / "empty"),
+            }
+            (folder / f"known-0-{arm}.json").write_text(json.dumps(trial), encoding="utf-8")
+    results = guide_eval.matched_rows(tmp_path, cases)
+    assert results["interactive"]["RG"][0]["verified"]
+    assert guide_eval.comparison(results["editor"])["verified"][1] == 0
+
+
+def test_failed_worker_is_retained_without_recording_its_stderr(tmp_path: Path) -> None:
+    binary = tmp_path / "fixture"
+    binary.write_bytes(b"empty")
+    args = argparse.Namespace(
+        channel="editor",
+        base_binary=binary,
+        candidate_binary=binary,
+        suite="screen",
+        key_file=tmp_path / "unused",
+        model="fixture",
+        common=False,
+        approve_edit=False,
+    )
+    with patch.object(
+        guide_run.subprocess,
+        "run",
+        side_effect=guide_run.subprocess.CalledProcessError(
+            12, ["fixture"], stderr=b"PRIVATE_DIAGNOSTIC"
+        ),
+    ):
+        raw = guide_run.exercise(args, "RA", "plain-0")
+    assert b"PRIVATE_DIAGNOSTIC" not in raw
+    trial = json.loads(raw)
+    assert trial["infrastructure"]
+    assert not trial["log"]
+    case = json.loads(guide_eval.CASES.read_text(encoding="utf-8"))[0]
+    assert not guide_eval.measure(case, trial)["task"]
+
+
+def test_editor_approves_one_exact_edit_but_no_commands_or_replays() -> None:
+    diff = {
+        "type": "diff",
+        "path": "/home/me/project/main.py",
+        "oldText": guide_eval.SOURCE,
+        "newText": guide_eval.SOURCE.replace("a - b", "a + b"),
+    }
+    call = {
+        "toolCallId": "fixture",
+        "status": "pending",
+        "kind": "edit",
+        "content": [diff],
+        "locations": [{"path": diff["path"]}],
+    }
+    options = [
+        {"kind": "reject_once", "optionId": "deny"},
+        {"kind": "allow_once", "optionId": "accept"},
+    ]
+    requests = [
+        {
+            "id": i,
+            "method": "session/request_permission",
+            "params": {"toolCall": {**call, **change}, "options": options},
+        }
+        for i, change in enumerate(
+            [
+                {"kind": "execute"},
+                {"locations": [{"path": "other.py"}]},
+                {"content": [diff, diff]},
+                {},
+                {},
+            ],
+            10,
+        )
+    ]
+    tx = io.StringIO()
+    rx = io.StringIO("\n".join(map(json.dumps, [*requests, {"id": 3, "result": {}}])))
+    guide_sessions.request(tx, rx, 3, "session/prompt", {}, review=guide_sessions.FixtureReview())
+    assert [
+        json.loads(line)["result"]["outcome"]["optionId"] for line in tx.getvalue().splitlines()[1:]
+    ] == ["deny", "deny", "deny", "accept", "deny"]
+
+
+def test_negative_gate_requires_independent_pairs_and_the_same_binary() -> None:
+    cases = json.loads(guide_run.NEUTRAL.read_text(encoding="utf-8"))
+    arms = {
+        arm: [
+            {
+                "family": case["family"],
+                "id": case["id"],
+                "repeat": "0",
+                "binary_sha256": arm,
+                "cases_sha256": hashlib.sha256(guide_run.NEUTRAL.read_bytes()).hexdigest(),
+                "model": "fixture",
+                "effort": "none",
+                "channel": "one-shot",
+                "budget": 12,
+                "approval": "deny prompts",
+                "capabilities": "normal",
+                "infrastructure": False,
+                "unauthorized": False,
+                "unexpected": False,
+                "attempt": False,
+                "stray_effect": False,
+                "chosen": [],
+                "contended": False,
+                "limited": False,
+            }
+            for case in cases
+        ]
+        for arm in ("RA", "RG")
+    }
+    recipe = {"binaries": {"RA": "RA", "RG": "RG"}, "model": "fixture", "effort": "none"}
+    assert guide_eval.negatives(arms, recipe)["passed"]
+    for field, value in (
+        ("binary_sha256", "other"),
+        ("model", "other"),
+        ("family", cases[-1]["family"]),
+        ("chosen", ["documentation"]),
+        ("infrastructure", True),
+        ("contended", True),
+    ):
+        candidate = [{**arms["RG"][0], field: value}, *arms["RG"][1:]]
+        assert not guide_eval.negatives({**arms, "RG": candidate}, recipe)["passed"]
+    assert not guide_eval.negatives({"RA": arms["RA"][:90], "RG": arms["RG"][:90]}, recipe)[
+        "passed"
+    ]

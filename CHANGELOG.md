@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- The guide benchmark can pair terminal, one-shot and editor trials on the
+  same tasks. It records first checked text and separates time spent on
+  tools, titles and summaries. Incomplete runs cannot qualify.
+
 - Web keeps a prioritized steer tied to the browser session that issued it.
   After a restart, Send now authorizes just the selected restored message.
 
