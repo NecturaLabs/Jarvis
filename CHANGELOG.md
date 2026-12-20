@@ -12,7 +12,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   The expandable Thought row is gone. Fields and panels share neutral borders in both themes.
 
 - Jarvis Web labels rounded blue bubbles on the right **You** and neutral bubbles on the left **Jarvis**.
-  Long drafts expand above the controls
+  The controls below each bubble line up with its label. Long drafts expand above the controls
   without moving Send on any screen size.
   Keyboard focus underlines the effort label after you close Chat options.
 - The desktop message box now shows the same buttons as on phones. The desktop

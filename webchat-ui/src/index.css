@@ -626,7 +626,6 @@
 
 /* --- Rich Reply Typography, Syntax Tokens & Animations ------------------------------- */
 
-.reply-bubble { display: contents; }
 .reply-prose {
   font-size: var(--reply-size);
   line-height: var(--reply-leading);
@@ -635,7 +634,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Step log: each call and thought of a reply, one line each, opening to its full detail. */
+/* Step log: one line per call, opening to its full detail. */
 .step-log { display: grid; gap: 0.125rem; margin: 0; padding: 0; list-style: none; font-family: var(--font-mono-stack); font-size: 0.8125rem; line-height: 1.25rem; letter-spacing: 0; word-spacing: normal; color: var(--ink); }
 .step-log > li { min-inline-size: 0; }
 .step > summary, .step-static { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); column-gap: 0.25rem; padding-block: 0.3125rem; padding-inline: 0.375rem 0.5rem; margin-inline: -0.375rem; border-radius: 0.5rem; }
@@ -1451,8 +1450,33 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
   aside .mobile-nav-btn { flex-direction: column !important; min-height: 44px !important; }
 }
 
+ol[aria-label="Messages"] {
+  --message-inset: 1rem;
+  /* Offset the empty space around the copy glyph without shrinking its hit target. */
+  --copy-inset: 0.6875rem;
+}
+@media (pointer: coarse) {
+  ol[aria-label="Messages"] { --copy-inset: 0.9375rem; }
+}
+.message-footer { padding-inline-end: var(--message-inset); }
+.reply-footer { padding-inline-start: var(--message-inset); }
+.message-footer > [role="group"] { margin-inline-end: calc(-1 * var(--copy-inset)); }
+.reply-footer > [role="group"] { margin-inline-start: calc(-1 * var(--copy-inset)); }
+/* A separator sits in the gap and clips away at the start of a wrapped line. */
+.reply-metrics { overflow: clip; }
+.reply-metrics > :not(:first-child) { position: relative; }
+.reply-metrics > :not(:first-child)::before {
+  content: "";
+  position: absolute;
+  left: -0.4375rem;
+  top: 50%;
+  width: 0.125rem;
+  height: 0.125rem;
+  border-radius: 50%;
+  background: currentColor;
+}
 .speaker-label {
-  margin: 0 0.875rem 0.25rem;
+  margin: 0 var(--message-inset) 0.25rem;
   color: var(--muted);
   font-size: 0.8125rem;
   font-weight: 600;
@@ -1472,7 +1496,7 @@ ol[aria-label="Messages"] > li:nth-last-child(n + 25) {
   color: white;
 }
 .reply-bubble, .user-bubble {
-  padding: 0.5625rem 1rem;
+  padding: 0.5625rem var(--message-inset);
   border-radius: 1.5rem;
 }
 :root[data-contrast="high"] :is(.user-bubble, .reply-bubble) {

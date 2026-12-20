@@ -721,7 +721,7 @@ Sending a prompt moves the conversation to the newest message and follows the re
 Scroll up to pause; choose **Resume scrolling** or return to the bottom to follow again. The
 composer shows the context meter at the right on desktop after a chat starts. Open it
 to see tokens used and remaining, total capacity and the number of exchanges. Each bubble has a speaker label above it, **You** or **Jarvis**.
-Copy and playback buttons sit below the reply on the left. The same line shows when Jarvis
+Below the reply, the copy and playback row lines up with the Jarvis label. The same line shows when Jarvis
 finished, the measured speed in tokens per second and the total recorded thinking time,
 for example `9:20 PM · 91.2 TPS · Thought for 2.1s`.
 Hover over the time for the full date and elapsed time. Saved replies show only the figures

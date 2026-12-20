@@ -340,7 +340,7 @@ export const MessageRow = React.memo(function MessageRow({
           ))}
         </div>
         {copyText || msg.sent ? (
-          <div className="mt-1 -me-2.5 flex items-center justify-end gap-1 [@media(pointer:coarse)]:-me-3.5">
+          <div className="message-footer mt-1 flex items-center justify-end gap-1">
             {msg.sent ? <SentTime at={msg.sent} /> : null}
             {copyText ? (
               <ReplyActions label="Message actions" copyLabel="Copy message" copied={copied} onCopy={copy} />
@@ -400,20 +400,20 @@ export const MessageRow = React.memo(function MessageRow({
 
       {/* The buttons start the line, under the reply's first letter; the timing follows them. */}
       {actions || completed || timing || thought || stopped ? (
-        <div className="mt-2 -ms-2.5 flex min-h-9 flex-wrap items-center gap-x-2 [@media(pointer:coarse)]:-ms-3.5">
+        <div className="reply-footer mt-2 flex min-h-9 flex-wrap items-center gap-x-2">
           {actions ? <ReplyActions label="Reply actions" {...actions} /> : null}
           {completed || timing || thought ? (
-            <span className={cn("inline-flex flex-wrap items-center gap-x-1 text-xs tabular-nums text-muted-foreground", !actions && "ms-2.5")}>
+            <span className="reply-metrics inline-flex flex-wrap items-center gap-x-3 text-xs tabular-nums text-muted-foreground">
               {completed ? (
                 <>
                   <SentTime at={completed} duration={formatReplyTiming(msg.timings?.reply_s, undefined, lang)} />
-                  {rate && <span dir="ltr">· {rate}</span>}
+                  {rate && <span dir="ltr">{rate}</span>}
                 </>
               ) : timing ? <span lang={lang} dir={languageDir(lang)}>{timing}</span> : null}
-              {thought && <span lang={lang} dir={languageDir(lang)}>{completed || timing ? "· " : ""}{thought}</span>}
+              {thought && <span lang={lang} dir={languageDir(lang)}>{thought}</span>}
             </span>
           ) : null}
-          {stopped ? <StoppedMark className={cn(!actions && !timing && !thought && !completed && "ms-2.5")} /> : null}
+          {stopped ? <StoppedMark /> : null}
         </div>
       ) : null}
       {actions ? <span className="sr-only" role="status">{notice}</span> : null}
@@ -422,9 +422,9 @@ export const MessageRow = React.memo(function MessageRow({
 });
 
 /** Marks a reply that was stopped before it finished: what it made is kept, nothing more is coming. */
-export function StoppedMark({ className }: { className?: string }) {
+export function StoppedMark() {
   return (
-    <p className={cn("m-0 inline-flex items-center gap-1.5 text-xs text-muted-foreground", className)}>
+    <p className="m-0 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
       <Square className="size-2.5 fill-current" aria-hidden="true" />
       <span>Stopped</span>
     </p>
