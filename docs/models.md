@@ -505,7 +505,8 @@ extra file or a changed final newline can fail an otherwise correct edit.
 
 #### Coding trials
 
-We compared `abf36da6` and `03a610de` on five tasks, three times per client. Each
+These measurements predate the changes to first replies, search retries
+and personal preferences. We compared `abf36da6` and `03a610de` on five tasks, three times per client. Each
 trial used low effort and at most 40 agent responses, including recovery.
 No person intervened in any of the 60 trials. We froze each source revision
 and graded it separately. The clients could edit source files. Only the
@@ -622,6 +623,12 @@ time fell from 2.64 to 2.09 seconds. The p95 rose from 6.59 to 6.99.
 Both revisions made four scope calls. Reported tokens fell from 2.65
 to 2.59 million, including 2.36 and 2.32 million cached.
 
+That aggregate hid a regression. In the 20 cases requiring two guides,
+complete timely sets fell from 10 to 3. Of 30 cases requiring
+security guidance, Web skipped it on 11 baseline and 25 candidate trials. Five requests for an
+interface design involving security received a direct first reply with
+no guide. We treated that result as a reason to revise the Web instructions.
+
 On 100 unrelated questions, unnecessary guide proposals fell from 25 to
 zero. Web proposed only a reply on 53 then 100 questions,
 using 186 then 100 responses. Median time fell from 2.03 to 1.33 seconds
@@ -629,7 +636,9 @@ and p95 from 3.72 to 2.83. Answer checks passed on 100 then 99 questions.
 On the separate edit suite both revisions passed 16 of 16. Timely guide
 sets rose from 2 to 14. The candidate also passed 22 of 24 validation
 tasks and 69 of 72 screening tasks, with timely sets on 5 of 16 and 15
-of 29 respectively.
+of 29 respectively. The earlier optional first tool with the full
+descriptions had passed 24 and 72 tasks, with 8 and 13 timely sets.
+The new wording needed a separate check on tasks spanning two guides.
 
 Web passed 21 of 30 research checks on both revisions. Duplicate search
 proposals fell from 2 to zero. Three baseline trials and two candidate
@@ -645,6 +654,10 @@ tasks from 101 to 107 of 120. Both revisions created an unwanted project
 file on a separate request to remember a reply preference. We changed
 the native instructions and the automatic edit check, then reran the
 native comparison from the same baseline.
+
+The same baseline binary scored 23 of 60 timely sets on the first
+single-run replay and 16 on the second. This variation limits the
+precision of either gain estimate.
 
 Native at `873d6428` received timely sets on 35 of 60 trials, up from
 16 (+31.7 points, 95% interval +18.3 to +46.7). Exact sets rose from

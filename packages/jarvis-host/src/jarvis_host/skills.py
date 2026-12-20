@@ -375,15 +375,15 @@ def doctor_notes(folder: Path | None = None) -> list[str]:
 
 
 _WEB_PURPOSES = {
-    "coding-workspace": "Diagnose, review, build, repair or test workspace code.",
+    "coding-workspace": "Diagnose, review, build, repair or test code.",
     "security-guidance": (
         "Also read for code handling access, secrets, untrusted input, file I/O or "
         "network requests. Editing a file alone does not qualify."
     ),
-    "frontend-design": "Design a new interface or redesign one. Skip for a focused bug fix.",
-    "rendered-ui": "Verify a rendered interface, its controls or keyboard behavior.",
-    "files": "Find, read or edit workspace documents outside coding tasks.",
-    "web-research": "Investigate a question across sources and cite the evidence.",
+    "frontend-design": "Design or redesign UI. Skip focused repairs.",
+    "rendered-ui": "Test live UI, controls and keyboard behavior.",
+    "files": "Workspace documents outside coding tasks.",
+    "web-research": "Research across sources with citations.",
 }
 
 
@@ -397,13 +397,32 @@ def web_section(skills: tuple[Skill, ...]) -> str:
     if not skills:
         return ""
     routes = "\n".join(f"  - read_skill {skill.name}: {web_purpose(skill)}" for skill in skills)
-    return (
-        "- First call read_skill for ALL applicable guides together, before inspecting files, "
-        "planning or answering. Skip guides for ordinary questions and calculations.\n"
-        f"{routes}\n"
-        "- Skills: combine task and security guides. Batch readers alone. Wait for every part "
-        "before dependent work. Inspect first only when needed to choose. Reassess after "
-        "discovery or steering. Reread lost guidance."
+    names = {skill.name for skill in skills}
+    pairs = []
+    if "security-guidance" in names:
+        if "coding-workspace" in names:
+            pairs.append(
+                "  - Diagnose or fix access control, authentication or unsafe input: "
+                "read_skill security-guidance AND read_skill coding-workspace."
+            )
+        if "frontend-design" in names:
+            pairs.append(
+                "  - Design or describe UI for credentials, sign-in or permissions: "
+                "read_skill security-guidance AND read_skill frontend-design."
+            )
+    return "\n".join(
+        [
+            (
+                "- Before inspection, advice or work, batch ALL relevant read_skill calls "
+                "alone. Wait for all parts. Include plans and reviews."
+            ),
+            *pairs,
+            routes,
+            (
+                "- Skills: skip for ordinary facts and math. Inspect first only to choose. "
+                "Reassess on discovery or steering. Reread lost parts."
+            ),
+        ]
     )
 
 

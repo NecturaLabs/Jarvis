@@ -269,7 +269,10 @@ The worker lists only skills whose tools the profile can use. Jarvis can
 request several at once, read the remaining parts and reconsider its choices
 when new facts or instructions change the task. If a long turn drops a
 guide page, the worker allows one reread of that page. A guide can never
-authorize a tool.
+authorize a tool. When the profile offers both guides, the prompt pairs
+security guidance with interface design for sign-in screens and with
+coding guidance for access-control repairs. Both reads can run together
+before the model plans, inspects or answers.
 
 When a proposed edit would duplicate the surrounding file, Jarvis can
 retry with just the replacement text. A correction to one file leaves

@@ -8,6 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web asks for security guidance alongside the design or coding guide
+  when a task involves credentials or access control. This also applies
+  to plans and read-only reviews.
 - In one-shot Ask and Auto-accept edits, the native CLI checks whether
   you explicitly requested a project file for a personal preference.
 - Web can answer a question directly on the first turn. It still offers

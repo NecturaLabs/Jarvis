@@ -3632,7 +3632,7 @@ def test_plain_web_answers_keep_the_permitted_tools_and_respect_denials(
     assert len(calls) == 1
     assert calls[0].get("tool_choice") == "auto"
     assert "If browsing is forbidden, use no network tools." in _system(calls[0])
-    assert "For plain answers, reply directly." in _system(calls[0])
+    assert "Use no_action for plain answers when no other tool applies." in _system(calls[0])
     assert "read_skill" in _tools(calls[0])
     assert ("web_search" in _tools(calls[0])) is not denied
 
@@ -3645,3 +3645,13 @@ def test_web_never_bypasses_an_invalid_answer_policy(monkeypatch: pytest.MonkeyP
     with pytest.raises(SetupError, match="no_action"):
         worker.answer(_model(calls), [], "Name the second planet.", lambda _: None)
     assert not calls
+
+
+def test_web_prompt_shows_both_eligible_security_pairs_before_a_direct_reply() -> None:
+    calls: list[dict[str, Any]] = []
+    worker.answer(_model(calls), [], "Review the project.", lambda _: None, workspace_shell=True)
+    prompt = _system(calls[0])
+    for topic in ("coding-workspace", "frontend-design"):
+        pair = f"read_skill security-guidance AND read_skill {topic}"
+        assert pair in prompt
+        assert prompt.index(pair) < prompt.index("Use no_action for plain answers")
