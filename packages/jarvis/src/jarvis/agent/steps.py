@@ -563,7 +563,7 @@ class AgentSteps(AgentCalls):
         if answer is None:
             self._cut(stream)  # the model answers again; what it said here was not its reply
             self._show_looks(turn)
-            if lone_reply and results[0].ok:
+            if lone_reply and (results[0].ok or self._registry.web_root):
                 return self._unworded(turn, WORDS_REMINDER)
             return None
         if lone_reply and turn.went_on:

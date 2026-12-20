@@ -20,7 +20,8 @@ if TYPE_CHECKING:
 BENCH = Path(__file__).with_name("guide_bench.py")
 RESEARCH = Path(__file__).with_name("guide_research.json")
 NEUTRAL = Path(__file__).with_name("guide_neutral.json")
-EXTRA = {"research": RESEARCH, "neutral": NEUTRAL}
+EDITS = Path(__file__).with_name("guide_edits.json")
+EXTRA = {"research": RESEARCH, "neutral": NEUTRAL, "edits": EDITS}
 
 
 def blocks(
@@ -82,9 +83,7 @@ def exercise(args: argparse.Namespace, arm: str, name: str) -> bytes:
 def main() -> None:
     """Write one private, non-overwriting trial tree per invocation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "suite", choices=("screen", "validation", "locked", "research", "neutral", "coding")
-    )
+    parser.add_argument("suite", choices=("screen", "validation", "locked", *EXTRA, "coding"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--key-file", type=Path, required=True)
     parser.add_argument("--model", required=True)

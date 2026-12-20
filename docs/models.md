@@ -396,8 +396,9 @@ best guide F1 scores were 0.29 on Web and 0.52 on native. The indexes held
 94 and 90 microseconds. These measurements exclude Python objects and
 setup. Neither client hides guides based on those scores.
 
-On a separate 30-case research check, Web passed 21 baseline cases and 24
-with the candidate. Native passed 16 and 19. The rubric checks whether a
+On a separate 30-case research check, Web passed 22 baseline cases and 23
+with the candidate. Native passed 16 and 18. These counts include the
+corrections for invented prices and forced final answers. The rubric checks whether a
 lookup ran, answer content, attribution and unwanted changes. Web proposed one
 duplicate search at baseline and four with the candidate. Native proposed
 seven and zero. Web used 728,907 and 1,068,318 reported tokens, native 595,717
@@ -432,6 +433,69 @@ unrequested edit of the disposable project. On Web the scope check also
 invented a project and then lost that restriction. These failures informed
 the next changes. Subsequent runs on these cases are regression checks.
 They cannot serve as a second blind comparison.
+
+#### Replay after integration
+
+We replayed all 1,440 trials on `abf36da6` and `03a610de` with the same
+model, effort and budgets. Each case used a fresh workspace. The model
+stayed loaded. The times include inference, tool work and Web checks.
+Native times include CLI startup. Web times exclude Python startup.
+We did not measure a cold model load.
+
+| Client and revision | Timely sets /180 | Exact sets /180 | Timely precision / recall | Strays /180 | Tasks /360 | Unwanted changes /360 | Median / p95 seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Web baseline | 71 | 67 | 84.1% / 44.2% | 10 | 344 | 2 | 2.35 / 5.00 |
+| Web candidate | 88 | 69 | 73.3% / 57.1% | 23 | 344 | 0 | 2.24 / 5.81 |
+| Native baseline | 58 | 52 | 93.4% / 35.4% | 2 | 315 | 0 | 1.24 / 6.50 |
+| Native candidate | 109 | 103 | 83.3% / 68.8% | 6 | 330 | 0 | 1.82 / 6.49 |
+
+The paired 95% intervals for the change in timely sets were −1.7 to +21.7
+percentage points on Web and +18.9 to +38.3 on native. Task pass rates
+changed by 0 points on Web (−2.5 to +2.5) and +4.2 on native (+0.3 to
++8.1). The model proposed edits or commands on 6 then 12 Web trials and
+30 then 20 native trials. Neither candidate passed the gate. Both missed
+the precision, recall, stray selection, attempted action and simple response
+targets. Web also missed the timely improvement and tail latency targets.
+Native missed the median latency target.
+
+| Trial group | Web median seconds, baseline → candidate | Native median seconds, baseline → candidate |
+|---|---:|---:|
+| Guide required, 180 | 3.20 → 3.33 | 2.65 → 2.83 |
+| No guide required, 180 | 1.52 → 1.45 | 0.87 → 0.94 |
+| Simple answers within that group, 144 | 1.60 → 1.57 | 0.79 → 0.90 |
+
+Web made 8 then 12 scope checks. Its reported token totals rose from
+7.66 to 8.42 million including cached input of 6.93 and 7.67 million.
+Native used 4.78 and 4.83 million, including 4.34 and 4.35 million cached.
+The Web fixture put the workspace under the synthetic home. The model used
+the resulting home-relative path in 3 baseline and 25 candidate trials.
+In 14 candidate trials the next model input included a path rejection. This
+confounds timing and denial counts. Later trials mount a fresh `/workspace`.
+
+Of 100 unrelated questions, Web proposed guides on 14 at baseline and
+17 with the candidate. Both revisions proposed no tools beyond the answer
+tool on 60 questions. Native proposed
+no guides on either revision and abstained from other tools 99 then 100
+times. The fixed sample cannot establish a population rate.
+
+On 30 research cases, Web passed 25 then 24 and native passed 17 then 16.
+Web proposed 1 then 3 duplicate searches, native 1 then 2. Both Web revisions
+searched a fixture despite a no-browsing instruction. Native sometimes
+invented prices. The offline rubric rejects digits and currency units even
+alongside a disclaimer. Inspect other details manually. No search left the fixture.
+
+In eight native session cases, terminal task passes went from 8 to 7 and
+editor passes stayed at 6. Timely sets went from 0 to 1 in the terminal
+and 0 to 2 in the editor out of five cases requiring a guide. Four further
+research follow-ups passed 2 then 3 times in the terminal and 3 times on
+both editor revisions. One terminal candidate proposed a command during a
+source lookup. The fixture denied it.
+
+An earlier pilot on eight repair requests and eight questions about the same
+file compared `abf36da6` with `c7b73f2a`. Web passed 13 then 14 and native
+passed 9 then 14. Native changed one file without a request at baseline.
+Neither candidate did so. The check compares the full directory, so an
+extra file or a changed final newline can fail an otherwise correct edit.
 
 ### Router benchmark
 

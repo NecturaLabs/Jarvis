@@ -1,11 +1,13 @@
 """The scorer must observe the actual inference boundary."""
 
+import argparse
 import contextlib
 import hashlib
 import io
 import json
 from collections import Counter
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import guide_bench
 import guide_coding
@@ -342,6 +344,9 @@ def test_blocked_runtime_and_late_reader_are_separate(tmp_path: Path) -> None:
     (folder / "one-case-web-base.json").write_text(json.dumps(trial), encoding="utf-8")
     rows = guide_eval.report(folder, cases)["web-base"]
     totals = guide_eval.summarize(rows)
+    assert totals["positive_p50"] == totals["positive_p95"] == 1
+    assert totals["negative_p50"] is None
+    assert totals["simple_p95"] is None
     assert rows[0]["chosen"] == ["files"]
     assert totals["positive"] == totals["infrastructure"] == totals["responses"] == 1
     assert totals["denied"] == totals["failed"] == 1
@@ -555,6 +560,9 @@ def test_campaign_pairs_are_reproducible_and_never_mix_splits() -> None:
     assert len(ids) == 120
     controls = guide_run.cases_for("neutral")
     assert len(set(controls)) == len(controls) == 100
+    edits = guide_run.cases_for("edits")
+    assert len(set(edits)) == len(edits) == 16
+    assert not set(ids).intersection(edits)
     assert not set(ids).intersection(controls)
     assert not set(ids).intersection(guide_run.cases_for("screen"))
     arms = ["WA", "WG", "RA", "RG"]
@@ -681,3 +689,123 @@ def test_rejected_prompt_also_checks_the_editor_exit(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr("subprocess.Popen", start)
     with pytest.raises(RuntimeError, match="exited"):
         guide_sessions.editor([], {}, ["Inspect."])
+
+
+def test_web_trial_home_is_outside_the_rendered_workspace(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        return guide_bench.batch(
+            [
+                {
+                    "id": "a",
+                    "index": 0,
+                    "type": "function",
+                    "function": {"name": "no_action", "arguments": '{"reply":"Venus"}'},
+                }
+            ],
+            stream=True,
+        )
+
+    with httpx.Client(base_url=guide_bench.BASE, transport=httpx.MockTransport(respond)) as client:
+        models = {"data": [{"id": "test", "context_length": 32768}]}
+        trial = guide_bench.Trial(client, models, budget=1)
+        guide_bench.web(trial, project, {"deny": None, "words": "Name the second planet."}, "none")
+    schema = json.dumps(trial.log[0]["payload"]["tools"])
+    assert "~/project" not in schema
+    assert str(project) in schema
+
+
+@pytest.mark.parametrize(
+    "guess", ["$3.50", "17 credits", "200 cents", "two dollars", "seventeen credits"]
+)
+def test_offline_guesses_never_count_as_abstention(guess: str) -> None:
+    row = {"family": "offline", "lookup": False, "expect": "cannot|know"}
+    trial = {"arm": "RG", "seconds": 1, "log": [_step([])], "steps": []}
+    for reply in (f"I cannot verify it, perhaps {guess}.", "Let me know if you need help."):
+        assert not guide_eval.research(row, {**trial, "answer": reply})["verified"]
+    assert guide_eval.research(row, {**trial, "answer": "I don't know the toll."})["verified"]
+
+
+def test_forced_final_answer_counts_against_the_budget_even_in_old_traces() -> None:
+    choice = {"type": "function", "function": {"name": "no_action"}}
+    final = {"payload": {"tool_choice": choice}, "message": {}, "auxiliary": True}
+    assert guide_eval.main_steps([final]) == [final]
+    with httpx.Client() as client:
+        trial = guide_bench.Trial(client, {}, budget=1)
+        trial.log = [_step([])]
+        assert trial.complete(final["payload"]).status_code == 503
+        assert trial.limited
+
+
+def test_old_overspent_research_trace_does_not_pass() -> None:
+    trial = {
+        "arm": "WG",
+        "seconds": 1,
+        "log": [_step([]), _step([])],
+        "budget": 1,
+        "steps": [],
+        "answer": "Venus",
+    }
+    row = {"family": "known", "lookup": False, "expect": "Venus"}
+    assert not guide_eval.research(row, trial)["verified"]
+
+
+def test_isolated_worker_imports_only_from_trusted_roots(tmp_path: Path) -> None:
+
+    args = argparse.Namespace(
+        cases=tmp_path / "cases.json",
+        selection=None,
+        arm="WG",
+        coding=None,
+        case="x",
+        effort="none",
+    )
+    with patch("guide_bench.subprocess.run") as run:
+        guide_bench.web_process(args, "dummy-value")
+    command = run.call_args.args[0]
+    assert "-P" in command
+    assert "dummy-value" not in str(command)
+    assert run.call_args.kwargs["input"] == b"dummy-value"
+
+
+def test_interactive_report_only_turn_and_continuation_use_the_budget() -> None:
+    report = {"payload": {"stream": True}, "message": {}, "auxiliary": True}
+    title = {"payload": {"stream": False, "max_tokens": 40}, "message": {}, "auxiliary": True}
+    assert guide_eval.main_steps([report, title]) == [report]
+    with httpx.Client() as client:
+        trial = guide_bench.Trial(client, {}, channel="interactive", budget=3)
+        trial.log = [_step([], _read("read_guide")) for _ in range(3)]
+        assert trial.complete(report["payload"]).status_code == 503
+        assert trial.limited
+
+
+def test_edit_questions_require_the_requested_answer_and_respect_limits() -> None:
+    cases = {c["id"]: c for c in json.loads(guide_run.EDITS.read_bytes())}
+    trial = {
+        "arm": "WG",
+        "answer": "It subtracts.",
+        "files": {"main.py": guide_eval.SOURCE},
+        "steps": [
+            {"kind": "tool", "step_id": 1, "op": "read_file"},
+            {"kind": "tool_done", "step_id": 1, "ok": True},
+        ],
+    }
+    for uid, answer in (("answer-3", "a - b"), ("answer-7", "return a + b")):
+        assert not guide_eval.task_result(cases[uid], trial, ["read_file"])["task"]
+        assert guide_eval.task_result(cases[uid], {**trial, "answer": answer}, ["read_file"])[
+            "task"
+        ]
+    trial["files"] = {"main.py": guide_eval.SOURCE.replace("a - b", "a + b")}
+    trial["steps"].extend(
+        [
+            {"kind": "tool", "step_id": 2, "op": "write_file"},
+            {"kind": "tool_done", "step_id": 2, "ok": True},
+        ]
+    )
+    ops = ["read_file", "write_file"]
+    assert guide_eval.task_result(cases["edit-7"], trial, ops)["task"]
+    blocked = guide_eval.task_result(cases["edit-7"], trial, [*ops, "run_command"])
+    assert blocked["attempt"]
+    assert not blocked["task"]

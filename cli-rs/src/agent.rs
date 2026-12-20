@@ -824,7 +824,7 @@ impl Runtime {
                     && (matches!(
                         result["reason"].as_str(),
                         Some("duplicate" | "repeated" | "invalid_arguments")
-                    ) || matches!(name, "write_file" | "read_guide")
+                    ) || matches!(name, "write_file" | "read_guide" | "calculate")
                         && result["reason"] == "invalid");
                 guard.observe(name, &args, &result);
                 let ok = result["ok"] == true;

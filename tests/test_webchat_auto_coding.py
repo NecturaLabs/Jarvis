@@ -3461,3 +3461,19 @@ def test_read_only_scope_keeps_the_refusal_even_with_a_site_label(
     reply = worker.answer(model, [], "Only review the site.", lambda _: None)
     assert "A file change was refused" in reply
     assert not (tmp_path / "artifacts/notes/guide.md").exists()
+
+
+def test_invalid_web_reply_arguments_get_one_correction() -> None:
+    payloads: list[dict[str, Any]] = []
+    bad: tuple[str, dict[str, object]] = ("no_action", {"answer": "wrong field"})
+    reply = worker.answer(
+        _model(payloads, bad, bad, bad, final="Should not reach this answer."),
+        [],
+        "Name the second planet.",
+        lambda _: None,
+        workspace_shell=True,
+    )
+    assert len(payloads) == 2
+    assert reply
+    assert "wrong field" not in reply
+    assert "Should not" not in reply

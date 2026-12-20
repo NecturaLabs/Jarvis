@@ -1813,3 +1813,31 @@ fn past_end_guide_offsets_are_invalid_even_when_the_schema_allows_them() {
     assert!(requests[2]["tools"].is_array());
     assert!(requests[3]["tools"].is_null());
 }
+
+#[test]
+fn consecutive_invalid_calculations_end_with_a_report() {
+    let (_tmp, mut client, socket) = fixture();
+    let compare = |expr: &str| call("calculate", json!({"expression":expr}));
+    let peer = serve(
+        socket,
+        vec![
+            compare("10 < 20"),
+            compare("10 > 20"),
+            compare("10 == 20"),
+            json!({"role":"assistant","content":"The calculator rejected the comparisons."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "-p", "Compare 10 and 20 using the calculator."])
+        .output()
+        .unwrap();
+    let requests = peer.join().unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let receipts = data["tool_outcomes"].as_array().unwrap();
+    assert_eq!(receipts.len(), 3);
+    for receipt in receipts {
+        assert_eq!(receipt["reason"], "invalid");
+        assert_eq!(receipt["started"], false);
+    }
+    assert!(requests[3]["tools"].is_null());
+}

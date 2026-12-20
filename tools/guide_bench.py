@@ -8,6 +8,7 @@ import json
 import os
 import secrets
 import subprocess
+import sys
 import threading
 import time
 from contextlib import nullcontext
@@ -23,7 +24,7 @@ import guide_coding
 import guide_sessions
 import guide_sources
 import httpx
-from guide_eval import SOURCE, Row, main_steps
+from guide_eval import SOURCE, Row, forced_answer, main_steps
 
 from jarvis import config, operations
 from jarvis.config_testers import TestersConfig
@@ -36,6 +37,7 @@ from jarvis_host.webchat.store import Message
 
 BASE = "http://127.0.0.1:8080/v1"
 LIMIT = 12
+TITLE_TOKENS = 40  # Native interactive title request.
 LOCAL = {
     "read_skill",
     "no_action",
@@ -165,8 +167,14 @@ class Trial:
                     {"payload": body, "message": message, "synthetic": True, "seconds": 0}
                 )
                 return synthetic
-        main = not isinstance(body.get("tool_choice"), dict) and not (
-            self.channel == "interactive" and not body.get("tools")
+        main = forced_answer(body) or (
+            not isinstance(body.get("tool_choice"), dict)
+            and not (
+                self.channel == "interactive"
+                and not body.get("tools")
+                and body.get("stream") is False
+                and body.get("max_tokens") == TITLE_TOKENS
+            )
         )
         if self.interrupt and main and self.changed() and self.project is not None:
             self.interrupted = True
@@ -262,9 +270,12 @@ def web(trial: Trial, project: Path, case: Row, effort: str) -> tuple[str, list[
         write_roots=[str(project)],
         hidden_allow=[],
     )
+    profile = Path("/profile") if project == Path("/workspace") else project.parent
+    home = profile / "home"
+    home.mkdir(mode=0o700, exist_ok=True)
     env = {
-        "HOME": str(project.parent),
-        "TMPDIR": str(project.parent),
+        "HOME": str(home),
+        "TMPDIR": str(profile),
         "PATH": "/nonexistent",
         **SILENT,
     }
@@ -491,7 +502,93 @@ def turns(
     return answer, steps, stopped
 
 
-def main() -> None:
+def web_process(args: argparse.Namespace, key: str) -> None:
+    """Give each worker a fresh /workspace outside its home, just as in Web.
+
+    The only network client left active is the loopback model. Never put the key in
+    an argument, environment variable, fixture or model-visible file.
+    """
+    cert = "/etc/ssl/certs/ca-certificates.crt"
+    cmd = [
+        "/usr/bin/bwrap",
+        "--die-with-parent",
+        "--unshare-all",
+        "--share-net",
+        "--new-session",
+        "--clearenv",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--symlink",
+        "usr/lib",
+        "lib",
+        "--symlink",
+        "usr/lib",
+        "lib64",
+        "--ro-bind",
+        cert,
+        cert,
+        "--ro-bind",
+        str(Path(sys.prefix).resolve()),
+        "/venv",
+        "--ro-bind",
+        str(Path(config.__file__).resolve().parents[1]),
+        "/client",
+        "--ro-bind",
+        str(Path(worker.__file__).resolve().parents[2]),
+        "/host",
+        "--ro-bind",
+        str(Path(__file__).resolve().parent),
+        "/tools",
+        "--ro-bind",
+        str(args.cases.resolve()),
+        "/cases.json",
+        "--dir",
+        "/profile/home",
+        "--dir",
+        "/workspace",
+        "--chdir",
+        "/workspace",
+        "--setenv",
+        "PYTHONPATH",
+        "/host:/client:/tools",
+        "--setenv",
+        "HOME",
+        "/profile/home",
+        "--setenv",
+        "TMPDIR",
+        "/profile",
+    ]
+    if args.selection:
+        cmd.extend(["--ro-bind", str(args.selection.resolve()), "/selection.json"])
+    cmd.extend(
+        [
+            "/venv/bin/python",
+            "-B",
+            "-P",
+            "-c",
+            "import guide_bench; guide_bench.main(isolated=True)",
+            "--arm",
+            args.arm,
+            "--effort",
+            args.effort,
+            "--cases",
+            "/cases.json",
+            "--key-file",
+            "/dev/stdin",
+        ]
+    )
+    cmd.extend(["--coding", args.coding] if args.coding else ["--case", args.case])
+    if args.selection:
+        cmd.extend(["--selection", "/selection.json"])
+    subprocess.run(cmd, input=key.encode(), check=True)
+
+
+def main(*, isolated: bool = False) -> None:
     """One process per trial so workspace paths, caches and history never cross profiles.
 
     Raises:
@@ -511,7 +608,10 @@ def main() -> None:
     parser.add_argument("--effort", choices=config.EFFORTS, default="none")
     parser.add_argument("--arm", required=True)
     args = parser.parse_args()
-    key = read_api_key(args.key_file)
+    key = sys.stdin.read() if isolated else read_api_key(args.key_file)
+    if key and not args.binary and not isolated:
+        web_process(args, key)
+        return
     case = next(
         (
             row
@@ -530,8 +630,9 @@ def main() -> None:
             base_url=BASE, trust_env=False, headers={"Authorization": "Bearer " + key}, timeout=140
         ) as client,
     ):
-        project = Path(directory) / "project"
-        project.mkdir(mode=0o700)
+        project = Path("/workspace") if isolated else Path(directory) / "project"
+        if not isolated:
+            project.mkdir(mode=0o700)
         if args.coding:
             case["words"] = guide_coding.setup(project, args.coding)
         else:

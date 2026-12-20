@@ -17,8 +17,11 @@ prompts and model responses. A trial never needs a real account.
    forwards completions to local Strata and uses fixtures for research.
 2. Set `KEY` to the local Strata key file, `CLIENT` to the native binary
    and `OUT` to the results folder. These examples use one development case.
-   Use a new process for every trial. The native fixture requires Linux,
-   Bubblewrap and the system CA bundle.
+   Use a new process for every trial. Both fixtures require Linux,
+   Bubblewrap and the system CA bundle. Web mounts the package sources
+   read-only and uses a fresh `/workspace` outside `/profile/home`. Putting
+   the workspace under the home directory changes the paths shown to the
+   model. A home-relative path can fail the workspace edit checks.
 
    ```sh
    mkdir -p "$OUT/0"
@@ -79,7 +82,8 @@ proposals and their receipts separately. Look for invalid arguments, late
 or incomplete pages, unauthorized attempts and edits to unrelated files.
 Inspect answer quality by hand where a short answer pattern cannot decide
 it. Keep failed trials. A limit reached after twelve responses is a budget
-failure. Count Web intent and site checks separately. Report cached tokens,
+failure. Forced final answers count toward this limit. Count Web intent and
+site checks separately. Report cached tokens,
 cold starts and warm requests separately when comparing latency.
 
 The printed interval resamples whole families with their repetitions. The
@@ -103,6 +107,12 @@ real native sessions, pass `--channel interactive` or `--channel editor` with
 Keep title generation separate from the choices in that turn.
 Check actual calls for repetition and
 unrequested changes. Memory and outside services cannot act on real accounts.
+
+The offline price checks reject digits, common currency symbols and
+currency units, even alongside a disclaimer. Inspect the answer for other invented details. Use `edits`
+with the paired runner for eight pairs of repairs and questions about the
+same code. Score with `--cases tools/guide_edits.json`. Check the entire
+resulting directory against the expected bytes, including unchanged files.
 
 Use `--coding fresh`, `blind`, `guided`, `interrupted` or `transfer` in place
 of `--case`. Each has a separate 40-response budget. The interruption injects

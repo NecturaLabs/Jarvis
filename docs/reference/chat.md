@@ -233,8 +233,8 @@ All access and revision checks still apply. Use `--read-only` to exclude
 edits, service changes and commands.
 
 After three consecutive batches of malformed calls, invalid guide pages,
-invalid edits or duplicate calls, Jarvis stops retrying and reports what
-remains. A successful guide read resets the count, as does steering.
+invalid edits, invalid calculations or duplicate calls, Jarvis stops retrying
+and reports what remains. A successful guide read resets the count, as does steering.
 
 In Ask, whole-file replacement requires a reason and diff review. Auto-accept
 edits can replace a file after a complete current read. Both YOLO modes can
