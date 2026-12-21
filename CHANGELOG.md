@@ -1068,6 +1068,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - An unfinished task list from an earlier request no longer appears as the current work.
 - The CLI reports a failed summary and tries again, shows when it summarizes and names `/clear` when
   one exchange fills the context.
+- Web pickers and setting proposals stay in place after you answer. Your answer is sent on its own,
+  and a choice that starts with `/` or `!` never runs as a command.
 
 - Fixed a gateway disconnect before the first reply when the gateway and
   Strata run on the same machine.

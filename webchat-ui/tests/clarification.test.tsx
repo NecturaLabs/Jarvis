@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Clarification, questionsFor, responseFor } from "../src/components/Clarification";
+import { answersIn, Clarification, questionsFor, responseFor } from "../src/components/Clarification";
 
 const text = "Which motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink";
 
@@ -20,7 +20,55 @@ test("only a complete clarification becomes a picker", () => {
   data.set("choice0", "Nod");
   data.set("text0", "  Tilt  ");
   data.set("choice1", "Wave");
-  expect(responseFor(questions, data)).toBe("Which motion? Tilt\nWhich style? Wave");
+  expect(responseFor(questions, data)).toBe("Which motion? My answer: Tilt\nWhich style? My answer: Wave");
+});
+
+test("one answer is sent alone, unless it would read as a command", () => {
+  const questions = questionsFor(text);
+  for (const [answer, sent] of [["Nod", "Nod"], ["/clear", "Which motion? My answer: /clear"], ["!ls", "Which motion? My answer: !ls"]]) {
+    const data = new FormData();
+    data.set("choice0", answer);
+    expect(responseFor(questions, data)).toBe(sent);
+  }
+});
+
+test("a settled picker marks only what the next message answered, in either format", () => {
+  const one = questionsFor(text);
+  const two = questionsFor(text + "\n\nHow fast?\n1. Slow (Recommended)\n2. Medium\n3. Fast");
+  expect(answersIn(one, "Wave")).toEqual(["Wave"]);
+  expect(answersIn(one, "Which motion? Wave")).toEqual(["Wave"]);
+  expect(answersIn(one, "Which motion? My answer: /clear")).toEqual(["/clear"]);
+  expect(answersIn(two, "Which motion? Nod\nHow fast? Medium")).toEqual(["Nod", "Medium"]);
+  expect(answersIn(two, "Which motion? My answer: Nod\nHow fast? My answer: Quite")).toEqual(["Nod", "Quite"]);
+  for (const other of ["Forget it, tell me the time", "Which motion?", ""]) expect(answersIn(one, other)).toBeNull();
+  expect(answersIn(two, "Which motion? Nod")).toBeNull();
+});
+
+test("a picker stays a picker after it is answered, while Jarvis is busy and beside a draft", async () => {
+  Object.defineProperty(globalThis, "navigator", { value: { platform: "Linux", userAgent: "" }, configurable: true });
+  const { MessageRow } = await import("../src/components/ChatView");
+  const row = (props: object) => renderToStaticMarkup(
+    <MessageRow msg={{ id: "a", role: "assistant", content: text, turn: 0 }} assistantName="Jarvis" speechEnabled={false}
+      responseMode="blocks" reduceMotion isPlaying={false} isLoadingAudio={false} onTogglePlay={() => {}}
+      onDismissNote={() => {}} onOpenLightbox={() => {}} onExpandVisual={() => {}} {...props} />);
+  const live = row({ onAnswer: () => {} });
+  expect(live).toContain("Send answer");
+  expect(live).not.toContain("<fieldset disabled");
+  for (const blocked of ["busy", "draft"]) {
+    const held = row({ onAnswer: () => {}, blocked });
+    expect(held).toContain("Send answer");
+    expect(held).toContain("<fieldset disabled");
+  }
+  const answered = row({ answer: "Wave" });
+  expect(answered).not.toContain("Send answer");
+  expect(answered).not.toContain("1. Nod");
+  expect(answered.match(/checked=""/g)).toHaveLength(1);
+  expect(answered).toMatch(/checked="" value="Wave"|value="Wave"[^>]*checked=""/);
+  expect(row({ answer: "What time is it?" })).not.toContain('checked=""');
+  expect(row({ answer: "Which motion? Tilt" })).toContain(">Tilt</p>");
+  const setting = row({ msg: { id: "b", role: "assistant", content: "Setting: theme = dark", turn: 0 }, answer: "Thanks" });
+  expect(setting).toContain("theme · dark proposed");
+  expect(setting).not.toContain("Apply");
 });
 
 test("settings require a complete allowlisted proposal and never write during render", async () => {

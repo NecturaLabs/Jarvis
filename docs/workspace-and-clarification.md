@@ -43,6 +43,11 @@ right edge of its row. Show at least two more meaningful choices below it.
 Always put a free-text field last. A typed answer takes precedence over the
 preselection. Wait for submission before acting on the choice.
 
+Send the answer alone. When several questions are answered, or the answer starts with `/` or
+`!`, name the question on each line (`Which motion? My answer: Nod`), so a choice never runs as
+a command. In Web, an answered card stays in the chat with the choice marked. It marks nothing
+when the next message was about something else.
+
 ## 3. Avoid unnecessary work
 
 Provide tested image and animation tools in the workspace, including a GIF encoder.
@@ -125,7 +130,9 @@ on complex tasks because a small summary can still lose critical decisions.
 5. **Prevent loops and data loss.** Keep the previous valid state until the
    replacement passes validation. If summarization fails or the same oversized
    result refills the window, bound retries, retrieve a smaller excerpt and
-   stop with a brief explanation if safe continuation is impossible.
+   stop with a brief explanation if safe continuation is impossible. Never shorten
+   a result the model has not read unless it alone exceeds the window. Keep a stopped
+   request with what it did and its source labels.
 6. **Measure the result in Diagnostics.** Distinguish a trim, a successful
    summary and a failed attempt. Record the trigger, before and after counts,
    next-call input, summary cost and elapsed time. Mark estimates clearly.

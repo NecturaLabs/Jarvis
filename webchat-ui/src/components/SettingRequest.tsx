@@ -86,10 +86,24 @@ function resolveItem(item: SettingProposal, controls: SettingControls) {
   return { ...item, current, proposed, valid };
 }
 
-export function SettingRequest({ request, requests, controls }: {
+const settingName = (name: Setting) => name.replace(/_/g, " ").replace(/[A-Z]/g, c => " " + c.toLowerCase());
+
+/** A proposal the chat has moved on from: what was shown or proposed then, with nothing to press. */
+export function SettledSettings({ requests }: { requests: SettingProposal[] }) {
+  return (
+    <div className="grid gap-1 whitespace-pre-wrap break-words text-muted-foreground">
+      {requests.map(({ name, raw }) => (
+        <p key={name}>{settingName(name)}{raw === "show" ? "" : raw === "reset" ? " · reset proposed" : ` · ${raw} proposed`}</p>
+      ))}
+    </div>
+  );
+}
+
+export function SettingRequest({ request, requests, controls, busy = false }: {
   request?: SettingProposal;
   requests?: SettingProposal[];
   controls: SettingControls;
+  busy?: boolean;
 }) {
   const items = React.useMemo(() => requests ?? (request ? [request] : []), [request, requests]);
   const needsProfile = items.some(item => item.profile);
@@ -133,7 +147,7 @@ export function SettingRequest({ request, requests, controls }: {
     <div className="grid gap-2 whitespace-pre-wrap break-words">
       {resolved.map(item => (
         <div key={item.name} className="grid gap-1">
-          <p>{item.name.replace(/_/g, " ").replace(/[A-Z]/g, c => " " + c.toLowerCase())} · {String(item.current ?? "") || "None"}</p>
+          <p>{settingName(item.name)} · {String(item.current ?? "") || "None"}</p>
           {item.raw !== "show" && (
             <p>{item.valid ? `Change to ${String(item.proposed) || "None"}` : "That value is unavailable."}</p>
           )}
@@ -141,7 +155,7 @@ export function SettingRequest({ request, requests, controls }: {
       ))}
       {actionable.length > 0 && (
         <Button type="button" className="justify-self-start" onClick={commit}
-          disabled={!allValid || status === "Saving…" || !hasChange}>
+          disabled={busy || !allValid || status === "Saving…" || !hasChange}>
           {actionable.length > 1 ? "Apply changes" : "Apply change"}
         </Button>
       )}

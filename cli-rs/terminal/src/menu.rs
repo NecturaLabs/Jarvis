@@ -90,6 +90,21 @@ pub(crate) fn hints(body: &str, w: usize) -> Row {
     row
 }
 
+/// One answer is sent as it is. Several each name their question, as does one that would otherwise
+/// run as a command: the model wrote the choices, and only the user may start one. Web sends the
+/// same words (`responseFor`).
+fn reply(answers: &[(String, String)]) -> String {
+    if let [(_, answer)] = answers
+        && !answer.starts_with(['/', '!'])
+    {
+        return answer.clone();
+    }
+    let lines = answers
+        .iter()
+        .map(|(title, answer)| format!("{title} My answer: {answer}"));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 fn cancel(key: KeyEvent) -> bool {
     key.code == K::Esc || (key.modifiers == M::CONTROL && matches!(key.code, K::Char('c' | 'd')))
 }
@@ -97,7 +112,7 @@ fn cancel(key: KeyEvent) -> bool {
 #[derive(Default)]
 struct Questions {
     pending: std::collections::VecDeque<(String, Vec<String>)>,
-    answers: Vec<String>,
+    answers: Vec<(String, String)>,
     custom: String,
 }
 
@@ -188,7 +203,7 @@ impl Picker {
 
     pub fn advance(&mut self, answer: String) -> Option<String> {
         let group = self.questions.as_mut()?;
-        group.answers.push(format!("{} {}", self.title, answer));
+        group.answers.push((self.title.clone(), answer));
         if let Some((title, choices)) = group.pending.pop_front() {
             self.title = title;
             self.choices = choices;
@@ -198,7 +213,7 @@ impl Picker {
             self.hit.clear();
             return None;
         }
-        Some(group.answers.join("\n"))
+        Some(reply(&group.answers))
     }
 
     pub fn request(event: &Value) -> Self {

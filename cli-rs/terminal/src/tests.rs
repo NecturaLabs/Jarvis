@@ -3030,7 +3030,20 @@ fn clarification_is_explicit_and_custom_input_wins() {
     assert!(rx.try_recv().is_err());
     app.paste("Tilt");
     key(&mut app, K::Enter);
-    assert_eq!(rx.try_recv().unwrap()["text"], "Which motion? Tilt");
+    assert_eq!(rx.try_recv().unwrap()["text"], "Tilt");
+}
+
+#[test]
+fn a_choice_never_runs_as_a_command() {
+    for choice in ["!touch made", "/clear"] {
+        let (mut app, rx) = start();
+        enter(&mut app, "Tidy up");
+        rx.try_iter().for_each(drop);
+        app.receive(json!({"type":"answer","text":format!("How?\n1. {choice} (Recommended)\n2. Wave\n3. Blink")}));
+        key(&mut app, K::Enter);
+        let sent = rx.try_recv().unwrap();
+        assert_eq!(sent["text"], format!("How? My answer: {choice}"));
+    }
 }
 
 #[test]
@@ -3045,7 +3058,7 @@ fn grouped_clarification_preserves_order_and_waits_for_the_last_answer() {
     key(&mut app, K::Enter);
     assert_eq!(
         rx.try_recv().unwrap()["text"],
-        "Which motion? Nod\nHow fast? Medium"
+        "Which motion? My answer: Nod\nHow fast? My answer: Medium"
     );
     assert!(
         menu::Picker::clarification("Which motion?\n\n1. Nod (Recommended)\n2. Wave\n3. Blink")

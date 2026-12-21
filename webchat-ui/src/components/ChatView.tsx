@@ -1,5 +1,5 @@
 import * as React from "react";
-import { readSettings, SettingRequest, type SettingControls } from "./SettingRequest";
+import { readSettings, SettingRequest, SettledSettings, type SettingControls } from "./SettingRequest";
 import { Clarification, questionsFor } from "./Clarification";
 import { HomeGreeting, HomePanels, type HomeProps } from "@/components/ChatHome";
 import {
@@ -236,6 +236,8 @@ export const MessageRow = React.memo(function MessageRow({
   onExpandVisual,
   onAnswer,
   settings,
+  answer,
+  blocked,
   asked = "",
   live,
 }: {
@@ -256,6 +258,10 @@ export const MessageRow = React.memo(function MessageRow({
   asked?: string;
   onAnswer?: (text: string) => void;
   settings?: SettingControls;
+  /** The message sent after this reply: its picker or setting card is settled by then. */
+  answer?: string;
+  /** Why the newest reply's card cannot be used right now. */
+  blocked?: "busy" | "draft";
   /** What this reply's run waits for, while it runs. */
   live?: LiveRun;
 }) {
@@ -369,8 +375,8 @@ export const MessageRow = React.memo(function MessageRow({
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
   const thought = completed && new Date(completed).toDateString() === today ? thoughtTiming(msg.steps, lang) : "";
   const stopped = finished && msg.stopped === true;
-  const settingItems = settings && finished && !stopped ? readSettings(msg.content) : [];
-  const questions = onAnswer && finished && !stopped ? questionsFor(msg.content) : [];
+  const settingItems = finished && !stopped ? readSettings(msg.content) : [];
+  const questions = finished && !stopped ? questionsFor(msg.content) : [];
   const actions = finished && msg.content.trim() ? {
     copied,
     onCopy: copy,
@@ -403,8 +409,10 @@ export const MessageRow = React.memo(function MessageRow({
         onExpandVisual={onExpandVisual}
       />
 
-      {settingItems.length > 0 && settings && <SettingRequest requests={settingItems} controls={settings} />}
-      {onAnswer && questions.length > 0 && <Clarification questions={questions} send={onAnswer} />}
+      {settingItems.length > 0 && (settings && answer === undefined
+        ? <SettingRequest requests={settingItems} controls={settings} busy={blocked === "busy"} />
+        : <SettledSettings requests={settingItems} />)}
+      {questions.length > 0 && <Clarification questions={questions} send={onAnswer} reply={answer} blocked={blocked} />}
       {site && <HostedResult receipt={site} />}
       {msg.replyImages?.length ? (
         <ReplyImages images={msg.replyImages} onOpen={onOpenLightbox} />
@@ -603,6 +611,17 @@ export function ChatView({
       return before;
     });
   }, [messages]);
+
+  // For each row, the next message sent after it, which settles a picker or a setting card.
+  const answeredBy = React.useMemo(() => {
+    let next: string | undefined;
+    return messages.map((_, i) => messages[messages.length - 1 - i]).map((msg) => {
+      const after = next;
+      if (msg.role === "user") next = msg.content;
+      return after;
+    }).reverse();
+  }, [messages]);
+  const newestReply = messages.findLastIndex((msg) => msg.role === "assistant");
 
   const slashItems = React.useMemo<SlashSuggestion[]>(() => {
     if (pendingImages.length || slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
@@ -1248,8 +1267,11 @@ export function ChatView({
                   key={msg.id}
                   msg={msg}
                   today={today}
-                  settings={!busy && start + i === messages.length - 1 ? settings : undefined}
-                  onAnswer={!busy && !inputValue && !pendingImages.length && start + i === messages.length - 1 ? onAnswer : undefined}
+                  // Only the newest reply gets the live controls, so the other rows stay memoized.
+                  settings={start + i === newestReply ? settings : undefined}
+                  onAnswer={start + i === newestReply ? onAnswer : undefined}
+                  answer={msg.role === "assistant" ? answeredBy[start + i] : undefined}
+                  blocked={start + i !== newestReply ? undefined : busy ? "busy" : draftEmpty ? undefined : "draft"}
                   asked={msg.role === "assistant" ? askedBefore[start + i] : undefined}
                   live={msg.streaming ? (liveRun ?? undefined) : undefined}
                   assistantName={assistantName}
