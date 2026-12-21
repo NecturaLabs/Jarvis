@@ -51,6 +51,7 @@ function append(steps: StepItem[], row: StepItem): StepItem[] {
 
 /** The log's line for a compaction: from what to what. */
 export function compactionNote(before: number, after: number, event?: StreamEvent): StepItem {
+  if (event?.failed) return { action: NOTE_ACTION, status: "failed", label: "Summary failed. Kept the previous context." };
   return {
     action: NOTE_ACTION, status: "done",
     label: `${event?.trimmed ? "Trimmed" : "Compacted"}${event?.conversation ? " conversation" : event?.estimated ? " work" : ""} ${shortTokens(before)} to ${shortTokens(after)} tokens`,
@@ -107,4 +108,17 @@ export function applyOperationEvent(steps: StepItem[], event: StreamEvent): Step
 export function settleOperations(steps: StepItem[], stopped = false): StepItem[] {
   return steps.map((row) => row.status === "running" ?
     { ...row, status: stopped ? "stopped" : "unconfirmed" } : row);
+}
+
+/** Keep only figures for the visible chat. A summary can contain private text. */
+export function compactionFacts(event: Partial<StreamEvent>): string {
+  const kind = event.failed ? "Summary failed" : event.trimmed ? "Trim" :
+    event.compacted ? "Manual summary" : event.conversation ? "Conversation summary" : "Work summary";
+  const facts = [kind];
+  if (event.before != null && event.after != null)
+    facts.push(`~${event.before} → ~${event.after} tokens`);
+  if (event.summary_tokens != null) facts.push(`${event.compacted ? "" : "~"}${event.summary_tokens} summary tokens`);
+  if (event.elapsed_ms != null) facts.push(`${(event.elapsed_ms / 1000).toFixed(1)} s`);
+  if (event.fixed_tokens != null) facts.push(`~${event.fixed_tokens} retained input tokens`);
+  return facts.join(" · ");
 }

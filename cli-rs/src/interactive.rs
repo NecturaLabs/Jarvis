@@ -1024,7 +1024,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         "/compact" => {
             ui.emit(json!({"type":"progress","phase":"compacting"}));
             if rt.compact(arg, &cancel)? {
-                ui.emit(json!({"type":"compacted","summary":rt.conv.data["summary"]}));
+                ui.emit(json!({"type":"compacted"}));
                 ui.status(rt, false);
                 ui.notice("Earlier turns summarized.");
             } else {

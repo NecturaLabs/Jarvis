@@ -8,6 +8,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- Web and the interactive CLI offer choices for clarifying questions. A typed answer
+  takes precedence over the recommended choice.
+- Web can show a setting or propose a change for you to apply. Uploaded images
+  have workspace copies, and workspace Python includes Pillow. The CLI stages
+  attachments in private session scratch space when local tools have access.
+
+- Web and CLI summarize long tasks before the context window fills. The CLI
+  remembers which tool calls the summary covers when a conversation reopens.
+  Web Diagnostics and CLI `/context` report compaction figures.
+
 - Hosted sites expire after 12 hours by default (configurable from 1 hour up to 3 days / 72 hours).
   Expired links return 404 while keeping workspace files and stored releases intact, and can be
   brought back online by asking Jarvis (`site_manage` `resume`) or using **Resume serving** in

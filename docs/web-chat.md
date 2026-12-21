@@ -725,6 +725,25 @@ then fails or is stopped, the page asks for them again.
 Jarvis distinguishes a tester's browser workspace from the operator's computer and files.
 The signed-in profile determines how replies address the user; it does not change tool permissions.
 
+## Attachments, questions and settings
+
+When a message reaches the worker, it saves a checked copy of each picture under
+`attachments/` in that profile’s Files. These copies use generated names and
+remain until removed from Files, even if you delete the chat. Python commands
+can import Pillow to edit a copy or save an animated GIF. The original chat
+picture follows the transcript retention rules.
+
+When Jarvis asks you to choose, the first option is recommended and preselected.
+Pick another option or type your own answer below the choices. **Send answer**
+submits the group. You can also reply in the composer.
+
+Ask for a display, accessibility, chat, voice or personality setting. Jarvis can
+show the value or propose a replacement or reset. Review the value and choose
+**Apply change** to save it. Browser preferences stay in that browser. Voice and
+personality changes use your signed-in profile. Effort belongs to the current chat.
+These controls do not grant permission to publish, connect accounts or administer
+another profile. Technical questions about Jarvis use the facts in Diagnostics.
+
 ## Following a reply
 
 A new chat greets you according to the local time on your device. On taller screens, you can resume a recent chat
@@ -860,6 +879,15 @@ You can also choose **Compact** in **Context window**. On a phone, open **Chat o
 During a reply, Enter queues the command. Ctrl+Enter (⌘+Enter on a Mac) or **Interrupt and compact**
 in the context panel stops the reply and compacts first. The page reports the outcome without
 displaying the private summary. Jarvis can still compact automatically.
+Set `auto_compact_percent` in `[chat]` to an integer from 1 to 100 (default 80).
+Web tries to summarize older work around 80% of the context window, or earlier to
+reserve room for the answer. It keeps the current request, corrections, file references
+and recent tool exchanges. It budgets the recent exchanges against a 30% target.
+Required instructions, conversation history and the latest exchange can exceed it.
+If the summary fails, the worker keeps the existing context while it fits and
+trims only as needed. Diagnostics shows the latest compaction in the open chat,
+including estimates and the next measured input when available.
+
 When a long run clears old tool outputs to make room, Jarvis saves them in the workspace's
 `.tmp/tool-results/` folder (exposed read-only to `read_file` at `/tmp/tool-results/` via
 `<persisted-output>`). When it compacts the run's context, the meter drops to the new size and the

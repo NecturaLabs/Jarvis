@@ -645,6 +645,15 @@ impl App {
                     self.history.commit(text, stats);
                 }
                 self.finish();
+                if event["literal"] != true
+                    && event["cancelled"] != true
+                    && self.panel.is_none()
+                    && self.draft.text.is_empty()
+                    && !self.awaiting_trust
+                    && let Some(picker) = Picker::clarification(text)
+                {
+                    self.panel = Some(Panel::Choice(picker));
+                }
             }
             "notice" => self.history.push(Role::Notice, text),
             "error" => {
@@ -724,6 +733,11 @@ impl App {
         }
     }
     pub fn paste(&mut self, s: &str) {
+        if let Some(Panel::Choice(picker)) = &mut self.panel
+            && picker.type_answer(s)
+        {
+            return;
+        }
         if self.panel.is_some() || self.awaiting_trust {
             return;
         }
@@ -834,6 +848,19 @@ impl App {
                     return;
                 }
                 self.send(reply);
+            }
+            Action::Answer(answer) => {
+                let Some(Panel::Choice(picker)) = &mut self.panel else {
+                    return;
+                };
+                let Some(text) = picker.advance(answer) else {
+                    return;
+                };
+                self.panel = None;
+                self.pointer = Default::default();
+                self.draft.insert(&text);
+                self.submit();
+                return;
             }
             Action::Step(i) => self.history.step(i),
             Action::Submit(cmd) => {

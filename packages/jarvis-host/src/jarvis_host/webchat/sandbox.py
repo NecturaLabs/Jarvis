@@ -77,6 +77,7 @@ LIMIT_KEYS = frozenset(
         "reply_tokens",
         "tool_text_chars",
         "memory_tokens",
+        "auto_compact_percent",
         "thinking_tokens",
         "thinking_raised_tokens",
         "response_format",

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from jarvis import logfiles, profiles, shortcuts
 from jarvis.agent.claims import copied_head
 from jarvis.agent.constants import (
+    CARRY_ON,
     HEARD_JUST_BEFORE,
     HEARD_JUST_BEFORE_S,
     MAX_AUDIT_TEXT,
@@ -583,6 +584,9 @@ class Agent(AgentSteps):
         seconds = round(self._clock() - turn.started, 2)  # the answer, not its playing
         full = self._limits.memory_detail == "full"
         work = kept_work(turn.messages[turn.first + 1 :]) if full else []
+        if turn.compactions and self._registry.web_root:
+            # The continuation applies only to the in-flight task.
+            work = [m for m in work if not (m["role"] == "user" and m.get("content") == CARRY_ON)]
         # Typed words the kept work holds stay there, so the request reads as the model read it.
         held = {str(m["content"]) for m in work if m.get("role") == "user"}
         label = STEERED.replace("owner", "user") if self._registry.web_root else STEERED

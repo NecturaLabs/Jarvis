@@ -16,6 +16,7 @@ pub(crate) enum Action {
     Submit(String),
     Fetch(&'static str),
     Step(usize),
+    Answer(String),
     Reply(Value),
 }
 
@@ -23,7 +24,10 @@ fn item(label: &str, hint: &str, width: usize, selected: bool) -> Row {
     let prefix = if selected { " ❯ " } else { "   " };
     let ink = if selected { Ink::Active } else { Ink::Plain };
     let room = width.saturating_sub(3);
-    let right = if (hint == "Current" && room > 9) || cells(label) + cells(hint) + 2 <= room {
+    let right = if (hint == "(Recommended)" && room > 15)
+        || (hint == "Current" && room > 9)
+        || cells(label) + cells(hint) + 2 <= room
+    {
         hint.into()
     } else if room > 15 {
         fit(hint, room / 3)
@@ -90,7 +94,15 @@ fn cancel(key: KeyEvent) -> bool {
     key.code == K::Esc || (key.modifiers == M::CONTROL && matches!(key.code, K::Char('c' | 'd')))
 }
 
+#[derive(Default)]
+struct Questions {
+    pending: std::collections::VecDeque<(String, Vec<String>)>,
+    answers: Vec<String>,
+    custom: String,
+}
+
 pub(crate) struct Picker {
+    questions: Option<Box<Questions>>,
     pub title: String,
     pub choices: Vec<String>,
     pub selected: usize,
@@ -108,6 +120,7 @@ pub(crate) struct Picker {
 impl Picker {
     pub fn steps(labels: Vec<String>) -> Self {
         Self {
+            questions: None,
             title: "Tool results".into(),
             choices: labels,
             selected: 0,
@@ -121,6 +134,67 @@ impl Picker {
             room: 0,
             hit: vec![],
         }
+    }
+
+    pub fn clarification(text: &str) -> Option<Self> {
+        let mut group = Questions::default();
+        for block in text.trim().replace("\r\n", "\n").split("\n\n") {
+            let mut lines = block.lines().map(str::trim);
+            let title = lines.next()?;
+            if !title.ends_with('?') || title.starts_with(['/', '!']) || group.pending.len() >= 5 {
+                return None;
+            }
+            let mut labels = vec![];
+            for (i, line) in lines.enumerate() {
+                let raw = line.strip_prefix(&format!("{}. ", i + 1))?;
+                if raw.ends_with(" (Recommended)") != (i == 0) {
+                    return None;
+                }
+                let label = raw.trim_end_matches(" (Recommended)").trim().to_owned();
+                if label.is_empty() || labels.contains(&label) || labels.len() >= 8 {
+                    return None;
+                }
+                labels.push(label);
+            }
+            if labels.len() < 3 {
+                return None;
+            }
+            labels.push("Describe what you want instead…".into());
+            group.pending.push_back((title.to_owned(), labels));
+        }
+        let (title, labels) = group.pending.pop_front()?;
+        let mut picker = Self::steps(labels);
+        picker.title = title;
+        picker.questions = Some(Box::new(group));
+        Some(picker)
+    }
+
+    pub fn type_answer(&mut self, text: &str) -> bool {
+        let Some(group) = &mut self.questions else {
+            return false;
+        };
+        self.selected = self.choices.len() - 1;
+        group.custom.extend(
+            text.chars()
+                .filter(|c| !c.is_control())
+                .take(1000usize.saturating_sub(group.custom.chars().count())),
+        );
+        true
+    }
+
+    pub fn advance(&mut self, answer: String) -> Option<String> {
+        let group = self.questions.as_mut()?;
+        group.answers.push(format!("{} {}", self.title, answer));
+        if let Some((title, choices)) = group.pending.pop_front() {
+            self.title = title;
+            self.choices = choices;
+            self.selected = 0;
+            self.size = (0, 0);
+            group.custom.clear();
+            self.hit.clear();
+            return None;
+        }
+        Some(group.answers.join("\n"))
     }
 
     pub fn request(event: &Value) -> Self {
@@ -149,7 +223,7 @@ impl Picker {
         p
     }
     pub fn is_steps(&self) -> bool {
-        self.id.is_none()
+        self.id.is_none() && self.questions.is_none()
     }
     pub fn approval(&self) -> bool {
         self.approval
@@ -173,6 +247,12 @@ impl Picker {
     }
 
     fn visible_label(&self, index: usize) -> String {
+        if let Some(group) = &self.questions
+            && index + 1 == self.choices.len()
+            && !group.custom.is_empty()
+        {
+            return clean(&group.custom);
+        }
         let label = self.label(index);
         if self.approval && cells(&label) + 3 > self.size.0 {
             match label.as_str() {
@@ -185,6 +265,17 @@ impl Picker {
     }
 
     fn answer(&self, index: Option<usize>) -> Action {
+        if let Some(group) = &self.questions {
+            let Some(i) = index else { return Action::Close };
+            if !group.custom.trim().is_empty() {
+                return Action::Answer(group.custom.trim().to_owned());
+            }
+            return if i + 1 == self.choices.len() {
+                Action::Stay
+            } else {
+                Action::Answer(self.choices[i].clone())
+            };
+        }
         if let Some(id) = &self.id {
             let choice = index.and_then(|i| self.choices.get(i));
             let kind = if self.approval { "approval" } else { "choice" };
@@ -330,7 +421,9 @@ impl Picker {
             self.hit.push((rows.len(), i));
             rows.push(item(
                 &label,
-                if Some(i) == self.current {
+                if i == 0 && self.questions.is_some() {
+                    "(Recommended)"
+                } else if Some(i) == self.current {
                     "Current"
                 } else {
                     ""
@@ -409,6 +502,20 @@ impl Picker {
         let n = self.choices.len();
         if n == 0 {
             return Action::Stay;
+        }
+        if let Some(group) = &mut self.questions {
+            match key.code {
+                K::Char(ch) => {
+                    self.type_answer(&ch.to_string());
+                    return Action::Stay;
+                }
+                K::Backspace => {
+                    group.custom.pop();
+                    return Action::Stay;
+                }
+                K::Up | K::Down => group.custom.clear(),
+                _ => {}
+            }
         }
         match key.code {
             K::Up | K::Char('k') => self.selected = (self.selected.min(n) + n - 1) % n,

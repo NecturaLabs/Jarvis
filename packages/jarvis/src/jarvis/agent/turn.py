@@ -120,6 +120,9 @@ class Cues:
             waking.join()
 
 
+MAX_IMMEDIATE_REFILLS = 3
+
+
 @dataclass(slots=True)
 class TurnState:
     """One request's progress: its messages, steps, calls and what they did."""
@@ -243,10 +246,19 @@ class TurnState:
     touched: dict[str, None] = field(default_factory=dict[str, None])  # files it wrote, in order
     ledger: list[str] = field(default_factory=list[str])  # its calls since the last summary
     summary: str = ""  # the work so far, as the model summarised it
+    prompt_tokens: int = 0
+    summary_cost: int = 0
     compactions: int = 0
+    last_compaction_call: int = -1
+    immediate_refills: int = 0
     summary_failed: bool = False
     used: int = 0  # the tokens the context holds now: the last call's count, plus what joined
     words: str = ""  # the request as the owner made it, for a checkpoint
+
+    @property
+    def refilling(self) -> bool:
+        """Whether consecutive summaries all ran out of room immediately."""
+        return self.immediate_refills >= MAX_IMMEDIATE_REFILLS
 
     @property
     def worked(self) -> bool:

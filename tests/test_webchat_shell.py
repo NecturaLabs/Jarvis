@@ -529,3 +529,13 @@ def test_project_commands_keep_the_rest_of_the_workspace_read_only(
     pos = argv.index(str(tmp_path))
     assert argv[pos - 1] == "--ro-bind"
     assert argv[argv.index(str(tmp_path / "demo")) - 2] == "--bind-fd"
+
+
+def test_shell_mounts_only_the_image_package_and_its_libraries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    argv = _argv(monkeypatch)
+    assert "/opt/media/PIL" in argv
+    assert "/opt/media/pillow.libs" in argv
+    assert argv[argv.index("PYTHONPATH") + 1] == "/opt/media"
+    assert not any(part.endswith("/site-packages") for part in argv)

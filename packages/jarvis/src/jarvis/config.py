@@ -190,8 +190,8 @@ class ChatConfig(AgentConfig):
     max_seconds: float = Field(default=600.0, ge=10, le=3600)
     reply_tokens: int = Field(default=2048, ge=64, le=8192)
     tool_text_chars: int = Field(default=8000, ge=500, le=50000)
-    # Unset: what the window leaves beside the prompt, a reply and the request's work. The defaults
-    # leave at least CHAT_MEMORY_FLOOR (tested); a longer prompt takes from the memory instead.
+    auto_compact_percent: int = Field(default=80, ge=1, le=100, strict=True)
+    # Unset uses the remaining window. Defaults leave at least CHAT_MEMORY_FLOOR.
     memory_tokens: int | None = Field(default=None, ge=0, le=200000)
     memory_idle_s: float = Field(default=0.0, ge=0)
     memory_detail: MemoryDetail = "full"

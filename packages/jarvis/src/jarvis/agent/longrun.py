@@ -1,7 +1,6 @@
 """The `Agent` layer for work that goes on for hours: its context in room, its progress watched.
 
-A long run is ended by its time, never by its context: old call arguments and results are cut to
-make room, and when that is not enough the request's own work so far is summarised by the model and
+Web summarizes early. Other channels trim arguments and results first. After a summary
 the run goes on at once, as many times as it needs, with the owner's words, the todo list and what
 was read still marked as they were (ADR 0033, 0042). A request is also told to stop and report once
 it goes nowhere (`Limits.no_progress_calls`). Each step tells the front end how full the context
@@ -331,7 +330,12 @@ class AgentLongRun(AgentUsage):
             return
         self._tell(
             hooks.context,
-            {"used": turn.used, "window": self._limits.context_tokens, "estimated": estimated},
+            {
+                "used": turn.used,
+                "window": self._limits.context_tokens,
+                "estimated": estimated,
+                **({"prompt_tokens": turn.prompt_tokens} if not estimated else {}),
+            },
         )
 
     def _call_made(self, turn: TurnState, counts: Mapping[str, int]) -> None:
@@ -342,6 +346,7 @@ class AgentLongRun(AgentUsage):
         """
         turn.model_calls += 1
         if "prompt_tokens" in counts and "completion_tokens" in counts:
+            turn.prompt_tokens = counts["prompt_tokens"]
             used = counts["prompt_tokens"] + counts["completion_tokens"]
             self._tell_context(turn, used=used, estimated=False)
         else:
@@ -529,7 +534,8 @@ class AgentLongRun(AgentUsage):
             )
             parts.append("Todo list as you last set it:\n" + "\n".join(rows))
         if turn.touched:
-            parts.append("Files you wrote or changed: " + ", ".join(turn.touched))
+            paths = list(turn.touched)[-5:] if self._registry.web_root else list(turn.touched)
+            parts.append("Files you wrote or changed: " + ", ".join(paths))
         body = "\n\n".join(parts) or FRESH
         origin = self._outside_origin(turn)
         if origin:
@@ -602,9 +608,11 @@ class AgentLongRun(AgentUsage):
                 if self._summary_timeout() <= 0:
                     return summary, True, calls
                 calls += 1
-                got = self._summary_call(
-                    WORK_SUMMARY_PROMPT.format(words=words), text, tokens=WORK_SUMMARY_TOKENS
-                )
+                prompt = WORK_SUMMARY_PROMPT.format(words=words)
+                turn.summary_cost += tokens(prompt) + tokens(text)
+                got = self._summary_call(prompt, text, tokens=WORK_SUMMARY_TOKENS)
+                if got:
+                    turn.summary_cost += tokens(got)
                 if got is not None:
                     break
             if got is None:
@@ -639,7 +647,36 @@ class AgentLongRun(AgentUsage):
             return used
         if not turn.summary_failed:
             self._audit.record("request_compacting", before=used)
+        started = self._clock()
+        turn.summary_cost = 0
         summary, dropped, asked = self._summarise(turn, folded)
+        elapsed = round((self._clock() - started) * 1000)
+        if (
+            self._registry.web_root
+            and asked
+            and (
+                dropped
+                or not summary
+                or tokens(summary) + 256 >= sum(message_cost(m) for m in folded)
+            )
+        ):
+            # Leave every exchange intact. The hard-limit fallback may still trim
+            # old outputs, but a failed chunk must never replace a valid summary.
+            turn.summary_failed = True
+            self._audit.record("request_summary_failed", before=used, elapsed_ms=elapsed)
+            if turn.hooks is not None:
+                self._tell(
+                    turn.hooks.compacted,
+                    {
+                        "before": used,
+                        "after": used,
+                        "failed": True,
+                        "estimated": True,
+                        "summary_tokens": turn.summary_cost,
+                        "elapsed_ms": elapsed,
+                    },
+                )
+            return used
         turn.summary = summary
         for message in folded:
             self._release_guide(turn, message)
@@ -655,6 +692,7 @@ class AgentLongRun(AgentUsage):
         ]
         turn.ledger.clear()
         turn.compactions += 1
+        turn.last_compaction_call = turn.model_calls
         after = schemas + sum(message_cost(m) for m in turn.messages)
         self._audit.record(
             "request_compacted",
@@ -670,7 +708,14 @@ class AgentLongRun(AgentUsage):
         if hooks is not None:
             detail = {"before": used, "after": after}
             if self._registry.web_root:
-                detail.update(estimated=True, trimmed=dropped)
+                detail.update(
+                    estimated=True,
+                    trimmed=dropped,
+                    elapsed_ms=elapsed,
+                    summary_tokens=turn.summary_cost,
+                    fixed_tokens=schemas
+                    + sum(message_cost(m) for m in turn.messages[: turn.first + 1]),
+                )
             self._tell(hooks.compacted, detail)
             self._tell_context(turn, used=after)
             self._checkpoint(turn, hooks)
@@ -714,12 +759,9 @@ class AgentLongRun(AgentUsage):
     def _make_room(self, turn: TurnState, schemas: int) -> None:
         """Make the next call fit the window, cutting the oldest of this request's own work first.
 
-        In order, and each only while the call does not fit: what old calls carried (a file
-        written, a long command), the oldest tool results (each keeps both ends and leaves
-        room for the next steps), then the work
-        so far summarised by the model and the request going on from the summary
-        (`_compact_request`); last, the newest results too. `schemas` is what the tool
-        definitions of this call take: routed, only those it is offered now.
+        Web tries to summarize at the configured occupancy or earlier for reply headroom.
+        When the call still does not fit, trim stale arguments and results first,
+        then fall back to dropping whole exchanges. Keep recent tool pairs intact.
         """
         limit = int(
             max(0, self._limits.context_tokens - CONTEXT_MARGIN - self._limits.answer_tokens)
@@ -728,8 +770,36 @@ class AgentLongRun(AgentUsage):
         messages = turn.messages
         used = schemas + sum(message_cost(m) for m in messages)  # the messages hold the prompt
         turn.estimate = used
-        if used <= limit:
+        # Decide before trimming. Otherwise many small cuts can indefinitely defer
+        # a summary and the next Web worker inherits every tool exchange.
+        window = int(self._limits.context_tokens / self._ratio)
+        proactive = bool(self._registry.web_root) and used >= min(
+            limit, int(self._limits.compact_at / self._ratio)
+        )
+        if used <= limit and (not proactive or turn.summary_failed):
             return
+        if proactive and not turn.summary_failed:
+            if turn.last_compaction_call >= 0 and turn.model_calls <= turn.last_compaction_call + 1:
+                turn.immediate_refills += 1
+            else:
+                turn.immediate_refills = 0
+            if turn.refilling:
+                return
+            try:
+                used = self._compact_request(turn, schemas, window * 3 // 10, used)
+            except ModelCancelledError:
+                turn.stopped = True
+                return
+            if used <= limit:
+                turn.estimate = used
+                return
+        self._trim_to_fit(turn, schemas, limit, used)
+
+    def _trim_to_fit(self, turn: TurnState, schemas: int, limit: int, used: int) -> None:
+        """Recover from pressure that the summary could not resolve."""
+        messages = turn.messages
+        before_trim = used
+        prior_compactions = turn.compactions
         tail = self._tail(turn, limit)
         used = self._drop_old_thinking(turn, tail, used)
         if used > limit:
@@ -745,6 +815,16 @@ class AgentLongRun(AgentUsage):
         used = self._clear_results(turn, len(messages), used, limit)
         if self._registry.web_root and used > limit:
             used = self._refit_history(turn, used, limit)
+        if (
+            self._registry.web_root
+            and used < before_trim
+            and turn.hooks is not None
+            and prior_compactions == turn.compactions
+        ):
+            self._tell(
+                turn.hooks.compacted,
+                {"before": before_trim, "after": used, "estimated": True, "trimmed": True},
+            )
         turn.estimate = used
 
     @staticmethod

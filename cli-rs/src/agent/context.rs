@@ -393,8 +393,13 @@ pub(super) fn has_calls(msg: &Value) -> bool {
 pub(super) struct Window {
     pub(super) through: usize,
     attempted: usize,
+    immediate_refills: usize,
+    trigger: usize,
+    target: usize,
+    pub(super) metrics: Option<Value>,
     failed: bool,
-    summary: String,
+    pub(super) summary: String,
+    pub(super) steers: Vec<usize>,
     notes: Vec<Value>,
 }
 
@@ -410,7 +415,8 @@ impl Window {
     ) -> Result<Vec<Value>> {
         let mut tail = work[self.through..].to_vec();
         let mut room = limit.saturating_sub(message_chars(&self.notes));
-        if message_chars(&tail) > room {
+        let pressure = message_chars(&tail) + message_chars(&self.notes) > self.trigger;
+        if pressure {
             let count = tail.len();
             for (index, item) in tail.iter_mut().enumerate() {
                 if let Some(obj) = item.as_object_mut() {
@@ -421,12 +427,21 @@ impl Window {
                 }
             }
         }
-        if message_chars(&tail) > room
+        if pressure
             && let Some(end) = tail.iter().rposition(has_calls)
             && message_chars(&tail[..end]) >= MIN_PREFIX
             && !self.failed
             && self.through + end > self.attempted
         {
+            if self.through > 0 && tail.iter().filter(|v| has_calls(v)).count() <= 2 {
+                self.immediate_refills += 1;
+            } else {
+                self.immediate_refills = 0;
+            }
+            ensure!(
+                self.immediate_refills < 3,
+                "The same work keeps filling the conversation. Try a smaller file or section."
+            );
             self.attempted = self.through + end;
             let lines = format_work_lines(&tail[..end]);
             if !lines.is_empty()
@@ -438,10 +453,15 @@ impl Window {
                     format!("{note}\n\n{rehydration}")
                 };
                 let safe = inert(&combined);
-                let notes = vec![
+                let mut notes = vec![
                     json!({"role":"assistant","content":format!("<data origin=\"memory\">{safe}</data>")}),
                     json!({"role":"user","content":"Continue the original request using the work notes."}),
                 ];
+                for &i in &self.steers {
+                    if i < self.through + end {
+                        notes.push(work[i].clone());
+                    }
+                }
                 if message_chars(&notes) + 256
                     < message_chars(&tail[..end]) + message_chars(&self.notes)
                 {
@@ -464,7 +484,11 @@ impl Window {
                 "Session changed or cancelled"
             );
         }
-        if message_chars(&tail) > room {
+        if message_chars(&tail) > room
+            || (self.through > 0
+                && !self.failed
+                && message_chars(&tail) + message_chars(&self.notes) > self.target)
+        {
             let tools = tail.iter().filter(|v| v["role"] == "tool").count().max(1);
             let share = (room / tools / 4).clamp(64, 800);
             for (idx, item) in tail.iter_mut().enumerate() {
@@ -541,11 +565,20 @@ impl Window {
             + message_chars(&suffix);
         let (reply, think) = super::budget(&rt.p, &rt.effort);
         let reserve = (reply + think).min(rt.context / 2);
-        let room = ((rt.context - reserve) * 3).saturating_sub(fixed);
-        let fitted = self.fit_work(rt, work, rehydration, room, cancel, ui)?;
-        let history = rt
-            .conv
-            .messages((rt.memory_budget() * 3).min(room.saturating_sub(message_chars(&fitted))));
+        let capacity = ((rt.context - reserve) * 3).saturating_sub(fixed);
+        let history_size = message_chars(&rt.conv.messages(rt.memory_budget() * 3));
+        let trigger = (rt.compact_at() * 3).saturating_sub(fixed + history_size);
+        self.trigger = capacity.min(trigger.max(MIN_PREFIX));
+        // Three characters per token. Fixed prompt and prior history count too.
+        self.target = (rt.context * 9 / 10).saturating_sub(fixed + history_size);
+        let previously = self.through;
+        let failed = self.failed;
+        let prior_notes = message_chars(&self.notes);
+        let started = std::time::Instant::now();
+        let fitted = self.fit_work(rt, work, rehydration, capacity, cancel, ui)?;
+        let history = rt.conv.messages(
+            (rt.memory_budget() * 3).min(capacity.saturating_sub(message_chars(&fitted))),
+        );
         let mut prompt = vec![header[0].clone()];
         prompt.extend(history);
         prompt.push(header[1].clone());
@@ -582,6 +615,14 @@ impl Window {
         body["max_tokens"] = json!(max);
         if think > 0 && max <= think {
             body["reasoning_budget_tokens"] = json!(max / 2);
+        }
+        if self.through != previously || self.failed != failed {
+            self.metrics = Some(json!({
+                "failed": self.failed,
+                "before": (fixed + history_size + prior_notes + message_chars(&work[previously..])).div_ceil(3),
+                "after": used, "elapsed_ms":started.elapsed().as_millis(),
+                "summary_tokens": self.summary.chars().count().div_ceil(3)
+            }));
         }
         if !work.is_empty() {
             ui.emit(json!({"type":"status","background":true,"context_pct":used*100/rt.context}));

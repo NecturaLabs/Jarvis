@@ -9,7 +9,7 @@ on by itself, any number of times, with what the request read still marked (ADR 
 import copy
 import json
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -38,6 +38,7 @@ from jarvis.policy import Origin
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis_host.app import no_action_operation
+from jarvis_host.webchat.turn_memory import remembered_turn, snapshot_turn
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -1109,3 +1110,98 @@ def test_web_chunks_each_keep_data_boundaries_and_refuse_tiny_windows() -> None:
                 data = messages[-1]["content"]
                 assert data.count("<data ") == data.count("</data>") == 1
                 assert len(data) < window * 2
+
+
+def test_web_summarizes_before_trimming_can_hide_window_pressure() -> None:
+    bench, model = Bench(), Worker(_reads(34))
+    registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(
+        [], web_root="/workspace"
+    )
+    agent = Agent(
+        model,
+        registry,
+        "system",
+        AuditLog(None),
+        {},
+        clock=bench.clock,
+        limits=replace(
+            _long(context_tokens=40000),
+            memory_detail="full",
+            memory_tokens=30000,
+            auto_compact_percent=80,
+        ),
+    )
+    reports: list[dict[str, int]] = []
+    assert agent.handle("continue", Hooks(compacted=reports.append)) == "All done."
+    assert reports[0]["after"] <= 12000
+    assert reports[0]["summary_tokens"] > 0
+    assert len(model.summaries) == 1
+    assert model.summary in str(model.seen[-1])
+    assert len(agent.memory.turns[-1].work) < 34
+    saved = snapshot_turn(agent.memory.turns[-1])
+    assert saved
+    assert model.summary in str(saved["work"])
+    assert CARRY_ON not in str(saved["work"])
+    replay = remembered_turn(
+        {"role": "user", "content": "continue"},
+        {"role": "assistant", "content": "All done.", "memory": saved},
+    )
+    follow = Worker(_reads(0))
+    fresh = Agent(
+        follow,
+        registry,
+        "system",
+        AuditLog(None),
+        {},
+        clock=bench.clock,
+        limits=replace(
+            _long(context_tokens=40000),
+            memory_detail="full",
+            memory_tokens=30000,
+            auto_compact_percent=80,
+        ),
+    )
+    fresh.memory.add(replay)
+    assert fresh.handle("What changed?", Hooks()) == "All done."
+    assert model.summary in str(follow.seen[0])
+    assert "file1: " not in str(follow.seen[0])
+    assert "file34: " in str(follow.seen[0])
+
+
+def test_web_failed_proactive_summary_keeps_work_that_still_fits() -> None:
+    bench, model = Bench(), Worker(_reads(34), fail_summaries=-1)
+    registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(
+        [], web_root="/workspace"
+    )
+    agent = Agent(
+        model,
+        registry,
+        "system",
+        AuditLog(None),
+        {},
+        clock=bench.clock,
+        limits=replace(
+            _long(context_tokens=40000),
+            memory_detail="full",
+            memory_tokens=30000,
+            auto_compact_percent=80,
+        ),
+    )
+    reports: list[dict[str, int]] = []
+    assert agent.handle("continue", Hooks(compacted=reports.append)) == "All done."
+    assert len(model.summaries) == 1
+    assert len([m for m in model.seen[-1] if m["role"] == "tool"]) == 34
+    assert reports[0]["failed"]
+    assert reports[0]["before"] == reports[0]["after"]
+
+
+@pytest.mark.parametrize(("threshold", "expected"), [(60, 1), (80, 0), (95, 0)])
+def test_configured_trigger_controls_web_summary(threshold: int, expected: int) -> None:
+    bench, model = Bench(), Worker(_reads(28))
+    registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(
+        [], web_root="/workspace"
+    )
+    limits = replace(_long(context_tokens=40000), auto_compact_percent=threshold)
+    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=bench.clock, limits=limits)
+    assert agent.handle("continue", Hooks()) == "All done."
+    assert len(model.summaries) == expected

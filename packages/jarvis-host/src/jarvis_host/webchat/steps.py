@@ -713,6 +713,8 @@ class StepTrace:
                 else ""
             )
             label = f"{verb}{what} {before:,} to {after:,} tokens"
+            if raw.get("failed"):
+                label = "Summary failed. Kept the previous context."
         else:
             self.offset = max((key for key in self.rows if key > 0), default=0)
             for row in self.rows.values():

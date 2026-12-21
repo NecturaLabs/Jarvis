@@ -60,6 +60,16 @@ downloads the VAD model. A cancelled download leaves the existing cache
 intact. `listen --no-speak` prints replies without playing them. If a
 transcription fails, the listener reports the error and can hear the next wake.
 
+## Answer a clarifying question
+
+The interactive terminal highlights the recommended choice first. Use the arrow
+keys or type your own answer. Enter accepts each choice and sends the answers
+after the last question. Escape dismisses the picker without sending anything.
+
+With local workspace permission, submitted media is copied to the session's
+private scratch folder for tools. Files and artifacts use the existing workspace
+permissions. The CLI has no controls for changing a Web profile.
+
 ## Check the workspace
 
 On macOS the temporary directory often starts with the `/var` symlink.
@@ -104,8 +114,12 @@ or trimmed to fit context, are saved under `<scratch>/tool-results/` (read-only
 to file tools) with a `<persisted-output>` reference so the model can inspect
 them with `read_file`.
 
-Long requests can summarize earlier tool work in the prompt. The saved turn
-keeps its work separately. At the 32 MiB save limit the oldest tool details
+Set `auto_compact_percent` in `[chat]` to an integer from 1 to 100 (default 80).
+Around 80% occupancy, Jarvis can summarize older turns before a request or
+earlier tool exchanges during it. It also reserves room for the answer.
+The saved turn keeps the original work separately. On resume the model reads
+the summary and subsequent exchanges. `/context` reports the last work summary's
+size and timing without showing its contents. At the 32 MiB save limit the oldest tool details
 go first, followed by already-summarized turns if needed. If dialogue alone
 exceeds the limit the previous save stays readable.
 After a conflict use `/resume` to load the newer copy. The meter uses the

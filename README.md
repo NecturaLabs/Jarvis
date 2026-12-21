@@ -151,6 +151,8 @@ Jarvis is pre-1.0 software; see [Status](#status).
   [screenshots of an isolated page](docs/reference/chat.md#local-edits-and-checks)
   at desktop and phone widths. With Bun installed it can serve a public static
   folder on loopback, check the address and leave the site up until chat closes.
+- **Clarifying questions.** When a choice changes the result, Web and the interactive
+  CLI offer a recommended option, alternatives and room for a custom answer.
 - **Web workspace and Sites.** Ask for a website in chat. Jarvis can edit, build and
   check the page in an isolated workspace and return a [private link](docs/web-chat.md#hosted-sites).
   Completed updates keep the address and audience. Ask for a draft to keep changes in Files.

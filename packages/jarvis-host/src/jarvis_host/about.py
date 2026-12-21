@@ -366,36 +366,13 @@ def web_facts(
     coding: bool = False,
     workspace_shell: bool = False,
 ) -> str:
-    """Return safe, container-scoped facts for browser chat without host paths or overrides."""
+    """Return only model information the signed-in user can see in Diagnostics."""
+    del coding, workspace_shell
     model_name = reported_model or config.model.model
-    reader = "with picture support" if config.strata.remote_pictures else "without picture support"
-    del coding  # Legacy callers share the same Web capabilities.
-    from jarvis_host.webchat import shell as web_shell  # ruff: ignore[import-outside-top-level] - Web only
-
-    shell_state = web_shell.capabilities() if workspace_shell else "off"
-    plain = [
-        (
-            f"Name: {config.persona.name}. Program: Jarvis {__version__}, free software, "
-            "local model served by Strata, no hosted model."
-        ),
-        "This conversation: browser chat. Replies are written.",
-        f"Model: {model_name}, served by Strata, {reader}.",
-        _voice_line(config),
-        (
-            "Files: reads and writes only inside this profile's /workspace. "
-            f"Workspace shell: {shell_state}. Sites hosts static releases, private by default."
-        ),
-        (
-            f"Limits here: {limits.max_steps} model calls and {limits.max_tool_calls} tool calls "
-            f"per request, {limits.reply_tokens} tokens per reply."
-        ),
-        (
-            "Memory and sessions: long-term memory is managed in the Memory tab; chat transcripts "
-            "are kept for this profile and searchable with search_transcripts."
-        ),
-    ]
-    details = ["Licence: GPL-3.0-or-later."]
-    return "\n".join([*plain, _ASKED, "Details, only if asked:", *details])
+    return (
+        f"Name: {config.persona.name}. This conversation: browser chat. "
+        f"Model: {model_name}. Context window: {limits.context_tokens} tokens."
+    )
 
 
 def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
@@ -639,7 +616,7 @@ class AboutOps:
         boundary refuses is not offered, so the model cannot ask for it. Neither changes anything.
         """
         about_desc = (
-            "Your own facts: version, model, voice, workspace, limits, memory and sessions."
+            "Your model and context window in Diagnostics."
             if self._web
             else "Your own facts: version, model, voice, wake word, boundaries, limits, files. "
             "Paths and settings come last, to give only if the owner asks."

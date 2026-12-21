@@ -206,6 +206,10 @@ class AgentMemory(AgentBase):
             summary = self._summarize(folded, focus=focus)
         if summary is None:
             return False
+        if self._registry.web_root and len(summary) >= len(memory.summary) + sum(
+            t.cost() * 3 for t in folded
+        ):
+            return False
         memory.fold(folded, summary)
         self._last_used = 0
         self._audit.record("memory_summarized", turns=len(folded), tokens=memory.cost())
@@ -435,6 +439,14 @@ class AgentMemory(AgentBase):
         before, done = self._read_cost(), list[str]()
         if self._shared is not None:
             self._fit_view(done)
+        if (
+            self._registry.web_root
+            and not memory.over_budget()
+            and (before + self._fixed) * self._ratio >= self._limits.compact_at
+            and sum(t.cost() for t in memory.turns[:-1]) > SUMMARY_TOKENS
+            and self.compact(everything=True)
+        ):
+            done.append("summarized earlier requests")
         if not memory.over_budget():
             self._settle_fit(before, done, hooks)
             return

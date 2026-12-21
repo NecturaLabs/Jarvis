@@ -422,10 +422,15 @@ def compact_seated(  # ruff: ignore[too-many-parameters,too-many-positional-para
     planned = _plan_compaction(history, key, _clean_focus(focus))
     if not isinstance(planned, _Plan):
         return planned
+    started = time.monotonic()
     summary = _summarize_web(service, planned, cancelled, spent)
     if cancelled():
         raise ChatStoppedError
-    return _commit_compaction(service, history, planned, summary)
+    result, status = _commit_compaction(service, history, planned, summary)
+    if result.get("compacted"):
+        result["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+        result["summary_tokens"] = sum(item.prompt + item.completion for item in spent)
+    return result, status
 
 
 def compact_run(

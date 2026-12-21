@@ -19,6 +19,7 @@ from jarvis.agent.longrun import clear_tool_result, persist_web_output
 from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
 from jarvis.memory import STEERED, Turn, saved_turn
 from jarvis.model import StrataModel
+from jarvis.pictures import Picture
 from jarvis_host.pc.boundary import Boundary, FileBoundaryError
 from jarvis_host.webchat import worker
 from jarvis_host.webchat import worker as worker_module
@@ -402,6 +403,7 @@ def test_preview_does_not_double_add_thinking_tokens_to_max_tokens(tmp_path: Pat
 def test_sandbox_limits_forward_thinking_reply_and_format_settings() -> None:
     cfg = Config(
         chat=ChatConfig(
+            auto_compact_percent=63,
             reply_tokens=3072,
             tool_text_chars=12000,
             thinking_tokens=1536,
@@ -415,6 +417,10 @@ def test_sandbox_limits_forward_thinking_reply_and_format_settings() -> None:
     sent = Limits.from_config(cfg).request()
     chat, coding = worker.server_limits(Config(), sent)
 
+    assert ChatConfig().auto_compact_percent == 80
+    assert chat.auto_compact_percent == 63
+    for invalid in [None, True, -1, 0, 1.5, 101]:
+        assert worker.apply_limits(chat, {"auto_compact_percent": invalid}) == chat
     assert chat.reply_tokens == 3072
     assert chat.tool_text_chars == 12000
     assert chat.thinking_tokens == 1536
@@ -989,3 +995,20 @@ def test_web_compact_request_enforces_account_limit_before_activity(tmp_path: Pa
     assert admitted_status == 200
     assert admitted_body["compacted"] is False
     assert touched_activity == [("p1", "Compacted a chat")]
+
+
+def test_attached_pixels_available_in_only_the_sending_workspace(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    image = Picture("user label", "image/png", b"original pixels", 1, 1)
+    note = worker.attachment_note(root, [image])
+    [saved] = list((root / "attachments").glob("*.png"))
+    assert saved.read_bytes() == image.data
+    assert str(saved.relative_to(root)) in note
+    assert "user label" not in note
+    assert not worker.attachment_note(root, [])
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "attachments").symlink_to(root)
+    assert "unavailable" in worker.attachment_note(other, [image])
+    assert not list(root.glob("*.png"))

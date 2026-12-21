@@ -1,3 +1,4 @@
+import { compactionFacts } from "./lib/operationActivity";
 import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { type Draft, ChatDrafts, ImageSend, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
@@ -339,6 +340,7 @@ export function App() {
   >(null);
   const [errorText, setErrorText] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
+  const [compaction, setCompaction] = React.useState("");
   const [contextState, setContextState] = React.useState<ContextState | null>(null);
   const [lastTimings, setLastTimings] = React.useState<TurnTimings | null>(null);
   const [speakReplies, setSpeakReplies] = React.useState(false);
@@ -1018,7 +1020,7 @@ export function App() {
   }, [api]);
 
   const saveProfile = React.useCallback(async (
-    payload: { personality: string } | { voice: string; fallback_voice: string },
+    payload: Partial<Pick<ProfileSettingsData, "personality" | "voice" | "fallback_voice">>,
   ) => {
     const epoch = sessionEpochRef.current;
     await api("/api/profile", payload);
@@ -1026,7 +1028,7 @@ export function App() {
     profileRequest.current++;
     setProfileError("");
     setProfileLoading(false);
-    if ("voice" in payload) keptAudioRef.current.clear();
+    if ("voice" in payload || "fallback_voice" in payload) keptAudioRef.current.clear();
     setSettingsData((prev) => prev ? { ...prev, ...payload } : prev);
   }, [api]);
 
@@ -1175,6 +1177,7 @@ export function App() {
       const list = chat?.messages ? toChatMessages(chat.messages) : [];
       messagesRef.current = list;
       setMessages(list);
+      setCompaction("");
       setContextState(openedContext(chat, winSize ?? profile?.context_window));
     },
     [profile?.context_window, revokeSentBlobs, showQueue, switchDraft],
@@ -2520,6 +2523,7 @@ export function App() {
           }
           if (activeChatIdRef.current !== targetChat) return;
           if (data.compacted) {
+            setCompaction(compactionFacts(data));
             if (data.context?.window) {
               const nextContext = data.context;
               setContextState((prev) => ({
@@ -2935,6 +2939,12 @@ export function App() {
           if (event.chat) setRunInfo({ chat: event.chat, title: event.title ?? "", started_at: event.started_at });
         }
         syncLive();
+        if (isSameView() && event.type === "compacted" && event.compacted !== false) {
+          setCompaction(compactionFacts(event));
+        }
+        if (isSameView() && event.type === "context" && event.prompt_tokens != null) {
+          setCompaction(prev => prev && !prev.includes("Next input") ? `${prev} · Next input ${event.prompt_tokens} tokens` : prev);
+        }
         if (event.type === "context" || event.type === "compacted") {
           moveMeter();
           moveMeter.flush();
@@ -3780,6 +3790,9 @@ export function App() {
               reduceMotion={effectiveReduceMotion}
               onInputChange={handleInputChange}
               onSubmit={submitComposer}
+              onAnswer={text => void handleSubmit(text)}
+              settings={{ prefs, effort, profile: settingsData, load: loadProfileSettings,
+                apply: updatePrefs, changeEffort, save: saveProfile }}
               onStop={() => void handleStop()}
               onRemoveQueued={(id) => void removeQueued(id)}
               onSaveQueued={saveQueued}
@@ -4122,6 +4135,7 @@ export function App() {
       />
 
       <DiagnosticsDialog
+        compaction={compaction}
         open={diagnosticsOpen}
         onOpenChange={setDiagnosticsOpen}
         data={diagnosticsData}

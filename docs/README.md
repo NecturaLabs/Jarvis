@@ -14,6 +14,7 @@ here; `tools/check_docs.py` fails when one is not.
 | How the code is laid out: modules, threads, one request end to end | [architecture.md](architecture.md) |
 | Each module in full, by area: what it owns and must not do, the voice loop, threads and state files | [voice and audio](reference/voice-and-audio.md), [agent and policy](reference/agent-and-policy.md), [web tools](reference/web-tools.md), [services and CLI](reference/services-and-cli.md), [terminal chat](reference/chat.md), [PC operations](reference/pc-tools.md), [support and state](reference/support-and-state.md) |
 | The build plan, its design and what is built | [plan.md](plan.md) |
+| Workspace access, clarification and context management | [Workspace and clarification plan](workspace-and-clarification.md) |
 | What is planned, and what Jarvis will not do | [roadmap.md](roadmap.md) |
 | What Jarvis keeps on disk and what leaves the PC | [privacy.md](privacy.md) |
 | Why a decision was made | [adr/](adr/README.md) |

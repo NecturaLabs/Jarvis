@@ -1,4 +1,6 @@
 import * as React from "react";
+import { readSetting, SettingRequest, type SettingControls } from "./SettingRequest";
+import { Clarification, questionsFor } from "./Clarification";
 import { HomeGreeting, HomePanels, type HomeProps } from "@/components/ChatHome";
 import {
   ArrowDown,
@@ -104,6 +106,8 @@ interface ChatViewProps {
   onInputChange: (val: string) => void;
   /** Send; while a reply runs, `action` says whether to interrupt or queue the message. */
   onSubmit: (action?: ComposerSendMode) => void;
+  onAnswer?: (text: string) => void;
+  settings?: SettingControls;
   onStop: () => void;
   onSendQueued: (id: string) => void;
   /** Save a queued message's new words in place; false when they could not be saved. */
@@ -230,6 +234,8 @@ export const MessageRow = React.memo(function MessageRow({
   onDismissNote,
   onOpenLightbox,
   onExpandVisual,
+  onAnswer,
+  settings,
   asked = "",
   live,
 }: {
@@ -248,6 +254,8 @@ export const MessageRow = React.memo(function MessageRow({
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
   /** The request a reply answers: its language stands in until the reply has words of its own. */
   asked?: string;
+  onAnswer?: (text: string) => void;
+  settings?: SettingControls;
   /** What this reply's run waits for, while it runs. */
   live?: LiveRun;
 }) {
@@ -361,6 +369,8 @@ export const MessageRow = React.memo(function MessageRow({
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
   const thought = completed && new Date(completed).toDateString() === today ? thoughtTiming(msg.steps, lang) : "";
   const stopped = finished && msg.stopped === true;
+  const setting = settings && finished && !stopped ? readSetting(msg.content) : null;
+  const questions = onAnswer && finished && !stopped ? questionsFor(msg.content) : [];
   const actions = finished && msg.content.trim() ? {
     copied,
     onCopy: copy,
@@ -382,7 +392,7 @@ export const MessageRow = React.memo(function MessageRow({
       )}
       <ReplyContent
         speaker={assistantName}
-        content={site ? msg.content.replace(/\n\n\[Open site\]\([^\n]*\) · (private|public) · revision \d+$/, "") : msg.content}
+        content={setting || questions.length ? "" : site ? msg.content.replace(/\n\n\[Open site\]\([^\n]*\) · (private|public) · revision \d+$/, "") : msg.content}
         streaming={msg.streaming}
         responseMode={responseMode}
         reduceMotion={reduceMotion}
@@ -393,6 +403,8 @@ export const MessageRow = React.memo(function MessageRow({
         onExpandVisual={onExpandVisual}
       />
 
+      {setting && settings && <SettingRequest request={setting} controls={settings} />}
+      {onAnswer && questions.length > 0 && <Clarification questions={questions} send={onAnswer} />}
       {site && <HostedResult receipt={site} />}
       {msg.replyImages?.length ? (
         <ReplyImages images={msg.replyImages} onOpen={onOpenLightbox} />
@@ -471,6 +483,8 @@ export function ChatView({
   reduceMotion,
   onInputChange,
   onSubmit,
+  onAnswer,
+  settings,
   onStop,
   onSendQueued,
   onSaveQueued,
@@ -1234,6 +1248,8 @@ export function ChatView({
                   key={msg.id}
                   msg={msg}
                   today={today}
+                  settings={!busy && start + i === messages.length - 1 ? settings : undefined}
+                  onAnswer={!busy && !inputValue && !pendingImages.length && start + i === messages.length - 1 ? onAnswer : undefined}
                   asked={msg.role === "assistant" ? askedBefore[start + i] : undefined}
                   live={msg.streaming ? (liveRun ?? undefined) : undefined}
                   assistantName={assistantName}

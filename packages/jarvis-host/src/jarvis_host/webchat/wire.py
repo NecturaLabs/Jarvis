@@ -42,7 +42,10 @@ def clean_context(raw: object) -> dict[str, int | bool] | None:
     )
     if used is None or window is None or not isinstance(estimated, bool):
         return None
-    return {"used": used, "window": window, "estimated": estimated}
+    result = {"used": used, "window": window, "estimated": estimated}
+    if (prompt := _count(raw.get("prompt_tokens"))) is not None and prompt <= used:
+        result["prompt_tokens"] = prompt
+    return result
 
 
 def clean_compacted(raw: object) -> dict[str, int] | None:
@@ -53,7 +56,10 @@ def clean_compacted(raw: object) -> dict[str, int] | None:
     if before is None or after is None:
         return None
     result = {"before": before, "after": after}
-    for flag in ("estimated", "conversation", "trimmed"):
+    for key in ("elapsed_ms", "summary_tokens", "fixed_tokens"):
+        if (count := _count(raw.get(key))) is not None:
+            result[key] = count
+    for flag in ("estimated", "conversation", "trimmed", "failed"):
         if raw.get(flag) is True:
             result[flag] = True
     return result

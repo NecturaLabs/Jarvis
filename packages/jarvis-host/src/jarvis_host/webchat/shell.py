@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import PIL
+
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
     Operation,
@@ -195,6 +197,7 @@ def capabilities() -> str:
     """Describe the active Web command runner."""
     return (
         f"Bash in /workspace, {_limit} seconds, 8 KiB shown, 64 MiB output limit. "
+        "Use python3 with Pillow (PIL) for image edits and animated GIFs. "
         "Check programs with command -v. /tmp persists across writable commands. "
         "Public HTTP/HTTPS via proxy only, offline after outside data or file contents. "
         "Respect read-only limits. No background servers."
@@ -261,6 +264,16 @@ def _command_line(
         "--seccomp",
         str(filter_fd),
         *SYSTEM,
+        # The nested command gets Pillow and its bundled native libraries only.
+        "--ro-bind",
+        str(Path(PIL.__file__).parent),
+        "/opt/media/PIL",
+        "--ro-bind-try",
+        str(Path(PIL.__file__).parent.parent / "pillow.libs"),
+        "/opt/media/pillow.libs",
+        "--setenv",
+        "PYTHONPATH",
+        "/opt/media",
         "--ro-bind-try",
         "/etc/ssl",
         "/etc/ssl",

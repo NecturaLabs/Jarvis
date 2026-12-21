@@ -40,7 +40,13 @@ def preferences(
 ) -> dict[str, object]:
     """Return just the visible profile settings and catalogue."""
     cfg = config.load(settings_path(root))
+    defaults = config.Config()
     return {
+        "defaults": {
+            "personality": web_personality(defaults.persona),
+            "voice": defaults.audio.voice,
+            "fallback_voice": defaults.audio.fallback_voice,
+        },
         "name": cfg.persona.name,
         "personality": web_personality(cfg.persona),
         "voice": cfg.audio.voice,

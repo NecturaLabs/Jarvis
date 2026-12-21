@@ -378,8 +378,12 @@ class AgentSteps(AgentCalls):
         turn.progressed = False  # no new call that worked yet (`no_progress_calls`)
         tools = [] if only_answer and not forced else self._step_tools(turn)
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
-        if turn.stopped:  # stopped while the work so far was condensed
-            return stopped_words(turn, hooks)
+        if turn.stopped or turn.refilling:
+            return (
+                stopped_words(turn, hooks)
+                if turn.stopped
+                else "The same work keeps filling the conversation. Try a smaller file or section."
+            )
         stream = turn.stream = self._stream(turn, hooks)
         on_delta = self._listener(stream, hooks, turn, step)
         self._after_prime(turn.limit_s - (self._clock() - turn.started))

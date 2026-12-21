@@ -274,6 +274,7 @@ export interface VoiceInfo {
 }
 
 export interface ProfileSettingsData {
+  defaults?: { personality: string; voice: string; fallback_voice: string };
   name: string;
   personality: string;
   voice: string;
@@ -511,6 +512,11 @@ export interface StreamEvent {
   /** `compacted`: tokens before and after. */
   conversation?: boolean;
   trimmed?: boolean;
+  failed?: boolean;
+  elapsed_ms?: number;
+  summary_tokens?: number;
+  fixed_tokens?: number;
+  prompt_tokens?: number;
   before?: number;
   after?: number;
   /** `todos`: the whole list. */

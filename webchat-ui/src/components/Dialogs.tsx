@@ -1353,6 +1353,7 @@ function FactRow({
 }
 
 export function DiagnosticsDialog({
+  compaction,
   open,
   onOpenChange,
   data,
@@ -1363,6 +1364,7 @@ export function DiagnosticsDialog({
   onOpenChange: (open: boolean) => void;
   data: DiagnosticsData | null;
   errorText: string;
+  compaction?: string;
   contextState: ContextState | null;
 }) {
   const capitalize = (w: string) => (w ? w[0].toUpperCase() + w.slice(1) : "Unknown");
@@ -1412,6 +1414,7 @@ export function DiagnosticsDialog({
                 }
                 numeric={data.model.reachable}
               />
+              {compaction && <FactRow label="Last compaction" value={compaction} />}
               {data.model.context ? (
                 <FactRow
                   label="Context window"

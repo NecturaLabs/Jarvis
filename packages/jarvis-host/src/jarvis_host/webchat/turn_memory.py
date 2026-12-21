@@ -196,7 +196,7 @@ def format_rehydration(raw: dict[str, Any] | None) -> str:
     if (touched := raw.get("touched")) and isinstance(touched, list):
         names = [str(item) for item in touched if isinstance(item, str) and item]
         if names:
-            sections.append("Touched files: " + ", ".join(names))
+            sections.append("Touched files: " + ", ".join(names[-5:]))
     return "\n\n".join(sections)
 
 

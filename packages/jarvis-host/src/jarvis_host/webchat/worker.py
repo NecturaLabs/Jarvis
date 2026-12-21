@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
+from uuid import uuid4
 
 from jarvis import config, paths
 from jarvis.agent import Hooks, Progress
@@ -33,7 +34,7 @@ from jarvis_host.cli.common import setup_logging
 from jarvis_host.media import watch
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.web.found import Found
-from jarvis_host.webchat import download, shell
+from jarvis_host.webchat import download, shell, workspaces
 from jarvis_host.webchat.proof import INTERRUPTED, Proof, digest, instruction_text
 from jarvis_host.webchat.reply_images import ShownImages
 from jarvis_host.webchat.shell import operation
@@ -171,6 +172,7 @@ class ModelTurns:
 
 
 MAX_SHELL_S = 3600
+MAX_PERCENT = 100
 _LIMIT_FIELDS = (
     "max_seconds",
     "max_steps",
@@ -182,6 +184,7 @@ _LIMIT_FIELDS = (
     "reply_tokens",
     "tool_text_chars",
     "memory_tokens",
+    "auto_compact_percent",
     "thinking_tokens",
     "thinking_raised_tokens",
     "response_format",
@@ -219,6 +222,9 @@ def apply_limits[T: config.ChatConfig | config.CodingChatConfig](section: T, raw
         value = raw[name]
         if name == "response_format":
             if isinstance(value, str) and value in _RESPONSE_FORMATS:
+                update[name] = value
+        elif name == "auto_compact_percent":
+            if type(value) is int and 1 <= value <= MAX_PERCENT:
                 update[name] = value
         elif _limit(value):
             update[name] = value
@@ -303,6 +309,22 @@ def _pictures(raw: object) -> list[Picture]:
         if 0 < len(decoded) <= MAX_PICTURE_BYTES:
             loaded.append(Picture("image", mime, decoded, width, height))
     return loaded
+
+
+def attachment_note(root: Path, pictures: list[Picture]) -> str:
+    """Stage checked copies with generated names in the isolated workspace."""
+    if not pictures:
+        return ""
+    names: list[str] = []
+    for image in pictures:
+        suffix = "png" if image.mime == "image/png" else "jpg"
+        name = f"attachments/{uuid4().hex}.{suffix}"
+        try:
+            workspaces.create_file(root, name, image.data)
+        except OSError, ValueError, workspaces.WorkspaceTooLargeError:
+            name = "unavailable"
+        names.append(name)
+    return "\nAttached files in message order: " + ", ".join(names) + "."
 
 
 # What the agent says when the model cannot answer: about the service's machine, not the person's
@@ -567,6 +589,8 @@ _SCOPE = (
     "Set also_artifact only for an explicit separate saved artifact alongside a site. "
     "Do not infer a project or a website from the topic. "
     "CHANGE = implement or fix code, or explicitly do both independent file edits and commands. "
+    "Creating or transforming requested media with workspace commands is CHANGE, as are "
+    "requested file moves and deletions. Opening instructions alone are READ. "
     "FILES = save a deliverable or edit files without running commands. "
     "SHELL = carry out the requested script, build, install, download or archive extraction; "
     "these may create workspace output without granting separate file edits. A direct imperative "
@@ -1026,6 +1050,7 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
     )
     if proof.reconcile:
         return INTERRUPTED
+    inputs = attachment_note(proof.edits.root, pictures or [])
     site_tools = SiteTools(proof, sites or [])
     found = found or Found()
     jarvis = build(
@@ -1041,7 +1066,7 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
             download.operation(proof.edits.root, found),
             *((operation(),) if workspace_shell else ()),
         ),
-        web_checks=proof.guidance,
+        web_checks=lambda: proof.guidance() + inputs,
         web_owner=web_owner,
         web_workspace_shell=workspace_shell,
         mode="normal",

@@ -89,6 +89,12 @@ class Limits:
     thorough_seconds: float = MAX_SECONDS
     no_progress_calls: int = NO_PROGRESS_CALLS
     require_initial_tool: bool = True
+    auto_compact_percent: int = 80
+
+    @property
+    def compact_at(self) -> int:
+        """Configured occupancy of the complete window, in model tokens."""
+        return self.context_tokens * self.auto_compact_percent // 100
 
     @property
     def deeper(self) -> int:
@@ -144,6 +150,7 @@ class Limits:
             else 0,
             max(section.thorough_seconds, section.max_seconds),
             section.no_progress_calls,
+            auto_compact_percent=getattr(section, "auto_compact_percent", 80),
         )
 
 

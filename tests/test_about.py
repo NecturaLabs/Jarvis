@@ -515,7 +515,10 @@ def test_web_facts_omit_host_paths_overrides_and_read_jarvis_file() -> None:
     text = ops.about({}).text
     assert "browser chat" in text
     assert "fixture-model" in text
-    assert "300 seconds" in text
+    assert "300 seconds" not in text
+    assert "Strata" not in text
+    assert "tool calls" not in text
+    assert "/workspace" not in text
     assert "config.toml" not in text
     assert "read_jarvis_file" not in text
     assert "Boundaries:" not in text

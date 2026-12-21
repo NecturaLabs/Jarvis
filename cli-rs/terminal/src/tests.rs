@@ -3015,3 +3015,43 @@ fn estimated_progress_counts_once_and_resets_on_a_new_generation() {
     app.receive(json!({"type":"progress","phase":"generating"}));
     assert!(!screen(&mut app, 60, 16).join("\n").contains("tokens"));
 }
+
+#[test]
+fn clarification_is_explicit_and_custom_input_wins() {
+    let (mut app, rx) = start();
+    enter(&mut app, "Make a loop");
+    rx.try_iter().for_each(drop);
+    app.receive(
+        json!({"type":"answer","text":"Which motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink"}),
+    );
+    let rows = screen(&mut app, 65, 20).join("\n");
+    assert!(rows.contains("Describe"), "{rows}");
+    assert!(rows.contains("(Recommended)"));
+    assert!(rx.try_recv().is_err());
+    app.paste("Tilt");
+    key(&mut app, K::Enter);
+    assert_eq!(rx.try_recv().unwrap()["text"], "Which motion? Tilt");
+}
+
+#[test]
+fn grouped_clarification_preserves_order_and_waits_for_the_last_answer() {
+    let (mut app, rx) = start();
+    enter(&mut app, "Make a loop");
+    rx.try_iter().for_each(drop);
+    app.receive(json!({"type":"answer","text":"Which motion?\n1. Nod (Recommended)\n2. Wave\n3. Blink\n\nHow fast?\n1. Slow (Recommended)\n2. Medium\n3. Fast"}));
+    key(&mut app, K::Enter);
+    assert!(rx.try_recv().is_err());
+    key(&mut app, K::Down);
+    key(&mut app, K::Enter);
+    assert_eq!(
+        rx.try_recv().unwrap()["text"],
+        "Which motion? Nod\nHow fast? Medium"
+    );
+    for text in [
+        "No question",
+        "Which?\n1. One (Recommended)\n2. Two",
+        "/clear?\n1. One (Recommended)\n2. Two\n3. Three",
+    ] {
+        assert!(menu::Picker::clarification(text).is_none());
+    }
+}

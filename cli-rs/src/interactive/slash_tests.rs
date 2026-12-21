@@ -317,6 +317,7 @@ fn compact_keeps_the_latest_exchange_and_refreshes_saved_context() -> Result<()>
     assert_eq!(saved.active_turns(), &[latest]);
     assert_eq!(saved.data["summary"], summary.trim());
     assert_eq!(saved.history()[2]["role"], "summary");
+    assert!(!json!(saved.history()).to_string().contains(summary.trim()));
     let model_msgs = json!(saved.messages(usize::MAX)).to_string();
     assert!(model_msgs.contains("Latest question") && !model_msgs.contains("Old question"));
     let backup: Value = serde_json::from_slice(&fs::read(
@@ -484,6 +485,19 @@ fn submitted_media_is_private_reusable_and_referenced_after_resume() -> Result<(
             .len(),
         3
     );
+    let staged = fs::read_dir(chat.rt.local.scratch_dir().unwrap())?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("attachment-")
+        })
+        .map(|entry| fs::read(entry.path()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    assert_eq!(staged.len(), 2);
+    assert!(staged.contains(&clipboard) && staged.contains(&bytes));
+    assert!(requests[0].to_string().contains("$TMPDIR/attachment-"));
     fs::remove_file(&source)?;
     let sid = chat.rt.conv.sid.clone();
     let saved = Conversation::terminal(&chat.rt.p, &chat.rt.folder, "low", Some(&sid))?;
@@ -1534,6 +1548,18 @@ fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()
         assert_eq!(work.as_array().unwrap().len(), 4);
         assert!(work[1]["content"].as_str().unwrap().len() > 10000);
         assert!(!work.to_string().contains("First file reviewed."));
+        let saved = Conversation::terminal(&rt.p, &rt.folder, &rt.effort, Some(&rt.conv.sid))?;
+        let replay = json!(saved.messages(100_000)).to_string();
+        assert_eq!(replay.contains("First file reviewed."), !fail);
+        assert_eq!(replay.contains("start one"), fail);
+        assert!(replay.contains("start two"));
+        let report = rt.context_estimate().report;
+        assert!(report.contains(if fail {
+            "Summary failed"
+        } else {
+            "Summarized work"
+        }));
+        assert!(!report.contains("First file reviewed."));
     }
     Ok(())
 }
@@ -1996,5 +2022,22 @@ fn disabling_background_checks_keeps_the_supervisor_out_of_the_dispatch_path() -
     chat.rt.p.settings = "[client]\nbackground_checks = false".parse()?;
     jobs::install(&chat.ui, &mut chat.rt);
     assert!(chat.rt.local.supervisor.is_none());
+    Ok(())
+}
+
+#[test]
+fn compaction_trigger_and_recent_file_references() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.context = 65536;
+    assert_eq!(chat.rt.compact_at(), 52428);
+    chat.rt.p.settings = "[chat]\nauto_compact_percent = 60".parse()?;
+    assert_eq!(chat.rt.compact_at(), 39321);
+    chat.rt
+        .conv
+        .record_touched(&(0..8).map(|i| format!("file{i}")).collect::<Vec<_>>());
+    assert_eq!(
+        chat.rt.conv.rehydration_note(),
+        "Touched files: file3, file4, file5, file6, file7"
+    );
     Ok(())
 }

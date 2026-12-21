@@ -334,6 +334,23 @@ impl Local {
     pub fn scratch_dir(&self) -> Option<&std::path::Path> {
         self.scratch.as_ref().map(|(path, _)| path.as_path())
     }
+    /// Stage a copy for local tools. Never follow an attachment name from the user.
+    pub fn stage_attachment(&self, extension: &str, bytes: &[u8]) -> Option<String> {
+        if !self.allowed() || !extension.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        let (path, expected) = self.scratch.as_ref()?;
+        let dir = storage::Dir::open(path, false).ok()?;
+        if dir.identity().ok()? != *expected || !dir.owned_by_user().ok()? {
+            return None;
+        }
+        let name = format!("attachment-{}.{}", random_id().ok()?, extension);
+        dir.stage(bytes, 0o600, || Ok(()))
+            .ok()?
+            .publish(&name, false)
+            .ok()?;
+        Some(name)
+    }
     /// Save an oversized or microcompacted tool result into `<scratch>/tool-results/`.
     pub fn persist_tool_output(&self, call_id: &str, content: &str) -> Option<PathBuf> {
         let (dir, id) = self.scratch.as_ref()?;

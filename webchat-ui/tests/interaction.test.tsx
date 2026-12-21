@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StepLog } from "../src/components/StepLog";
-import { compactionNote } from "../src/lib/operationActivity";
+import { compactionFacts, compactionNote } from "../src/lib/operationActivity";
 import { readQueue, sameQueue, sendNowAnswer } from "../src/lib/queueView";
 import * as runState from "../src/lib/runState";
 
@@ -82,4 +82,11 @@ test("the empty idle box has no action and an attachment keeps Send enabled", as
     expect(upload).not.toContain("Stop reply");
     expect(render(busy, true)).not.toContain("Send message");
   }
+});
+
+test("compaction diagnostics distinguish failure and omit private summary text", () => {
+  const event = { type: "compacted", failed: true, before: 5000, after: 5000, elapsed_ms: 1200, summary: "private" } as const;
+  expect(compactionFacts(event)).toBe("Summary failed · ~5000 → ~5000 tokens · 1.2 s");
+  expect(compactionNote(5000, 5000, event).label).toContain("failed");
+  expect(compactionFacts({ trimmed: true })).toBe("Trim");
 });

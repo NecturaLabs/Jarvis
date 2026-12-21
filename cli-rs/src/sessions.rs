@@ -1091,7 +1091,10 @@ impl Conversation {
                 .filter_map(|v| v.as_str().filter(|s| !s.is_empty()))
                 .collect();
             if !names.is_empty() {
-                sections.push(format!("Touched files: {}", names.join(", ")));
+                sections.push(format!(
+                    "Touched files: {}",
+                    names[names.len().saturating_sub(5)..].join(", ")
+                ));
             }
         }
         sections.join("\n\n")
@@ -1111,10 +1114,8 @@ impl Conversation {
         let mut entries = vec![];
         let summary = self.data["summary"].as_str().filter(|v| !v.is_empty());
         let boundary = self.summary_upto();
-        if boundary == 0
-            && let Some(summary) = summary
-        {
-            entries.push(json!({"role":"summary","content":summary}));
+        if boundary == 0 && summary.is_some() {
+            entries.push(json!({"role":"summary","content":"Earlier conversation summarized."}));
         }
         for (index, turn) in self.turns().iter().enumerate() {
             entries.push(json!({"role":"user","content":turn["request"]}));
@@ -1135,11 +1136,9 @@ impl Conversation {
                 reply["timing"] = json!(line);
             }
             entries.push(reply);
-            if boundary > 0
-                && index + 1 == boundary
-                && let Some(summary) = summary
-            {
-                entries.push(json!({"role":"summary","content":summary}));
+            if boundary > 0 && index + 1 == boundary && summary.is_some() {
+                entries
+                    .push(json!({"role":"summary","content":"Earlier conversation summarized."}));
             }
         }
         entries
@@ -1166,13 +1165,17 @@ impl Conversation {
         for t in active.iter().rev() {
             let full = t["request"].as_str().unwrap_or("");
             let mut prompt = full;
-            for user in t["work"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .rev()
-                .filter(|v| v["role"] == "user")
-            {
+            let raw = t["work"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let covered = t["work_through"].as_u64().unwrap_or(0) as usize;
+            let summary = t["work_summary"]
+                .as_str()
+                .filter(|s| !s.is_empty() && covered > 0 && covered <= raw.len());
+            let work = if summary.is_some() {
+                &raw[covered..]
+            } else {
+                raw
+            };
+            for user in work.iter().rev().filter(|v| v["role"] == "user") {
                 if let Some(rest) = user["content"]
                     .as_str()
                     .and_then(|s| prompt.strip_suffix(s))
@@ -1182,7 +1185,13 @@ impl Conversation {
                 }
             }
             let mut items = vec![json!({"role":"user","content":prompt})];
-            for v in t["work"].as_array().into_iter().flatten() {
+            if let Some(note) = summary {
+                let safe = crate::agent::inert(note);
+                items[0]["content"] = json!(format!(
+                    "{prompt}\nPrevious work:\n<data origin=\"memory\">{safe}</data>"
+                ));
+            }
+            for v in work {
                 if matches!(v["role"].as_str(), Some("assistant" | "tool" | "user"))
                     && v["content"].is_string()
                 {
