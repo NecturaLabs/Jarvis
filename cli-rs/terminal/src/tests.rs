@@ -3047,6 +3047,10 @@ fn grouped_clarification_preserves_order_and_waits_for_the_last_answer() {
         rx.try_recv().unwrap()["text"],
         "Which motion? Nod\nHow fast? Medium"
     );
+    assert!(
+        menu::Picker::clarification("Which motion?\n\n1. Nod (Recommended)\n2. Wave\n3. Blink")
+            .is_some()
+    );
     for text in [
         "No question",
         "Which?\n1. One (Recommended)\n2. Two",

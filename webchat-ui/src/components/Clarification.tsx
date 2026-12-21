@@ -8,7 +8,8 @@ interface Question {
 
 // Parse only complete assistant replies. Ordinary lists and partial streams stay text.
 export function questionsFor(reply: string): Question[] {
-  const groups = reply.trim().split(/\r?\n\s*\r?\n/);
+  const normalized = reply.trim().replace(/\?\r?\n\s*\r?\n(?=1\. )/g, "?\n");
+  const groups = normalized.split(/\r?\n\s*\r?\n/);
   if (groups.length > 5) return [];
   const questions: Question[] = [];
   for (const group of groups) {

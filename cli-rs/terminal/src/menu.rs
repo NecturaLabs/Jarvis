@@ -138,7 +138,11 @@ impl Picker {
 
     pub fn clarification(text: &str) -> Option<Self> {
         let mut group = Questions::default();
-        for block in text.trim().replace("\r\n", "\n").split("\n\n") {
+        let normalized = text
+            .trim()
+            .replace("\r\n", "\n")
+            .replace("?\n\n1. ", "?\n1. ");
+        for block in normalized.split("\n\n") {
             let mut lines = block.lines().map(str::trim);
             let title = lines.next()?;
             if !title.ends_with('?') || title.starts_with(['/', '!']) || group.pending.len() >= 5 {

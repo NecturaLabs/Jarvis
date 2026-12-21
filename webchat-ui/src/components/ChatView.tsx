@@ -1,5 +1,5 @@
 import * as React from "react";
-import { readSetting, SettingRequest, type SettingControls } from "./SettingRequest";
+import { readSettings, SettingRequest, type SettingControls } from "./SettingRequest";
 import { Clarification, questionsFor } from "./Clarification";
 import { HomeGreeting, HomePanels, type HomeProps } from "@/components/ChatHome";
 import {
@@ -369,7 +369,7 @@ export const MessageRow = React.memo(function MessageRow({
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
   const thought = completed && new Date(completed).toDateString() === today ? thoughtTiming(msg.steps, lang) : "";
   const stopped = finished && msg.stopped === true;
-  const setting = settings && finished && !stopped ? readSetting(msg.content) : null;
+  const settingItems = settings && finished && !stopped ? readSettings(msg.content) : [];
   const questions = onAnswer && finished && !stopped ? questionsFor(msg.content) : [];
   const actions = finished && msg.content.trim() ? {
     copied,
@@ -392,7 +392,7 @@ export const MessageRow = React.memo(function MessageRow({
       )}
       <ReplyContent
         speaker={assistantName}
-        content={setting || questions.length ? "" : site ? msg.content.replace(/\n\n\[Open site\]\([^\n]*\) · (private|public) · revision \d+$/, "") : msg.content}
+        content={settingItems.length || questions.length ? "" : site ? msg.content.replace(/\n\n\[Open site\]\([^\n]*\) · (private|public) · revision \d+$/, "") : msg.content}
         streaming={msg.streaming}
         responseMode={responseMode}
         reduceMotion={reduceMotion}
@@ -403,7 +403,7 @@ export const MessageRow = React.memo(function MessageRow({
         onExpandVisual={onExpandVisual}
       />
 
-      {setting && settings && <SettingRequest request={setting} controls={settings} />}
+      {settingItems.length > 0 && settings && <SettingRequest requests={settingItems} controls={settings} />}
       {onAnswer && questions.length > 0 && <Clarification questions={questions} send={onAnswer} />}
       {site && <HostedResult receipt={site} />}
       {msg.replyImages?.length ? (

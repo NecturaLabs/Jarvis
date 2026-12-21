@@ -192,8 +192,8 @@ def test_web_measurement_uses_each_workers_actual_request(
     assert 0 < coding["tools"] <= 8000
     assert 0 < normal["tools"] <= 8000
     # Synthetic default Web worker with the full catalogue. Keep details on demand.
-    # Allow the paired guide examples, site TTL/resume/template options and report/plan rules.
-    assert normal["first_call"] <= 10450
+    # Allow guide examples, site TTL/resume/template options, clarification and settings rules.
+    assert normal["first_call"] <= 10650
     assert coding["first_call"] == normal["first_call"]
 
 
