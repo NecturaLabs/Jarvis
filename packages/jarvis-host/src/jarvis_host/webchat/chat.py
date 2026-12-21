@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from jarvis.agent.constants import MAINTENANCE, STOPPED
+from jarvis.agent.constants import MAINTENANCE
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, new_session_id
@@ -29,6 +29,7 @@ from jarvis_host.webchat.titles import (
     infer_title,
     provisional_title,
 )
+from jarvis_host.webchat.turn_memory import as_read, holds_outside, stopped_turn
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.workspaces import WorkspaceError, meter_written
@@ -1030,9 +1031,15 @@ class ChatService:
             sent = resume.sent_ms
         effort = effort or (chats.effort(key) if key else "") or "high"
         title, saved = previous or (provisional_title(display_words), [])
-        history = _as_read(saved)
+        history = as_read(saved)
         session = chats.session(key) if key else (session_id or new_session_id())
         web_turn = self._web_turn(chats, key, web_owner=web_owner, resume=resume)
+
+        def checkpointed(snapshot: dict[str, object]) -> None:
+            web_turn.checkpointed(snapshot)
+            if checkpoint is not None:
+                checkpoint(snapshot)
+
         key = key or new_key or uuid4().hex
         try:
             owner = self._running(chats)
@@ -1042,6 +1049,7 @@ class ChatService:
         except ImageUploadError as exc:
             send("error", error=str(exc), **({"reattach": True} if exc.reattach else {}))
             return None
+        web_turn.remembers = bool(pictures) or holds_outside(saved, web_turn.prior_summary)
         send("started", id=key, title=title)
         chats.archive_orphan_transcripts(keep=session)
         if clip and self.speech is not None:
@@ -1073,7 +1081,7 @@ class ChatService:
                 steering=steering,
                 ticket=ticket,
                 resume=resume,
-                checkpoint=checkpoint,
+                checkpoint=checkpointed,
             )
             steered = (*(resume.steers if resume else ()), *steering.close())
             display_words = "\n\n".join((display_words, *steered))  # each steer its own paragraph
@@ -1170,8 +1178,9 @@ class ChatService:
         """Save a stopped request as far as it went; False when it made nothing to keep.
 
         It is kept, marked stopped, when it wrote words or ran a step: the owner's words, the
-        steers it took, its partial reply and its steps, so the chat shows it and the next
-        request reads it. Stopped before any of that, the page gives the words back instead.
+        steers it took, its partial reply and its steps, so the chat shows it, and what it did
+        and where its text came from (`stopped_turn`), so the next request reads it. Stopped
+        before any of that, the page gives the words back instead.
         """
         web_turn = kept.web_turn
         if not partial.strip() and not web_turn.steps.acted():
@@ -1189,6 +1198,7 @@ class ChatService:
             effort=kept.effort,
             sent=kept.sent,
             request=web_turn.run_id,
+            memory=stopped_turn(web_turn, kept.words, partial.strip()),
             stopped=True,
         )
         return True
@@ -1204,6 +1214,7 @@ class ChatService:
             recovering=resume is not None,
             run_id=ticket.request if ticket else "",
             prior_summary=chats.memory_summary(key) if key and self.sandbox is not None else None,
+            checkpoint=resume.checkpoint if resume is not None else None,
         )
         if resume and ticket and (job := self._runs.get(ticket.profile)) is not None:
             job.run.restore_steps(turn.steps)
@@ -1480,16 +1491,6 @@ class ChatService:
             if self.hosting and web_turn.site_change:
                 return self.hosting.finish(web_turn, profile, reply, cancelled, steering=steering)
             return reply
-
-
-def _as_read(history: list[Message]) -> list[Message]:
-    """Return the conversation as the model reads it: a stopped reply says it was stopped."""
-    return [
-        {**line, "content": f"{line['content']}\n\n{STOPPED.replace('owner', 'user')}".strip()}
-        if line.get("stopped")
-        else line
-        for line in history
-    ]
 
 
 def _let_play(speaker: StreamSpeaker | None, speaking: threading.Thread | None) -> None:

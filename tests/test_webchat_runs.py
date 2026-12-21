@@ -863,6 +863,37 @@ def test_a_stopped_request_keeps_steps_without_unchecked_words(
     told = sandbox.histories[1][-1]["content"]
     assert "Checkers is older than" not in told
     assert told.endswith(STOPPED.replace("owner", "user"))
+    kept = sandbox.histories[1][-1]["memory"]
+    assert "Searching the web (unconfirmed)" in kept["actions"]
+
+
+def test_a_resumed_run_stopped_at_once_keeps_what_its_checkpoint_held(tmp_path: Path) -> None:
+    def waits(*, cancelled: Callable[[], bool], step: Callable[..., None], **_kw: object) -> str:
+        step({"kind": "tool", "step_id": 1, "op": "write_file"})
+        while not cancelled():
+            time.sleep(0.02)
+        raise ModelCancelledError
+
+    first, sandbox = _open()
+    sandbox.snapshot = {**_snapshot(), "provenance": {"turn_outside": "web", "outside": ["web"]}}
+    chats = _chats(tmp_path, "mine")
+    chats.recent()
+    run = first.start_run(chats, None, "Long.", request="a" * 32)
+    assert sandbox.started.wait(5)
+    first.drain(wait_s=10)
+    second = ChatService(_model(), sandbox=cast("Any", _Scripted(waits)))
+    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 1
+    resumed = second.run_of("mine")
+    assert resumed is not None
+    _until(lambda: any(e["type"] == "step" for e in _events(resumed)))
+    second.stop("mine", "a" * 32)
+    _until(lambda: second.run_of("mine") is None, "the run ending")
+    found = chats.get(run.chat, with_memory=True)
+    assert found is not None
+    kept = found[1][-1].get("memory")
+    assert kept is not None
+    assert kept["outside"] == "web"
+    assert "Half done." in kept["looked"]
 
 
 def test_a_run_cut_before_its_files_were_named_by_request_is_still_resumed(

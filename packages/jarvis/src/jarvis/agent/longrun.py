@@ -38,8 +38,10 @@ from jarvis.agent.constants import (
     PATH_ARG,
     SUMMARY_ARG_CHARS,
     SUMMARY_CHUNK_SHARE,
+    SUMMARY_GOAL_SHARE,
     SUMMARY_NOTE_CHARS,
     SUMMARY_RESULT_CHARS,
+    SUMMARY_RESULTS_SHARE,
     TOUCHED_KEEP,
     WORK_SUMMARY_PROMPT,
     WORK_SUMMARY_TOKENS,
@@ -188,6 +190,26 @@ def _short_result(text: str, limit: int) -> str:
     note = _excerpt(note, room // 2)
     kept = _excerpt(wrapped["body"], room - len(note))
     return f"{wrapped['head']}{kept}{close}{note}"
+
+
+def _short_reply(text: str, limit: int) -> str:
+    """Cut a remembered message, with the data in it still inside its wrapper."""
+    head, tag, data = text.partition("<data origin=")
+    if not tag or len(text) <= limit:
+        return _excerpt(text, limit)
+    head = _excerpt(head, limit // 3)
+    return head + _short_result(tag + data, limit - len(head))
+
+
+def _fair_share(sizes: list[int], room: int) -> int:
+    """Return the longest each text may be for all to fit `room`: short ones leave theirs."""
+    ordered = sorted(sizes)
+    for at, size in enumerate(ordered):
+        each = room // (len(ordered) - at)
+        if size > each:
+            return each
+        room -= size
+    return max(ordered, default=0)
 
 
 def _cut_arguments(raw: object) -> str | None:
@@ -551,11 +573,11 @@ class AgentLongRun(AgentUsage):
         return {"role": "user", "content": f"{header}\n{body}"}
 
     @staticmethod
-    def _rendered(message: Mapping[str, Any]) -> str:
+    def _rendered(message: Mapping[str, Any], result_chars: int = SUMMARY_RESULT_CHARS) -> str:
         """Return one message as the line the summary is written from."""
         text = message_text(message).strip()
         if message.get("role") == "tool":
-            return f"result: {_short_result(text, SUMMARY_RESULT_CHARS)}"
+            return f"result: {_short_result(text, result_chars)}"
         if message.get("role") == "assistant":
             calls = [
                 f"call {call_name(c)}({_excerpt(_raw_arguments(c), SUMMARY_ARG_CHARS)})"
@@ -566,13 +588,58 @@ class AgentLongRun(AgentUsage):
             )
         return f"note: {text[:SUMMARY_NOTE_CHARS]}"
 
-    def _chunks(self, lines: list[str]) -> list[str]:
-        """Split the lines into pieces of work the model can read at once with its summary."""
+    def _goal(self, turn: TurnState) -> str:
+        """Return what every summary of the work starts with: the request and what led to it.
+
+        A request can be one word ("sure") whose meaning is in the exchange before it. What PC
+        audio said and what that exchange took from outside stay marked as data.
+        """
+        room = int(self._limits.context_tokens / self._ratio * CHARS_PER_TOKEN * SUMMARY_GOAL_SHARE)
+        who = "user" if self._registry.web_root else "owner"
+        if turn.pc_words:
+            said = _excerpt(inert("\n".join(turn.pc_words)), room // 2)
+            words = f'<data origin="{Origin.PC_AUDIO.value}">{said}</data>'
+        else:
+            words = _excerpt(turn.words, room // 2)
+        parts = [f"The request, the goal of the work:\n{words}"]
+        if turn.steered:
+            parts.append(f"The {who} added since:\n" + _excerpt("\n".join(turn.steered), room // 6))
+        earlier = turn.messages[1 : turn.first]
+        answered = next(
+            (
+                at
+                for at in range(len(earlier) - 1, 0, -1)
+                if earlier[at].get("role") == "assistant" and not earlier[at].get("tool_calls")
+            ),
+            0,
+        )
+        asked = next(
+            (
+                at
+                for at in range(answered - 1, -1, -1)
+                if earlier[at].get("role") == "user" and not _is_words(earlier[at])
+            ),
+            None,
+        )
+        if answered and asked is not None:
+            parts.append(
+                "The exchange before the request:\n"
+                f"{who}: {_short_reply(message_text(earlier[asked]), room // 6)}\n"
+                f"assistant: {_short_reply(message_text(earlier[answered]), room // 6)}"
+            )
+        return "\n\n".join(parts) + "\n\n"
+
+    def _chunk_room(self, goal: str) -> int:
+        """Return the characters of work one summary call reads beside `goal`."""
         window = int(self._limits.context_tokens / self._ratio)
         fits = max(
             500, min(int(window * SUMMARY_CHUNK_SHARE), window - 2 * WORK_SUMMARY_TOKENS - 600)
         )
-        room = int(fits * CHARS_PER_TOKEN)
+        return max(1500, int(fits * CHARS_PER_TOKEN) - len(goal))
+
+    @staticmethod
+    def _chunks(lines: list[str], room: int) -> list[str]:
+        """Split the lines into pieces of work the model can read at once with its summary."""
         chunks: list[str] = []
         current: list[str] = []
         size = 0
@@ -595,20 +662,28 @@ class AgentLongRun(AgentUsage):
         failing again, the rest is dropped and what was summarised so far stands.
         """
         summary, calls = turn.summary, 0
-        lines = [line for message in folded if (line := self._rendered(message))]
-        words = max(120, WORK_SUMMARY_TOKENS * 3 // 5)
         if turn.summary_failed:
             return summary, True, 0
-        for piece in self._chunks(lines):
-            text = (f"Summary of the work so far:\n{summary}\n\n" if summary else "") + (
-                f"Work since then:\n{piece}"
+        goal = self._goal(turn)
+        room = self._chunk_room(goal)
+        results = [len(message_text(m)) for m in folded if m.get("role") == "tool"]
+        share = _fair_share(results, int(room * SUMMARY_RESULTS_SHARE))
+        limit = max(SUMMARY_RESULT_CHARS, share)
+        lines = [line for message in folded if (line := self._rendered(message, limit))]
+        prompt = WORK_SUMMARY_PROMPT.format(words=max(120, WORK_SUMMARY_TOKENS * 3 // 5))
+        if self._registry.web_root:
+            prompt = prompt.replace("owner", "user")
+        for piece in self._chunks(lines, room):
+            text = (
+                goal
+                + (f"Summary of the work so far:\n{summary}\n\n" if summary else "")
+                + f"Work since then:\n{piece}"
             )
             got = None
             for _ in range(1 if self._registry.web_root else 2):
                 if self._summary_timeout() <= 0:
                     return summary, True, calls
                 calls += 1
-                prompt = WORK_SUMMARY_PROMPT.format(words=words)
                 turn.summary_cost += tokens(prompt) + tokens(text)
                 got = self._summary_call(prompt, text, tokens=WORK_SUMMARY_TOKENS)
                 if got:
@@ -679,7 +754,7 @@ class AgentLongRun(AgentUsage):
             return used
         turn.summary = summary
         for message in folded:
-            self._release_guide(turn, message)
+            self._release_read(turn, message)
         newest = [m for m in turn.messages[tail:] if not _is_note(m)]
         note = self._work_note(
             turn, summary, dropped=sum(1 for m in folded if m.get("tool_calls")) if dropped else 0
@@ -828,10 +903,10 @@ class AgentLongRun(AgentUsage):
         turn.estimate = used
 
     @staticmethod
-    def _release_guide(turn: TurnState, message: dict[str, Any]) -> None:
-        """Allow one fresh read per evicted Web guide page. Never release an action."""
-        if digest := turn.guide_pages.pop(id(message), None):
-            turn.evicted_guides.add(digest)
+    def _release_read(turn: TurnState, message: dict[str, Any]) -> None:
+        """Allow a look-up whose result left the context to be made once more. Never an action."""
+        if digest := turn.given.pop(id(message), None):
+            turn.freed.add(digest)
             turn.seen.discard(digest)
 
     def _clear_results(self, turn: TurnState, stop: int, used: int, limit: int) -> int:
@@ -854,7 +929,7 @@ class AgentLongRun(AgentUsage):
             )
             if replacement is None:
                 continue
-            self._release_guide(turn, message)
+            self._release_read(turn, message)
             message["content"] = replacement
             used -= tokens(text) - tokens(replacement)
             self._audit.record("result_cleared", chars=len(text))

@@ -179,8 +179,11 @@ class TurnState:
     denied: dict[str, tuple[str, str]] = field(default_factory=dict)
     discoveries: dict[str, str] = field(default_factory=dict, repr=False)
     web_actions: dict[int, str] = field(default_factory=dict)
-    guide_pages: dict[int, str] = field(default_factory=dict)
-    evicted_guides: set[str] = field(default_factory=set[str])
+    # A look-up's hash by its call's id(), then by the id() of the message that holds its result.
+    looking: dict[int, str] = field(default_factory=dict)
+    given: dict[int, str] = field(default_factory=dict)
+    # The look-ups allowed again since making room took their results away: once each.
+    freed: set[str] = field(default_factory=set[str])
     seen: set[str] = field(default_factory=set[str])
     # The calls the remembered conversation holds with their results (`kept_calls`), and those of
     # them the model was already pointed to in this request.

@@ -1059,6 +1059,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   runs out.
 - A CLI request in a long conversation no longer summarizes after every read and then fails with
   “Try a smaller file”. The older conversation makes room instead.
+- Summaries of long tasks in Web, voice and the CLI keep the goal you gave, even when the request
+  was a short reply to a question. They also read more of each result.
+- Jarvis can read a file or page again once after a summary replaced the first result. It never
+  repeats an action.
+- Jarvis remembers what a stopped request did, in Web and the CLI, and the CLI also keeps one that
+  failed partway. Text from outside stays marked as such.
+- An unfinished task list from an earlier request no longer appears as the current work.
 - The CLI reports a failed summary and tries again, shows when it summarizes and names `/clear` when
   one exchange fills the context.
 

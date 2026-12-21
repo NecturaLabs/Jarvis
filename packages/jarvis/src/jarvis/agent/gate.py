@@ -865,6 +865,7 @@ class AgentGate(AgentWords):
         turn.seen.add(asked_for)
         if not op.side_effect:
             turn.reads.add(asked_for)
+            turn.looking[id(call)] = asked_for
             if turn.client and op.name in {"read_file", "list_files"}:
                 path = Path(args.get("path", ".")).as_posix()
                 turn.pages.setdefault(path, set()).add(asked_for)

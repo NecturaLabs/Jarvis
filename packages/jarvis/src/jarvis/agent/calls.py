@@ -291,7 +291,7 @@ class AgentCalls(AgentGate):
                 turn.acted_by[asked_for] = turn.acted
             turn.seen -= turn.reads
             turn.reads.clear()
-            turn.guide_pages.clear()  # only copies delivered after this action can free a read
+            turn.given.clear()  # only copies delivered after this action can free a read
         if turn.request is not None:
             turn.request.note_action()
 
@@ -472,15 +472,14 @@ class AgentCalls(AgentGate):
             for line in (result.note, self._essentials(op, result), cut, web_hint)
             if line
         )
-        guide = turn.web_actions.get(id(call)) if name == "read_skill" and result.ok else None
         body = self._tool_body(turn, call, op, result, note)
         answer = {
             "role": "tool",
             "tool_call_id": str(call.get("id", "")),
             "content": handed_body(result, body),
         }
-        if guide and guide not in turn.evicted_guides:
-            turn.guide_pages[id(answer)] = guide
+        if (read := turn.looking.pop(id(call), "")) and result.ok and read not in turn.freed:
+            turn.given[id(answer)] = read
         turn.messages.append(answer)
         self._tool_result_added(turn, answer)
         if self._transcript is not None:

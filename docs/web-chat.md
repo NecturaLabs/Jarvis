@@ -530,7 +530,9 @@ stopped a request. A stop that reaches the server before the message it stops, a
 slow link, is kept for a minute: that message then ends at once with `stopped` and runs nothing.
 A stopped request that wrote words or ran a step is saved with the chat as far as it went: your
 words, the steers it read, its partial reply (marked `stopped` in `GET /api/chat`) and its steps.
-The next request reads it with a note that you stopped it there. One stopped before any of that is
+The next request reads it with a note that you stopped it there and what it had done: each kind of step
+with how it ended, what the steps were about and the summary of its work, taken from the run's last
+checkpoint. Text it had read from outside, or may have, stays marked as data. One stopped before any of that is
 not saved. A run a restart cut is not saved at all: it resumes, and its one turn is saved when it
 ends. `GET /api/chat?chat=<id>` says `running: {started_at, seq}` when that chat has a run going on,
 and `/api/me` says `run: {chat, title, started_at}` when any chat of the profile does. A run belongs
@@ -874,7 +876,7 @@ second. It always shows one figure. A chat opened again shows the figure its las
 reported, including whether it was an estimate. The server saves that figure (`context` in `GET /api/chat`); a chat saved
 before that was kept shows a guess from its words, marked `~`. Users can also run `/compact [focus]`
 (`POST /api/chats/compact`) between replies to fold earlier turns into a structured summary
-(keeping active tasks and touched files in the prompt) without removing visible turns from the chat.
+(keeping an earlier request's open tasks and the touched files in the prompt) without removing visible turns from the chat.
 You can also choose **Compact** in **Context window**. On a phone, open **Chat options** to find it.
 During a reply, Enter queues the command. Ctrl+Enter (⌘+Enter on a Mac) or **Interrupt and compact**
 in the context panel stops the reply and compacts first. The page reports the outcome without
@@ -882,7 +884,9 @@ displaying the private summary. Jarvis can still compact automatically.
 Set `auto_compact_percent` in `[chat]` to an integer from 1 to 100 (default 80).
 Web tries to summarize older work around 80% of the context window, or earlier to
 reserve room for the answer. It keeps the current request, corrections, file references
-and recent tool exchanges. It budgets the recent exchanges against a 30% target.
+and recent tool exchanges. Each summary is written from the request, what was added since, the exchange
+before it and the work, so a short "yes, do that" keeps its meaning. A look-up whose result was summarized
+or cleared may be made once more; an action never is. It budgets the recent exchanges against a 30% target.
 Required instructions, conversation history and the latest exchange can exceed it.
 If the summary fails, the worker keeps the existing context while it fits and
 trims only as needed. Diagnostics shows the latest compaction in the open chat,

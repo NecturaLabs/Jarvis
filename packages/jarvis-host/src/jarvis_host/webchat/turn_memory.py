@@ -8,18 +8,30 @@ newest back with the next request, where `saved_turn` reads it as a saved conver
 """
 
 import json
+import time
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis.memory import STEERED, Conversation, Turn, saved_turn
+from jarvis.agent.constants import STOPPED
+from jarvis.jsonutil import obj
+from jarvis.memory import STEERED, Conversation, Turn, origin_name, saved_turn
+from jarvis.operations import REMEMBERED, REMEMBERED_LISTING, REMEMBERED_ORIGINS
+from jarvis.policy import Origin
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from jarvis_host.webchat.store import Message
+    from jarvis_host.webchat.web_state import WebTurn
 
 MAX_TURN_MEMORY = 96 * 1024  # bytes of one kept turn, as JSON
 MAX_SENT_MEMORY = 384 * 1024  # bytes of kept turns one request carries, newest first
 MAX_SUMMARY_CHARS = 16 * 1024  # characters of a persisted cross-turn conversation summary
 MAX_FOLDED_TURNS = 10_000
+MAX_STOPPED_ACTIONS = 900  # characters of what a stopped request did, as the next one reads it
+MAX_STOPPED_TARGETS = 900  # ... of what it did it to
+MAX_STOPPED_SUMMARY = 4000  # ... and of the summary of its work
+STOPPED_FIRST = "stopped by the user before it finished"
 
 
 def trim_tail_boundary(text: str, limit: int) -> str:
@@ -77,6 +89,107 @@ def clean_turn_memory(raw: object) -> dict[str, Any] | None:
     return raw
 
 
+def as_read(history: list[Message]) -> list[Message]:
+    """Return the conversation as the model reads it: a stopped reply says it was stopped."""
+    return [
+        {**line, "content": f"{line['content']}\n\n{STOPPED.replace('owner', 'user')}".strip()}
+        if line.get("stopped")
+        else line
+        for line in history
+    ]
+
+
+def holds_outside(history: Sequence[Message], summary: dict[str, Any] | None) -> bool:
+    """Whether the conversation a request starts from holds outside text, or may hold some."""
+    if summary and summary.get("outside") is not False and not summary.get("clear"):
+        return True
+    return any(
+        (kept.get("outside") if isinstance(kept := m.get("memory"), dict) else m.get("stopped"))
+        for m in history
+    )
+
+
+def _stopped_origin(web_turn: WebTurn) -> tuple[str, bool]:
+    """Return the outside mark of a stopped request, and whether it read private text.
+
+    The marks are the last checkpoint's. Stopping never clears one: text the conversation only
+    remembers counts, as in `Agent._remember`, and a result that came back after the checkpoint
+    counts as outside text, since nothing says where it was from.
+    """
+    marks = obj((web_turn.checkpoint or {}).get("provenance"))
+    listed = marks.get("outside")
+    seen = {o for o in listed if isinstance(o, str)} if isinstance(listed, list) else set[str]()
+    named = origin_name(marks.get("turn_outside", "")) or next(
+        (o for o in sorted(seen - REMEMBERED_ORIGINS) if origin_name(o)), ""
+    )
+    late = any(
+        number > web_turn.covered and row["action"] != "thought" and row["status"] != "blocked"
+        for number, row in web_turn.steps.rows.items()
+    )
+    listing = Origin.PROCESS.value
+    if named in {"", listing}:
+        if web_turn.remembers or late or seen & (REMEMBERED_ORIGINS - {REMEMBERED_LISTING}):
+            named = REMEMBERED
+        elif REMEMBERED_LISTING in seen:
+            named = listing
+    return named, bool(named) and (late or marks.get("private") is not False)
+
+
+def _newest(parts: Sequence[str], limit: int) -> list[str]:
+    """Return the last of `parts` that fit `limit` characters together, in order."""
+    kept: list[str] = []
+    for part in reversed(parts):
+        limit -= len(part) + 2
+        if limit < 0:
+            break
+        kept.append(part)
+    return kept[::-1]
+
+
+def stopped_turn(web_turn: WebTurn, words: str, partial: str) -> dict[str, Any] | None:
+    """Return what the next request remembers of a stopped one, from what the server kept of it.
+
+    A worker sends its own memory only with a finished reply. Here what was done is told in the
+    server's fixed step labels with how each ended. Everything that may repeat outside text
+    (what the steps were about, the summary of the work, the partial reply) goes where
+    `Turn.messages` puts it inside the data mark.
+    """
+    rows = [
+        row
+        for number, row in web_turn.steps.rows.items()
+        if number > 0 and row["action"] != "thought"
+    ]
+    done: dict[str, int] = {}
+    for row in rows:
+        status = "unconfirmed" if row["status"] == "running" else row["status"]
+        line = f"{row['label']} ({status})"
+        done[line] = done.get(line, 0) + 1
+    told = _newest(
+        [f"{line} x{n}" if n > 1 else line for line, n in done.items()],
+        MAX_STOPPED_ACTIONS,
+    )
+    targets = [
+        f"{row['label']}: {about}"
+        for row in rows
+        if row["status"] != "blocked" and (about := row.get("call") or row.get("detail"))
+    ]
+    looked = "; ".join(_newest(targets, MAX_STOPPED_TARGETS))
+    if summary := str((web_turn.checkpoint or {}).get("summary") or "").strip():
+        looked += ("; " if looked else "") + f"notes on the work: {summary[:MAX_STOPPED_SUMMARY]}"
+    origin, private = _stopped_origin(web_turn)
+    return snapshot_turn(
+        Turn(
+            words,
+            partial,
+            f"{STOPPED_FIRST}, after: {'; '.join(told)}" if told else STOPPED_FIRST,
+            origin,
+            private=private,
+            looked=looked,
+            when=time.time(),
+        )
+    )
+
+
 def remembered_turn(user: Message, assistant: Message) -> Turn:
     """Return the turn a request starts from: the kept one, in the words the chat shows.
 
@@ -110,6 +223,9 @@ def remembered_turn(user: Message, assistant: Message) -> Turn:
                         )
                     ]
             return replace(turn, request=words, reply=assistant["content"], at=0.0)
+    if assistant.get("stopped"):  # kept before the server noted what a stopped request did
+        actions = f"{STOPPED_FIRST}; what it did was not recorded"
+        return Turn(user["content"], assistant["content"], actions, REMEMBERED, private=True)
     return Turn(user["content"], assistant["content"])
 
 
@@ -180,19 +296,25 @@ def _clean_rehydration(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def format_rehydration(raw: dict[str, Any] | None) -> str:
-    """Format persisted active tasks and touched file paths for prompt rehydration."""
+    """Format an earlier request's open tasks and touched file paths for a later one."""
     if not isinstance(raw, dict):
         return ""
     marks = {"completed": "x", "in_progress": ">", "pending": " "}
     sections: list[str] = []
-    if (todos := raw.get("todos")) and isinstance(todos, list):
+    todos = raw.get("todos")
+    if isinstance(todos, list) and any(
+        isinstance(row, dict) and row.get("status") != "completed" for row in todos
+    ):
         lines = [
             f"- [{marks.get(str(row.get('status')), ' ')}] {row.get('content', '')}"
             for row in todos
             if isinstance(row, dict) and row.get("content")
         ]
         if lines:
-            sections.append("Active tasks:\n" + "\n".join(lines))
+            sections.append(
+                "Task list an earlier request left open (only the user can ask to resume it):\n"
+                + "\n".join(lines)
+            )
     if (touched := raw.get("touched")) and isinstance(touched, list):
         names = [str(item) for item in touched if isinstance(item, str) and item]
         if names:

@@ -154,6 +154,15 @@ class WebTurn:
     site: dict[str, object] = field(default_factory=dict)
     site_change: dict[str, object] = field(default_factory=dict)
     partial: str = ""  # the reply as far as it was written: kept when the request is stopped
+    # The run's last checkpoint, and the last step it covers: what a stopped request had read.
+    checkpoint: dict[str, object] | None = None
+    covered: int = 0
+    remembers: bool = False  # the chat before the request, or its pictures, held outside text
+
+    def checkpointed(self, snapshot: dict[str, object]) -> None:
+        """Keep the run's newest checkpoint, which covers every step reported so far."""
+        self.checkpoint = snapshot
+        self.covered = max(self.steps.rows, default=0)
 
 
 def _parse(raw: object) -> _Snapshot | None:
