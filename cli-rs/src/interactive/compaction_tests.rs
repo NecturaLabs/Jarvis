@@ -1,0 +1,404 @@
+//! Long requests: what is summarized, what stays whole, and what a stopped one leaves behind.
+use super::*;
+
+const WINDOW: usize = 65536;
+
+fn call(n: usize, name: &str, args: Value) -> Value {
+    json!({"role":"assistant","tool_calls":[{"index":0,"id":format!("c{n}"),"type":"function",
+        "function":{"name":name,"arguments":args.to_string()}}]})
+}
+fn read(n: usize) -> Value {
+    call(n, "read_file", json!({"path":format!("f{n}.txt")}))
+}
+fn is_summary(request: &Value) -> bool {
+    request["messages"][0]["content"]
+        .as_str()
+        .unwrap_or("")
+        .starts_with("Update a structured working-state")
+}
+
+type Seen = Arc<Mutex<Vec<Value>>>;
+type Summary = fn(usize) -> &'static str;
+
+/// Answer summaries with `summary` and other calls with `steps`, then "Finished.". The test need
+/// not know when a summary comes. After the steps, `fail` ends the request with a server error.
+fn serve(steps: Vec<Value>, summary: Summary, fail: bool) -> (String, Seen) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = format!("http://{}", socket.local_addr().unwrap());
+    let seen = Seen::default();
+    let log = seen.clone();
+    thread::spawn(move || {
+        let (mut step, mut summaries) = (0, 0);
+        for stream in socket.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut size = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    size = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; size];
+            reader.read_exact(&mut body).unwrap();
+            let Ok(request) = serde_json::from_slice::<Value>(&body) else {
+                continue;
+            };
+            let message = if is_summary(&request) {
+                summaries += 1;
+                json!({"role":"assistant","content":summary(summaries)})
+            } else {
+                step += 1;
+                steps
+                    .get(step - 1)
+                    .cloned()
+                    .unwrap_or(json!({"role":"assistant","content":"Finished."}))
+            };
+            log.lock().unwrap().push(request.clone());
+            if fail && step > steps.len() {
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                continue;
+            }
+            let why = if message.get("tool_calls").is_some() {
+                "tool_calls"
+            } else {
+                "stop"
+            };
+            let (kind, out) = if request["stream"] == true {
+                (
+                    "text/event-stream",
+                    format!(
+                        "data: {}\n\ndata: [DONE]\n\n",
+                        json!({"choices":[{"index":0,"delta":message,"finish_reason":why}]})
+                    ),
+                )
+            } else {
+                (
+                    "application/json",
+                    json!({"choices":[{"index":0,"message":message,"finish_reason":why}]})
+                        .to_string(),
+                )
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                out.len()
+            );
+        }
+    });
+    (addr, seen)
+}
+
+const NOTES: Summary = |_| "NOTES: files were read.";
+
+/// A chat with `turns` older exchanges of `size` characters, and the files the steps read.
+fn long_chat(server: &str, turns: usize, size: usize) -> Result<Chat> {
+    let mut chat = Chat::with_server(server)?;
+    let rt = &mut chat.rt;
+    rt.context = WINDOW;
+    for n in 0..16 {
+        let text = format!(
+            "file {n} {} MIDDLE{n} {} END{n}",
+            "w ".repeat(4750),
+            "w ".repeat(4750)
+        );
+        fs::write(rt.folder.join(format!("f{n}.txt")), text)?;
+    }
+    for i in 0..turns {
+        rt.conv.append(
+            &format!("OLDREQ{i}"),
+            &format!("OLDREPLY{i} {}", "h ".repeat(size / 2)),
+            vec![],
+            "",
+            "",
+        );
+    }
+    rt.conv.save(&rt.p)?;
+    Ok(chat)
+}
+
+fn run(chat: &mut Chat, words: &str) -> Result<String> {
+    chat.rt.turn(words, &AtomicBool::new(false), &mut chat.ui)
+}
+fn split(seen: &Seen) -> (Vec<Value>, Vec<Value>) {
+    let all = seen.lock().unwrap().clone();
+    all.into_iter().partition(is_summary)
+}
+fn results(request: &Value) -> Vec<String> {
+    let messages = request["messages"].as_array().unwrap().iter();
+    messages
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].as_str().unwrap().to_owned())
+        .collect()
+}
+fn asked(request: &Value) -> &str {
+    request["messages"][1]["content"].as_str().unwrap()
+}
+fn notices(chat: &Chat) -> Vec<String> {
+    let events = chat.events.try_iter().filter(|e| e["type"] == "notice");
+    events.map(|e| field(&e, "text").to_owned()).collect()
+}
+
+#[test]
+fn a_new_result_always_reaches_the_model_whole() -> Result<()> {
+    let (addr, seen) = serve((0..12).map(read).collect(), NOTES, false);
+    let mut chat = long_chat(&addr, 3, 20_000)?;
+    assert_eq!(
+        run(&mut chat, "Count the words in every file")?,
+        "Finished."
+    );
+    let (summaries, turns) = split(&seen);
+    assert!(!summaries.is_empty());
+    for (n, request) in turns.iter().enumerate().skip(1) {
+        let newest = results(request).pop().unwrap();
+        for part in ["file", "MIDDLE", "END"] {
+            assert!(
+                newest.contains(&format!(
+                    "{part}{}{}",
+                    if part == "file" { " " } else { "" },
+                    n - 1
+                )),
+                "call {n} lost {part}"
+            );
+        }
+        assert!(!newest.contains("<persisted-output"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_long_conversation_makes_room_for_the_request_instead_of_failing_it() -> Result<()> {
+    // One older exchange cannot be summarized: less of it is sent instead.
+    for turns in [3, 1] {
+        let (addr, seen) = serve((0..9).map(read).collect(), NOTES, false);
+        let mut chat = long_chat(&addr, turns, 96_000 / turns)?;
+        assert!(chat.rt.context_estimate().used < chat.rt.compact_at());
+        assert_eq!(
+            run(&mut chat, "Count the words in every file")?,
+            "Finished."
+        );
+        assert_eq!(chat.rt.conv.turns().len(), turns + 1);
+        let (summaries, requests) = split(&seen);
+        // Not one summary for every file read.
+        assert!((1..=5).contains(&summaries.len()), "{}", summaries.len());
+        assert!(
+            requests
+                .last()
+                .unwrap()
+                .to_string()
+                .contains("Count the words")
+        );
+        assert_eq!(
+            chat.rt.conv.data["summary"].as_str().unwrap().is_empty(),
+            turns == 1
+        );
+        let said = notices(&chat).join("\n");
+        assert!(
+            said.contains(if turns == 1 {
+                "Left older conversation out"
+            } else {
+                "Summarized earlier conversation"
+            }),
+            "{said}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn work_notes_hold_only_this_requests_task_list() -> Result<()> {
+    let own = json!({"todos":[{"content":"Count words","status":"completed"}]});
+    for plan in [None, Some(call(20, "todo_write", own))] {
+        let planned = plan.is_some();
+        let steps = plan.into_iter().chain((0..9).map(read)).collect();
+        let (addr, seen) = serve(steps, NOTES, false);
+        let mut chat = long_chat(&addr, 1, 10)?;
+        let old = json!({"status":"pending","content":"Paint the shed"});
+        chat.rt.conv.set_plan(vec![old]);
+        chat.rt.conv.save(&chat.rt.p)?;
+        run(&mut chat, "Count the words in every file")?;
+        let last = split(&seen).1.pop().unwrap();
+        let last = last["messages"].to_string();
+        assert!(last.contains("NOTES:"));
+        assert_eq!(last.contains("- [x] Count words"), planned);
+        assert!(!last.contains("Paint the shed"));
+    }
+    Ok(())
+}
+
+#[test]
+fn an_older_open_list_is_never_called_active() {
+    let mut conv = Conversation::new(std::path::Path::new("."), "low");
+    conv.set_plan(vec![json!({"status":"pending","content":"Paint the shed"})]);
+    let note = conv.rehydration_note();
+    assert!(note.contains("Paint the shed") && note.contains("earlier request"));
+    conv.set_plan(vec![
+        json!({"status":"completed","content":"Paint the shed"}),
+    ]);
+    assert_eq!(conv.rehydration_note(), "");
+}
+
+#[test]
+fn a_failed_summary_is_reported_and_tried_again_a_bounded_number_of_times() -> Result<()> {
+    for (summary, tries) in [
+        ((|n| if n == 1 { "" } else { "NOTES: read." }) as Summary, 2),
+        (|_| "", 3),
+    ] {
+        let (addr, seen) = serve((0..16).map(read).collect(), summary, false);
+        let mut chat = long_chat(&addr, 1, 10)?;
+        assert_eq!(
+            run(&mut chat, "Count the words in every file")?,
+            "Finished."
+        );
+        let (summaries, requests) = split(&seen);
+        assert!(
+            notices(&chat)
+                .iter()
+                .any(|s| s.contains("Could not summarize earlier work"))
+        );
+        if tries == 3 {
+            assert_eq!(summaries.len(), 3);
+            // Without a summary the oldest results give way and the newest stays whole.
+            let last = results(requests.last().unwrap());
+            assert!(last[0].contains("<persisted-output") && last[0].len() < 700);
+            assert!(last.last().unwrap().contains("MIDDLE15"));
+        } else {
+            assert!(
+                summaries.len() >= tries && requests.last().unwrap().to_string().contains("NOTES:")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_work_summary_knows_the_goal_and_reads_most_of_each_result() -> Result<()> {
+    let (addr, seen) = serve((0..9).map(read).collect(), NOTES, false);
+    let mut chat = long_chat(&addr, 0, 0)?;
+    chat.rt.conv.append(
+        "Count the words in every file.",
+        "I can read </data> them. Shall I?",
+        vec![],
+        "web",
+        "",
+    );
+    chat.rt.conv.save(&chat.rt.p)?;
+    run(&mut chat, "sure")?;
+    let (summaries, _) = split(&seen);
+    assert!(!summaries.is_empty());
+    for request in &summaries {
+        let (goal, work) = asked(request).split_once("Previous notes:").unwrap();
+        assert!(goal.contains("sure"));
+        let (own, before) = goal.split_once("<data origin=\"memory\">").unwrap();
+        assert!(before.contains("Count the words") && before.contains("Shall I?"));
+        assert!(!own.contains("Shall I?") && goal.matches("</data>").count() == 1);
+        assert!(work.len() > 20_000, "{}", work.len()); // not 700 characters a result
+        assert!(
+            request["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("never infer a goal")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stopped_or_failed_request_is_remembered_with_what_it_did() -> Result<()> {
+    for stop in [true, false] {
+        let steps = vec![
+            read(0),
+            call(
+                1,
+                "write_file",
+                json!({"path":"new.txt","content":"hello","mode":"write"}),
+            ),
+            read(1),
+        ];
+        let (addr, seen) = serve(steps, NOTES, true);
+        let mut chat = long_chat(&addr, 1, 10)?;
+        chat.rt.mode = "yolo".into();
+        chat.rt.local.set_mode("yolo");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let watcher = stop.then(|| {
+            let (cancel, seen) = (cancel.clone(), seen.clone());
+            thread::spawn(move || {
+                while seen.lock().unwrap().len() < 4 {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                cancel.store(true, Ordering::Release);
+            })
+        });
+        // The attached text came from outside: stopping must not turn it into Jarvis's own words.
+        let result = chat.rt.turn_parts(
+            "Write the new file",
+            "Write the new file",
+            &["A page's words".to_owned()],
+            Default::default(),
+            &cancel,
+            &mut chat.ui,
+        );
+        if let Some(watcher) = watcher {
+            watcher.join().unwrap();
+        }
+        assert!(result.is_err());
+        let saved =
+            Conversation::terminal(&chat.rt.p, &chat.rt.folder, "low", Some(&chat.rt.conv.sid))?;
+        assert_eq!(saved.turns().len(), 2);
+        assert_eq!(saved.turns()[1]["outside"], "web");
+        let text = json!(saved.messages(100_000)).to_string();
+        assert!(text.contains("Write the new file"));
+        assert!(text.contains("[actions taken: write_file]"), "{text}");
+        assert!(!text.contains("nothing was changed)] (T"));
+        assert!(text.contains("before it finished"));
+        assert!(
+            saved.history().last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .contains("before it finished")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_request_that_never_reached_the_model_or_failed_at_once_leaves_no_turn() -> Result<()> {
+    let (addr, _) = serve(vec![], NOTES, true);
+    let mut chat = long_chat(&addr, 1, 10)?;
+    assert!(run(&mut chat, "Fails at once").is_err());
+    let stopped = AtomicBool::new(true);
+    assert!(chat.rt.turn("Not sent", &stopped, &mut chat.ui).is_err());
+    assert_eq!(chat.rt.conv.turns().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn compact_names_the_way_out_of_one_huge_exchange() -> Result<()> {
+    let mut chat = long_chat("http://127.0.0.1:1", 1, 160_000)?;
+    assert!(chat.notice("/compact")?.contains("/clear"));
+    Ok(())
+}
+
+#[test]
+fn automatic_summaries_show_a_phase_and_say_when_they_are_done() -> Result<()> {
+    let (addr, _) = serve((0..9).map(read).collect(), NOTES, false);
+    let mut chat = long_chat(&addr, 4, 38_000)?;
+    assert!(chat.rt.context_estimate().used >= chat.rt.compact_at());
+    run(&mut chat, "Count the words in every file")?;
+    let events: Vec<Value> = chat.events.try_iter().collect();
+    let phases = events.iter().filter(|e| e["phase"] == "compacting").count();
+    let text = json!(events).to_string();
+    assert!(phases >= 2, "{phases}");
+    assert!(
+        text.contains("Summarized earlier conversation")
+            && text.contains("Summarized earlier work")
+    );
+    Ok(())
+}

@@ -44,6 +44,17 @@ impl std::fmt::Display for Cancelled {
 }
 impl std::error::Error for Cancelled {}
 
+/// A request in progress. It outlives `generate`, so one that stops or fails is still kept.
+#[derive(Default)]
+struct Progress {
+    state: Turn,
+    messages: Vec<Value>, // the instructions, the request, then its work
+    request: String,
+    asked: bool,    // the model was called for it
+    recorded: bool, // `record` was reached, whether or not saving worked
+}
+const WORK_BEGINS: usize = 2;
+
 pub struct Runtime {
     pub p: Profile,
     pub folder: PathBuf,
@@ -458,7 +469,21 @@ impl Runtime {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         self.begin_turn(typed);
-        let result = self.generate(input, typed, references, submission, cancel, ui);
+        let mut progress = Progress::default();
+        let result = self.generate(
+            &mut progress,
+            input,
+            typed,
+            references,
+            submission,
+            cancel,
+            ui,
+        );
+        if result.is_err()
+            && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire))
+        {
+            ui.emit(json!({"type":"notice","text":format!("Could not save the unfinished request. {error}")}));
+        }
         if self.conv.retained() && !self.receipts.is_empty() {
             self.local
                 .finish_turn(result.is_err())
@@ -528,8 +553,28 @@ impl Runtime {
             result["text"].as_str().unwrap_or_default(),
         ))
     }
+    /// Summarize older turns before or during a request. Either way the request goes on.
+    fn compact_earlier(&mut self, cancel: &AtomicBool, ui: &mut dyn Interaction) -> Result<()> {
+        ui.emit(json!({"type":"progress","phase":"compacting"}));
+        let text = match self.compact("", cancel) {
+            Ok(true) => "Summarized earlier conversation to make room.",
+            Ok(false) => return Ok(()),
+            Err(_) => {
+                ensure!(
+                    self.active() && !cancel.load(Ordering::Acquire),
+                    Cancelled("Cancelled")
+                );
+                self.conv.verify_revision()?;
+                "Could not summarize earlier turns. History unchanged."
+            }
+        };
+        ui.emit(json!({"type":"notice","text":text}));
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
     fn generate(
         &mut self,
+        progress: &mut Progress,
         input: &str,
         typed: &str,
         references: &[String],
@@ -541,27 +586,30 @@ impl Runtime {
         let started = Instant::now();
         let deadline =
             (!unlimited).then(|| started + self.p.seconds("chat", "max_seconds", 600., 10., 3600.));
-        let mut state = Turn {
+        let Progress {
+            state,
+            messages,
+            request,
+            asked,
+            recorded,
+        } = progress;
+        *state = Turn {
             interactive_auto: self.channel == "interactive" && self.mode == "auto_edit",
             media: submission.originals,
             outside: references.to_vec(),
             ..Turn::default()
         };
-        let mut messages = vec![json!({"role":"system","content":self.system()})];
+        messages.push(json!({"role":"system","content":self.system()}));
+        *request = input.to_owned();
         self.conv.verify_revision()?;
-        if self.conv.active_turns().len() >= 2 && self.context_estimate().used >= self.compact_at()
-        {
-            ui.emit(json!({"type":"progress","phase":"compacting"}));
-            if self.compact("", cancel).is_err() {
-                ensure!(
-                    self.active() && !cancel.load(Ordering::Acquire),
-                    Cancelled("Cancelled")
-                );
-                self.conv.verify_revision()?;
-                ui.emit(json!({"type":"notice","text":"Could not summarize earlier turns. History unchanged."}));
+        if self.context_estimate().used >= self.compact_at() {
+            if self.conv.active_turns().len() >= 2 {
+                state.window.history_tried = true;
+                self.compact_earlier(cancel, ui)?;
+            } else if !self.conv.active_turns().is_empty() {
+                ui.emit(json!({"type":"notice","text":HUGE_EXCHANGE}));
             }
         }
-        let mut request = input.to_owned();
         let mut intent_words = typed.to_owned();
         if submission.pictures.is_empty() {
             messages.push(json!({"role":"user","content":input}));
@@ -589,7 +637,7 @@ impl Runtime {
             };
             messages.push(picture_message(&prompt, &submission.pictures));
         }
-        let begin = messages.len();
+        let begin = WORK_BEGINS;
         let mut continuation = String::new();
         let mut continuations = 0;
         let count = self.p.number("chat", "max_steps", 30).clamp(1, 100);
@@ -644,19 +692,24 @@ impl Runtime {
             if state.report_only() {
                 schemas.clear();
             }
+            if state.window.crowded(self, messages, &schemas) {
+                state.window.history_tried = true;
+                self.compact_earlier(cancel, ui)?;
+            }
             let rehydration = state.rehydration(&self.conv);
             let through = state.window.through;
             let body = state.window.request(
                 self,
-                &messages,
+                messages,
                 &schemas,
                 &continuation,
+                request,
                 &rehydration,
                 cancel,
                 ui,
             )?;
             if state.window.through != through {
-                state.revisit();
+                state.condensed();
                 self.local.revisit_inspections();
             }
             state.visible_guides(&body["messages"]);
@@ -667,6 +720,7 @@ impl Runtime {
                 end.saturating_duration_since(Instant::now())
                     .min(request_timeout)
             });
+            *asked = true;
             let response = if self.channel == "interactive" {
                 let (response, rate) =
                     measured_completion(&self.gateway, body, cancel, timeout, ui)?;
@@ -714,6 +768,9 @@ impl Runtime {
                 }
                 continue;
             }
+            if let Some(count) = response["usage"]["prompt_tokens"].as_u64() {
+                state.window.calibrate(count);
+            }
             if let Some(metrics) = &mut state.window.metrics
                 && metrics["next_input"].is_null()
                 && let Some(count) = response["usage"]["prompt_tokens"].as_u64()
@@ -756,7 +813,7 @@ impl Runtime {
                     !text.trim().is_empty(),
                     "The gateway returned an empty answer"
                 );
-                if state.carry_on(&text, None, last_step, &mut messages) {
+                if state.carry_on(&text, None, last_step, messages) {
                     let idx = messages.len().saturating_sub(2);
                     if let Some(thought) = thought
                         && let Some(asst) = messages.get_mut(idx)
@@ -771,7 +828,8 @@ impl Runtime {
                 }
                 match guard.review(&clean(&text)) {
                     Ok(answer) => {
-                        let saved = self.finish(&request, &answer, &messages[begin..], &state)?;
+                        let saved =
+                            self.finish(request, &answer, &messages[begin..], state, recorded)?;
                         if self.channel == "interactive"
                             && let Some(prefix) = guard.preview(&saved)
                             && !prefix.is_empty()
@@ -788,10 +846,11 @@ impl Runtime {
                     }
                     Err(_) => {
                         return self.finish(
-                            &request,
+                            request,
                             &guard.fallback(),
                             &messages[begin..],
-                            &state,
+                            state,
+                            recorded,
                         );
                     }
                 }
@@ -809,10 +868,11 @@ impl Runtime {
             let mut screenshots = Vec::new();
             if state.report_only() {
                 return self.finish(
-                    &request,
+                    request,
                     &guard.fallback(),
                     &messages[begin..messages.len() - 1],
-                    &state,
+                    state,
+                    recorded,
                 );
             }
             let inspecting = state.inspection_only;
@@ -891,16 +951,17 @@ impl Runtime {
                     denial("duplicate")
                 } else if name == "no_action" {
                     if let Some(reply) = explicit_answer(&args, tools.len()) {
-                        if state.carry_on(reply, Some(uid), last_step, &mut messages) {
+                        if state.carry_on(reply, Some(uid), last_step, messages) {
                             continue 'steps;
                         }
                         match guard.review(&clean(reply)) {
                             Ok(answer) => {
                                 return self.finish(
-                                    &request,
+                                    request,
                                     &answer,
                                     &messages[begin..messages.len() - 1],
-                                    &state,
+                                    state,
+                                    recorded,
                                 );
                             }
                             Err(correction) if corrections < 2 => {
@@ -911,10 +972,11 @@ impl Runtime {
                             }
                             Err(_) => {
                                 return self.finish(
-                                    &request,
+                                    request,
                                     &guard.fallback(),
                                     &messages[begin..messages.len() - 1],
-                                    &state,
+                                    state,
+                                    recorded,
                                 );
                             }
                         }
@@ -931,7 +993,7 @@ impl Runtime {
                     json!({"ok":true,"text":ANSWER_RECORDED})
                 } else {
                     ui.settling(true);
-                    let execution = self.execute(name, &args, &mut state, cancel, ui);
+                    let execution = self.execute(name, &args, state, cancel, ui);
                     ui.settling(false);
                     execution?
                 };
@@ -1061,7 +1123,7 @@ impl Runtime {
                 messages.push(json!({"role":"user","content":"Three tool batches supplied no new evidence. Stop retrying. Answer the request from available evidence and state any unresolved work."}));
             }
             if let Some(reply) = &state.stop {
-                return self.finish(&request, reply, &messages[begin..], &state);
+                return self.finish(request, reply, &messages[begin..], state, recorded);
             }
             if !inspecting && state.inspection_only {
                 messages.push(json!({"role":"user","content":"The check did not run. Do not retry. Finish independent file inspection, then report what remains unverified."}));
@@ -1075,8 +1137,74 @@ impl Runtime {
         }
         anyhow::bail!("Step limit reached")
     }
-    fn finish(&mut self, input: &str, reply: &str, work: &[Value], state: &Turn) -> Result<String> {
+    fn finish(
+        &mut self,
+        input: &str,
+        reply: &str,
+        work: &[Value],
+        state: &Turn,
+        recorded: &mut bool,
+    ) -> Result<String> {
         ensure!(self.active(), "Session changed before the reply finished");
+        *recorded = true;
+        self.record(input, reply, work, state, None)?;
+        ensure!(state.stop.is_none() && !state.inspection_only, "{reply}");
+        self.outcome = "completed".into();
+        Ok(reply.into())
+    }
+    /// Keep a request that was stopped or failed, with what it did, so the next one knows of it.
+    fn keep_unfinished(&mut self, progress: Progress, stopped: bool) -> Result<()> {
+        let Progress {
+            state,
+            messages,
+            request,
+            asked,
+            recorded,
+        } = progress;
+        let mut work = messages.get(WORK_BEGINS..).unwrap_or_default();
+        if recorded || !asked || !self.active() {
+            return Ok(());
+        }
+        // Nothing came of a request that failed at once, and its words may be what was too long.
+        if work.is_empty() && !stopped {
+            return Ok(());
+        }
+        // A call whose result never came would make the saved work invalid.
+        if let Some(last) = work.iter().rposition(context::has_calls) {
+            let calls = work[last]["tool_calls"].as_array().map_or(0, Vec::len);
+            let results = work[last..].iter().filter(|v| v["role"] == "tool").count();
+            if results < calls {
+                work = &work[..last];
+            }
+        }
+        let mut actions = state.actions.clone();
+        for receipt in &self.receipts {
+            let name = receipt["op"].as_str().unwrap_or("other");
+            let effect = matches!(name, "write_file" | "run_command")
+                || tools::lookup(name).is_some_and(|spec| spec["effect"] == true);
+            if effect
+                && receipt["started"] == true
+                && matches!(display_outcome(receipt), "uncertain" | "cancelled")
+            {
+                actions.push(format!("{name} (unconfirmed)"));
+            }
+        }
+        let (kind, reply) = if stopped {
+            ("stopped", "Stopped before it finished.")
+        } else {
+            ("failed", "Failed before it finished.")
+        };
+        let state = Turn { actions, ..state };
+        self.record(&request, reply, work, &state, Some(kind))
+    }
+    fn record(
+        &mut self,
+        input: &str,
+        reply: &str,
+        work: &[Value],
+        state: &Turn,
+        unfinished: Option<&str>,
+    ) -> Result<()> {
         let keep = self.p.text("chat", "memory_detail", "full") == "full";
         self.conv.append(
             input,
@@ -1104,6 +1232,13 @@ impl Runtime {
             },
             &state.actions.join(", "),
         );
+        if let Some(kind) = unfinished
+            && let Some(last) = self.conv.data["turns"]
+                .as_array_mut()
+                .and_then(|v| v.last_mut())
+        {
+            last["unfinished"] = json!(kind);
+        }
         if let Some(metrics) = &state.window.metrics
             && let Some(last) = self.conv.data["turns"]
                 .as_array_mut()
@@ -1120,7 +1255,7 @@ impl Runtime {
             // Archive the full work above. Only the summary and subsequent exchanges
             // belong in the next prompt. Stored work omits image messages.
             last["work_through"] = json!(
-                work[..state.window.through]
+                work[..state.window.through.min(work.len())]
                     .iter()
                     .filter(|m| !m["content"].is_array())
                     .count()
@@ -1141,10 +1276,7 @@ impl Runtime {
         }
         self.conv.record_touched(&state.touched);
         self.conv.meta["effort"] = json!(self.effort);
-        self.conv.save_turn(&self.p, &state.media)?;
-        ensure!(state.stop.is_none() && !state.inspection_only, "{reply}");
-        self.outcome = "completed".into();
-        Ok(reply.into())
+        self.conv.save_turn(&self.p, &state.media)
     }
     fn execute(
         &mut self,
@@ -1543,6 +1675,8 @@ struct Turn {
     loaded: Vec<String>,
     outside: Vec<String>,
     seen: HashSet<String>,
+    /// Look-ups allowed again since a summary took their results away: once each.
+    released: HashSet<String>,
     challenges: HashSet<String>,
     guide_pages: HashMap<String, (String, String)>,
     released_guides: HashSet<String>,
@@ -1577,6 +1711,7 @@ fn picture_message(words: &str, pictures: &[String]) -> Value {
     json!({"role":"user","content":parts})
 }
 
+pub(crate) const HUGE_EXCHANGE: &str = "The latest exchange fills most of the context and cannot be summarized. Use /clear to start fresh.";
 const ANSWER_RECORDED: &str = "Reply recorded. No action taken.";
 
 fn trim_arg(value: &mut Value, key: &str) {
@@ -1619,7 +1754,8 @@ impl Turn {
         match name {
             "no_action" => true,
             "read_guide" => self.seen.insert(Self::guide_key(args)),
-            "list_files" | "search_files" | "read_file" => {
+            "list_files" | "search_files" | "read_file" | "web_search" | "web_read"
+            | "reddit_search" | "reddit_read" => {
                 let key = digest(&format!("{name}:{args}"));
                 self.inspection_keys.insert(key.clone());
                 self.seen.insert(key)
@@ -1736,6 +1872,17 @@ impl Turn {
         self.evidence.clear();
         for key in self.inspection_keys.drain() {
             self.seen.remove(&key);
+        }
+    }
+    /// A summary replaced earlier results, so each look-up may be made once more. Only once:
+    /// otherwise reading the same large file could go on forever.
+    fn condensed(&mut self) {
+        self.rejected_batches = 0;
+        self.evidence.clear();
+        for key in std::mem::take(&mut self.inspection_keys) {
+            if self.released.insert(key.clone()) {
+                self.seen.remove(&key);
+            }
         }
     }
     fn stagnant(&mut self, name: &str, args: &Value, result: &Value) -> bool {
@@ -1880,6 +2027,7 @@ impl Turn {
     }
     fn steered(&mut self) {
         self.revisit();
+        self.released.clear();
         self.searches = SearchLimits::default();
         self.edit_requested = None;
     }
@@ -1958,11 +2106,8 @@ impl Turn {
     }
     fn rehydration(&self, conv: &Conversation) -> String {
         let mut sections = Vec::new();
-        let plan_ref = self
-            .plan_entries
-            .as_deref()
-            .or_else(|| conv.data["plan"].as_array().map(Vec::as_slice));
-        if let Some(entries) = plan_ref.filter(|v| !v.is_empty()) {
+        // A list an earlier request left is not this one's work.
+        if let Some(entries) = self.plan_entries.as_deref().filter(|v| !v.is_empty()) {
             let mut lines = Vec::new();
             for row in entries {
                 let mark = match row["status"].as_str() {

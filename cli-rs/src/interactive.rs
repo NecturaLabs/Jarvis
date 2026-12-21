@@ -1019,7 +1019,11 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             }
         }
         "/compact" if rt.conv.active_turns().len() <= 1 => {
-            ui.notice("Nothing to compact. The latest exchange stays intact.");
+            ui.notice(if rt.context_estimate().used >= rt.compact_at() {
+                agent::HUGE_EXCHANGE
+            } else {
+                "Nothing to compact. The latest exchange stays intact."
+            });
         }
         "/compact" => {
             ui.emit(json!({"type":"progress","phase":"compacting"}));

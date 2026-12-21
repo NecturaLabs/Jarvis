@@ -1,3 +1,5 @@
+#[path = "compaction_tests.rs"]
+mod compaction;
 #[path = "../../tests/support/gateway.rs"]
 mod gateway;
 use super::*;
@@ -824,6 +826,7 @@ fn cancellation_is_neutral_before_and_after_the_first_word() -> Result<()> {
             }
             client.join().unwrap()
         })?;
+        let asked = server.is_some();
         if let Some(s) = server {
             assert_eq!(s.join().unwrap().len(), 1);
         }
@@ -836,7 +839,15 @@ fn cancellation_is_neutral_before_and_after_the_first_word() -> Result<()> {
         assert_eq!(events[0]["type"], "answer");
         assert_eq!(events[0]["cancelled"], true);
         assert_eq!(events[0]["text"], "");
-        assert!(chat.rt.conv.turns().is_empty());
+        // The next request still knows what was asked and that it was stopped.
+        assert_eq!(chat.rt.conv.turns().len(), usize::from(asked));
+        assert!(
+            chat.rt
+                .conv
+                .turns()
+                .iter()
+                .all(|t| t["unfinished"] == "stopped")
+        );
         assert_eq!(chat.ui.pending[0]["text"], "later");
     }
     let mut chat = Chat::new()?;
@@ -1053,7 +1064,8 @@ fn cancelling_a_long_command_review_emits_only_one_neutral_outcome() -> Result<(
     assert_eq!(events[0]["cancelled"], true);
     assert_eq!(chat.rt.receipts.len(), 1);
     assert_eq!(chat.rt.receipts[0]["started"], false);
-    assert!(chat.rt.conv.turns().is_empty());
+    assert_eq!(chat.rt.conv.turns()[0]["unfinished"], "stopped");
+    assert_eq!(chat.rt.conv.turns()[0]["actions"], "");
     Ok(())
 }
 

@@ -1054,6 +1054,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- After summarizing a long task, the CLI cut every later file or page it read to about 1,800
+  characters. New results now reach the model whole, and only older ones are shortened when space
+  runs out.
+- A CLI request in a long conversation no longer summarizes after every read and then fails with
+  “Try a smaller file”. The older conversation makes room instead.
+- The CLI reports a failed summary and tries again, shows when it summarizes and names `/clear` when
+  one exchange fills the context.
+
 - Fixed a gateway disconnect before the first reply when the gateway and
   Strata run on the same machine.
 

@@ -523,3 +523,25 @@ fn duplicate_web_search_and_guessed_urls_hint_unread_search_results() {
         None
     );
 }
+
+#[test]
+fn a_summary_allows_each_look_up_once_more_and_never_an_action() {
+    let mut turn = Turn::default();
+    let page = json!({"url":"https://example.org/"});
+    let write = json!({"path":"a","content":"b"});
+    for name in ["web_read", "web_search", "read_file"] {
+        assert!(turn.new_call(name, &page));
+        assert!(!turn.new_call(name, &page));
+    }
+    assert!(turn.new_call("write_file", &write));
+    turn.condensed();
+    assert!(turn.new_call("web_read", &page));
+    assert!(turn.new_call("web_search", &page));
+    assert!(!turn.new_call("write_file", &write));
+    turn.condensed();
+    assert!(!turn.new_call("web_read", &page));
+    assert!(turn.new_call("read_file", &page));
+    // New direction from the user frees them again.
+    turn.steered();
+    assert!(turn.new_call("web_read", &page));
+}

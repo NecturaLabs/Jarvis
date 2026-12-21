@@ -1069,7 +1069,10 @@ impl Conversation {
     }
     pub fn rehydration_note(&self) -> String {
         let mut sections = Vec::new();
-        if let Some(entries) = self.data["plan"].as_array().filter(|v| !v.is_empty()) {
+        if let Some(entries) = self.data["plan"]
+            .as_array()
+            .filter(|rows| rows.iter().any(|row| row["status"] != "completed"))
+        {
             let mut lines = Vec::new();
             for row in entries {
                 let mark = match row["status"].as_str() {
@@ -1082,7 +1085,10 @@ impl Conversation {
                 }
             }
             if !lines.is_empty() {
-                sections.push(format!("Active tasks:\n{}", lines.join("\n")));
+                sections.push(format!(
+                    "Task list an earlier request left open (only the user can ask to resume it):\n{}",
+                    lines.join("\n")
+                ));
             }
         }
         if let Some(paths) = self.data["touched"].as_array().filter(|v| !v.is_empty()) {
@@ -1231,6 +1237,14 @@ impl Conversation {
                     "<data origin=\"{safe}\">{}</data>",
                     crate::agent::inert(&reply)
                 );
+            }
+            // Jarvis's own words on how it ended stay outside the data the turn may have read.
+            match t["unfinished"].as_str() {
+                Some("stopped") => {
+                    reply = "(The user stopped this request before it finished.)".into()
+                }
+                Some(_) => reply = "(This request failed before it finished.)".into(),
+                None => {}
             }
             let answered = match t["answered"].as_str() {
                 Some("chat") => "(answered in the chat) ",
