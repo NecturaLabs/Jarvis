@@ -42,6 +42,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+PYTHON = config.AgentConfig(engine="python")  # the engine is no part of what these tests are about
+
+
 def _listing(_request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"data": [LISTED]})
 
@@ -781,7 +784,7 @@ def test_the_key_never_reaches_logs_audit_or_error_text(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    cfg = _remote()
+    cfg = _remote().model_copy(update={"agent": PYTHON})
     config.save(cfg)
     services.write_remote_key(cfg, SENTINEL)
 

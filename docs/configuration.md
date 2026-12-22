@@ -232,7 +232,7 @@ A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata
 it waits until no request is being answered, stops the voice and Strata services while Strata
 installs and test-starts the new engine (with Jarvis's VRAM reserve), then starts again the ones that
 were running and rewrites the Strata profile. It then removes the engines and Control versions nothing
-uses, keeping the engine before one that Strata could not fully test. A failed Strata update is
+uses, keeping the engine before one that Strata could not fully test and any version with a model of yours in it. A failed Strata update is
 reported and audited and does not stop Jarvis's own update. None of this runs with
 `strata.mode = "remote"`.
 `jarvisctl doctor --no-service` checks the installation before the services are enabled. `jarvisctl doctor --quick` leaves
@@ -351,7 +351,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `engine` | `"rust"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Rust engine or the Python agent. With both, Python decides whether a tool may run, runs it and keeps the conversation. Python always answers requests heard in PC audio. Without a usable program the Python agent answers and the log says why. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
+| `engine` | `"rust"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Rust engine or the Python agent. With both, Python decides whether a tool may run, runs it and keeps the conversation. Python always answers requests heard in PC audio. Without a usable program Jarvis says that it cannot work on requests, the log says why and `jarvisctl doctor` fails. The first request after that is put right is answered. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
 | `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. |
 | `max_steps` | `16` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvisctl -p` and coding mode by voice use `[agent]`'s. A request the model makes thorough takes `thorough_lookups` instead. |

@@ -29,7 +29,7 @@ The editor’s `effort` option uses the same values as the CLI’s `--effort`.
 | `spotify status` | `configured`, `linked`. Keep the one-use URL from `spotify login` private. |
 | `wake status` | `available`, plus `phrases` and `vad` when the server responds |
 | `update` | `updated` and `build` report the installed release. A source checkout returns `instruction` instead. |
-| `uninstall` | `instruction` holds the shell command. Uninstall also returns `purged`. Only `--yes --purge-state` removes sessions and cached VAD. |
+| `uninstall` | `instruction` holds the shell command. `kept` lists the folders with chats, settings and the voice detection model, which it never deletes. The old `--purge-state` exits 2 and removes nothing. |
 | `logout` | `signed_out`, `server`, `revoked` |
 | `trust` | `folders`, `removed` |
 | `usage` | `server`, `tier`, `paused`, `five_hours`, `week`, `upload`, `download` |

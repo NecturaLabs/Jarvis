@@ -46,8 +46,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `jarvis-tools` makes the web look-ups for it. A Python worker answers without a usable engine, and always with
   `engine = "python"` under `[webchat]`. `engine_accounts` names accounts that get the other of the two.
 - The Rust engine also works out your own requests, spoken and typed. Python still decides whether a tool may run,
-  runs it and keeps the conversation. It answers what it hears in PC audio, everything without a usable engine, and
-  always with `engine = "python"` under `[agent]`.
+  runs it and keeps the conversation. It answers what it hears in PC audio, and always with `engine = "python"` under
+  `[agent]`. Without a usable engine Jarvis says so and `jarvisctl doctor` fails. An update that would leave it without
+  one goes back.
 - Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,
   the lines around a match, and how often each file matches. A search also reads files of up to 2 MB, not 256 KB, and
   says how many larger ones it passed over. A listing can be limited by name, shows links, and tells on request when each
@@ -1271,6 +1272,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   settings, memory, transcripts, recordings, keys, models or voices, and says at the end where they are. With one of the
   old options it stops, exits 2 and removes nothing. `--remove-models` could delete model files of your own that lay in
   Jarvis's model folder.
+- `jarvis uninstall` of the terminal client has no `--purge-state` any more, for the same reason. It says where your
+  chats, settings and voice detection model are. With the old option it stops, exits 2 and removes nothing.
+  With `--agent` it answers `kept`, the folders that stay, in place of `purged`.
 - The Python version of the terminal client, with its wheel. The native client replaced it.
 - `/trust`, `/steps`, `/sources` and `/recovery` are gone from the interactive CLI. `jarvis trust` still
   manages trusted folders, and Ctrl+O shows each result.
@@ -1291,6 +1295,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the model server never answers counts against the account's limits, too.
 - Accounts that keep large uploads waiting can no longer keep the owner's out. An upload that stops short of its end is
   given up after 15 seconds.
+- The download and voice tools never replace or delete a model or voice that is not Jarvis's own. `tools/get_singer.py` and
+  `tools/get_speech_tools.py` name a file that is in the way and stop, and `tools/voice_clone.py build` stops when a
+  voice has that name. Before, they wrote over it, and `get_singer.py` deleted whatever else was in the singer's folder.
+- `jarvisctl update --apply` keeps an old Strata version with a model of yours in it, also when no run config names the
+  model.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
   exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or

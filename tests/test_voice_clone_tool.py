@@ -65,6 +65,24 @@ def test_pockettts_build_reports_missing_models(
     assert not list(data_dir.iterdir())
 
 
+@pytest.mark.parametrize(("engine", "file"), [("bluetts", "me.json"), ("pockettts", "me.npz")])
+@pytest.mark.parametrize("away", [False, True], ids=["a-voice", "a-link-to-a-drive-that-is-away"])
+def test_a_voice_of_that_name_is_never_replaced(
+    data_dir: Path, capsys: pytest.CaptureFixture[str], engine: str, file: str, *, away: bool
+) -> None:
+    voice = data_dir / voice_clone.CLONED / file
+    voice.parent.mkdir(parents=True)
+    if away:
+        voice.symlink_to(data_dir / "away" / file)
+    else:
+        voice.write_bytes(b"somebody's")
+
+    assert voice_clone.main(["build", "me", "--engine", engine, "--mic"]) == 1
+
+    assert "voice already exists: me" in capsys.readouterr().err
+    assert voice.is_symlink() if away else voice.read_bytes() == b"somebody's"
+
+
 def test_a_voice_never_made_cannot_speak(
     data_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -113,6 +131,37 @@ def test_a_checkpoint_becomes_one_model_file_and_leaves_nothing_else(
     target.write_bytes(b"already there")
     get_speech_tools.export("cleaner", (_part("weights.pt"),), target, client)
     assert target.read_bytes() == b"already there"
+
+
+def test_a_link_where_an_exported_model_goes_is_never_replaced(
+    tmp_path: Path, client: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_speech_tools.subprocess, "run", _exporter(0, writes=True))
+    target = tmp_path / "model.onnx"
+    target.symlink_to(tmp_path / "away" / "model.onnx")
+
+    with pytest.raises(DownloadError, match="is there already"):
+        get_speech_tools.export("cleaner", (_part("weights.pt"),), target, client)
+
+    assert target.is_symlink()
+
+
+def test_a_model_put_there_during_an_export_is_kept(
+    tmp_path: Path, client: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "model.onnx"
+    export = _exporter(0, writes=True)
+
+    def meanwhile(command: list[str], **_options: object) -> subprocess.CompletedProcess[bytes]:
+        target.write_bytes(b"somebody's")
+        return export(command)
+
+    monkeypatch.setattr(get_speech_tools.subprocess, "run", meanwhile)
+
+    with pytest.raises(DownloadError, match="is there already"):
+        get_speech_tools.export("cleaner", (_part("weights.pt"),), target, client)
+
+    assert target.read_bytes() == b"somebody's"
 
 
 @pytest.mark.parametrize(("code", "writes"), [(1, True), (0, False)])

@@ -1,5 +1,5 @@
 //! Use the client profile only. Never look in the host or coding agents' folders.
-use jarvis_contracts::{LIMITS, TEXTS};
+use jarvis_contracts::{LIMITS, TEXTS, folders::Folders};
 use jarvis_local::ProfileDir;
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -62,40 +62,11 @@ impl Profile {
         os: &str,
         lookup: impl Fn(&str) -> Option<PathBuf>,
     ) -> Result<Self, String> {
-        let absolute = |key| lookup(key).filter(|p| p.is_absolute());
-        let (config, state, cache) = if os == "windows" {
-            let local =
-                absolute("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
-            (
-                absolute("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming")),
-                local.clone(),
-                local,
-            )
-        } else if os == "macos" {
-            let support = home.join("Library").join("Application Support");
-            (
-                support.clone(),
-                support,
-                home.join("Library").join("Caches"),
-            )
-        } else {
-            (
-                home.join(".config"),
-                home.join(".local").join("state"),
-                home.join(".cache"),
-            )
-        };
-        let config = absolute("XDG_CONFIG_HOME").unwrap_or(config).join("jarvis");
-        let state = absolute("XDG_STATE_HOME").unwrap_or(state).join("jarvis");
-        let cache = absolute("XDG_CACHE_HOME")
-            .map(|d| d.join("jarvis"))
-            .unwrap_or_else(|| {
-                if os == "windows" {
-                    state.join("Cache")
-                } else {
-                    cache.join("jarvis")
-                }
-            });
+        let Folders {
+            config,
+            state,
+            cache,
+        } = Folders::of(home, os, lookup);
         let settings = load(&config)?;
         Ok(Self {
             config,

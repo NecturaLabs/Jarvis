@@ -111,5 +111,8 @@ settings, the data and the models are, for a person to delete by hand. Somebody 
 options is told so in a sentence, with exit 2, and nothing is removed: a script written for an earlier release
 must not half succeed.
 
+The terminal client follows the same rule: `jarvis uninstall` has no `--purge-state` any more. The launcher
+refuses it itself, since the client it starts may be an older build that still deletes.
+
 Alternative: deleting only files that Jarvis downloaded or wrote, by name. A list of names can be wrong or old,
 and what it deletes cannot be had back.

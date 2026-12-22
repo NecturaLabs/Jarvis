@@ -23,6 +23,7 @@ from jarvis.agent.constants import (
     LOST,
     LOST_AFTER,
     NO_ACTION,
+    NO_ENGINE,
     PRIME_S,
     STOPPED,
     TOO_LONG_ALONE,
@@ -41,7 +42,7 @@ from jarvis.operations import ArgumentError, validate_args
 from jarvis.policy import Origin
 from jarvis_host import enginelink
 from jarvis_host.enginegiven import Work
-from jarvis_host.engineprogram import EngineLostError, EngineProgram
+from jarvis_host.engineprogram import EngineLostError, EngineProgram, NoEngineError
 from jarvis_host.enginerequest import LOOK_S, EngineRequest, Side
 from jarvis_host.enginetold import EngineTold
 
@@ -94,10 +95,12 @@ class EngineAgent(EngineTold):
         request = EngineRequest(self.engine.line, self._side(work), hooks, cold=turn.cold)
         try:
             finish = request.run(self._start(work))
-        except EngineLostError:
-            log.error("the engine was lost during a request")  # ruff: ignore[logging-error-instead-of-exception] - the audit has it
-            self._audit.record("engine_lost")
-            return self._lost(turn, hooks, late=request.late)
+        except EngineLostError as lost:
+            started = not isinstance(lost, NoEngineError)
+            what = "the engine was lost during a request" if started else "no engine for a request"
+            log.error(what)  # ruff: ignore[logging-error-instead-of-exception] - the audit has it
+            self._audit.record("engine_lost", started=started)
+            return self._lost(turn, hooks, late=request.late, started=started)
         finally:
             self._busy.release()
             turn.cues.settle()
@@ -108,8 +111,11 @@ class EngineAgent(EngineTold):
         return self._lost(turn, hooks, late=True) if request.late else reply
 
     @staticmethod
-    def _lost(turn: TurnState, hooks: Hooks, *, late: bool) -> str:
-        """Say what became of a request that the engine did not end, or not in time."""
+    def _lost(turn: TurnState, hooks: Hooks, *, late: bool, started: bool = True) -> str:
+        """Say what became of a request that the engine did not end, or not in time.
+
+        One that never `started` is told as that: asking again would change nothing.
+        """
         if turn.switch:
             return ""  # it is answered again in the mode it asked for
         if hooks.cancelled():
@@ -119,6 +125,8 @@ class EngineAgent(EngineTold):
             turn.stopped = False
             return out_of_time(turn)
         turn.failed = True
+        if not started:
+            return NO_ENGINE
         return after_acting(turn, LOST_AFTER if turn.succeeded or turn.uncertain else LOST)
 
     def _free(self, hooks: Hooks, turn: TurnState) -> bool:
