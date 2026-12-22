@@ -153,7 +153,7 @@ async fn pass_on(
                 Err(_) => return Ended::Gone,
             }
         }
-        let _ = to_server.shutdown().await;
+        // Its end is not told: it would read as the client leaving. The length says how much came.
         std::future::pending().await
     };
     let mut started = false;

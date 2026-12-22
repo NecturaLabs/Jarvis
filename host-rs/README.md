@@ -17,6 +17,7 @@ Holds Jarvis Web's address in front of the Python server
 | `files.rs` | The page's files, one copy for everyone reading |
 | `plain.rs` | HTTP/1.1, and passing a connection on byte for byte |
 | `tls.rs` | TLS, HTTP/2 and HTTP/3 |
+| `quic.rs` | `quinn` as the `h3` crate wants it |
 | `streams.rs` | One HTTP/2 or HTTP/3 request passed on as HTTP/1.1 |
 | `head.rs` | Request and reply heads |
 

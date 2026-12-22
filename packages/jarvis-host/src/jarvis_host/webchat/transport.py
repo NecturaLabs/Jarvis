@@ -481,12 +481,12 @@ class StreamBridge:
                 self._handler_sock.close()
 
     async def _pump_request(self) -> None:
-        try:  # ruff: ignore[too-many-statements-in-try-clause] - socket shutdown is best effort
+        try:
             while not self._closed:
                 chunk = await self._write_queue.get()
                 if chunk is None:
-                    with contextlib.suppress(OSError):
-                        self._sock.shutdown(socket.SHUT_WR)
+                    # Its end is not told: it would read as the client leaving, and the handler
+                    # knows from the length how much comes.
                     return
                 await self._loop.sock_sendall(self._sock, chunk)
         except OSError, asyncio.CancelledError:

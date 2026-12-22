@@ -1208,6 +1208,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Over direct HTTPS, a terminal client's call that waited for the model was given up after a second. It
+  now waits its turn, and ends when the client cancels it.
 - A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
 - A new conversation starts without the cookies that sites set in the one before.
 - A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a

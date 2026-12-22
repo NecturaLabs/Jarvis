@@ -32,6 +32,7 @@ from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat import front, server, transport
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.gateway import Exchange
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -772,6 +773,7 @@ class _Replies:
     def __init__(self) -> None:
         self.written = 0
         self.released = threading.Event()
+        self.waiting = threading.Event()
 
 
 @pytest.fixture
@@ -799,6 +801,17 @@ def replies_server(
                         part = piece[: int(size) - start]
                         self.wfile.write(part)
                         replies.written += len(part)
+                replies.released.set()
+            elif kind in {"line", "mute"}:
+                # As a call waits in the model's line, before its reply or in the middle of it.
+                if kind == "mute":
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(b"5\r\nhello\r\n")
+                call = Exchange("GET", self.path, self.headers, self.rfile, self.connection)
+                replies.waiting.set()
+                while not call.gone():
+                    time.sleep(0.02)
                 replies.released.set()
             elif kind == "short":
                 self.send_header("Content-Length", "100")
@@ -1093,6 +1106,39 @@ def test_http3_resets_a_reply_cut_short(
     assert asyncio.run(exercise()) == {":reset": str(int(ErrorCode.H3_INTERNAL_ERROR))}
 
 
+@pytest.mark.parametrize("path", ["/line", "/mute"])
+def test_http3_a_waiting_call_is_dropped_when_its_client_cancels_and_no_sooner(
+    replies_server: tuple[Secure, Path, _Replies], path: str
+) -> None:
+    srv, cert, replies = replies_server
+
+    async def exercise() -> None:
+        async with _h3_connect(srv.port, cert) as client:
+            assert isinstance(client, _HeldH3Client)
+            call = asyncio.create_task(client.request("GET", f"127.0.0.1:{srv.port}", path))
+            assert await asyncio.to_thread(replies.waiting.wait, 3)
+            assert not await asyncio.to_thread(replies.released.wait, 0.4)
+            client.cancel_download()
+            assert await asyncio.to_thread(replies.released.wait, 2)
+            call.cancel()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("path", ["/line", "/mute"])
+def test_http2_a_waiting_call_is_dropped_when_its_client_cancels_and_no_sooner(
+    replies_server: tuple[Secure, Path, _Replies], path: str
+) -> None:
+    srv, cert, replies = replies_server
+    client = _H2Client(srv.port, cert, path)
+    with client.sock:
+        assert replies.waiting.wait(3)
+        assert not replies.released.wait(0.4)
+        client.conn.reset_stream(1)
+        client.sock.sendall(client.conn.data_to_send())
+        assert replies.released.wait(2)
+
+
 def test_http3_cancelled_download_leaves_nothing_waiting(
     replies_server: tuple[Secure, Path, _Replies],
 ) -> None:
@@ -1108,10 +1154,6 @@ def test_http3_cancelled_download_leaves_nothing_waiting(
             await _h3_stall(replies)
             assert not replies.released.is_set()
             client.cancel_download()
-            if isinstance(srv, front.FrontServer):
-                # Its library sees the stop once the connection has window again, which a client
-                # grants for what it drops: this one must first read what it was sent.
-                client.release()
             assert await asyncio.to_thread(replies.released.wait, 3)
             assert await asyncio.to_thread(_eventually, lambda: _bridge_tasks(srv) == 0)
             download.cancel()

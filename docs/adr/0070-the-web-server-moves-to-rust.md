@@ -52,7 +52,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
 - A stop signal does not end the program, because the Python server still tells open pages that it
   is stopping.
 
-HTTP/3 uses `quinn` and `h3`. The `h3` crate is at 0.0.9 and says it is experimental. The live service
+HTTP/3 uses `quinn` and `h3`, joined by the adapter in `quic.rs`. The ready-made one does not tell when a
+client cancels a reply. The `h3` crate is at 0.0.9 and says it is experimental. The live service
 sits behind a tunnel that speaks HTTP/1.1, so only a direct HTTPS setup uses it.
 
 ## Consequences
@@ -65,8 +66,6 @@ sits behind a tunnel that speaks HTTP/1.1, so only a direct HTTPS setup uses it.
 - **Bad:** the program must be built or installed beside the Python environment.
 - Over HTTP/2 and HTTP/3, some malformed requests that the Python server answered with 400, or by
   closing the whole connection, now end only their own stream with a protocol error, as the standards ask.
-- When an HTTP/3 client cancels a reply, `h3` tells the program only when it next writes. If that client
-  also grants no more data, the Python server's thread waits up to 60 seconds longer than before.
 
 ## Related
 

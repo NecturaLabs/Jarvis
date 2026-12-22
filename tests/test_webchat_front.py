@@ -204,6 +204,15 @@ def test_every_request_gets_the_same_bytes_from_both(tmp_path: Path) -> None:
             assert rows == [(TERMS_VERSION,)]
 
 
+@pytest.mark.parametrize("line", ["GET /\r\n", "GET /api/me\r\n\r\n"])
+def test_a_request_without_a_version_ends_without_an_answer_or_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str
+) -> None:
+    with _serving(tmp_path, rust=False) as python:
+        assert _exchange(python.server_address[1], line, stop=True) == b""
+    assert "Traceback" not in capsys.readouterr().err
+
+
 @needs_program
 def test_many_who_ask_for_the_status_cost_one_answer(
     rust: FrontServer, monkeypatch: pytest.MonkeyPatch

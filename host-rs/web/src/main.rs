@@ -9,6 +9,7 @@ mod files;
 mod head;
 mod link;
 mod plain;
+mod quic;
 mod streams;
 mod tls;
 
