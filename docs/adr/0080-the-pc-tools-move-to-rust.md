@@ -50,9 +50,13 @@ could say what had changed.
 - **Bad:** two copies until Python's is removed. The web chat, the shell and the sites still use Python's boundary.
 - A few expressions differ. Rust also accepts a look-behind whose length varies, and it does not know `\N{…}`. The reason
   it gives for a wrong expression can be worded differently.
-- **To settle before `rust` becomes the default:** one letter is judged differently. When case is ignored, `\w` and `\W`
-  inside a set (`[\w-]`, `[^\W]`) take the combining Greek iota `U+0345` for a letter in Rust and not in Python. All other
-  characters of Unicode agree, and so does this one outside a set or with its exact case.
+- **To settle before `rust` becomes the default:** a few rare letters are judged differently.
+  - When case is ignored, `\w` and `\W` inside a set (`[\w-]`, `[^\W]`) take the combining Greek iota `U+0345` for a letter
+    in Rust and not in Python. No other character differs there.
+  - An expression in ASCII mode, `(?a)` or `(?a:…)`, that ignores case: Python pairs only ASCII letters. Rust also pairs `k`
+    with the Kelvin sign `U+212A`, `s` with `ſ` (`U+017F`), `é` with `É`, and `[a-z]` with these and `İ` and `ı`.
+  - In `(?a:…)`, but not after `(?a)`, Python's `\W`, `\S` and `\D` miss a character that is a letter, space or digit only
+    outside ASCII, such as `é`. That is Python's own mistake, and Rust finds it.
 - A listing that takes longer than a search may, 8 seconds, ends there in Rust and says that there is more. Python has no
   such end.
 
