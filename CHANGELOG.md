@@ -29,8 +29,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
-- `jarvis-tools` can also list, change and close the open windows, take screenshots, and find and open your programs,
-  Steam games and web pages. It is off by default: set `desktop = "rust"` under `[tools]`.
+- `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
+  Steam games and web pages, and change the PC's volume, media players and power. It is off by default: set
+  `desktop = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model
@@ -1296,7 +1297,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   looks at the window and says what it sees.
 - Jarvis no longer says that a program or page was not opened when the desktop was only slow to answer, which could
   open it twice. It waits longer for that answer now, and then says that it does not know.
-- Jarvis no longer opens a program or page, or changes or closes a window, for a request that was stopped just before.
+- Jarvis no longer opens a program or page, changes or closes a window, or changes the volume, a media player or the
+  PC's power for a request that was stopped just before.
+- Jarvis no longer says that the volume was not changed when the sound server was only slow to answer, but that it does
+  not know.
 - A fullscreen window that is told to leave fullscreen and does not show it yet is no longer said to have stayed as it
   was: Jarvis says that it is uncertain.
 - Jarvis no longer says that a page was opened when it could not tell which workspace is on screen and opened nothing.

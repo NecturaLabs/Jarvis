@@ -36,6 +36,8 @@ pub struct Ran {
     pub done: bool,
     /// One byte more than the limit when it wrote too much.
     pub output: Vec<u8>,
+    /// What it wrote as its errors, when that was asked for.
+    pub errors: Vec<u8>,
 }
 
 /// A program that ends with the thread that started it, and so with this one.
@@ -64,21 +66,36 @@ pub fn read(
     environment: &Environment,
     limits: &Limits,
 ) -> io::Result<Ran> {
+    run(name, args, environment, limits, Stdio::null())
+}
+
+/// The same, with what it wrote as its errors.
+pub fn said(
+    name: &str,
+    args: &[&str],
+    environment: &Environment,
+    limits: &Limits,
+) -> io::Result<Ran> {
+    run(name, args, environment, limits, Stdio::piped())
+}
+
+fn run(
+    name: &str,
+    args: &[&str],
+    environment: &Environment,
+    limits: &Limits,
+    errors: Stdio,
+) -> io::Result<Ran> {
     let until = Instant::now() + limits.time;
     let mut command = command(name, args, environment)?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(errors);
     let mut child = command.spawn()?;
-    let output = child.stdout.take();
-    let (send, read) = mpsc::channel();
     let most = limits.output + 1;
-    thread::spawn(move || {
-        let mut all = Vec::new();
-        let read = output.map(|output| output.take(most).read_to_end(&mut all));
-        let _ = send.send(read.transpose().map(|_| all));
-    });
+    let errors = child.stderr.take().map(|errors| all(errors, most));
+    let read = all(child.stdout.take().ok_or(io::ErrorKind::Other)?, most);
     let output = loop {
         let left = until.saturating_duration_since(Instant::now());
         match read.recv_timeout(left.min(CHECK)) {
@@ -95,10 +112,31 @@ pub fn read(
     let output = output?;
     if output.len() as u64 > limits.output {
         kill(&mut child);
-        return Ok(Ran { done: true, output });
+        return Ok(Ran {
+            done: true,
+            output,
+            errors: Vec::new(),
+        });
     }
     let done = end(&mut child, until)?;
-    Ok(Ran { done, output })
+    let left = until.saturating_duration_since(Instant::now());
+    let errors = errors.and_then(|errors| errors.recv_timeout(left).ok()?.ok());
+    Ok(Ran {
+        done,
+        output,
+        errors: errors.unwrap_or_default(),
+    })
+}
+
+/// Reads all that is written, on a thread of its own.
+fn all(from: impl io::Read + Send + 'static, most: u64) -> mpsc::Receiver<io::Result<Vec<u8>>> {
+    let (send, read) = mpsc::channel();
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        let read = from.take(most).read_to_end(&mut all);
+        let _ = send.send(read.map(|_| all));
+    });
+    read
 }
 
 /// Runs a program that takes `input`. It may leave one behind that goes on, so nobody waits for the end
