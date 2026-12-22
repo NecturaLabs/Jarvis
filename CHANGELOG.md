@@ -1271,6 +1271,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
+  exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
   keep it busy for minutes (a long run of `[`). Whoever had the link could cause it.
 - A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.
