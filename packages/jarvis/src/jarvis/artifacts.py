@@ -29,6 +29,7 @@ ARTIFACT_TEMPLATES: tuple[str, ...] = ("report", "plan")
 MAX_ARTIFACT_BYTES: int = contract.LIMITS["artifact"]["bytes"]
 MAX_LIST = 200
 _SLUG_MAX: int = contract.LIMITS["artifact"]["slug_characters"]
+_TITLE_MAX: int = contract.LIMITS["artifact"]["title_characters"]
 _PATH_PATTERN = (
     rf"artifacts/(?:{'|'.join(CATEGORIES)})"
     rf"/[a-zA-Z0-9][a-zA-Z0-9._-]{{0,{contract.LIMITS['artifact']['name_characters'] - 1}}}"
@@ -81,8 +82,7 @@ def validate_artifact_path(rel: str) -> tuple[str, str]:
         ValueError: `rel` is not a clean artifact path under a known category.
     """
     if not re.fullmatch(_PATH_PATTERN, rel) or ".." in rel:
-        msg = "Use an artifact path under artifacts/<category>/<filename>."
-        raise ValueError(msg)
+        raise ValueError(contract.TEXTS["artifacts"]["path_shape"])
     _, category, name = rel.split("/")
     if name in {".", ".."} or name.startswith("."):
         msg = "Use a visible artifact filename."
@@ -255,7 +255,7 @@ class ArtifactOps:
                 parameters={
                     "type": "object",
                     "properties": {
-                        "title": {"type": "string", "minLength": 1, "maxLength": 120},
+                        "title": {"type": "string", "minLength": 1, "maxLength": _TITLE_MAX},
                         "category": {"type": "string", "enum": list(CATEGORIES)},
                         "kind": {"type": "string", "enum": list(KINDS)},
                         "content": {"type": "string", "minLength": 1},

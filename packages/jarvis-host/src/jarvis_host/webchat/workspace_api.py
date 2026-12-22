@@ -531,7 +531,7 @@ def delete(
     recursive = body.get("recursive", False)
     revision = body.get("revision")
     if (conditional or revision is not None) and not isinstance(revision, str):
-        return Answer.error(HTTPStatus.BAD_REQUEST, "Provide a file revision.")
+        return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["revision_missing"])
     if not isinstance(rel, str) or not isinstance(recursive, bool):
         return Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["delete"])
     return _change(

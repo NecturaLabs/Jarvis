@@ -9,6 +9,7 @@ mod door;
 mod files;
 mod head;
 mod link;
+mod pages;
 mod plain;
 mod query;
 mod quic;
