@@ -1,11 +1,11 @@
 import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
-import { type Draft, ChatDrafts, ImageSend, VIEW_NAMES, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
+import { allowedView, type Draft, ChatDrafts, ImageSend, VIEW_NAMES, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
 import * as React from "react";
 import { serviceLabel } from "@/components/StatusDetails";
 import { AccountUsage, UsageView } from "@/components/UsageView";
 import { AppearanceDialog, SettingsDialog, settingsTabsFor, type SettingsTab } from "@/components/SettingsDialog";
-import { InstallClient, hasInstaller } from "@/components/InstallClient";
+import { InstallClient, hasInstaller, onDesktop } from "@/components/InstallClient";
 import { ChatView } from "@/components/ChatView";
 import { DeviceApprovalDialog } from "@/components/DevicesView";
 import { forgetDeviceCode, pendingDeviceCode } from "@/lib/devices";
@@ -27,7 +27,8 @@ import { UpdateNotice } from "@/components/UpdateNotice";
 import { Sidebar } from "@/components/Sidebar";
 import type { LiveRun } from "@/components/StepLog";
 import { VoiceCatalogueView } from "@/components/VoiceCatalogueView";
-import { AppBootSkeleton } from "@/components/ui/skeleton";
+import { BootFrame } from "@/components/BootFrame";
+import { keepShape } from "@/lib/shape";
 import { StreamAudioPlayer, maySpeak, playThroughPage, playsOpus, takeFloor } from "@/lib/streamAudio";
 import {
   ALLOWED_IMAGE_TYPES,
@@ -291,7 +292,7 @@ export function App() {
   const [showInstaller, setShowInstaller] = React.useState(false);
   React.useEffect(() => {
     if (!hasInstaller) return;
-    const desktop = window.matchMedia("(min-width: 1024px) and (not (pointer: coarse))");
+    const desktop = onDesktop();
     const sync = () => {
       setShowInstaller(desktop.matches);
       if (!desktop.matches) setActiveView((view) => view === "install" ? "chat" : view);
@@ -464,11 +465,16 @@ export function App() {
   const folders = React.useRef(new Map<string, WorkspaceDirData>());
   /** The listing on screen came from the server, not from what this tab kept: its revisions can be trusted. */
   const folderFresh = React.useRef(false);
+  /** The storage used, as the last folder to load said: it stays on screen while the next one opens. */
+  const [disk, setDisk] = React.useState<Pick<WorkspaceDirData, "used" | "size"> | null>(null);
   React.useEffect(() => {
     if (!dirData) return;
     folders.current.delete(dirData.path);
     if (folders.current.size >= 24) folders.current.delete(folders.current.keys().next().value!);
     folders.current.set(dirData.path, dirData);
+    setDisk(dirData);
+    // Artifacts heads the first folder even when it holds nothing.
+    if (!dirData.path) keepShape({ rows: { files: dirData.entries.length + (dirData.entries.some(entry => entry.path === "artifacts") ? 0 : 1) } });
   }, [dirData]);
   const [loadingDir, setLoadingDir] = React.useState(false);
   const [selectedFile, setSelectedFile] = React.useState<WorkspaceFileData | null>(null);
@@ -1322,6 +1328,7 @@ export function App() {
         previews.clear();
         folders.current.clear();
         forgetPages();
+        keepShape(null);
         countingFolders.current?.abort();
         readingFile.current?.abort();
         switchDraft();
@@ -1330,6 +1337,7 @@ export function App() {
         setProfileError("");
         setSelectedFile(null);
         setDirData(null);
+        setDisk(null);
         setFilesPath("");
         setOpeningFilePath("");
         setLoadingFile(false);
@@ -1367,6 +1375,7 @@ export function App() {
 
       if (!next.name) {
         activeSubjectRef.current = null;
+        keepShape(null);
         const denied = new URLSearchParams(window.location.search).get("access");
         setGateState({
           mode: "signin",
@@ -1778,12 +1787,8 @@ export function App() {
     (next: ActiveView, destination?: ReturnType<typeof readDestination>) => {
       if (next === "usage" && profile && !profile.owner && !profile.local) {
         openSettings("usage");
-        next = "chat";
       }
-      const needsWorkspace = next === "files" || next === "artifacts" || next === "sites";
-      const allowed = (needsWorkspace && !profile?.sandbox) || (next === "usage" && profile?.local)
-        || (next === "whitelist" && (!profile?.owner || profile.local))
-        || (next === "install" && !showInstaller) ? "chat" : next;
+      const allowed = allowedView(next, profile ?? {}, showInstaller);
       if (activeView === "voices" && allowed !== "voices") { stopAudio(); setPreviewError(""); }
       setDrawerOpen(false);
       setActiveView(allowed);
@@ -1834,6 +1839,15 @@ export function App() {
     window.setTimeout(() => inputRef.current?.focus(), 0);
   };
 
+  // What the next refresh draws before the server answers.
+  const known = !loading && !gateState && profile;
+  React.useEffect(() => {
+    if (known) keepShape({ owner: known.owner, local: known.local, sandbox: known.sandbox, speech: known.speech, hands_free: known.hands_free,
+      vision: known.vision, chats: chats.length });
+  }, [known, chats.length]);
+  React.useEffect(() => { if (loadedQuery === "") keepShape({ rows: { memory: memories.length } }); }, [loadedQuery, memories.length]);
+  React.useEffect(() => { if (whitelistData) keepShape({ rows: { whitelist: whitelistData.entries.length } }); }, [whitelistData]);
+
   const workspaceTab = activeView === "artifacts" ? "files" : activeView;
   const chooseTab = (view: ActiveView) => changeView(view === "files" ? lastFilesView.current : view);
   const browseFolder = (folder: string) => {
@@ -1845,7 +1859,8 @@ export function App() {
     const route = readDestination(new URL(location.href));
     changeView(route.view, route);
   };
-  React.useEffect(() => {
+  // Before the paint, so a refresh never shows the page without the file its address names.
+  React.useLayoutEffect(() => {
     if (profile?.consented && profile.name) restoreDestination.current();
   }, [profile]);
 
@@ -1942,6 +1957,7 @@ export function App() {
   const handleLogout = React.useCallback(async () => {
     try {
       await api("/auth/logout", {});
+      keepShape(null);
       try { localStorage.setItem("jarvis-auth-event", String(Date.now())); } catch { /* ignore */ }
       window.location.assign("/");
     } catch (err) {
@@ -3736,7 +3752,7 @@ export function App() {
   );
 
   if (loading) {
-    return <AppBootSkeleton sidebarHidden={sidebarHidden} />;
+    return <BootFrame sidebarHidden={sidebarHidden} />;
   }
 
   if (gateState) {
@@ -3939,6 +3955,7 @@ export function App() {
             onLayoutChange={setFileLayout}
             onDirtyChange={setFileDirty}
             dirData={dirData}
+            disk={disk}
             loadingDir={loadingDir}
             currentPath={filesPath}
             selectedFile={selectedFile}

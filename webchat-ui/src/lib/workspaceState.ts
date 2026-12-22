@@ -1,4 +1,4 @@
-import type { ActiveView, PendingImage } from "@/types";
+import type { ActiveView, PendingImage, Profile } from "@/types";
 
 const destinations: ActiveView[] = ["chat", "files", "artifacts", "sites", "memory", "voices", "usage", "install", "whitelist"];
 
@@ -33,6 +33,14 @@ export function readDestination(url: URL) {
   const item = (view === "files" || view === "artifacts") ? hash.get("item") || "" : "";
   const folder = view !== "files" ? "" : item ? item.split("/").slice(0, -1).join("/") : hash.get("folder") || "";
   return { view, item, folder };
+}
+
+/** The page an account gets when it asks for this one: the chat, where the page is not there for it. */
+export function allowedView(view: ActiveView, who: Partial<Pick<Profile, "owner" | "local" | "sandbox">>, installer: boolean): ActiveView {
+  const missing = view === "usage" || view === "whitelist" ? !who.owner || who.local
+    : view === "install" ? !installer
+      : (view === "files" || view === "artifacts" || view === "sites") && !who.sandbox;
+  return missing ? "chat" : view;
 }
 
 export interface Draft {

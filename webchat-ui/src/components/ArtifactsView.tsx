@@ -13,10 +13,11 @@ import { useCopyLink } from "@/lib/useCopyLink";
 import { ReplyContent } from "@/components/ReplyContent";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";
-import { PageLoading } from "@/components/ui/page-loading";
+import { ActionsSkeleton, Bar, DocumentSkeleton, FilesListSkeleton } from "@/components/ui/skeleton";
 import { ArtifactArt, EmptyState } from "@/components/ui/empty-state";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { API, formatBytes } from "@/lib/api";
+import { keepShape } from "@/lib/shape";
 import { ARTIFACT_KINDS, artifactRows, artifactTitle, type ArtifactOrder } from "@/lib/artifactRows";
 import { cn, keepUnits } from "@/lib/utils";
 import { highlightLines, langFromPath, prettyLang } from "@/markdown/highlight";
@@ -167,7 +168,7 @@ export function ArtifactsView({
     void loadList();
     return () => { listRequest.current += 1; };
   }, [loadList]);
-  React.useEffect(() => { if (loaded) keep(items); }, [loaded, items, keep]);
+  React.useEffect(() => { if (loaded) { keep(items); keepShape({ rows: { artifacts: items.length } }); } }, [loaded, items, keep]);
   useReloadOnReturn(() => { if (!busy) void loadList(); });
 
   const resetCreate = () => {
@@ -247,7 +248,7 @@ export function ArtifactsView({
     }, () => onPathChange?.(detailPath));
   });
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     syncRequestedPath();
   }, [requestedPath, busy]);
 
@@ -435,7 +436,7 @@ export function ArtifactsView({
 
   return (
     <section aria-label="Artifacts" data-split={mobileDetail || undefined} className="files-page flex min-h-0 flex-1 flex-col overflow-hidden">
-      <PageActions host={actionHost}>{creating || none ? null : newArtifact}</PageActions>
+      <PageActions host={actionHost}>{creating || none ? null : loaded || listError ? newArtifact : <ActionsSkeleton view="artifacts" />}</PageActions>
       {onRoot && (
         <nav aria-label="Workspace path" className={cn(
           "file-path flex min-w-0 shrink-0 items-center gap-0.5 text-sm",
@@ -521,7 +522,7 @@ export function ArtifactsView({
             <EmptyState art={<ArtifactArt />} title="No artifacts yet" actions={<>{newArtifact}{browse}</>}>
               Reports, plans and code that Jarvis writes for you are kept here. You can also write one yourself.
             </EmptyState>
-          ) : !loaded ? (listError ? browse && <div className="flex justify-center p-6">{browse}</div> : <PageLoading page label="Loading artifacts…" />) : (
+          ) : !loaded ? (listError ? browse && <div className="flex justify-center p-6">{browse}</div> : <FilesListSkeleton artifacts />) : (
             <div className="file-browser artifact-browser">
               <div className="file-filter">
                 <label className="relative flex min-w-0 flex-1 items-center">
@@ -631,11 +632,11 @@ export function ArtifactsView({
                     {editDirty ? `Unsaved changes · ${formatBytes(new TextEncoder().encode(draft).length)}`
                       : [editing ? "Editing" : "", kindName((selected ?? opened)!), formatBytes((selected ?? opened)!.size), SHARED[(selected ?? opened)!.share.mode]].filter(Boolean).join(" · ")}
                   </p>
-                ) : null}
+                ) : loadingDetail ? <p className="text-xs"><Bar className="w-24" /></p> : null}
               </div>
             </div>
           )}
-          {loadingDetail ? <PageLoading label="Opening artifact…" className="m-auto" /> : detailError ? (
+          {loadingDetail ? <DocumentSkeleton label="Opening artifact" /> : detailError ? (
             <div className="m-auto grid max-h-full justify-items-center gap-3 overflow-y-auto p-4">
               <p role="alert" className="max-w-[34ch] wrap-anywhere text-center text-sm text-error-text">{detailError}</p>
               <Button variant="secondary" onClick={() => void openArtifact(detailPath)}>Try again</Button>

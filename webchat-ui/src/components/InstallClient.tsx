@@ -18,6 +18,8 @@ export function installCommand(origin: string, windows: boolean) {
 }
 
 export const hasInstaller = isHttpsOrigin(SITE) && isHttpsOrigin(API);
+/** The page is for a computer: a window this wide, with a mouse. */
+export const onDesktop = () => window.matchMedia("(min-width: 1024px) and (not (pointer: coarse))");
 
 export function InstallClient({ origin = SITE, gateway = API }: { origin?: string; gateway?: string }) {
   const [windows, setWindows] = useState(() =>

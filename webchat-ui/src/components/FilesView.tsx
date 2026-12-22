@@ -32,7 +32,7 @@ import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { ReplyContent } from "@/components/ReplyContent";
 import { LoadError } from "@/components/ui/load-error";
 import { Button } from "@/components/ui/button";
-import { PageLoading } from "@/components/ui/page-loading";
+import { ActionsSkeleton, Bar, DocumentSkeleton, FilesListSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { documentUpload } from "@/lib/documentUpload";
 import { failureText } from "@/lib/connection";
 import { call, formatBytes, formatDiskQuota, NBSP } from "@/lib/api";
@@ -72,6 +72,8 @@ interface FilesViewProps {
   layout: FileLayout;
   onLayoutChange: (layout: FileLayout) => void;
   dirData: WorkspaceDirData | null;
+  /** The storage used, once any folder has loaded. */
+  disk?: Pick<WorkspaceDirData, "used" | "size"> | null;
   loadingDir: boolean;
   currentPath: string;
   selectedFile: WorkspaceFileData | null;
@@ -123,6 +125,7 @@ export function FilesView({
   layout,
   onLayoutChange,
   dirData,
+  disk,
   loadingDir,
   currentPath,
   selectedFile: savedFile,
@@ -387,8 +390,9 @@ export function FilesView({
   };
 
   const parts = currentPath ? currentPath.split("/").filter(Boolean) : [];
-  const used = dirData?.used;
-  const total = dirData?.size;
+  const storageOf = dirData ?? disk;
+  const used = storageOf?.used;
+  const total = storageOf?.size;
   const usagePct =
     typeof used === "number" && typeof total === "number" && total > 0
       ? Math.min(100, Math.round((used / total) * 100))
@@ -424,6 +428,13 @@ export function FilesView({
       window.setTimeout(() => lastTriggerRef.current?.focus(), 0);
     });
   };
+
+  const storage = usagePct !== null && typeof used === "number" && typeof total === "number" ? (
+    <p className="flex items-center justify-between gap-2.5 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+      <span><span className="sr-only">Storage: </span>{formatDiskQuota(used, total)} used</span>
+      <span className="w-20 max-sm:w-28" aria-hidden="true"><span className="usage-track"><span style={{ width: `${usagePct}%` }} /></span></span>
+    </p>
+  ) : null;
 
   const actions = selectedFile ? (
     <>
@@ -480,7 +491,9 @@ export function FilesView({
   return (
     <section aria-label="Workspace files" data-split={mobileDetailOpen || undefined} className="files-page flex min-h-0 flex-1 flex-col overflow-hidden">
       {actionHost && createPortal(
+        !storageOf && !errorText ? <ActionsSkeleton view="files" className={mobileDetailOpen ? "max-md:hidden" : undefined} /> :
         <div className={cn("flex items-center gap-2", mobileDetailOpen && "max-md:hidden")}>
+          <div className="me-2 max-sm:hidden">{storage}</div>
           {currentPath || dirData?.entries.length ? (
             <Button
               variant="secondary"
@@ -587,7 +600,8 @@ export function FilesView({
           "folder-pane min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain",
           mobileDetailOpen && "hidden border-e border-border md:block",
         )}>
-          {!dirData && !errorText ? <PageLoading page label="Loading files…" /> : dirData ? (
+          {storage && !mobileDetailOpen ? <div className="px-4 pt-3 sm:hidden">{storage}</div> : null}
+          {!dirData && !errorText ? <FilesListSkeleton inFolder={Boolean(currentPath)} /> : dirData ? (
             <FileBrowser key={currentPath}
               folder={currentPath}
               layout={layout}
@@ -649,6 +663,7 @@ export function FilesView({
                             ? `${formatBytes(selectedFile.size)} · showing first 128${NBSP}KB`
                             : formatBytes(selectedFile.size)}
                     </small>}
+                    {!selectedFile && loadingFile ? <small className="block text-xs"><Bar className="w-14" /></small> : null}
                   </div>
                   {selectedFile && !editing && (
                     <Button variant="ghost" size="icon" className="file-more shrink-0" onClick={() => setMore(true)}
@@ -836,7 +851,7 @@ export function FilesView({
                       </figcaption>
                     </figure>
                   ) : (
-                    <PageLoading label="Loading image…" />
+                    <Skeleton aria-hidden={undefined} role="img" aria-label="Loading image" className="h-64 w-full max-w-md rounded-xl" />
                   )}
                 </div>
               ) : selectedFile.binary || isDocument ? (
@@ -980,7 +995,7 @@ export function FilesView({
               )}
             </>
           ) : loadingFile ? (
-            <PageLoading label="Opening file…" className="m-auto" />
+            <DocumentSkeleton label="Opening file" />
           ) : fileError ? (
             <div className="m-auto grid max-h-full justify-items-center gap-3 overflow-y-auto p-4">
               <p role="alert" className="max-w-[34ch] wrap-anywhere text-center text-sm text-error-text">{fileError}</p>
@@ -989,18 +1004,6 @@ export function FilesView({
           ) : null}
         </div>
       </div>
-      {usagePct !== null && typeof used === "number" && typeof total === "number" && !mobileDetailOpen ? (
-        <div className="file-storage flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
-          <span>Storage</span>
-          <span className="inline-flex items-center gap-2">
-            <span className="w-20" aria-hidden="true"><span className="usage-track"><span style={{ width: `${usagePct}%` }} /></span></span>
-            <span>
-              {formatDiskQuota(used, total)}
-            </span>
-          </span>
-        </div>
-      ) : null}
-
       {discardAction ? (
         <WorkspaceActionDialog
           title="Discard file edits?"

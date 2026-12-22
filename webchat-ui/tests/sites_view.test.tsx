@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SiteRow, SitesView } from "../src/components/SitesView";
+import { forgetPages, useLastShown } from "../src/lib/refreshable";
 import type { SiteItem } from "../src/types";
 
 const source = readFileSync(new URL("../src/components/SitesView.tsx", import.meta.url), "utf8");
@@ -17,12 +18,15 @@ const row = (change: Partial<SiteItem> = {}, open = false) => renderToStaticMark
 describe("the hosted sites view", () => {
   test("while the list loads it says so, not an empty state", () => {
     const html = renderToStaticMarkup(<SitesView api={() => Promise.resolve(new Response())} />);
-    expect(html).toContain("Loading your sites…");
+    expect(html).toContain("Loading your sites");
     expect(html).not.toContain("No sites yet");
   });
 
   test("the new-site form asks for the folder, and stays closed until it is asked for", () => {
+    function Seen() { useLastShown("sites").keep({ items: [site] }); return null; }
+    renderToStaticMarkup(<Seen />);
     const html = renderToStaticMarkup(<SitesView api={() => Promise.resolve(new Response())} />);
+    forgetPages();
     expect(html).toMatch(/aria-label="New site"/);
     expect(html).not.toContain("<form");
     const form = source.slice(source.indexOf("{creating && <form"));

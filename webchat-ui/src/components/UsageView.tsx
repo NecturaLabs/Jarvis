@@ -5,12 +5,13 @@ import { ArrowDown, ArrowUp, Ellipsis, Pause, Play, RotateCcw } from "lucide-rea
 import { RowMenu } from "@/components/RowMenu";
 import { PersonAvatar } from "@/components/ui/person-avatar";
 import { keepUnits } from "@/lib/utils";
-import { PageLoading } from "@/components/ui/page-loading";
+import { ActionsSkeleton, SettingsRowsSkeleton, UsageSkeleton } from "@/components/ui/skeleton";
 import { TimeFormatContext } from "@/lib/sentTime";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";
 import { useRefreshable, useVisibleClock, useReloadOnReturn } from "@/lib/refreshable";
 import { call } from "@/lib/api";
+import { keepShape } from "@/lib/shape";
 import { seenWords } from "@/lib/devices";
 import {
   type AccountRow,
@@ -115,7 +116,7 @@ export function PersonalUsage() {
     <div className="grid gap-4">
       {limits.error && !limits.loading ? <LoadError text={limits.error} retrying={limits.loading} onRetry={() => void limits.reload()} /> : null}
       {limits.data ? <UsageBars usage={limits.data} now={now} />
-        : limits.error ? null : <PageLoading label="Loading your usage…" />}
+        : limits.error ? null : <SettingsRowsSkeleton label="Loading your usage" count={2} />}
       <p className="setting-about">The web chat and your computers share these limits.</p>
     </div>
   );
@@ -297,6 +298,8 @@ function AccountsSection({ actionHost }: Slot) {
   const now = useVisibleClock();
   useReloadOnReturn(() => { if (!busy) void reload(); });
 
+  const people = data?.accounts.length;
+  React.useEffect(() => { if (people !== undefined) keepShape({ rows: { usage: people } }); }, [people]);
   const [resetting, setResetting] = React.useState(false);
 
   return (
@@ -306,7 +309,7 @@ function AccountsSection({ actionHost }: Slot) {
           <Button size="sm" variant="secondary" disabled={busy} aria-haspopup="dialog" className="min-h-9 px-3" onClick={() => setResetting(true)}>
             Reset everyone
           </Button>
-        ) : null}
+        ) : data || error ? null : <ActionsSkeleton view="usage" />}
       </PageActions>
       {resetting ? <ResetDialog row={null} busy={busy} act={act} onClose={() => setResetting(false)} /> : null}
       {error ? <LoadError text={error} retrying={loading} onRetry={() => void reload()} /> : null}
@@ -322,7 +325,7 @@ function AccountsSection({ actionHost }: Slot) {
           </ul>
         </div>
         <p className="setting-about">T0 has no token limit. T1, T2 and T3 each allow more than the one before, unless you set them otherwise.</p>
-      </> : data ? (error ? null : <p className="text-sm text-muted-foreground">No accounts yet.</p>) : error ? null : <PageLoading page label="Loading usage…" />}
+      </> : data ? (error ? null : <p className="text-sm text-muted-foreground">No accounts yet.</p>) : error ? null : <UsageSkeleton />}
     </section>
   );
 }

@@ -556,7 +556,7 @@
 :root[data-motion="reduce"] .animate-notice-enter,
 :root[data-motion="reduce"] .dialog-overlay[data-state="open"],
 :root[data-motion="reduce"] .dialog-panel[data-state="open"],
-:root[data-motion="reduce"] :is(.skeleton-fade, .page-loading) {
+:root[data-motion="reduce"] .skeleton-fade {
   animation: none !important;
 }
 :root[data-motion="reduce"] .skeleton-block {
@@ -857,7 +857,7 @@ fieldset > legend, fieldset > label > span { text-align: left; unicode-bidi: pla
   from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: translateY(0); }
 }
-@keyframes skeleton-pulse { 50% { opacity: 0.45; } }
+@keyframes skeleton-sweep { from { background-position-x: 150vw; } to { background-position-x: -50vw; } }
 @keyframes skeleton-fade {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -867,7 +867,12 @@ fieldset > legend, fieldset > label > span { text-align: left; unicode-bidi: pla
   .shadow-field { box-shadow: var(--shadow-field); }
   .shadow-dialog { box-shadow: var(--shadow-dialog); }
   .shadow-float { box-shadow: var(--shadow-float); }
-  .skeleton-block { background: var(--hover); }
+  /* One soft sweep of light crosses every placeholder on the page together. */
+  .skeleton-block {
+    --sweep: color-mix(in srgb, var(--ink) 7%, transparent);
+    background: linear-gradient(100deg, var(--sweep) 35%, color-mix(in srgb, var(--ink) 13%, transparent) 50%, var(--sweep) 65%) 0 0 / 200vw 100% fixed;
+  }
+  .skeleton-line { display: inline-block; height: 0.75em; border-radius: 0.25rem; vertical-align: middle; }
   .code-fade-mask {
     mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
   }
@@ -889,10 +894,9 @@ fieldset > legend, fieldset > label > span { text-align: left; unicode-bidi: pla
   .animate-popover-enter { animation: popover-enter 140ms var(--ease) both; }
   .animate-notice-enter { animation: notice-enter 200ms var(--ease) both; }
   /* A short wait shows nothing at all. */
-  .page-loading:not([data-continues]) { animation: skeleton-fade 200ms ease-out 400ms both; }
   .list-refresh { transition: opacity 150ms ease-out; }
   .skeleton-fade { animation: skeleton-fade 200ms ease-out 120ms both; }
-  .skeleton-block { animation: skeleton-pulse 1.8s ease-in-out 12; }
+  .skeleton-block { animation: skeleton-sweep 1.8s linear var(--sweep-at, 0ms) 12; }
 }
 
 /* How much of the wake word is here. */
@@ -1620,10 +1624,6 @@ ol[aria-label="Messages"] {
 .draft-effort:active { background: var(--active); }
 .chat-dock:has(.composer-row[data-expanded]) .effort-trigger:not([aria-expanded="true"]) { display: none; }
 
-/* A first load: one quiet line, in the same place on every page. */
-.page-loading { display: flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 3.5rem; color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
-.page-loading > svg { width: 1rem; height: 1rem; flex: none; }
-.page-loading[data-page] { position: absolute; inset-inline: 0; inset-block-start: 38%; pointer-events: none; }
 /* What answered the search before this one stays, set back, until its own results come. */
 .list-refresh[data-old] { opacity: 0.55; transition-delay: 250ms; }
 
@@ -1631,12 +1631,11 @@ ol[aria-label="Messages"] {
 .folder-pane { container: folder / inline-size; }
 .file-browser { --file-actions: 3.25rem; padding: 0 1rem 1rem; }
 /* The folder reads in the same column as every page; with a file open beside it, both take the window. */
-.files-page:not([data-split]) :is(.file-browser, .file-path, .file-storage) { width: 100%; max-width: 54rem; margin-inline: auto; }
+.files-page:not([data-split]) :is(.file-browser, .file-path) { width: 100%; max-width: 54rem; margin-inline: auto; }
 .file-error { flex: none; margin: 0.875rem 0.875rem 0; }
 @media (min-width: 768px) { .files-page:not([data-split]) .file-error { width: calc(100% - 3rem); max-width: 51rem; margin-inline: auto; } }
 .file-path { padding: 0.25rem 0.5rem 0; }
-.file-storage { padding: 0.625rem 1rem; }
-@media (min-width: 768px) { .files-page:not([data-split]) :is(.file-browser, .file-storage) { padding-inline: 1.5rem; } .files-page:not([data-split]) .file-path { padding-inline: 1rem; } }
+@media (min-width: 768px) { .files-page:not([data-split]) .file-browser { padding-inline: 1.5rem; } .files-page:not([data-split]) .file-path { padding-inline: 1rem; } }
 .file-filter {
   position: sticky;
   top: 0;
@@ -2173,7 +2172,7 @@ fieldset > input.bg-transparent::placeholder { color: var(--muted); opacity: 1; 
 .site-row:first-child { padding-block-start: 0.25rem; }
 .site-row + .site-row { border-top: 1px solid var(--rule); }
 .site-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1.5rem; }
-.site-title { font-size: 1rem; font-weight: 600; line-height: 1.5rem; overflow-wrap: anywhere; }
+.site-title { text-align: left; font-size: 1rem; font-weight: 600; line-height: 1.5rem; overflow-wrap: anywhere; }
 .site-state { color: var(--muted); }
 .site-state[data-live] { color: var(--ok); }
 .site-link { display: block; overflow: hidden; padding-block: 0.125rem; color: var(--ink); font-size: 0.8125rem; line-height: 1.25rem; text-overflow: ellipsis; white-space: nowrap; text-decoration: underline; text-decoration-color: var(--control-border); text-underline-offset: 3px; }
