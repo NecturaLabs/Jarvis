@@ -47,8 +47,10 @@ class _Voice:
     """Speaks each word as a piece of its own, once the test lets that piece be made."""
 
     def __init__(self) -> None:
+        self.begun: list[str] = []
         self.made: list[str] = []
         self.gate = threading.Semaphore(0)
+        self.gates: dict[str, threading.Semaphore] = {}  # of the words with that first letter
         self.free = True  # pieces need no letting through
         self.loads: list[str] = []
         self.missing: set[str] = set()
@@ -56,8 +58,9 @@ class _Voice:
     def pieces(self, text: str, between: Callable[[], None]) -> Iterator[np.ndarray]:
         for word in text.split():
             between()
+            self.begun.append(word)
             if not self.free:
-                assert self.gate.acquire(timeout=10)
+                assert self.gates.get(word[0], self.gate).acquire(timeout=10)
             self.made.append(word)
             if word != "silence":
                 yield np.frombuffer(word.encode().ljust(64), dtype=np.int16)
@@ -134,6 +137,11 @@ def _speaking(client: SpeechClient, text: str) -> tuple[threading.Thread, list[s
     thread = threading.Thread(target=speak, daemon=True)
     thread.start()
     return thread, heard
+
+
+def _worked_on() -> int:
+    """Return how many requests the process is at."""
+    return sum(thread.name == "jarvis-speech-beat" for thread in threading.enumerate())
 
 
 # --- the protocol -------------------------------------------------------------------------------
@@ -421,15 +429,15 @@ def test_speech_nobody_waits_for_any_more_stops(path: Path, voice: _Voice) -> No
             pieces = client.spoken("one two three four", "a voice")
             voice.gate.release()
             next(pieces)
-            voice.gate.release()
             cast("Generator[object]", pieces).close()
         voice.gate.release(3)
         settle(0.1)
-    assert len(voice.made) <= 2
+    assert len(voice.made) <= 2  # the piece being made when it was left is the last
 
 
 def test_two_people_take_turns_and_the_voice_goes_first(path: Path, voice: _Voice) -> None:
     voice.free = False
+    voice.gates = {name: threading.Semaphore(0) for name in "abj"}
     with (
         serving(path),
         _client(path) as anna,
@@ -437,26 +445,26 @@ def test_two_people_take_turns_and_the_voice_goes_first(path: Path, voice: _Voic
         _client(path, "voice") as jarvis,
     ):
         first, _ = _speaking(anna, "a1 a2 a3")
-        settle(0.1)  # a1 is being made
+        assert wait_until(lambda: voice.begun == ["a1"])
         second, _ = _speaking(ben, "b1 b2")
-        settle(0.1)
-        voice.gate.release()
-        assert wait_until(lambda: voice.made == ["a1"])
-        settle(0.1)  # b1 is being made: they take turns
+        assert wait_until(lambda: _worked_on() == 2)
+        settle(0.1)  # ben waits his turn
+        voice.gates["a"].release()
+        assert wait_until(lambda: voice.begun == ["a1", "b1"])  # they take turns
         spoken, _ = _speaking(jarvis, "j1 j2")
-        settle(0.1)  # j1 is being made beside it
-        voice.gate.release(2)
-        assert wait_until(lambda: len(voice.made) == 3)
-        assert set(voice.made[1:]) == {"b1", "j1"}
+        assert wait_until(lambda: voice.begun == ["a1", "b1", "j1"])  # beside it, at once
+        voice.gates["b"].release()
+        assert wait_until(lambda: voice.made == ["a1", "b1"])
         settle(0.1)
-        voice.gate.release()
-        assert wait_until(lambda: len(voice.made) == 4)
-        assert voice.made[3] == "j2"  # nobody else begins a piece while Jarvis speaks
-        voice.gate.release(10)
+        assert voice.begun == ["a1", "b1", "j1"]  # nobody else begins a piece while Jarvis speaks
+        voice.gates["j"].release()
+        assert wait_until(lambda: voice.begun == ["a1", "b1", "j1", "j2"])
+        for gate in voice.gates.values():
+            gate.release(10)
         for thread in (first, second, spoken):
             thread.join(5)
             assert not thread.is_alive()
-    assert voice.made[4:] == ["a2", "b2", "a3"]
+    assert voice.made[2:] == ["j1", "j2", "a2", "b2", "a3"]
 
 
 def test_a_long_request_says_that_it_is_worked_on(
@@ -791,6 +799,27 @@ def test_the_voices_are_loaded_again_when_the_process_is_back(
                     client.load("second")
         assert voice.loads == ["first", "second", "first", "second"]
         assert back == [1, 4]
+
+
+def test_voices_lost_while_they_load_are_not_called_ready(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_module, "BACKOFF_S", (0.01, 0.05))
+    loads: list[str] = []
+    ready: list[int] = []
+    with _client(path) as client, serving(path) as first:
+
+        def load(_bank: object, _cfg: Config, setting: str, *_: object) -> None:
+            loads.append(setting)
+            if len(loads) == 1:
+                first.close()
+
+        monkeypatch.setattr("jarvis_host.speechproc.bank.VoiceBank.get", load)
+        client.keep(["a voice"], lambda: ready.append(len(loads)))
+        assert wait_until(lambda: not path.exists())
+        with serving(path):
+            assert wait_until(lambda: ready)
+    assert ready == [2]
 
 
 def test_a_voice_that_does_not_load_keeps_no_other_back(path: Path, voice: _Voice) -> None:

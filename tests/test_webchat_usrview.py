@@ -103,8 +103,11 @@ def test_jarvis_in_a_browser_chat_sees_the_same_programs(
     assert command.index("/usr") < at < command.index("/jarvis/src")
 
 
-def test_no_part_of_the_hosts_runtime_folder_is_in_a_browser_chat(tmp_path: Path) -> None:
+def test_no_part_of_the_hosts_runtime_folder_is_in_a_browser_chat(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     # The speech process's socket and Jarvis's own are there, open to every program of the user.
+    monkeypatch.setattr(sandbox, "view", tuple)  # it shows parts of /usr alone, and is slow to make
     command = sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace")
 
     runtime = wire.socket_path().parent

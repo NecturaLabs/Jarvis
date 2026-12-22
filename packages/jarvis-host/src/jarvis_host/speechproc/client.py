@@ -346,31 +346,35 @@ class SpeechClient:
         wait, longest = BACKOFF_S
         while not self._closed.is_set():
             try:
-                line = self._line(patient=False)
-            except OSError as exc:
+                self._hold()
+                wait = BACKOFF_S[0]
+            except SpeechProcessError as exc:
                 log.debug("waiting for the speech process: %s", exc)
                 self._closed.wait(wait)
                 wait = min(wait * 2, longest)
-                continue
-            wait = BACKOFF_S[0]
-            with contextlib.closing(line):
-                with self._guard:
-                    self._held = line
-                self._load_again()
-                for call in list(self._ready):
-                    call()
-                if not self._closed.is_set():
-                    with contextlib.suppress(OSError):
-                        line.receive()  # nothing comes: it ends when the process or `close` does
-            self.lost()
+
+    def _hold(self) -> None:
+        """Load the voices and stay until the process ends; without it a `SpeechProcessError`."""
+        # A new connection: a kept one may still be open to a process that is ending.
+        with contextlib.closing(self._connect()) as line:
+            with self._guard:
+                self._held = line
+            self._load_again()
+            for call in list(self._ready):
+                call()
+            if not self._closed.is_set():
+                with contextlib.suppress(OSError):
+                    line.receive()  # nothing comes until the process or `close` ends it
+        self.lost()
 
     def _load_again(self) -> None:
+        """Load the voices; without the process it is a `SpeechProcessError`."""
         with self._guard:
             wanted = list(self._voices)
         for voice, speed, language in wanted:
             try:
                 self.ask("load", _voice(voice, speed, language))
-            except OSError as exc:
+            except SpeechFailedError as exc:
                 log.warning("the speech process could not load the voice %s: %s", voice, exc)
 
     def spoken(  # ruff: ignore[too-many-parameters] - what to say and how
