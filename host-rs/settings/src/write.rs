@@ -1,7 +1,7 @@
 //! Changes some keys of a file and leaves the rest of it as the user wrote it.
 
 use serde_json::Value;
-use toml_edit::{Array, InlineTable, Item, Table, TableLike};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, TableLike};
 
 use crate::{
     Refused, check,
@@ -106,9 +106,25 @@ fn with(text: &str, path: &[&str], value: &Value) -> Result<String, Refused> {
         }
         None => {
             table.insert(key, Item::Value(new));
+            if sections.is_empty() {
+                set_apart(&mut file);
+            }
         }
     }
     Ok(file.to_string())
+}
+
+/// Puts an empty line before the first section, as there is one before each new section.
+fn set_apart(file: &mut DocumentMut) {
+    let mut items = file.as_table_mut().iter_mut();
+    let Some(first) = items.find_map(|(_, item)| item.as_table_mut()) else {
+        return;
+    };
+    let above = first.decor().prefix().and_then(|above| above.as_str());
+    let above = above.unwrap_or_default().to_owned();
+    if !above.starts_with('\n') {
+        first.decor_mut().set_prefix(format!("\n{above}"));
+    }
 }
 
 /// Takes the key at `path` out, with the comment behind it. Every other line stays as it is, the
@@ -225,10 +241,10 @@ fn with_schema(text: &str) -> String {
     } else {
         "\n"
     };
-    let gap = if below.is_empty() || below.starts_with('\n') {
-        ""
-    } else {
+    let gap = if below.starts_with(['[', '#']) {
         "\n"
+    } else {
+        ""
     };
     let version = migrate::newest();
     format!("{above}{line_end}schema_version = {version}\n{gap}{below}")

@@ -28,6 +28,10 @@ pub enum Mode {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Strata {
     pub mode: Role,
+    /// Where the server of another computer is.
+    pub url: String,
+    /// Who vouches for that server, if it is the user's own certificate.
+    pub tls_ca: String,
     pub listen: String,
     pub home: String,
     pub components_parent: String,
@@ -126,6 +130,29 @@ impl Strata {
         }
     }
 
+    /// The host in the address of the server on another computer.
+    pub fn far_host(&self) -> String {
+        let (_, rest) = self.url.split_once("://").unwrap_or_default();
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = match host.strip_prefix('[') {
+            Some(six) => six.split(']').next(),
+            None => host.split(':').next(),
+        };
+        host.unwrap_or_default().to_ascii_lowercase()
+    }
+
+    /// Where the server on another computer is asked.
+    pub fn far_address(&self) -> String {
+        let url = self.url.trim_end_matches('/');
+        let way = url
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split_once('/'));
+        match way {
+            Some((_, path)) if format!("/{path}").ends_with("/v1") => url.to_owned(),
+            _ => format!("{url}/v1"),
+        }
+    }
+
     /// The file with the key of the model server in this role.
     pub fn key_file(&self, place: &Place) -> String {
         let name = match self.mode {
@@ -140,4 +167,42 @@ impl Strata {
 fn section<T: for<'de> Deserialize<'de>>(values: &Map<String, Value>, name: &str) -> T {
     let section = T::deserialize(&values[name]);
     section.expect("the settings are checked against the contract that has these keys")
+}
+
+#[cfg(test)]
+mod tests {
+    use jarvis_settings::folders::Folders;
+
+    use super::*;
+
+    fn far(url: &str) -> Strata {
+        let folders = Folders {
+            home: "/h".into(),
+            config: "/h/c".into(),
+            state: "/h/s".into(),
+            data: "/h/d".into(),
+        };
+        let text =
+            format!("[strata]\nmode = \"remote\"\nurl = \"{url}\"\nallow_plain_http = true\n");
+        Strata::of(
+            &jarvis_settings::parse(&text, &folders).unwrap().values,
+            Mode::Normal,
+        )
+    }
+
+    #[test]
+    fn the_address_of_another_computer_is_taken_apart() {
+        for (url, host, address) in [
+            ("https://Model.test", "model.test", "https://Model.test/v1"),
+            ("http://10.0.0.1:80/", "10.0.0.1", "http://10.0.0.1:80/v1"),
+            ("http://[fd00::1]:80", "fd00::1", "http://[fd00::1]:80/v1"),
+            ("https://a.test/x/v1", "a.test", "https://a.test/x/v1"),
+        ] {
+            let strata = far(url);
+            assert_eq!(
+                (strata.far_host().as_str(), strata.far_address().as_str()),
+                (host, address)
+            );
+        }
+    }
 }

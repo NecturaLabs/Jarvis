@@ -9,12 +9,16 @@ use std::{
 };
 
 use rustix::{
-    fs::{CWD, FlockOperation, Mode as Rights, OFlags, flock, openat},
+    fs::{FlockOperation, flock},
     process::geteuid,
 };
 use serde_json::Value;
 
-use crate::{place::Place, strata::Mode};
+use crate::{
+    files::{lock_file, private_folder},
+    place::Place,
+    strata::Mode,
+};
 
 /// The version of `mode.json` this reads.
 const VERSION: u64 = 1;
@@ -90,11 +94,8 @@ pub fn nobody_answering(place: &Place) -> io::Result<Option<Held>> {
 }
 
 fn opened(place: &Place, name: &str) -> io::Result<File> {
-    jarvis_system::folder::make(Path::new(&place.state))?;
-    let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let path = format!("{}/{name}", place.state);
-    let file = openat(CWD, path, flags, Rights::from_raw_mode(0o600))?;
-    Ok(file.into())
+    private_folder(Path::new(&place.state))?;
+    lock_file(&format!("{}/{name}", place.state))
 }
 
 #[cfg(test)]

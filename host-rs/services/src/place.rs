@@ -43,7 +43,7 @@ pub struct Place {
     pub meminfo: PathBuf,
     /// Where the kernel says what each unit holds.
     pub cgroups: PathBuf,
-    folders: Folders,
+    pub(crate) folders: Folders,
 }
 
 impl Place {
@@ -80,6 +80,11 @@ impl Place {
     pub fn settings(&self) -> Result<Settings, Refused> {
         let read = jarvis_settings::load(Path::new(&self.settings_file()), &self.folders);
         read.map_err(|refused| Refused(refused.said))
+    }
+
+    /// The first profile's folder for what Jarvis keeps. The second one uses its Spotify login.
+    pub fn live_state(&self) -> String {
+        format!("{}/{APP}", self.state_home)
     }
 
     pub fn settings_file(&self) -> String {

@@ -18,8 +18,9 @@ use std::{fs, io, path::Path};
 use serde_json::{Map, Value};
 use toml_edit::{DocumentMut, TomlError};
 
+pub use address::{is_private_address, is_this_computer};
 use folders::Folders;
-pub use migrate::Migration;
+pub use migrate::{Migration, newest};
 
 /// The settings of a file, with the default of every key it does not name.
 #[derive(Debug)]
@@ -37,12 +38,18 @@ pub struct Refused {
     pub said: String,
     /// The keys that are wrong, if it is about keys.
     pub keys: Vec<String>,
+    /// What is wrong with each of them, without where it is.
+    pub reasons: Vec<String>,
 }
 
 impl Refused {
     fn of_file(said: String) -> Self {
-        let keys = Vec::new();
-        Self { said, keys }
+        let (keys, reasons) = (Vec::new(), Vec::new());
+        Self {
+            said,
+            keys,
+            reasons,
+        }
     }
 }
 
@@ -79,6 +86,7 @@ pub fn parse(text: &str, folders: &Folders) -> Result<Settings, Refused> {
     let mut values = read.map_err(|problems| Refused {
         said: problems.to_string(),
         keys: problems.keys().map(str::to_owned).collect(),
+        reasons: problems.reasons().map(str::to_owned).collect(),
     })?;
     drop_derived_address(&mut values);
     Ok(Settings { values, migration })

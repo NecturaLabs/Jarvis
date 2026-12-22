@@ -125,6 +125,10 @@ of `systemctl`.
 | `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
 | `services/src/memory.rs`, `mode.rs` | Whether the model fits in the free memory; the mode and the locks it shares with Python |
 | `services/src/files.rs` | Files written whole, and private ones |
+| `services/src/saving.rs` | Saves settings under the lock Python takes, too |
+| `services/src/keys.rs`, `terminal.rs` | The model server's key, and how one is typed without being shown |
+| `services/src/workspace.rs` | Makes Jarvis's folder among the user's files, or says why it cannot be used |
+| `services/src/record.rs` | The record of what an install made, for `uninstall` |
 | `services/src/python.rs` | Numbers and errors as Python writes them |
 | `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |
 

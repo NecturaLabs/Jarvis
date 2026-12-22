@@ -31,6 +31,7 @@ from jarvis.posixutil import (
     flock_shared,
     flock_unlock,
 )
+from jarvis.secretfile import private_folder
 from jarvis.statefile import StateFile
 from jarvis_host import services
 from jarvis_host.choices import MODES, Mode
@@ -303,7 +304,7 @@ def _answering_file() -> Path:
 
 
 def _open_lock(path: Path) -> int:
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_folder(path.parent)
     return os.open(path, os.O_RDWR | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
 
 

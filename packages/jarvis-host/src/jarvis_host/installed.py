@@ -13,6 +13,7 @@ from typing import cast
 
 from jarvis import paths
 from jarvis.secretfile import read_private, write_private_json
+from jarvis_host.services import said
 
 VERSION = 1
 
@@ -55,8 +56,7 @@ def _path(value: object, key: str) -> Path | None:
     if not value:
         return None
     if not isinstance(value, str) or not Path(value).is_absolute():
-        msg = f"{record_file()}: {key} must be an absolute path"
-        raise RecordError(msg)
+        raise RecordError(said("record_path", path=record_file(), key=key))
     return Path(value)
 
 
@@ -64,8 +64,7 @@ def _texts(value: object, key: str) -> list[str]:
     if not isinstance(value, list) or not all(
         isinstance(v, str) for v in cast("list[object]", value)
     ):
-        msg = f"{record_file()}: {key} must be a list of names"
-        raise RecordError(msg)
+        raise RecordError(said("record_names", path=record_file(), key=key))
     return cast("list[str]", value)
 
 
@@ -79,19 +78,16 @@ def read() -> Installed | None:
     try:
         text = read_private(record_file())
     except OSError as exc:
-        msg = f"cannot read the install record: {exc}"
-        raise RecordError(msg) from exc
+        raise RecordError(said("record_unread", why=exc)) from exc
     if text is None:
         return None
     try:
         loaded: object = json.loads(text)
     except ValueError as exc:
-        msg = f"{record_file()} is not JSON: {exc}"
-        raise RecordError(msg) from exc
+        raise RecordError(said("record_no_json", path=record_file(), why=exc)) from exc
     data = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
     if data.get("version") != VERSION:
-        msg = f"{record_file()} is not an install record of version {VERSION}"
-        raise RecordError(msg)
+        raise RecordError(said("record_version", path=record_file(), version=VERSION))
     folders = [_path(f, "folders") for f in _texts(data.get("folders", []), "folders")]
     return Installed(
         units=tuple(_texts(data.get("units", []), "units")),

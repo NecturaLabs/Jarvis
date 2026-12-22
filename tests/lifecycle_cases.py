@@ -32,7 +32,7 @@ COMMANDS = {
 }
 
 
-def _fake_systemctl(home: Path, patch: pytest.MonkeyPatch) -> None:
+def fake_systemctl(home: Path, patch: pytest.MonkeyPatch) -> None:
     """Have the script answer each call of `systemctl`; a call of anything else fails the test."""
     script = Path(shutil.copy(STAND_IN, home / "bin/stand_in.sh"))
     real = subprocess.run
@@ -78,7 +78,7 @@ def answer(
         services_cases.write(home, f"units/{unit}", f"{state}\n")
     services_cases.write(home, "units/", "")
     services_cases.write(home, "bin/", "")
-    _fake_systemctl(home, patch)
+    fake_systemctl(home, patch)
     free = case.get("free_kib", 64 << 20)
     services_cases.write(home, "meminfo", f"MemTotal: 1 kB\nMemAvailable: {free} kB\n")
     user = f"user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"

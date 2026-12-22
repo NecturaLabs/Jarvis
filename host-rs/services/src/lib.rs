@@ -7,6 +7,7 @@
 mod contract;
 mod engine;
 pub mod files;
+pub mod keys;
 pub mod lifecycle;
 pub mod loading;
 pub mod memory;
@@ -14,10 +15,14 @@ pub mod mode;
 mod place;
 mod profile;
 mod python;
+pub mod record;
 mod runconfig;
+pub mod saving;
 mod strata;
 pub mod systemd;
+pub mod terminal;
 pub mod units;
+pub mod workspace;
 
 use std::fmt;
 
