@@ -21,6 +21,7 @@ def checkout(tmp_path: Path) -> Path:
         "Cargo.toml",
         "program/a",
         "tools/src/lib.rs",
+        "tools-spotify/a",
         "tools-web/a",
         "engine/a",
         "web/a",

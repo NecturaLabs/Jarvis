@@ -195,7 +195,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `AcpServer._threads_lock` | The list of request threads `close` joins. |
 | `AcpServer._push_ready` (`Condition`) | The queue of announcements to push and the push thread. |
 | `AcpServer._feed_lock` | The announcement feed being read. |
-| `TokenStore._lock` (`spotify/auth.py`) | This process's refresh and save of the Spotify login. |
+| `TokenStore._lock` (`spotify/auth.py`) | This process's refresh and save of the Spotify login. Other processes, `jarvis-tools` too, are kept out by a lock on `<token file>.lock`. |
 | `Found.lock` (`web/ops.py`) | What the look-ups remember: addresses, pages, posts and pictures. |
 | `WebOps._finding_home` | Looking up the home place once. |
 | `OpenMeteo._lock`, `Searxng._lock`, `PageReader._lock` (`web/`) | Making the one HTTP client. |
@@ -325,9 +325,10 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the units and the config that become systemd lines: `services.py`, `config.py`;
 - the system prompt: `prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
-  `web/browserops.py`, the program that can take their place at the network, `host-rs/tools-web/` and
-  `host-rs/tools/` with `toolprogram.py`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and
-  downloads, `media/`;
+  `web/browserops.py`, and downloads, `media/`;
+- the Rust program `jarvis-tools`, which can make the web tools' requests and run the Spotify operations:
+  `host-rs/tools-web/`, `host-rs/tools-spotify/` and `host-rs/tools/` with `toolprogram.py`; which build of it may run,
+  `hostprogram.py` and `host-rs/program/`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
 - pictures: `pictures.py`, decoding picture bytes anyone may have made, and `chat/clipboard.py`,
   which starts `wl-paste`.

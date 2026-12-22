@@ -10,12 +10,15 @@ use std::{
     sync::Arc,
 };
 
+use jarvis_tools_spotify::world::{Computer, World};
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
     net::TcpStream,
 };
 
+/// Where the server listens. With a clock, time and chance are the server's to answer as well.
+#[derive(Clone, Copy)]
 struct Relay(u16);
 
 impl Relay {
@@ -60,11 +63,51 @@ impl Wire for Relay {
     }
 }
 
+impl Relay {
+    /// A clock that does not answer has the program fail inside, which the test then sees.
+    #[expect(clippy::expect_used, reason = "this is a test's own program")]
+    async fn told(&self, line: String) -> String {
+        self.ask(line).await.expect("the test's clock").1
+    }
+
+    #[expect(clippy::expect_used, reason = "this is a test's own program")]
+    async fn seconds(&self, line: &str) -> f64 {
+        let said = self.told(line.to_owned()).await;
+        said.parse().expect("a number of seconds")
+    }
+}
+
+impl World for Relay {
+    fn now(&self) -> Later<'_, f64> {
+        Box::pin(self.seconds("now"))
+    }
+
+    fn wall(&self) -> Later<'_, f64> {
+        Box::pin(self.seconds("wall"))
+    }
+
+    fn sleep(&self, seconds: f64) -> Later<'_, ()> {
+        Box::pin(async move { drop(self.told(format!("sleep {seconds}")).await) })
+    }
+
+    fn sample(&self, below: usize, count: usize) -> Later<'_, Vec<usize>> {
+        Box::pin(async move {
+            let drawn = self.told(format!("sample {below} {count}")).await;
+            drawn.split(' ').filter_map(|at| at.parse().ok()).collect()
+        })
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [port, networks] = &args[..] else {
-        anyhow::bail!("a port and a folder");
+    let [port, networks, clock] = &args[..] else {
+        anyhow::bail!("a port, a folder and whose clock");
     };
     let relay = Relay(port.parse()?);
-    jarvis_tools::serve(networks, |_| Ok(Arc::new(relay)))
+    let world: Arc<dyn World> = if clock == "test" {
+        Arc::new(relay)
+    } else {
+        Arc::new(Computer::default())
+    };
+    jarvis_tools::serve(networks, world, |_| Ok(Arc::new(relay)))
 }

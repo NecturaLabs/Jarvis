@@ -317,7 +317,9 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
     first = tmp_path / "first"
     second = tmp_path / "second"
     paths: list[Path] = []
-    monkeypatch.setattr(profile, "save_callback", lambda _client, path, *_args: paths.append(path))
+    monkeypatch.setattr(
+        profile, "save_callback", lambda _tools, _client, path, **_: paths.append(path)
+    )
     callback = "https://jarvis.example/spotify/callback"
     _, stolen = link.begin(first, callback, "session-one")
     with pytest.raises(AuthError):
