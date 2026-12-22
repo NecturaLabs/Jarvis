@@ -10,7 +10,8 @@ import os
 import socket
 import subprocess
 import threading
-from datetime import datetime, timedelta
+import time
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -242,6 +243,32 @@ def test_the_log_files_are_read_and_shown_as_python_does(
 
     assert json.loads(told)["count"] == count
     assert _same(environment, capsys, "logs", *words, JARVIS_AGENT_FORMAT=" On ").stdout == told
+
+
+def test_the_days_of_the_log_folders_are_the_users_own(
+    environment: Path,
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Counted in UTC, the first day would be the next one and its folder left out."""
+    now = datetime.now(UTC)
+    hours = (now.hour - 6) % 24 or 24
+    at = (now - timedelta(hours=hours) + timedelta(minutes=5)).astimezone(
+        timezone(timedelta(hours=-12))
+    )
+    folder = state / "logs" / str(at.date())
+    folder.mkdir(parents=True)
+    line = json.dumps({"ts": at.isoformat(), "level": "INFO", "msg": "early"})
+    (folder / "run-1.jsonl").write_text(f"{line}\n", encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setenv("TZ", "Etc/GMT+12")
+        time.tzset()
+        try:
+            assert "early" in _same(environment, capsys, "logs", "--since", f"{hours}h").stdout
+        finally:
+            patch.undo()
+            time.tzset()
 
 
 @pytest.mark.parametrize(
