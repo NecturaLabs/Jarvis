@@ -2,7 +2,7 @@
 //! with, who may sign in for that alone. What they read counts for its owner.
 
 use http::StatusCode;
-use jarvis_contracts::artifacts::{LARGEST, kind};
+use jarvis_contracts::artifacts::LARGEST;
 use serde_json::{Value, json};
 
 use super::{
@@ -81,7 +81,7 @@ impl Api {
         Ok(shows.then_some(share))
     }
 
-    /// Whether the file of `share` surely is what was approved, without reading it.
+    /// Whether the file of `share` surely is what was approved, by its time alone.
     fn is_as_approved(&self, share: &Share) -> anyhow::Result<bool> {
         if !self.has_workspaces()? {
             return Ok(false);
@@ -93,12 +93,14 @@ impl Api {
         Ok(changed.is_ok_and(|changed| share.is_since(changed)))
     }
 
-    /// The text of an artifact that the visitor may see. Its bytes count as its owner's download.
+    /// What an artifact is that the visitor may see, and its text. Its bytes count as its owner's
+    /// download, but not `for_frame`: then those of its document count.
     pub(super) fn seen(
         &self,
         asked: &Asked<'_>,
         share: &Share,
-    ) -> Result<Result<String, Said>, Halt> {
+        for_frame: bool,
+    ) -> Result<Result<(&'static str, String), Said>, Halt> {
         if !self.has_workspaces()? {
             return Ok(Err(no(UNAVAILABLE)));
         }
@@ -113,10 +115,17 @@ impl Api {
             return Ok(Err(no(NOT_FOUND)));
         }
         let bytes = i64::try_from(content.len()).unwrap_or(i64::MAX);
+        let Ok(content) = String::from_utf8(content) else {
+            return Ok(Err(no((415, text("no_text")))));
+        };
+        let (kind, content) = self.as_shown(&root, &share.path, content)?;
+        if for_frame && kind == "html" {
+            return Ok(Ok((kind, content)));
+        }
         if let Some(refused) = self.meter(asked, &share.profile, Way::Down, bytes, true)? {
             return Ok(Err(refused));
         }
-        Ok(String::from_utf8(content).map_err(|_| no((415, text("no_text")))))
+        Ok(Ok((kind, content)))
     }
 
     pub(super) fn is_open(&self, share: &Share, (user, viewer): &Visitor) -> anyhow::Result<bool> {
@@ -152,16 +161,12 @@ impl Api {
             let gate = pages::gate(&share, google, discord, visitor.1.as_ref());
             return Ok(page(StatusCode::FORBIDDEN, gate));
         }
-        let kind = kind(&share.path);
-        let is_framed = kind == "html";
-        let content = if is_framed && self.is_as_approved(&share)? {
-            String::new() // it is read for its frame
-        } else {
-            match self.seen(asked, &share)? {
-                Ok(content) => content,
-                Err(refused) => return Ok(plainly(refused)),
-            }
+        let for_frame = self.is_as_approved(&share)?;
+        let (kind, content) = match self.seen(asked, &share, for_frame)? {
+            Ok(found) => found,
+            Err(refused) => return Ok(plainly(refused)),
         };
+        let is_framed = kind == "html";
         let viewer = visitor.1.filter(|_| visitor.0.is_none());
         let mut said = page(
             StatusCode::OK,
@@ -196,15 +201,15 @@ impl Api {
             });
             return Ok(shown(asked, Said::json(StatusCode::FORBIDDEN, &sign_in)));
         }
-        let content = match self.seen(asked, &share)? {
-            Ok(content) => content,
+        let (kind, content) = match self.seen(asked, &share, false)? {
+            Ok(found) => found,
             Err(refused) => return Ok(shown(asked, refused)),
         };
         let artifact = json!({
             "id": share.id,
             "title": share.name(),
             "path": share.path,
-            "kind": kind(&share.path),
+            "kind": kind,
             "content": content,
             "read_only": true,
         });

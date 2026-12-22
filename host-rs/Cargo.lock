@@ -1039,6 +1039,7 @@ dependencies = [
  "hyper-util",
  "jarvis-contracts",
  "jarvis-program",
+ "jarvis-reports",
  "jarvis-secrets",
  "quinn",
  "regex-lite",

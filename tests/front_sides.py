@@ -17,10 +17,13 @@ from typing import TYPE_CHECKING, Any, override
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import pytest
+import rust_reports
 from front_program import program
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
+from jarvis_host.webchat import artifact_api
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.front import FrontServer
@@ -31,8 +34,6 @@ from jarvis_host.webchat.usage import Spent, UsageStore
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
-
-    import pytest
 
 type Line = tuple[tuple[str, object], ...]
 SITE = "https://chat.example.test"
@@ -207,7 +208,9 @@ def serving(root: Path, *, rust: bool, model: StrataModel | None = None) -> Gene
     _seed(side)
     running = FrontServer(program(), backend, [backend.socket]) if rust else backend
     side.front = running if isinstance(running, FrontServer) else None
-    with running:
+    reports = rust_reports.reports()
+    with running, pytest.MonkeyPatch.context() as patched:
+        patched.setattr(artifact_api, "builder", lambda: reports)
         thread = threading.Thread(target=running.serve_forever, daemon=True)
         thread.start()
         try:

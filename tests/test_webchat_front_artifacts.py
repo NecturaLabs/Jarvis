@@ -9,7 +9,7 @@ from contextlib import closing
 from typing import TYPE_CHECKING
 
 import pytest
-from front_files import alike_on_both, files_of, lend, words
+from front_files import alike_on_both, count_as_older, files_of, lend, words
 from front_program import needs_program
 from front_sides import (
     Side,
@@ -62,6 +62,7 @@ def sides(tmp_path: Path) -> Generator[tuple[Side, Side]]:
         for side, name in zip(servers, ("python files", "rust files"), strict=True):
             lend(side, tmp_path / name)
             _seed(files_of(side))
+            count_as_older(side.site.artifact_store())
         yield servers
 
 
@@ -152,6 +153,7 @@ STEPS: list[tuple[str, Step]] = [
     ("create as 3", _change("create", _new("As 3", version=3))),
     ("create with a revision", _change("create", _new("Revised", revision=STALE))),
     ("create code", _change("create", _new("A b", kind="code", language=" Python "))),
+    ("create a page as code", _change("create", _new("Own", kind="code", language="html"))),
     ("create in that folder", _change("create", _new("A b", category="html"))),
     ("create of accents", _change("create", _new("  Été à Zürich 世界  "))),
     ("create of marks", _change("create", _new("???"))),
@@ -410,7 +412,7 @@ def test_both_servers_log_the_same_of_artifacts(
                     words(side, step)
                 side.send(get("/api/me", extra=f"Jarvis-Request: {page}\r\n")(side))
                 assert wait_until(lambda: page in caplog.text)
-                for private in ("launch", "Launch", "a@example", "report"):
+                for private in ("launch", "Launch", "a@example", "report.md"):
                     assert private not in caplog.text
                 assert [line for line in told(caplog) if line["request"] == page]
                 said.append(alike_lines(side, caplog))

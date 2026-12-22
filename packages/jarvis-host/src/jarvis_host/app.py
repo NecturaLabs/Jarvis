@@ -1016,7 +1016,9 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             [
                 todo_operation(todos or TodoList()),
                 *ArtifactOps.operations_for(
-                    files_boundary(config).workspace, BuiltReports.of(config.tools)
+                    files_boundary(config).workspace,
+                    BuiltReports.of(config.tools),
+                    limits.tool_text_chars,
                 ),
             ]
             if channel == "chat"

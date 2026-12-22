@@ -81,6 +81,7 @@
     "provider": "Use google or discord as the share provider.",
     "not_found": "Artifact not found.",
     "no_text": "This artifact cannot be previewed.",
+    "unbuilt": "This page cannot be shown right now. Try again later.",
     "sign_in": "Sign in to view this artifact."
   },
   "run": {

@@ -11,9 +11,11 @@ from jarvis.artifacts import BUILT, NOT_BUILT, PAGE_REFUSED, UNSEEN, ArtifactOps
 from jarvis.operations import (
     ArgumentError,
     OperationError,
+    OperationNudgeError,
     OperationRefusedError,
     Registry,
     Result,
+    inert,
     request_scope,
     validate_args,
 )
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
     type Use = Callable[..., Result]
 
 PATH = "artifacts/research/two-databases.html"
+ROOM = 5000  # characters of a result that the model gets here
 REPORT: dict[str, Any] = {
     "title": "Two databases",
     "category": "research",
@@ -71,7 +74,10 @@ def _bound(ops: Registry | dict[str, Any]) -> Use:
         assert op
         args = validate_args(op, given)
         with request_scope(foreign=False, words="Write a report and change it."):
-            return op.run(op.prepare(args) if op.prepare else args)
+            result = op.run(op.prepare(args) if op.prepare else args)
+        if result.delivered:
+            result.delivered(inert(result.text[:ROOM]))  # as the agent or the engine cuts it
+        return result
 
     return use
 
@@ -138,6 +144,65 @@ def test_a_report_is_changed_only_as_it_was_shown(tmp_path: Path) -> None:
         use("artifact_update", path=PATH, status="x")
     assert _shown(use)["status"] == "Another chat's"
     use("artifact_update", path=PATH, status="x")
+
+
+def _long(use: Use) -> list[dict[str, str]]:
+    names = ("One", "Two", "Three")
+    sections = [
+        {"name": name, "icon": "findings", "content": (f"Words of {name}. " * 400).strip()}
+        for name in names
+    ]
+    use("artifact_create", **{**REPORT, "sections": sections})
+    return sections
+
+
+@pytest.mark.parametrize("web", [False, True])
+def test_a_long_report_is_changed_only_where_the_model_had_all_of_it(
+    tmp_path: Path, *, web: bool
+) -> None:
+    def again() -> Use:  # a later turn, which has seen nothing
+        ops = Registry(artifact_ops(tmp_path, ROOM))
+        return _bound(_turn(tmp_path).registry(ops) if web else ops)
+
+    sections = _long(again())
+    use = again()
+    listed = use("artifact_list", path=PATH)
+    frame = json.loads(listed.text)
+    assert "Words of" not in listed.text
+    assert "section and part" in listed.note
+    assert [one["name"] for one in frame["sections"]] == ["One", "Two", "Three"]
+    assert frame["facts"] == REPORT["facts"]
+    use("artifact_update", path=PATH, status="x")  # that it was shown
+    change = [{"name": "Two", "content": "Short."}]
+    for part in (1, 2):
+        with pytest.raises(OperationNudgeError, match="the whole section"):
+            use("artifact_update", path=PATH, sections=change)
+        shown = use("artifact_list", path=PATH, section="Two", part=part)
+        assert shown.text == sections[1]["content"][4800 * (part - 1) : 4800 * part]
+        assert shown.note == f"Part {part} of 2."
+    with pytest.raises(OperationNudgeError):
+        use("artifact_update", path=PATH, sections=[*change, {"name": "Three", "content": ""}])
+    use("artifact_update", path=PATH, sections=change)
+    use("artifact_update", path=PATH, sections=[{"name": "Two", "content": "Shorter."}])
+    for wrong in ({"section": "Four"}, {"section": "One", "part": 9}):
+        with pytest.raises(OperationError):
+            use("artifact_list", path=PATH, **wrong)
+
+
+def test_a_long_artifact_is_deleted_once_the_model_had_all_of_it(tmp_path: Path) -> None:
+    _long(_bound(Registry(artifact_ops(tmp_path))))
+    note = "artifacts/notes/long.md"
+    (tmp_path / note).parent.mkdir(parents=True)
+    (tmp_path / note).write_text("A line.\n" * 1000)
+    use = _bound(_turn(tmp_path).registry(Registry(artifact_ops(tmp_path, ROOM))))
+    parts = [{"section": name, "part": part} for name in ("One", "Two", "Three") for part in (1, 2)]
+    for path, shown in ((PATH, [{}, *parts]), (note, [{"part": 1}, {"part": 2}])):
+        for one in shown:
+            with pytest.raises(OperationRefusedError):
+                use("artifact_delete", path=path)
+            use("artifact_list", path=path, **one)
+        use("artifact_delete", path=path)
+        assert not (tmp_path / path).exists()
 
 
 def test_a_page_that_changed_while_its_change_was_made_stays(tmp_path: Path) -> None:

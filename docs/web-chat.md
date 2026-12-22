@@ -280,8 +280,11 @@ the underlying category folders. Previews and edits in Artifacts support the ful
 doesn’t change access. Check the file name and path before confirming deletion.
 Shared Markdown pages display headings, flat lists, pipe tables and fenced code.
 The read-only viewer supports a smaller set of formats than the editor preview.
-An HTML artifact is shown in a frame, loaded from an address of its own (`/a/<id>/document`, in Files
-`/api/artifact/preview`). Only the script of Jarvis's own reports runs there, never one the document brings.
+A report or plan that Jarvis built is shown in a frame, as is an HTML artifact from before Jarvis built them. Any
+other HTML among the artifacts is shown as its text, and so is a page that you edit by hand. What others get of a
+report is only what its page shows. The frame is loaded from an address of its own (`/a/<id>/document`, in Files
+`/api/artifact/preview`). Without `jarvis-tools` the Python server shows no
+HTML artifact. Only the script of Jarvis's own reports runs there, never one the document brings.
 Styles and pictures must be inside the document, and links to other sites open in a new tab when
 they have `target="_blank"`. Frames, `<link>` and refreshes in the document are left out.
 A page that needs scripts of its own is a hosted site.

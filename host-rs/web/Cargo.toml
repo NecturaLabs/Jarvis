@@ -26,6 +26,7 @@ hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-program = { path = "../program" }
+jarvis-reports = { path = "../reports" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 regex-lite = "=0.1.9"

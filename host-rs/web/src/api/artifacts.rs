@@ -20,7 +20,9 @@ use crate::{
     store::{
         access::Identity,
         artifacts::{Mode, Share, Sharing},
-        hex, sha256,
+        hex,
+        inside::Inside,
+        sha256,
     },
     words::{Patterns, strip},
     workspace::{self, Wrong, change, download},
@@ -36,13 +38,6 @@ pub(super) const fn text(name: &str) -> &'static str {
 /// A refusal of what was asked.
 fn bad(name: &str) -> Said {
     no((400, text(name)))
-}
-
-/// A file and what it is as an artifact.
-fn with_share(mut file: Map<String, Value>, path: &str, share: &Share) -> Map<String, Value> {
-    file.insert("kind".to_owned(), kind(path).into());
-    file.insert("share".to_owned(), share.entry());
-    file
 }
 
 /// The person an entry of a list names, as it is kept, or what is wrong with it.
@@ -74,6 +69,52 @@ fn maybe<'a>(asked: &'a Asked<'_>, name: &str) -> Result<Option<&'a str>, ()> {
 }
 
 impl Api {
+    /// What an artifact is and what is sent of it, for the `text` just read there: only a page that
+    /// our code builds is one, and it is built anew. So nothing in the file is trusted, and what the
+    /// page was made from stays with its owner. Any other HTML is code, unless it is from before.
+    pub(super) fn as_shown(
+        &self,
+        root: &Inside,
+        path: &str,
+        text: String,
+    ) -> anyhow::Result<(&'static str, String)> {
+        let kind = kind(path);
+        if kind != "html" {
+            return Ok((kind, text));
+        }
+        if let Ok(page) = jarvis_reports::shown(&text) {
+            return Ok((kind, page));
+        }
+        // Its time is taken after its text: a file put there in between is later, never earlier.
+        let since = self.artifacts.since()?;
+        let is_earlier = download::changed(root, path).is_ok_and(|changed| changed < since);
+        Ok((if is_earlier { kind } else { "code" }, text))
+    }
+
+    fn kind(&self, root: &Inside, path: &str) -> anyhow::Result<&'static str> {
+        let kind = kind(path);
+        if kind != "html" {
+            return Ok(kind);
+        }
+        let text = download::whole(root, path, LARGEST, None).map(String::from_utf8);
+        let Ok(Ok(text)) = text else {
+            return Ok("code");
+        };
+        Ok(self.as_shown(root, path, text)?.0)
+    }
+
+    /// A file and what it is as an artifact. It never fails: what was done to the file is done.
+    fn with_share(&self, mut file: Map<String, Value>, share: &Share) -> Map<String, Value> {
+        let found = match self.workspace(&share.profile, false) {
+            Ok((Access::Folder(root, _), _)) => self.kind(&root, &share.path).ok(),
+            _ => None,
+        };
+        let kind = found.unwrap_or_else(|| kind(&share.path));
+        file.insert("kind".to_owned(), kind.into());
+        file.insert("share".to_owned(), share.entry());
+        file
+    }
+
     /// The artifacts in each folder for them, with how they are shared.
     pub(super) fn artifacts(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
         if !self.has_workspaces()? {
@@ -106,17 +147,17 @@ impl Api {
             .iter()
             .zip(&shares)
             .map(|((category, entry), share)| {
-                json!({
+                Ok(json!({
                     "path": entry["path"],
                     "category": category,
                     "name": entry["name"],
-                    "kind": kind(&share.path),
+                    "kind": self.kind(&root, &share.path)?,
                     "size": entry["size"],
                     "mtime": entry["mtime"],
                     "share": share.entry(),
-                })
+                }))
             })
-            .collect();
+            .collect::<anyhow::Result<_>>()?;
         Ok(Said::json(StatusCode::OK, &json!({"artifacts": artifacts})))
     }
 
@@ -138,7 +179,7 @@ impl Api {
         let shares = shares.after_change()?; // what was read is counted
         let read = shares
             .first()
-            .map(|share| with_share(read, path, share))
+            .map(|share| self.with_share(read, share))
             .unwrap_or_default();
         Ok(Said::json(StatusCode::OK, &read.into()))
     }
@@ -182,7 +223,7 @@ impl Api {
         let done = match done {
             Ok(file) => {
                 let share = self.artifacts.renew(&user.profile, &path, title);
-                Ok(with_share(file, &path, &share.after_change()?))
+                Ok(self.with_share(file, &share.after_change()?))
             }
             Err(refused) => Err(refused),
         };
@@ -214,7 +255,7 @@ impl Api {
                     digest: "",
                 };
                 let share = self.artifacts.share(&user.profile, path, &private);
-                Ok(with_share(file, path, &share.after_change()?))
+                Ok(self.with_share(file, &share.after_change()?))
             }
             Err(refused) => Err(refused),
         };

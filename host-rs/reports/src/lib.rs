@@ -1,8 +1,8 @@
 //! Reports and plans: the model gives the facts and Markdown, and this library writes the page.
 //!
 //! Script, style and frame are always the ones here, so nothing of the model's can add to them. A page
-//! carries what it was made from in a comment, which `read` finds and `update` changes. A shared page
-//! is public, so that comment holds nothing the page does not show.
+//! carries what it was made from in a comment, which `read` finds and `update` changes. Others only get
+//! what `shown` writes: the page built anew, without that comment.
 
 mod chart;
 mod code;
@@ -25,7 +25,12 @@ const LARGEST_PAGE: usize = LIMITS.at("artifact").at("bytes").whole();
 const ICONS: [&str; 12] = CHOICES.at("section_icon").names();
 const COMMENT: &str = "\n<!-- jarvis-report ";
 const COMMENT_END: &str = " -->\n";
-const TOOLS: [&str; 3] = ["report_create", "report_read", "report_update"];
+const TOOLS: [&str; 4] = [
+    "report_create",
+    "report_read",
+    "report_show",
+    "report_update",
+];
 
 /// Why there is no page, in a sentence for the model.
 #[derive(Debug, PartialEq, Eq)]
@@ -148,6 +153,13 @@ pub fn read(page: &str) -> Result<Report> {
     serde_json::from_str(source).map_err(|_| not_ours())
 }
 
+/// The page as others get it, built anew from what `page` was made from and without that. So nothing in
+/// the file itself is trusted, and nothing leaves that the page does not show.
+pub fn shown(page: &str) -> Result<String> {
+    let report = read(page).and_then(checked);
+    page::written(&report.map_err(|_| Wrong::new(NOT_BUILT))?)
+}
+
 /// Writes a page of `create` again with `changes` in it.
 pub fn update(page: &str, changes: Changes) -> Result<String> {
     let mut report = read(page)?;
@@ -222,6 +234,8 @@ pub fn call(name: &str, args: Value) -> Option<Value> {
         "report_read" => form::<Read>(args)
             .and_then(|args| read(&args.page))
             .map(|report| json!({"report": report})),
+        // A page of somebody else is an answer here, not a failure.
+        "report_show" => form::<Read>(args).map(|args| json!({"page": shown(&args.page).ok()})),
         "report_update" => form::<Update>(args)
             .and_then(|args| update(&args.page, form(args.changes)?))
             .map(|page| json!({"page": page})),

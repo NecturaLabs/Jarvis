@@ -198,7 +198,8 @@ fn assert_all_is_shown(page: &str, of: &str) {
         shown.push_str(after);
     }
     let words = |text: &str| -> HashSet<String> {
-        text.split(|c: char| !c.is_alphanumeric())
+        text.replace('\u{202e}', "") // nobody sees it, so no page has it
+            .split(|c: char| !c.is_alphanumeric())
             .map(str::to_owned)
             .collect()
     };
@@ -706,4 +707,53 @@ fn the_tool_program_calls_it_by_name() {
         "The fields of the report do not have the form of the tool."
     );
     assert_eq!(call("report_delete", json!({})), None);
+}
+
+/// What a visitor is sent holds only what the page shows: the comment stays with the owner.
+#[test]
+fn a_shown_page_carries_nothing_of_what_it_was_made_from() {
+    for content in [
+        "Hello.\n\n[&x;]: &salary;&is;&4111; \"&hunter2;\"",
+        "| a | b |\n|---|---|\n| 1 | 2 | &secret; &word; |",
+        "1. one\n555123456. two",
+        "Hello.\n\n[☃]: ☃☃🔑",
+        "Bob is here.\n\n[Bob]: Alice.is.secret \"Alice does like Bob\"",
+        "```chart\n{\"type\":\"bar\",\"labels\":[\"a\"],\"series\":[{\"values\":[1.000000000000000000005551234567]}]}\n```",
+    ] {
+        let made = page(report("report", content)).unwrap();
+        let shown = jarvis_reports::shown(&made).unwrap();
+        assert!(!shown.contains("jarvis-report") && !shown.contains("<!--"));
+        assert_eq!(made.split_once("\n<!-- jarvis-report").unwrap().0, shown);
+        assert!(!shown.contains("5551234567"), "{content}");
+    }
+}
+
+/// Whoever knows the digest can write a page that is read. What is sent is built anew all the same.
+#[test]
+fn a_forged_page_is_sent_as_our_code_builds_it() {
+    let made = page(report("report", "Text.")).unwrap();
+    let (honest, comment) = made.split_once("\n<!-- jarvis-report ").unwrap();
+    let source =
+        &comment[comment.find("\"report\":").unwrap() + 9..comment.len() - "} -->\n".len()];
+    let body = "<!doctype html><script>alert(1)</script>";
+    let digest = Sha256::digest(format!("{body}{source}"));
+    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let forged =
+        format!("{body}\n<!-- jarvis-report {{\"digest\":\"{digest}\",\"report\":{source}}} -->\n");
+    assert!(jarvis_reports::read(&forged).is_ok());
+    assert_eq!(jarvis_reports::shown(&forged).unwrap(), honest);
+    assert!(jarvis_reports::shown("<p>not ours").is_err());
+}
+
+#[test]
+fn letters_that_nobody_sees_are_left_out() {
+    let hidden = "a\u{e0041}\u{e0042}b\u{200b}c\u{202e}d\u{2063}e\u{e0101}f\u{3164}g\u{200d}\u{200d}\u{200c}h";
+    let shown = jarvis_reports::shown(&page(report("report", hidden)).unwrap()).unwrap();
+    assert!(shown.contains("abcdefg\u{200d}h"), "{shown}");
+    let kept = "👩\u{200d}💻 ❤\u{fe0f} שלום\u{200f} می\u{200c}خواهم";
+    assert!(shown_of(kept).contains(kept));
+}
+
+fn shown_of(content: &str) -> String {
+    jarvis_reports::shown(&page(report("report", content)).unwrap()).unwrap()
 }

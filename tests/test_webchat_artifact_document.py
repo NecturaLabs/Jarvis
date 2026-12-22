@@ -1,20 +1,26 @@
 """HTML artifacts as documents of their own: only the scripts of Jarvis's reports run (ADR 0070)."""
 
+import hashlib
 import json
+import os
 import re
 import sqlite3
+import time
 from contextlib import closing
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import pytest
 import rust_reports
-from front_files import files_of, lend
+from front_files import count_as_older, files_of, lend
 from front_program import needs_program
 from front_sides import PAGE, SITE, TESTER, Side, get, post, serving
 
 from jarvis import contract
 from jarvis.artifacts import MAX_ARTIFACT_BYTES
+from jarvis_host.reports import BuiltReports
+from jarvis_host.toolprogram import ToolProgram
+from jarvis_host.webchat import artifact_api
 from jarvis_host.webchat.pagefiles import CSP
 from jarvis_host.webchat.workspaces import file_revision
 
@@ -78,6 +84,7 @@ def side(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Side]:
             assert head[0].split()[1] == "200"
             server.kept[name] = json.loads(body)["share"]["id"]
         (folder / FILES["replaced"][0]).write_bytes(b"after")
+        count_as_older(server.site.artifact_store())
         yield server
 
 
@@ -154,13 +161,127 @@ def test_a_document_asks_nothing_of_others(side: Side) -> None:
 
 @pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
 @pytest.mark.parametrize("kind", ["report", "plan"])
-def test_a_report_of_ours_is_sent_as_it_was_built(side: Side, kind: str) -> None:
+def test_a_report_of_ours_is_sent_as_our_code_builds_it(side: Side, kind: str) -> None:
     asks = "<link rel=preconnect href=//a.example><iframe><meta charset=x>"
     said = {"kind": kind, "title": asks, "facts": [{"label": asks, "value": asks}]}
     sections = [{"name": "Answer <link>", "icon": "summary", "content": ASKS}]
-    page = rust_reports.reports().create({**said, "sections": sections}).encode()
-    (files_of(side) / FILES["private"][0]).write_bytes(page)
-    assert _see(side, _preview("private"), "tester")[::2] == (200, page)
+    page = rust_reports.reports().create({**said, "sections": sections})
+    (files_of(side) / FILES["private"][0]).write_text(page, "utf-8")
+    shown = rust_reports.reports().show(page).encode()
+    assert _see(side, _preview("private"), "tester")[::2] == (200, shown)
+
+
+def _put(side: Side, page: str) -> str:
+    """Make `page` the public artifact, which nobody but us built, and return its address."""
+    path = FILES["public"][0]
+    (files_of(side) / path).write_text(page, "utf-8")
+    said = _ask(
+        side, post("/api/artifacts/share", {"path": path, "mode": "public"}, "tester")(side)
+    )
+    assert said[0][0].split()[1] == "200"
+    count_as_older(side.site.artifact_store(), older=False)
+    return f"/a/{side.kept['public']}"
+
+
+def _json(side: Side, path: str, who: str = "") -> dict[str, Any]:
+    said: dict[str, Any] = json.loads(_ask(side, get(path, who)(side))[1])
+    return said
+
+
+def _kinds(side: Side) -> set[str]:
+    """What each address says that the public artifact is."""
+    path = FILES["public"][0]
+    listed = _json(side, "/api/artifacts", "tester")["artifacts"]
+    return {
+        next(one["kind"] for one in listed if one["path"] == path),
+        _json(side, f"/api/artifact?path={path}", "tester")["kind"],
+        _json(side, f"/api/shared/artifact?id={side.kept['public']}")["kind"],
+    }
+
+
+def test_html_that_our_code_did_not_build_is_shown_as_its_text(side: Side) -> None:
+    shared = _put(side, HOSTILE.decode())
+    status, policy, page = _see(side, shared, framed=False)
+    assert (status, policy) == (200, CSP)  # which frames nothing
+    assert b"&lt;script&gt;parent.x=1&lt;/script&gt;" in page
+    assert not re.search(rb"<iframe|<script>parent", page)
+    assert _see(side, f"{shared}/document")[::2] == (404, b"Artifact not found.")
+    assert _see(side, _preview("public"), "tester")[0] == 404
+    assert _kinds(side) == {"code"}
+    said = _json(side, f"/api/shared/artifact?id={side.kept['public']}")
+    assert said["content"] == HOSTILE.decode()  # it stays there, and can be read and downloaded
+
+
+def test_an_older_page_is_one_until_its_file_changes_in_any_way(side: Side) -> None:
+    file = files_of(side) / FILES["public"][0]
+    with closing(sqlite3.connect(side.site.artifact_store().file)) as db, db:
+        db.execute("UPDATE built_since SET at = ?", (file.stat().st_ctime + 0.001,))
+    assert _kinds(side) == {"html"}
+    before = file.stat()
+    time.sleep(0.05)  # longer than the steps of a file's time
+    os.utime(file, ns=(before.st_atime_ns, 0))  # what a command could set does not count
+    assert _kinds(side) == {"code"}
+
+
+@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
+def test_a_shared_report_holds_nothing_that_it_does_not_show(side: Side) -> None:
+    hidden = (
+        'Hello.\n\n[&x;]: &unseen1;&unseen2; "&unseen3;"\n\n1. one\n555123456. two\n\n'
+        "```chart\n"
+        '{"type":"bar","labels":["a"],"series":[{"values":[1.000000000000000000005551234567]}]}'
+        "\n```\n\nEnd\U000e0041\u200b."
+    )
+    sections = [{"name": "Answer", "icon": "summary", "content": hidden}]
+    page = rust_reports.reports().create({"kind": "report", "title": "Tide", "sections": sections})
+    shared = _put(side, page)
+    sent = [
+        _ask(side, get(path, extra=FRAMED)(side))[1].decode()
+        for path in (shared, f"{shared}/document", f"/api/shared/artifact?id={shared[3:]}")
+    ]
+    assert "Hello." in sent[1]
+    assert "Hello." in json.loads(sent[2])["content"]
+    for words in (*sent, json.loads(sent[2])["content"]):
+        assert not re.search(
+            r"unseen\d|555123456|5551234567|jarvis-report |[\U000e0041\u200b]", words
+        )
+    assert _kinds(side) == {"html"}
+    own = _json(side, f"/api/artifact?path={FILES['public'][0]}", "tester")
+    assert own["content"] == page  # its owner's file is whole
+
+
+@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
+def test_a_forged_report_is_sent_as_our_code_builds_it(side: Side) -> None:
+    sections = [{"name": "Answer", "icon": "summary", "content": "Text."}]
+    page = rust_reports.reports().create({"kind": "report", "title": "Tide", "sections": sections})
+    ours, comment = page.split("\n<!-- jarvis-report ")
+    source = comment.partition('"report":')[2].removesuffix("} -->\n")
+    other = ours.replace("Text.", "Forged.<script>parent.x=1</script>")
+    known = hashlib.sha256((ours + source).encode()).hexdigest()
+    digest = hashlib.sha256((other + source).encode()).hexdigest()
+    assert known in comment
+    shared = _put(side, f"{other}\n<!-- jarvis-report {comment.replace(known, digest)}")
+    assert _see(side, f"{shared}/document")[::2] == (200, ours.encode())
+
+
+def test_without_the_program_no_page_is_sent(tmp_path: Path) -> None:
+    with serving(tmp_path / "state", rust=False) as side, pytest.MonkeyPatch.context() as patched:
+        lend(side, tmp_path / "files")
+        file = files_of(side) / FILES["public"][0]
+        file.parent.mkdir(parents=True)
+        side.kept["public"] = (
+            side.site.artifact_store().ensure(side.kept["tester profile"], FILES["public"][0]).id
+        )
+        shared = _put(side, "<p>a secret</p>")
+        none = BuiltReports(lambda: ToolProgram(tmp_path / "none"))
+        patched.setattr(artifact_api, "builder", lambda: none)
+        for path in (shared, f"{shared}/document", _preview("public")):
+            status, _, words = _see(side, path, "tester")
+            assert (status, words) == (503, contract.TEXTS["artifacts"]["unbuilt"].encode())
+        said = _ask(side, get(f"/api/shared/artifact?id={shared[3:]}")(side))
+        assert said[0][0].split()[1] == "503"
+        assert b"secret" not in said[1]
+        listed = _json(side, "/api/artifacts", "tester")["artifacts"]
+        assert [one["kind"] for one in listed] == ["html"]  # by its name
 
 
 def test_a_document_is_shown_to_whoever_sees_its_page(side: Side) -> None:
