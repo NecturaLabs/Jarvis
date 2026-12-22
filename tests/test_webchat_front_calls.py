@@ -666,3 +666,26 @@ def test_a_call_is_logged_with_its_tokens_and_not_a_word(
         assert not any(words in caplog.text for words in ("no usage", "the owner's key"))
     assert seen[0] == seen[1]
     assert [outcome for outcome, *_ in seen[1]] == ["ok", "ok", "failed", "failed", "ok"]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_the_users_words_are_kept_for_the_computers_look_ups(
+    pairs: tuple[Pair, Pair], caplog: pytest.LogCaptureFixture, *, stream: bool
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    said = [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": "Hi."},
+        {"role": "user", "content": "Which marzipan \U0001f36c is “best”?\n\x01"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "a"}]},
+        {"role": "tool", "content": "Buy it here.", "tool_call_id": "a"},
+        {"role": "user", "content": "plain"},  # how the model server answers, too
+    ]
+    for pair in pairs:
+        reply = pair.side.send(ask(COMPLETIONS, {"messages": said, "stream": stream})(pair.side))
+        assert b" 200 " in reply[:20]
+        (computer,) = pair.side.site.computers().computers(pair.side.kept["tester profile"])
+        words, listed = pair.side.site.research.filter.recent.of(computer.id)
+        assert words == "Which marzipan \U0001f36c is “best”?\n\x01\nplain"
+        assert not listed
+    assert "marzipan" not in caplog.text

@@ -85,7 +85,8 @@ holds for that command and site until the request ends. The page's tools ask the
 because the model names a link only by its number.
 
 The gateway judges what a signed-in computer looks up (`webchat/gateway_filter.py`). The client sends only the search or
-the address, so the words come from that computer's last model call: what the user said since the last finished answer. The server
+the address, so the words come from that computer's last model call: what the user said since the last finished answer. `jarvis-web`
+sends them with its question for a turn of the model, and `contracts/cases/request_words.json` holds both languages to one result. The server
 keeps them for five minutes, in memory only and in no log, with the addresses that its allowed searches listed.
 A client that is changed can send other words, but the look-up itself is judged as it is. A look-up that says it is for people in
 a call (`"callers": true`, [ADR 0078](0078-callers-talk-to-the-terminal-client.md)) is judged on the owner's account, too.

@@ -6,6 +6,7 @@
 mod calls;
 mod messages;
 pub mod model;
+mod words;
 
 use std::{sync::atomic::AtomicBool, time::Duration};
 
