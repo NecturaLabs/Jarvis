@@ -175,6 +175,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - In Jarvis Web, file tools open every file in the workspace, including names such as
   `password-reset.tsx`, `secrets.py`, `.env` and `.npmrc`. Previews and sites still leave out
   credential files.
+- Jarvis Web's workspace has Git and the SQLite command line. Git clones over HTTPS, without SSH.
+  Commits use a neutral author until you set your own with `git config`.
 - In Web, **Artifacts** is laid out like the rest of **Files**: one list with columns, search, sorting and
   a filter by type, and a **Public** or **Shared** label on artifacts other people can open. The forms for
   creating and sharing look like those on **Sites**.

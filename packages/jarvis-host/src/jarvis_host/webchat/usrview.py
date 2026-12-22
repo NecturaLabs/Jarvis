@@ -22,12 +22,12 @@ _TOOL_NAMES = """
     unzstd unzip zip 7z 7za file less more ps kill tree which python python3 python3.14 pip pip3
     ruff ty node npm npx corepack tsc biome eslint dotnet rustc cargo rustfmt clippy-driver go
     gofmt gcc g++ cc c++ cpp clang clang++ clang-format clang-tidy as ld ld.bfd ar nm objdump
-    strip ranlib make cmake shellcheck shfmt jq curl chromium bwrap prlimit
+    strip ranlib make cmake shellcheck shfmt jq curl git sqlite3 chromium bwrap prlimit
     pdftotext pdftoppm pdfimages
 """
 TOOLS = frozenset(_TOOL_NAMES.split())
 _LIBRARY_NAMES = """
-    7zip awk bash bfd-plugins chromium clang cmake coreutils gawk gcc gconv getconf go icu
+    7zip awk bash bfd-plugins chromium clang cmake coreutils gawk gcc gconv getconf git-core go icu
     krb5 ldscripts locale node_modules openssl-3 ossl-modules p11-kit pkcs11 pkgconfig
     python3.14 rustlib sasl2 tar terminfo
 """
@@ -50,8 +50,8 @@ LINKED = frozenset(_LINKED_NAMES.split())
 _OPENED_NAMES = "libsoftokn3.so libfreebl3.so libfreeblpriv3.so libnssckbi.so"
 OPENED = frozenset(_OPENED_NAMES.split())
 _SHARED_NAMES = """
-    aclocal autoconf awk bison ca-certificates cmake dotnet file fontconfig fonts gcc-16 i18n
-    iana-etc icu libtool locale mime misc pkgconfig poppler readline terminfo zoneinfo
+    aclocal autoconf awk bison ca-certificates cmake dotnet file fontconfig fonts gcc-16 git-core
+    i18n iana-etc icu libtool locale mime misc pkgconfig poppler readline terminfo zoneinfo
 """
 SHARED_FOLDERS = frozenset(_SHARED_NAMES.split())
 # The packages whose headers the compilers need: the C library, the kernel's and the compilers'.

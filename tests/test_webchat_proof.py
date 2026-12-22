@@ -213,6 +213,16 @@ def test_snapshot_excludes_linked_or_private_preimages_and_never_trusts_partial_
     assert not edits.scan(tmp_path / "missing").stamp
 
 
+def test_git_data_is_not_counted_as_changed_workspace_files(tmp_path: Path) -> None:
+    (tmp_path / "app" / ".git" / "objects").mkdir(parents=True)
+    (tmp_path / "app" / "main.py").write_text("ok")
+    (tmp_path / "app" / ".git" / "HEAD").write_text("ref: refs/heads/main")
+    before = edits.scan(tmp_path, copy_for=_turn(tmp_path).edits.boundary)
+    assert set(before.files) == set(before.copies) == {"app/main.py"}
+    (tmp_path / "app" / ".git" / "objects" / "ab").write_text("commit")
+    assert edits.scan(tmp_path).stamp == before.stamp
+
+
 def test_preview_checks_reject_invalid_combinations_and_missing_geometry() -> None:
     with pytest.raises(OperationError):
         commands({"action": "wheel", "dy": 2, "key": "Tab"})

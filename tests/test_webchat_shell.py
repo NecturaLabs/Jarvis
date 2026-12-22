@@ -5,6 +5,7 @@ import io
 import itertools
 import os
 import socket
+import subprocess
 import threading
 import time
 import zipfile
@@ -534,6 +535,36 @@ def test_project_commands_keep_the_rest_of_the_workspace_read_only(
     pos = argv.index(str(tmp_path))
     assert argv[pos - 1] == "--ro-bind"
     assert argv[argv.index(str(tmp_path / "demo")) - 2] == "--bind-fd"
+
+
+def test_git_has_neutral_defaults_the_user_can_override_and_never_prompts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    argv = _argv(monkeypatch)
+    monkeypatch.undo()  # Git below runs for real
+    at = argv.index("/etc/gitconfig")
+    assert argv[at - 2] == "--ro-bind"
+    assert argv[argv.index("GIT_TERMINAL_PROMPT") + 1] == "0"
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_SYSTEM": argv[at - 1]}
+
+    def git(*args: str) -> str:
+        done = subprocess.run(
+            ["git", *args],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "first")
+    assert git("log", "-1", "--format=%an <%ae>") == "Jarvis Web <web@jarvis.invalid>"
+    assert git("branch", "--show-current") == "main"
+    git("config", "--global", "user.name", "Someone Else")
+    git("commit", "-q", "--allow-empty", "-m", "second")
+    assert git("log", "-1", "--format=%an") == "Someone Else"
 
 
 def test_shell_mounts_only_the_image_package_and_its_libraries(

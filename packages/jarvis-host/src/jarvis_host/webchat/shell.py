@@ -37,6 +37,7 @@ MAX_OUTPUT = 8192
 MAX_EGRESS_BYTES = 128 * 1024 * 1024
 MAX_EGRESS_CONNECTIONS = 16
 BWRAP = "/usr/bin/bwrap"
+GITCONFIG = Path(__file__).with_name("gitconfig")
 SYSTEM = (
     "--ro-bind",
     "/usr",
@@ -197,7 +198,8 @@ def capabilities() -> str:
     return (
         f"Bash in /workspace, {_limit} seconds, 8 KiB shown, 64 MiB output limit. "
         "Use python3 with Pillow (PIL) for image edits and animated GIFs. "
-        "Check programs with command -v. /tmp persists across writable commands. "
+        "Git works over HTTPS, not SSH. Check programs with command -v. "
+        "The /tmp folder persists across writable commands. "
         "Public HTTP/HTTPS through the preset proxy. "
         "Only a command copied from outside text runs offline. "
         "Respect read-only limits. No background servers."
@@ -280,6 +282,9 @@ def _command_line(
         "--ro-bind-try",
         "/etc/ca-certificates",
         "/etc/ca-certificates",
+        "--ro-bind",
+        str(GITCONFIG),
+        "/etc/gitconfig",
         "--proc",
         "/proc",
         *no_hardware(),
@@ -314,6 +319,9 @@ def _command_line(
         "--setenv",
         "CI",
         "1",
+        "--setenv",
+        "GIT_TERMINAL_PROMPT",
+        "0",
         "--setenv",
         "DOTNET_CLI_HOME",
         WORKSPACE,

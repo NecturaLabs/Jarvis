@@ -10,6 +10,7 @@ Each Web account works in its own sandbox: its own workspace, its own network na
 HTTPS only, and limits on memory, processes, time, disk and usage. On top of that, Jarvis restricted what
 the user could do inside the sandbox. After it read `package.json`, `npm install` had no network for the
 rest of the request. File tools refused `password-reset.tsx` and `.env`, although a command could open both.
+Git and SQLite were missing.
 
 The owner decided on 2026-12-22 that Jarvis Web should do everything the terminal client can, limited
 only by each account's isolated environment.
@@ -36,6 +37,11 @@ around most of them. A setting would leave the default as it was. Permission mod
   Web worker's `WebFiles` turns it on. It is not a setting, so a config file cannot open these names
   on the desktop. The owner's `files.deny` still applies. What is served to others is stricter: a preview
   leaves credential files out (`CREDENTIAL_NAMES`), and a site that links to one is refused.
+- **Git and SQLite work.** The sandbox shows `git` with its helpers and templates, and `sqlite3`
+  (`usrview.py`). Git clones over HTTPS through the same proxy as every command. A packaged
+  `/etc/gitconfig` gives a neutral author, no editor and no pager, and accepts the workspace's file
+  owner. The user's own `git config` overrides it. No host setting or credential is shown, and SSH is
+  not installed.
 
 **What stays.** An account sees only its own workspace. Host, LAN and loopback addresses, other accounts
 and the model key stay out of reach. Commands heard in PC audio or run from a schedule are refused. Text
