@@ -8,6 +8,7 @@
 //!
 //! ```text
 //! host-rs/target/programs/<digest>/     a build
+//! host-rs/target/programs/<digest>/SHA256SUMS   of its programs, as `sha256sum` writes them
 //! host-rs/target/programs/current       -> <digest>
 //! host-rs/target/release/<program>      -> ../programs/current/<program>, or what Cargo built
 //! ```
@@ -29,6 +30,7 @@ use tar::{Archive, EntryType};
 
 use crate::{
     contract::{UPDATES, of_updates},
+    files,
     place::Place,
     systemd::printed,
     ways::{Call, Ended, Ways},
@@ -101,11 +103,61 @@ struct Build {
 }
 
 impl Build {
-    /// Whether every program is in `folder`, runs, and is of these sources.
+    /// Whether every program is in `folder`, whole, runs, and is of these sources.
     fn is_in(&self, folder: &Path) -> bool {
+        if !is_whole(folder, &self.names) {
+            return false;
+        }
         let right = |name| built_from(&folder.join(name)).as_ref() == Some(&self.digest);
         self.names.iter().all(right)
     }
+}
+
+/// The line that `sha256sum` writes about a program.
+fn sum(program: &Path) -> io::Result<String> {
+    let name = program.file_name().unwrap_or_default().to_string_lossy();
+    Ok(format!("{}  {name}\n", sha256(program)?))
+}
+
+fn sums(folder: &Path, names: &[String]) -> io::Result<String> {
+    names.iter().map(|name| sum(&folder.join(name))).collect()
+}
+
+/// Whether each program in `folder` still is what the sums beside it say. A build from before the
+/// sums has none, nor has what Cargo built in the checkout: both count as whole.
+fn is_whole(folder: &Path, names: &[String]) -> bool {
+    let right = |name: &String| -> io::Result<bool> {
+        let program = fs::canonicalize(folder.join(name))?; // a link, for a build that is in use
+        match fs::read_to_string(program.with_file_name(&UPDATES.programs.sums)) {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(true),
+            said => Ok(said?.contains(&sum(&program)?)),
+        }
+    };
+    names.iter().all(|name| right(name).unwrap_or(false))
+}
+
+/// Whether a program that `root` runs is no longer what was put there, or is not there.
+pub fn damaged(root: &Path) -> bool {
+    let names = build::programs(root, &HOST);
+    names.is_ok_and(|names| !is_whole(&release(root), &names))
+}
+
+/// Writes the sums of the build in use when it has none: a Jarvis from before them put it there.
+///
+/// # Errors
+///
+/// They cannot be written.
+pub fn note_sums(root: &Path) -> Result<(), NoBuild> {
+    let Some(digest) = in_use(root) else {
+        return Ok(());
+    };
+    let folder = builds(root).join(digest);
+    let beside = folder.join(&UPDATES.programs.sums);
+    if folder.is_dir() && !beside.exists() {
+        let sums = sums(&folder, &build::programs(root, &HOST)?)?;
+        files::write(&shown(&beside), sums.as_bytes(), files::OPEN)?;
+    }
+    Ok(())
 }
 
 /// The digest of the sources that the program at `path` says it was built from.
@@ -198,11 +250,13 @@ impl<'a> Wanted<'a> {
         let kept = builds(root).join(&build.digest);
         if !build.is_in(&release(root)) && !build.is_in(&kept) {
             let ready = self.got(work.path(), &build, ways)?;
-            if kept.exists() {
-                fs::remove_dir_all(&kept)?; // a part of one, or one that no longer runs
-            }
             fs::create_dir_all(builds(root))?;
-            put(&ready, &kept)?;
+            if kept.exists() {
+                // A part of one, a damaged one, or one that no longer runs. It may be in use, so
+                // not for long without one.
+                fs::rename(&kept, work.path().join("before"))?;
+            }
+            put(&ready, &kept, &build.names)?;
         }
         Ok(Some(build.digest))
     }
@@ -331,13 +385,7 @@ impl Download {
     fn check(&self, gh: &Path, ways: &mut dyn Supply, until: Instant) -> Result<(), NoBuild> {
         let said = fs::read(&self.sum)?;
         let said = String::from_utf8_lossy(&said);
-        let mut whole = Sha256::new();
-        io::copy(&mut File::open(&self.archive)?, &mut Digesting(&mut whole))?;
-        let found: String = whole
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let found = sha256(&self.archive)?;
         if said.split_whitespace().next() != Some(&found) {
             return Err(failed("not_whole", &[]));
         }
@@ -367,6 +415,13 @@ impl Download {
         }
         Ok(())
     }
+}
+
+fn sha256(path: &Path) -> io::Result<String> {
+    let mut whole = Sha256::new();
+    io::copy(&mut File::open(path)?, &mut Digesting(&mut whole))?;
+    let bytes = whole.finalize();
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Takes what is written into a digest.
@@ -637,12 +692,14 @@ fn keep(folder: &Path, kept: &Path, names: &[String]) -> io::Result<()> {
     for name in names {
         fs::copy(folder.join(name), part.join(name))?;
     }
-    put(&part, kept)
+    put(&part, kept, names)
 }
 
-/// Renames a whole build to `kept`, with every byte of it on the drive first. Without that, a power
-/// cut soon after an update can leave programs that are empty.
-fn put(ready: &Path, kept: &Path) -> io::Result<()> {
+/// Renames a whole build to `kept`, with its sums, and with every byte of it on the drive first.
+/// Without that, a power cut soon after an update can leave programs that are empty.
+fn put(ready: &Path, kept: &Path, names: &[String]) -> io::Result<()> {
+    let sums = sums(ready, names)?;
+    fs::write(ready.join(&UPDATES.programs.sums), sums)?;
     for program in fs::read_dir(ready)? {
         File::open(program?.path())?.sync_all()?;
     }

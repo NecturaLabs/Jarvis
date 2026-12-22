@@ -10,9 +10,10 @@ has the same one and puts the same cases to the Rust version.
 import json
 import re
 import subprocess
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
-from program_site import NAMES, Site, write_programs, write_sources
+from program_site import NAMES, Site, damage, write_programs, write_sources
 
 from jarvis_host import hostprogram, programbuilds
 
@@ -148,11 +149,33 @@ class Computer:
                 _git(self.root, "commit", "-m", "no list")
                 self.commits["unlisted"] = _git(self.root, "rev-parse", "HEAD")
             case _:
+                return self._damaged(step)
+        return None
+
+    def _damaged(self, step: list[str]) -> str | None:
+        """Do a step about builds that are no longer what they were.
+
+        Raises:
+            AssertionError: there is no such step.
+        """
+        match step:
+            case ["damaged"]:
+                return "yes" if programbuilds.damaged(self.root) else "no"
+            case ["damage", program]:
+                damage(self.target / "release" / program)
+            case ["without sums", digest]:
+                (self.target / "programs" / self.digests[digest] / programbuilds.SUMS).unlink()
+            case ["note sums"]:
+                programbuilds.note_sums(self.root)
+            case _:
                 raise AssertionError(step)
         return None
 
     def left(self) -> list[str]:
-        """Return what is below the folder with the builds, each program with what it says."""
+        """Return what is below the folder with the builds, each program with what it says.
+
+        A file of sums has the names of the programs it is right about.
+        """
         found: list[str] = []
         for path in self.target.rglob("*"):
             name = str(path.relative_to(self.target))
@@ -162,6 +185,8 @@ class Computer:
                 name += "/"
             if path.name in NAMES:
                 name += f" = {hostprogram.built_from(path)}"
+            if path.name == programbuilds.SUMS:
+                name += f" = {'|'.join(sorted(_right(path)))}"
             found.append(name)
         return sorted(found)
 
@@ -180,6 +205,13 @@ class Computer:
             text = text.replace(commit, f"{{commit {name}}}")
         text = text.replace(str(self.root), "{root}").replace(str(self.tools), "{tools}")
         return json.loads(re.sub(r"/update-[^/\"]+", "/update-*", text))
+
+
+def _right(sums: Path) -> list[str]:
+    """Return the programs of which `sums` says what they are now."""
+    said = [line.split("  ") for line in sums.read_text(encoding="utf-8").splitlines()]
+    found = {path.name: sha256(path.read_bytes()).hexdigest() for path in sums.parent.iterdir()}
+    return [name for digest, name in said if found[name] == digest]
 
 
 def _calls(calls: list[tuple[str, ...]]) -> list[list[str]]:

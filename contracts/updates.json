@@ -5,6 +5,7 @@
     "branch": "refs/heads/dev",
     "machine": "x86_64",
     "archive": "jarvis-host-programs-x86_64-linux.tar.zst",
+    "sums": "SHA256SUMS",
     "most_bytes": 209715200,
     "small_bytes": 1048576,
     "export_s": 60,

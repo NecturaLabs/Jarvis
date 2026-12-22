@@ -6,7 +6,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
-from program_site import NAMES, Site, write_programs, write_sources
+from program_site import NAMES, Site, damage, write_programs, write_sources
 from strata_fixture import engine_run_config
 
 from jarvis import config, paths
@@ -935,6 +935,31 @@ def test_an_update_brings_the_published_programs(
     assert cli.main(["update", "--apply"]) == 0
     assert "Rust" not in capsys.readouterr().out
     assert len(programs.site.calls) == 4
+
+
+def test_an_update_without_a_newer_version_mends_a_damaged_program(
+    programs: _Programs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    programs.site.publish(programs.remote)
+    assert cli.main(["update", "--apply"]) == 0
+    damage(programs.local / "host-rs" / "target" / "release" / NAMES[1])
+    programs.site.calls.clear()
+    capsys.readouterr()
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert "the Rust programs are ready" in capsys.readouterr().out
+    assert "gh" in programs.site.names()
+    assert not programbuilds.damaged(programs.local)
+
+
+def test_a_build_of_an_older_jarvis_gets_its_sums(programs: _Programs) -> None:
+    programs.site.publish(programs.remote)
+    assert cli.main(["update", "--apply"]) == 0
+    sums = programs.local / "host-rs" / "target" / "programs" / programs.new / "SHA256SUMS"
+    sums.unlink()  # as one that updated with the code from before them leaves it
+    assert cli.main(["update", "--apply"]) == 0
+    assert sums.is_file()
 
 
 def test_without_a_build_and_cargo_nothing_is_touched(

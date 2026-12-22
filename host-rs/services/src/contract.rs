@@ -47,6 +47,8 @@ pub struct Programs {
     /// The only kind of processor that builds are published for.
     pub machine: String,
     pub archive: String,
+    /// The file beside the programs of a build with the SHA-256 of each.
+    pub sums: String,
     /// Of the archive, and of each program in it.
     pub most_bytes: u64,
     /// Of the two files beside it.

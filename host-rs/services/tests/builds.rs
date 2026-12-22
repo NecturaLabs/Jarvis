@@ -7,6 +7,7 @@
 use std::{
     collections::BTreeMap,
     fs::{self, Permissions},
+    io::Write as _,
     os::unix::fs::{PermissionsExt as _, symlink},
     path::{Path, PathBuf},
     process::Command,
@@ -25,6 +26,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
 const NAMES: [&str; 3] = ["jarvis-engine", "jarvis-tools", "jarvis-web"];
+const SUMS: &str = "SHA256SUMS";
 const ARCHIVE: &str = "jarvis-host-programs-x86_64-linux.tar.zst";
 
 fn text(path: &Path) -> String {
@@ -166,10 +168,7 @@ impl Site {
         for (name, value) in attested.and_then(Value::as_object).into_iter().flatten() {
             says[name] = value.clone();
         }
-        let sum: String = Sha256::digest(&whole)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let sum = sha256(&whole);
         let tag = builds::tag(digest);
         for (end, content) in [
             ("", whole),
@@ -389,6 +388,22 @@ impl<'a> Computer<'a> {
                 let done = builds::put_in_use(&self.root, &self.digests[digest], before);
                 done.map(|()| Value::Null)
             }
+            ["damaged"] => Ok(json!(match builds::damaged(&self.root) {
+                true => "yes",
+                false => "no",
+            })),
+            ["damage", program] => {
+                let path = self.target().join("release").join(program);
+                let mut open = fs::OpenOptions::new().append(true).open(path).unwrap();
+                open.write_all(b"#").unwrap();
+                Ok(Value::Null)
+            }
+            ["without sums", digest] => {
+                let build = self.target().join("programs").join(&self.digests[digest]);
+                fs::remove_file(build.join(SUMS)).unwrap();
+                Ok(Value::Null)
+            }
+            ["note sums"] => builds::note_sums(&self.root).map(|()| Value::Null),
             ["without a list"] => {
                 git(&self.root, &["rm", "-q", "contracts/programs.json"]);
                 git(&self.root, &["commit", "-m", "no list"]);
@@ -407,8 +422,12 @@ impl<'a> Computer<'a> {
         })
     }
 
-    /// Notes what is below `folder`, each program with what it says.
+    /// Notes what is below `folder`, each program with what it says, and a file of sums with the
+    /// names of the programs it is right about.
     fn left(&self, folder: &Path, found: &mut Vec<String>) {
+        if !folder.exists() {
+            return;
+        }
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             let mut name = text(path.strip_prefix(self.target()).unwrap());
@@ -417,6 +436,9 @@ impl<'a> Computer<'a> {
             } else if path.is_dir() {
                 name += "/";
                 self.left(&path, found);
+            }
+            if path.file_name().unwrap() == SUMS {
+                name += &format!(" = {}", right(&path).join("|"));
             }
             if NAMES.contains(&path.file_name().unwrap().to_str().unwrap()) {
                 name += &format!(" = {}", built_from(&path).unwrap_or_default());
@@ -447,6 +469,24 @@ impl<'a> Computer<'a> {
         let work = Regex::new(r#"/update-[^/"]+"#).unwrap();
         serde_json::from_str(&work.replace_all(&whole, "/update-*")).unwrap()
     }
+}
+
+/// The programs of which these sums say what they are now.
+fn right(sums: &Path) -> Vec<String> {
+    let mut right = Vec::new();
+    for line in fs::read_to_string(sums).unwrap().lines() {
+        let (said, name) = line.split_once("  ").unwrap();
+        if said == sha256(&fs::read(sums.with_file_name(name)).unwrap()) {
+            right.push(name.to_owned());
+        }
+    }
+    right.sort();
+    right
+}
+
+fn sha256(content: &[u8]) -> String {
+    let sum = Sha256::digest(content);
+    sum.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The options with the time that is left, which differs a little.

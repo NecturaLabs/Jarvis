@@ -157,7 +157,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `programbuilds.py`
 
-**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
+**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before; `damaged` compares the programs in use with the `SHA256SUMS` beside them, so that `jarvisctl update --apply` gets a damaged build again ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
 
 **Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
 

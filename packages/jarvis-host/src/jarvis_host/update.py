@@ -700,7 +700,7 @@ def _ways(audit: AuditLog, *, quiet: bool, hurry: bool = False) -> programbuilds
 def finish_host_programs(
     root: Path, launch: Launch, audit: AuditLog, *, quiet: bool = False, hurry: bool = False
 ) -> bool:
-    """Get the Rust programs of `root` when they are not built from the sources it has now.
+    """Get the Rust programs of `root` when one is damaged or not built from the sources it has.
 
     An update has them ready before it moves the checkout. This is for a new installation, for one
     that was pulled by hand, and for an update made by a Jarvis from before that. Such a Jarvis
@@ -710,7 +710,10 @@ def finish_host_programs(
     token = _LAUNCH.set(launch)
     ways = _ways(audit, quiet=quiet, hurry=hurry)
     try:
-        if not hostprogram.outdated(root) or (hurry and programbuilds.cargo() is not None):
+        if not hostprogram.outdated(root) and not programbuilds.damaged(root):
+            programbuilds.note_sums(root)
+            return True
+        if hurry and programbuilds.cargo() is not None:
             return True
         why = _bring_programs(root, ways)
     except (*_ERROR, KeyboardInterrupt) as exc:

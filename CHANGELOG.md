@@ -1282,6 +1282,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl update --apply` notices when one of Jarvis's Rust programs was damaged on the drive and gets it again, also
+  without a newer version. Such a program was taken for whole as long as it could still start.
 - `jarvisctl update --apply` leaves a link that you made among Strata's old versions alone and goes on. It stopped there,
   so other old versions stayed.
 - `jarvisctl setup` and `uninstall` know the `jarvisctl` link in `~/.local/bin` when the checkout is reached through a

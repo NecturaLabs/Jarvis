@@ -7,6 +7,7 @@ SHA-256 and GitHub's attestation are right: made by that workflow, from the `dev
 makes a build the one the checkout runs, with one rename, and keeps the one before.
 
     host-rs/target/programs/<digest>/       a build
+    host-rs/target/programs/<digest>/SHA256SUMS     of its programs, as `sha256sum` writes them
     host-rs/target/programs/current         -> <digest>
     host-rs/target/release/<program>        -> ../programs/current/<program>, or what Cargo built
 
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from jarvis import contract
+from jarvis.files import write_atomic
 from jarvis_host import hostprogram
 
 if TYPE_CHECKING:
@@ -42,6 +44,7 @@ BRANCH: Final[str] = _FACTS["branch"]
 MACHINE: Final[str] = _FACTS["machine"]  # the only one that builds are published for
 ARCHIVE: Final[str] = _FACTS["archive"]
 SUM: Final = f"{ARCHIVE}.sha256"
+SUMS: Final[str] = _FACTS["sums"]  # beside the programs of a build
 ATTESTATION: Final = f"{ARCHIVE}.sigstore.json"
 MOST_BYTES: Final[int] = _FACTS["most_bytes"]  # of the archive, and of each program in it
 SMALL_BYTES: Final[int] = _FACTS["small_bytes"]  # of the two files beside it
@@ -111,8 +114,56 @@ class Build:
     digest: str
 
     def is_in(self, folder: Path) -> bool:
-        """Say whether every program is in `folder`, runs, and is of these sources."""
-        return all(hostprogram.built_from(folder / name) == self.digest for name in self.names)
+        """Say whether every program is in `folder`, whole, runs, and is of these sources."""
+        return _is_whole(folder, self.names) and all(
+            hostprogram.built_from(folder / name) == self.digest for name in self.names
+        )
+
+
+def _sum(program: Path) -> str:
+    with program.open("rb") as opened:
+        return f"{hashlib.file_digest(opened, 'sha256').hexdigest()}  {program.name}\n"
+
+
+def sums(folder: Path, names: tuple[str, ...]) -> str:
+    """Return what `sha256sum` writes about the programs in `folder`."""
+    return "".join(_sum(folder / name) for name in names)
+
+
+def _is_whole(folder: Path, names: tuple[str, ...]) -> bool:
+    """Say whether each program in `folder` still is what the sums beside it say.
+
+    A build from before the sums has none, nor has what Cargo built in the checkout: both count as
+    whole.
+    """
+    try:
+        for name in names:
+            program = (folder / name).resolve(strict=True)  # a link, for a build that is in use
+            beside = program.with_name(SUMS)
+            # A whole line: it is as long as a line with this name can be.
+            if beside.exists() and _sum(program) not in beside.read_text("utf-8"):
+                return False
+    except OSError, ValueError:
+        return False
+    return True
+
+
+def damaged(root: Path) -> bool:
+    """Say whether a program that `root` runs is no longer what was put there, or is not there."""
+    listed = (root / hostprogram.LIST).is_file()  # not in a checkout from before the list
+    return listed and not _is_whole(_release(root), hostprogram.programs(root).names)
+
+
+def note_sums(root: Path) -> None:
+    """Write the sums of the build in use when it has none: a Jarvis from before them put it there.
+
+    `BuildError` says why they cannot be written.
+    """
+    digest = in_use(root)
+    folder = _builds(root) / digest
+    if digest and folder.is_dir() and not (folder / SUMS).exists():
+        with _as_build_errors():
+            write_atomic(folder / SUMS, sums(folder, hostprogram.programs(root).names), 0o644)
 
 
 def tag(digest: str) -> str:
@@ -141,10 +192,10 @@ def obtain(root: Path, revision: str, ways: Ways) -> str | None:
         kept = _builds(root) / build.digest
         if not build.is_in(_release(root)) and not build.is_in(kept):
             ready = _got(work, build, ways)
-            if kept.exists():  # a part of one, or one that no longer runs
-                shutil.rmtree(kept)
             kept.parent.mkdir(exist_ok=True)
-            _put(ready, kept)
+            if kept.exists():  # a part of one, a damaged one, or one that no longer runs
+                kept.rename(work / "before")  # it may be in use, so not for long without one
+            _put(ready, kept, build.names)
     return build.digest
 
 
@@ -473,14 +524,15 @@ def _keep(folder: Path, kept: Path, names: tuple[str, ...]) -> None:
     part.mkdir(parents=True)
     for name in names:
         shutil.copy(folder / name, part / name)
-    _put(part, kept)
+    _put(part, kept, names)
 
 
-def _put(ready: Path, kept: Path) -> None:
-    """Rename a whole build to `kept`, with every byte of it on the drive first.
+def _put(ready: Path, kept: Path, names: tuple[str, ...]) -> None:
+    """Rename a whole build to `kept`, with its sums, and with every byte of it on the drive first.
 
     Without that, a power cut soon after an update can leave programs that are empty.
     """
+    (ready / SUMS).write_text(sums(ready, names), encoding="utf-8")
     for path in (*ready.iterdir(), ready):
         _written(path)
     ready.rename(kept)
