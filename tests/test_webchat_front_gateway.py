@@ -11,6 +11,7 @@ import ssl
 import threading
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import pytest
@@ -38,6 +39,8 @@ from h2.events import ResponseReceived
 from waiting import settle, wait_until
 
 from jarvis import logfiles
+from jarvis.config import ModelConfig
+from jarvis.model import StrataModel
 from jarvis_host.webchat import front, gateway_workspace, maintenance, workspace_api
 from jarvis_host.webchat.devices import Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS
@@ -49,7 +52,6 @@ from jarvis_host.webchat.workspaces import MAX_UPLOAD_BYTES, file_revision
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
-    from pathlib import Path
 
 pytestmark = needs_program
 WORKSPACE = "/gateway/v1/workspace/"
@@ -78,6 +80,20 @@ def sides(tmp_path: Path) -> Generator[tuple[Side, Side]]:
             for who in WHO:
                 sign_in(side, who)
         yield servers
+
+
+@pytest.fixture
+def handed_on(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """The start of each request the Python server gets."""
+    seen: list[bytes] = []
+    take = Server.process_request
+
+    def counted(self: Server, request: socket.socket, address: tuple[str, int]) -> None:
+        seen.append(request.recv(200, socket.MSG_PEEK))
+        take(self, request, address)
+
+    monkeypatch.setattr(Server, "process_request", counted)
+    return seen
 
 
 def _kept(side: Side) -> dict[str, str]:
@@ -366,11 +382,12 @@ def test_a_file_larger_than_any_is_refused_before_it_counts(sides: tuple[Side, S
         (_seeded,) = side.site.usage_store().transfers(side.kept["tester profile"])
 
 
-def _started(side: Side, step: Step, size: int) -> socket.socket:
-    """Send the head of a body of `size` bytes, and its first byte."""
+def _started(side: Side, step: Step, size: int, *, sends: int = 1) -> socket.socket:
+    """Send the head of a body of `size` bytes, and the first ones of it."""
     head = step(side).partition("\r\n\r\n")[0]
     client = socket.create_connection(("127.0.0.1", side.port), timeout=8)
     client.sendall(re.sub(r"(?<=Content-Length: )\d+", str(size), head).encode() + b"\r\n\r\n{")
+    client.sendall(b" " * (sends - 1))
     return client
 
 
@@ -390,26 +407,24 @@ def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
         side.site.terms().accept(side.kept["second profile"], TERMS_VERSION)
 
         def start(step: Step, size: int) -> socket.socket:
-            return opened.enter_context(_started(side, step, size))
-
-        def is_one_refused(*clients: socket.socket) -> bool:
-            """Whichever came last: the program looks at them at once."""
-            ready, _, _ = select.select(clients, [], [], 5)
-            assert len(ready) == 1
-            head, _, body = _reply(ready[0]).partition(b"\r\n\r\n")
-            assert b"\r\nRetry-After: 2" in head
-            assert body == b'{"error": "The server is busy. Try again shortly."}'
-            return head.startswith(b"HTTP/1.1 429 ")
+            """Send all but the last byte."""
+            return opened.enter_context(_started(side, step, size, sends=size - 1))
 
         # One account's, from its computer and from the page: there is room for either alone.
         large, page = ask(WORKSPACE + "create", {}), post("/api/files/create", {}, "tester")
-        assert is_one_refused(start(large, 60 * MIB), start(page, 20 * MIB))
-        opened.close()
-        # Each account has room of its own, but there is not enough for three.
+        clients = [start(large, 60 * MIB), start(page, 20 * MIB)]
+        ready, _, _ = select.select(clients, [], [], 5)
+        assert len(ready) == 1  # whichever came last
+        head, _, body = _reply(ready[0]).partition(b"\r\n\r\n")
+        assert head.startswith(b"HTTP/1.1 429 ")
+        assert b"\r\nRetry-After: 2" in head
+        assert body == b'{"error": "The server is busy. Try again shortly."}'
+        # Another account has room of its own.
+        other = ask(WORKSPACE + "create", {"path": "x", "content": "x" * (3 * MIB)}, "second")
+        assert " 200 " in words(side, other)
+        # A second large call hears that it did not begin: its computer then tries again.
+        start(ask(COMPLETIONS, {}), 24 * MIB)
         settle(0.2)
-        several = [ask(WORKSPACE + "create", {}, who) for who in ("tester", "second", "owner")]
-        assert is_one_refused(*(start(step, 61 * MIB) for step in several))
-        # A model call is told that it did not begin: its computer then tries again.
         call = _reply(start(ask(COMPLETIONS, {}), 24 * MIB))
         assert call.startswith(b"HTTP/1.1 503 ")
         assert b"\r\nJarvis-Dispatch: not-started" in call
@@ -417,28 +432,16 @@ def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
         for name in ("a", "b"):  # a small one needs none
             step = ask(WORKSPACE + "create", {"path": name, "content": "x"})
             assert " 200 " in words(side, step)
-        # What was too short is for the Python server, but nothing that had no room.
-        assert all(b"create" in request for request in side.handed_on)
-        assert len(side.handed_on) <= 1
+        assert not side.handed_on
         opened.close()
         step = ask(WORKSPACE + "update", {"path": "a", "content": "x" * (60 * MIB)})
         assert wait_until(lambda: " 413 " in words(side, step))  # read whole, and then too large
 
 
-def test_the_streams_of_a_connection_hold_few_large_bodies(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    handed_on: list[bytes] = []
-    take = Server.process_request
-
-    def counted(self: Server, request: socket.socket, address: tuple[str, int]) -> None:
-        handed_on.append(request.recv(200, socket.MSG_PEEK))
-        take(self, request, address)
-
-    monkeypatch.setattr(Server, "process_request", counted)
-    with serving(tmp_path / "state", rust=False) as side:
-        sign_in(side, "tester")
-    cert, key = ensure_self_signed_cert(tmp_path / "tls")
+@contextlib.contextmanager
+def _streams(side: Side, tls: Path) -> Generator[tuple[H2Connection, ssl.SSLSocket, int]]:
+    """Serve what `side` keeps over HTTPS, and connect to it with HTTP/2."""
+    cert, key = ensure_self_signed_cert(tls)
     context = ssl.create_default_context(cafile=str(cert))
     context.set_alpn_protocols(["h2"])
     with front.serve_https(program(), 0, replace(side.site, origin=""), cert, key) as running:
@@ -447,29 +450,111 @@ def test_the_streams_of_a_connection_hold_few_large_bodies(
         with context.wrap_socket(raw, server_hostname="127.0.0.1") as client:
             connection = H2Connection(H2Configuration(client_side=True))
             connection.initiate_connection()
-            for stream in (1, 3, 5):
-                head = [
-                    (":method", "POST"),
-                    (":scheme", "https"),
-                    (":authority", f"127.0.0.1:{running.port}"),
-                    (":path", WORKSPACE + "create"),
-                    ("authorization", f"Bearer {side.kept['tester computer']}"),
-                    ("content-type", "application/json"),
-                    ("content-length", str(30 * MIB)),
-                ]
-                connection.send_headers(stream, head)
-                connection.send_data(stream, b"{")
-            client.sendall(connection.data_to_send())
-            said: list[bytes] = []
-            while not said:
-                said.extend(
-                    dict(event.headers)[b":status"]
-                    for event in connection.receive_data(client.recv(65536))
-                    if isinstance(event, ResponseReceived)
-                )
-            assert said == [b"429"]  # two fit
-            assert not handed_on
+            yield connection, client, running.port
         running.shutdown()
+
+
+def _call_head(side: Side, port: int, size: int) -> list[tuple[str, str]]:
+    return [
+        (":method", "POST"),
+        (":scheme", "https"),
+        (":authority", f"127.0.0.1:{port}"),
+        (":path", COMPLETIONS),
+        ("authorization", f"Bearer {side.kept['tester computer']}"),
+        ("content-type", "application/json"),
+        ("content-length", str(size)),
+    ]
+
+
+@pytest.fixture
+def kept(tmp_path: Path) -> Side:
+    """What a server left that is over: accounts and a computer, for one that asks a real model."""
+    with serving(tmp_path / "state", rust=False) as side:
+        sign_in(side, "tester")
+    config = ModelConfig(base_url="http://127.0.0.1:9/v1", model="m")
+    side.site.chat.model = StrataModel(config, "k")
+    return side
+
+
+def test_the_streams_of_a_connection_hold_one_large_call(
+    tmp_path: Path, kept: Side, handed_on: list[bytes]
+) -> None:
+    with _streams(kept, tmp_path / "tls") as (connection, client, port):
+        for stream in (1, 3):
+            connection.send_headers(stream, _call_head(kept, port, 24 * MIB))
+            connection.send_data(stream, b"{")
+        client.sendall(connection.data_to_send())
+        said: list[bytes] = []
+        while not said:
+            said.extend(
+                dict(event.headers)[b":status"]
+                for event in connection.receive_data(client.recv(65536))
+                if isinstance(event, ResponseReceived)
+            )
+        assert said == [b"503"]
+        assert not handed_on
+
+
+def test_a_stream_that_is_reset_leaves_the_line(
+    tmp_path: Path, kept: Side, handed_on: list[bytes]
+) -> None:
+    chat, key = kept.site.chat, f"{kept.kept['tester profile']}:cli"
+    body = json.dumps({"stream": True, "messages": [{"role": "user", "content": "x"}]}).encode()
+    before = kept.site.usage_store().calls()
+    with (
+        _streams(kept, tmp_path / "tls") as (connection, client, port),
+        chat.claim("another", "0" * 32, threading.Event()),
+    ):
+        connection.send_headers(1, _call_head(kept, port, len(body)))
+        connection.send_data(1, body, end_stream=True)
+        client.sendall(connection.data_to_send())
+        assert wait_until(lambda: chat.holds(key))
+        connection.reset_stream(1)
+        client.sendall(connection.data_to_send())
+        assert wait_until(lambda: not chat.holds(key))
+    assert kept.site.usage_store().calls() == before
+    assert not handed_on
+
+
+def test_a_body_of_many_small_values_takes_no_more_memory_than_itself(tmp_path: Path) -> None:
+    with serving(tmp_path / "state", rust=True) as side:
+        lend(side, tmp_path / "files")
+        sign_in(side, "tester")
+        assert side.front is not None
+        status = Path(f"/proc/{side.front.pid}/status")
+
+        def peak() -> int:
+            found = re.findall(r"VmHWM:\s+(\d+) kB", status.read_text(encoding="ascii"))
+            return int(found[0]) // 1024
+
+        before = peak()
+        many = '{"":0},' * (20 * MIB // 7)
+        create = WORKSPACE + "create"
+        body = f'{{"path": "a", "x": [{many} 0], "content": "x"'
+        assert " 200 " in words(side, ask(create, body + "}"))
+        assert " 400 " in words(side, ask(create, body))
+        assert (files_of(side) / "a").read_text(encoding="utf-8") == "x"
+        assert not side.handed_on
+        assert peak() - before < 150
+
+
+def test_bodies_that_only_say_they_are_large_keep_nobody_out(tmp_path: Path) -> None:
+    call = {"messages": [{"role": "user", "content": "x" * 100_000}]}
+    with serving(tmp_path / "state", rust=True) as side, contextlib.ExitStack() as opened:
+        lend(side, tmp_path / "files")
+        for who in WHO:
+            sign_in(side, who)
+        for who in ("tester", "owner"):
+            for path, size in (*((COMPLETIONS, 24),) * 3, (WORKSPACE + "create", 68)):
+                opened.enter_context(_started(side, ask(path, {}, who), size * MIB))
+        side.site.terms().accept(side.kept["second profile"], TERMS_VERSION)
+        settle(0.3)
+        # Another account is let in, and one of these may still send files.
+        said = side.send(ask(COMPLETIONS, call, "second")(side))
+        assert b"The server is busy" not in said
+        for who in ("tester", "second"):
+            step = ask(WORKSPACE + "create", {"path": who, "content": "x" * MIB}, who)
+            assert b" 200 " in side.send(step(side))[:20]
 
 
 def test_nothing_changes_while_a_request_of_the_account_runs(sides: tuple[Side, Side]) -> None:

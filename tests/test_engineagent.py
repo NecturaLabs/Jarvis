@@ -4,6 +4,7 @@ The model is a list of answers. The tools, the audit log and the conversation ar
 """
 
 import gc
+import itertools
 import os
 import signal
 import threading
@@ -593,3 +594,27 @@ def test_the_model_reads_the_same_from_either_agent(
     python, rust = models
     assert rust.asked == python.asked
     assert rust.more[0]["tools"] == python.more[0]["tools"]
+
+
+def test_a_long_chat_is_read_once_in_a_small_window() -> None:
+    """The model server reuses what it read, so nothing before the newest exchange may change."""
+    rounds = 8
+
+    def answers(number: int) -> Callable[[object], dict[str, Any]]:
+        def answer(_cancelled: object) -> dict[str, Any]:
+            counted = len(_words(model.asked[-1])) // 5  # plain English, as a server counts it
+            text = f"Reply {number}. {'tide ' * 700}".strip()
+            return {**said(text), "usage": {"prompt_tokens": counted}}
+
+        return answer
+
+    model = Model([answers(number) for number in range(rounds)])
+    limits = Limits(memory_tokens=None, context_tokens=16_384, tool_text_chars=1000)
+    agent, _ = _agent(model, limits=limits)
+
+    for number in range(rounds):
+        assert agent.handle(f"Question {number}?", Hooks()).startswith(f"Reply {number}.")
+
+    assert len(model.asked) == rounds
+    for before, after in itertools.pairwise(model.asked):
+        assert after[: len(before)] == before

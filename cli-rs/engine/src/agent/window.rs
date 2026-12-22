@@ -341,9 +341,14 @@ impl Window {
         let fixed = Self::fixed(header, offered) + message_chars(&suffix);
         let (reply, think) = rt.host.settings().budget(rt.effort_now());
         // A reply takes what is left, so room for the longest one never brings compaction forward.
-        let reserve = (reply + think)
-            .min(rt.context - rt.compact_at())
-            .max(rt.context / 8);
+        // Where the whole window may be used, only the answer needs any.
+        let reserve = if rt.compact_at() == rt.context {
+            (reply + think).min(rt.context / 2)
+        } else {
+            (reply + think)
+                .min(rt.context - rt.compact_at())
+                .max(rt.context / 8)
+        };
         let capacity = (self.fits(rt.context - reserve) * 3).saturating_sub(fixed);
         let room = (self.due(rt.compact_at()) * 3).saturating_sub(fixed);
         let history = |limit: usize| message_chars(&rt.host.conversation().messages(limit));

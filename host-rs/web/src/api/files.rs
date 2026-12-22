@@ -33,6 +33,17 @@ use crate::{
     },
 };
 
+/// What a change to a file may say.
+pub const FIELDS: [&str; 8] = [
+    "path",
+    "name",
+    "content",
+    "encoding",
+    "revision",
+    "version",
+    "overwrite",
+    "recursive",
+];
 const EDITED: &str = "Edited workspace";
 const MOST_FIELDS: usize = 4;
 /// A download of more files, bytes or names than this waits for its turn: whoever reads slowly keeps its

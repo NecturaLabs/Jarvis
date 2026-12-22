@@ -5,7 +5,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 
 | File | Holds |
 |---|---|
-| `limits.json` | How large and how long things may be. Where a name has a unit, it says so, such as `bytes`, `characters` or `_s` for seconds. |
+| `limits.json` | How large and how long things may be, and which fields a computer’s model call may have. Where a name has a unit, it says so, such as `bytes`, `characters` or `_s` for seconds. |
 | `choices.json` | The values each option may have, in order, most with the label shown. |
 | `texts.json` | Sentences that more than one side says, or that one side recognizes when the other says it. Installed clients compare some of them, so reword one only if it is acceptable that an older client no longer recognizes it. |
 | `errors.json` | The error numbers an editor gets over ACP. |
