@@ -185,7 +185,7 @@ class AgentConfig(RequestConfig):
     (ADR 0071). `engine_program` names it; empty: the one built in the checkout.
     """
 
-    engine: Literal["python", "rust"] = "python"
+    engine: Literal["python", "rust"] = "rust"
     engine_program: Annotated[str, AfterValidator(whole_path)] = ""
 
 
