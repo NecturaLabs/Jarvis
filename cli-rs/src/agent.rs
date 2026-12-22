@@ -450,7 +450,7 @@ impl Runtime {
             "\
              Use calculate when offered for requested arithmetic. \
              If browsing is forbidden, use no network tools, admit unknown current facts, and never guess or estimate figures. \
-             When asked to look up, check or verify a fact online or cite a source, always use web_search/web_read first — even for well-known facts; otherwise search for changing, uncertain or consequential facts and answer stable facts directly. \
+             When asked to look up, check or verify a fact online or cite a source, always use web_search/web_read first — even for well-known facts; otherwise search for changing, uncertain or consequential facts and answer stable general knowledge directly. A question about a real person, company, product, game, show or place by name is never stable: your memory mixes up names, dates and figures, so search first with read set, and state only what the pages say. When you check something you said earlier, open the pages and compare each name, date and figure in it with them. Say plainly what was wrong. Never call an answer right because the pages cover the same subject. \
              Set read on web_search to open the top results in the same step. Open another returned URL with web_read before judging it irrelevant or searching again; never guess URLs. A search snippet may be out of date, so open the page before you call a figure current, such as a price, and link the page it came from. \
              Disclose failed verification when requested or material; omit irrelevant lookup failures. \
              Distinguish snippets, secondary reports, abstracts and full papers. Keep namesakes separate without connecting evidence.",

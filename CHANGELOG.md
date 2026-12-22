@@ -1101,6 +1101,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A page check in the CLI preview lists at most 12 controls of one kind in a row. A game board with 200 cells took
   a twelfth of the context window at every key press.
 - The CLI refused its own game guide.
+- The CLI looks up named people, companies, products and works before it answers. It gave wrong names from memory.
+  Asked to check an answer, it compares each name, date and figure with the pages.
 - Token counts in the CLI no longer start with `~`.
 - CLI answers to simple questions are one short sentence, without background or closing offers.
 - The CLI's weather no longer gives a low chance of rain beside a forecast of rain.

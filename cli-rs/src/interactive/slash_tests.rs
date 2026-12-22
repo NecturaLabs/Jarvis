@@ -576,6 +576,20 @@ fn system_prompt_limits_cleanup_to_what_this_chat_made() -> Result<()> {
 }
 
 #[test]
+fn system_prompt_looks_up_named_things_and_answers_briefly() -> Result<()> {
+    let prompt = Chat::new()?.rt.system_prompt_for_test();
+    for rule in [
+        "A question about a real person, company, product",
+        "compare each name, date and figure",
+        "One short sentence is enough for a fact",
+        "Oslo: 3°C and overcast, no rain today.",
+    ] {
+        assert!(prompt.contains(rule), "{rule}");
+    }
+    Ok(())
+}
+
+#[test]
 fn system_prompt_places_work_in_the_open_folder() -> Result<()> {
     let prompt = Chat::new()?.rt.system_prompt_for_test();
     assert!(prompt.contains("already start in the open project folder"));
