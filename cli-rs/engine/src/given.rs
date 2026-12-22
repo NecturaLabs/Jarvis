@@ -33,7 +33,11 @@ fn web() -> String {
 
 /// The defined tools, looked up before the catalog. A copy is only another reference.
 #[derive(Clone, Debug, Default)]
-pub struct Given(Arc<Vec<Value>>);
+pub struct Given {
+    tools: Arc<Vec<Value>>,
+    /// Tools of the catalog that only describe themselves in other words.
+    reworded: Arc<Vec<Value>>,
+}
 
 impl Given {
     pub fn new(definitions: Vec<(String, Definition)>) -> Result<Self, String> {
@@ -41,18 +45,35 @@ impl Given {
             let entry = entry(&name, definition);
             entry.map_err(|why| format!("The definition of {name:?} {why}"))
         });
-        entries
-            .collect::<Result<_, _>>()
-            .map(|entries| Self(Arc::new(entries)))
+        entries.collect::<Result<_, _>>().map(|entries| Self {
+            tools: Arc::new(entries),
+            reworded: Arc::default(),
+        })
+    }
+    /// Describe tools of the catalog in other words. All else about them stays.
+    pub fn reword(mut self, words: Vec<(String, String)>) -> Result<Self, String> {
+        let entries = words.into_iter().map(|(name, words)| {
+            if words.trim().is_empty() {
+                return Err(format!("The description of {name:?} is empty"));
+            }
+            let mut tool = tools::lookup(&name)
+                .filter(|_| self.defined(&name).is_none() && !OWN.contains(&name.as_str()))
+                .cloned()
+                .ok_or_else(|| format!("Tool {name:?} cannot be described in other words"))?;
+            tool["schema"]["function"]["description"] = json!(words);
+            Ok(tool)
+        });
+        self.reworded = Arc::new(entries.collect::<Result<_, _>>()?);
+        Ok(self)
     }
     /// Only a defined tool.
     pub fn defined(&self, name: &str) -> Option<&Value> {
-        self.0
-            .iter()
-            .find(|tool| tool["schema"]["function"]["name"] == name)
+        named(&self.tools, name)
     }
     pub fn lookup(&self, name: &str) -> Option<&Value> {
-        self.defined(name).or_else(|| tools::lookup(name))
+        self.defined(name)
+            .or_else(|| named(&self.reworded, name))
+            .or_else(|| tools::lookup(name))
     }
     /// Whether a tool changes something.
     pub fn acts(&self, name: &str) -> bool {
@@ -67,13 +88,19 @@ impl Given {
                 .to_owned()
         };
         let catalog = tools::CATALOG["tools"].as_array().into_iter().flatten();
-        let catalog = catalog.map(move |tool| self.defined(&name(tool)).unwrap_or(tool));
+        let catalog = catalog.map(move |tool| self.lookup(&name(tool)).unwrap_or(tool));
         let more = self
-            .0
+            .tools
             .iter()
             .filter(move |tool| tools::lookup(&name(tool)).is_none());
         catalog.chain(more)
     }
+}
+
+fn named<'a>(tools: &'a [Value], name: &str) -> Option<&'a Value> {
+    tools
+        .iter()
+        .find(|tool| tool["schema"]["function"]["name"] == name)
 }
 
 fn entry(name: &str, definition: Definition) -> Result<Value, String> {

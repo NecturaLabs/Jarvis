@@ -301,7 +301,23 @@
         ],
         "checks": [
           {}
-        ]
+        ],
+        "proof": {
+          "changed": [
+            "index.html"
+          ],
+          "tested": false,
+          "built": false,
+          "previewed": true,
+          "uncertain": false,
+          "failed": [
+            {
+              "name": "run_command",
+              "target": "make"
+            }
+          ],
+          "open_tasks": 0
+        }
       }
     },
     "error": {

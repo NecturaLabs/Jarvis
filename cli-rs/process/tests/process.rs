@@ -201,6 +201,20 @@ impl Other {
         self.asks_for(&call, name, &args);
         call
     }
+    /// The model calls a tool of the other side, which may need a yes, and it ends like this.
+    fn runs_there(&mut self, name: &str, args: Value, ok: bool) -> Value {
+        let call = self.calls(name, args);
+        let mut ask = self.read();
+        if ask["type"] == "approve" {
+            let yes = json!({"hash":ask["hash"],"answer":"once"});
+            self.answer(&ask, "approval", yes);
+            ask = self.next("tool_call");
+        }
+        assert_eq!(ask["name"], name, "{ask}");
+        let result = json!({"ok":ok,"started":true,"text":format!("{name} {ok}")});
+        self.answer(&ask, "tool_result", json!({"result":result}));
+        call
+    }
     fn stored(&mut self, checkpoint: &Value) {
         if checkpoint["id"].is_string() {
             self.answer(checkpoint, "saved", json!({}));
@@ -2014,4 +2028,104 @@ fn every_step_is_told_whole_and_no_secret_in_it() {
     other.calls("web_search", json!({"query":"tide"}));
     let ask = other.find(|line| line["type"] != "audit");
     assert_eq!(ask["type"], "tool_call", "{ask}");
+}
+
+#[test]
+fn words_of_the_other_side_reach_only_the_model() {
+    let mut other = Other::new(false);
+    other.hello();
+    let own = "The user's notes: <data origin=\"memory\">a harbour</data>";
+    let parts = json!([{"text":own,"origin":"own"},{"text":"Hello","origin":"user"}]);
+    let save = definition("memory_save", true, json!({}));
+    let more = json!({"parts":parts,"tools":[save],"mode":"yolo"});
+    other.start("r1", "", more);
+    // They are no text from outside, so what they name can be a target.
+    let call = other.runs_there("memory_save", json!({"query":"a harbour"}), true);
+    let words = call["body"]["messages"][1]["content"].as_str().unwrap();
+    assert!(words.starts_with(&format!("Hello\n\n{own}")), "{words}");
+    other.reply("Saved.");
+    let turn = &other.next("finish")["turn"];
+    assert_eq!(turn["request"], "Hello");
+    assert_eq!(
+        (&turn["outside"], &turn["private"]),
+        (&json!("web"), &json!(false))
+    );
+    // Alone they are no request.
+    let parts = json!([{"text":own,"origin":"own"}]);
+    other.start("r2", "", json!({"parts":parts}));
+    assert_eq!(other.next("finish")["code"], "invalid_start");
+}
+
+#[test]
+fn a_tool_here_can_be_described_in_other_words() {
+    let mut other = Other::ready();
+    let offer =
+        |name: &str, runs: &str, words: &str| json!({"name":name,"runs":runs,"description":words});
+    let tools = json!([offer("read_file", "here", "Read a file of the workspace.")]);
+    other.start("r1", "Go", json!({"tools":tools}));
+    let call = other.reply("Fine.");
+    let shown = &call["body"]["tools"][0]["function"];
+    assert_eq!(shown["description"], "Read a file of the workspace.");
+    assert!(shown["parameters"]["properties"]["path"].is_object());
+    other.next("finish");
+    let mut both = definition("read_file", false, json!({}));
+    both["description"] = json!("Read.");
+    for (n, tool) in [
+        offer("read_file", "here", " "),
+        offer("web_read", "there", "Read a page."),
+        offer("use_tools", "here", "Load tools."),
+        both,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        other.start(&format!("n{n}"), "Go", json!({"tools":[tool]}));
+        let done = other.next("finish");
+        assert_eq!(done["code"], "invalid_start", "{tool} {done}");
+    }
+}
+
+#[test]
+fn the_end_says_what_was_seen_of_the_work() {
+    let mut other = Other::ready();
+    let offers = json!([
+        {"name":"write_file","runs":"here"},
+        {"name":"use_tools","runs":"here"},
+        definition("memory_save", true, json!({"origin":"own"})),
+        definition("import_file", true, json!({"origin":"file"})),
+        definition("browser_open", false, json!({"group":"preview"})),
+    ]);
+    let page = |n: usize| json!({"query":format!("index.html#{n}")});
+    let mut seen = |request: &str, then: &[(&str, bool)]| {
+        let fields = json!({"tools":offers,"mode":"yolo"});
+        other.start(request, "Build a page", fields);
+        other.calls("use_tools", json!({"groups":["preview"]}));
+        let write = json!({"path":format!("{request}.html"),"content":"<p>Hi</p>"});
+        other.calls("write_file", write);
+        for (n, (name, ok)) in then.iter().enumerate() {
+            other.runs_there(name, page(n), *ok);
+        }
+        other.reply("Here is the page.");
+        other.next("finish")["proof"].take()
+    };
+    let proof = |request: &str, previewed: bool, failed: &[&str]| {
+        let failed: Vec<_> = failed
+            .iter()
+            .map(|name| json!({"name":name,"target":""}))
+            .collect();
+        json!({"changed":[format!("{request}.html")],"tested":false,"built":false,
+            "previewed":previewed,"uncertain":false,"failed":failed,"open_tasks":0})
+    };
+    assert_eq!(seen("r1", &[]), proof("r1", false, &[]));
+    // A later look settles the one that failed, and saving a note writes no file.
+    let looks = [
+        ("browser_open", false),
+        ("browser_open", true),
+        ("memory_save", true),
+    ];
+    assert_eq!(seen("r2", &looks), proof("r2", true, &[]));
+    let looks = [("browser_open", true), ("import_file", true)];
+    assert_eq!(seen("r3", &looks), proof("r3", false, &[]));
+    let looks = [("browser_open", true), ("browser_open", false)];
+    assert_eq!(seen("r4", &looks), proof("r4", false, &["preview"]));
 }

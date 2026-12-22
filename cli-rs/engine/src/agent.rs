@@ -120,6 +120,8 @@ pub struct Runtime<H> {
     pub checks: Vec<Value>,
     /// Tools the program defines itself.
     pub given: Given,
+    /// What the last request changed and what was seen of it.
+    pub proof: Value,
     pub context: usize,
     pub selected: Option<String>,
     /// When this process took the request up.
@@ -147,6 +149,7 @@ impl<H: Host> Runtime<H> {
             outcome: String::new(),
             given_back: false,
             given: Given::default(),
+            proof: Value::Null,
             context: 49152,
             selected: None,
             started: Instant::now(),
@@ -344,13 +347,22 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
-        self.begin_turn(typed);
         let asked = Asked {
             input,
             typed,
             references,
+            beside: "",
             submission,
         };
+        self.turn_with(asked, cancel, ui)
+    }
+    pub fn turn_with(
+        &mut self,
+        asked: Asked<'_>,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<String> {
+        self.begin_turn(asked.typed);
         self.answer(Progress::default(), Begin::New(asked), cancel, ui)
     }
 
@@ -362,6 +374,7 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         let result = self.generate(&mut progress, begin, cancel, ui);
+        self.proof = progress.proof();
         if result.is_err()
             && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire), ui)
         {
@@ -461,6 +474,7 @@ impl<H: Host> Runtime<H> {
             input: text,
             typed: text,
             references: &[],
+            beside: "",
             submission: Submission::default(),
         });
         let reply = self.answer(progress, begin, cancel, ui)?;

@@ -26,6 +26,7 @@ fn resume(rt: &mut Runtime<Fake>, state: Value, finished: &[(&str, Value)]) -> R
         input: "Write the plan",
         typed: "Write the plan",
         references: &[],
+        beside: "",
         submission: Submission::default(),
     };
     rt.resume(state, since, asked, &go, &mut ui)
@@ -377,6 +378,7 @@ fn the_words_of_the_user_come_from_the_program_and_are_never_lost() {
             input: "Paint it",
             typed: "Paint it",
             references: &page,
+            beside: "",
             submission: Submission::default(),
         };
         let done = rt.resume(state, since, asked, &go, &mut person(|_| "once"));
@@ -414,6 +416,7 @@ fn with_words(rt: &mut Runtime<Fake>, state: Value, cancel: bool) -> Result<Stri
         input: "Write the plan",
         typed: "Write the plan",
         references: &[],
+        beside: "",
         submission: Submission::default(),
     };
     let cancel = AtomicBool::new(cancel);
@@ -621,6 +624,7 @@ fn no_note_is_saved_unseen_once_the_model_saw_a_picture() {
         input: "Write the plan",
         typed: "Write the plan",
         references: &[],
+        beside: "",
         submission: Submission {
             pictures: vec![picture.into()],
             originals: vec![],

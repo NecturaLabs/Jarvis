@@ -39,6 +39,7 @@ struct Ask {
     input: String,
     typed: String,
     outside: Vec<String>,
+    beside: String,
     pictures: Vec<String>,
     /// Some of it is from the user's own files, commands or conversations.
     private: bool,
@@ -77,7 +78,7 @@ fn prepare(
     let given = defined(&mut start.tools)?;
     let here = offered(&start.tools, &given, place)?;
     let conv = conversation(&mut start)?;
-    let (input, typed, outside) = words(&start.parts)?;
+    let (input, typed, outside, beside) = words(&start.parts)?;
     let private = |part: &Part| {
         matches!(
             part.origin.as_str(),
@@ -88,6 +89,7 @@ fn prepare(
         input,
         typed,
         outside,
+        beside,
         pictures: std::mem::take(&mut start.pictures),
         private: start.parts.iter().any(private),
         resume: start.resume.take().map(taken_up),
@@ -121,8 +123,16 @@ fn taken_up(resume: Resume) -> (Value, Since) {
 
 /// The tools that the other side defines. They run nowhere else.
 fn defined(offers: &mut [Offer]) -> Result<Given> {
-    let mut all = vec![];
+    let (mut all, mut words) = (vec![], vec![]);
     for offer in offers {
+        if let Some(text) = offer.description.take() {
+            ensure!(
+                offer.runs == Side::Here,
+                "Tool {:?} runs on the other side, where a definition describes it",
+                offer.name
+            );
+            words.push((offer.name.clone(), text));
+        }
         if let Some(definition) = offer.definition.take() {
             ensure!(
                 offer.runs == Side::There,
@@ -132,7 +142,9 @@ fn defined(offers: &mut [Offer]) -> Result<Given> {
             all.push((offer.name.clone(), definition));
         }
     }
-    Given::new(all).map_err(anyhow::Error::msg)
+    Given::new(all)
+        .and_then(|given| given.reword(words))
+        .map_err(anyhow::Error::msg)
 }
 
 /// The tools that run in this process. Everything not offered stays off.
@@ -159,13 +171,18 @@ fn offered(offers: &[Offer], given: &Given, place: Option<&Place>) -> Result<BTr
     Ok(here)
 }
 
-/// What the model reads, what the user wrote of it, and what came from elsewhere.
-fn words(parts: &[Part]) -> Result<(String, String, Vec<String>)> {
-    let (mut input, mut typed, mut outside) = (vec![], vec![], vec![]);
+/// What the model reads, what the user wrote of it, what came from elsewhere, and what the other
+/// side adds in its own words.
+fn words(parts: &[Part]) -> Result<(String, String, Vec<String>, String)> {
+    let (mut input, mut typed, mut outside, mut own) = (vec![], vec![], vec![], vec![]);
     for part in parts {
         if part.origin == "user" {
             input.push(part.text.clone());
             typed.push(part.text.as_str());
+            continue;
+        }
+        if part.origin == "own" {
+            own.push(part.text.as_str());
             continue;
         }
         ensure!(
@@ -181,7 +198,12 @@ fn words(parts: &[Part]) -> Result<(String, String, Vec<String>)> {
         outside.push(part.text.clone());
     }
     ensure!(!input.is_empty(), "The request has no words");
-    Ok((input.join("\n\n"), typed.join("\n"), outside))
+    Ok((
+        input.join("\n\n"),
+        typed.join("\n"),
+        outside,
+        own.join("\n\n"),
+    ))
 }
 
 /// Take the chat only as far as every field has the type the engine expects.
@@ -235,6 +257,7 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
         input: &ask.input,
         typed: &ask.typed,
         references: &ask.outside,
+        beside: &ask.beside,
         submission: Submission {
             pictures: ask.pictures,
             originals: vec![],
@@ -242,14 +265,7 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
     };
     let result = match ask.resume {
         Some((state, since)) => rt.resume(state, since, asked, &link.cancel, &mut page),
-        None => rt.turn_parts(
-            asked.input,
-            asked.typed,
-            asked.references,
-            asked.submission,
-            &link.cancel,
-            &mut page,
-        ),
+        None => rt.turn_with(asked, &link.cancel, &mut page),
     };
     let is = |flag: &AtomicBool| flag.load(Ordering::Acquire);
     let (revoked, stopped, too_long) = (is(&link.revoked), is(&link.stopped), is(&link.too_long));
@@ -281,6 +297,9 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
     }
     out["receipts"] = json!(rt.receipts);
     out["checks"] = json!(rt.checks);
+    if rt.proof.is_object() {
+        out["proof"] = rt.proof.clone();
+    }
     let data = &rt.host.conv.data;
     let keys = [
         "summary",
@@ -316,6 +335,7 @@ fn fitting(mut out: Value, long: impl Fn(&Value) -> bool) -> Value {
         ("turn", Value::Null),
         ("receipts", json!([])),
         ("checks", json!([])),
+        ("proof", json!({})),
     ] {
         if long(&out) {
             out[key] = less;
@@ -354,7 +374,7 @@ mod tests {
         let limit = |out: &Value| out.to_string().len() > 300;
         let whole = |key: &str| {
             let mut out = json!({"outcome":"completed","reply":"Done.","turn":{"request":"Go"},
-                "receipts":[{}],"checks":[{}],"chat":{"data":{"summary":"Before"},"meta":{}}});
+                "receipts":[{}],"checks":[{}],"proof":{"tested":true},"chat":{"data":{"summary":"Before"},"meta":{}}});
             match key {
                 "reply" => out[key] = json!(long),
                 "turn" => out[key]["request"] = json!(long),
@@ -367,6 +387,7 @@ mod tests {
             ("turn", Value::Null),
             ("receipts", json!([])),
             ("checks", json!([])),
+            ("proof", json!({})),
         ] {
             let out = whole(key);
             assert_eq!(out[key], left);
