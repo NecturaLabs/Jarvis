@@ -11,6 +11,7 @@ use tokio::{
 };
 
 use crate::{
+    api::Content,
     door::{Answered, Door, Look, Reply},
     head::{self, Framing, LARGEST_HEAD, ReplyHead},
     plain::{BODY_PAUSE, Gathered, WHOLE_BODY},
@@ -80,8 +81,11 @@ pub async fn serve(
         };
         match answer_here(&head, &mut body, door, &mut told).await {
             Answered::Reply(reply) => {
-                send(reply, &mut answer).await?;
-                told.ok();
+                if send(reply, &mut answer).await? {
+                    told.ok();
+                } else {
+                    told.failed(CUT);
+                }
             }
             Answered::Failed => {
                 let failed = ReplyHead::empty(StatusCode::BAD_GATEWAY);
@@ -129,6 +133,9 @@ async fn answer_here(
         return Answered::HandOn;
     };
     if let Some((_, length)) = wanted.body() {
+        if !door.takes(&wanted, length).await {
+            return Answered::HandOn;
+        }
         match gather(body, length).await {
             Gathered::Whole => {}
             Gathered::Short => return Answered::HandOn,
@@ -173,10 +180,11 @@ async fn drain(mut body: impl Body, most: usize) {
     }
 }
 
-async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<()> {
+/// Returns whether nothing was missing.
+async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<bool> {
     let mut headers = HeaderMap::new();
     for (name, value) in reply.headers {
-        if name != "Connection" {
+        if !matches!(name, "Connection" | "Transfer-Encoding") {
             let name = HeaderName::from_bytes(name.as_bytes()).map_err(io::Error::other)?;
             headers.append(
                 name,
@@ -187,16 +195,42 @@ async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<()> {
     let head = ReplyHead {
         status: reply.status,
         headers,
-        framing: Framing::Length(reply.body.len() as u64),
+        framing: match &reply.body {
+            Content::Whole(body) => Framing::Length(body.len() as u64),
+            Content::Pieces { size, .. } => size.map_or(Framing::Chunked, Framing::Length),
+        },
     };
     answer.head(head, false).await?;
-    let mut body = reply.body;
-    while body.has_remaining() {
-        answer
-            .piece(body.split_to(body.len().min(PAGE_PIECE)))
-            .await?;
+    match reply.body {
+        Content::Whole(mut body) => {
+            while body.has_remaining() {
+                answer
+                    .piece(body.split_to(body.len().min(PAGE_PIECE)))
+                    .await?;
+            }
+        }
+        Content::Pieces { mut taken, .. } => loop {
+            let piece = tokio::select! {
+                piece = taken.recv() => piece,
+                () = answer.unwanted() => return Err(io::ErrorKind::ConnectionAborted.into()),
+            };
+            match piece {
+                None => {
+                    answer.cut(Fault::Server);
+                    return Ok(false);
+                }
+                Some(piece) if piece.is_empty() => break,
+                Some(mut piece) => {
+                    while piece.has_remaining() {
+                        let part = piece.split_to(piece.len().min(PAGE_PIECE));
+                        answer.piece(part).await?;
+                    }
+                }
+            }
+        },
     }
-    answer.end().await
+    answer.end().await?;
+    Ok(true)
 }
 
 async fn pass_on(

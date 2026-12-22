@@ -256,8 +256,8 @@ const tests = {
     await wait(() => shows("Reply in a"), "a failed chat kept another from showing");
     down = false;
     row("Removed chat")!.click();
-    await wait(() => shows("This chat no longer exists."), "a removed chat was not named as one");
-    assert(!row("Removed chat"), "a removed chat stayed in the list");
+    await wait(() => shows("Good ") && !row("Removed chat"), "a removed chat did not lead to the home page");
+    assert(!document.querySelector('#main [role="alert"]') && !shows("no longer exists"), "the home page tells of the removed chat");
     assert(!document.querySelector("#main form")!.inert && visited.at(-1) === "/", "the page did not go home");
   },
   async maintenance() {

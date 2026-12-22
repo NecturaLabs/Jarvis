@@ -18,6 +18,7 @@ from jarvis_host.cli.common import load_config
 from jarvis_host.cli.status import switch_model
 from jarvis_host.cli.units import StrataUnits
 from jarvis_host.logsetup import log_start, setup_logging
+from jarvis_host.settingscheck import compare_in_background
 
 if TYPE_CHECKING:
     import argparse
@@ -262,6 +263,7 @@ def cmd_acp(args: argparse.Namespace) -> int:
     cfg = load_config()
     setup_logging("acp")
     log_start()
+    compare_in_background()
     first = _CodingFirst()
     coding = paths.profile() != paths.SANDBOX
     default: modes.Mode = "coding" if args.coding and coding else "normal"

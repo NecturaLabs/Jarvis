@@ -87,3 +87,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0076](0076-videos-move-to-rust.md) | Download and watch videos in Rust, with the sandbox and its proxy | accepted |
 | [0077](0077-builds-of-the-rust-programs.md) | Bring built Rust programs with an update, found by their sources and checked (amends 0070 and 0019) | accepted |
 | [0078](0078-callers-talk-to-the-terminal-client.md) | Let the people in a call talk to Jarvis through a fixed mode of the terminal client (amends 0003, 0031, 0062) | accepted |
+| [0081](0081-one-definition-of-the-settings.md) | Write what each setting may be once, and read it in Rust | proposed |

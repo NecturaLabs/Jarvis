@@ -141,11 +141,7 @@ STOPPED_AFTER_LOOKING = "Stopped. I had only looked things up so far, so nothing
 MAX_DONE_SHOWN = 5  # the newest actions a stopped request's reply lists
 TOO_MANY_STEPS = "That needed too many steps, so I stopped."
 NO_PROGRESS = "I stopped because my last steps made nothing new."
-NO_PROGRESS_REMINDER = (
-    "System check: your last {count} model calls made nothing new: no call you had not made "
-    "before worked, and your todo list did not change. No more look-ups or actions now. "
-    "Say plainly what is done, what is left and why you stopped."
-)
+NO_PROGRESS_REMINDER = contract.TEXTS["limits"]["no_progress"]
 LAST_STEP_REMINDER = (
     "That was the last step this request may take, so no more look-ups or actions. "
     "Answer now from what you found, and say plainly what you could not find."

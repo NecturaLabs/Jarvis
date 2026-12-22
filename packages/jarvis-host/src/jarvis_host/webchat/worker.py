@@ -26,7 +26,7 @@ from jarvis.agent.constants import (
     REMOTE_MODEL_DOWN,
 )
 from jarvis.efforts import KNOWN, Routing
-from jarvis.logline import LEVELS, event
+from jarvis.logline import LEVELS
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
@@ -55,6 +55,7 @@ from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.verification import without_echoes
 from jarvis_host.webchat.videos import VideoRelay
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
+from jarvis_host.webchat.weblog import no_tool_program
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -1065,10 +1066,12 @@ def web_config(  # ruff: ignore[too-many-parameters] - what one request sets ove
     effort: str = "",
     limits: object = None,
     window: int | None = None,
+    tools: config.ToolsConfig | None = None,
 ) -> config.Config:
     """Return the profile's config as a web request runs under it.
 
-    What reaches past the workspace is switched off, and the server's limits hold.
+    What reaches past the workspace is switched off, and the server's limits hold. `tools` is for a
+    sandbox that has the tool program.
     """
     saved = config.load()
     disabled = {
@@ -1082,13 +1085,6 @@ def web_config(  # ruff: ignore[too-many-parameters] - what one request sets ove
     chat_limits = workspace_limits(chat_limits, coding_limits)
     thinking = effort_limits(chat_limits, effort or "high")
     sized = _sized(window)
-    event(
-        log,
-        "program.refused",
-        "The tool program is not in this sandbox, so Python does its work",
-        what="jarvis-tools",
-        reason="not-in-the-sandbox",
-    )
     return saved.model_copy(
         update={
             "coding": saved.coding.model_copy(
@@ -1105,7 +1101,7 @@ def web_config(  # ruff: ignore[too-many-parameters] - what one request sets ove
             "chat": chat_limits.model_copy(update={"tools": "all", "browser": True, **thinking}),
             "channels": saved.channels.model_copy(update={"shared": False}),
             "plugins": config.PluginsConfig(),
-            "tools": config.ToolsConfig.without_program(),
+            "tools": tools or no_tool_program(),
             "privacy": saved.privacy.model_copy(update={"transcripts": True}),
             "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
             "strata": saved.strata.model_copy(

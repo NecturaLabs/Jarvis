@@ -42,6 +42,7 @@ pub fn abilities(channel: &str) -> Abilities {
     let all = Abilities {
         channel: channel.into(),
         os: std::env::consts::OS.into(),
+        lints: true,
         outside: "web".into(),
         ..Abilities::default()
     };
