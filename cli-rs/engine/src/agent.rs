@@ -1,4 +1,4 @@
-//! One local tool loop for terminal, one-shot and ACP turns.
+//! One request at a time: how it starts, and what it leaves when it ends, stops or fails.
 mod arguments;
 mod dispatch;
 mod intent;
@@ -235,7 +235,6 @@ impl<H: Host> Runtime<H> {
                 && matches!(mode, "ask" | "auto_edit" | "plan" | "yolo" | "yolofr"),
             "Permission mode is fixed"
         );
-
         self.host.set_mode(mode);
         self.mode = mode.into();
         Ok(())
@@ -244,7 +243,6 @@ impl<H: Host> Runtime<H> {
         if self.channel != "editor" {
             return;
         }
-
         self.host.set_mode(mode);
         self.mode = mode.into();
     }

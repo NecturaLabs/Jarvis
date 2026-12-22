@@ -143,7 +143,7 @@ fn prompt(rt: &Runtime, raw: &Value) -> Result<Prompt> {
                     part["name"].as_str().is_some_and(|s| !s.is_empty())
                         && storage::trusted(&rt.host.p)?
                             .contains(rt.host.folder.to_string_lossy().as_ref())
-                        && !crate::tools::denied(&rt.host.p, "read_file"),
+                        && !rt.host.p.agent().denies("read_file"),
                     "Invalid link"
                 );
                 let addr = part["uri"]

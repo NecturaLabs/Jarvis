@@ -13,7 +13,7 @@ mod plain;
 mod platform;
 mod status;
 
-pub use jarvis_engine::{asks, figures, grouped};
+pub use jarvis_engine::{figures, grouped};
 
 /// Format a completion once for the live view and subsequent replays.
 pub fn reply_timing(event: &serde_json::Value, elapsed: std::time::Duration) -> String {

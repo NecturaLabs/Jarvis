@@ -3,7 +3,7 @@ use super::*;
 
 /// Follows a message sent during the work, so a question is answered without ending the work.
 pub(super) const STEERED: &str = "(Sent while you were working. If it asks something, answer in a sentence or two first and make the next call in the same message. If it changes the work, follow it. Still answer what was asked before, unless this replaces it.)";
-/// Follows a command the user typed. Its output is no request for more work.
+/// Follows an answer the length limit cut in the middle of a call.
 pub(super) const CUT_CALL: &str = "(Automatic reminder, not from the user. Do not mention it.) Your last tool call was too long for one answer and was cut off, so nothing in it ran. Write a long file in parts: write_file with the first part, then write_file in append mode for each further part. Split a long command the same way, or put it in a file.";
 /// Which guides the model opens for the same request varies, so a new project names its own.
 pub(super) const NEW_PROJECT: &str = "(Automatic reminder, not from the user. Do not mention it.) This is where a new project would start. If the request needs more than a single script or document, call read_guide for project_setup and testing now, together, and follow them before you write any more files.";

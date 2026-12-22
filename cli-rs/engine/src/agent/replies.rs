@@ -3,7 +3,9 @@ use super::*;
 
 pub(super) const ANSWER_RECORDED: &str = "Reply recorded. No action taken.";
 
+/// Follows a command the user typed. Its output is no request for more work.
 pub(super) const TYPED_COMMAND: &str = "(The user ran this command themselves and has already seen its output, which follows. Say in a sentence or two what matters in it. Do not repeat the output or run the command again, and change nothing unless they ask.)";
+
 // The protocol can append a call even after several sentences. Report activity
 // without giving the display any of the model's provisional content.
 pub(super) fn measured_completion(

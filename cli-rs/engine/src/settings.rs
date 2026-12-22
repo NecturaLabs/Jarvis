@@ -1,7 +1,9 @@
 //! What the user set about how requests run. The program around the engine reads it.
 use std::{collections::BTreeSet, time::Duration};
 
-/// Limits and preferences for one request. A value out of range is corrected where it is used.
+/// Limits and preferences for one request. The program keeps the times within a sane range. The
+/// engine corrects the token counts and the percentage where it uses them. The defaults switch no
+/// tool off, so a program that cannot read its settings must stop, not fall back on them.
 #[derive(Clone, Debug)]
 pub struct Settings {
     /// Tools the user switched off.
