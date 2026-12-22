@@ -1,11 +1,14 @@
-//! `run_command`: what its sandbox is told to show, and what is said of it. Nothing is run here.
+//! `run_command`: what its sandbox is told to show, what is said of it, and the commands that go on in
+//! the background. Nothing is run here.
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
 use std::{
+    collections::BTreeSet,
     env,
     ffi::{OsStr, OsString},
     fs,
+    net::SocketAddr,
     os::{
         fd::AsRawFd as _,
         unix::{
@@ -14,7 +17,11 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 use jarvis_system::{
@@ -73,18 +80,8 @@ impl Home {
         self.path().join("Projects/game")
     }
 
-    async fn run(&self, ran: (Option<i32>, &'static str)) -> (Value, Vec<Vec<OsString>>) {
-        let stand = Arc::new(Stand {
-            ran,
-            asked: Mutex::default(),
-        });
-        let args = json!({
-            "command": "ls",
-            "folder": self.project(),
-            "unit": "jarvis-coding-test",
-            "until": 1e12,
-        });
-        let setting = json!({
+    fn setting(&self) -> Value {
+        json!({
             "boundary": {
                 "home": self.path(),
                 "read_roots": [self.path()],
@@ -100,12 +97,28 @@ impl Home {
             "tools": [],
             "author": "Ada",
             "bwrap": "/usr/bin/bwrap",
+            "background_max_s": 60.0,
+            "max_background": 1,
             "timeout_s": 20.0,
             "memory_max_mib": 256,
             "cpu_percent": 100,
             "tasks_max": 16,
             "room": 1000,
+        })
+    }
+
+    async fn run(&self, ran: (Option<i32>, &'static str)) -> (Value, Vec<Vec<OsString>>) {
+        let stand = Arc::new(Stand {
+            ran,
+            asked: Mutex::default(),
         });
+        let args = json!({
+            "command": "ls",
+            "folder": self.project(),
+            "unit": "jarvis-coding-test",
+            "until": 1e12,
+        });
+        let setting = self.setting();
         let commands = Commands::new(stand.clone());
         let said = commands
             .call("run_command", args, setting, Stop::default())
@@ -188,4 +201,138 @@ async fn a_sandbox_that_could_not_be_set_up_did_nothing() {
     let (said, _) = home.run((None, "")).await;
     let text = said["done"]["text"].as_str().unwrap();
     assert!(text.contains("everything it started was ended"), "{text}");
+}
+
+/// Programs that run until they are stopped, and listen in one place.
+#[derive(Default)]
+struct Servers {
+    listen: BTreeSet<SocketAddr>,
+    running: Arc<AtomicUsize>,
+    asked: Mutex<Vec<Vec<OsString>>>,
+}
+
+impl Runner for Servers {
+    fn run(&self, job: Job, stop: Stop) -> Later<'_, Result<Ran, Trouble>> {
+        self.asked.lock().unwrap().push(job.command.clone());
+        let running = self.running.clone();
+        running.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            while !stop.is_set() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            running.fetch_sub(1, Ordering::SeqCst);
+            drop(job); // with what it holds until nothing is left
+            Err(Trouble::Stopped { ended: true })
+        })
+    }
+
+    fn listeners(&self, _: &str) -> BTreeSet<SocketAddr> {
+        if self.running.load(Ordering::SeqCst) == 0 {
+            return BTreeSet::new();
+        }
+        self.listen.clone()
+    }
+}
+
+fn servers(listen: &[&str]) -> (Arc<Servers>, Commands) {
+    let servers = Arc::new(Servers {
+        listen: listen.iter().map(|at| at.parse().unwrap()).collect(),
+        ..Servers::default()
+    });
+    (servers.clone(), Commands::new(servers))
+}
+
+async fn start(commands: &Commands, home: &Home, id: &str, whose: &str) -> Value {
+    let args = json!({
+        "command": "serve it",
+        "folder": home.project(),
+        "unit": format!("jarvis-coding-{id}"),
+        "until": 1e12,
+        "id": id,
+        "whose": whose,
+    });
+    let said = commands.call("start_command", args, home.setting(), Stop::default());
+    said.await.unwrap()["done"].clone()
+}
+
+async fn stop(commands: &Commands, id: &str, whose: &str) -> Value {
+    let args = json!({"id": id, "whose": whose});
+    let said = commands.call("stop_command", args, Value::Null, Stop::default());
+    said.await.unwrap()
+}
+
+#[tokio::test]
+async fn a_server_goes_on_until_it_is_stopped() {
+    let home = Home::new();
+    let (servers, commands) = servers(&["127.0.0.1:5173"]);
+    let done = start(&commands, &home, "a", "me").await;
+    let text = done["text"].as_str().unwrap();
+    assert!(text.contains("http://127.0.0.1:5173/"), "{text}");
+    assert!(text.contains("at most 0.0166667 hours"), "{text}");
+    let line = servers.asked.lock().unwrap()[0].clone();
+    assert!(line.contains(&"RuntimeMaxSec=60".into()));
+    let at = line.iter().position(|word| word == "HOST").unwrap();
+    assert_eq!(line[at + 1], "127.0.0.1");
+
+    // One at once, but another conversation has its own.
+    let full = start(&commands, &home, "b", "me").await;
+    let text = full["text"].as_str().unwrap();
+    assert!(
+        text.contains("already run: a (serve it). Stop one"),
+        "{text}"
+    );
+    assert_eq!(
+        (&full["ok"], &full["acted"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(start(&commands, &home, "c", "you").await["ok"], true);
+
+    // Nor can one conversation stop what is another's.
+    assert_eq!(stop(&commands, "c", "me").await, json!({"unknown": true}));
+    assert_eq!(servers.running.load(Ordering::SeqCst), 2);
+    let done = stop(&commands, "a", "me").await;
+    assert_eq!(
+        done["done"]["text"],
+        "Stopped background command a (serve it)."
+    );
+    assert_eq!(servers.running.load(Ordering::SeqCst), 1);
+    let again = stop(&commands, "a", "me").await;
+    let text = again["done"]["text"].as_str().unwrap();
+    assert!(text.ends_with("a runs (running: none)."), "{text}");
+
+    let whose = json!({"whose": "you"});
+    commands
+        .call("stop_commands", whose, Value::Null, Stop::default())
+        .await;
+    assert_eq!(servers.running.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_server_that_listens_for_more_than_this_pc_is_ended() {
+    let home = Home::new();
+    let (servers, commands) = servers(&["127.0.0.1:80", "0.0.0.0:80", "[::]:80"]);
+    let done = start(&commands, &home, "a", "me").await;
+    let text = done["text"].as_str().unwrap();
+    assert!(text.contains("beyond this PC (0.0.0.0, ::), so"), "{text}");
+    assert_eq!(done["ok"], false);
+    assert_eq!(servers.running.load(Ordering::SeqCst), 0);
+}
+
+/// Nobody was told of the one, and the other would outlive the program.
+#[tokio::test]
+async fn neither_a_start_that_is_given_up_nor_the_end_leaves_a_server() {
+    let home = Home::new();
+    let (silent, commands) = servers(&[]);
+    let wait = Duration::from_millis(400);
+    let given_up = tokio::time::timeout(wait, start(&commands, &home, "a", "me")).await;
+    assert!(given_up.is_err());
+    assert!(!silent.asked.lock().unwrap().is_empty());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(silent.running.load(Ordering::SeqCst), 0);
+
+    let (servers, commands) = servers(&["127.0.0.1:80"]);
+    start(&commands, &home, "a", "me").await;
+    assert_eq!(servers.running.load(Ordering::SeqCst), 1);
+    commands.finish().await;
+    assert_eq!(servers.running.load(Ordering::SeqCst), 0);
 }

@@ -42,9 +42,9 @@ impl Done {
 }
 
 impl Limits {
-    /// The start of a command line: a scope with these limits, which starts in `folder`, and then no
-    /// more rights than the user has.
-    pub fn scope(&self, unit: &str, folder: Option<&Path>) -> Vec<OsString> {
+    /// The start of a command line: a scope with these limits that lasts `time_s` at most and starts in
+    /// `folder`, and then no more rights than the user has.
+    pub fn scope(&self, unit: &str, time_s: f64, folder: Option<&Path>) -> Vec<OsString> {
         let mut line = vec![SYSTEMD_RUN.to_owned()];
         // Without the last one systemd fills in `$NAME` from its own variables.
         let how = ["user", "scope", "quiet", "collect", "expand-environment=no"];
@@ -63,7 +63,7 @@ impl Limits {
             "MemorySwapMax=0".to_owned(),
             format!("CPUQuota={}%", self.cpu_percent),
             format!("TasksMax={}", self.tasks_max),
-            format!("RuntimeMaxSec={:.0}", self.timeout_s.ceil()),
+            format!("RuntimeMaxSec={:.0}", time_s.ceil()),
         ] {
             line.extend(["-p".into(), limit.into()]);
         }
@@ -116,14 +116,15 @@ impl Limits {
     }
 }
 
-/// `format(value, "g")` for the seconds that a command may take: at least 1.
-fn general(value: f64) -> String {
+/// `format(value, "g")` for a time that a command may take: from 0.0001 to 999,999.
+pub fn general(value: f64) -> String {
     let short = format!("{value:.5e}");
     let whole = short
         .rsplit('e')
         .next()
         .and_then(|power| power.parse().ok());
-    let written = format!("{value:.*}", 5_usize.saturating_sub(whole.unwrap_or(0)));
+    let places = 5_i32.saturating_sub(whole.unwrap_or(0));
+    let written = format!("{value:.*}", usize::try_from(places).unwrap_or(0));
     if !written.contains('.') {
         return written;
     }
@@ -164,6 +165,8 @@ mod tests {
             (99.999_96, "100"),
             (99.508_799, "99.5088"),
             (600.0, "600"),
+            (60.0 / 3600.0, "0.0166667"),
+            (0.5, "0.5"),
             (12.345_678_9, "12.3457"),
         ] {
             assert_eq!(general(seconds), said);

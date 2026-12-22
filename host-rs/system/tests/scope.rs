@@ -21,7 +21,7 @@ use std::{
 
 use jarvis_system::{
     clock::Until,
-    scope::{Job, Ran, Runner as _, SYSTEMD_RUN, Stop, Systemd, Trouble, end},
+    scope::{Job, Live, Ran, Runner as _, SYSTEMD_RUN, Stop, Systemd, Trouble, end},
 };
 
 fn job(script: &str) -> Job {
@@ -33,6 +33,7 @@ fn job(script: &str) -> Job {
         keep: 1000,
         input: None,
         given: Vec::new(),
+        live: Live::default(),
         holds: Box::new(()),
     }
 }

@@ -16,7 +16,7 @@ use std::{
 use jarvis_system::{
     file,
     folder::{self, Private},
-    scope::{Job, Leash, Ran, Stop, Trouble},
+    scope::{Job, Leash, Live, Ran, Stop, Trouble},
 };
 use jarvis_tools_web::{address, facts::seconds};
 use serde::{Deserialize, Serialize};
@@ -287,6 +287,7 @@ impl Media {
             keep,
             input,
             given: Vec::new(),
+            live: Live::default(),
             holds: Box::new(video.place.clone()),
         };
         let ran = self.runner.run(job, stop.clone()).await;

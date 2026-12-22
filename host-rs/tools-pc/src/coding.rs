@@ -9,13 +9,14 @@ use jarvis_program::{log::Level, request};
 use jarvis_system::{
     clock::Until,
     file::{is_swapped, open_folder},
-    scope::{Job, Stop},
+    scope::{Job, Live, Stop},
 };
 use rustix::io::Errno;
 use serde::Deserialize;
 use tokio::task::spawn_blocking;
 
 use crate::{
+    background::{self, New, free_port},
     boundary::Boundary,
     commands::{Commands, No, not_started},
     facts::{CODING, SHELL, say_coding},
@@ -48,8 +49,20 @@ pub struct Setting {
     /// Who makes the commits of a command.
     author: String,
     bwrap: String,
+    /// How long a command may go on in the background, and how many at once.
+    background_max_s: f64,
+    max_background: usize,
     #[serde(flatten)]
     limits: Limits,
+}
+
+/// A command that is to go on in the background.
+#[derive(Debug, Deserialize)]
+pub struct Start {
+    #[serde(flatten)]
+    asked: Asked,
+    id: String,
+    whose: String,
 }
 
 impl Setting {
@@ -69,7 +82,13 @@ impl Setting {
         Ok(folder)
     }
 
-    fn job(&self, asked: Asked) -> Result<Job, No> {
+    /// With a `port` it is a command for the background, which is told to listen there.
+    fn job(&self, asked: Asked, port: Option<u16>) -> Result<Job, No> {
+        let (time_s, keep) = if port.is_some() {
+            (self.background_max_s, CODING.background.kept_bytes)
+        } else {
+            (self.limits.timeout_s, self.limits.room * 4)
+        };
         let changed = || No::Said(say_coding("changed", &[]));
         let folder = self.folder(&asked.folder)?;
         if folder.as_os_str() != &*asked.folder {
@@ -88,10 +107,10 @@ impl Setting {
         let mut tools = Mounts::default();
         let shown = tools.tools(&self.tools, &self.boundary, left_out);
         let shown = shown.map_err(failed)?;
-        let mut line = self.limits.scope(&asked.unit, None);
+        let mut line = self.limits.scope(&asked.unit, time_s, None);
         line.push(self.bwrap.clone().into());
         line.extend(CODING.sandbox.iter().map(OsString::from));
-        for (name, value) in self.environment(&shown) {
+        for (name, value) in self.environment(&shown, port) {
             line.extend(["--setenv".into(), name.into(), value]);
         }
         line.extend(CODING.system.iter().flatten().map(OsString::from));
@@ -114,16 +133,17 @@ impl Setting {
         Ok(Job {
             command: line,
             unit: asked.unit,
-            limit: Duration::from_secs_f64(self.limits.timeout_s),
+            limit: Duration::from_secs_f64(time_s),
             until: Some(asked.until),
-            keep: self.limits.room * 4,
+            keep,
             input: None,
             given,
+            live: Live::default(),
             holds: Box::new(()),
         })
     }
 
-    fn environment(&self, tools: &[PathBuf]) -> Vec<(&str, OsString)> {
+    fn environment(&self, tools: &[PathBuf], port: Option<u16>) -> Vec<(&str, OsString)> {
         let mut path = OsString::new();
         for tool in tools {
             path.push(tool);
@@ -140,6 +160,10 @@ impl Setting {
             ("GIT_COMMITTER_EMAIL", &CODING.email),
         ] {
             all.push((name, value.into()));
+        }
+        if let Some(port) = port {
+            all.push(("PORT", port.to_string().into()));
+            all.push(("HOST", CODING.background.host.clone().into()));
         }
         all
     }
@@ -158,7 +182,7 @@ pub(crate) async fn run(
     setting: Setting,
     stop: Stop,
 ) -> Result<Done, No> {
-    let made = spawn_blocking(move || (setting.job(asked), setting)).await;
+    let made = spawn_blocking(move || (setting.job(asked, None), setting)).await;
     let (job, setting) = made.map_err(|_| not_started("panic"))?;
     let ran = commands.run(job?, stop).await?;
     let limits = &setting.limits;
@@ -176,6 +200,27 @@ pub(crate) async fn run(
         });
     }
     Ok(done)
+}
+
+pub(crate) async fn start(commands: &Commands, start: Start, setting: Setting) -> Result<Done, No> {
+    let Start { asked, id, whose } = start;
+    let made = spawn_blocking(move || {
+        let command = asked.command.clone();
+        let port = free_port().map_err(|error| not_started(&format!("{:?}", error.kind())))?;
+        let job = setting.job(asked, Some(port))?;
+        Ok(New {
+            id,
+            whose,
+            command,
+            port,
+            hours: setting.background_max_s / 3600.0,
+            most: setting.max_background,
+            room: setting.limits.room,
+            job,
+        })
+    });
+    let new = made.await.map_err(|_| not_started("panic"))??;
+    background::start(commands, new).await
 }
 
 /// A folder of tools that a command does not get. Its path is the user's, and stays out of the log.

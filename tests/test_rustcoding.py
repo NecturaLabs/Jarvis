@@ -8,7 +8,7 @@ What the program itself does is held to the tests of Python's own by `rust_codin
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, Final, override
 
 import pytest
 
@@ -51,6 +51,14 @@ class _Program(ToolProgram):
         if isinstance(answer, TimeoutError):
             raise answer
         return answer
+
+
+@pytest.fixture
+def ended(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Return the scopes that Python ends itself, none of them real."""
+    units: list[str] = []
+    monkeypatch.setattr(shell, "end_scope", units.append)
+    return units
 
 
 @pytest.fixture
@@ -116,10 +124,8 @@ def test_python_does_all_of_it_when_there_is_no_program(project: Path) -> None:
 
 @pytest.mark.parametrize("answer", [{}, TimeoutError()], ids=["ended", "hung"])
 def test_a_command_the_program_never_answered_is_ended_and_not_run_again(
-    project: Path, monkeypatch: pytest.MonkeyPatch, answer: Answer
+    project: Path, ended: list[str], answer: Answer
 ) -> None:
-    units: list[str] = []
-    monkeypatch.setattr(shell, "end_scope", units.append)
     ops, program, ran = _made(project, run_command=answer, bind_project=answer)
 
     assert ops.folder(str(project)) == project  # looking for a folder again changes nothing
@@ -127,7 +133,7 @@ def test_a_command_the_program_never_answered_is_ended_and_not_run_again(
         ops.run({"command": "rm notes", "folder": str(project)})
 
     assert ran == []
-    assert units == [program.calls[-1][1]["unit"]]
+    assert ended == [program.calls[-1][1]["unit"]]
 
 
 def test_a_refused_folder_keeps_its_kind_and_where_its_words_come_from(project: Path) -> None:
@@ -144,6 +150,66 @@ def test_a_refused_folder_keeps_its_kind_and_where_its_words_come_from(project: 
         ops.folder("x")
     assert not isinstance(failed.value, OperationRefusedError)
     assert failed.value.origin is OperationError("x").origin
+
+
+STARTED: Final = {"done": {"text": "Started.", "spoken": "", "ok": True, "acted": True}}
+
+
+def _started(ops: RustCodingShell, program: _Program, project: Path) -> str:
+    with request_scope(foreign=False):
+        asked = {"command": "serve it", "folder": str(project), "background": True}
+        assert ops.run(asked).text == "Started."
+    return str(program.calls[-1][1]["id"])
+
+
+def test_a_command_in_the_background_is_the_programs_and_stopped_by_it(project: Path) -> None:
+    stopped = {"done": {"text": "Stopped.", "spoken": "", "ok": True, "acted": True}}
+    ops, program, ran = _made(project, start_command=STARTED, stop_command=stopped)
+
+    job = _started(ops, program, project)
+    assert ops.stop({"id": job}).text == "Stopped."
+
+    (_, start, given), (_, stop, _) = program.calls
+    assert start["whose"]
+    assert start["whose"] == stop["whose"]
+    assert (stop["id"], given["setting"]["max_background"]) == (job, 3)
+    assert ran == []
+
+
+@pytest.mark.parametrize(
+    "answer", [{"unknown": True}, {}, None, TimeoutError()], ids=["new", "ended", "none", "hung"]
+)
+def test_a_command_whose_program_ended_is_never_said_to_run(
+    project: Path, ended: list[str], answer: Answer
+) -> None:
+    # The program that kept it is gone, and the one asked now has never heard of it.
+    ops, program, _ = _made(project, start_command=STARTED, stop_command=answer)
+    job = _started(ops, program, project)
+
+    said = ops.stop({"id": job})
+
+    assert not said.ok
+    assert f"background command {job} (serve it) no longer runs" in said.text
+    assert "ended when the program that kept it ended" in said.text
+    assert ended == [program.calls[0][1]["unit"]]  # were it only stuck, nothing would be left
+    again = ops.stop({"id": job})
+    assert "running: none" in again.text
+
+
+def test_clearing_the_conversation_ends_what_the_program_keeps(
+    project: Path, ended: list[str]
+) -> None:
+    ops, program, _ = _made(project, start_command=STARTED, stop_commands={"done": True})
+    _started(ops, program, project)
+    ops.reset()
+    ops.reset()
+    assert [name for name, *_ in program.calls] == ["start_command", "stop_commands"]
+    assert ended == []
+
+    ops, program, _ = _made(project, start_command=STARTED, stop_commands={})
+    _started(ops, program, project)
+    ops.reset()
+    assert ended == [program.calls[0][1]["unit"]]
 
 
 @pytest.mark.parametrize(("foreign", "scheduled"), [(True, False), (False, True)])

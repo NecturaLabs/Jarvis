@@ -12,7 +12,7 @@ use std::{
 
 use jarvis_system::{
     clock::Until,
-    scope::{Job, Stop},
+    scope::{Job, Live, Stop},
 };
 use serde::Deserialize;
 
@@ -56,7 +56,9 @@ impl Setting {
 
     fn command_line(&self, asked: &Asked, start: &Path) -> Vec<OsString> {
         let programs = &SHELL.programs;
-        let mut line = self.limits.scope(&asked.unit, Some(start));
+        let mut line = self
+            .limits
+            .scope(&asked.unit, self.limits.timeout_s, Some(start));
         let mut home = OsString::from("HOME=");
         home.push(&self.home);
         line.extend([
@@ -94,6 +96,7 @@ pub(crate) async fn run(
         keep: limits.room * 4,
         input: None,
         given: Vec::new(),
+        live: Live::default(),
         holds: Box::new(()),
     };
     let ran = commands.run(job, stop).await?;

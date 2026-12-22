@@ -57,6 +57,22 @@
       "os.execv(\"/bin/sh\", [\"/bin/sh\", \"-c\", command])"
     ]
   },
+  "background": {
+    "host": "127.0.0.1",
+    "settle_s": 8,
+    "watch_s": 2,
+    "kept_bytes": 64000,
+    "full": "{count} background commands already run: {running}",
+    "full_step": "Stop one with stop_command first.",
+    "failed": "the background command stopped: {why}",
+    "ended": "it ended with exit status {status}",
+    "wide": "it listened beyond this PC ({addresses}), so it was ended",
+    "silent": "nothing yet (it was given port {port} in $PORT)",
+    "started": "Started in the background as {id} (scope {unit}, process {pid}); it listens on {where}. It keeps running while you work, at most {hours} hours, until stop_command {id}, the conversation is cleared or coding mode ends. Give the owner the link to try it.",
+    "stopped": "Stopped background command {id} ({command}).",
+    "unknown": "no background command {id} runs (running: {running})",
+    "lost": "background command {id} ({command}) no longer runs: it ended when the program that kept it ended"
+  },
   "said": {
     "changed": "the project folder changed after the command was checked. Nothing was run.",
     "write_root": "that is a folder projects go in, not a project: a command runs in a project's own folder inside it. Make that folder first (write_file a file into it), then run the command there.",

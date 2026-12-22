@@ -43,7 +43,10 @@ could say what had changed.
 - **Shell commands have a setting of their own**, `[tools] commands`, `python` by default. It covers `pc_shell` and
   `run_command`. The words, the limits and the programs around a command are in `contracts/shell.json`, and the sandbox of
   `run_command` is in `contracts/coding.json`. Python still decides whose request may run one and what is serious, binds the
-  folder that `pc_shell` starts in and names each scope. A command that `run_command` keeps in the background is Python's.
+  folder that `pc_shell` starts in and names each scope.
+- **A command that goes on in the background ends with the program that keeps it**, as it ended with Jarvis before. In a
+  scope that outlives the program, a server could go on for hours after Jarvis was killed. When the program ends while
+  Jarvis goes on, `stop_command` says that the command ended with it.
 - **What the sandbox mounts is opened first, without following a link**, and given to `bwrap` by number, as in Python. The
   standard library cannot hand an open file to a program under its own number and the workspace forbids `unsafe`, so
   `command-fds` does it. The network fence is still the script for the system's `python3`; both sides read the same one.

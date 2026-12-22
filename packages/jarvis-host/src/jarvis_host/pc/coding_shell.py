@@ -83,6 +83,7 @@ log = logging.getLogger(__name__)
 
 _FACTS = contract.CODING
 _SAID: dict[str, str] = _FACTS["said"]
+_KEPT: dict[str, Any] = _FACTS["background"]  # commands that go on in the background
 BWRAP = "/usr/bin/bwrap"
 # Inside the sandbox: an empty home on its own tmpfs, gone when the command ends; never the
 # PC's /tmp.
@@ -285,7 +286,7 @@ class CodingShell:
             "GIT_AUTHOR_EMAIL": _FACTS["email"],
             "GIT_COMMITTER_NAME": self._author,
             "GIT_COMMITTER_EMAIL": _FACTS["email"],
-            **({"PORT": str(port), "HOST": "127.0.0.1"} if port is not None else {}),
+            **({"PORT": str(port), "HOST": _KEPT["host"]} if port is not None else {}),
         }
         return [
             SYSTEMD_RUN,
@@ -411,8 +412,8 @@ class CodingShell:
             return Result(
                 wording.line(
                     wording.NOT_RUN,
-                    f"{len(running)} background commands already run: {listed}",
-                    "Stop one with stop_command first.",
+                    _KEPT["full"].format(count=len(running), running=listed),
+                    _KEPT["full_step"],
                 ),
                 ok=False,
             )
@@ -427,23 +428,19 @@ class CodingShell:
         self.background.settle(job)
         output = cut_inert(self.background.output(job), self._max_chars // 2)
         if job.ended:
-            head = wording.line(wording.FAILED, f"the background command stopped: {job.ended}")
+            head = wording.line(wording.FAILED, _KEPT["failed"].format(why=job.ended))
             return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
         ports = self.background.ports(job)
         where = (
             ", ".join(f"http://127.0.0.1:{port}/" for port in ports)
             if ports
-            else f"nothing yet (it was given port {job.port} in $PORT)"
+            else _KEPT["silent"].format(port=job.port)
         )
-        return Result(
-            f"Started in the background as {job.id} (scope {job.unit}, process {job.pid}); it "
-            f"listens on {where}. It keeps running while you work, at most "
-            f"{self._config.background_max_s / 3600:g} hours, until stop_command {job.id}, the "
-            "conversation is cleared or coding mode ends. Give the owner the link to try it.\n"
-            f"{output}",
-            Origin.SHELL,
-            acted=True,
+        hours = f"{self._config.background_max_s / 3600:g}"
+        head = _KEPT["started"].format(
+            id=job.id, unit=job.unit, pid=job.pid, where=where, hours=hours
         )
+        return Result(f"{head}\n{output}", Origin.SHELL, acted=True)
 
     def stop(self, args: dict[str, Any]) -> Result:
         """Stop one background command by its id."""
@@ -452,11 +449,11 @@ class CodingShell:
             running = ", ".join(job.id for job in self.background.running()) or "none"
             return Result(
                 wording.line(
-                    wording.NOT_RUN, f"no background command {args['id']} runs (running: {running})"
+                    wording.NOT_RUN, _KEPT["unknown"].format(id=args["id"], running=running)
                 ),
                 ok=False,
             )
-        return Result(f"Stopped background command {job.id} ({job.command[:60]}).", acted=True)
+        return Result(_KEPT["stopped"].format(id=job.id, command=job.command[:60]), acted=True)
 
     def reset(self) -> None:
         """End every background command: the conversation they served is gone."""

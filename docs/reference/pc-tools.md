@@ -130,8 +130,8 @@ the time by which it must have started (`until`).
 
 **Owns.** `RustCodingShell`: `run_command` with `jarvis-tools` judging the folder, building the sandbox and running the
 command, when `[tools] commands` is `rust` ([ADR 0080](../adr/0080-the-pc-tools-move-to-rust.md)). `coding_shell` chooses.
-The owner's request, the serious check, commands in the background and all of it without a program stay in
-`coding_shell.py`. The sandbox and its words are in `contracts/coding.json`.
+A command in the background is the program's too and ends with it; Python remembers its scope, so that `stop_command`
+can say so. The owner's request, the serious check and all of it without a program stay in `coding_shell.py`. The sandbox and its words are in `contracts/coding.json`.
 
 ### `pc/coding_shell.py`
 

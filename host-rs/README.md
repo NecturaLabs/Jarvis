@@ -92,10 +92,12 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/files.rs`, `search.rs`, `write.rs` | Listing, reading, searching and writing files |
 | `tools-pc/src/commands.rs`, `shell.rs` | Running commands and ending them, and the user's own shell command |
 | `tools-pc/src/coding.rs`, `sandbox.rs`, `limits.rs` | A command in a project folder, what its sandbox shows, and what every command may use |
+| `tools-pc/src/background.rs` | Commands that go on in the background, and how each ends |
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
+| `system/src/listen.rs` | Where the programs of a scope listen |
 | `system/src/clock.rs` | Until when something may still be done, by a clock that the caller reads too |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 

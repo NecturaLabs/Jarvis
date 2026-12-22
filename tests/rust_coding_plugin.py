@@ -4,7 +4,8 @@
 rust_coding_plugin tests/test_pc_coding_shell.py`. The program judges the folder, opens what the
 sandbox shows and builds the command line; what runs it is the test's own stand-in, which is given
 the same open files. A call that the program has no answer for fails the test, where Jarvis would go
-on in Python. Commands that go on in the background are Python's own.
+on in Python. Commands that go on in the background stay with Python here, as their tests stand in
+for its processes: `host-rs/tools-pc/tests/coding.rs` has the same for the program.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import test_pc_coding_shell
 from rust_commands_plugin import Nowhere
 from rust_relay import Relay, World
 
+from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.rustcoding import RustCodingShell
 
 if TYPE_CHECKING:
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.config import CodingShellConfig
+    from jarvis.operations import Result
     from jarvis_host.pc.boundary import Boundary
     from jarvis_host.pc.shell import OpenRunner
 
@@ -45,6 +48,10 @@ def _left(*asked: object, **given: object) -> Any:  # ruff: ignore[any-type] - n
 
 class _Shell(RustCodingShell):
     """`run_command` that says so when the program had no answer for a folder."""
+
+    @override
+    def run(self, args: dict[str, Any]) -> Result:
+        return CodingShell.run(self, args) if args.get("background") else super().run(args)
 
     caught: list[tuple[list[str], tuple[int, ...]]] | None = None
 

@@ -1,6 +1,7 @@
 //! What Jarvis does on the PC.
 
 pub mod apart;
+pub mod background;
 pub mod boundary;
 pub mod coding;
 pub mod commands;

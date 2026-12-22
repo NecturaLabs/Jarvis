@@ -1,8 +1,8 @@
 """`run_command` through the Rust program `jarvis-tools` (ADR 0080).
 
 The program judges the project folder, opens it, builds the sandbox around it and runs the command
-there. Python keeps whose request it is, what is serious, the commands that go on in the background,
-and all of it for when there is no program.
+there, also one that goes on in the background. That ends with the program, as it ends with Jarvis.
+Python keeps whose request it is, what is serious, and all of it for when there is no program.
 """
 
 from __future__ import annotations
@@ -11,8 +11,11 @@ import secrets
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
+from jarvis import contract, wording
 from jarvis.operations import Result
 from jarvis.policy import Origin
+from jarvis_host.pc import shell
+from jarvis_host.pc.background import START_WAIT_S
 from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.rustfiles import boundary_setting
 from jarvis_host.pc.rustshell import ENDING_S, SESSION, command_program, ended_by_program, not_run
@@ -46,22 +49,33 @@ class RustCodingShell(CodingShell):
             "bwrap": self._bwrap,
             "room": max_chars,
             **config.model_dump(
-                include={"timeout_s", "memory_max_mib", "cpu_percent", "tasks_max"}
+                include={
+                    "timeout_s",
+                    "memory_max_mib",
+                    "cpu_percent",
+                    "tasks_max",
+                    "background_max_s",
+                    "max_background",
+                }
             ),
         }
+        self._whose = secrets.token_hex(6)  # what tells this conversation's commands apart
+        # What the program was asked to keep running, by id: the scope and the command.
+        self._kept: dict[str, tuple[str, str]] = {}
+
+    def _ask(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Return what the program says, nothing when it is not there, ended or hung."""
+        try:
+            said = self._program.call(
+                name, args, session=SESSION, within=ENDING_S, setting=self._setting
+            )
+        except TimeoutError:
+            return {}
+        return said or {}
 
     @override
     def folder(self, raw: str) -> Path:
-        try:
-            said = self._program.call(
-                "bind_project",
-                {"folder": raw},
-                session=SESSION,
-                within=ENDING_S,
-                setting=self._setting,
-            )
-        except TimeoutError:
-            said = {}
+        said = self._ask("bind_project", {"folder": raw})
         if not said:  # nothing was changed, so it is done again
             return super().folder(raw)
         if (failed := said.get("failed")) is not None:
@@ -71,18 +85,19 @@ class RustCodingShell(CodingShell):
     @override
     def run(self, args: dict[str, Any]) -> Result:
         self._owner_request(args)
+        asked = {"command": args["command"], "folder": args["folder"]}
+        unit = f"jarvis-coding-{secrets.token_hex(6)}"
+        limit_s, name, job = self._config.timeout_s, "run_command", ""
         if args.get("background"):
-            return super().run(args)
+            limit_s, name, job = START_WAIT_S, "start_command", secrets.token_hex(3)
+            asked |= {"id": job, "whose": self._whose}
         done = ended_by_program(
-            self._program,
-            "run_command",
-            {"command": args["command"], "folder": args["folder"]},
-            unit=f"jarvis-coding-{secrets.token_hex(6)}",
-            limit_s=self._config.timeout_s,
-            setting=self._setting,
+            self._program, name, asked, unit=unit, limit_s=limit_s, setting=self._setting
         )
         if done is None:
             return super().run(args)
+        if job and done["ok"]:
+            self._kept[job] = (unit, str(args["command"]))
         return Result(
             done["text"],
             Origin.SHELL,
@@ -90,6 +105,31 @@ class RustCodingShell(CodingShell):
             spoken=done["spoken"],
             acted=done["acted"],
         )
+
+    @override
+    def stop(self, args: dict[str, Any]) -> Result:
+        job = str(args["id"])
+        if any(own.id == job for own in self.background.running()):
+            return super().stop(args)
+        said = self._ask("stop_command", {"id": job, "whose": self._whose})
+        unit, command = self._kept.pop(job, ("", ""))
+        if (done := said.get("done")) is not None:
+            return Result(done["text"], ok=done["ok"], acted=done["acted"])
+        if not unit:
+            return super().stop(args)
+        # The program that kept it has ended, and the command with it. If that hung instead, its
+        # scope is ended here.
+        shell.end_scope(unit)
+        lost = contract.CODING["background"]["lost"].format(id=job, command=command[:60])
+        return Result(wording.line(wording.NOT_RUN, lost), ok=False)
+
+    @override
+    def reset(self) -> None:
+        super().reset()
+        if self._kept and not self._ask("stop_commands", {"whose": self._whose}):
+            for unit, _ in self._kept.values():
+                shell.end_scope(unit)
+        self._kept.clear()
 
 
 def coding_shell(

@@ -10,10 +10,19 @@ use jarvis_system::scope::{Job, Leash, Ran, Runner, Stop, Trouble};
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
-use crate::{coding, facts::say_shell, failed::Failed, read, shell};
+use crate::{
+    background::{self, Jobs},
+    coding,
+    facts::say_shell,
+    failed::Failed,
+    read, shell,
+};
 
+/// All copies share what runs.
+#[derive(Clone)]
 pub struct Commands {
-    runner: Arc<dyn Runner>,
+    pub(crate) runner: Arc<dyn Runner>,
+    pub(crate) jobs: Jobs,
     /// Held for reading by whatever is not over yet.
     working: Arc<RwLock<()>>,
 }
@@ -33,12 +42,21 @@ impl Commands {
     pub fn new(runner: Arc<dyn Runner>) -> Self {
         Self {
             runner,
+            jobs: Jobs::default(),
             working: Arc::default(),
         }
     }
 
     pub fn knows(name: &str) -> bool {
-        matches!(name, "pc_shell" | "bind_project" | "run_command")
+        const NAMES: [&str; 6] = [
+            "pc_shell",
+            "bind_project",
+            "run_command",
+            "start_command",
+            "stop_command",
+            "stop_commands",
+        ];
+        NAMES.contains(&name)
     }
 
     /// Does one call, and nothing when Python must. A call that is given up ends its command.
@@ -52,6 +70,17 @@ impl Commands {
                 Ok(folder) => return folder.to_str().map(|folder| json!({"done": folder})),
                 Err(no) => Err(no),
             },
+            "start_command" => coding::start(self, read(args)?, read(setting)?).await,
+            "stop_command" => {
+                let done = background::stop(self, &read(args)?).await;
+                return Some(
+                    done.map_or_else(|| json!({"unknown": true}), |done| json!({"done": done})),
+                );
+            }
+            "stop_commands" => {
+                background::stop_all(self, &read(args)?).await;
+                return Some(json!({"done": true}));
+            }
             _ => return None,
         };
         Some(match done {
@@ -83,8 +112,10 @@ impl Commands {
         })
     }
 
-    /// Waits until no command runs any more. The calls must have ended or been stopped before.
+    /// Ends the commands in the background, and waits until no command runs any more. The calls must
+    /// have ended or been stopped before.
     pub async fn finish(&self) {
+        self.jobs.stop();
         drop(self.working.write().await);
     }
 }

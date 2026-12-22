@@ -6,15 +6,17 @@
 
 use std::{
     any::Any,
+    collections::BTreeSet,
     ffi::OsString,
     fs::{self, File},
     io::{self, Read},
+    net::SocketAddr,
     os::{fd::OwnedFd, unix::process::ExitStatusExt as _},
     pin::Pin,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
     thread,
@@ -28,7 +30,7 @@ use rustix::{
 };
 use tokio::sync::oneshot;
 
-use crate::clock::Until;
+use crate::{clock::Until, listen};
 
 pub const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
 const SETPRIV: &str = "/usr/bin/setpriv";
@@ -58,9 +60,39 @@ impl Stop {
 /// Stops what a call started when the call is given up.
 pub struct Leash(pub Stop);
 
+impl Leash {
+    /// Lets go: what was started goes on.
+    pub fn off(mut self) {
+        self.0 = Stop::default();
+    }
+}
+
 impl Drop for Leash {
     fn drop(&mut self) {
         self.0.set();
+    }
+}
+
+/// What is known of a program while it runs. All copies share it.
+#[derive(Clone, Default)]
+pub struct Live(Arc<Seen>);
+
+#[derive(Default)]
+struct Seen {
+    pid: AtomicU32,
+    output: Mutex<Vec<u8>>,
+}
+
+impl Live {
+    /// Zero until it was started.
+    pub fn pid(&self) -> u32 {
+        self.0.pid.load(Ordering::Acquire)
+    }
+
+    /// What it said so far, as far as it is kept.
+    pub fn output(&self) -> String {
+        let kept = self.0.output.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&kept).into_owned()
     }
 }
 
@@ -78,6 +110,8 @@ pub struct Job {
     /// Open files that it is given under their own numbers, which its command line names. It gets no
     /// other but its input and its output.
     pub given: Vec<OwnedFd>,
+    /// For whoever looks at it while it runs.
+    pub live: Live,
     /// Kept until nothing of the program is left, also when nobody waits for it any more: the folder
     /// it writes to, or a turn that the next one waits for.
     pub holds: Box<dyn Any + Send>,
@@ -109,6 +143,11 @@ pub trait Runner: Send + Sync {
 
     fn sleep(&self, time: Duration) -> Later<'_, ()> {
         Box::pin(tokio::time::sleep(time))
+    }
+
+    /// Where the programs of a scope listen, by TCP. It waits for the user manager.
+    fn listeners(&self, unit: &str) -> BTreeSet<SocketAddr> {
+        listen::group(unit).map_or_else(BTreeSet::new, |group| listen::listeners(&group))
     }
 }
 
@@ -171,13 +210,13 @@ fn run(job: Job, stop: &Stop) -> Result<Ran, Trouble> {
     }
     let mut child = launcher.spawn().map_err(not_started)?;
     drop(launcher); // and with it this side's ends of the pipe
-    let kept = Arc::new(Mutex::new(Vec::new()));
+    job.live.0.pid.store(child.id(), Ordering::Release);
     let (read_all, read) = mpsc::channel::<()>();
     let reader = thread::Builder::new().name("jarvis-scope-output".into());
     let reader = reader.spawn({
-        let kept = kept.clone();
+        let live = job.live.clone();
         move || {
-            drain(output, &kept, job.keep);
+            drain(output, &live.0.output, job.keep);
             drop(read_all);
         }
     });
@@ -201,7 +240,6 @@ fn run(job: Job, stop: &Stop) -> Result<Ran, Trouble> {
     if stopped {
         return Err(Trouble::Stopped { ended });
     }
-    let kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(Ran {
         status: status.map(|status| {
             status
@@ -209,7 +247,7 @@ fn run(job: Job, stop: &Stop) -> Result<Ran, Trouble> {
                 .or(status.signal().map(|by| -by))
                 .unwrap_or(-1)
         }),
-        output: String::from_utf8_lossy(&kept).into_owned(),
+        output: job.live.output(),
         ended,
     })
 }
@@ -267,7 +305,7 @@ pub fn end(unit: &str) -> bool {
 }
 
 /// Asks the user manager: whether it agreed, and what it said. None when it cannot be asked.
-fn ask(args: &[&str]) -> Option<(bool, String)> {
+pub(crate) fn ask(args: &[&str]) -> Option<(bool, String)> {
     let mut asked = launcher(SYSTEMCTL)
         .arg("--user")
         .args(args)

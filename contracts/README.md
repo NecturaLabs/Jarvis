@@ -29,7 +29,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `pages.json` | The pages that others see of a shared artifact, line by line. Each server fills in the names in braces once, with text it has already made safe. |
 | `files.json` | What Python and Rust share about the user's files: the names that stay shut, the limits, and the words of each answer and refusal. |
 | `serious.json` | Which shell commands are serious, by the names of programs and their options, and why, in words. |
-| `coding.json` | The sandbox of a command in a project folder: what it shows, what in a git folder is for reading only, the network fence, and the words of a refusal. |
+| `coding.json` | The sandbox of a command in a project folder: what it shows, what in a git folder is for reading only, the network fence, how a command goes on in the background, and the words for all of it. |
 | `shell.json` | How a shell command is run and what is said of it: the programs around it, where it finds its own, and the words of each end. |
 | `filters/` | What nobody but the owner may use web access for, one file each ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)): what the filter refuses, what stays allowed, what is said on a refusal, whether it has a switch, and its cases. `host-rs/filter` has every file of the folder built in, so a new filter is a new file. The model reads `refuses` and `allows`: measure a change with `tools/filter_bench.py`. |
 | `guides/` | `system.md`, the text the terminal client's prompt begins with, and the guides that both the client and the server give the model. |

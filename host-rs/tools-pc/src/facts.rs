@@ -150,6 +150,7 @@ pub struct Coding {
     pub most_links: usize,
     pub git: Git,
     pub fence: Fence,
+    pub background: Background,
     said: HashMap<String, String>,
 }
 
@@ -171,6 +172,26 @@ pub struct Fence {
     /// How it ends when it could not be put up.
     pub failed: i32,
     pub script: Vec<String>,
+}
+
+/// Commands that go on in the background.
+#[derive(Deserialize)]
+pub struct Background {
+    /// Where one is told to listen.
+    pub host: String,
+    /// How long a new one may take to listen or end.
+    pub settle_s: f64,
+    /// How often it is looked at after that.
+    pub watch_s: f64,
+    /// How much of its output is kept, from the start.
+    pub kept_bytes: usize,
+    #[serde(flatten)]
+    said: HashMap<String, String>,
+}
+
+/// One of the texts about a command in the background.
+pub fn say_background(what: &str, with: &[(&str, &str)]) -> String {
+    fill(&CODING.background.said[what], with)
 }
 
 /// One of the texts about a project's command.
