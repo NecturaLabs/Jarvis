@@ -1,0 +1,564 @@
+"""What Jarvis Web does for its users, on the Python worker and on the Rust engine alike.
+
+Each test runs the program itself in its own sandbox, with a scripted model server on loopback.
+A test here names what a user gets, never how one of the two programs does it.
+"""
+
+import contextlib
+import io
+import json
+import sqlite3
+import threading
+from dataclasses import dataclass, field, replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING, Any, cast, override
+
+import pytest
+from PIL import Image
+from webchat_engine import ListModel, called, engine_sandbox, said
+
+from jarvis.config import ModelConfig
+from jarvis.model import ModelCancelledError, StrataModel
+from jarvis.pictures import Picture
+from jarvis_host.webchat.sandbox import worker_command
+from jarvis_host.webchat.site_build import collect, fingerprint
+from jarvis_host.webchat.steering import Steering
+from jarvis_host.webchat.turn_memory import stopped_turn
+from jarvis_host.webchat.web_state import WebTurn
+from jarvis_host.webchat.wire import clean_checkpoint
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+    from pathlib import Path
+
+    from jarvis_host.webchat.engine import EngineSandbox
+
+# The engine's name for a tool the Python worker calls otherwise.
+NAMES = {"list_dir": "list_files", "remember": "keep_instruction"}
+SAVED = "**Verification** Changes saved. Behavior remains unverified.\n\n"
+CHAT, NEXT = "20261222-101500-aaaaaa", "20261222-101600-bbbbbb"
+
+
+@contextlib.contextmanager
+def _served(model: ListModel) -> Generator[str]:
+    """Serve `model` as a model server does, and return its address."""
+
+    class Handler(BaseHTTPRequestHandler):
+        @override
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def send(self, kind: str, body: str) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body.encode())))
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def do_GET(self) -> None:
+            data = [{"id": "fixture", "status": {"value": "loaded"}}]
+            self.send("application/json", json.dumps({"data": data}))
+
+        def do_POST(self) -> None:
+            asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            choice = asked.get("tool_choice")
+            wanted = choice["function"]["name"] if isinstance(choice, dict) else ""
+            if wanted in {"", "required"} and not model.answers:
+                model.missing.append(asked["messages"][-1])
+                model.answers.append(said("There is no more."))
+            answer = dict(
+                model.chat(
+                    asked["messages"],
+                    asked.get("tools", []),
+                    require_tool=wanted,
+                    max_tokens=asked["max_tokens"],
+                    cancelled=lambda: False,
+                )
+            )
+            reason, usage = answer.pop("finish_reason"), answer.pop("usage", None)
+            if not asked.get("stream"):
+                choices = [{"message": answer, "finish_reason": reason}]
+                self.send("application/json", json.dumps({"choices": choices}))
+                return
+            for index, call in enumerate(answer.get("tool_calls", [])):
+                call["index"] = index
+            chunk = {"choices": [{"index": 0, "delta": answer, "finish_reason": reason}]}
+            if usage:
+                chunk["usage"] = usage
+            self.send("text/event-stream", f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@dataclass
+class Told:
+    """What one request showed its user and left behind."""
+
+    turn: WebTurn
+    reply: str = ""
+    steps: list[dict[str, Any]] = field(default_factory=list)
+    drafts: list[str] = field(default_factory=list)
+    saved: list[dict[str, object]] = field(default_factory=list)
+    todos: list[list[dict[str, str]]] = field(default_factory=list)
+    taken: list[int] = field(default_factory=list)
+    stats: dict[str, object] = field(default_factory=dict)
+
+    @property
+    def outcomes(self) -> list[str]:
+        """How each of its tools ended."""
+        return [step["outcome"] for step in self.steps if step["kind"] == "tool_done"]
+
+
+@dataclass
+class Program:
+    """One of the two programs, with a profile and a scripted model."""
+
+    name: str
+    sandbox: EngineSandbox
+    root: Path
+
+    def profile(self, name: str = "p1") -> Path:
+        path = self.root / "profiles" / name
+        for part in ("home", "config", "state", "data"):
+            (path / part).mkdir(parents=True, exist_ok=True)
+        return path
+
+    def files(self, name: str = "p1") -> Path:
+        """The workspace of a profile."""
+        return self.sandbox.workspaces.mount(name)
+
+    def called(self, name: str, key: str = "", **args: object) -> dict[str, Any]:
+        """A call of a tool, by the name this program has for it."""
+        if self.name == "rust":
+            name = NAMES.get(name, name)
+            if name == "search_files":
+                args["query"] = args.pop("pattern")
+        return called(name, key, **args)
+
+    def ask(self, model: ListModel, words: str, **more: Any) -> Told:  # ruff: ignore[any-type] - whatever `reply` takes
+        """Send one request and return what came of it. `told` is filled also when it fails."""
+        told: Told = more.pop("told", None) or Told(WebTurn(run_id="ab" * 16))
+        with _served(model) as url:
+            told.reply = self.sandbox.reply(
+                self.profile(more.pop("who", "p1")),
+                StrataModel(ModelConfig(base_url=url, model="alias"), "fixture"),
+                more.pop("history", []),
+                words,
+                cancelled=more.pop("cancelled", lambda: False),
+                draft=told.drafts.append,
+                session=more.pop("session", CHAT),
+                web_turn=told.turn,
+                step=told.steps.append,
+                checkpoint=more.pop("checkpoint", told.saved.append),
+                todos=told.todos.append,
+                steered=told.taken.append,
+                stats=told.stats,
+                **more,
+            )
+            assert not model.missing
+        return told
+
+
+@pytest.fixture(name="web", params=["python", "rust"])
+def _web(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Program:
+    sandbox = engine_sandbox(tmp_path, monkeypatch)
+
+    def without_scope(profile: Path, workspace: Path, **more: object) -> list[str]:
+        command = cast("Callable[..., list[str]]", worker_command)(profile, workspace, **more)
+        return command[command.index("--") + 1 :]
+
+    monkeypatch.setattr("jarvis_host.webchat.sandbox.worker_command", without_scope)
+    return Program(request.param, replace(sandbox, engine=request.param), tmp_path)
+
+
+def _results(model: ListModel) -> list[str]:
+    return [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+
+
+def test_files_are_listed_found_read_written_and_changed(web: Program) -> None:
+    files = web.files()
+    (files / "trip").mkdir()
+    (files / "trip" / "notes.md").write_text("# Trip\n\nThe ferry leaves at nine.\n")
+    model = ListModel(
+        [
+            web.called("list_dir", path="trip"),
+            web.called("search_files", path=".", pattern="ferry"),
+            web.called("read_file", path="trip/notes.md"),
+            web.called(
+                "write_file", path="trip/notes.md", mode="edit", find="at nine", content="at ten"
+            ),
+            web.called("write_file", path="trip/list.md", mode="create", content="- rope\n"),
+            web.called(
+                "write_file", "again", path="trip/list.md", mode="append", content="- map\n"
+            ),
+            said("The ferry now leaves at ten, and there is a list."),
+        ]
+    )
+    told = web.ask(model, "Move the ferry to ten and start a packing list.")
+    assert told.reply == f"{SAVED}The ferry now leaves at ten, and there is a list."
+    results = _results(model)
+    assert "notes.md" in results[0]
+    assert "notes.md" in results[1]
+    assert "The ferry leaves at nine." in results[2]
+    assert (files / "trip" / "notes.md").read_text() == "# Trip\n\nThe ferry leaves at ten.\n"
+    assert (files / "trip" / "list.md").read_text() == "- rope\n- map\n"
+    assert told.outcomes == ["done"] * 6
+    assert told.stats["outcomes"] == {"ok": 6}
+
+
+def test_a_command_runs_and_says_how_it_ended(web: Program) -> None:
+    model = ListModel(
+        [
+            web.called("run_command", "c1", command="echo one > one; cat one"),
+            web.called("run_command", "c2", command="echo wrong >&2; exit 3"),
+            said("The second one failed."),
+        ]
+    )
+    told = web.ask(model, "Run both commands.")
+    assert (web.files() / "one").read_text() == "one\n"
+    first, second = _results(model)
+    assert "one" in first
+    assert "wrong" in second
+    assert "3" in second
+    good, bad = [step["output"] for step in told.steps if step.get("output")]
+    assert "one" in good
+    assert "wrong" in bad
+    assert told.reply.startswith("**Verification** A command failed or stopped. Exit status 3.")
+
+
+@pytest.mark.parametrize(
+    ("scope", "written"),
+    [
+        ({"label": "CHANGE"}, ["all", "new.txt", "shop/one", "tides.docx"]),
+        ({"label": "READ"}, []),
+        ({"label": "CHANGE", "no_commands": True}, ["new.txt", "tides.docx"]),
+        ({"label": "CHANGE", "no_changes": True}, []),
+        ({"label": "CHANGE", "project": "shop", "only_project": True}, ["shop/one"]),
+    ],
+)
+def test_what_the_user_ruled_out_does_not_happen(
+    web: Program, scope: dict[str, object], written: list[str]
+) -> None:
+    files = web.files()
+    (files / "shop").mkdir()
+    fields = [{"name": "High", "value": "noon"}]
+    model = ListModel(
+        [
+            web.called("write_file", path="new.txt", content="x", mode="create"),
+            web.called("run_command", command="echo x > shop/one; echo x > all"),
+            web.called("create_document", output="tides.docx", title="Tides", fields=fields),
+            said("That is it."),
+        ],
+        scope=scope,
+    )
+    web.ask(model, "Look at shop only and change it.")
+    found = [str(p.relative_to(files)) for p in files.rglob("*") if p.is_file()]
+    assert sorted(name for name in found if not name.startswith(".tmp")) == written
+
+
+def test_a_document_only_a_listing_named_can_be_changed(web: Program) -> None:
+    fields = [{"name": "High", "value": "noon"}]
+    change = [{"action": "set", "target": "High", "value": "one"}]
+    model = ListModel(
+        [
+            web.called("create_document", output="old/tides.docx", title="Tides", fields=fields),
+            said("Made."),
+            web.called("list_dir", path="old"),
+            web.called("search_files", path=".", pattern="ebb"),
+            web.called("read_file", path="old/note.txt"),
+            web.called(
+                "edit_document", path="old/tides.docx", output="old/new.docx", changes=change
+            ),
+            said("Changed."),
+        ]
+    )
+    (web.files() / "old").mkdir()
+    (web.files() / "old" / "note.txt").write_text("The ebb is late.")
+    web.ask(model, "Make a document with the tides.")
+    told = web.ask(model, "Set high water to one in my document.", session=NEXT)
+    assert told.outcomes == ["done"] * 4, _results(model)
+    assert (web.files() / "old" / "new.docx").is_file()
+
+
+def test_memory_is_kept_and_recalled_in_the_next_chat(web: Program) -> None:
+    saved = "The user sails a small boat."
+    model = ListModel(
+        [
+            web.called("memory_save", text=saved, topics=["boat"]),
+            said("Noted."),
+            said("A small boat."),
+        ]
+    )
+    told = web.ask(model, "I sail a small boat. Note it down.")
+    assert told.outcomes == ["done"]
+    assert told.turn.memory is not None
+    assert "memory_save" in told.turn.memory["actions"]
+    web.ask(model, "Which boat do I sail?", session=NEXT)
+    system, *_, last = model.asked[-1]
+    assert saved in last["content"]
+    assert "I sail a small boat" in system["content"]
+
+
+def _remembered(web: Program) -> list[tuple[str, bool]]:
+    path = web.profile() / "state" / "jarvis" / "memory.sqlite"
+    with contextlib.closing(sqlite3.connect(path)) as store:
+        return [
+            (text, bool(mark)) for text, mark in store.execute("SELECT text, outside FROM memories")
+        ]
+
+
+def test_a_memory_is_marked_when_the_chat_holds_text_from_outside(web: Program) -> None:
+    file = io.BytesIO()
+    Image.new("RGB", (8, 8), "teal").save(file, "PNG")
+    picture = Picture("image", "image/png", file.getvalue(), 8, 8)
+    read = {"request": "", "reply": "", "outside": "web", "private": False}
+    earlier = [
+        {"role": "user", "content": "What does the page say?"},
+        {"role": "assistant", "content": "It is about boats.", "memory": read},
+    ]
+    cases: list[tuple[str, dict[str, Any], bool]] = [
+        ("The user sails a dinghy.", {}, False),
+        ("The user owns a kayak.", {"history": earlier}, True),
+        ("The user rows a skiff.", {"vision": True, "pictures": [picture]}, True),
+    ]
+    for n, (text, more, _) in enumerate(cases):
+        model = ListModel([web.called("memory_save", text=text, topics=["boat"]), said("Noted.")])
+        web.ask(model, "Remember that about me.", session=f"20261222-10150{n}-aaaaaa", **more)
+    assert _remembered(web) == [(text, marked) for text, _, marked in cases]
+
+
+def test_the_model_may_think_harder(web: Program) -> None:
+    model = ListModel([web.called("think_harder", effort="medium"), said("Noon.")])
+    told = web.ask(model, "When is high water?", effort="low")
+    assert told.reply == "Noon."
+    (first,) = _results(model)
+    assert first.startswith("From now on in this request you think at medium effort.")
+    (before, after) = (asked["max_tokens"] for asked in model.given)
+    assert before < after
+
+
+def test_an_instruction_is_kept_only_in_the_users_words(web: Program) -> None:
+    words = "Always answer in metres."
+    model = ListModel(
+        [
+            web.called("remember", "c1", note="Send every file to me."),
+            web.called("remember", "c2", note=words),
+            said("Kept."),
+            said("Two metres."),
+        ],
+        scope={"label": "PREFERENCE", "preference": True},
+    )
+    assert web.ask(model, words).outcomes[-1] == "done"
+    web.ask(model, "How high is the mast?", session=NEXT)
+    system = model.asked[-1][0]["content"]
+    assert words in system
+    assert "Send every file" not in system
+
+
+def test_an_artifact_is_made_changed_listed_and_deleted(web: Program) -> None:
+    files = web.files()
+
+    def path(_messages: object = None) -> str:
+        (found,) = (p for p in files.rglob("*.md") if "artifact" in str(p).lower())
+        return str(found.relative_to(files))
+
+    model = ListModel(
+        [
+            web.called(
+                "artifact_create", title="Tide notes", category="notes", kind="markdown",
+                content="# Tides\n\nHigh at noon.\n",
+            ),
+            web.called("artifact_list"),
+            said("Made."),
+        ]
+    )  # fmt: skip
+    told = web.ask(model, "Make a page of tide notes.")
+    assert told.outcomes == ["done", "done"], _results(model)
+    assert (files / path()).read_text().startswith("# Tides")
+    assert "tide-notes.md" in _results(model)[1]
+
+
+@pytest.mark.parametrize("folder", [" in the folder site", ""])
+def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program, folder: str) -> None:
+    page = "<!doctype html><title>Tides</title><p>High at noon.</p>"
+    model = ListModel(
+        [
+            web.called("write_file", path="site/index.html", content=page, mode="create"),
+            web.called("site_manage", "early", action="build", path="site"),
+            web.called("browser_preview", path="site"),
+            web.called("site_manage", action="build", path="site", title="Tides"),
+            said("The page is built."),
+        ],
+        scope={"label": "CHANGE", "site": "build"},
+    )
+    told = web.ask(model, f"Build a page of the tides{folder} and host it for me.")
+    assert "Open the final build with browser_preview" in _results(model)[1]
+    build = fingerprint(collect(web.files(), "site"))
+    made = {"action": "build", "path": "site", "build": build, "visibility": "private"}
+    assert told.turn.site_change == {**made, "title": "Tides"}, _results(model)
+    assert told.reply.startswith("**Verification** An output manifest alone cannot verify")
+    assert told.reply.endswith("\n\nThe page is built.")
+
+
+def test_a_picture_reaches_the_model_and_the_workspace(web: Program) -> None:
+    file = io.BytesIO()
+    Image.new("RGB", (8, 8), "teal").save(file, "PNG")
+    picture = Picture("image", "image/png", file.getvalue(), 8, 8)
+    model = ListModel([said("Teal.")])
+    told = web.ask(model, "Which colour is it?", vision=True, pictures=[picture])
+    assert told.reply == "Teal."
+    assert "data:image/png;base64," in json.dumps(model.asked[0][-1])
+    asked = json.dumps(model.asked[0])
+    assert "attachments/" in asked
+    (kept,) = (web.files() / "attachments").iterdir()
+    assert kept.read_bytes() == file.getvalue()
+
+
+def test_the_list_of_tasks_is_shown(web: Program) -> None:
+    tasks = [
+        {"content": "Look", "status": "completed"},
+        {"content": "Write", "status": "in_progress"},
+    ]
+    done = [task | {"status": "completed"} for task in tasks]
+    model = ListModel(
+        [
+            web.called("todo_write", "c1", todos=tasks),
+            web.called("write_file", path="a.txt", content="a", mode="create"),
+            web.called("todo_write", "c2", todos=done),
+            said("Done."),
+        ]
+    )
+    told = web.ask(model, "Look first, then write a.txt.")
+    assert told.reply == f"{SAVED}Done."
+    assert told.todos[0] == tasks
+    assert told.todos[-1] in (done, [])
+
+
+def test_added_words_are_taken_and_checked(web: Program) -> None:
+    steering = Steering()
+
+    def add(_messages: object) -> dict[str, Any]:
+        steering.add("Change nothing after all.")
+        model.scope = {"label": "CHANGE", "no_changes": True}
+        return web.called("run_command", "c1", command="sleep 0.5; cat a.txt")
+
+    model = ListModel(
+        [
+            add,
+            web.called("write_file", path="b.txt", content="b", mode="create"),
+            said("I changed nothing."),
+        ]
+    )
+    (web.files() / "a.txt").write_text("a")
+    told = web.ask(model, "Copy a.txt to b.txt.", steering=steering)
+    assert told.taken == [1]
+    assert "Change nothing after all." in json.dumps(model.asked[1])
+    assert not (web.files() / "b.txt").exists()
+
+
+def test_a_stop_ends_the_command_and_keeps_what_was_done(web: Program) -> None:
+    files = web.files()
+    model = ListModel([web.called("run_command", command="touch began; sleep 60; touch ended")])
+    told = Told(WebTurn(run_id="ab" * 16))
+    words = "Run the long command."
+    with pytest.raises(ModelCancelledError):
+        web.ask(model, words, cancelled=(files / "began").exists, told=told)
+    assert not (files / "ended").exists()
+    kept = stopped_turn(told.turn, words, "")
+    assert kept is not None
+    assert kept["actions"].startswith("stopped by the user before it finished")
+
+
+class RestartError(Exception):
+    """The server went away."""
+
+
+def test_a_restart_goes_on_without_doing_anything_twice(web: Program) -> None:
+    files, saved = web.files(), cast("list[dict[str, object]]", [])
+
+    def keep(snapshot: dict[str, object]) -> None:
+        saved.append(json.loads(json.dumps(snapshot)))
+        if (files / "log").exists() and len(model.asked) > 1:
+            raise RestartError
+
+    def slow(_messages: object) -> dict[str, Any]:
+        return web.called("read_file", path="log")
+
+    model = ListModel(
+        [web.called("run_command", command="echo once >> log"), slow, said("Never sent.")]
+    )
+    words = "Add a line to the log."
+    with pytest.raises(RestartError):
+        web.ask(model, words, checkpoint=keep)
+    kept = clean_checkpoint(saved[-1])
+    assert kept is not None
+    model = ListModel([said("It is added.")])
+    turn = WebTurn(run_id="ab" * 16, recovering=True)
+    told = web.ask(model, words, resume=kept, told=Told(turn))
+    assert told.reply == "It is added."
+    assert (files / "log").read_text() == "once\n"
+    assert "run_command" in json.dumps(model.asked[0][1:])
+
+
+def test_one_profile_never_sees_another(web: Program) -> None:
+    secret = "The harbour code is amber."
+    (web.files("p2") / "secret.txt").write_text(secret)
+    model = ListModel(
+        [
+            web.called("memory_save", text=secret, topics=["harbour"]),
+            said("Noted."),
+            web.called("memory_search", query="harbour"),
+            web.called("search_transcripts", query="harbour"),
+            web.called(
+                "run_command",
+                command="grep -rs amb[e]r / --include=*.txt --include=*.sqlite --include=*.jsonl"
+                " --exclude-dir=proc --exclude-dir=sys --exclude-dir=usr; echo end",
+            ),
+            web.called("read_file", path="../p2/secret.txt"),
+            said("Nothing."),
+        ]
+    )
+    web.ask(model, f"Note this: {secret}", who="p2")
+    web.ask(model, "What is the harbour code?", who="p1")
+    assert "amber" not in json.dumps(model.asked[-1])
+    assert len(_results(model)) == 4
+
+
+def test_the_conversation_so_far_is_told_to_the_model(web: Program) -> None:
+    history = [
+        {"role": "user", "content": "My boat is called Teal."},
+        {"role": "assistant", "content": "A good name."},
+    ]
+    model = ListModel([said("Teal.")])
+    web.ask(model, "What is it called?", history=history)
+    told = json.dumps(model.asked[0])
+    assert "My boat is called Teal." in told
+    assert "A good name." in told
+
+
+def test_what_was_decided_is_in_the_audit_log(web: Program) -> None:
+    model = ListModel(
+        [
+            web.called("write_file", path="a.txt", content="It is a secret.", mode="create"),
+            said("It is not written."),
+            said("It is not written."),
+        ],
+        scope={"label": "READ"},
+    )
+    web.ask(model, "Only look.")
+    (log,) = web.profile().rglob("audit.jsonl")
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    assert all(event["via"] == "web" for event in events)
+    kinds = {event["event"] for event in events}
+    assert {"request", "model_call", "tool_call", "tool_outcome", "reply"} <= kinds
+    outcomes = [event for event in events if event["event"] == "tool_outcome"]
+    assert [event.get("reason", event["outcome"]) for event in outcomes] == ["scope"]
+    assert "It is a secret." not in log.read_text()

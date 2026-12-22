@@ -54,6 +54,12 @@ when `[tools] web` is `rust` ([configuration](../docs/configuration.md#tools-too
 raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/web.json`.
 `tools-web` knows nothing of the socket, so the engine can use it as a library.
 
+## `engine`: `jarvis-engine`
+
+Answers requests in Jarvis Web's sandboxes ([ADR 0073](../docs/adr/0073-jarvis-web-on-the-rust-engine.md)). The
+program itself is [`cli-rs/process`](../cli-rs/process/README.md). It is built from `host-rs/` so that it
+carries a digest of its sources. `cli-rs/` cannot do that, because nothing there may depend on a file outside it.
+
 ## Checks
 
 ~~~sh

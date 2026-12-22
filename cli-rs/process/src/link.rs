@@ -382,6 +382,7 @@ impl Link {
             | Message::ToolResult { request, id, .. }
             | Message::Saved { request, id }
             | Message::Pages { request, id, .. }
+            | Message::Checked { request, id, .. }
             | Message::Approval { request, id, .. } => (request, Some(id)),
             Message::Steer { request, .. }
             | Message::Stop { request }

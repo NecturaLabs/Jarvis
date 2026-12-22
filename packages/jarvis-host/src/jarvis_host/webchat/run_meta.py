@@ -11,7 +11,7 @@ from jarvis.transcript import SESSION_ID
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, discard_pictures, image_id
 from jarvis_host.webchat.runs import ProfileLease, Run
 from jarvis_host.webchat.store import chat_id
-from jarvis_host.webchat.wire import CHECKPOINT_VERSION, clean_checkpoint
+from jarvis_host.webchat.wire import CHECKPOINT_VERSION, ENGINE_CHECKPOINT, clean_checkpoint
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -73,6 +73,8 @@ def _checked_meta(raw: dict[str, object], file: Path) -> dict[str, object] | Non
             or proof.get("run") != request
             or checked["words"] != raw["prompt"]
         )
+    if checked and checked.get("version") == ENGINE_CHECKPOINT:
+        reconcile |= checked["run"] != request
     return {
         **{key: raw[key] for key in ("version", "display", "prompt", "title", "session", "effort")},
         **{key: raw[key] for key in ("resumes", "sent_ms", "started_at", "web_owner", "existing")},

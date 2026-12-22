@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import jarvis
 from jarvis import config, contract
@@ -348,6 +348,29 @@ class Sandbox:
                     stdin.close()
 
 
+type Process = subprocess.Popen[bytes]
+
+
+def open_sandbox(command: list[str], keep: Sequence[int] = ()) -> Process:
+    """Start a sandbox whose input and output this server holds; `keep` are its open files."""
+    return subprocess.Popen(
+        command,
+        pass_fds=tuple(keep),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def ended(process: Process, seconds: float) -> None:
+    """Wait for a sandbox to end; one that takes longer than `seconds` is ended."""
+    try:
+        process.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
 @contextmanager
 def speech_wanted(cfg: config.Config) -> Generator[None]:
     """Have systemd keep the speech process up during the block, however this server was started.
@@ -386,9 +409,15 @@ def speech_wanted(cfg: config.Config) -> Generator[None]:
 
 
 def worker_command(
-    profile: Path, workspace: Path, *, agent_browser: Path | None = None
+    profile: Path,
+    workspace: Path,
+    *,
+    agent_browser: Path | None = None,
+    module: str = "jarvis_host.webchat.worker",
 ) -> list[str]:
     """Return the command that starts one turn's worker in its own scope and sandbox.
+
+    `module` is the program: the worker, or `toolhost` beside the Rust engine.
 
     Raises:
         WorkspaceError: the shared files lead to a folder that is not `contracts`.
@@ -513,7 +542,7 @@ def worker_command(
         "-P",  # never import code from the writable working directory
         "-s",
         "-m",
-        "jarvis_host.webchat.worker",
+        module,
     ]
 
 
@@ -840,26 +869,55 @@ def write_within(fd: int, data: bytes, seconds: float) -> bool:
     return True
 
 
-def _waited(events: WorkerEvents) -> float:
+def _waited(events: ReplyLines) -> float:
     """Return the seconds a request was not working: watching videos, waiting for model turns."""
     return (events.videos.spent() if events.videos else 0) + (
         events.relay.waited_s if events.relay is not None else 0.0
     )
 
 
+class ReplyLines(Protocol):
+    """What reads the lines of a sandbox: `WorkerEvents`, or the engine's (`engine_turn`)."""
+
+    @property
+    def videos(self) -> TurnVideos | None:
+        """The videos the request watches."""
+        ...
+
+    @property
+    def relay(self) -> TurnRelay | None:
+        """The model's turn the request asks for."""
+        ...
+
+    def accept(self, line: bytes) -> str | None:
+        """Accept one line and return text only on completion."""
+        ...
+
+
+def _heard(wake: int | None, ready: list[int]) -> None:
+    """Note that the reader was woken; it looks at everything that waits before it sleeps again."""
+    if wake is not None and wake in ready:
+        os.eventfd_read(wake)
+
+
 def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and what limits it
     fd: int,
     cancelled: Callable[[], bool],
-    events: WorkerEvents,
+    events: ReplyLines,
     *,
     timeout: float,
     feed: Callable[[], None] = lambda: None,
     silent_s: float = ALIVE_S,
+    longest: int = MAX_LINE,
+    wake: int | None = None,
+    pending: bytearray | None = None,
 ) -> str:
     """Read the worker's events from `fd` until its reply is done; return the reply.
 
     The worker has `timeout` seconds, and the time its videos took to watch and its turns took to
     come besides. One that writes nothing for `silent_s` (its heartbeat comes every 10 s) is ended.
+    `feed` runs at least five times a second, and at once when the eventfd `wake` is written to.
+    `pending` is given to go on later in the middle of a line.
 
     Raises:
         ModelCancelledError: the turn was stopped.
@@ -867,26 +925,33 @@ def read_reply(  # ruff: ignore[too-many-parameters] - the worker's pipe and wha
         WorkspaceError: it wrote a line too long.
     """
     start = seen = time.monotonic()
-    pending = b""
+    pending = bytearray() if pending is None else pending
     relay = events.relay
+    sources = [fd] if wake is None else [fd, wake]
     # The time a video takes to watch, or the request waits for the model's turn, is the turn's
     # waiting, as it is the request's own in the worker.
     while time.monotonic() < start + timeout + _waited(events):
         if cancelled():
             raise ModelCancelledError
         feed()
-        if not select.select([fd], [], [], 0.05 if relay is not None and relay.asking else 0.2)[0]:
+        soon = 0.05 if relay is not None and relay.asking else 0.2
+        ready = select.select(sources, [], [], soon)[0]
+        if fd not in ready:
+            _heard(wake, ready)
             if time.monotonic() - seen > silent_s:
                 break  # no line, not even the heartbeat: the worker hangs
             continue
         seen = time.monotonic()
-        chunk = os.read(fd, 16384)
-        if not chunk or len(pending) > MAX_LINE:
+        chunk = os.read(fd, 65536)
+        if not chunk or len(pending) > longest:
             break
-        lines = (pending + chunk).split(b"\n")
-        pending = lines.pop()
+        pending += chunk
+        if b"\n" not in chunk:  # a long line is not copied again for each piece of it
+            continue
+        lines = bytes(pending).split(b"\n")
+        pending[:] = lines.pop()
         for line in lines:
-            if len(line) > MAX_LINE:
+            if len(line) > longest:
                 raise WorkspaceError
             if (reply := events.accept(line)) is not None:
                 return reply

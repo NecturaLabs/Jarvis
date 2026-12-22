@@ -536,6 +536,10 @@ impl Local {
                 .collect();
             result["builds"] = json!(builds);
         }
+        if let Some(said) = result["note"].as_str() {
+            note.push(' ');
+            note.push_str(said);
+        }
         result["note"] = json!(note);
         result["changes"] = json!(changed.len());
         result["changed"] = json!(&changed[..changed.len().min(50)]);

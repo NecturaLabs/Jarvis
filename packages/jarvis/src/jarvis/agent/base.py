@@ -338,6 +338,11 @@ class AgentBase:
         index = self._index[1].text if owner and self._index is not None else ""
         return self._system + date_line(self._today()) + self._folder + self._styled + index
 
+    def instructions(self) -> str:
+        """Return the prompt a request now begins with, but the index of earlier sessions."""
+        self._follow_style()
+        return self._instructions(owner=False)
+
     def _follow_index(self) -> None:
         """Work out the index of earlier sessions once a conversation, and keep it as it is.
 
@@ -350,12 +355,8 @@ class AgentBase:
         if self._index is not None and self._index[0] == session:
             return
         index = self._earlier(session)
-        if self._registry.web_root and index.text:
-            _, tag, body = index.text.partition('<data origin="transcript">')
-            index = Index(
-                "\n\nEarlier chats by tag. Use only on explicit reference.\n" + tag + body,
-                index.sessions,
-            )
+        if self._registry.web_root:
+            index = index.for_web()
         changed = self._index is None or self._index[1].text != index.text
         self._index = (session, index)
         if changed:
