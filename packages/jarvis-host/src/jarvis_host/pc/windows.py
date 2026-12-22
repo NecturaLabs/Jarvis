@@ -319,7 +319,6 @@ class Seen:
     note: str
     rows: list[str]
     windows: list[Win]
-    open: list[WindowId]  # every window, on any workspace
 
 
 @dataclass(slots=True)
@@ -360,21 +359,24 @@ class WindowOps:
         count.
         """
         seen = self.look(args)
-        self._spawns.keep_only(seen.open)
         listed = dict(enumerate(seen.windows, start=1))
+        rows = dict(zip(listed, seen.rows, strict=True))
         request = current_request()
         with self._lock:
             message = request.message if request is not None else 0
             self._listed = record = _Listed(request, message, listed)
-        rows = dict(zip(listed, seen.rows, strict=True))
         reached = self._reached(record, rows) if rows else None
         return Result(seen.text, Origin.PROCESS, delivered=reached, note=seen.note)
 
     def look(self, args: dict[str, Any]) -> Seen:
-        """Read the windows, those of `workspace` if the call names one, and write their list."""
+        """Read the windows, those of `workspace` if the call names one, and write their list.
+
+        What PC audio opened and is closed now is forgotten as soon as the windows are known, also
+        when the screens cannot be read.
+        """
         wanted = args.get("workspace")
         windows = sorted(self.desktop.windows(), key=_order)
-        everything = [w.identity for w in windows]
+        self._spawns.keep_only(w.identity for w in windows)
         target = SPECIAL if wanted == BACKGROUND else str(wanted)
         if wanted is not None:
             windows = [w for w in windows if w.workspace == target]
@@ -382,12 +384,12 @@ class WindowOps:
         listed = windows[:MAX_LISTED]
         if not listed:
             scope = f" {where(target)}" if wanted else ""
-            return Seen(_SAID["none"].format(scope=scope), "", [], [], everything)
+            return Seen(_SAID["none"].format(scope=scope), "", [], [])
         rows = [_row(number, w, monitors) for number, w in enumerate(listed, start=1)]
         lines = [_SAID["heading"], *rows]
         if len(windows) > len(listed):
             lines.append(_SAID["more"].format(count=len(windows) - len(listed)))
-        return Seen("\n".join(lines), _SAID["note"], rows, listed, everything)
+        return Seen("\n".join(lines), _SAID["note"], rows, listed)
 
     def _reached(self, record: _Listed, rows: dict[int, str]) -> Callable[[str], None]:
         """Return what keeps only the numbers whose whole row reached the model.

@@ -1,4 +1,4 @@
-"""The desktop through the Rust program, seen from Python: what holds when it fails (ADR 0080).
+"""The desktop through the Rust program, seen from Python: what holds when it fails (ADR 0072).
 
 A small script stands in for the program. What the program itself does is tested in `host-rs`, and
 with the window tools' own tests through `rust_desktop_plugin`.
@@ -10,13 +10,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from scripted_program import scripts
 
-from jarvis.config import ToolsConfig
+from jarvis.config import AppConfig, ToolsConfig
 from jarvis.operations import OperationError, request_scope
 from jarvis_host import toolprogram
 from jarvis_host.pc import hyprland, rustdesktop
 from jarvis_host.pc.rustdesktop import RustWindows
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
-from jarvis_host.pc.windows import WindowOps
+from jarvis_host.pc.windows import Seen, WindowOps
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -83,6 +83,22 @@ def test_the_programs_list_is_the_one_the_other_window_tools_take(program: Make)
     assert call["setting"] == {"socket": "/run/hypr/a/.socket.sock"}
 
 
+def test_a_window_a_call_opened_is_forgotten_though_the_program_cannot_read_the_screens(
+    program: Make,
+) -> None:
+    failed = {"kind": "operation", "text": "No screens.", "open": FOUND["open"]}
+    script = program(f"answer(hear(), failed={failed!r})")
+    spawns = CallerSpawns()
+    spawns.add(gone := WindowId("0xb1", "", "gone", 1), since=0)
+    spawns.add(still := WindowId("0xa1", "1a", "kitty", 7), since=0)
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match=r"No screens\."):
+        RustWindows(script.link, spawns=spawns).list_windows({})
+
+    assert not spawns.opened_window(gone)
+    assert spawns.opened_window(still)
+
+
 def test_a_row_that_was_cut_is_not_taken_from_the_programs_list_either(program: Make) -> None:
     script = program(f"answer(hear(), done={FOUND!r})")
     ops = RustWindows(script.link)
@@ -119,6 +135,70 @@ def test_python_lists_the_windows_when_the_program_does_not(
         result = RustWindows(program(body).link).list_windows({})
 
     assert result.text == "No windows are open."
+
+
+GOOD: dict[str, Any] = {"command": ["a"], "window": "a"}
+NONE: dict[str, Any] = {"text": "No windows are open.", "note": "", "rows": [], "windows": []}
+UNFIT: list[dict[str, Any]] = [
+    {},
+    {"failed": {}},
+    {"failed": {"kind": "odd", "text": "x"}},
+    {"failed": {"kind": "operation", "text": "x", "open": [["0xa1"]]}},
+    {"failed": "x"},
+    {"done": None},
+    {"done": []},
+    {"done": {**FOUND, "rows": []}},
+    {"done": {**FOUND, "windows": [{**WINDOW, "address": 7}]}},
+    {"done": {**FOUND, "windows": [{"address": "0xa1"}]}},
+    {"done": {**FOUND, "open": [["0xa1", "1a", "kitty"]]}},
+    {"done": {key: value for key, value in FOUND.items() if key != "note"}},
+]
+
+
+@pytest.mark.parametrize("said", UNFIT)
+def test_python_lists_the_windows_when_the_programs_answer_has_another_form(
+    program: Make, monkeypatch: pytest.MonkeyPatch, said: dict[str, Any]
+) -> None:
+    script = program(f"answer(hear(), **{said!r})")
+    monkeypatch.setattr(WindowOps, "look", lambda *_: Seen(**NONE))
+    spawns = CallerSpawns()
+    ops = RustWindows(script.link, spawns=spawns)
+
+    with request_scope(foreign=False) as request:
+        result = ops.list_windows({})
+        request.next_message()
+        with pytest.raises(OperationError, match="was not listed"):
+            ops.listed(1)
+
+    assert result.text == "No windows are open."
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"failed": {}},
+        {"done": None},
+        {
+            "done": {
+                "good": {"command": ["a"], "window": "a"},
+                "bad": {"command": [], "window": "a"},
+            }
+        },
+        {"done": {"bad": {**GOOD, "window": "("}}},
+        {"done": {"bad": {}}},
+    ],
+)
+def test_python_finds_the_programs_when_the_programs_answer_has_another_form(
+    program: Make, monkeypatch: pytest.MonkeyPatch, said: dict[str, Any]
+) -> None:
+    script = program(f"answer(hear(), **{said!r})")
+    monkeypatch.setattr(toolprogram, "shared", lambda _path: script.link)
+    monkeypatch.setattr(rustdesktop, "application_dirs", list)
+    monkeypatch.setattr(rustdesktop, "steam_roots", list)
+    editor = AppConfig(command=["editor"], window="^editor$")
+    monkeypatch.setattr(rustdesktop, "installed_apps", lambda _folders: {"editor": editor})
+
+    assert rustdesktop.installed_programs(ToolsConfig(desktop="rust")) == {"editor": editor}
 
 
 def test_the_setting_chooses_who_lists_windows_and_programs(

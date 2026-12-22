@@ -40,7 +40,7 @@ pub fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
         "installed_programs" => {
             let mut programs = steam::games(&place.steam);
             programs.extend(entries::installed(&place.entries));
-            answer(Ok(programs))
+            answer(Ok::<_, ()>(programs))
         }
         _ => None,
     }
@@ -51,9 +51,9 @@ fn read<T: DeserializeOwned>(value: Value) -> Option<T> {
 }
 
 /// What was done, or why it was not, in words for the model.
-fn answer(done: Result<impl Serialize, String>) -> Option<Value> {
+fn answer(done: Result<impl Serialize, impl Serialize>) -> Option<Value> {
     Some(match done {
         Ok(done) => json!({"done": done}),
-        Err(text) => json!({"failed": {"kind": "operation", "text": text}}),
+        Err(failed) => json!({"failed": failed}),
     })
 }

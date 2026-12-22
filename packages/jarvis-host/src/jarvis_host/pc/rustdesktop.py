@@ -1,4 +1,4 @@
-"""The desktop through the Rust program `jarvis-tools` (ADR 0080).
+"""The desktop through the Rust program `jarvis-tools` (ADR 0072).
 
 The program asks Hyprland and reads which programs are installed. It is told with each call where to
 look, and keeps nothing between two calls. Python keeps what each operation is, what a request was
@@ -8,7 +8,10 @@ shown (the numbers of `pc_windows`), and all of it for when there is no program.
 from __future__ import annotations
 
 import itertools
-from typing import TYPE_CHECKING, Any, Final, override
+import logging
+from typing import TYPE_CHECKING, Any, Final, Literal, Self, override
+
+from pydantic import BaseModel, TypeAdapter, ValidationError, model_validator
 
 from jarvis.config import AppConfig
 from jarvis.operations import OperationError
@@ -22,17 +25,53 @@ if TYPE_CHECKING:
     from jarvis.config_tools import ToolsConfig
     from jarvis_host.toolprogram import ToolProgram
 
+LOG = logging.getLogger(__name__)
 SESSION: Final = "desktop"  # the program keeps nothing between two calls
 WITHIN_S: Final = 10.0  # for a program that hangs: Hyprland has half a second for each step
 
 
-def _ask(program: ToolProgram, name: str, args: dict[str, Any], setting: dict[str, Any]) -> Any:  # ruff: ignore[any-type] - JSON
-    """Return what the program found, or None when Python must look.
+type _Identity = tuple[str, str, str, int]  # the fields of a `WindowId`
+
+
+class _Failed(BaseModel):
+    """The desktop did not answer the program, and what it knew by then."""
+
+    kind: Literal["operation"]
+    text: str
+    open: list[_Identity] | None = None  # every window, when only the screens could not be read
+
+
+class _Windows(BaseModel):
+    """The list of windows, with the window and row of each number in it."""
+
+    text: str
+    note: str
+    rows: list[str]
+    windows: list[Win]
+    open: list[_Identity]  # every window, on any workspace
+
+    @model_validator(mode="after")
+    def _each_has_a_row(self) -> Self:
+        if len(self.rows) != len(self.windows):
+            msg = "as many rows as windows"
+            raise ValueError(msg)
+        return self
+
+
+_WINDOWS: Final = TypeAdapter(_Windows)
+_PROGRAMS: Final = TypeAdapter(dict[str, AppConfig])
+
+
+def _ask[T](
+    program: ToolProgram,
+    name: str,
+    args: dict[str, Any],
+    setting: dict[str, Any],
+    form: TypeAdapter[T],
+) -> T | _Failed | None:
+    """Return what the program found in the `form` it has, or None when Python must look.
 
     These calls only read, so what the program had when it ended is read again.
-
-    Raises:
-        OperationError: the desktop did not answer the program.
     """
     try:
         said = program.call(name, args, session=SESSION, within=WITHIN_S, setting=setting)
@@ -40,9 +79,13 @@ def _ask(program: ToolProgram, name: str, args: dict[str, Any], setting: dict[st
         return None
     if not said:
         return None
-    if (failed := said.get("failed")) is not None:
-        raise OperationError(failed["text"])
-    return said["done"]
+    try:
+        if "failed" in said:
+            return _Failed.model_validate(said["failed"])
+        return form.validate_python(said.get("done"))
+    except ValidationError:  # its message may hold a window's title
+        LOG.warning("an answer of jarvis-tools to %s has another form; Python answers", name)
+        return None
 
 
 class RustWindows(WindowOps):
@@ -57,16 +100,14 @@ class RustWindows(WindowOps):
     def look(self, args: dict[str, Any]) -> Seen:
         path = hyprland.socket_path()
         setting = {"socket": None if path is None else str(path)}
-        found = _ask(self._program, "pc_windows", args, setting)
+        found = _ask(self._program, "pc_windows", args, setting, _WINDOWS)
         if found is None:
             return super().look(args)
-        return Seen(
-            found["text"],
-            found["note"],
-            found["rows"],
-            [Win(**window) for window in found["windows"]],
-            list(itertools.starmap(WindowId, found["open"])),
-        )
+        if found.open is not None:
+            self._spawns.keep_only(itertools.starmap(WindowId, found.open))
+        if isinstance(found, _Failed):
+            raise OperationError(found.text)
+        return Seen(found.text, found.note, found.rows, found.windows)
 
 
 def _program(tools: ToolsConfig) -> ToolProgram | None:
@@ -95,7 +136,7 @@ def installed_programs(tools: ToolsConfig) -> dict[str, AppConfig]:
             "entries": [str(folder.absolute()) for folder in entries],
             "steam": [str(root.absolute()) for root in steam],
         }
-        found = _ask(program, "installed_programs", {}, setting)
-        if found is not None:
-            return {name: AppConfig(**app) for name, app in found.items()}
+        found = _ask(program, "installed_programs", {}, setting, _PROGRAMS)
+        if isinstance(found, dict):
+            return found
     return {**steam_games(steam), **installed_apps(entries)}

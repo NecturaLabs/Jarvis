@@ -4,17 +4,22 @@
 import json
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final, override
 
 import pytest
 
+from jarvis import contract
 from jarvis.operations import OperationError
 from jarvis_host.pc import crashrisk, hyprland
 from jarvis_host.pc.crashrisk import may_be_game
 from jarvis_host.pc.desktopapps import installed_apps, program_is_game
 from jarvis_host.pc.processes import Window
+from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.pc.steamgames import steam_games
 from jarvis_host.pc.windows import WindowOps
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 FILE: Final = Path(__file__).parent.parent / "contracts" / "cases" / "desktop.json"
 CASES: Final[dict[str, Any]] = json.loads(FILE.read_text("utf-8"))
@@ -27,6 +32,16 @@ def _write(root: Path, files: dict[str, str]) -> None:
         path.write_bytes(content.replace("<root>", str(root)).encode())
 
 
+class _Spawns(CallerSpawns):
+    """Keeps which windows were said to be open."""
+
+    open: list[list[object]] | None = None
+
+    @override
+    def keep_only(self, listed: Iterable[WindowId]) -> None:
+        self.open = [[one.address, one.stable, one.klass, one.pid] for one in listed]
+
+
 @pytest.mark.parametrize("case", CASES["windows"])
 def test_windows_are_listed_as_the_cases_say(
     case: dict[str, Any], monkeypatch: pytest.MonkeyPatch
@@ -35,19 +50,21 @@ def test_windows_are_listed_as_the_cases_say(
     monkeypatch.setattr(hyprland, "socket_path", lambda: Path("/nonexistent"))
     monkeypatch.setattr(hyprland, "ask", lambda _path, request, _limit: answers[request].encode())
     args = {} if case["workspace"] is None else {"workspace": case["workspace"]}
+    spawns = _Spawns()
+    ops = WindowOps(spawns=spawns)
 
     if "failed" in case["answer"]:
         with pytest.raises(OperationError) as caught:
-            WindowOps().look(args)
-        assert str(caught.value) == case["answer"]["failed"]
+            ops.look(args)
+        assert {"failed": str(caught.value), "open": spawns.open} == case["answer"]
         return
-    seen = WindowOps().look(args)
+    seen = ops.look(args)
 
     assert {
         "text": seen.text,
         "note": seen.note,
         "windows": [asdict(window) for window in seen.windows],
-        "open": [[one.address, one.stable, one.klass, one.pid] for one in seen.open],
+        "open": spawns.open,
     } == case["answer"]
 
 
@@ -76,3 +93,18 @@ def test_steams_games_are_found_as_the_cases_say(case: dict[str, Any], tmp_path:
     games = steam_games(tmp_path / name for name in case["roots"])
 
     assert {name: app.model_dump() for name, app in games.items()} == case["games"]
+
+
+def test_files_that_are_too_large_are_passed_over(tmp_path: Path) -> None:
+    entry = "[Desktop Entry]\nType=Application\nName=Editor\nExec=editor\n#"
+    game = '"AppState"\n{\n"appid" "620"\n"name" "Portal"\n"StateFlags" "4"\n}\n'
+    limits = contract.DESKTOP["limits"]
+    for more, found in ((0, {"editor", "portal"}), (1, set[str]())):
+        _write(
+            tmp_path,
+            {
+                "a/editor.desktop": entry.ljust(limits["entry_bytes"] + more),
+                "steamapps/appmanifest_620.acf": game.ljust(limits["steam_bytes"] + more),
+            },
+        )
+        assert {*installed_apps([tmp_path / "a"]), *steam_games([tmp_path])} == found

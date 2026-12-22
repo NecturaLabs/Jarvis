@@ -188,6 +188,9 @@ pub struct Asked {
     workspace: Option<String>,
 }
 
+/// What tells a window apart from a later one at its address: address, stable id, class and process.
+type Identity = (String, String, String, i64);
+
 /// What `pc_windows` answers. The window of a row has that row's place.
 #[derive(Debug, Serialize)]
 pub struct Listed {
@@ -195,16 +198,36 @@ pub struct Listed {
     pub note: String,
     pub rows: Vec<String>,
     pub windows: Vec<Window>,
-    /// Every window that is open, on any workspace: address, stable id, class and process.
-    pub open: Vec<(String, String, String, i64)>,
+    /// Every window that is open, on any workspace.
+    pub open: Vec<Identity>,
+}
+
+/// Why there is no list, in words for the model.
+#[derive(Debug, Serialize)]
+pub struct Unlisted {
+    kind: &'static str,
+    text: String,
+    /// Every window, as in `Listed`, when only the screens are not known. Python forgets by it what a
+    /// closed window was.
+    open: Option<Vec<Identity>>,
+}
+
+impl Unlisted {
+    fn new(text: String, open: Option<Vec<Identity>>) -> Self {
+        Self {
+            kind: "operation",
+            text,
+            open,
+        }
+    }
 }
 
 /// Lists the windows by number, those of one workspace when the call names one.
-pub fn list(asked: &Asked, socket: Option<&Path>) -> Result<Listed, String> {
-    let mut windows = open(socket)?;
+pub fn list(asked: &Asked, socket: Option<&Path>) -> Result<Listed, Unlisted> {
+    let mut windows = open(socket).map_err(|text| Unlisted::new(text, None))?;
     windows.sort_by_key(Window::place);
     let same = |w: &Window| (w.address.clone(), w.stable.clone(), w.class.clone(), w.pid);
-    let open = windows.iter().map(same).collect();
+    let open: Vec<_> = windows.iter().map(same).collect();
     let wanted = asked.workspace.as_deref().map(|named| match named {
         BACKGROUND => &*FACTS.background,
         number => number,
@@ -212,7 +235,10 @@ pub fn list(asked: &Asked, socket: Option<&Path>) -> Result<Listed, String> {
     if let Some(wanted) = wanted {
         windows.retain(|window| window.workspace == wanted);
     }
-    let monitors = monitors(socket)?;
+    let monitors = match monitors(socket) {
+        Ok(monitors) => monitors,
+        Err(text) => return Err(Unlisted::new(text, Some(open))),
+    };
     let more = windows.len().saturating_sub(FACTS.limits.listed);
     windows.truncate(FACTS.limits.listed);
     let rows: Vec<_> = (1..)

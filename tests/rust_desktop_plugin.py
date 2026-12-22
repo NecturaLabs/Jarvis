@@ -1,4 +1,4 @@
-"""Runs the tests of the window tools with the Rust program at work (ADR 0080).
+"""Runs the tests of the window tools with the Rust program at work (ADR 0072).
 
 `JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/relayed uv run pytest -p rust_desktop_plugin
 tests/test_pc_windows.py`. A test's own windows are served on a private socket, as Hyprland serves
