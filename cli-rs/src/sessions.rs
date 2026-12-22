@@ -488,7 +488,7 @@ pub struct Session {
 impl Session {
     pub fn new(folder: &Path, effort: &str) -> Self {
         Self {
-            conv: Conversation::new(folder, effort),
+            conv: Conversation::new(folder, effort, now()),
             root: None,
             editor: false,
             folder: folder.to_owned(),

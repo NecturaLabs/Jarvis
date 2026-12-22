@@ -53,6 +53,7 @@ pub fn take_escaped(text: &mut &str, mut room: usize) -> String {
 pub fn digest(input: &str) -> String {
     format!("{:x}", Sha256::digest(input.as_bytes()))
 }
+/// Seconds since 1970, as a chat saves them.
 pub fn now() -> f64 {
     jiff::Timestamp::now().as_millisecond() as f64 / 1000.
 }
@@ -85,10 +86,10 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    pub fn new(folder: &Path, effort: &str) -> Self {
+    pub fn new(folder: &Path, effort: &str, now: f64) -> Self {
         let sid = id()[..12].to_owned();
         let data = json!({"version":1,"summary":"","summary_outside":false,"summary_private":false,"summary_upto":0,"plan":[],"touched":[],"saved_at":0.0,"revision":"","turns":[],"views":{},"budgets":{},"session":"","era":""});
-        let meta = json!({"session_id":sid,"cwd":folder,"updated_at":now(),"effort":effort,"preview":"","title":"","timings":{},"turns":0,"context_tokens":0});
+        let meta = json!({"session_id":sid,"cwd":folder,"updated_at":now,"effort":effort,"preview":"","title":"","timings":{},"turns":0,"context_tokens":0});
         Self { sid, meta, data }
     }
     pub fn turns(&self) -> &[Value] {
@@ -286,6 +287,7 @@ impl Conversation {
         messages.extend(chosen.into_iter().rev().flatten());
         messages
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn append(
         &mut self,
         prompt: &str,
@@ -293,8 +295,9 @@ impl Conversation {
         work: Vec<Value>,
         source: &str,
         actions: &str,
+        when: f64,
     ) {
-        let turn = json!({"request":prompt,"reply":reply,"actions":actions,"outside":source,"at":0.0,"when":now(),"uid":id()[..16].to_string(),"private":!work.is_empty(),"looked":"","said":"","answered":"","work":work});
+        let turn = json!({"request":prompt,"reply":reply,"actions":actions,"outside":source,"at":0.0,"when":when,"uid":id()[..16].to_string(),"private":!work.is_empty(),"looked":"","said":"","answered":"","work":work});
         self.data["turns"]
             .as_array_mut()
             .expect("checked conversation")

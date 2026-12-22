@@ -159,6 +159,10 @@ pub trait Clock {
     fn instant(&self) -> Instant {
         Instant::now()
     }
+    /// Seconds since 1970, as a chat saves them.
+    fn now(&self) -> f64 {
+        crate::conversation::now()
+    }
     /// The day and date where the user is, such as "Tuesday, 2026-12-22".
     fn today(&self) -> String {
         jiff::Timestamp::now()

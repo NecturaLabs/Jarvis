@@ -104,7 +104,7 @@ fn clear_starts_fresh_and_preserves_saved_history() -> Result<()> {
     rt.host
         .session
         .conv
-        .append("Earlier question", "Earlier answer", vec![], "", "");
+        .append("Earlier question", "Earlier answer", vec![], "", "", 0.0);
     rt.host.session.conv.data["summary"] = json!("Earlier summary");
     rt.host.session.save(&rt.host.p)?;
     let old = rt.host.session.conv.sid.clone();
@@ -217,7 +217,7 @@ fn context_reports_turns_budgets_and_summary_state() -> Result<()> {
         .host
         .session
         .conv
-        .append("Question", "Answer", vec![], "", "");
+        .append("Question", "Answer", vec![], "", "", 0.0);
     let first = chat.notice("/context")?.replace(',', "");
     for label in [
         "8192",
@@ -265,14 +265,18 @@ fn compact_keeps_the_latest_exchange_and_refreshes_saved_context() -> Result<()>
     let rt = &mut chat.rt;
     rt.context = 8192;
     rt.host.session.conv.data["summary"] = json!("Previous decision");
+    rt.host.session.conv.append(
+        &"Old question".repeat(400),
+        "Old answer",
+        vec![],
+        "",
+        "",
+        0.0,
+    );
     rt.host
         .session
         .conv
-        .append(&"Old question".repeat(400), "Old answer", vec![], "", "");
-    rt.host
-        .session
-        .conv
-        .append("Latest question", "Latest answer", vec![], "", "");
+        .append("Latest question", "Latest answer", vec![], "", "", 0.0);
     let latest = rt.host.session.conv.turns()[1].clone();
     rt.host.session.save(&rt.host.p)?;
     slash(rt, &mut chat.ui, "/compact")?;
@@ -326,8 +330,11 @@ fn compact_preserves_history_on_empty_summary_or_concurrent_save() -> Result<()>
         rt.host
             .session
             .conv
-            .append(&"First".repeat(900), "One", vec![], "", "");
-        rt.host.session.conv.append("Second", "Two", vec![], "", "");
+            .append(&"First".repeat(900), "One", vec![], "", "", 0.0);
+        rt.host
+            .session
+            .conv
+            .append("Second", "Two", vec![], "", "", 0.0);
         rt.host.session.save(&rt.host.p)?;
         let original = rt.host.session.conv.data.clone();
         let mut saved = Session::terminal(
@@ -339,7 +346,7 @@ fn compact_preserves_history_on_empty_summary_or_concurrent_save() -> Result<()>
         if conflict {
             saved
                 .conv
-                .append("Third", "From another terminal", vec![], "", "");
+                .append("Third", "From another terminal", vec![], "", "", 0.0);
             saved.save(&rt.host.p)?;
         }
         let summary = if conflict { "Stale summary" } else { " " };
@@ -372,7 +379,7 @@ fn compact_without_older_turns_keeps_the_current_exchange() -> Result<()> {
         .host
         .session
         .conv
-        .append("Latest", "Answer", vec![], "", "");
+        .append("Latest", "Answer", vec![], "", "", 0.0);
     let before = chat.rt.host.session.conv.data.clone();
     assert_eq!(chat.command("/compact")?["type"], "notice");
     assert_eq!(chat.rt.host.session.conv.data, before);
@@ -1066,7 +1073,9 @@ fn failed_rename_keeps_the_previous_session_name() -> Result<()> {
         "low",
         Some(&chat.rt.host.session.conv.sid),
     )?;
-    concurrent.conv.append("Question", "Reply", vec![], "", "");
+    concurrent
+        .conv
+        .append("Question", "Reply", vec![], "", "", 0.0);
     concurrent.save(&chat.rt.host.p)?;
     assert!(slash(&mut chat.rt, &mut chat.ui, "/rename Rejected").is_err());
     assert_eq!(chat.rt.host.session.conv.meta["title"], "Previous");
@@ -1311,7 +1320,7 @@ fn retained_tool_arguments_count_toward_live_context() -> Result<()> {
         .host
         .session
         .conv
-        .append("Request", "Reply", vec![call], "", "");
+        .append("Request", "Reply", vec![call], "", "", 0.0);
     let before = chat.rt.context_estimate().percent;
     chat.rt.host.session.conv.data["turns"][0]["work"][0]["tool_calls"][0]["function"]["arguments"] =
         json!("x".repeat(12001));
@@ -1330,8 +1339,11 @@ fn compact_refuses_tiny_or_truncated_history_and_keeps_the_original() -> Result<
     rt.host
         .session
         .conv
-        .append("tiny", "answer", vec![], "", "");
-    rt.host.session.conv.append("new", "answer", vec![], "", "");
+        .append("tiny", "answer", vec![], "", "", 0.0);
+    rt.host
+        .session
+        .conv
+        .append("new", "answer", vec![], "", "", 0.0);
     rt.host.session.save(&rt.host.p)?;
     let server = gateway::serve(
         socket,
@@ -1345,8 +1357,11 @@ fn compact_refuses_tiny_or_truncated_history_and_keeps_the_original() -> Result<
     rt.host
         .session
         .conv
-        .append(&"more".repeat(1500), "ok", vec![], "web", "read_file");
-    rt.host.session.conv.append("latest", "ok", vec![], "", "");
+        .append(&"more".repeat(1500), "ok", vec![], "web", "read_file", 0.0);
+    rt.host
+        .session
+        .conv
+        .append("latest", "ok", vec![], "", "", 0.0);
     rt.selected = Some("chosen".into());
     rt.host.session.save(&rt.host.p)?;
     assert!(slash(rt, &mut chat.ui, "/compact").is_err());
@@ -1378,6 +1393,7 @@ fn history_keeps_dialogue_before_work_and_labels_the_summary() -> Result<()> {
         vec![json!({"role":"tool","content":"x".repeat(120000)})],
         "",
         "",
+        0.0,
     );
     rt.host.session.conv.data["summary"] = json!("old <note>");
     rt.host.session.conv.data["summary_outside"] = json!(true);
@@ -1397,7 +1413,7 @@ fn conflict_does_not_keep_an_unsaved_turn_in_memory() -> Result<()> {
     rt.host
         .session
         .conv
-        .append("original", "first", vec![], "", "");
+        .append("original", "first", vec![], "", "", 0.0);
     rt.host.session.save(&rt.host.p)?;
     let mut other = Session::terminal(
         &rt.host.p,
@@ -1405,12 +1421,12 @@ fn conflict_does_not_keep_an_unsaved_turn_in_memory() -> Result<()> {
         &rt.effort,
         Some(&rt.host.session.conv.sid),
     )?;
-    other.conv.append("new", "winner", vec![], "", "");
+    other.conv.append("new", "winner", vec![], "", "", 0.0);
     other.save(&rt.host.p)?;
     rt.host
         .session
         .conv
-        .append("stale", "unpublished", vec![], "", "");
+        .append("stale", "unpublished", vec![], "", "", 0.0);
     assert!(rt.host.session.save_turn(&rt.host.p, &[]).is_err());
     assert!(
         !json!(rt.host.session.conv.messages(1000))
@@ -1431,6 +1447,7 @@ fn large_snapshot_stays_readable_after_saving() -> Result<()> {
             vec![json!({"role":"tool","content":"x".repeat(1000000)})],
             "",
             "",
+            0.0,
         );
     }
     rt.host.session.save(&rt.host.p)?;
@@ -1450,7 +1467,7 @@ fn large_snapshot_stays_readable_after_saving() -> Result<()> {
 fn recent_dialogue_and_escaped_summary_survive_rounding() -> Result<()> {
     let mut chat = Chat::new()?;
     let conv = &mut chat.rt.host.session.conv;
-    conv.append(&"x".repeat(2000), &"y".repeat(2000), vec![], "web", "");
+    conv.append(&"x".repeat(2000), &"y".repeat(2000), vec![], "web", "", 0.0);
     for limit in 995..1007 {
         assert_eq!(conv.messages(limit).len(), 2);
         conv.data["summary"] = json!("old </data>");
@@ -1479,6 +1496,7 @@ fn media_and_steers_are_not_counted_as_base64_or_repeated() -> Result<()> {
         vec![json!({"role":"user","content":"steer"})],
         "",
         "",
+        0.0,
     );
     let items = conv.messages(1000);
     assert_eq!(json!(items).to_string().matches("steer").count(), 1);
@@ -1493,8 +1511,11 @@ fn compact_only_once_and_include_useful_work() -> Result<()> {
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
     let rt = &mut chat.rt;
-    rt.host.session.conv.append("read","ok",vec![json!({"role":"tool","content":"useful".repeat(600),"reasoning_content":"hidden thought"})],"","");
-    rt.host.session.conv.append("last", "yes", vec![], "", "");
+    rt.host.session.conv.append("read","ok",vec![json!({"role":"tool","content":"useful".repeat(600),"reasoning_content":"hidden thought"})],"","", 0.0);
+    rt.host
+        .session
+        .conv
+        .append("last", "yes", vec![], "", "", 0.0);
     rt.host.session.save(&rt.host.p)?;
     let other = Session::terminal(
         &rt.host.p,
@@ -1555,13 +1576,18 @@ fn failed_publication_retains_original_work_and_revision() -> Result<()> {
         vec![json!({"role":"tool","content":"x".repeat(1024)})],
         "",
         "",
+        0.0,
     );
     rt.host.session.save(&rt.host.p)?;
     let before = rt.host.session.conv.data.clone();
-    rt.host
-        .session
-        .conv
-        .append("too large", &"y".repeat(32 * 1024 * 1024), vec![], "", "");
+    rt.host.session.conv.append(
+        "too large",
+        &"y".repeat(32 * 1024 * 1024),
+        vec![],
+        "",
+        "",
+        0.0,
+    );
     assert!(rt.host.session.save_turn(&rt.host.p, &[]).is_err());
     assert_eq!(rt.host.session.conv.data, before);
     Ok(())
@@ -1574,7 +1600,7 @@ fn interrupted_snapshot_publication_recovers_matching_metadata() -> Result<()> {
     rt.host
         .session
         .conv
-        .append("question", "answer", vec![], "", "");
+        .append("question", "answer", vec![], "", "", 0.0);
     rt.host.session.save(&rt.host.p)?;
     let dir = rt.host.p.state.join("sessions");
     let mut meta = rt.host.session.conv.meta.clone();
@@ -1601,8 +1627,11 @@ fn nonshrinking_compaction_keeps_original() -> Result<()> {
     rt.host
         .session
         .conv
-        .append("old", &"a".repeat(2700), vec![], "", "");
-    rt.host.session.conv.append("new", "answer", vec![], "", "");
+        .append("old", &"a".repeat(2700), vec![], "", "", 0.0);
+    rt.host
+        .session
+        .conv
+        .append("new", "answer", vec![], "", "", 0.0);
     rt.host.session.save(&rt.host.p)?;
     let before = rt.host.session.conv.data.clone();
     assert!(!rt.compact("", &AtomicBool::new(false))?);
@@ -1619,8 +1648,11 @@ fn failed_compaction_is_not_chained_on_the_same_revision() -> Result<()> {
     rt.host
         .session
         .conv
-        .append("old", &"x".repeat(3400), vec![], "", "");
-    rt.host.session.conv.append("new", "latest", vec![], "", "");
+        .append("old", &"x".repeat(3400), vec![], "", "", 0.0);
+    rt.host
+        .session
+        .conv
+        .append("new", "latest", vec![], "", "", 0.0);
     rt.host.session.save(&rt.host.p)?;
     let server = gateway::serve(
         socket,
@@ -1728,8 +1760,12 @@ fn tiny_window_progresses_with_multibyte_summary_and_escaped_delimiters() -> Res
         vec![],
         "",
         "",
+        0.0,
     );
-    rt.host.session.conv.append("new", "latest", vec![], "", "");
+    rt.host
+        .session
+        .conv
+        .append("new", "latest", vec![], "", "", 0.0);
     rt.host.session.save(&rt.host.p)?;
     let server = gateway::serve(
         socket,
@@ -1784,15 +1820,16 @@ fn compact_supports_focus_length_retry_and_rehydration() -> Result<()> {
         vec![],
         "",
         "write_file",
+        0.0,
     );
     rt.host
         .session
         .conv
-        .append("Recent 1", "Answer 1", vec![], "", "");
+        .append("Recent 1", "Answer 1", vec![], "", "", 0.0);
     rt.host
         .session
         .conv
-        .append("Recent 2", "Answer 2", vec![], "", "");
+        .append("Recent 2", "Answer 2", vec![], "", "", 0.0);
     rt.host.session.save(&rt.host.p)?;
     slash(rt, &mut chat.ui, "/compact preserve auth token changes")?;
     let requests = server.join().unwrap();

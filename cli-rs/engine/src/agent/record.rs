@@ -108,6 +108,7 @@ impl<H: Host> Runtime<H> {
         unfinished: Option<&str>,
     ) -> Result<()> {
         let keep = self.host.settings().keep_work;
+        let now = self.host.now();
         self.host.conversation_mut().append(
             input,
             reply,
@@ -133,6 +134,7 @@ impl<H: Host> Runtime<H> {
                 "web"
             },
             &state.actions.join(", "),
+            now,
         );
         // Replies replayed without the thinking behind them teach the model to answer without any,
         // and then it makes up what it should look up. Thinking about outside text is left out.

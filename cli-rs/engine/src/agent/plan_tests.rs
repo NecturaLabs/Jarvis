@@ -785,7 +785,7 @@ fn a_command_runs_again_once_something_changed() {
 
 #[test]
 fn a_task_list_left_behind_is_shown_to_the_model_again() {
-    let conv = Conversation::new(std::path::Path::new("."), "low");
+    let conv = Conversation::new(std::path::Path::new("."), "low", 0.0);
     let mut turn = Turn {
         plan_entries: Some(vec![
             json!({"content":"Set up","status":"in_progress"}),

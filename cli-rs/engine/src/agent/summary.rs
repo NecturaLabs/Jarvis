@@ -1,6 +1,6 @@
 //! Notes that take the place of older turns and work, written by the model.
 use super::*;
-use crate::conversation::{message_chars, now, take_escaped};
+use crate::conversation::{message_chars, take_escaped};
 
 pub(super) const MIN_PREFIX: usize = 2048;
 /// The part of the window the newest exchanges may keep word for word when older ones are summarized.
@@ -496,7 +496,7 @@ impl<H: Host> Runtime<H> {
         self.host.conversation_mut().data["summary_private"] = json!(true);
         self.host.conversation_mut().data["summary_upto"] = json!(new_boundary);
         self.host.conversation_mut().data["compact_meta"] = json!({
-            "at": now(),
+            "at": self.host.now(),
             "folded": new_boundary,
             "focus": focus,
         });

@@ -157,6 +157,7 @@ fn long_chat(server: &str, turns: usize, size: usize) -> Result<Chat> {
             vec![],
             "",
             "",
+            0.0,
         );
     }
     rt.host.session.save(&rt.host.p)?;
@@ -332,7 +333,8 @@ fn work_notes_hold_only_this_requests_task_list() -> Result<()> {
 
 #[test]
 fn an_older_open_list_is_never_called_active() {
-    let mut conv = jarvis_engine::conversation::Conversation::new(std::path::Path::new("."), "low");
+    let mut conv =
+        jarvis_engine::conversation::Conversation::new(std::path::Path::new("."), "low", 0.0);
     conv.set_plan(vec![json!({"status":"pending","content":"Paint the shed"})]);
     let note = conv.rehydration_note();
     assert!(note.contains("Paint the shed") && note.contains("earlier request"));
@@ -394,6 +396,7 @@ fn a_work_summary_knows_the_goal_and_reads_most_of_each_result() -> Result<()> {
         vec![],
         "web",
         "",
+        0.0,
     );
     chat.rt.host.session.save(&chat.rt.host.p)?;
     run(&mut chat, "sure")?;
