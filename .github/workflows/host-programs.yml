@@ -26,9 +26,11 @@ on:
       - "contracts/*.json"
       - "cli-rs/contracts/**"
       - "contracts/cases/web_*.json"
+      - "contracts/cases/sources.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
+      - "tests/test_hostprogram.py"
       - "tests/test_web*.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
@@ -43,9 +45,11 @@ on:
       - "contracts/*.json"
       - "cli-rs/contracts/**"
       - "contracts/cases/web_*.json"
+      - "contracts/cases/sources.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
+      - "tests/test_hostprogram.py"
       - "tests/test_web*.py"
       - ".github/workflows/host-programs.yml"
 

@@ -15,6 +15,7 @@ mod tls;
 use std::{process::ExitCode, sync::Arc, time::Duration};
 
 use anyhow::Context as _;
+use jarvis_program::{quiet_panics, version_line};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{door::Door, link::Link};
@@ -27,21 +28,18 @@ fn main() -> ExitCode {
     let mut arguments = std::env::args().skip(1);
     if let Some(first) = arguments.next() {
         if first == "--version" && arguments.next().is_none() {
+            let version = env!("CARGO_PKG_VERSION");
+            let sources = env!("JARVIS_SOURCES");
             println!(
-                "jarvis-web {} protocol {}",
-                env!("CARGO_PKG_VERSION"),
-                link::PROTOCOL
+                "{}",
+                version_line("jarvis-web", version, link::PROTOCOL, sources)
             );
             return ExitCode::SUCCESS;
         }
         eprintln!("jarvis-web takes no arguments but --version: `jarvisctl webchat` starts it");
         return ExitCode::from(2);
     }
-    // What a panic says may hold part of a request, which never goes to the log.
-    std::panic::set_hook(Box::new(|panic| match panic.location() {
-        Some(place) => eprintln!("jarvis-web: a request failed at {place}"),
-        None => eprintln!("jarvis-web: a request failed"),
-    }));
+    quiet_panics("jarvis-web");
     let served = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(THREADS)
         .enable_all()

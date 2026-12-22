@@ -185,6 +185,8 @@ class FrontServer:
         }
 
     def _start(self) -> tuple[socket.socket, hostprogram.Process]:
+        if why := problem(self._path):
+            raise FrontError(why)
         try:
             link, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         except OSError as exc:
@@ -195,7 +197,7 @@ class FrontServer:
                 process = hostprogram.start(self._path, theirs)
             except OSError as exc:
                 link.close()
-                msg = problem(self._path) or f"{self._path}: {exc.strerror}"
+                msg = f"{self._path}: {exc.strerror}"
                 raise FrontError(msg) from None
         link.settimeout(START_S)
         try:
@@ -208,7 +210,7 @@ class FrontServer:
         if not ready:
             link.close()
             end(process)
-            msg = problem(self._path) or f"{self._path} did not get ready"
+            msg = f"{self._path} did not get ready"
             raise FrontError(msg)
         link.settimeout(None)
         return link, process

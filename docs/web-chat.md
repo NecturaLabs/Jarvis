@@ -44,8 +44,10 @@ server. Build it in the checkout, then set `server = "rust"` under `[webchat]` i
 cargo build --release --locked --manifest-path host-rs/Cargo.toml
 ~~~
 
-`jarvisctl webchat serve` starts the program itself and ends it. `jarvisctl doctor` checks that the
-program is there and fits this version of Jarvis. If the program crashes it starts again, and connections made
+`jarvisctl webchat serve` starts the program itself and ends it. The one built in the checkout is used only while
+it has the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)):
+`jarvisctl update --apply` builds it again, and after a `git pull` you run the command above and restart the
+server. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
 serves the address alone. The log names each of these. To go back, set `server = "python"` and restart
 the server.

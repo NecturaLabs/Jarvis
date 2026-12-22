@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from email.message import Message
 from http import HTTPStatus
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 import httpx
 import pytest
@@ -22,14 +22,15 @@ from wsproto.connection import ConnectionType
 from wsproto.events import CloseConnection, Request, TextMessage
 
 from jarvis import config
-from jarvis.config import ModelConfig
+from jarvis.client.research import ROUTES
+from jarvis.config import Config, ModelConfig, ToolsConfig
 from jarvis.config_testers import TierLimits
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
 from jarvis.web.page import Page, PageReader
 from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
 from jarvis_host.web.searxng import Hit, Searched, Searxng
-from jarvis_host.webchat import gateway_socket, listen
+from jarvis_host.webchat import gateway_research, gateway_socket, listen
 from jarvis_host.webchat import gateway_spotify as music
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
@@ -164,6 +165,29 @@ def _served(tmp_path: Path, *, denied: frozenset[str] = frozenset()) -> Generato
         finally:
             srv.shutdown()
             thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("web", ["python", "rust"])
+def test_testers_research_goes_the_way_the_owners_settings_say(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, web: Literal["python", "rust"]
+) -> None:
+    asked: list[ToolsConfig] = []
+
+    class _AskedError(Exception):
+        """Ends the request once the settings were seen."""
+
+    def web_ops(config: Config) -> None:
+        asked.append(config.tools)
+        raise _AskedError
+
+    monkeypatch.setattr(gateway_research, "web_ops", web_ops)
+    tools = ToolsConfig(web=web, program=str(tmp_path / "jarvis-tools"))
+    exchange = SimpleNamespace(path=next(iter(ROUTES)))
+
+    with pytest.raises(_AskedError):
+        ResearchGateway.of(Config(tools=tools)).serve(cast("Any", exchange))
+
+    assert asked == [tools]
 
 
 def test_a_call_needs_an_access_token_and_never_takes_a_cookie(served: Served) -> None:

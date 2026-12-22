@@ -2,18 +2,30 @@
 
 A program gets nothing of this process but one end of a private pair of sockets, as its standard
 input. When either end closes, the other reads its end, so neither outlives the other.
+
+A program carries a digest of the sources it was built from. One that lies in a checkout is used
+only while that checkout has the same sources, so that no older guard answers after an update.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import os
 import socket
 import subprocess
 from pathlib import Path
+from typing import Final
 
 type Process = subprocess.Popen[bytes]  # a program that was started
 
-BUILT = Path(__file__).parents[4] / "host-rs" / "target" / "release"
+CHECKOUT = Path(__file__).parents[4]
+BUILT = CHECKOUT / "host-rs" / "target" / "release"
+NAMES: Final = ("jarvis-tools", "jarvis-web")  # what `host-rs/` builds
+# What they are built from, seen from the checkout, and the names below that are left out. They are
+# `HOST` and `LEFT_OUT` in host-rs/program/src/build.rs.
+SOURCES: Final = ("host-rs", "cli-rs/Cargo.toml", "cli-rs/contracts", "contracts")
+_LEFT_OUT: Final = frozenset({"README.md", "cases", "dist", "examples", "target", "tests"})
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
 
@@ -22,8 +34,58 @@ def problem(path: Path, name: str, protocol: int) -> str:
     """Return why the program at `path` cannot be used as `name`, or "" when it can."""
     if not path.is_file():
         return f"there is no program at {path}"
+    said = _version(path)
+    if not said:
+        return f"{path} does not run"
+    if said[:1] != [name] or said[2:4] != ["protocol", str(protocol)]:
+        return f"{path} was built from another version of Jarvis"
+    checkout = checkout_of(path)
+    if checkout is not None and not _is_current(said, checkout):
+        return f"{path} was built from other sources than {checkout} has now"
+    return ""
+
+
+def outdated(checkout: Path) -> list[str]:
+    """Return which programs of `checkout` are not built, or not from the sources it has."""
+    built = checkout / "host-rs" / "target" / "release"
+    return [name for name in NAMES if not _is_current(_version(built / name), checkout)]
+
+
+def checkout_of(path: Path) -> Path | None:
+    """Return the checkout of Jarvis the program at `path` lies in, if it lies in one."""
+    folders = path.resolve().parents
+    return next((one for one in folders if (one / "host-rs" / "Cargo.toml").is_file()), None)
+
+
+def digest(checkout: Path, roots: tuple[str, ...] = SOURCES) -> str:
+    """Return the digest of the files under `roots`, as the build of a program does.
+
+    A file that cannot be read raises `OSError`.
+    """
+    found: dict[bytes, Path] = {}
+    for root in roots:
+        _find(checkout / root, root, found)
+    whole = hashlib.sha256()
+    for name, path in sorted(found.items()):
+        content = path.read_bytes()
+        whole.update(b"%b\0%d\0" % (name, len(content)))
+        whole.update(content)
+    return whole.hexdigest()
+
+
+def _find(path: Path, name: str, found: dict[bytes, Path]) -> None:
+    if not path.is_dir():
+        found[os.fsencode(name)] = path
+        return
+    for inner in path.iterdir():
+        if not inner.name.startswith(".") and inner.name not in _LEFT_OUT:
+            _find(inner, f"{name}/{inner.name}", found)
+
+
+def _version(path: Path) -> list[str]:
+    """Return the words the program at `path` says of itself, or none when it does not run."""
     try:
-        said = subprocess.run(
+        return subprocess.run(
             [str(path), "--version"],
             capture_output=True,
             text=True,
@@ -32,10 +94,14 @@ def problem(path: Path, name: str, protocol: int) -> str:
             env={},
         ).stdout.split()
     except OSError, subprocess.SubprocessError, ValueError:
-        return f"{path} does not run"
-    if said[:1] != [name] or said[-2:] != ["protocol", str(protocol)]:
-        return f"{path} was built from another version of Jarvis"
-    return ""
+        return []
+
+
+def _is_current(said: list[str], checkout: Path) -> bool:
+    try:
+        return said[4:6] == ["sources", digest(checkout)]
+    except OSError:
+        return False
 
 
 def start(path: Path, theirs: socket.socket) -> Process:

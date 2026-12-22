@@ -1,0 +1,28 @@
+{
+  "roots": [
+    "host-rs",
+    "cli-rs/Cargo.toml",
+    "contracts"
+  ],
+  "files": {
+    "host-rs/Cargo.toml": "[workspace]\n",
+    "host-rs/Cargo.lock": "",
+    "host-rs/web/src/main.rs": "fn main() {}\n",
+    "host-rs/web/src/\u00fc.rs": "// \u00e9\r\n",
+    "host-rs/web-more/a": "1",
+    "host-rs/web/Cargo.toml": "x",
+    "cli-rs/Cargo.toml": "y",
+    "cli-rs/engine/src/lib.rs": "not a root",
+    "contracts/a.json": "{}",
+    "contracts/guides/a.md": "words\n",
+    "contracts/cases/a.json": "left out",
+    "contracts/README.md": "left out",
+    "host-rs/target/release/x": "left out",
+    "host-rs/dist/x": "left out",
+    "host-rs/tools/tests/a.rs": "left out",
+    "host-rs/tools/examples/a.rs": "left out",
+    "host-rs/.gitignore": "left out",
+    "host-rs/web/src/.main.rs.swp": "left out"
+  },
+  "digest": "20cb74b0479b15d8ee05e00e3324e1d91a066847662db4a48b5d985f29098226"
+}

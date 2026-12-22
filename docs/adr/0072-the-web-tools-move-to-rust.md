@@ -38,13 +38,15 @@ put two large changes in one step. The web server's program faces the internet a
   pages and the same words on 100, measured on 2026-12-22 with 767 pages of free documentation and 200 made-up ones.
 - The program checks every connection: the port, every address the name leads to, and this PC's own networks.
   It connects to an address it checked, never to the name. It asks Python before it follows a redirect.
-- A refusal is an answer. Python tries nothing again that the program refused. When the program is missing or has
-  another protocol, Python makes the call. When it crashes, a page read goes on from the last redirect, with the
+- A refusal is an answer. Python tries nothing again that the program refused. When the program is missing, has
+  another protocol or is an old build ([ADR 0070](0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)),
+  Python makes the call. A call that fails inside the program counts as one it had, as after a crash. When it crashes, a page read goes on from the last redirect, with the
   redirects and time that are left, and asks only the unfinished address again. A search, weather or Reddit call
   starts over if the program had it for at most five seconds, and has failed otherwise. The archive's pauses still
   hold, and a crash counts as the longest wait it may just have asked for (3 seconds).
 - A program that says nothing in time is ended and replaced. Its call has failed and is not made again.
-- After five such ends in a minute, or when the program cannot start, Python answers until Jarvis starts again.
+- After five such ends in a minute, or when the program cannot start, Python answers until Jarvis starts
+  again or the program is built again.
 - A site whose encryption the program does not know is also read by Python, under Python's own guard.
 - The cookies of pages go when a new conversation starts, in both languages. Connections are shared, as they carry nothing of it.
 - Jarvis Web's sandboxed worker stays on Python, because its sandbox does not hold the program.

@@ -9,11 +9,11 @@ from typing import TYPE_CHECKING, Final
 
 from jarvis import contract
 from jarvis.client.research import ROUTES, lookup_schema
-from jarvis.config import Config, ResearchConfig
+from jarvis.config import Config, ResearchConfig, ToolsConfig
 from jarvis.operations import ArgumentError, OperationError, validate_args
 from jarvis.web.page import NoTextError, PageError
 from jarvis.web.reddit import reddit_thread
-from jarvis_host.app import web_ops
+from jarvis_host.app import switched_off, web_ops
 from jarvis_host.web.arctic import RedditBusyError, RedditUnavailableError
 from jarvis_host.web.ops import ChallengeError
 from jarvis_host.web.searxng import SearchUnavailableError
@@ -29,10 +29,16 @@ class ResearchGateway:
     """Share only server research settings, never a user's results, memories or profile."""
 
     research: ResearchConfig = field(default_factory=ResearchConfig)
+    tools: ToolsConfig = field(default_factory=ToolsConfig)
     denied: frozenset[str] = frozenset()
     _slots: threading.BoundedSemaphore = field(
         default_factory=lambda: threading.BoundedSemaphore(8)
     )
+
+    @classmethod
+    def of(cls, config: Config) -> ResearchGateway:
+        """Research as the owner has set it up, and without the tools the owner switched off."""
+        return cls(config.research, config.tools, frozenset(switched_off(config)))
 
     def serve(self, exchange: Exchange) -> None:
         """Serve one request after the gateway checks the device, standing and tier."""
@@ -55,7 +61,7 @@ class ResearchGateway:
     def _lookup(self, name: str, exchange: Exchange) -> None:
         # Every request has its own result list. The client follows links by full URL or post ID.
         settings = self.research.model_copy(update={"read_ahead": 0, "read_first": 0})
-        web = web_ops(Config(research=settings))
+        web = web_ops(Config(research=settings, tools=self.tools))
         web.check_sources = True
         op = next(item for item in web.operations() if item.name == name)
         try:

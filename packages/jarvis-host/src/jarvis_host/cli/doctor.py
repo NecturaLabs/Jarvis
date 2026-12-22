@@ -22,6 +22,7 @@ from jarvis.paths import spotify_token_file, strata_key_file
 from jarvis.secretfile import read_api_key
 from jarvis_host import (
     control,
+    hostprogram,
     models,
     modes,
     pluginsync,
@@ -719,29 +720,39 @@ def _update_notes(cfg: config.Config) -> list[str]:
     ]
 
 
-_BUILD_HOST_PROGRAMS = (
-    "run cargo build --release --locked --manifest-path host-rs/Cargo.toml in the checkout"
-)
+type _Checks = tuple[list[tuple[bool, str, str]], list[str]]  # what is checked, and what to note
 
 
-def web_program_check(cfg: config.Config) -> list[tuple[bool, str, str]]:
-    """Return whether the program that is to hold Jarvis Web's address can (ADR 0070), if one is."""
+def web_program_check(cfg: config.Config) -> _Checks:
+    """Say whether the program that is to hold Jarvis Web's address can (ADR 0070), if one is."""
     if cfg.webchat.server != "rust":
-        return []
+        return [], []
     from jarvis_host.webchat import front  # ruff: ignore[import-outside-top-level] - loads the web server, which no other check needs
 
-    why = front.problem(front.program(cfg.webchat))
-    said = f": {why}, so the Python server serves alone" if why else ""
-    return [(not why, f"Jarvis Web's Rust program{said}", _BUILD_HOST_PROGRAMS)]
+    path = front.program(cfg.webchat)
+    return _program_check("Jarvis Web's Rust program", path, front.problem(path))
 
 
-def tools_program_check(cfg: config.Config) -> list[tuple[bool, str, str]]:
-    """Return whether the program that is to run the web tools can (ADR 0072), if one is."""
+def tools_program_check(cfg: config.Config) -> _Checks:
+    """Say whether the program that is to run the web tools can (ADR 0072), if one is."""
     if cfg.tools.web != "rust":
-        return []
-    why = toolprogram.problem(toolprogram.chosen(cfg.tools))
-    said = f": {why}, so Python answers" if why else ""
-    return [(not why, f"the web tools' Rust program{said}", _BUILD_HOST_PROGRAMS)]
+        return [], []
+    path = toolprogram.chosen(cfg.tools)
+    return _program_check("the web tools' Rust program", path, toolprogram.problem(path))
+
+
+def _program_check(what: str, path: Path, why: str) -> _Checks:
+    """Fail for a program that is there and cannot be used. Without one Python does the work."""
+    if not path.exists():
+        return [], [f"note {what}: {why}, so Python does this"]
+    if not why:
+        return [(True, what, "")], []
+    checkout = hostprogram.checkout_of(path)
+    manifest = (checkout or hostprogram.CHECKOUT) / "host-rs" / "Cargo.toml"
+    fix = f"run cargo build --release --locked --manifest-path {manifest}"
+    if checkout is None:
+        fix += f" and put the new program at {path}"
+    return [(False, f"{what}: {why}, so Python does this", fix)], []
 
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
@@ -749,8 +760,9 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
-    checks.extend(web_program_check(cfg))
-    checks.extend(tools_program_check(cfg))
+    programs = (web_program_check(cfg), tools_program_check(cfg))
+    checks.extend(check for found, _ in programs for check in found)
+    notes.extend(note for _, noted in programs for note in noted)
     if cfg.strata.mode != "backend":
         # Not among the essential ones: without the server Jarvis still hears, so an update that
         # finds it off is a good one.

@@ -45,7 +45,8 @@ to compare the two halves in use. Option 4 adds a program to install and configu
 - When either half ends, the other reads the end of the pair. The program then sends the replies
   already written for up to two seconds and ends. The Python server starts a crashed program again
   while new connections wait in the listening socket. After five crashes in a minute it serves the
-  address itself. It does the same when the program is missing or speaks another protocol.
+  address itself. It does the same when the program is missing, speaks another protocol or is an old build (amended
+  below).
 - Everyone reading a page file at the same time shares one copy of it, and HTTP/3 takes 64
   connections, as many as HTTPS over TCP. So a client that asks for files and takes nothing holds
   little of the program's memory.
@@ -67,6 +68,26 @@ sits behind a tunnel that speaks HTTP/1.1, so only a direct HTTPS setup uses it.
   closing the whole connection, now end only their own stream with a protocol error, as the standards ask.
 - When an HTTP/3 client cancels a reply, `h3` tells the program only when it next writes. If that client
   also grants no more data, the Python server's thread waits up to 60 seconds longer than before.
+
+## Amendment (2026-12-22): an old build is not used
+
+This holds for every program Python starts: `jarvis-web`, `jarvis-tools` and later the engine.
+
+A protocol number changes only with the messages. After a `git pull` without a build, a program from before could
+still have answered with an old address check. So a program now carries a SHA-256 digest of what it was built from:
+the sources, manifests and lock file in `host-rs/`, and the shared contracts. `--version` prints it. Python works out
+the same digest from the checkout the program lies in, in under a millisecond, and starts the program only when the
+two are equal. Otherwise Python does the work and says why once. A program that lies in no checkout is judged by its
+protocol number alone.
+
+- `jarvisctl update --apply` builds the programs with Cargo after the services run again, so a build of some minutes
+  stops nothing. The tools' program is used from the next call on, the web server's from its next start. An update
+  installs nothing for this and does not fail because of it.
+- `jarvisctl doctor` notes that there is no program, and fails for one that is there and cannot be used.
+- **Bad:** an edited comment in `host-rs/` also asks for a new build. Tests, examples, `README.md` files and
+  `contracts/cases/` are left out of the digest.
+
+The rule is in `host-rs/program/src/build.rs` and `hostprogram.py`, and `contracts/cases/sources.json` holds both to it.
 
 ## Related
 

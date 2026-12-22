@@ -347,7 +347,7 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         page=args.page or "",
         google=google,
         testers=cfg.testers,
-        research=ResearchGateway(cfg.research, frozenset(switched_off(cfg))),
+        research=ResearchGateway.of(cfg),
         services=ServiceMonitor(
             "" if "web_search" in switched_off(cfg) else cfg.research.searxng_url
         ),

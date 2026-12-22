@@ -211,6 +211,10 @@ files. If the old environment cannot be synced, rollback still tries to start ea
 and reports both failures. If another program edits the checkout during an update, rollback can stop
 and report the previous commit for manual recovery.
 
+After that, `--apply` builds the Rust programs in `host-rs/` when they are missing or older than their sources, if
+[Cargo](https://doc.rust-lang.org/cargo/) is installed. This can take some minutes, and Python does their work
+meanwhile. It goes on doing so without Cargo or when the build fails: neither fails the update.
+
 The timer checks daily with up to two hours of randomized delay. Update attempts go to the local
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvisctl doctor`
 shows availability as of the last fetch, automatic update settings and the last audit result.
@@ -1358,11 +1362,12 @@ the hidden files under home stay shut unless you open them.
 ## `[tools]`: tools run by the Rust program
 
 Jarvis reads this section when it starts ([ADR 0072](adr/0072-the-web-tools-move-to-rust.md)). To build the program,
-run `cargo build --release --locked --manifest-path host-rs/Cargo.toml` in the checkout.
+run `cargo build --release --locked --manifest-path host-rs/Cargo.toml` in the checkout. `jarvisctl update --apply`
+does that too. After a change to its sources it is used again only once it has been built from them.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `web` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. Jarvis Web's own tools stay on Python. |
+| `web` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. The tools in Jarvis Web's sandbox stay on Python. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the server at Jarvis Web's address

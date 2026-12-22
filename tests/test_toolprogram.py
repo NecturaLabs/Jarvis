@@ -671,15 +671,32 @@ def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: _Make) 
     script = program(_SILENT)
     config = Config(tools=ToolsConfig(web="rust", program=str(script.path)))
 
-    ((ok, what, _fix),) = doctor.tools_program_check(config)
-    assert ok
-    assert "Rust program" in what
-    script.path.unlink()
-    ((ok, what, fix),) = doctor.tools_program_check(config)
+    assert doctor.tools_program_check(config) == ([(True, "the web tools' Rust program", "")], [])
+    script.path.write_text("not a program", encoding="utf-8")
+    ((ok, what, fix),), _ = doctor.tools_program_check(config)
     assert not ok
-    assert "so Python answers" in what
+    assert "does not run, so Python does this" in what
     assert "cargo build" in fix
-    assert not doctor.tools_program_check(Config())
+    script.path.unlink()
+    checks, (note,) = doctor.tools_program_check(config)
+    assert not checks
+    assert "there is no program at" in note
+    assert doctor.tools_program_check(Config()) == ([], [])
+
+
+def test_a_program_that_was_given_up_is_used_once_it_is_built_again(
+    program: _Make, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = program("while True:\n    call = hear()\n    answer(call, ok=True)\n")
+    good = script.path.read_text(encoding="utf-8")
+    script.path.write_text(good.replace(_VERSION, f"{NAME} 0 protocol 0"), encoding="utf-8")
+
+    assert script.link.call("x", {}, session="s", within=5.0) is None
+    assert script.link.call("x", {}, session="s", within=5.0) is None
+    script.path.write_text(good, encoding="utf-8")
+
+    assert script.link.call("x", {}, session="s", within=5.0) == {"ok": True}
+    assert len([said for said in caplog.messages if "is not used until" in said]) == 1
 
 
 def test_the_program_is_named_by_a_whole_path() -> None:

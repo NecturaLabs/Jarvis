@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Protocol
 from jarvis import config, paths
 from jarvis.audit import AuditLog, last_event
 from jarvis.files import write_atomic, write_atomic_bytes
-from jarvis_host import installed, modes, ramguard, services, strataupdate
+from jarvis_host import hostprogram, installed, modes, ramguard, services, strataupdate
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -34,6 +34,7 @@ SYNC_S = 900
 SYSTEMCTL_S = 120
 HEALTH_S = 60
 WAIT_S = 30
+BUILD_S = 1800
 
 _TIMER_TEXT = """\
 [Unit]
@@ -581,7 +582,7 @@ def _apply(
         try:
             action.apply()
         except (*_ERROR, KeyboardInterrupt) as exc:
-            print(f"jarvis: update failed ({exc or 'interrupted'})", file=sys.stderr)
+            print(f"jarvis: update failed ({str(exc) or 'interrupted'})", file=sys.stderr)
             try:
                 action.restore()
             except _ERROR as restore:
@@ -603,6 +604,46 @@ def _apply(
     print(f"jarvis: updated {before[:12]} to {target[:12]}")
     audit.record("update", result="applied", before=before, target=target)
     return 0
+
+
+def _build_host_programs(root: Path, *, quiet: bool) -> None:
+    """Build the Rust programs of `root` that are not built from the sources it has now.
+
+    They are built once the services run again, and Python does their work until then. That is also
+    what happens without Cargo or when the build fails, so nothing here fails an update.
+    """
+    if not (root / "host-rs" / "Cargo.toml").is_file() or not hostprogram.outdated(root):
+        return
+    cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
+    if not os.access(cargo, os.X_OK):
+        if not quiet:
+            print(
+                "jarvis: the Rust programs are not built: there is no cargo. "
+                "Python does their work."
+            )
+        return
+    print("jarvis: building the Rust programs with cargo, which can take some minutes", flush=True)
+    folder = root / "host-rs"
+    build = ("build", "--release", "--locked", "--manifest-path", str(folder / "Cargo.toml"))
+    try:
+        # The target folder is named because the settings of Cargo can move it.
+        _checked(
+            root,
+            ("nice", "-n", "19", cargo, *build, "--target-dir", str(folder / "target")),
+            "cargo build failed",
+            BUILD_S,
+        )
+        left = hostprogram.outdated(root)
+        why = f"cargo built no current {' and '.join(left)}" if left else ""
+    except (*_ERROR, KeyboardInterrupt) as exc:
+        why = str(exc) or "interrupted"
+    if why:
+        print(
+            f"jarvis: the Rust programs are not built ({why}). Python does their work.",
+            file=sys.stderr,
+        )
+        return
+    print("jarvis: built the Rust programs. Jarvis Web takes its own when it starts again.")
 
 
 def _strata_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> None:
@@ -838,6 +879,14 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
     if args.apply and before_apply is not None:
         before_apply(cfg, audit)  # before Jarvis's own update, whose restart then reads its result
     _strata_step(cfg, audit, args)
+    code = _jarvis_step(cfg, audit, args)
+    if args.apply and not code:  # also with nothing to pull: after a pull by hand or a failed build
+        _build_host_programs(_root(), quiet=args.quiet)
+    return code
+
+
+def _jarvis_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> int:
+    """Update Jarvis itself with `--apply`, else say what an update would bring."""
     checkout = Checkout.installed(cfg.update.branch)
     before = checkout.clean_head()
     target = checkout.fetch()

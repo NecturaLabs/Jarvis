@@ -1,8 +1,8 @@
 //! The private socket to Python: one JSON object per line each way.
 //!
 //! Python says `hello` with the versions it speaks, then sends each `tool_call`. A call is answered by
-//! a `tool_result` with the same `id`, whose `result` is null when this program has no answer and
-//! Python must find its own. Before a redirect is followed, `redirect` asks Python, which knows the
+//! a `tool_result` with the same `id`, whose `result` is null when this program does not take the call
+//! and empty when it failed inside. Python must then find its own. Before a redirect is followed, `redirect` asks Python, which knows the
 //! sites that refused. The fields follow the engine's messages (`cli-rs/process`). At the end of its input
 //! the program ends.
 
@@ -217,8 +217,9 @@ impl Program {
         drop(running);
         let program = self.clone();
         tokio::spawn(async move {
-            // A call that failed inside has no answer. One that was cancelled is not waited for.
-            let result = work.await.unwrap_or(Value::Null);
+            // An empty result: the call failed inside after it may have asked the network, so Python
+            // counts it as one this program had. One that was cancelled is not waited for.
+            let result = work.await.unwrap_or_else(|_| json!({}));
             if lock(&program.running).remove(&id).is_some() {
                 let said = json!({
                     "type": "tool_result",
@@ -267,5 +268,61 @@ impl Gate for Asks<'_> {
             });
             self.program.say.send(asked).is_ok() && waiting.await.unwrap_or(false)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use std::net::{IpAddr, SocketAddr};
+
+    use jarvis_tools_web::wire::{Opened, Secure};
+
+    use super::*;
+
+    struct Fails;
+
+    impl Wire for Fails {
+        fn resolve<'a>(&'a self, _: &'a str, _: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+            Box::pin(async { panic!("made to fail") })
+        }
+
+        fn open<'a>(
+            &'a self,
+            _: SocketAddr,
+            _: Option<Secure<'a>>,
+        ) -> Later<'a, io::Result<Opened>> {
+            Box::pin(async { Err(io::ErrorKind::Other.into()) })
+        }
+    }
+
+    async fn result_of(name: &str, args: Value) -> Value {
+        let (say, mut lines) = mpsc::unbounded_channel();
+        let program = Arc::new(Program {
+            web: Web::new(Arc::new(Fails), "/nonexistent"),
+            say,
+            turns: Semaphore::new(AT_ONCE),
+            sessions: Mutex::default(),
+            running: Mutex::default(),
+            redirects: Mutex::default(),
+        });
+        program.take(Said::ToolCall {
+            request: "r".into(),
+            id: "1".into(),
+            name: name.into(),
+            args,
+            session: "s".into(),
+            setting: Value::Null,
+        });
+        lines.recv().await.unwrap()["result"].take()
+    }
+
+    /// Python holds a site to its pauses after the first, and not after the second.
+    #[tokio::test]
+    async fn a_call_that_failed_inside_is_told_from_one_that_was_not_taken() {
+        let args = json!({"url": "http://public.example/", "limit": 10});
+        assert_eq!(result_of("fetch", args).await, json!({}));
+        assert_eq!(result_of("no such call", json!({})).await, Value::Null);
     }
 }

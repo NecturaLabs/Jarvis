@@ -12,11 +12,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
   listening models. It is off by default.
 - A Rust program, `jarvis-tools`, can answer the time and weather and make the requests for web search, pages and
-  Reddit. Python takes over when it is missing or crashes. It is off by default: build it and set
-  `web = "rust"` under `[tools]`.
+  Reddit, also for the research the terminal client asks your server for. Python takes over when it is missing or
+  crashes. It is off by default: build it and set `web = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
   status and hands the rest to the Python server. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.
+- `jarvisctl update --apply` builds both Rust programs when Cargo is installed. A program that is older than its
+  sources is not used: Python does its work and says why. `jarvisctl doctor` notes a missing program and
+  fails for one that cannot be used.
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the

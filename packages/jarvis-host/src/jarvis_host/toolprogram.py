@@ -89,7 +89,7 @@ class ToolProgram:
         self._lock = threading.RLock()
         self._running: _Running | None = None
         self._crashes: list[float] = []
-        self._given_up = False
+        self._given_up: tuple[int, ...] | None = None  # the file that is not used, as it was
         self._ids = itertools.count(1)
 
     @property
@@ -206,7 +206,7 @@ class ToolProgram:
 
     def _start(self) -> _Running | None:
         """Start the program; None when it cannot run, or crashed too often (the lock is held)."""
-        if self._given_up:
+        if self._given_up == _as_it_is(self._path):
             return None
         now = time.monotonic()
         self._crashes = [at for at in self._crashes if now - at < CRASH_WINDOW_S]
@@ -246,8 +246,11 @@ class ToolProgram:
         return running
 
     def _give_up(self, why: str) -> None:
-        self._given_up = True
-        LOG.error("The tool program is not used until Jarvis starts again: %s.", why)
+        self._given_up = _as_it_is(self._path)
+        self._crashes.clear()
+        LOG.error(
+            "The tool program is not used until it is built again or Jarvis starts again: %s.", why
+        )
 
     def _listen(self, running: _Running, reader: BinaryIO) -> None:
         """Hand each line to the call it answers until the program ends, then tell every call."""
@@ -268,6 +271,15 @@ class ToolProgram:
                 answers.put(None)
         if crashed:
             LOG.error("The tool program ended by itself (exit %s).", end(running.process))
+
+
+def _as_it_is(path: Path) -> tuple[int, ...]:
+    """Return what changes when the file at `path` is written again, or nothing without a file."""
+    try:
+        found = path.stat()
+    except OSError:
+        return ()
+    return (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
 
 
 def _next(answers: queue.SimpleQueue[dict[str, Any] | None], until: float) -> dict[str, Any] | None:

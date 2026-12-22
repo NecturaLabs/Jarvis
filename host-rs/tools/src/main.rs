@@ -3,6 +3,7 @@
 use std::{path::Path, sync::Arc};
 
 use anyhow::Context as _;
+use jarvis_program::{quiet_panics, version_line};
 use jarvis_tools::{PROTOCOL, serve};
 use jarvis_tools_web::wire::System;
 use rustls::{
@@ -15,14 +16,17 @@ fn main() -> anyhow::Result<()> {
     match args.next().as_deref() {
         None => {}
         Some("--version") => {
+            let version = env!("CARGO_PKG_VERSION");
+            let sources = env!("JARVIS_SOURCES");
             println!(
-                "jarvis-tools {} protocol {PROTOCOL}",
-                env!("CARGO_PKG_VERSION")
+                "{}",
+                version_line("jarvis-tools", version, PROTOCOL, sources)
             );
             return Ok(());
         }
         Some(_) => anyhow::bail!("Jarvis starts this program, with a socket to it"),
     }
+    quiet_panics("jarvis-tools");
     serve("/proc/net", |certificates| {
         Ok(Arc::new(System::new(authorities(certificates)?)?))
     })

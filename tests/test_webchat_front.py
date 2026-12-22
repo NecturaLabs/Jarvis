@@ -456,11 +456,17 @@ def test_the_setting_puts_the_program_at_the_address(tmp_path: Path) -> None:
 def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) -> None:
     path = _script(tmp_path / "jarvis-web", f"echo jarvis-web 0.1.0 protocol {front.PROTOCOL}")
     cfg = Config(webchat=WebchatConfig(server="rust", program=str(path)))
-    ((ok, what, _fix),) = doctor.web_program_check(cfg)
-    assert (ok, what) == (True, "Jarvis Web's Rust program")
-    path.unlink()
-    ((ok, what, fix),) = doctor.web_program_check(cfg)
+    assert doctor.web_program_check(cfg) == ([(True, "Jarvis Web's Rust program", "")], [])
+    _script(path, "echo jarvis-web 0.1.0 protocol 0")
+    ((ok, what, fix),), notes = doctor.web_program_check(cfg)
     assert not ok
-    assert "there is no program at" in what
-    assert "cargo build" in fix
-    assert not doctor.web_program_check(Config())
+    assert "another version of Jarvis, so Python does this" in what
+    assert "run cargo build --release" in fix
+    assert str(path) in fix  # where the new one goes, as it lies in no checkout
+    assert not notes
+    path.unlink()
+    checks, (note,) = doctor.web_program_check(cfg)
+    assert not checks
+    assert note.startswith("note Jarvis Web's Rust program: there is no program at")
+    assert note.endswith("so Python does this")
+    assert doctor.web_program_check(Config()) == ([], [])
