@@ -313,6 +313,9 @@ def test_a_command_reaches_every_host_but_one_only_a_page_named(
             argv[argv.index(name) - 1] for name in ("/run/egress.sock", "/run/egress-auth")
         )
         signed = base64.b64encode(Path(auth).read_bytes().strip()).decode()
+        # A command's own servers are not asked for through the proxy, which refuses loopback.
+        bridge = Path(argv[argv.index("/run/egress-bridge.py") - 1]).read_text(encoding="utf-8")
+        assert '"localhost,127.0.0.1,::1"' in bridge
         for host in ("collect.example", "public.example"):
             with socket.socket(socket.AF_UNIX) as client:
                 client.settimeout(5)
@@ -418,7 +421,7 @@ def test_curl_reaches_public_proxy_but_cannot_reach_host_loopback(
             blocked_proxy = shell.operation().run(
                 {
                     "command": (
-                        "curl -sS -o /dev/null -w '%{http_code}' "
+                        "curl --noproxy '' -sS -o /dev/null -w '%{http_code}' "
                         f"http://127.0.0.1:{private_port}/"
                     )
                 }
@@ -601,6 +604,8 @@ def test_git_has_neutral_defaults_the_user_can_override_and_never_prompts(
     assert argv[at - 2] == "--ro-bind"
     assert argv[argv.index("GIT_TERMINAL_PROMPT") + 1] == "0"
     assert argv[argv.index("NODE_USE_ENV_PROXY") + 1] == "1"
+    hosts = Path(argv[argv.index("/etc/hosts") - 1]).read_text(encoding="utf-8")
+    assert {line.split()[1] for line in hosts.splitlines()} == {"localhost"}
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_SYSTEM": argv[at - 1]}
 
     def git(*args: str) -> str:

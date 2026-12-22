@@ -24,7 +24,7 @@ from jarvis.policy import Origin
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat import seccomp
-from jarvis_host.webchat.outside_host import named_outside
+from jarvis_host.webchat.outside_host import named_outside, read_outside
 from jarvis_host.webchat.usrview import no_hardware
 from jarvis_host.webchat.workspaces import open_tmp, project_fd
 
@@ -40,6 +40,7 @@ MAX_EGRESS_BYTES = 128 * 1024 * 1024
 MAX_EGRESS_CONNECTIONS = 16
 BWRAP = "/usr/bin/bwrap"
 GITCONFIG = Path(__file__).with_name("gitconfig")
+HOSTS = Path(__file__).with_name("hosts")  # the sandbox's own loopback, never the PC's hosts file
 SYSTEM = (
     "--ro-bind",
     "/usr",
@@ -152,8 +153,8 @@ proxy_url = "http://" + cred + "@127.0.0.1:" + str(port)
 env = dict(os.environ)
 for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
     env[key] = proxy_url
-env["NO_PROXY"] = ""
-env["no_proxy"] = ""
+# The command's own servers: this loopback is the sandbox's, so the PC's stays out of reach.
+env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1,::1"
 try:
     sys.exit(subprocess.run(cmd, env=env, check=False).returncode)
 finally:
@@ -289,6 +290,9 @@ def _command_line(
         "--ro-bind",
         str(GITCONFIG),
         "/etc/gitconfig",
+        "--ro-bind",
+        str(HOSTS),
+        "/etc/hosts",
         "--proc",
         "/proc",
         *no_hardware(),
@@ -365,7 +369,7 @@ SHUT = (
 )
 
 
-def _make_proxy(sock_path: Path, refuse: Callable[[str], str]) -> EgressProxy:
+def _make_proxy(sock_path: Path, refuse: Callable[[str], str] | None) -> EgressProxy:
     """Build the per-command public-only Unix-socket egress proxy."""
     return EgressProxy(
         unix_socket=sock_path,
@@ -420,7 +424,7 @@ def _run(args: dict[str, Any]) -> Result:
 
 
 @contextlib.contextmanager
-def _egress(refuse: Callable[[str], str]) -> Generator[tuple[Path, Path, Path]]:
+def _egress(refuse: Callable[[str], str] | None) -> Generator[tuple[Path, Path, Path]]:
     directory = _egress_tempdir()
     sock_path, auth_path, bridge_path = (
         directory / name for name in ("p.sock", "auth", "bridge.py")
@@ -457,7 +461,7 @@ def _run_in(
             asked[host] = named_outside(host, request)
         return "Only outside text named this host, not the user." if asked[host] else ""
 
-    with _egress(refuse) as egress:
+    with _egress(refuse if request is not None and read_outside(request) else None) as egress:
         filter_fd = _filter_fd()
         try:
             line = _command_line(

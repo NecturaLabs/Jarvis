@@ -176,6 +176,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `password-reset.tsx`, `secrets.py`, `.env` and `.npmrc`. Previews and sites still leave out
   credential files.
 - Node's own `fetch` and `http` reach the internet from Jarvis Web's workspace. They had no network before.
+- A command in Jarvis Web's workspace can reach a server it started, by `localhost` or address. The proxy
+  refused both.
 - Jarvis Web's workspace has Git and the SQLite command line. Git clones over HTTPS, without SSH.
   Commits use a neutral author until you set your own with `git config`.
 - Jarvis Web's check of what you asked for no longer blocks commands or hides Bash. If you asked for no

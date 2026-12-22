@@ -72,8 +72,6 @@ _MAX_PORT = 65535
 
 
 MAX_HOST = 253  # a DNS name is never longer
-_TLS_HANDSHAKE = 0x16
-_HTTP_START = re.compile(rb"[A-Z]{1,20}(?: |\Z)")
 
 
 class RefusedError(Exception):
@@ -81,18 +79,19 @@ class RefusedError(Exception):
 
 
 class _SiteAsked:
-    """Holds a tunnel's first bytes back until they show which site is asked for inside it.
+    """Holds a tunnel's first bytes back until its TLS greeting shows which site it asks for.
 
-    A shared server picks the site by the name in the TLS greeting or the `Host` header, not by
-    the address the tunnel was opened to. A name inside the encrypted request is not seen here.
+    A shared server picks the site by that name, not by the address the tunnel was opened to. What
+    OpenSSL cannot read as a greeting, unencrypted HTTP included, is refused: a plain request goes
+    through `_forwarded_head` instead. A name inside the encrypted request is not seen here.
     """
 
     def __init__(self, refuse: Callable[[str], str]) -> None:
         super().__init__()
-        self._refuse = refuse
         self._held = bytearray()
         self._greeted = False
-        self._names: list[str] = []
+        self._site = ""
+        self._refuse = refuse
         self._incoming = ssl.MemoryBIO()
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.sni_callback = self._greeting
@@ -100,49 +99,31 @@ class _SiteAsked:
 
     def _greeting(self, _tls: object, name: str | None, _context: object) -> None:
         self._greeted = True
-        if name:
-            self._names.append(name)
+        self._site = name or ""
 
     def take(self, data: bytes) -> bytes:
         """Return what may be sent on: b"" until the site is known, then everything held.
 
         Raises:
-            RefusedError: the site is one `refuse` gives a reason for, or it never came.
+            RefusedError: the site is one `refuse` gives a reason for, or this is no greeting.
         """
         self._held += data
-        whole = self._read_tls(data) if self._held[0] == _TLS_HANDSHAKE else self._read_http()
-        for name in self._names:
-            if reason := self._refuse(name):
-                raise RefusedError(reason)
-        if whole:
-            return bytes(self._held)
-        if len(self._held) > MAX_HEAD:
-            msg = "the tunnel did not say which site it asks for"
-            raise RefusedError(msg)
-        return b""
-
-    def _read_tls(self, data: bytes) -> bool:
-        """Let OpenSSL read the greeting. It has no certificate, so it stops right after."""
         self._incoming.write(data)
+        waits = False
         try:
-            self._tls.do_handshake()
+            self._tls.do_handshake()  # it has no certificate, so it stops after the greeting
         except ssl.SSLWantReadError:
-            return self._greeted
+            waits = True
         except ssl.SSLError:
-            return True
-        return True
-
-    def _read_http(self) -> bool:
-        """Read the `Host` headers of an unencrypted request; any other protocol names no site."""
-        if _HTTP_START.match(self._held) is None:
-            return True
-        head, end, _rest = bytes(self._held).partition(b"\r\n\r\n")
-        for line in head.split(b"\r\n")[1:] if end else []:
-            name, _, value = line.partition(b":")
-            if name.strip().lower() == b"host":
-                with contextlib.suppress(RefusedError):
-                    self._names.append(_split_target(value.strip().decode("latin-1"), 80)[0])
-        return bool(end)
+            pass
+        if self._greeted:
+            if self._site and (reason := self._refuse(self._site)):
+                raise RefusedError(reason)
+            return bytes(self._held)
+        if waits and len(self._held) <= MAX_HEAD:
+            return b""
+        msg = "only TLS goes through a tunnel here"
+        raise RefusedError(msg)
 
 
 def _connect(address: str, port: int, timeout: float) -> socket.socket:
@@ -623,6 +604,9 @@ class EgressProxy:
             RefusedError: a malformed request, another method or scheme, or no address answered.
         """
         lines = head.split(b"\r\n")
+        if any(line[:1] in b" \t" or b"\r" in line or b"\n" in line for line in lines):
+            msg = "a header is folded or has a stray line break"  # two servers may read it two ways
+            raise RefusedError(msg)
         words = lines[0].split(b" ")
         if len(words) != _REQUEST_LINE_WORDS or not words[2].startswith(b"HTTP/1."):
             msg = "not an HTTP/1 request"

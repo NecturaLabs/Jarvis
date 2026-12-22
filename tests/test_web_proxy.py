@@ -672,15 +672,27 @@ def _through(egress: EgressProxy, upstream: Upstream, pieces: list[bytes]) -> by
     with socket.create_connection(("127.0.0.1", egress.port), timeout=5) as client:
         client.sendall(request)
         assert b" 200 " in client.recv(4096)
-        for piece in pieces:
-            client.sendall(piece)
-            settle(0.05)
-        client.shutdown(socket.SHUT_WR)
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError):  # a refused tunnel is closed before all was sent
+            for piece in pieces:
+                client.sendall(piece)
+                settle(0.05)
+            client.shutdown(socket.SHUT_WR)
             while client.recv(4096):
                 pass
     wait_until(lambda: len(upstream.received) == 1)
     return upstream.received[0]
+
+
+def _old_greeting(name: str) -> bytes:
+    """Return a TLS 1.1 greeting, which some servers still answer and OpenSSL here does not."""
+    body = b"\x03\x02" + bytes(32) + b"\0" + b"\0\x02\xc0\x13" + b"\x01\0"
+    host = name.encode()
+    entry = b"\0" + len(host).to_bytes(2) + host
+    names = len(entry).to_bytes(2) + entry
+    extension = b"\0\0" + len(names).to_bytes(2) + names
+    body += len(extension).to_bytes(2) + extension
+    hello = b"\x01" + len(body).to_bytes(3) + body
+    return b"\x16\x03\x01" + len(hello).to_bytes(2) + hello
 
 
 @pytest.mark.parametrize(
@@ -689,10 +701,11 @@ def _through(egress: EgressProxy, upstream: Upstream, pieces: list[bytes]) -> by
         (_greeting("site.example"), True),
         (_greeting("shut.example"), False),
         (_greeting("SHUT.example"), False),
-        (b"GET /in HTTP/1.1\r\nHost: site.example\r\n\r\n", True),
-        (b"GET /in HTTP/1.1\r\nHost: shut.example:80\r\n\r\n", False),
-        (b"GET /in HTTP/1.1\r\nHost: site.example\r\nHost: shut.example\r\n\r\n", False),
-        (b"SSH-2.0-client\r\n\r\n", True),
+        (_old_greeting("shut.example"), False),
+        (b"\x16\x03\x01\0\x05hello", False),
+        (b"GET /in HTTP/1.1\r\nHost: site.example\r\n\r\n", False),
+        (b"\r\nGET /in HTTP/1.1\r\nHost: shut.example\r\n\r\n", False),
+        (b"get http://shut.example/in HTTP/1.1\r\nHost: site.example\r\n\r\n", False),
     ],
 )
 @pytest.mark.parametrize("cuts", [(), (1,), (3, 40)])
@@ -726,3 +739,22 @@ def test_a_name_too_long_for_a_host_is_refused_before_anyone_is_asked() -> None:
         assert not asked
     finally:
         egress.stop()
+
+
+def test_without_a_rule_a_tunnel_carries_any_protocol(
+    proxy: EgressProxy, upstream: Upstream
+) -> None:
+    said = b"GET /chat HTTP/1.1\r\nHost: site.example\r\nUpgrade: websocket\r\n\r\n"
+    assert _through(proxy, upstream, [said]) == said
+
+
+@pytest.mark.parametrize(
+    "header",
+    [b"X: y\nHost: other.example", b"X: y\rHost: other.example", b"Host:\r\n other.example"],
+)
+def test_a_header_two_servers_may_read_two_ways_is_refused(
+    proxy: EgressProxy, upstream: Upstream, header: bytes
+) -> None:
+    answer = _ask(proxy, b"GET http://site.example/ HTTP/1.1\r\n" + header + b"\r\n\r\n")
+    assert answer.split(b" ")[1] == b"403"
+    assert not upstream.received

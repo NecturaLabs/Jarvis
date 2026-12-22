@@ -36,6 +36,10 @@ _PUBLIC_CODE = frozenset(
 )
 
 
+_LABEL = re.compile(r"([A-Za-z0-9_$%{}<>()*-]*)\.\Z")
+_HOST_LABEL = re.compile(r"[A-Za-z0-9-]+")
+
+
 def _address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """Return the address a host is, in any form a connection accepts (`0x5db8d822`)."""
     with contextlib.suppress(ValueError):
@@ -57,6 +61,16 @@ def _spellings(host: str) -> set[str]:
     return spelled
 
 
+def _under_a_host(text: str, start: int) -> bool:
+    """Whether the domain at `start` is the end of another host's name, as in `blog.example.org`.
+
+    That names its own domain, but not every other host of it. A place left open does:
+    `*.example.org`, `<project>.example.org`, `$DATA.example.org` or `YOUR_ID.example.org`.
+    """
+    label = _LABEL.search(text, max(0, start - 80), start)
+    return label is not None and _HOST_LABEL.fullmatch(label.group(1)) is not None
+
+
 def _named(text: str, spelled: Iterable[str]) -> str:
     """Return how a text names a host, a part of it, or a domain it belongs to; "" if it doesn't."""
     for host in spelled:
@@ -64,12 +78,17 @@ def _named(text: str, spelled: Iterable[str]) -> str:
         whole = _address(host) is not None
         for at in range(1 if whole else len(labels) - 1):
             domain = ".".join(labels[at:])
-            # `blog.example.org` names `example.org`, but not every other host of its domain. A
-            # letter outside ASCII, `*`, `>` or `_` before a domain is not part of a host name.
-            before = "(?<![A-Za-z0-9-])" + (r"(?<![A-Za-z0-9-]\.)" if at else "")
-            if re.search(rf"{before}{re.escape(domain)}(?![A-Za-z0-9-])", text, re.IGNORECASE):
+            found = re.finditer(
+                rf"(?<![A-Za-z0-9-]){re.escape(domain)}(?![A-Za-z0-9-])", text, re.IGNORECASE
+            )
+            if any(not at or not _under_a_host(text, match.start()) for match in found):
                 return domain
     return ""
+
+
+def read_outside(request: Request) -> bool:
+    """Whether the request read any text that could have named a host for the user."""
+    return any(heard.origin not in _WORKSPACE_TEXT for heard in request.heard_text)
 
 
 def named_outside(host: str, request: Request) -> str:

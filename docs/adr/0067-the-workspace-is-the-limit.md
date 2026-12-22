@@ -31,9 +31,9 @@ around most of them. A setting would leave the default as it was. Permission mod
 - **Commands keep the network.** Files and command output in the workspace never cut it. After a web page,
   an earlier transcript or Spotify text, one kind of connection is refused: one to a host that this text
   named and the user did not (`webchat/outside_host.py`). The command's own proxy (ADR 0048) decides, however
-  the command was written. It checks the host it is asked to connect to, sends that name as `Host` in a
-  plain request, and reads the site name a tunnel asks for first (the TLS server name, or `Host`), since a
-  shared server goes by that. Everything else the command connects to works. Public code hosts that builds
+  the command was written. It checks the host it is asked to connect to and sends that name as `Host` in a
+  plain request. Once such text was read, a tunnel carries only TLS, whose greeting must not name a refused
+  site, since a shared server goes by that name. Everything else the command connects to works. Public code hosts that builds
   read from, such as PyPI, npm and GitHub, are never refused. The result names the refused host and says that
   the user can ask for it in their next message, where text from earlier turns does not count.
 - **Every file opens.** In a Web workspace the file tools no longer refuse names that look private, nor
@@ -41,6 +41,8 @@ around most of them. A setting would leave the default as it was. Permission mod
   Web worker's `WebFiles` turns it on. It is not a setting, so a config file cannot open these names
   on the desktop. The owner's `files.deny` still applies. What is served to others is stricter: a preview
   leaves credential files out (`credential_file`), and a site that links to one is refused.
+- **A command reaches its own servers.** `localhost` resolves to the sandbox's own loopback and skips the
+  proxy, and Node's `fetch` uses the proxy for the rest.
 - **Git and SQLite work.** The sandbox shows `git` with its helpers and templates, and `sqlite3`
   (`usrview.py`). Git clones over HTTPS through the same proxy as every command. A packaged
   `/etc/gitconfig` gives a neutral author, no editor and no pager, and accepts the workspace's file
