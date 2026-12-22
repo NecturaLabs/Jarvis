@@ -31,23 +31,30 @@ export type Change = { at: number; profile: string; actor: string; what: string 
 
 export const TIERS = valuesOf(usage_tier);
 
+/** A number with that many decimals. An exact half goes to the even digit, as in the terminal client. */
+function rounded(value: number, digits: number): string {
+  const scaled = value * 10 ** digits;
+  const half = scaled % 1 === 0.5 && Number.isInteger(value * 2 ** (digits + 1));
+  return half ? ((2 * Math.round(scaled / 2)) / 10 ** digits).toFixed(digits) : value.toFixed(digits);
+}
+
 /** A count of tokens, as the terminal client words it: "842", "12.3k", "1.20M". */
 export function tokenWords(count: number): string {
-  if (count >= 1e6) return `${(count / 1e6).toFixed(2)}M`;
-  return count >= 1e3 ? `${(count / 1e3).toFixed(1)}k` : String(count);
+  if (count >= 1e6) return `${rounded(count / 1e6, 2)}M`;
+  return count >= 1e3 ? `${rounded(count / 1e3, 1)}k` : String(count);
 }
 
 /** A number of bytes, as the terminal client words it: "512 B", "16.8 MB", "5.37 GB". */
 export function byteWords(count: number): string {
-  if (count >= 1e9) return `${(count / 1e9).toFixed(2)} GB`;
-  if (count >= 1e6) return `${(count / 1e6).toFixed(1)} MB`;
-  return count >= 1e3 ? `${(count / 1e3).toFixed(1)} KB` : `${count} B`;
+  if (count >= 1e9) return `${rounded(count / 1e9, 2)} GB`;
+  if (count >= 1e6) return `${rounded(count / 1e6, 1)} MB`;
+  return count >= 1e3 ? `${rounded(count / 1e3, 1)} KB` : `${count} B`;
 }
 
 /** How much of a window's limit is used: "<1%", "33%", "120%". */
 export function usedWords({ used, limit }: Pick<UsageWindow, "used" | "limit">): string {
-  const percent = limit ? (100 * used) / limit : 0;
-  return percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
+  const percent = limit ? 100 * (used / limit) : 0;
+  return percent > 0 && percent < 1 ? "<1%" : `${rounded(percent, 0)}%`;
 }
 
 /** How full a window is, 0 to 1; 0 with no limit. */

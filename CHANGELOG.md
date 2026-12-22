@@ -226,7 +226,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the rest, so a wake word late in a long speech was missed. The page also ends the connection when the server
   reports a wake word without speech having been sent.
 - The web page refuses microphone settings from a server that would stream silence, as the CLI does.
-- The CLI opens Jarvis Web files whose names use decomposed letters. It listed them as unavailable before.
+- The CLI opens Jarvis Web files whose names use decomposed letters, and files in paths of up to 512 characters and 16
+  folders, as Jarvis Web does. It listed them as unavailable before.
+- The CLI's `/usage` page marks a limit as nearly used where the server says so. It always did so at 80%.
 - In Jarvis Web, commands keep network access after Jarvis reads files, command output or web
   pages. Only a connection to a host that a web page or other outside text named, and you did not, is
   refused. Jarvis names that host, and you can ask for it in your next message.
