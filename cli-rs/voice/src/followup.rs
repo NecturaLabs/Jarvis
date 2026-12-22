@@ -69,26 +69,24 @@ impl<S: Socket> Said<S> {
 
     /// What came of it, once it is over: nothing if no words were made out.
     pub fn poll(&mut self, cancel: &AtomicBool) -> Option<Option<Value>> {
-        let event = match self.socket.poll(cancel) {
-            _ if set(cancel) => return Some(None),
-            Ok(Some(event)) => event,
-            Ok(None) if self.began.elapsed() < MAX_TURN + FINAL_TIMEOUT => return None,
-            Ok(None) => {
-                json!({"type":"error","error":"Timed out waiting for the final transcript."})
-            }
-            Err(why) => json!({"type":"error","error":why}),
-        };
-        match event["type"].as_str() {
-            Some("final") => {
-                let text = field(&event, "text");
-                Some(
-                    (!text.is_empty())
-                        .then(|| json!({"type":"final","text":text,"follow_up":true})),
-                )
-            }
-            Some("error") => Some(Some(json!({"type":"error","error":error(&event)}))),
-            _ => None,
+        let event = self.socket.poll(cancel);
+        if set(cancel) {
+            return Some(None);
         }
+        let last = |event: &Value| matches!(event["type"].as_str(), Some("final" | "error"));
+        let event = match event {
+            Ok(Some(event)) if last(&event) => event,
+            Err(why) => json!({"type":"error","error":why}),
+            // Whatever else the server says does not make the time longer.
+            Ok(_) if self.began.elapsed() < MAX_TURN + FINAL_TIMEOUT => return None,
+            Ok(_) => json!({"type":"error","error":"Timed out waiting for the final transcript."}),
+        };
+        if event["type"] == "error" {
+            return Some(Some(json!({"type":"error","error":error(&event)})));
+        }
+        let text = field(&event, "text");
+        let words = || json!({"type":"final","text":text,"follow_up":true});
+        Some((!text.is_empty()).then(words))
     }
 }
 
@@ -297,6 +295,22 @@ mod tests {
         assert_eq!(heard.events.len(), 1);
         // Whoever goes on speaking has not asked a second time.
         assert_eq!(heard.connected, 1);
+    }
+
+    #[test]
+    fn a_follow_up_ends_in_time_though_the_server_keeps_talking() {
+        let busy = Line {
+            replies: vec![json!({"type":"ready"}); 3].into(),
+            ..Line::default()
+        };
+        let go = AtomicBool::new(false);
+        let mut said = Said::begin(busy, [], &go).unwrap();
+        assert!(said.poll(&go).is_none());
+        said.began = Instant::now()
+            .checked_sub(MAX_TURN + FINAL_TIMEOUT)
+            .unwrap();
+        let over = said.poll(&go).expect("the time is over").unwrap();
+        assert_eq!(over["type"], "error");
     }
 
     #[test]

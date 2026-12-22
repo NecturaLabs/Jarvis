@@ -16,9 +16,16 @@ use crate::{
     http::{self, Budget, Failure},
 };
 
+/// Who follows up on an answer is speaking already when this connection is made. What they say waits
+/// in a buffer of 8.2 s meanwhile, so neither the connection nor a send may take long.
+const FOLLOW_UP: &str = "/gateway/v1/listen?request=1";
+const FOLLOW_UP_WAIT: Duration = Duration::from_secs(3);
+
 /// One authenticated voice connection. Drop it to stop the stream.
 pub struct VoiceSocket {
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    /// The most that one send may take.
+    patience: Duration,
 }
 
 impl Gateway {
@@ -26,7 +33,7 @@ impl Gateway {
     pub fn voice_socket(&self, route: &str, cancel: &AtomicBool) -> Result<VoiceSocket, String> {
         if !matches!(
             route,
-            "/gateway/v1/listen" | "/gateway/v1/listen?request=1" | "/gateway/v1/wake-listen"
+            "/gateway/v1/listen" | FOLLOW_UP | "/gateway/v1/wake-listen"
         ) {
             return Err("Invalid voice endpoint.".into());
         }
@@ -36,7 +43,12 @@ impl Gateway {
                 .strip_prefix("http")
                 .ok_or("Invalid gateway address.")?
         );
-        let budget = Budget::new(cancel, Duration::from_secs(15));
+        let (within, patience) = if route == FOLLOW_UP {
+            (FOLLOW_UP_WAIT, FOLLOW_UP_WAIT)
+        } else {
+            (Duration::from_secs(15), Duration::from_secs(10))
+        };
+        let budget = Budget::new(cancel, within);
         self.session
             .authenticated(budget, false, |access| {
                 let mut request = url
@@ -64,7 +76,7 @@ impl Gateway {
                         }
                         failure
                     })?;
-                Ok(VoiceSocket { stream })
+                Ok(VoiceSocket { stream, patience })
             })
             .map_err(String::from)
     }
@@ -72,7 +84,7 @@ impl Gateway {
 
 impl VoiceSocket {
     fn send(&mut self, message: Message, cancel: &AtomicBool) -> Result<(), String> {
-        Budget::new(cancel, Duration::from_secs(10))
+        Budget::new(cancel, self.patience)
             .wait(self.stream.send(message))?
             .map_err(|_| "Voice connection closed.".into())
     }
