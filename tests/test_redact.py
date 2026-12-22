@@ -38,6 +38,10 @@ def test_values_are_masked_as_the_shared_cases_say() -> None:
     assert [redact_value(case["value"]) for case in CASES["values"]] == [
         case["shown"] for case in CASES["values"]
     ]
+    assert [
+        redact_value(case["value"], lambda text: redact(visible(text)))
+        for case in CASES["cleaned_values"]
+    ] == [case["shown"] for case in CASES["cleaned_values"]]
 
 
 def test_fields_that_hold_a_secret_are_told_apart_as_the_shared_cases_say() -> None:

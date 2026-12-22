@@ -482,7 +482,7 @@ class OperationSteps:
             args = None
         if args is not None:
             # By the names of the arguments first: a password alone has no shape that shows it.
-            args = cast("dict[str, object]", redact_value(dict(args)))
+            args = cast("dict[str, object]", redact_value(dict(args), mask))
             payload["call"] = shown(_call(args), MAX_CALL)
             payload["input"] = shown(_input(args), MAX_INPUT)
         if blocked:

@@ -10,11 +10,15 @@ No part of a secret stays. Which key it was is told by what stands around it: in
 the tool that ran and the file or page it read.
 """
 
+import contextlib
 import re
 import shlex
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from jarvis import contract
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 MARK = "[redacted]"
 
@@ -61,6 +65,7 @@ def _pattern(text: str) -> re.Pattern[str]:
 )
 _NAMED = _pattern(f"{_SECRETS['named']}(?P<value>{_SECRETS['value']})")
 _UNSEEN = re.compile(contract.MASKS["unseen"])
+_NAMED_CUT = _pattern(contract.MASKS["named_cut"])
 _RUN = re.compile(rf"[A-Za-z0-9]{{{_SECRETS['token_run']},}}")
 _LONG_RUN = _SECRETS["long_token_run"]
 _NEAR = 32  # characters looked at before a key for a colour or an escape
@@ -89,16 +94,28 @@ def _sudo_option(word: str) -> tuple[bool, bool]:
     return False, False
 
 
+def _words(args: str) -> list[str] | None:
+    """Return the words of a command, None when it ends inside quotes.
+
+    Only the start of a very long one is split, which would take `shlex` seconds: the options of
+    `sudo` come first. A quote that is open where it is cut is closed there.
+    """
+    ends = ("", "'", '"') if len(args) > _LONGEST_COMMAND else ("",)
+    for end in ends:
+        with contextlib.suppress(ValueError):
+            return shlex.split(args[:_LONGEST_COMMAND] + end)
+    return None
+
+
 def _sudo_stdin(args: str) -> bool:
-    if len(args) > _LONGEST_COMMAND or any(char in args for char in "$`<>()\\"):
-        # Shell expansion and redirections can change which words sudo receives. A very long line
-        # is not split into words, which takes `shlex` seconds.
+    if any(char in args for char in "$`<>()\\"):
+        # Shell expansion and redirections can change which words sudo receives.
         return bool(_PASSWORD_OPTION.search(args))
-    try:
-        words = iter(shlex.split(args))
-    except ValueError:
+    split = _words(args)
+    if split is None:
         # A fragment can end inside a quoted argument. Keep the conservative mask.
         return bool(_PASSWORD_OPTION.search(args))
+    words = iter(split)
     for word in words:
         if re.match(r"^[A-Za-z_][A-Za-z_0-9]*=", word):
             continue
@@ -119,7 +136,7 @@ def credential_input(text: str) -> bool:
 
 
 def _follows(found: re.Match[str], letters: re.Pattern[str]) -> bool:
-    """Whether a match goes on from one of `letters`, so that it can be the end of a word.
+    """Whether a match goes on from one of `letters`, so that it can be a part of a word.
 
     No word goes on after a terminal's colour or a line break written as an escape, whose last
     letter is none of a word's.
@@ -133,11 +150,12 @@ def _follows(found: re.Match[str], letters: re.Pattern[str]) -> bool:
 def _is_word(found: re.Match[str]) -> bool:
     """Whether a match is the end of an ordinary word, as in "risk-assessment", and no token.
 
-    One that follows a letter counts only with a run in it that no word has:
+    One that follows `_`, `-` or a digit needs only a digit in it to count, so that
+    "en-sk-model-name" stays. One that follows a letter counts only with a run that no word has:
     small letters, capitals and digits together, or a very long one of digits and one of the others.
     """
     if not _follows(found, _LETTER):
-        return False
+        return not _DIGIT.search(found[0]) and _follows(found, _GLUED)
     for run in _RUN.findall(found[0]):
         letters = [_SMALL.search(run), _CAPITAL.search(run)]
         if _DIGIT.search(run) and (all(letters) or (any(letters) and len(run) >= _LONG_RUN)):
@@ -146,11 +164,13 @@ def _is_word(found: re.Match[str]) -> bool:
 
 
 def _is_key_id(found: re.Match[str]) -> bool:
-    """Whether a match is a key's ID, and not a part of a word such as "southeastasia…"."""
-    capitals = found[0][0] == "A"
-    if not capitals and not _DIGIT.search(found[0]):
-        return False
-    return not _follows(found, _CAPITAL if capitals else _SMALL)
+    """Whether a match is a key's ID, and not a part of a word such as "southeastasia…".
+
+    No word has a digit in it. Without one, only capitals that do not go on from another count.
+    """
+    if _DIGIT.search(found[0]):
+        return True
+    return found[0][0] == "A" and not _follows(found, _CAPITAL)
 
 
 def redact(text: str) -> str:
@@ -179,9 +199,9 @@ def visible(text: str) -> str:
     of a key hides it from the patterns and not from the reader. Where one stood between a word and
     a key, a space takes its place: the key would look like the end of that word.
     """
-    parts = _UNSEEN.split(text)
+    parts = _UNSEEN.split(_NAMED_CUT.sub(r"\g<before>\g<after>", text))
     if len(parts) == 1:
-        return text
+        return parts[0]
     clean = "".join(parts)
     shown, start, at = [], 0, 0
     for part in parts[:-1]:
@@ -197,26 +217,27 @@ def is_secret_field(name: str) -> bool:
     return _FIELD.search(visible(name)) is not None
 
 
-def redact_value(value: object) -> object:
-    """Return `value` with every string in it masked, inside lists and dicts too.
+def redact_value(value: object, mask: Callable[[str], str] = redact) -> object:
+    """Return `value` with `mask` over every string in it, inside lists and dicts too.
 
     What a dict holds under the name of a secret is masked whatever it is, but for None and yes or
-    no.
+    no. What is shown needs a `mask` that takes out what is not seen first (`visible`): with half of
+    a key masked, the other half no longer looks like one.
     """
     if isinstance(value, str):
-        return redact(value)
+        return mask(value)
     if isinstance(value, dict):
         return {
-            redact(key) if isinstance(key, str) else key: (
+            mask(key) if isinstance(key, str) else key: (
                 MARK
                 if isinstance(key, str)
                 and not (item is None or isinstance(item, bool))
                 and is_secret_field(key)
-                else redact_value(item)
+                else redact_value(item, mask)
             )
             for key, item in cast("dict[object, object]", value).items()
         }
     if isinstance(value, list | tuple):
         items = cast("list[object] | tuple[object, ...]", value)
-        return [redact_value(item) for item in items]
+        return [redact_value(item, mask) for item in items]
     return value
