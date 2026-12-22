@@ -24,7 +24,7 @@ use jarvis_settings::folders::Folders;
 use serde_json::{Value, json};
 
 use crate::{
-    control, help, journal,
+    archive, control, help, journal,
     line::{Asked, LINE},
     logs, overview, shown, status,
 };
@@ -88,7 +88,15 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             let asked = Asked::read(&words)?;
             let knows = matches!(
                 asked.command,
-                "logs" | "status" | "speed" | "pc-audio" | "wake" | "pause" | "resume" | "hush"
+                "logs"
+                    | "status"
+                    | "speed"
+                    | "pc-audio"
+                    | "wake"
+                    | "pause"
+                    | "resume"
+                    | "hush"
+                    | "archive"
             ) && current(environment);
             return knows.then(|| command(&asked, wanted, &environment.join(PYTHON)))?;
         }
@@ -128,7 +136,7 @@ fn state() -> Option<PathBuf> {
     (!sandbox).then_some(state)
 }
 
-/// What a command that only reads answers.
+/// What a command answers.
 fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
     let agent = asked.agent || (wanted && says_yes(&env::var("JARVIS_AGENT_FORMAT").ok()?)?);
     let state = state()?;
@@ -162,6 +170,7 @@ fn command(asked: &Asked, wanted: bool, python: &Path) -> Option<Answer> {
         "speed" | "pc-audio" | "wake" if asked.is_bare() => {
             shown::answer(asked.command, agent, &state).map(|said| Answer::Said(said, 0))
         }
+        "archive" => archive::answer(asked, agent, &state).map(|said| Answer::Said(said, 0)),
         "status" => {
             let (said, code) = status::answer(asked, agent, python)?;
             Some(Answer::Said(said, code))

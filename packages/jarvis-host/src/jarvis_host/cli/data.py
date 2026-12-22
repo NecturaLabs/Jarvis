@@ -31,12 +31,13 @@ def cmd_archive(args: argparse.Namespace) -> int:
         print(f"jarvis: could not export the archive: {exc}", file=sys.stderr)
         return 1
     args.archive_summary = {"path": str(args.destination), **asdict(saved)}
-    print(
-        cliout.note(
-            f"Saved {saved.transcripts} transcripts, {saved.user_recordings} microphone WAVs and "
-            f"{saved.jarvis_recordings} Jarvis WAVs to {args.destination}"
-        )
+    said = archivezip.SAID["saved"].format(
+        transcripts=saved.transcripts,
+        user=saved.user_recordings,
+        jarvis=saved.jarvis_recordings,
+        path=args.destination,
     )
+    print(cliout.note(said))
     return 0
 
 

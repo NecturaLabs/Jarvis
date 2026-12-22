@@ -104,7 +104,8 @@ pub fn follow() -> Option<Box<dyn FnOnce() -> ExitCode>> {
     }))
 }
 
-fn is_coloured() -> bool {
+/// Whether what is said on a terminal has colours, as `cliout.py` says it.
+pub fn is_coloured() -> bool {
     let no_color = env::var_os("NO_COLOR").is_some_and(|no| !no.is_empty());
     !no_color && env::var_os("TERM").is_none_or(|kind| kind != "dumb") && stdout().is_terminal()
 }

@@ -45,6 +45,31 @@
       "log": "live log (Ctrl+C to leave; Jarvis keeps running):"
     }
   },
+  "archive": {
+    "voice_ends": ["service_started", "memory_cleared", "memory_expired"],
+    "readme": [
+      "Each transcript covers a saved chat, ACP session, ask invocation, or voice conversation.\n",
+      "Voice conversations split on service startup or a memory reset.\n",
+      "Older ask entries without a session tag are in ask.txt.\n",
+      "Older log entries with no channel tag are in legacy.txt.\n",
+      "Times are UTC when present. WAV names contain Unix timestamps in nanoseconds.\n",
+      "WAVs are grouped by speaker. Transcripts link to WAVs named in the log.\n",
+      "A Jarvis WAV can include output from earlier sessions.\n"
+    ],
+    "said": {
+      "saved": "Saved {transcripts} transcripts, {user} microphone WAVs and {jarvis} Jarvis WAVs to {path}",
+      "jarvis": "Jarvis",
+      "scheduled": "Scheduled request",
+      "note": "Jarvis note",
+      "pc_audio": "PC audio",
+      "owner": "Owner",
+      "request": "Request",
+      "no_reply": "[no reply]",
+      "stopped": " [stopped]",
+      "user_wav": "Owner WAV: {file}",
+      "jarvis_wav": "Jarvis WAV saved: {file}"
+    }
+  },
   "control": {
     "line": "jarvis: {said}",
     "not_running": "not running (start it with `jarvisctl start`)",

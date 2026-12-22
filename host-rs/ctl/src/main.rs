@@ -2,6 +2,7 @@
 //! For Python it also reads the settings (`jarvis_host/settingscheck.py`).
 
 mod agent;
+mod archive;
 mod control;
 mod door;
 mod help;

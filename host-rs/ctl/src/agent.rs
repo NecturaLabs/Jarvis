@@ -8,7 +8,7 @@ use crate::logs;
 
 logs::pattern!(COLOUR, r"\x1b\[[0-9;]*m");
 /// Where Python's `splitlines` breaks a text.
-const BREAKS: [char; 10] = [
+pub const BREAKS: [char; 10] = [
     '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 

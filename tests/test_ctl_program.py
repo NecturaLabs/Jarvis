@@ -9,6 +9,7 @@ import io
 import json
 import os
 import pty
+import resource
 import signal
 import socket
 import subprocess
@@ -19,6 +20,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
+from zipfile import ZipFile
 
 import pytest
 
@@ -1239,6 +1241,196 @@ def test_a_voice_service_that_hangs_is_given_up_after_the_same_wait(environment:
 
         assert 9.5 < time.monotonic() - began < 13
     assert (done.stdout, done.returncode) == ("jarvis: Jarvis did not answer in time\n", 1)
+
+
+SPOKEN: list[dict[str, object]] = [
+    {"event": "service_started"},
+    {"event": "request", "text": "first", "input_recording": "utterance-7.wav"},
+    {"event": "reply", "text": "", "stopped": True},
+    {"event": "recording_saved", "speaker": "jarvis", "filename": "output-2.wav"},
+    {"event": "recording_saved", "speaker": "jarvis", "filename": "output-3.wav"},
+    {"event": "schedule_due", "action": "do"},
+    {"event": "memory_expired"},
+    {"event": "memory_cleared"},
+    {"event": "request", "text": "planned\r\nin \u05e2\u05d1", "origin": "pc_audio"},
+    {"event": "request", "text": "heard", "origin": "pc_audio", "input_recording": "x"},
+    {"event": "reply", "text": "yes"},
+]
+TYPED: list[dict[str, object]] = [
+    {"via": "acp", "session": "jarvis-kept", "event": "request", "text": "kept"},
+    {"via": "acp", "session": "jarvis-gone", "event": "request", "text": "gone"},
+    {"via": "ask", "session": "one", "event": "request", "text": "asked", "ts": ""},
+    {"via": "ask", "session": "no/name", "event": "request", "text": "asked, too"},
+    {"via": "chat", "event": "request", "text": "in the chat's own log"},
+    {"event": "request", "text": "from before", "source": "note"},
+    {"event": "tool_result", "text": "never", "ts": None, "result": [1.5, {"a": "\ud800"}]},
+]
+
+
+def _keep(path: Path, content: bytes | str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content if isinstance(content, bytes) else content.encode())
+    path.chmod(0o600)
+    return path
+
+
+def _lines(rows: list[dict[str, object]]) -> str:
+    return "".join(json.dumps({"ts": "2026-12-01T10:00:00+00:00"} | row) + "\n" for row in rows)
+
+
+@pytest.fixture
+def kept(state: Path) -> Path:
+    """Conversations and recordings of every kind, and files that are none. Returns the folder."""
+    _keep(state / "audit.jsonl.6", _lines([{"event": "request", "text": "too old"}]))
+    _keep(state / "audit.jsonl.2", _lines([{"via": "voice"} | row for row in SPOKEN]))
+    _keep(state / "audit.jsonl", '[1]\n\n{"event": "reply", "te\n' + _lines(TYPED) + '{"event"')
+    for name in ("jarvis-kept", "other"):
+        _keep(state / "acp-sessions" / f"{name}.json", "{}")
+    chats = state / "chat-archive"
+    _keep(chats / "b.json", '{"version": 2}')
+    _keep(chats / "b.log.jsonl", _lines(TYPED))
+    _keep(chats / "a.json", json.dumps({"version": 1, "log": [SPOKEN[1], 5, SPOKEN[2]]}))
+    _keep(chats / "a.memory.json", '{"version": 1, "log": [{"event": "request"}]}')
+    _keep(chats / "cut.json", '{"version": 1, "log": [')
+    _keep(chats / "empty.json", "")
+    for name in ("output-2.wav", "output-10.wav", "utterance-1.wav", "output-2.wav.part"):
+        _keep(state / "recordings" / name, b"RIFF" * 9)
+    for name in ("utterance-7.wav", "utterance-\u0663.wav", "output-1.wav"):
+        _keep(state.parent / "mic" / name, os.urandom(50_000))
+    (state.parent / "out").mkdir()
+    return state.parent
+
+
+def _inside(archive: Path) -> list[tuple[object, ...]]:
+    """What is in a ZIP, in order. The minute may end between two of them, the day in no test."""
+    assert archive.stat().st_mode & 0o777 == 0o600
+    with ZipFile(archive) as made:
+        return [
+            (
+                each.filename,
+                each.date_time if each.filename.startswith("audio/") else each.date_time[:3],
+                each.compress_type,
+                each.external_attr >> 16 & 0o777,
+                made.read(each),
+            )
+            for each in made.infolist()
+        ]
+
+
+@pytest.mark.parametrize(
+    ("words", "env"),
+    [
+        ([], {}),
+        (["--input-recordings", "mic"], {}),
+        (["--input-recordings=./mic//", "--agent"], {"JARVIS_DEBUG_AUDIO_DIR": "nowhere"}),
+        ([], {"JARVIS_DEBUG_AUDIO_DIR": "mic"}),
+        ([], {"JARVIS_DEBUG_AUDIO_DIR": "nowhere"}),
+    ],
+)
+def test_the_archive_is_the_one_python_writes(
+    environment: Path,
+    kept: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    words: list[str],
+    *,
+    env: dict[str, str],
+) -> None:
+    monkeypatch.chdir(kept)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    asked = ("archive", "./out/a=b.zip", *words)
+
+    got = _ask(environment, *asked)
+
+    mine = _inside(kept / "out" / "a=b.zip")
+    assert [each.name for each in (kept / "out").iterdir()] == ["a=b.zip"]
+    (kept / "out" / "a=b.zip").unlink()
+    code = start.main(asked)
+    assert (got.stdout, got.returncode) == (capsys.readouterr().out, code)
+    assert code == 0
+    assert mine == _inside(kept / "out" / "a=b.zip")
+    assert len(mine) == (13 if words or env.get("JARVIS_DEBUG_AUDIO_DIR") == "mic" else 11)
+    texts = {str(name): content for name, *_, content in mine}
+    assert texts["transcripts/voice-002.txt"] == (
+        b"[2026-12-01T10:00:00+00:00] Scheduled request: planned\r\nin \xd7\xa2\xd7\x91\n"
+        b"[2026-12-01T10:00:00+00:00] PC audio: heard\n"
+        b"[2026-12-01T10:00:00+00:00] Jarvis: yes\n"
+    )
+
+
+def _no_large_files() -> None:
+    """Refuse to write more, as a full drive does."""
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (40_000, 40_000))
+
+
+def test_an_archive_that_cannot_be_whole_leaves_nothing(environment: Path, kept: Path) -> None:
+    _keep(kept / "jarvis-host" / "recordings" / "output-5.wav", os.urandom(200_000))
+
+    done = subprocess.run(
+        [NAMED, "command", environment, "archive", kept / "out" / "a.zip"],
+        capture_output=True,
+        text=True,
+        preexec_fn=_no_large_files,
+        check=False,
+        timeout=20,
+    )
+
+    assert (done.returncode, done.stderr) == (7, "")  # Python says what is wrong
+    assert not list((kept / "out").iterdir())
+
+
+SPOILED: dict[str, Callable[[Path], object]] = {
+    "a file of that name": lambda kept: _keep(kept / "out" / "a.zip", "there"),
+    "a link of that name": lambda kept: (kept / "out" / "a.zip").symlink_to("nowhere"),
+    "no folder for it": lambda kept: (kept / "out").rmdir(),
+    "a recording that is a link": lambda kept: (
+        kept / "jarvis-host" / "recordings" / "output-4.wav"
+    ).symlink_to("x"),
+    "a recording open to others": lambda kept: (
+        kept / "jarvis-host" / "recordings" / "output-2.wav"
+    ).chmod(0o644),
+    "a log open to others": lambda kept: (kept / "jarvis-host" / "audit.jsonl").chmod(0o640),
+    "a session open to others": lambda kept: (
+        kept / "jarvis-host" / "acp-sessions" / "jarvis-kept.json"
+    ).chmod(0o640),
+    "a log that is no text": lambda kept: _keep(
+        kept / "jarvis-host" / "audit.jsonl", b'{"event": "\xff"}\n'
+    ),
+    "a number only Python knows": lambda kept: _keep(
+        kept / "jarvis-host" / "audit.jsonl.5", '{"event": NaN}\n'
+    ),
+    "such a number in a chat": lambda kept: _keep(
+        kept / "jarvis-host" / "chat-archive" / "c.json", '{"version": NaN}'
+    ),
+    "a request without words": lambda kept: _keep(
+        kept / "jarvis-host" / "audit.jsonl", '{"event": "request", "text": null}\n'
+    ),
+}
+
+
+@pytest.mark.parametrize("how", SPOILED)
+def test_what_python_reads_or_says_otherwise_is_left_to_it(
+    environment: Path, kept: Path, how: str
+) -> None:
+    SPOILED[how](kept)
+    before = sorted(kept.rglob("*"))
+
+    assert _ask(environment, "archive", str(kept / "out" / "a.zip")).returncode == 7
+    assert sorted(kept.rglob("*")) == before
+
+
+@pytest.mark.parametrize(
+    "words", [[], ["a.zip", "b.zip"], ["a.zip", "--input-recordings", "nowhere"], ["-", "x"]]
+)
+def test_an_archive_asked_for_otherwise_is_left_to_python(
+    environment: Path, kept: Path, monkeypatch: pytest.MonkeyPatch, words: list[str]
+) -> None:
+    monkeypatch.chdir(kept / "out")
+
+    assert _ask(environment, "archive", *words).returncode == 7
+    assert not list((kept / "out").iterdir())
 
 
 def _set_audio(lines: str) -> None:

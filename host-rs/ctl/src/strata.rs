@@ -196,7 +196,7 @@ impl AsyncWrite for Heard {
 /// others can read, or that holds more than plain text, and for a key that no request can carry:
 /// Python says so.
 fn key(path: &Path) -> Option<String> {
-    let Some(text) = private::text(path)? else {
+    let Some(text) = private::text(path, private::SHORT)? else {
         return Some(String::new());
     };
     if !text
