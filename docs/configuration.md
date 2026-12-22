@@ -257,7 +257,10 @@ changes nothing.
 
 Never removed: the source checkout (the default one lies in the state folder and stays there), the
 workspace, Strata and its model, a speech, RVC or Azure keyword model the config names by path,
-Voxtype's own settings and anything else Jarvis did not make. `--agent` answers with `units`,
+Voxtype's own settings and anything else Jarvis did not make. Strata's model is every file and folder
+the two run configs name (`strata.run_config` and `strata.coding_run_config`). When one of them or the
+config cannot be read, Jarvis cannot tell which models are yours: every model folder stays, and the
+command says why. `--agent` answers with `units`,
 `remove` and `keep` (each `path` and `what` or `why`), `notes`, `done`, `stopped`, `removed` and
 `failed`, also when it refused for want of `--yes`.
 

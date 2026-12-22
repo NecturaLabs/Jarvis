@@ -10,7 +10,6 @@ workspace, Strata and its model, the speech and voice models the config names by
 anything else Jarvis did not make.
 """
 
-import contextlib
 import os
 import shutil
 import sys
@@ -19,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis import cliout, config, paths
-from jarvis_host import installed, modes, services, update
+from jarvis_host import installed, services, update
 from jarvis_host.cli.units import RUNNING, reset_failed, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path
 from jarvis_host.plugins import PLUGINS_DIR
@@ -137,11 +136,30 @@ def _link(record: installed.Installed | None, notes: list[str]) -> Path | None:
     return link
 
 
-def _owner_files(cfg: config.Config | None) -> list[Path]:
-    """Return what the config names that Jarvis never made: Strata, its models and owner models.
+def _served_files(cfg: config.Config, notes: list[str]) -> list[Path] | None:
+    """Return all that both run configs name, or None, with a note, when one cannot be read.
 
     A model is more than one file (its pack, its picture model), and coding mode may have its own.
+    A run config of a model that another computer serves now still names files of the owner.
     """
+    named: list[Path] = []
+    unread = False
+    for path in dict.fromkeys((cfg.strata.run_config, cfg.strata.coding_run_config)):
+        if path == Path():
+            continue
+        strata = cfg.strata.model_copy(update={"mode": "local", "run_config": path})
+        try:
+            run = services.read_run_config(cfg.model_copy(update={"strata": strata}))
+        except services.StrataSetupError as exc:
+            notes.append(str(exc))
+            unread = True
+        else:
+            named += map(Path, sorted(services.paths_in(run.data)))
+    return None if unread else named
+
+
+def _owner_files(cfg: config.Config | None) -> list[Path]:
+    """Return what the config names that Jarvis never made: Strata and the owner's models."""
     if cfg is None:
         return []
     named = [
@@ -153,21 +171,24 @@ def _owner_files(cfg: config.Config | None) -> list[Path]:
         Path(cfg.audio.azure_keyword_model),
         *(path for voice in cfg.audio.rvc.voices.values() for path in (voice.model, voice.index)),
     ]
-    for mode in modes.MODES:
-        with contextlib.suppress(config.ConfigError):
-            run = services.read_run_config(modes.effective(cfg, mode))
-            named += [run.model, *map(Path, services.named_files(run))]
     return [path for path in named if path.is_absolute()]
 
 
-def _protected(cfg: config.Config | None, record: installed.Installed | None) -> list[Path]:
-    """Return what no removal reaches, as written and with links followed."""
-    found = [installed.record_file(), default_checkout(), *_owner_files(cfg)]
+def _both_ways(paths_: list[Path]) -> list[Path]:
+    """Return the paths as written and with links followed."""
+    return list(dict.fromkeys([*(p.absolute() for p in paths_), *(p.resolve() for p in paths_)]))
+
+
+def _protected(
+    cfg: config.Config | None, record: installed.Installed | None, served: list[Path]
+) -> list[Path]:
+    """Return what no removal reaches: `served` are the files of the models."""
+    found = [installed.record_file(), default_checkout(), *_owner_files(cfg), *served]
     if record is not None and record.venv is not None:
         found.append(record.venv.parent)
     if Path(sys.prefix).name == ".venv":
         found.append(Path(sys.prefix).parent)  # the checkout this command runs from
-    return list(dict.fromkeys([*(p.absolute() for p in found), *(p.resolve() for p in found)]))
+    return _both_ways(found)
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,14 +239,22 @@ def _owner_data(
     folders: tuple[_Folder, ...],
     record: installed.Installed | None,
     protected: list[Path],
+    *,
+    known: bool,
 ) -> None:
-    """Add the owner's data each flag removes to the plan, and what stays to its keep list."""
+    """Add the owner's data each flag removes to the plan, and what stays to its keep list.
+
+    Unless it is `known` which models are the owner's, every folder with models stays.
+    """
+    keep = {folder.path: folder.kept for folder in folders if not folder.flag}
+    if not known:
+        models = [folder.path for folder in folders if folder.what == "models"]
+        for path in (*models, *default_models()):
+            keep.setdefault(path, said("keeps_unknown"))
+    plan.keep += [(path, why) for path, why in keep.items() if _exists(path)]
+    protected += _both_ways([path for path, _ in plan.keep])
     for folder in folders:
-        if not folder.flag and _exists(folder.path):
-            plan.keep.append((folder.path, folder.kept))
-            protected.append(folder.path.absolute())
-    for folder in folders:
-        if folder.flag:
+        if folder.flag and folder.path not in keep:
             parts = _parts(folder, record, plan.notes)
             plan.remove.extend(
                 (path, folder.what) for part in parts for path in _within(part, protected)
@@ -254,7 +283,11 @@ def build_plan(args: argparse.Namespace) -> Plan:
         notes.append(said("gone_runs_from", path=sys.prefix))
     if (link := _link(record, notes)) is not None:
         plan.remove.append((link, "the jarvisctl command link"))
-    _owner_data(plan, _folders(args, cfg), record, _protected(cfg, record))
+    served: list[Path] | None = []
+    if args.remove_models or args.remove_data or args.remove_config:
+        served = _served_files(cfg, notes) if cfg is not None else None
+    protected = _protected(cfg, record, served or [])
+    _owner_data(plan, _folders(args, cfg), record, protected, known=served is not None)
     if cfg is not None and (workspace := workspace_path(cfg.files, Path.home())).is_dir():
         plan.keep.append((workspace, said("keeps_workspace")))
     for checkout in dict.fromkeys(p.parent for p in (venv, default_checkout() / ".venv") if p):

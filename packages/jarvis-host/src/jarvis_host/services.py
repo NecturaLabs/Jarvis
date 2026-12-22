@@ -526,9 +526,30 @@ def named_files(run: RunConfig) -> list[str]:
     named = [str(f) for f in (run.picture_reader,) if f is not None]
     after_scaled = False
     for arg in run.args:
-        named.extend(_scaled_files(arg) if after_scaled else [arg])
+        flag, _, value = arg.partition("=") if arg.startswith("--") else ("", "", arg)
+        after_scaled = after_scaled or flag == "--control-vector-scaled"
+        named.extend(_scaled_files(value) if after_scaled else [value])
         after_scaled = arg == "--control-vector-scaled"
     return sorted({a for a in named if a.startswith("/")})
+
+
+def _is_path(text: str) -> bool:
+    return text.startswith("/") and "\0" not in text
+
+
+def paths_in(value: object) -> set[str]:
+    """Return every absolute path in `value`, a run config's data or part of it.
+
+    More than `named_files`: the options set by hand, the tokenizer and what only Strata reads.
+    """
+    if isinstance(value, dict):
+        value = list(cast("dict[str, object]", value).values())
+    if isinstance(value, list):
+        return {path for item in cast("list[object]", value) for path in paths_in(item)}
+    if not isinstance(value, str):
+        return set()
+    text = value.partition("=")[2] if value.startswith("--") else value
+    return {path for path in (text, *_scaled_files(text)) if _is_path(path)}
 
 
 def missing_files(run: RunConfig) -> list[str]:

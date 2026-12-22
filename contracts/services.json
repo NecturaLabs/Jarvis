@@ -251,6 +251,7 @@
     "keeps_config": "your config; --remove-config removes it",
     "keeps_state": "memory, transcripts, the audit log and keys; --remove-data removes them",
     "keeps_models": "model and voice files; --remove-models removes them",
+    "keeps_unknown": "which models in it are your own cannot be told, so all of it stays",
     "keeps_workspace": "the workspace, your files; Jarvis never removes it",
     "keeps_checkout": "the source checkout; delete it yourself when done with it"
   }
