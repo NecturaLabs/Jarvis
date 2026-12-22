@@ -24,7 +24,7 @@ from jarvis.policy import Origin
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.web.proxy import EgressProxy
 from jarvis_host.webchat import seccomp
-from jarvis_host.webchat.outside_host import only_outside_text_names
+from jarvis_host.webchat.outside_host import named_outside
 from jarvis_host.webchat.usrview import no_hardware
 from jarvis_host.webchat.workspaces import open_tmp, project_fd
 
@@ -330,6 +330,9 @@ def _command_line(
         "GIT_TERMINAL_PROMPT",
         "0",
         "--setenv",
+        "NODE_USE_ENV_PROXY",  # Node's own `fetch` and `http` ignore the proxy without it
+        "1",
+        "--setenv",
         "DOTNET_CLI_HOME",
         home,
         "--setenv",
@@ -353,6 +356,8 @@ def _command_line(
     ]
 
 
+MAX_NAMED = 3
+MAX_NAMED_CHARS = 60
 SHUT = (
     "The connection to {} was refused: only a web page or other outside text named it, not the "
     "user. The command's other connections stayed open. If the task needs this host, say so. The "
@@ -443,13 +448,14 @@ def _run_in(
     Raises:
         OperationError: the request ended before starting Bash.
     """
-    shut: set[str] = set()
+    asked: dict[str, str] = {}  # each host contacted, with how outside text named it
 
     def refuse(host: str) -> str:
-        if request is None or not only_outside_text_names(host, request):
+        if request is None:
             return ""
-        shut.add(host)
-        return "Only outside text named this host, not the user."
+        if host not in asked:
+            asked[host] = named_outside(host, request)
+        return "Only outside text named this host, not the user." if asked[host] else ""
 
     with _egress(refuse) as egress:
         filter_fd = _filter_fd()
@@ -473,7 +479,15 @@ def _run_in(
                 result = _output(process, request)
         finally:
             os.close(filter_fd)
-    return replace(result, note=SHUT.format(", ".join(sorted(shut)))) if shut else result
+    shut = sorted(set(asked.values()) - {""})
+    return replace(result, note=shut_note(shut)) if shut else result
+
+
+def shut_note(hosts: list[str]) -> str:
+    """Tell the model about refused hosts: a few, and a long one by its end. A page chose them."""
+    shown = [h if len(h) <= MAX_NAMED_CHARS else f"…{h[-MAX_NAMED_CHARS:]}" for h in hosts]
+    more = len(shown) - MAX_NAMED
+    return SHUT.format(", ".join(shown[:MAX_NAMED]) + (f" and {more} more" if more > 0 else ""))
 
 
 def _exit_category(code: int) -> str:

@@ -1193,6 +1193,28 @@ def test_a_command_is_confined_to_a_project_only_when_the_user_says_so(
     assert ("Only shop was writable" in result.text) is (confined == "yes")
 
 
+def test_a_command_only_reads_when_the_user_limits_changes_to_one_file_at_the_root(
+    tmp_path: Path,
+) -> None:
+    """The shell can open a folder for writing, not one file, so config.json stays as it is."""
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    (tmp_path / "main.py").write_text("x")
+    words = "Change only main.py, not config.json."
+    turn.task.update(words=words, project="main.py", only_project="yes")
+    turn.bind_target()
+    calls: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    with request_scope(foreign=False, words=words):
+        shell = Operation("run_command", "test", {"properties": {}}, run)
+        _invoke(turn, shell, command="python main.py")
+    assert calls == [{"command": "python main.py", "read_only": True}]
+
+
 def test_corrected_edit_retires_the_failure_for_that_path(tmp_path: Path) -> None:
     folder = tmp_path / "demo"
     folder.mkdir()

@@ -27,4 +27,4 @@ Check the output folder and assets. Keep generated files separate from source.
 
 Keep documentation current. Give the outcome first, followed by the steps a reader
 needs to reproduce it. Report the scope of passing checks, remaining failures and anything blocked.
-If a command says it ran offline because its wording came from outside text, say so and offer to run it again.
+If a result says a connection was refused because only outside text named the host, say which host and offer to use it.

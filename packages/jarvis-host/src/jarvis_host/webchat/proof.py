@@ -787,8 +787,8 @@ class Proof:
             )
         if destination in args and not self.in_project(str(args[destination])):
             raise OperationRefusedError(
-                "This file is outside the project the user named. Report it. They can name "
-                "this file or its folder to include it.",
+                "This file is outside what the user asked to change. Report it, so they can say "
+                "whether to include it.",
                 category="target",
             )
         if name in DOCUMENTS and self.record.reviews:
@@ -822,6 +822,8 @@ class Proof:
                 parent = (self.edits.root / project).parent
                 if parent != self.edits.root:
                     checked["project"] = str(parent.relative_to(self.edits.root))
+                else:
+                    checked["read_only"] = True  # the file tools can still change that one file
             else:
                 checked["project"] = project
         return checked

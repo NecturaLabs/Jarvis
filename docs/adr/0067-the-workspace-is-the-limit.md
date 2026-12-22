@@ -30,11 +30,12 @@ around most of them. A setting would leave the default as it was. Permission mod
 
 - **Commands keep the network.** Files and command output in the workspace never cut it. After a web page,
   an earlier transcript or Spotify text, one kind of connection is refused: one to a host that this text
-  named and the user did not (`webchat/outside_host.py`). The command's own proxy (ADR 0048) decides, since
-  it is asked for the host really contacted, however the command was written. Everything else the command
-  connects to works. Public code hosts that builds read from, such as PyPI, npm and GitHub, are never
-  refused. The result names the refused host and says that the user can ask for it in their next message,
-  where text from earlier turns does not count.
+  named and the user did not (`webchat/outside_host.py`). The command's own proxy (ADR 0048) decides, however
+  the command was written. It checks the host it is asked to connect to, sends that name as `Host` in a
+  plain request, and reads the site name a tunnel asks for first (the TLS server name, or `Host`), since a
+  shared server goes by that. Everything else the command connects to works. Public code hosts that builds
+  read from, such as PyPI, npm and GitHub, are never refused. The result names the refused host and says that
+  the user can ask for it in their next message, where text from earlier turns does not count.
 - **Every file opens.** In a Web workspace the file tools no longer refuse names that look private, nor
   writes inside `.git`. The property `Boundary.opens_every_name` is off by default, and only the
   Web worker's `WebFiles` turns it on. It is not a setting, so a config file cannot open these names
@@ -54,7 +55,8 @@ around most of them. A setting would leave the default as it was. Permission mod
 - **Naming a project is not a limit on commands.** File edits stay in the named project and in whatever else
   the user's words name, since a stray edit is easy to ask for again. When the user says nothing else may
   change (`only_project`), only the project is open and commands are confined to it: a root lockfile, `.git`
-  and package caches lie outside the folder a command runs in. A project name the check made up is ignored. It
+  and package caches lie outside the folder a command runs in. When that is one file at the root, commands
+  only read. A project name the check made up is ignored. It
   used to drop the whole request.
 - **No phrase lists.** The user's own limits come from the same check: `no_commands` refuses commands,
   `no_changes` keeps the workspace read-only, both in any wording or language. A
@@ -72,9 +74,10 @@ from outside still cannot make a site public, act on Spotify, or save a memory o
 - **Bad, accepted:** a command that installs a package named by a page keeps the network. A user who says
   "find a library for this and add it" asks for the same command.
 - **Bad, accepted:** a planted page can still try to make the model send the workspace's files out: by a host
-  it spells in a way the text does not show ("collect dot example"), by naming a harmful package, or by
-  supplying a login for a public code host. The files at risk are that account's own. The PC and other
-  accounts are not reachable this way.
+  it spells in a way the text does not show ("collect dot example"), by naming a harmful package, by
+  supplying a login for a public code host, by a Go module path, which Go's proxy fetches from the host it
+  names, or by a name hidden inside an encrypted request to a shared server. The files at risk are that
+  account's own. The PC and other accounts are not reachable this way.
 - **Bad, accepted:** a host the user did not give, such as an API found in its documentation, costs one more
   message before a command can contact it. `workspace_download` fetches a public file without that.
 - **Bad, accepted:** when the check cannot finish, a question can end in a file the user did not ask for.

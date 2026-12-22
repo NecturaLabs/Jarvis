@@ -284,6 +284,14 @@ def test_command_proxy_uses_a_bounded_dependency_transfer_budget() -> None:
     assert shell.MAX_EGRESS_BYTES == 128 * 1024 * 1024
 
 
+def test_the_note_about_refused_hosts_stays_short() -> None:
+    hosts = [f"{'a' * 63}.{'b' * 63}.host{n}.example" for n in range(500)]
+    said = shell.shut_note(hosts)
+    assert "host0.example" in said
+    assert "and 497 more" in said
+    assert len(said) < 600
+
+
 def test_a_command_reaches_every_host_but_one_only_a_page_named(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -592,6 +600,7 @@ def test_git_has_neutral_defaults_the_user_can_override_and_never_prompts(
     at = argv.index("/etc/gitconfig")
     assert argv[at - 2] == "--ro-bind"
     assert argv[argv.index("GIT_TERMINAL_PROMPT") + 1] == "0"
+    assert argv[argv.index("NODE_USE_ENV_PROXY") + 1] == "1"
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_SYSTEM": argv[at - 1]}
 
     def git(*args: str) -> str:
