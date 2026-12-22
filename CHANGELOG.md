@@ -1284,6 +1284,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
+  voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
+  you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which

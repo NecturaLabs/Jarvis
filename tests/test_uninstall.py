@@ -81,6 +81,20 @@ class Install:
         self.venv = self.checkout / ".venv"
         _touch(self.venv / "pyvenv.cfg", "home = /usr/bin\n")
         _touch(self.venv / "bin" / "jarvisctl", "#!/bin/sh\n")
+        self.packages = self.venv / "lib" / "python3.14" / "site-packages"
+        _touch(self.packages / "jarvis_host" / "__init__.py", "")
+        _touch(self.packages / "jarvis_host" / "__pycache__" / "__init__.cpython-314.pyc")
+        _touch(self.packages / "jarvis_host" / "a, b.txt")
+        _touch(
+            self.packages / "jarvis_host-1.dist-info" / "RECORD",
+            "../../../bin/jarvisctl,sha256=x,10\njarvis_host/__init__.py,,\n"
+            '"jarvis_host/a, b.txt",,\njarvis_host-1.dist-info/RECORD,,\n',
+        )
+        for name in (".gitignore", ".lock", "CACHEDIR.TAG", "bin/activate", "bin/activate.fish"):
+            _touch(self.venv / name)  # as `uv` makes them
+        (self.venv / "bin" / "python3.14").symlink_to("/usr/bin/python3.14")
+        (self.venv / "bin" / "python").symlink_to("python3.14")
+        (self.venv / "lib64").symlink_to("lib")
         self.link = installed.link_file()
         self.link.parent.mkdir(parents=True)
         self.link.symlink_to(self.venv / "bin" / "jarvisctl")
@@ -269,6 +283,177 @@ def test_an_environment_with_the_models_in_it_stays(
 
     assert model.exists()
     assert f"{home.venv} holds your files: left alone" in capsys.readouterr().out
+
+
+OWN_FILES = (
+    "share/voices/me.npz",
+    "share/m.gguf",
+    "bin/my-script",
+    "etc/recordings/a.wav",
+    "lib/python3.14/site-packages/notes/diary.md",
+    "lib/python3.14/site-packages/jarvis_host/mine.py",
+    "lib/m.gguf",
+    "share/checkout/.git/HEAD",
+    "bin/python3.14.bak",
+    "bin/activate.txt",
+    ".lock2",
+    "share/two\nlines",
+)
+
+
+@pytest.mark.parametrize("name", OWN_FILES)
+def test_an_environment_with_a_file_of_the_users_stays_as_it_is(
+    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    del systemd
+    home = Install()
+    _touch(home.venv / name, "mine")
+    before = _content(home.venv)
+
+    assert _uninstall("--yes") == 0
+
+    assert _content(home.venv) == before
+    out = capsys.readouterr().out
+    assert f"{home.venv} stays: {name!r} in it did not come with Jarvis" in out
+    assert not (home.units / VOICE).exists()
+    (home.venv / name).unlink()
+    assert _uninstall("--yes") == 0  # the record is still there for this
+    assert not home.venv.exists()
+    assert not installed.record_file().exists()
+
+
+@pytest.mark.parametrize("to", ["model.gguf", "models"])
+def test_a_link_of_the_users_in_the_environment_keeps_it(systemd: FakeSystemd, to: str) -> None:
+    del systemd
+    home = Install()
+    _touch(home.home / "models" / "a.gguf")
+    _touch(home.home / "model.gguf")
+    link = home.venv / "lib" / "mine"
+    link.symlink_to(home.home / to)
+    before = _content(home.venv)
+
+    assert _uninstall("--yes") == 0
+
+    assert _content(home.venv) == before
+
+
+@pytest.mark.parametrize("shut", ["lib/shut", "lib/python3.14/site-packages"])
+def test_an_environment_that_cannot_be_looked_through_stays(
+    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str], shut: str
+) -> None:
+    del systemd
+    home = Install()
+    folder = home.venv / shut
+    folder.mkdir(exist_ok=True)
+    before = _content(home.venv)
+    folder.chmod(0)
+    try:
+        assert _uninstall("--yes") == 0
+    finally:
+        folder.chmod(0o755)
+
+    assert _content(home.venv) == before
+    assert "it cannot be looked through" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("record", [b"a\xff,,\n", None])
+def test_an_environment_whose_packages_are_not_listed_stays(
+    systemd: FakeSystemd, record: bytes | None
+) -> None:
+    del systemd
+    home = Install()
+    listed = home.packages / "jarvis_host-1.dist-info" / "RECORD"
+    if record is None:
+        listed.unlink()
+    else:
+        listed.write_bytes(record)
+    before = _content(home.venv)
+
+    assert _uninstall("--yes") == 0
+
+    assert _content(home.venv) == before
+
+
+@pytest.mark.parametrize("variable", ["XDG_STATE_HOME", "XDG_CONFIG_HOME"])
+def test_an_environment_with_the_state_or_settings_in_it_stays(
+    systemd: FakeSystemd, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    del systemd
+    venv = Path.home() / "jarvis" / ".venv"
+    monkeypatch.setenv(variable, str(venv / "lib" / "mine"))
+    home = Install(record=False)
+    _touch(venv / "pyvenv.cfg")
+    installed.record(units=(VOICE,), venv=venv)
+    before = _content(venv)
+
+    assert _uninstall("--yes") == 0
+
+    before.pop(home.units / VOICE, None)  # a unit goes wherever it is
+    assert _content(venv) == before
+    assert installed.record_file().exists()
+    assert (paths.state_dir() / "memory.sqlite").exists()
+    assert (paths.config_dir() / "skills" / "mine" / "SKILL.md").exists()
+
+
+@pytest.mark.parametrize("when", ["question", "stop"])
+def test_what_is_put_there_after_the_question_stays(
+    systemd: FakeSystemd,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    when: str,
+) -> None:
+    home = Install()
+    model = home.venv / "share" / "model.gguf"
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    def meanwhile() -> None:
+        _touch(model, "mine")
+        home.link.unlink()
+        _touch(home.link, "#!/bin/sh\n# mine\n")
+
+    def typed(_prompt: str) -> str:
+        if when == "question":
+            meanwhile()
+        return "yes"
+
+    def systemctl(*args: str) -> int:
+        if when == "stop" and args[0] == "disable" and not model.exists():
+            meanwhile()
+        return systemd.systemctl(*args)
+
+    monkeypatch.setattr("builtins.input", typed)
+    monkeypatch.setattr(cli_uninstall, "systemctl", systemctl)
+
+    assert _uninstall() == 1
+
+    assert model.read_text(encoding="utf-8") == "mine"
+    assert home.link.read_text(encoding="utf-8").endswith("# mine\n")
+    assert (home.venv / "bin" / "jarvisctl").exists()
+    assert installed.record_file().exists()
+    out = capsys.readouterr().out
+    assert "'share/model.gguf' in it did not come with Jarvis" in out
+    assert "it no longer links to Jarvis's environment" in out
+
+
+def test_what_is_put_there_while_the_environment_goes_stays(
+    systemd: FakeSystemd, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del systemd
+    home = Install()
+    model = home.venv / "share" / "model.gguf"
+    unlink = Path.unlink
+
+    def unlinked(path: Path, *, missing_ok: bool = False) -> None:
+        if path.name == "jarvisctl" and home.venv in path.parents:
+            _touch(model, "mine")
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlinked)
+
+    assert _uninstall("--yes") == 1
+
+    assert model.read_text(encoding="utf-8") == "mine"
+    assert (home.venv / "pyvenv.cfg").exists()
 
 
 def test_without_a_yes_it_refuses_and_changes_nothing(
