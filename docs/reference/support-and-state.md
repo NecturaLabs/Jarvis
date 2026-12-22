@@ -200,6 +200,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `OpenMeteo._lock`, `Searxng._lock`, `PageReader._lock` (`web/`) | Making the one HTTP client. |
 | `ArcticShift._lock` | The HTTP client and the time until which each address is busy. |
 | `_IMPORTING` (`web/page.py`) | The first import of trafilatura. |
+| `ToolProgram._lock` (`toolprogram.py`) | The running `jarvis-tools`, its crashes, the calls it answers and what is written to it. |
 | `Browser._lock` (`web/browser.py`, re-entrant) | The browser session: one command, expiry or close at a time. |
 | `_IN_USE_LOCK` | The session folders in use in this process. |
 | `FolderServer._lock` (`web/preview.py`) | The preview server and its folder's descriptor. |
@@ -323,7 +324,8 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the units and the config that become systemd lines: `services.py`, `config.py`;
 - the system prompt: `prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
-  `web/browserops.py`, and downloads, `media/`;
+  `web/browserops.py`, the program that can take their place at the network, `host-rs/tools-web/` with
+  `toolprogram.py`, and downloads, `media/`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
 - pictures: `pictures.py`, decoding picture bytes anyone may have made, and `chat/clipboard.py`,
   which starts `wl-paste`.

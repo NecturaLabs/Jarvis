@@ -15,7 +15,6 @@ import json
 import logging
 import os
 import socket
-import subprocess
 import threading
 import time
 from dataclasses import replace
@@ -23,6 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
 from urllib.parse import urlsplit
 
+from jarvis_host import hostprogram
+from jarvis_host.hostprogram import END_S, START_S, end
 from jarvis_host.webchat.http_base import PERMISSIONS
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
@@ -39,10 +40,9 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
 PROTOCOL: Final = 1
-BUILT = Path(__file__).parents[5] / "host-rs" / "target" / "release" / "jarvis-web"
+NAME: Final = "jarvis-web"
+BUILT = hostprogram.BUILT / NAME
 BACKLOG: Final = 128  # connections that may wait while the program is started again
-START_S = 10.0  # for the program to say it is ready
-END_S = 5.0  # for the program to send the last replies and end
 CRASHES = 5  # within `CRASH_WINDOW_S`, and the Python server takes over
 CRASH_WINDOW_S = 60.0
 HEAD_S = 10.0  # as `Server` gives a connection it accepted
@@ -59,22 +59,7 @@ def program(settings: WebchatConfig) -> Path:
 
 def problem(path: Path) -> str:
     """Return why the program at `path` cannot be used, or "" when it can."""
-    if not path.is_file():
-        return f"there is no program at {path}"
-    try:
-        said = subprocess.run(
-            [str(path), "--version"],
-            capture_output=True,
-            text=True,
-            timeout=START_S,
-            check=True,
-            env={},
-        ).stdout.split()
-    except OSError, subprocess.SubprocessError, ValueError:
-        return f"{path} does not run"
-    if said[:1] != ["jarvis-web"] or said[-2:] != ["protocol", str(PROTOCOL)]:
-        return f"{path} was built from another version of Jarvis"
-    return ""
+    return hostprogram.problem(path, NAME, PROTOCOL)
 
 
 def serve_http(path: Path, port: int, site: Site) -> FrontServer:
@@ -199,7 +184,7 @@ class FrontServer:
             else None,
         }
 
-    def _start(self) -> tuple[socket.socket, subprocess.Popen[bytes]]:
+    def _start(self) -> tuple[socket.socket, hostprogram.Process]:
         try:
             link, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         except OSError as exc:
@@ -207,14 +192,7 @@ class FrontServer:
             raise FrontError(msg) from None
         with theirs:
             try:
-                # It gets nothing of this process but the socket, and its errors go to the same log.
-                process = subprocess.Popen(
-                    [str(self._path)],
-                    stdin=theirs.fileno(),
-                    stdout=subprocess.DEVNULL,
-                    env={},
-                    cwd="/",
-                )
+                process = hostprogram.start(self._path, theirs)
             except OSError as exc:
                 link.close()
                 msg = problem(self._path) or f"{self._path}: {exc.strerror}"
@@ -229,7 +207,7 @@ class FrontServer:
             ready = False
         if not ready:
             link.close()
-            _end(process)
+            end(process)
             msg = problem(self._path) or f"{self._path} did not get ready"
             raise FrontError(msg)
         link.settimeout(None)
@@ -265,7 +243,7 @@ class FrontServer:
                 os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
                 self._take(socket.socket(fileno=sockets[0]))
         link.close()
-        code = _end(self._process)
+        code = end(self._process)
         with self._lock:
             if self._stopping:
                 return False
@@ -340,7 +318,7 @@ class FrontServer:
         """Stop, and free the address."""
         self.shutdown()
         self._link.close()
-        _end(self._process)
+        end(self._process)
         for listener in self._listeners:
             listener.close()
         if isinstance(self._alone, TlsHttp3Server):
@@ -359,12 +337,3 @@ class FrontServer:
     ) -> None:
         """Stop the program and the server behind it."""
         self.server_close()
-
-
-def _end(process: subprocess.Popen[bytes]) -> int:
-    """Wait for a program whose socket was closed to end, and end it when it does not."""
-    try:
-        return process.wait(END_S)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        return process.wait()

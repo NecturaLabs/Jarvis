@@ -324,6 +324,12 @@ reddit_comments = 6
 read_ahead = 2
 read_first = 0  # results a search reads when the call does not say (up to 3)
 
+# Which side runs the web tools: "python", or "rust" for the program built in host-rs/
+# (docs/configuration.md). `program` names another build of it.
+[tools]
+web = "python"
+program = ""
+
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search
 # box, a picture of the page. [chat] and [agent] each switch its tools on with `browser`. It has
 # its own throwaway profile, reaches only public addresses and closes after idle_close_s seconds.

@@ -1,0 +1,271 @@
+//! The private socket to Python: one JSON object per line each way.
+//!
+//! Python says `hello` with the versions it speaks, then sends each `tool_call`. A call is answered by
+//! a `tool_result` with the same `id`, whose `result` is null when this program has no answer and
+//! Python must find its own. Before a redirect is followed, `redirect` asks Python, which knows the
+//! sites that refused. The fields follow the engine's messages (`cli-rs/process`). At the end of its input
+//! the program ends.
+
+use std::{
+    collections::HashMap,
+    io,
+    os::fd::AsFd as _,
+    os::unix::net::UnixStream as StdUnixStream,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use anyhow::Context as _;
+use jarvis_tools_web::{
+    Session, Web,
+    page::Gate,
+    wire::{Later, Wire},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
+    net::{UnixStream, unix::OwnedReadHalf},
+    sync::{Semaphore, mpsc, oneshot},
+    task::AbortHandle,
+};
+
+/// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
+pub const PROTOCOL: u32 = 1;
+/// The longest line Python may send: a query and an address are far shorter.
+const LONGEST_LINE: u64 = 256 * 1024;
+/// Calls that run side by side. More wait for their turn.
+const AT_ONCE: usize = 32;
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Said {
+    Hello {
+        versions: Vec<u32>,
+        certificates: PathBuf,
+    },
+    ToolCall {
+        request: String,
+        id: String,
+        name: String,
+        args: Value,
+        session: String,
+        #[serde(default)]
+        setting: Value,
+    },
+    /// Python's answer to a `redirect`.
+    Redirect {
+        id: String,
+        go: bool,
+    },
+    Cancel {
+        id: String,
+    },
+    /// The conversation is over: its cookies and what it read go.
+    Forget {
+        session: String,
+    },
+}
+
+/// Runs until Python closes the socket. `connect` makes the network, given Python's certificate
+/// authorities, and `networks` is where Linux lists this PC's own.
+pub fn serve(
+    networks: &str,
+    connect: impl FnOnce(&Path) -> anyhow::Result<Arc<dyn Wire>>,
+) -> anyhow::Result<()> {
+    let socket = StdUnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    socket
+        .set_nonblocking(true)
+        .and_then(|()| socket.peer_addr())
+        .context("Jarvis starts this program, with a socket to it")?;
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?
+        .block_on(run(socket, networks, connect))
+}
+
+async fn run(
+    socket: StdUnixStream,
+    networks: &str,
+    connect: impl FnOnce(&Path) -> anyhow::Result<Arc<dyn Wire>>,
+) -> anyhow::Result<()> {
+    let (read, mut write) = UnixStream::from_std(socket)?.into_split();
+    let mut read = BufReader::new(read);
+    let Some(Said::Hello {
+        versions,
+        certificates,
+    }) = next(&mut read).await?
+    else {
+        anyhow::bail!("no hello");
+    };
+    anyhow::ensure!(
+        versions.contains(&PROTOCOL),
+        "this program speaks protocol {PROTOCOL}: build it again"
+    );
+    let web = Web::new(connect(&certificates)?, networks);
+    let (say, mut lines) = mpsc::unbounded_channel::<Value>();
+    tokio::spawn(async move {
+        while let Some(line) = lines.recv().await {
+            let mut line = line.to_string();
+            line.push('\n');
+            if write.write_all(line.as_bytes()).await.is_err() {
+                return; // Python is gone, and the end of the input says so
+            }
+        }
+    });
+    let hello = json!({
+        "type": "hello",
+        "version": PROTOCOL,
+        "program": env!("CARGO_PKG_VERSION"),
+    });
+    say.send(hello)?;
+    let program = Arc::new(Program {
+        web,
+        say,
+        turns: Semaphore::new(AT_ONCE),
+        sessions: Mutex::default(),
+        running: Mutex::default(),
+        redirects: Mutex::default(),
+    });
+    while let Some(said) = next(&mut read).await? {
+        program.take(said);
+    }
+    Ok(())
+}
+
+async fn next(read: &mut BufReader<OwnedReadHalf>) -> anyhow::Result<Option<Said>> {
+    let mut line = Vec::new();
+    let size = read.take(LONGEST_LINE).read_until(b'\n', &mut line).await?;
+    if size == 0 {
+        return Ok(None);
+    }
+    anyhow::ensure!(line.ends_with(b"\n"), "a line without an end");
+    // The line itself may hold what the owner asked, so it is not repeated.
+    serde_json::from_slice(&line)
+        .map(Some)
+        .map_err(|_| anyhow::anyhow!("unknown or malformed message"))
+}
+
+struct Program {
+    web: Web,
+    say: mpsc::UnboundedSender<Value>,
+    turns: Semaphore,
+    sessions: Mutex<HashMap<String, Arc<Session>>>,
+    running: Mutex<HashMap<String, AbortHandle>>,
+    redirects: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+}
+
+struct Call {
+    request: String,
+    id: String,
+    name: String,
+    args: Value,
+    setting: Value,
+    session: Arc<Session>,
+}
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Program {
+    fn take(self: &Arc<Self>, said: Said) {
+        match said {
+            Said::Hello { .. } => {}
+            Said::ToolCall {
+                request,
+                id,
+                name,
+                args,
+                session,
+                setting,
+            } => {
+                let session = lock(&self.sessions).entry(session).or_default().clone();
+                self.start(Call {
+                    request,
+                    id,
+                    name,
+                    args,
+                    setting,
+                    session,
+                });
+            }
+            Said::Redirect { id, go } => {
+                if let Some(waiting) = lock(&self.redirects).remove(&id) {
+                    let _ = waiting.send(go);
+                }
+            }
+            Said::Cancel { id } => {
+                lock(&self.redirects).remove(&id);
+                if let Some(running) = lock(&self.running).remove(&id) {
+                    running.abort();
+                }
+            }
+            Said::Forget { session } => {
+                lock(&self.sessions).remove(&session);
+            }
+        }
+    }
+
+    fn start(self: &Arc<Self>, call: Call) {
+        let (request, id) = (call.request.clone(), call.id.clone());
+        let mut running = lock(&self.running);
+        let program = self.clone();
+        let work = tokio::spawn(async move { program.answer(call).await });
+        running.insert(id.clone(), work.abort_handle());
+        drop(running);
+        let program = self.clone();
+        tokio::spawn(async move {
+            // A call that failed inside has no answer. One that was cancelled is not waited for.
+            let result = work.await.unwrap_or(Value::Null);
+            if lock(&program.running).remove(&id).is_some() {
+                let said = json!({
+                    "type": "tool_result",
+                    "request": request,
+                    "id": id,
+                    "result": result,
+                });
+                let _ = program.say.send(said);
+            }
+        });
+    }
+
+    async fn answer(self: Arc<Self>, call: Call) -> Value {
+        let Ok(_turn) = self.turns.acquire().await else {
+            return Value::Null;
+        };
+        let asks = Asks {
+            program: &self,
+            request: &call.request,
+            id: &call.id,
+        };
+        let answered = self
+            .web
+            .call(&call.session, &call.name, call.args, &call.setting, &asks);
+        answered.await.unwrap_or(Value::Null)
+    }
+}
+
+/// Asks Python whether a redirect may be followed.
+struct Asks<'a> {
+    program: &'a Program,
+    request: &'a str,
+    id: &'a str,
+}
+
+impl Gate for Asks<'_> {
+    fn may_open<'a>(&'a self, address: &'a str) -> Later<'a, bool> {
+        Box::pin(async move {
+            let (answer, waiting) = oneshot::channel();
+            lock(&self.program.redirects).insert(self.id.to_owned(), answer);
+            let asked = json!({
+                "type": "redirect",
+                "request": self.request,
+                "id": self.id,
+                "url": address,
+            });
+            self.program.say.send(asked).is_ok() && waiting.await.unwrap_or(false)
+        })
+    }
+}

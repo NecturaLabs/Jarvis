@@ -2474,6 +2474,15 @@ def test_the_weather_service_error_names_no_status_number() -> None:
     assert not any(ch.isdigit() for ch in str(caught.value))
 
 
+def test_a_week_without_days_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = ("temperature_2m_max", "temperature_2m_min", "precipitation_probability_max")
+    empty: dict[str, list[object]] = {name: [] for name in ("time", "weather_code", *names)}
+    monkeypatch.setitem(FORECAST, "daily", empty)
+
+    with pytest.raises(OperationError, match="no data for the week"):
+        _run(_ops(Net()), "weather", when="week")
+
+
 def test_the_missing_hour_names_its_cause() -> None:
     sun = Now(1.0, 1.0, "clear", 1.0, 0.0)
     no_clock = Forecast(sun, (), "celsius", "kmh")

@@ -41,6 +41,7 @@ from jarvis.config_testers import (
     check_ptt_key,
     normalize_server_url,
 )
+from jarvis.config_tools import ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
@@ -1304,6 +1305,7 @@ class Config(_Section):
     format: FormatConfig = Field(default_factory=FormatConfig)
     weather: WeatherConfig = Field(default_factory=WeatherConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    tools: ToolsConfig = Field(default_factory=ToolsConfig)
     browser: BrowserConfig = Field(default_factory=BrowserConfig)
     files: FilesConfig = Field(default_factory=FilesConfig)
     apps: AppsConfig = Field(default_factory=AppsConfig)

@@ -29,3 +29,5 @@ TEXTS: Final[dict[str, dict[str, str]]] = _read("texts")
 PATTERNS: Final[dict[str, str]] = _read("patterns")
 # The numbers that name what went wrong, for programs that read them.
 ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")
+# What the web tools know and say, the same in Python and in Rust.
+WEB: Final[dict[str, Any]] = _read("web")

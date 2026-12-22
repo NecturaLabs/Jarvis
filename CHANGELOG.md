@@ -11,6 +11,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
   listening models. It is off by default.
+- A Rust program, `jarvis-tools`, can answer the time and weather and make the requests for web search, pages and
+  Reddit. Python takes over when it is missing or crashes. It is off by default: build it and set
+  `web = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
   status and hands the rest to the Python server. It is off by default: build it and set
   `server = "rust"` under `[webchat]`.
@@ -1205,6 +1208,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Asking for a week's forecast says so when the weather service has no days for it, where the look-up failed without
+  a reason.
+- Pages can no longer be read from two more address ranges that are never public sites: `5f00::/16` and
+  `100:0:0:1::/64`.
 - Jarvis no longer sends you to the chat window, which is gone: PC audio is turned on in its settings
   (`jarvisctl pc-audio on`, or the panel in the bar), and changed plugins are used after `jarvisctl restart`.
 - The host's messages and docs name its own command, `jarvisctl`, where they said `jarvis`, and installs and

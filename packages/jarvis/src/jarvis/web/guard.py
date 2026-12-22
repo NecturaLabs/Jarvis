@@ -26,31 +26,37 @@ from typing import TYPE_CHECKING, Any, cast, override
 import httpcore
 import httpx
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Iterator
 
+_LIMITS = contract.WEB["limits"]
 ALLOWED_PORTS = frozenset({80, 443})
-DNS_TIMEOUT_S = 5.0
-MAX_ANSWER_BYTES = 1_000_000
+DNS_TIMEOUT_S: float = _LIMITS["name_s"]
+MAX_ANSWER_BYTES: int = _LIMITS["answer_bytes"]
 # The whole of one answer from a fixed service, however slowly it arrives (`TIMEOUT` is per read).
-ANSWER_LIMIT_S = 15.0
+ANSWER_LIMIT_S: float = _LIMITS["answer_s"]
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")  # IPv4-translated (SIIT), RFC 2765
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
 # Deprecated (RFC 3879), and Python calls it global, but a network may still route it as its own.
 _SITE_LOCAL = ipaddress.ip_network("fec0::/10")
+# Special-purpose addresses Python 3.14 takes for global ones: segment routing's (RFC 9602) and the
+# dummy prefix (RFC 9780).
+_NOT_ROUTED = (ipaddress.ip_network("5f00::/16"), ipaddress.ip_network("100:0:0:1::/64"))
 # Linux's routing tables and addresses: which networks this PC reaches without a router.
 NET_FILES = Path("/proc/net")
 _RTF_GATEWAY = 0x2
 _RTF_REJECT = 0x200
 # The widest route without a router taken as a network of this PC's own; a wider one (`0.0.0.0/1`,
 # `2000::/3`) is a VPN's share of the internet.
-_WIDEST_LINK = {4: 8, 6: 16}
+_WIDEST_LINK: dict[int, int] = {4: _LIMITS["widest_link_v4"], 6: _LIMITS["widest_link_v6"]}
 _LOW_32_BITS = 0xFFFFFFFF
 # Generic on purpose: no request names the owner, this machine or the project.
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) voice-assistant"
-TIMEOUT = httpx.Timeout(10.0, connect=5.0)
-PLAIN_HOSTS = 256  # sites remembered as answering only over HTTP/1.1
+USER_AGENT: str = contract.WEB["user_agent"]
+TIMEOUT = httpx.Timeout(_LIMITS["read_s"], connect=_LIMITS["connect_s"])
+PLAIN_HOSTS: int = _LIMITS["plain_hosts"]  # sites remembered as answering only over HTTP/1.1
 # A request extension: the seconds the whole answer, headers included, may take. `TIMEOUT` is per
 # read, so a server that sends a byte every few seconds would otherwise hold a request for hours.
 WITHIN = "within"
@@ -93,7 +99,7 @@ def is_public(address: str) -> bool:
     except ValueError:
         return False
     if isinstance(ip, ipaddress.IPv6Address):
-        if ip in _IPV4_COMPATIBLE or ip in _SITE_LOCAL:
+        if ip in _IPV4_COMPATIBLE or ip in _SITE_LOCAL or any(ip in net for net in _NOT_ROUTED):
             return False
         if ip in _NAT64 or ip in _TRANSLATED:
             return is_public(str(ipaddress.IPv4Address(int(ip) & _LOW_32_BITS)))

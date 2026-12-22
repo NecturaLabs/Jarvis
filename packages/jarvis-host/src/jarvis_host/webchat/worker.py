@@ -1104,6 +1104,7 @@ def answer(  # ruff: ignore[too-many-parameters,too-many-locals] - one request a
             "chat": chat_limits.model_copy(update={"tools": "all", "browser": True, **thinking}),
             "channels": saved.channels.model_copy(update={"shared": False}),
             "plugins": config.PluginsConfig(),
+            "tools": config.ToolsConfig(web="python"),  # the sandbox does not hold the Rust program
             "privacy": saved.privacy.model_copy(update={"transcripts": True}),
             "spotify": saved.spotify.model_copy(update={"client_id": spotify}),
             "strata": saved.strata.model_copy(

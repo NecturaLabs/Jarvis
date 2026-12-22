@@ -33,13 +33,13 @@ See [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md
 
 Paths are relative to either Python package.
 
-- What the client, the host and the page share is written once in `contracts/`
+- What client, host and page share is written once in `contracts/`
   ([ADR 0068](adr/0068-one-contract-folder.md)).
-- The terminal client is `cli-rs/`, a separate Rust program ([its README](../cli-rs/README.md),
-  [ADR 0065](adr/0065-native-client.md)). Its agent is the crate [`cli-rs/engine/`](../cli-rs/engine/README.md).
-- Rust programs of the host are in [`host-rs/`](../host-rs/README.md). `jarvis-web` can hold Jarvis Web's
-  address in front of the Python server ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)).
-  Nothing here is part of either.
+- The terminal client is `cli-rs/`, a Rust program ([its README](../cli-rs/README.md),
+  [ADR 0065](adr/0065-native-client.md)). Its agent is [`cli-rs/engine/`](../cli-rs/engine/README.md).
+- [`host-rs/`](../host-rs/README.md) has Rust programs: `jarvis-web` for Jarvis Web's address
+  ([0070](adr/0070-the-web-server-moves-to-rust.md)), `jarvis-tools` for the web tools
+  ([0072](adr/0072-the-web-tools-move-to-rust.md)).
 - `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
@@ -144,6 +144,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
+| `hostprogram.py`, `toolprogram.py`, `web/rustclients.py` | Run `host-rs/` programs. | Pass on the environment; retry a refusal. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvis` and the voice service's wiring. | Logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
@@ -186,7 +187,7 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 | `calc.py` | `calculate`: exact arithmetic. | Run the text; compute without a bound. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
-| `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_webchat.py`, `bounds.py` | `config.toml`: the validated, versioned schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
+| `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: the validated, versioned schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
 | `filedefaults.py` | The file-access defaults: desktop settings read by default, system folders, the deny-entry form. | Read or write a file. |
 
 ### Terminal and editor sessions

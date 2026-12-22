@@ -14,12 +14,14 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `messages.json` | What the server, the page and the terminal client send each other, by channel: for each message the fields it always has and the ones it may have, each with an example whose JSON kind is its type. An example of `null` may be a number. Every event of a run but `audio` and `ping` also has its number, `seq`. |
 | `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |
 | `help.json` | The terminal client's commands, help text and settings names. |
+| `web.json` | What the web tools of the host share: the services and limits, the words for each failure, and the tables of countries, regions and weather. |
 | `guides/` | `system.md`, the text the terminal client's prompt begins with, and the guides that both the client and the server give the model. |
 | `cases/` | Inputs with the answer each side that has the rule must give, for rules that more than one language has to run. |
 
 How each side reads them:
 
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
+  `host-rs/tools-web` reads `web.json`.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its

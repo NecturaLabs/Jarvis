@@ -19,30 +19,35 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 
+from jarvis import contract
 from jarvis.jsonutil import obj, objs
 from jarvis.web.guard import read_capped
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-API = "https://arctic-shift.photon-reddit.com/api"
+_LIMITS = contract.WEB["limits"]
+_SAID = contract.WEB["said"]["reddit"]
+API: str = contract.WEB["services"]["reddit"]
 POST_ID = re.compile(r"[a-z0-9]{1,12}")
 SUBREDDIT = re.compile(r"[A-Za-z0-9_]{2,21}")
-MAX_IDS = 10
-COMMENT_FETCH = 40
+MAX_IDS: int = _LIMITS["reddit_posts"]
+COMMENT_FETCH: int = _LIMITS["reddit_comments"]
 # The archive answers 429 when it is read too often (by anyone: it is shared), with the seconds
 # until it frees up in `x-ratelimit-reset`. One that frees up this soon is waited for, once.
-SHORT_BUSY_S = 3.0
-BUSY_UNSAID_S = 30.0  # how long one that does not say, or one that failed, is left alone
-MAX_BUSY_S = 300.0
+SHORT_BUSY_S: float = _LIMITS["reddit_short_busy_s"]
+BUSY_UNSAID_S: float = _LIMITS[
+    "reddit_busy_s"
+]  # how long one that does not say, or one that failed, is left alone
+MAX_BUSY_S: float = _LIMITS["reddit_busy_max_s"]
 # The archive is shared and sets its limits by its own load; its README says a couple of requests
 # a second is nothing to worry about. Requests, whichever threads they come from, start at least
 # this far apart, and wait at most `SHORT_BUSY_S` for the reset of a limit that is used up.
-REQUEST_GAP_S = 0.5
+REQUEST_GAP_S: float = _LIMITS["reddit_gap_s"]
 # A thread read once is read again (a follow-up question, a second search that lists it) without
 # a request for this long; at most this many posts and this many comment lists are kept.
-CACHE_S = 1800.0
-MAX_CACHED = 64
+CACHE_S: float = _LIMITS["reddit_kept_s"]
+MAX_CACHED: int = _LIMITS["reddit_kept"]
 
 
 class RedditUnavailableError(Exception):
@@ -55,10 +60,7 @@ class RedditBusyError(RedditUnavailableError):
     def __init__(self, seconds: float) -> None:
         """Say how long the archive is busy for, in whole seconds."""
         self.seconds = max(1, math.ceil(seconds))
-        super().__init__(
-            "the Reddit archive is busy (it limits how often it is read) for about "
-            f"{self.seconds} seconds more"
-        )
+        super().__init__(_SAID["busy"].format(seconds=self.seconds))
 
 
 def _busy_for(headers: httpx.Headers, now: float) -> float:
@@ -109,10 +111,10 @@ def _data(body: bytes) -> list[dict[str, Any]]:
     try:
         data = obj(json.loads(body)).get("data")
     except (ValueError, RecursionError) as exc:
-        msg = "the Reddit archive's answer could not be read"
+        msg = _SAID["unreadable"]
         raise RedditUnavailableError(msg) from exc
     if not isinstance(data, list):
-        msg = "the Reddit archive's answer could not be read"
+        msg = _SAID["unreadable"]
         raise RedditUnavailableError(msg)
     return objs(cast("list[object]", data))
 
@@ -196,12 +198,11 @@ class ArcticShift:
             if self._http is None:
                 self._http = self._factory()
             http = self._http
-            until, why = self._left_alone.get(path, (float("-inf"), ""))
-            left = until - self._clock()
+        left, why = self._alone_for(path)
         if left > 0:
             if not why:
                 raise RedditBusyError(left)
-            msg = f"{why}, so it is left alone for about {math.ceil(left)} seconds more"
+            msg = _SAID["left_alone"].format(why=why, seconds=math.ceil(left))
             raise RedditUnavailableError(msg)
         try:
             return self._ask(http, path, params)
@@ -211,6 +212,22 @@ class ArcticShift:
         except RedditUnavailableError as exc:
             self._leave(path, BUSY_UNSAID_S, str(exc))
             raise
+
+    def _alone_for(self, path: str) -> tuple[float, str]:
+        """Return the seconds `path` is still left alone for (0 for none), and the failure why."""
+        with self._lock:
+            until, why = self._left_alone.get(path, (float("-inf"), ""))
+        return max(until - self._clock(), 0.0), why
+
+    def _pause(self) -> float:
+        """Return the seconds until the next request may start."""
+        with self._pace_lock:
+            return max(self._next_at - self._clock(), 0.0)
+
+    def _asked_elsewhere(self) -> None:
+        """Count a request that was not paced here toward the next one's pause."""
+        with self._pace_lock:
+            self._next_at = max(self._next_at, self._clock() + self._gap)
 
     def _ask(self, http: httpx.Client, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         """Send the look-up, once more after a short wait it asks for, and read the answer.
@@ -232,7 +249,7 @@ class ArcticShift:
         if status == HTTPStatus.TOO_MANY_REQUESTS:
             raise RedditBusyError(wait)
         if status != HTTPStatus.OK:
-            msg = f"the Reddit archive gave an error (HTTP {status})"
+            msg = _SAID["error"].format(status=status)
             raise RedditUnavailableError(msg)
         return _data(body)
 
@@ -290,8 +307,7 @@ class ArcticShift:
         if paced:
             self._pace()
         else:
-            with self._pace_lock:
-                self._next_at = max(self._next_at, self._clock() + self._gap)
+            self._asked_elsewhere()
         try:
             with http.stream("GET", f"{API}{path}", params=params) as response:
                 status = response.status_code
@@ -303,10 +319,10 @@ class ArcticShift:
                     else 0.0
                 )
         except httpx.HTTPError as exc:
-            msg = "the Reddit archive didn't answer"
+            msg = _SAID["down"]
             raise RedditUnavailableError(msg) from exc
         except ValueError as exc:
-            msg = "the Reddit archive's answer was too large"
+            msg = _SAID["large"]
             raise RedditUnavailableError(msg) from exc
         return status, body, wait
 
@@ -345,21 +361,26 @@ class ArcticShift:
         missing = [i for i in wanted if i not in found]
         if not missing:
             return found
-        for item in self._get("/posts/ids", {"ids": ",".join(missing)}):
-            post_id = str(item.get("id") or "")
-            subreddit = str(item.get("subreddit") or "")
-            if post_id not in missing or not SUBREDDIT.fullmatch(subreddit):
-                continue
-            found[post_id] = post = Post(
-                post_id,
-                subreddit,
+        for post in self._read_posts(missing):
+            found[post.id] = post
+            self._remember(self._posts_seen, post.id, post)
+        return found
+
+    def _read_posts(self, ids: list[str]) -> list[Post]:
+        """Ask the archive for the posts `ids`."""
+        return [
+            Post(
+                str(item["id"]),
+                str(item["subreddit"]),
                 _text(item.get("title")),
                 _int(item.get("score")),
                 _int(item.get("num_comments")),
                 _text(item.get("selftext")),
             )
-            self._remember(self._posts_seen, post_id, post)
-        return found
+            for item in self._get("/posts/ids", {"ids": ",".join(ids)})
+            if str(item.get("id") or "") in ids
+            and SUBREDDIT.fullmatch(str(item.get("subreddit") or ""))
+        ]
 
     def top_comments(self, post_id: str, limit: int) -> list[Comment]:
         """Return the post's `limit` highest-scored top-level comments, best first.
@@ -372,6 +393,12 @@ class ArcticShift:
             return []
         if (known := self._remembered(self._comments_seen, post_id)) is not None:
             return known[:limit]
+        comments = self._read_comments(post_id)
+        self._remember(self._comments_seen, post_id, comments)
+        return comments[:limit]
+
+    def _read_comments(self, post_id: str) -> list[Comment]:
+        """Ask the archive for a post's top-level comments, best first."""
         tree = self._get("/comments/tree", {"link_id": post_id, "limit": COMMENT_FETCH})
         comments = [
             Comment(_int(data.get("score")), _text(data.get("body")))
@@ -379,5 +406,4 @@ class ArcticShift:
             if _text(data.get("body")) not in {"", "[deleted]", "[removed]"}
         ]
         comments.sort(key=lambda c: c.score, reverse=True)
-        self._remember(self._comments_seen, post_id, comments)
-        return comments[:limit]
+        return comments

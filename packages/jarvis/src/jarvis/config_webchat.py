@@ -6,10 +6,15 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict
 
 
-def _whole_path(value: str) -> str:
+def whole_path(value: str) -> str:
+    """Return the path of a program to start, which is started from another folder.
+
+    Raises:
+        ValueError: it is not a whole path.
+    """
     cleaned = value.strip()
     if cleaned and ("\0" in cleaned or not Path(cleaned).expanduser().is_absolute()):
-        msg = "webchat.program must be a whole path"  # it is started from another folder
+        msg = "a program must be named by its whole path"
         raise ValueError(msg)
     return cleaned
 
@@ -23,4 +28,4 @@ class WebchatConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     server: Literal["python", "rust"] = "python"
-    program: Annotated[str, AfterValidator(_whole_path)] = ""
+    program: Annotated[str, AfterValidator(whole_path)] = ""

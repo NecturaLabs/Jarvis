@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
+from jarvis import contract
 from jarvis.jsonutil import obj, objs
 from jarvis.web.guard import read_capped
 from jarvis_host.web.zones import bare
@@ -23,49 +24,24 @@ from jarvis_host.web.zones import bare
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-FORECAST = "https://api.open-meteo.com/v1/forecast"
-GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
-FORECAST_DAYS = 7
+_LIMITS = contract.WEB["limits"]
+_SAID = contract.WEB["said"]["weather"]
+FORECAST: str = contract.WEB["services"]["forecast"]
+GEOCODE: str = contract.WEB["services"]["geocode"]
+FORECAST_DAYS: int = _LIMITS["forecast_days"]
 _COUNTRY_CODE = re.compile(r"[A-Z]{2}")
 # "Name (qualifier)" or "Name, qualifier": the geocoder takes the name alone.
 _QUALIFIER_SEP = re.compile(r"[,()]")  # between the name's qualifiers, in any mix of the two forms
-_CHOICES = 10  # matches asked for when a qualifier picks among them
-_CURRENT = "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation"
-_DAILY = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
-_HOURLY = "temperature_2m,precipitation_probability,weather_code"
+_CHOICES: int = _LIMITS["place_choices"]  # matches asked for when a qualifier picks among them
+_CURRENT: str = contract.WEB["forecast"]["current"]
+_DAILY: str = contract.WEB["forecast"]["daily"]
+_HOURLY: str = contract.WEB["forecast"]["hourly"]
 _HOUR = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:00")
 _MINUTE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 
 # WMO weather interpretation codes, as Open-Meteo documents them, in plain spoken words.
 CONDITIONS: dict[int, str] = {
-    0: "clear",
-    1: "mostly clear",
-    2: "partly cloudy",
-    3: "overcast",
-    45: "foggy",
-    48: "foggy with frost",
-    51: "light drizzle",
-    53: "drizzle",
-    55: "heavy drizzle",
-    56: "freezing drizzle",
-    57: "heavy freezing drizzle",
-    61: "light rain",
-    63: "rain",
-    65: "heavy rain",
-    66: "freezing rain",
-    67: "heavy freezing rain",
-    71: "light snow",
-    73: "snow",
-    75: "heavy snow",
-    77: "snow grains",
-    80: "light showers",
-    81: "showers",
-    82: "heavy showers",
-    85: "snow showers",
-    86: "heavy snow showers",
-    95: "thunderstorms",
-    96: "thunderstorms with hail",
-    99: "thunderstorms with heavy hail",
+    int(code): words for code, words in contract.WEB["forecast"]["conditions"].items()
 }
 
 
@@ -143,7 +119,7 @@ def _chance(value: object) -> int | None:
 
 def _number(value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        msg = "the forecast had a missing number"
+        msg = _SAID["number"]
         raise WeatherUnavailableError(msg)
     return float(value)
 
@@ -172,7 +148,7 @@ def _hours(hourly: dict[str, Any]) -> tuple[Hour, ...]:
     for key in ("time", "weather_code", "temperature_2m", "precipitation_probability"):
         column: object = hourly.get(key)
         if not isinstance(column, list):
-            msg = "the forecast had no hours"
+            msg = _SAID["hours"]
             raise WeatherUnavailableError(msg)
         columns.append(cast("list[object]", column))
     found: list[Hour] = []
@@ -205,7 +181,7 @@ def _zone(name: object) -> str:
     try:
         ZoneInfo(text)
     except (ZoneInfoNotFoundError, ValueError) as exc:
-        msg = "the place's time zone is unknown"
+        msg = _SAID["zone"]
         raise WeatherUnavailableError(msg) from exc
     return text
 
@@ -235,18 +211,18 @@ class OpenMeteo:
                 status = response.status_code
                 body = read_capped(response) if status == HTTPStatus.OK else b""
         except httpx.HTTPError as exc:
-            msg = "the weather service didn't answer"
+            msg = _SAID["down"]
             raise WeatherUnavailableError(msg) from exc
         except ValueError as exc:
-            msg = "the weather service's answer was too large"
+            msg = _SAID["large"]
             raise WeatherUnavailableError(msg) from exc
         if status != HTTPStatus.OK:
-            msg = "the weather service gave an error"
+            msg = _SAID["error"]
             raise WeatherUnavailableError(msg)
         try:
             return obj(json.loads(body))
         except ValueError as exc:
-            msg = "the weather service's answer could not be read"
+            msg = _SAID["unreadable"]
             raise WeatherUnavailableError(msg) from exc
 
     def find(self, name: str) -> Place | None:
@@ -338,7 +314,7 @@ class OpenMeteo:
         ):
             column: object = daily.get(key)
             if not isinstance(column, list):
-                msg = "the forecast had no days"
+                msg = _SAID["days"]
                 raise WeatherUnavailableError(msg)
             rows.append(cast("list[object]", column))
         days: list[Day] = []

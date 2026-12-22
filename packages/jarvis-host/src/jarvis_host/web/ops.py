@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.clock import boot_clock
 from jarvis.operations import (
     Operation,
@@ -54,8 +54,8 @@ from jarvis_host.web.forecast import (
     spoken_date,
     spoken_list,
     spoken_time,
-    utc_offset,
     weather_result,
+    zone_note,
 )
 from jarvis_host.web.found import (
     REMEMBERED,
@@ -81,6 +81,7 @@ if TYPE_CHECKING:
 
     from jarvis.config import Config, OwnerConfig
     from jarvis.pictures import PictureCache
+    from jarvis_host.web.rustclients import RustTools
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +93,8 @@ MAX_SUBREDDIT_WORDS = 100  # a guessed subreddit may be a phrase: its words wide
 MAX_URL = 2000
 MAX_POST_BODY = 600
 MAX_COMMENT = 300
-NO_HOME = "no home place is set. Ask the owner which place they mean."
+_WEATHER = contract.WEB["said"]["weather"]
+NO_HOME: str = _WEATHER["no_home"]
 MAX_SAID = 60  # characters of a search or an address a question repeats
 # A web address as the owner writes one; what a sentence puts after it is cut separately.
 _ADDRESS = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
@@ -245,16 +247,6 @@ def _image_source(url: str, *, specific_page: bool = False) -> str:
     return url
 
 
-def _hostname(url: str) -> str:
-    """Return the host of an address as one spelling, or "" when it has none.
-
-    The host as the request reaches it (IDNA-decoded, so `xn--` and Unicode spellings and the
-    ideographic and fullwidth dots are one), in lower case and without the trailing dot of a fully
-    qualified name, so `Blocked.example.` and `blocked.example` are one site.
-    """
-    return site_of(url)
-
-
 @dataclass(frozen=True, slots=True)
 class Clients:
     """The services the operations reach."""
@@ -263,6 +255,7 @@ class Clients:
     weather: OpenMeteo
     reddit: ArcticShift
     pages: PageReader
+    tools: RustTools | None = None  # the Rust program, when it answers for these
 
 
 class WebOps:
@@ -293,6 +286,7 @@ class WebOps:
         and memories matching a query.
         """
         super().__init__()
+        self._config = config
         self._clock_config = config.clock
         self._weather_config = config.weather
         self._research = config.research
@@ -300,6 +294,7 @@ class WebOps:
         self._weather = clients.weather
         self._reddit = clients.reddit
         self._pages = clients.pages
+        self._tools = clients.tools
         self._clock = clock
         self._uptime = uptime
         self._local_zone = local_zone
@@ -359,7 +354,7 @@ class WebOps:
         Raises:
             ChallengeError: a verification screen replaced the page.
         """
-        host = _hostname(url)
+        host = site_of(url)
         with self._found.lock:
             if url in self._found.browsed or host in self._found.browser_blocked:
                 raise failed
@@ -388,7 +383,7 @@ class WebOps:
         """
         if (ahead := self._read_already(url)) is not None:
             return ahead
-        host = _hostname(url)
+        host = site_of(url)
         with self._found.lock:
             if host in self._found.blocked:
                 # Not the site's name: that is outside text, and this message is Jarvis's own.
@@ -437,7 +432,7 @@ class WebOps:
         failed. A read of one of them then waits for this one (`_read_already`).
         """
         for hit in hits:
-            url, host = hit.url, _hostname(hit.url)
+            url, host = hit.url, site_of(hit.url)
             if reddit_thread(url) is not None:
                 continue
             with self._found.lock:
@@ -468,7 +463,7 @@ class WebOps:
                 self._pages.read(url, refuse=self._page_refused), check=self.check_sources
             )
         except PageError as exc:
-            self._note_unreadable(url, _hostname(url), exc, conversation)
+            self._note_unreadable(url, site_of(url), exc, conversation)
             if exc.status == HTTPStatus.FORBIDDEN or isinstance(exc, NoTextError):
                 ahead.error = exc  # what a read would not try again; any other, it does
         except Exception:
@@ -492,12 +487,12 @@ class WebOps:
         with self._found.lock:
             if self.check_sources:
                 self._found.check_address(url)
-            return _hostname(url) in self._found.blocked
+            return site_of(url) in self._found.blocked
 
     def _refused(self, url: str) -> bool:
         """Return whether the site of `url` answered 403 earlier in this conversation."""
         with self._found.lock:
-            return _hostname(url) in self._found.blocked
+            return site_of(url) in self._found.blocked
 
     def _note_unreadable(self, url: str, host: str, exc: PageError, conversation: int) -> None:
         """Remember a site that refused to be read (403), and a page that had no text or a 403.
@@ -506,7 +501,7 @@ class WebOps:
         """
         if exc.status != HTTPStatus.FORBIDDEN and not isinstance(exc, NoTextError):
             return
-        host = _hostname(exc.url) or host
+        host = site_of(exc.url) or host
         with self._found.lock:
             if conversation != self._found.conversation:
                 return  # the conversation was forgotten while the page was read
@@ -517,6 +512,17 @@ class WebOps:
             if exc.status == HTTPStatus.FORBIDDEN and host and host not in self._found.blocked:
                 self._found.blocked.append(host)
 
+    def _answered(self, name: str, args: dict[str, Any]) -> Result | None:
+        """Return what the Rust program answers `time_now` or `weather`, or None to answer here."""
+        if self._tools is None:
+            return None
+        return self._tools.answer(name, args, self._config, self._here())
+
+    def _here(self) -> datetime:
+        """Return the time now on this PC's clock."""
+        now = self._clock()
+        return now.astimezone(self._local_zone) if self._local_zone else now.astimezone()
+
     # --- time -------------------------------------------------------------------------------
 
     def time(self, args: dict[str, Any]) -> Result:
@@ -526,6 +532,8 @@ class WebOps:
         gets each of them. Any other place goes to the weather service: an unknown one, or a
         failure of that service, raises `OperationError`.
         """
+        if (answered := self._answered("time_now", args)) is not None:
+            return answered
         what = str(args.get("what", "time"))
         place = str(args.get("place", "")).strip()
         now = self._clock()
@@ -542,7 +550,7 @@ class WebOps:
             where = f" in {place_named(place, found.country, found.city)}"
             said = f" in {place}"
         else:
-            moment = now.astimezone(self._local_zone) if self._local_zone else now.astimezone()
+            moment = self._here()
             where = said = ""
         clock = spoken_time(moment, twelve_hour=self._clock_config.twelve_hour)
         day = spoken_date(moment.date())
@@ -551,7 +559,7 @@ class WebOps:
         if what == "date":
             return Result(f"Date{where}: {day} {moment.year}.{other}", spoken=f"It's {day}{said}.")
         return Result(
-            f"Time{where}: {clock}.{other}", spoken=f"It's {clock}{said}.", note=_zone_note(moment)
+            f"Time{where}: {clock}.{other}", spoken=f"It's {clock}{said}.", note=zone_note(moment)
         )
 
     def _other_reading(self, place: str, what: str, now: datetime, said: str) -> str:
@@ -635,7 +643,7 @@ class WebOps:
         except WeatherUnavailableError as exc:
             raise OperationError(_unavailable(exc)) from exc
         if found is None:
-            msg = f'no place called "{place}" was found. {wording.ASK_WHICH}'
+            msg = _WEATHER["no_place"].format(place=place)
             raise OperationError(msg)
         return found
 
@@ -663,11 +671,13 @@ class WebOps:
         Raises:
             OperationError: no place is known, or the weather service failed.
         """
+        if (answered := self._answered("weather", args)) is not None:
+            return answered
         place = str(args.get("place", "")).strip()
         when = str(args.get("when", "now"))
         hour = args.get("hour")
         if hour is not None and when == "week":
-            msg = "an hour goes with today or tomorrow, not the whole week"
+            msg = _WEATHER["week_hour"]
             raise OperationError(msg)
         if place:
             found = self._find(place)
@@ -774,9 +784,7 @@ class WebOps:
 
     def _with_times(self, note: str, text: str) -> str:
         """Return `note` with what the zone times in `text` are on the owner's clock, if any."""
-        now = self._clock()
-        here = now.astimezone(self._local_zone) if self._local_zone else now.astimezone()
-        times = zone_times_note(text, here, twelve_hour=self._clock_config.twelve_hour)
+        times = zone_times_note(text, self._here(), twelve_hour=self._clock_config.twelve_hour)
         return " ".join(part for part in (note, times) if part)
 
     def _read_first(
@@ -802,7 +810,7 @@ class WebOps:
         for number, hit in chosen:
             with self._found.lock:
                 found = self._found
-                failed = hit.url in found.unreadable or _hostname(hit.url) in found.blocked
+                failed = hit.url in found.unreadable or site_of(hit.url) in found.blocked
             if failed:
                 parts.append(f"Result {number} could not be read earlier in this conversation.")
                 continue
@@ -977,7 +985,7 @@ class WebOps:
             and item.url != url
             and item.url not in found.read
             and item.url not in found.unreadable
-            and _hostname(item.url) not in found.blocked
+            and site_of(item.url) not in found.blocked
             and found.listed.items.get(item.number) == item.url
         ]
         return sorted(unread, key=lambda pair: pair[1].number)[:MAX_OFFERED]
@@ -1490,11 +1498,3 @@ class WebOps:
                 contained=True,
             ),
         ]
-
-
-def _zone_note(moment: datetime) -> str:
-    """Return the zone a time is in, for the model to set a time given in another zone against."""
-    return (
-        f"That clock is {utc_offset(moment)} ({moment.astimezone(UTC):%H:%M} UTC). To compare it "
-        "with a time given in another zone, convert that time first. Say only the time."
-    )

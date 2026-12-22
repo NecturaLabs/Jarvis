@@ -1,4 +1,4 @@
-# The host's Rust programs (host-rs/), and the web server's tests with `jarvis-web` in front of it.
+# The host's Rust programs (host-rs/), and Python's own tests of what each of them does.
 # Beside CI, only for changes that can break them, so no other change waits for a Rust build.
 name: Host programs
 
@@ -19,18 +19,30 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/web/*.py"
+      - "packages/jarvis/src/jarvis/web/*.py"
+      - "contracts/web.json"
+      - "contracts/cases/web_*.json"
       - "tests/front_*.py"
-      - "tests/test_webchat_front.py"
-      - "tests/test_webchat_http3.py"
+      - "tests/rust_*.py"
+      - "tests/test_web*.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
     branches: [dev]
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/web/*.py"
+      - "packages/jarvis/src/jarvis/web/*.py"
+      - "contracts/web.json"
+      - "contracts/cases/web_*.json"
       - "tests/front_*.py"
-      - "tests/test_webchat_front.py"
-      - "tests/test_webchat_http3.py"
+      - "tests/rust_*.py"
+      - "tests/test_web*.py"
       - ".github/workflows/host-programs.yml"
 
 permissions: {}
@@ -64,10 +76,10 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
-          cargo build --release --locked
+          cargo build --release --locked --bins --examples
           mkdir dist
-          cp target/release/jarvis-web dist/
-          (cd dist && sha256sum jarvis-web | tee sha256.txt)
+          cp target/release/jarvis-web target/release/jarvis-tools dist/
+          (cd dist && sha256sum jarvis-web jarvis-tools | tee sha256.txt)
 
       - name: Install uv and Python
         run: |
@@ -87,6 +99,16 @@ jobs:
             | grep -vE 'test_webchat_(front|http3)\.py')
           printf '%s\n' "${servers[@]}"
           uv run --no-sync pytest -q -p front_plugin -m "not local" "${servers[@]}"
+
+      - name: The web tools' tests, with the program at the network
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          host-rs/dist/jarvis-tools --version
+          uv run --no-sync pytest -q -p rust_web_plugin -m "not local" \
+            tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

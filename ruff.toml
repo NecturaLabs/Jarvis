@@ -31,6 +31,8 @@ known-first-party = ["jarvis", "jarvis_host"]
 "tests/scripted_model.py" = ["INP001"]
 "tests/speech_paths.py" = ["INP001"]
 "tests/waiting.py" = ["INP001"]
+"tests/rust_relay.py" = ["INP001"]
+"tests/rust_web_plugin.py" = ["INP001"]
 # The OAuth callback test makes a real request to the in-process loopback server with the standard
 # library's client (the tests keep httpx out of it); tests/conftest.py allows only loopback ports a test bound.
 "tests/test_spotify_auth.py" = ["TID251"]
