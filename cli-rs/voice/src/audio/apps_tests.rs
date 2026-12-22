@@ -267,6 +267,9 @@ fn a_recorder_counts_only_while_the_stream_alone_feeds_it() {
     pretend.say(json!([node(1, "discord", 50, json!({})), microphone]));
     let pid = pretend.recorders("1001", 1)[0];
     assert!(pretend.quiet(), "heard before the graph showed its source");
+    // Another change says no more about it.
+    pretend.say(json!([node(3, "music", 51, json!({}))]));
+    assert!(pretend.quiet(), "heard although the graph showed no source");
     pretend.say(fed(pid, 1));
     assert_eq!(pretend.next(), Some(tone(7)));
     // The session manager moves it to the microphone.
@@ -354,17 +357,23 @@ fn in_a_private_pipewire_only_the_named_app_is_heard() {
             .stdin(fs::File::open(path).unwrap());
         Helper(command.spawn().unwrap())
     };
-    let not_ours = |_| false;
-    let (tx, frames) = mpsc::sync_channel(4096);
-    let programs = Programs::of_pipewire().unwrap();
-    let _input = start(&apps(&["call"]), programs, Box::new(not_ours), tx).unwrap();
+    // Both listen for Jarvis by its name, too. Every player here is a child of this process, so the
+    // second one, which knows its own processes, must hear nothing at all.
+    let named = apps(&["call", "jarvis"]);
+    let tap = |ours: Box<dyn Fn(u32) -> bool + Send>| {
+        let (tx, frames) = mpsc::sync_channel(4096);
+        let programs = Programs::of_pipewire().unwrap();
+        (start(&named, programs, ours, tx).unwrap(), frames)
+    };
+    let (_input, frames) = tap(Box::new(|_| false));
+    let (_own_input, own_frames) = tap(Box::new(ours));
     let heard = || {
         let frame = frames.recv_timeout(Duration::from_secs(3)).ok()?;
         Some(i16::from_le_bytes([frame[600], frame[601]]))
     };
     let _music = play("music", 9000);
     let _own = play(NAME, 5000);
-    assert_eq!(heard(), None, "nobody named plays");
+    assert_eq!(heard(), None, "only music and Jarvis play");
     let call = play("a-call", 700);
     let levels: Vec<_> = std::iter::from_fn(heard).take(60).collect();
     let near = |level: i16, to: i16| (level - to).abs() < 40;
@@ -383,4 +392,9 @@ fn in_a_private_pipewire_only_the_named_app_is_heard() {
     let quiet = rest.iter().position(|level| *level == 0).unwrap();
     assert!(quiet < 40, "{rest:?}");
     assert!(rest[quiet..].iter().all(|level| *level == 0), "{rest:?}");
+    assert_eq!(
+        own_frames.try_recv(),
+        Err(mpsc::TryRecvError::Empty),
+        "its own players"
+    );
 }
