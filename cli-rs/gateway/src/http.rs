@@ -16,7 +16,8 @@ use crate::usage::reset_time;
 
 pub(crate) const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 const TICK: Duration = Duration::from_millis(20);
-const LOST: &str = "Lost connection to Jarvis. The request may have started, so I did not retry.";
+pub(crate) const UNREACHABLE: &str = "Could not connect to Jarvis.";
+const LOST: &str = "The connection to Jarvis broke off. This step may still have gone through, so check before repeating it.";
 
 #[derive(Debug)]
 pub(crate) struct Failure {
@@ -53,6 +54,12 @@ impl Failure {
 
     pub fn lost() -> Self {
         Self::new("network", LOST).sent()
+    }
+
+    pub fn unreachable() -> Self {
+        let mut failure = Self::new("network", UNREACHABLE);
+        failure.retry = Some(Duration::ZERO);
+        failure
     }
 
     pub(crate) fn refusal(status: u16, headers: &HeaderMap, body: &Value) -> Self {
@@ -231,9 +238,7 @@ pub(crate) fn send(request: RequestBuilder, budget: Budget<'_>) -> Result<Respon
         .map_err(Failure::sent)?
         .map_err(|error| {
             if error.is_connect() {
-                let mut failure = Failure::new("network", "Could not connect to Jarvis.");
-                failure.retry = Some(Duration::ZERO);
-                failure
+                Failure::unreachable()
             } else {
                 Failure::lost()
             }

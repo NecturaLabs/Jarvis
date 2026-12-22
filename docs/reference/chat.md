@@ -71,6 +71,12 @@ so you can edit and send it again. If Jarvis already read a file, ran a command 
 request stays with that work, so the next one can build on it. It also stays while other messages wait.
 Check for changes before retrying an interrupted command.
 
+When the connection to Jarvis drops, or the server restarts or is busy, the chat asks for the same step
+again: up to ten times, waiting half a second at first and at most 32. The progress line shows why, how long is
+left and which try it is, such as `Connection dropped · retrying in 8s · attempt 5/10`. Commands never run
+twice because of this, since they start only after a whole answer arrived. If every try fails, the finished work
+stays and your next message continues it. `jarvis -p` and editors try three times.
+
 ### Shell mode
 
 Type `!` in an empty message box to run a shell command yourself. The lines around the box turn

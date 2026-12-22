@@ -84,7 +84,7 @@ impl Document {
             self.layout.bytes += 1;
         }
         line.start = self.layout.bytes;
-        self.row.push(&line.first, Ink::Cyan);
+        self.row.push(&line.first, Ink::Plain);
         self.layout.bytes +=
             line.first.len() + body.spans.iter().map(|s| s.text.len()).sum::<usize>();
         // Reserve the labels in the logical offsets at every width.
@@ -129,10 +129,10 @@ impl Layout {
             };
 
             let mut head = Row::new(first, ink);
-            head.push(marker, Ink::Cyan);
+            head.push(marker, Ink::Plain);
             head.start = line.start;
             let mut next = Row::new(&pad, Ink::Plain);
-            next.push(rest, Ink::Cyan);
+            next.push(rest, Ink::Plain);
             if line.code {
                 code::wrap(&mut rows, spans, width, head, next);
             } else if let Some(grid) = &line.grid {
@@ -275,7 +275,7 @@ pub(crate) fn markdown(s: &str) -> Row {
                     *n = n.saturating_add(1);
                     marker
                 } else {
-                    "• ".into()
+                    "- ".into()
                 };
                 doc.first = Some(format!("{}{marker}", doc.indent));
                 doc.indent.push_str(&" ".repeat(cells(&marker)));

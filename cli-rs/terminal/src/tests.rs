@@ -98,6 +98,13 @@ fn controls_and_hidden_links_are_not_executable_content() {
     assert!(body.text().contains("https://example.net/real"));
     assert!(body.link(3).is_none());
     assert!(body.text().contains("https://host.internal"));
+    // A link named after its own site hides nothing, so the name is enough.
+    let body = markdown("Born in 1990 ([example.org](https://www.example.org/wiki/Someone)).");
+    assert_eq!(body.text(), "Born in 1990 (example.org).");
+    assert_eq!(
+        body.link(16).as_deref(),
+        Some("https://www.example.org/wiki/Someone")
+    );
     let link = "https://example.org/wiki/Function_(test)";
     let body = markdown(&format!("Read [Docs]({link}) and ({link})."));
     assert_eq!(body.link(5).as_deref(), Some(link));
@@ -113,7 +120,7 @@ fn markdown_content_reflows_and_preserves_numeric_operators() {
         "Cost 7*4 + 3*5 = 43. 2**3 + 4**5. 7*4 + 3*5"
     );
     let text = markdown("**Results**\n- alpha\n- beta\n\n```txt\nfile.txt\n```").text();
-    assert!(text.contains("Results\n• alpha\n• beta"));
+    assert!(text.contains("Results\n- alpha\n- beta"));
     assert!(text.contains("file.txt"));
     assert_eq!(fit("字字字", 5), "字字…");
     assert_eq!(fit("👩‍💻abc", 3), "👩‍💻…");
@@ -3159,6 +3166,46 @@ fn text(rows: &[String]) -> String {
 }
 
 #[test]
+fn a_dropped_connection_counts_down_to_the_next_try() {
+    let (mut app, _rx) = start();
+    app.receive(
+        json!({"type":"progress","phase":"retrying","reason":"Connection dropped",
+        "attempt":5,"limit":10,"wait_ms":8000}),
+    );
+    let frame = app.frame(80, 30);
+    let row = frame.rows.iter().find(|r| r.text().contains("dropped"));
+    let row = row.unwrap();
+    assert!(
+        row.text()
+            .ends_with(" Connection dropped · retrying in 8s · attempt 5/10"),
+        "{}",
+        row.text()
+    );
+    assert_eq!(row.spans.first().unwrap().ink, Ink::Error);
+    assert_eq!(row.spans.last().unwrap().ink, Ink::Muted);
+    // The next try shows as ordinary work, and so does a stop.
+    app.receive(json!({"type":"progress","phase":"generating"}));
+    assert!(!text(&screen(&mut app, 80, 30)).contains("retrying"));
+}
+
+#[test]
+fn an_error_is_an_ordinary_line_in_red() {
+    let (mut app, _rx) = start();
+    app.receive(json!({"type":"message","text":"- one\n- two"}));
+    app.receive(json!({"type":"error","text":"Jarvis cannot be reached."}));
+    let frame = app.frame(80, 30);
+    let at = |start: &str| {
+        let row = frame.rows.iter().find(|r| r.text().starts_with(start));
+        row.unwrap_or_else(|| panic!("{start}")).clone()
+    };
+    let error = at("● Error: Jarvis cannot be reached.");
+    assert!(error.spans.iter().all(|s| s.ink == Ink::Error), "{error:?}");
+    let list = at("  - two");
+    let marker = list.spans.iter().find(|s| s.text.contains('-')).unwrap();
+    assert_eq!(marker.ink, Ink::Plain);
+}
+
+#[test]
 fn a_tool_call_shows_its_argument_and_a_folded_result() {
     let (mut app, _rx) = start();
     let rows: Vec<_> = (1..=14)
@@ -3307,8 +3354,8 @@ fn headings_have_no_marks_and_lists_end_with_a_blank_line() {
             "Done",
             "",
             "All of it:",
-            "• one",
-            "• two",
+            "- one",
+            "- two",
             "",
             "Next:",
             "1. three",

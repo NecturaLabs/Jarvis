@@ -71,6 +71,9 @@ fn serve(steps: Vec<Value>, summary: Summary, fail: bool) -> (String, Seen) {
                     .unwrap_or(json!({"role":"assistant","content":"Finished."}))
             };
             log.lock().unwrap().push(request.clone());
+            if message["drop"] == true {
+                continue; // The gateway went away in the middle of the answer.
+            }
             if fail && step > steps.len() {
                 let _ = write!(
                     stream,
@@ -405,6 +408,20 @@ fn a_request_that_never_reached_the_model_or_failed_at_once_leaves_no_turn() -> 
     let stopped = AtomicBool::new(true);
     assert!(chat.rt.turn("Not sent", &stopped, &mut chat.ui).is_err());
     assert_eq!(chat.rt.conv.turns().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_dropped_connection_is_tried_again_and_the_work_goes_on() -> Result<()> {
+    let drop = json!({"drop":true});
+    let (addr, seen) = serve(vec![read(1), drop.clone(), drop], NOTES, false);
+    let mut chat = long_chat(&addr, 1, 10)?;
+    fs::write(chat.rt.folder.join("f1.txt"), "one\n")?;
+    assert_eq!(run(&mut chat, "Read the file")?, "Finished.");
+    let (_, asked) = split(&seen);
+    assert_eq!(asked.len(), 4);
+    // The same step is asked again, with the finished work still in it.
+    assert_eq!(asked[1]["messages"], asked[3]["messages"]);
     Ok(())
 }
 

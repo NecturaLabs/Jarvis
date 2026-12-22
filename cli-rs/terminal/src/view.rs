@@ -328,6 +328,16 @@ impl App {
         } else {
             FRAMES[(b.start.elapsed().as_millis() * 9 / 1000 % 18) as usize]
         };
+        if let Some((reason, at, attempt, limit)) = b.retry.as_ref().filter(|_| !b.cancelled) {
+            let left = at.saturating_duration_since(Instant::now());
+            let left = left.as_millis().div_ceil(1000);
+            let mut line = Row::new(&format!("{icon} {reason}"), Ink::Error);
+            line.push(
+                &format!(" · retrying in {left}s · attempt {attempt}/{limit}"),
+                Ink::Muted,
+            );
+            return self.tasks(vec![line], w, most);
+        }
         let active = self.plan.iter().position(|t| t.status == Status::Active);
         let phase = match (b.phase, active) {
             _ if b.cancelled => "Stopping",

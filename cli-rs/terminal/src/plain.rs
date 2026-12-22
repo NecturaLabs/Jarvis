@@ -245,6 +245,15 @@ pub(crate) fn run(
                 }
                 "progress" => {
                     started = true;
+                    if event["phase"] == "retrying" {
+                        writeln!(
+                            out,
+                            "{}. Trying again ({}/{}).",
+                            clean(field(&event, "reason")),
+                            event["attempt"],
+                            event["limit"]
+                        )?;
+                    }
                     if event["phase"] == "compacting" {
                         writeln!(out, "Compacting conversation…")?;
                     }

@@ -18,6 +18,7 @@ use flate2::{Compression, write::ZlibEncoder};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
+use socket2::{SockRef, TcpKeepalive};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async_with_config,
@@ -235,6 +236,22 @@ fn build_generate_message(key: u32, body: &Value, allow_zlib: bool) -> Result<Bu
     })
 }
 
+/// Notice a network that went away while the model thinks, which may take minutes without a word.
+/// As the HTTP client does: three unanswered probes, 15 seconds apart.
+fn keep_alive(stream: &WebSocketStream<MaybeTlsStream<TcpStream>>) {
+    let tcp = match stream.get_ref() {
+        MaybeTlsStream::Plain(tcp) => tcp,
+        MaybeTlsStream::Rustls(tls) => tls.get_ref().0,
+        _ => return,
+    };
+    let every = Duration::from_secs(15);
+    let probes = TcpKeepalive::new()
+        .with_time(every)
+        .with_interval(every)
+        .with_retries(3);
+    let _ = SockRef::from(tcp).set_tcp_keepalive(&probes);
+}
+
 fn connect(server: &str, access: &str, budget: Budget<'_>) -> Result<Option<ChatLink>> {
     let url = format!(
         "ws{}{ROUTE}",
@@ -260,57 +277,58 @@ fn connect(server: &str, access: &str, budget: Budget<'_>) -> Result<Option<Chat
         end: budget.end.min(http::now() + HANDSHAKE_TIMEOUT),
         cancel: budget.cancel,
     };
-    let (mut stream, _) =
-        match handshake_budget.wait(connect_async_with_config(request, Some(config), true))? {
-            Ok(pair) => pair,
-            Err(WsError::Http(response)) => {
-                let status = response.status().as_u16();
-                if matches!(status, 200 | 404 | 405 | 426 | 501) {
-                    return Ok(None);
-                }
-                let body = response
-                    .body()
-                    .as_deref()
-                    .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-                    .unwrap_or(Value::Null);
-                let mut headers = HeaderMap::new();
-                for (k, v) in response.headers() {
-                    if let (Ok(name), Ok(val)) = (
-                        HeaderName::from_bytes(k.as_str().as_bytes()),
-                        HeaderValue::from_bytes(v.as_bytes()),
-                    ) {
-                        headers.insert(name, val);
-                    }
-                }
-                // Some legacy/mock HTTP fixtures answer unknown routes with 400 or 200.
-                if status == 400
-                    && body["error"]["type"].as_str() != Some("invalid_request")
-                    && body["error"]["code"].as_str().is_none()
-                {
-                    return Ok(None);
-                }
-                let mut failure = Failure::refusal(status, &headers, &body);
-                failure.dispatched = false;
-                return Err(failure);
+    let (mut stream, _) = match handshake_budget
+        .wait(connect_async_with_config(request, Some(config), true))
+        .map_err(|err| {
+            if err.code == "timeout" && http::now() < budget.end {
+                return Failure::unreachable();
             }
-            Err(WsError::Protocol(_) | WsError::HttpFormat(_)) => {
-                // An HTTP/1.0 server or non-WebSocket proxy cannot complete RFC 6455 upgrade;
-                // fall back cleanly to HTTP/SSE.
+            err
+        })? {
+        Ok(pair) => pair,
+        Err(WsError::Http(response)) => {
+            let status = response.status().as_u16();
+            if matches!(status, 200 | 404 | 405 | 426 | 501) {
                 return Ok(None);
             }
-            Err(_) => {
-                let mut failure = Failure::new("network", "Could not connect to Jarvis.");
-                failure.retry = Some(Duration::ZERO);
-                return Err(failure);
+            let body = response
+                .body()
+                .as_deref()
+                .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+                .unwrap_or(Value::Null);
+            let mut headers = HeaderMap::new();
+            for (k, v) in response.headers() {
+                if let (Ok(name), Ok(val)) = (
+                    HeaderName::from_bytes(k.as_str().as_bytes()),
+                    HeaderValue::from_bytes(v.as_bytes()),
+                ) {
+                    headers.insert(name, val);
+                }
             }
-        };
+            // Some legacy/mock HTTP fixtures answer unknown routes with 400 or 200.
+            if status == 400
+                && body["error"]["type"].as_str() != Some("invalid_request")
+                && body["error"]["code"].as_str().is_none()
+            {
+                return Ok(None);
+            }
+            let mut failure = Failure::refusal(status, &headers, &body);
+            failure.dispatched = false;
+            return Err(failure);
+        }
+        Err(WsError::Protocol(_) | WsError::HttpFormat(_)) => {
+            // An HTTP/1.0 server or non-WebSocket proxy cannot complete RFC 6455 upgrade;
+            // fall back cleanly to HTTP/SSE.
+            return Ok(None);
+        }
+        Err(_) => return Err(Failure::unreachable()),
+    };
+    keep_alive(&stream);
     let ready = read_json(&mut stream, handshake_budget).map_err(|err| {
-        if matches!(err.code.as_str(), "cancelled" | "timeout") {
+        if err.code == "cancelled" || http::now() >= budget.end {
             return err;
         }
-        let mut failure = Failure::new("network", "Could not connect to Jarvis.");
-        failure.retry = Some(Duration::ZERO);
-        failure
+        Failure::unreachable()
     })?;
     if ready["type"] != "ready" || ready["version"] != 1 {
         return Ok(None);

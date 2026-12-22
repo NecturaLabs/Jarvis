@@ -33,7 +33,7 @@ fn soft_lines_reflow_but_explicit_breaks_survive_every_history_path() {
             .map(|r| r.text().trim_end().to_owned())
             .collect();
         assert!(lines.windows(3).any(|w| w == ["  A", "  B", "  C"]));
-        assert!(lines.windows(2).any(|w| w == ["  • parent", "    • child"]));
+        assert!(lines.windows(2).any(|w| w == ["  - parent", "    - child"]));
         assert!(lines.iter().any(|s| s == "  │ quote wraps"));
         assert!(lines.iter().any(|s| s == "  1 │ 2"));
         assert!(lines.windows(2).any(|w| w == ["    2*3", "    4*5"]));
@@ -53,7 +53,7 @@ fn nested_items_hang_under_their_text_and_quotes_repeat() {
     );
     let lines = rows.iter().map(Row::text).collect::<Vec<_>>();
     assert_eq!(lines[0], "● 9. outer");
-    assert!(lines[1].starts_with("     • inner"));
+    assert!(lines[1].starts_with("     - inner"));
     assert!(lines[2].starts_with("       over"));
     assert_eq!(lines[3], "  10. last");
     assert_eq!(lines.iter().filter(|s| s.starts_with("  │ ")).count(), 2);

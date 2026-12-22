@@ -872,18 +872,62 @@ impl Runtime {
             let request_timeout = self
                 .p
                 .seconds("coding", "request_timeout_s", 600., 1., 86400.);
-            let timeout = deadline.map_or(request_timeout, |end| {
-                end.saturating_duration_since(Instant::now())
-                    .min(request_timeout)
-            });
             *asked = true;
-            let response = if self.channel == "interactive" {
-                let (response, rate) =
-                    measured_completion(&self.gateway, body, cancel, timeout, ui)?;
-                self.estimated_tps = rate;
-                response
-            } else {
-                self.gateway.complete(body, cancel, &mut |_| {}, timeout)?
+            let mut tries = 0;
+            let response = loop {
+                let timeout = deadline.map_or(request_timeout, |end| {
+                    end.saturating_duration_since(Instant::now())
+                        .min(request_timeout)
+                });
+                let answer = if self.channel == "interactive" {
+                    measured_completion(&self.gateway, body.clone(), cancel, timeout, ui).map(
+                        |(response, rate)| {
+                            self.estimated_tps = rate;
+                            response
+                        },
+                    )
+                } else {
+                    self.gateway
+                        .complete(body.clone(), cancel, &mut |_| {}, timeout)
+                        .map_err(Into::into)
+                };
+                let interactive = self.channel == "interactive";
+                let most = if interactive { 10 } else { 3 };
+                let reason = answer
+                    .as_ref()
+                    .err()
+                    .and_then(|error| error.downcast_ref::<jarvis_gateway::ChatError>())
+                    .and_then(|error| Some((error.passing()?, error.code == "busy")))
+                    // An editor or a script waits for its turn in its own way. After a drop,
+                    // what keeps Jarvis busy may be the lost call itself.
+                    .filter(|(_, busy)| interactive || tries > 0 || !busy);
+                match (answer, reason) {
+                    (Err(_), Some((reason, _))) if tries < most => {
+                        // Half a second, doubled each time up to 32. The tests go through every
+                        // try, only faster.
+                        let unit = Duration::from_millis(if cfg!(test) { 1 } else { 500 });
+                        let pause = unit * (1 << tries.min(6));
+                        tries += 1;
+                        ui.emit(json!({
+                            "type":"progress","phase":"retrying","reason":reason,
+                            "attempt":tries,"limit":most,"wait_ms":pause.as_millis() as u64,
+                        }));
+                        let resume = Instant::now() + pause;
+                        while Instant::now() < resume {
+                            ensure!(
+                                !cancel.load(Ordering::Acquire),
+                                Cancelled("Cancelled or session changed")
+                            );
+                            std::thread::sleep(pause.min(Duration::from_millis(20)));
+                        }
+                    }
+                    (Err(error), Some((_, false))) => {
+                        return Err(error.context(
+                            "Jarvis cannot be reached. The work so far is kept. Send a message to continue.",
+                        ));
+                    }
+                    (answer, _) => break answer?,
+                }
             };
             if let Some(warning) = response["usage_warning"].as_str() {
                 ui.emit(json!({"type":"notice","text":clean(warning)}));

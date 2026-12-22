@@ -306,6 +306,8 @@ pub(crate) struct Busy {
     earlier_tokens: u64,
     pub steps: usize,
     pub phase: &'static str,
+    /// Why the last call failed and when the next try starts, with its number and the limit.
+    pub retry: Option<(String, Instant, u64, u64)>,
     first: Option<Instant>,
 }
 impl Busy {
@@ -319,6 +321,7 @@ impl Busy {
             earlier_tokens: 0,
             steps: 0,
             phase: "Thinking",
+            retry: None,
             first: None,
         }
     }
@@ -651,6 +654,12 @@ impl App {
                     b.first = None;
                     b.chars = 0;
                 }
+                b.retry = (event["phase"] == "retrying").then(|| {
+                    let count = |key: &str| event[key].as_u64().unwrap_or(0);
+                    let wait = Duration::from_millis(count("wait_ms"));
+                    let reason = clean(field(&event, "reason"));
+                    (reason, b.changed + wait, count("attempt"), count("limit"))
+                });
                 b.phase = match field(&event, "phase") {
                     "checking" => "Checking the answer",
                     "compacting" => "Compacting",

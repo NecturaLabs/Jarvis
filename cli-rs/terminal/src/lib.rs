@@ -668,12 +668,20 @@ fn draw(
         };
         // Even future renderers cannot write a control from an untrusted string.
         let safe = clean(text);
+        // The terminal can show and open the address behind a name, also after the chat closes.
+        let address = span.link.as_ref().filter(|_| color).map(|url| clean(url));
+        if let Some(url) = &address {
+            write!(out, "\x1b]8;;{url}\x1b\\")?;
+        }
         for part in safe.split(['\n', '\t']) {
             if text::plain_symbols() {
                 out.write_all(text::common(part).as_bytes())?;
             } else {
                 out.write_all(part.as_bytes())?;
             }
+        }
+        if address.is_some() {
+            out.write_all(b"\x1b]8;;\x1b\\")?;
         }
         if !emphasis.is_empty() {
             out.write_all(b"\x1b[0m")?;

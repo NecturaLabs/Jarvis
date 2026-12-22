@@ -432,8 +432,9 @@ fn visible_destination(label: &str, page: &Url) -> bool {
         LazyLock::new(|| Regex::new(r"\b[\w-]+(?:\.[\w-]+)+\b").unwrap());
     let host = page.host_str().unwrap_or_default();
     let suffix = host.rsplit_once('.').map_or("", |(_, x)| x);
+    let named = label == host.trim_start_matches("www.") && page.port().is_none();
     label.contains("://")
-        || DOMAIN.is_match(label)
+        || !named && DOMAIN.is_match(label)
         || suffix.is_empty()
         || !suffix.chars().all(|c| c.is_ascii_alphabetic())
         || matches!(

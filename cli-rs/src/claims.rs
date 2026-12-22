@@ -303,21 +303,31 @@ impl Guard {
 
 /// `[S1]` means nothing to a reader, so each label becomes a link to its page or the file's path.
 pub fn cited(reply: &str, places: &[String]) -> String {
+    let runs: Vec<_> = prose_tags(pattern!(r"[ \t]*\[S\d+\](?:[ \t,]*\[S\d+\])*"), reply)
+        .map(|run| {
+            let mut names: Vec<&str> = vec![];
+            for cap in pattern!(r"\[S(\d+)\]").captures_iter(run.as_str()) {
+                let place = cap[1]
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| places.get(n.checked_sub(1)?));
+                if let Some(place) = place.filter(|p| !p.is_empty() && !names.contains(&p.as_str()))
+                {
+                    names.push(place);
+                }
+            }
+            (run.range(), names)
+        })
+        .collect();
     let mut out = String::new();
     let mut from = 0;
-    for run in prose_tags(pattern!(r"[ \t]*\[S\d+\](?:[ \t,]*\[S\d+\])*"), reply) {
-        let mut names: Vec<&str> = vec![];
-        for cap in pattern!(r"\[S(\d+)\]").captures_iter(run.as_str()) {
-            let place = cap[1]
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| places.get(n.checked_sub(1)?));
-            if let Some(place) = place.filter(|p| !p.is_empty() && !names.contains(&p.as_str())) {
-                names.push(place);
-            }
-        }
-        out.push_str(&reply[from..run.start()]);
-        if !names.is_empty() {
+    for (at, (range, names)) in runs.iter().enumerate() {
+        out.push_str(&reply[from..range.start]);
+        // Lines that share a source name it once, at the last of them.
+        let again = runs.get(at + 1).is_some_and(|(next, same)| {
+            same == names && !reply[range.end..next.start].contains("\n\n")
+        });
+        if !names.is_empty() && !again {
             let gap = if out.is_empty() || out.ends_with('\n') {
                 ""
             } else {
@@ -325,7 +335,7 @@ pub fn cited(reply: &str, places: &[String]) -> String {
             };
             out.push_str(&format!("{gap}({})", names.join(", ")));
         }
-        from = run.end();
+        from = range.end;
     }
     out.push_str(&reply[from..]);
     out
@@ -445,8 +455,50 @@ pub fn spoken(raw: &str) -> String {
     visible(raw, false)
 }
 
-// Tool markup written as prose never ran. Code spans in a coding answer are literal.
+/// Results reach the model inside `<data origin="web">`. It sometimes copies that around a source.
+fn unwrapped(text: String, streaming: bool) -> String {
+    let tags = pattern!(
+        r#"(?i)<data origin="[a-z_]*">\s*|\s*</data>|&lt;data origin="[a-z_]*"&gt;\s*|\s*&lt;/data&gt;"#
+    );
+    let mut out = String::new();
+    let (mut from, mut open) = (0, 0usize);
+    for tag in prose_tags(tags, &text) {
+        if tag.as_str().trim_start().contains("/data") {
+            if open == 0 {
+                continue;
+            }
+            open -= 1;
+        } else {
+            open += 1;
+        }
+        out.push_str(&text[from..tag.start()]);
+        from = tag.end();
+    }
+    out.push_str(&text[from..]);
+    if streaming && let Some(at) = out.rfind(['<', '&']) {
+        // Wait until it is clear whether this is such a tag.
+        let tail = out[at..].to_ascii_lowercase();
+        let tag = [
+            "<data origin=\"",
+            "</data>",
+            "&lt;data origin=\"",
+            "&lt;/data&gt;",
+        ]
+        .iter()
+        .any(|tag| tag.starts_with(&tail) || tail.starts_with(tag) && !tag.contains('/'));
+        if tag {
+            out.truncate(out[..at].trim_end().len());
+        }
+    }
+    out
+}
+
 fn visible(raw: &str, streaming: bool) -> String {
+    unwrapped(without_markup(raw, streaming), streaming)
+}
+
+// Tool markup written as prose never ran. Code spans in a coding answer are literal.
+fn without_markup(raw: &str, streaming: bool) -> String {
     let start = raw.trim_start().to_ascii_lowercase();
     if streaming && !start.is_empty() && "[thinking]".starts_with(&start) {
         return String::new(); // Wait until it is clear what this is.
@@ -1192,5 +1244,31 @@ mod tests {
         assert_eq!(show("Odd [S3]."), "Odd.");
         assert_eq!(show("Literal `[S1]` stays."), "Literal `[S1]` stays.");
         assert_eq!(show("No source."), "No source.");
+        // One source for a whole list is named once, and again in the next section.
+        let site = "([example.com](https://www.example.com/a_%28b%29?x=1))";
+        assert_eq!(
+            show("- One [S1]\n- Two [S1]\n- Three [S2]\n- Four [S1]\n\nMore. [S1]"),
+            format!("- One\n- Two {site}\n- Three (`src/app.ts`)\n- Four {site}\n\nMore. {site}")
+        );
+    }
+    #[test]
+    fn a_copied_wrapper_around_a_source_never_reaches_the_reader() {
+        let raw = "Born in 1990. <data origin=\"web\">[S1]</data>\n\nMoved &lt;data origin=\"web\"&gt;[S1]&lt;/data&gt; later.";
+        assert_eq!(
+            super::spoken(raw),
+            "Born in 1990. [S1]\n\nMoved [S1] later."
+        );
+        let guard = Guard::default();
+        for cut in 0..=raw.len() {
+            if let Some(shown) = raw.get(..cut).and_then(|part| guard.preview(part)) {
+                assert!(!shown.contains("data") && !shown.contains('<'), "{shown}");
+            }
+        }
+        for kept in [
+            "Wrap it as `<data origin=\"web\">x</data>`.",
+            "Close the <data value=\"1\">one</data> element.",
+        ] {
+            assert_eq!(super::spoken(kept), kept);
+        }
     }
 }

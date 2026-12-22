@@ -382,11 +382,11 @@ impl Block {
             }
             Role::Output => (crate::text::literal(&self.text), BRANCH, Ink::Muted),
             Role::Reply => (markdown(&self.text), "● ", Ink::Cyan),
-            Role::Notice => (Row::new(&self.text, Ink::Warn), "· ", Ink::Warn),
+            Role::Notice => (Row::new(&self.text, Ink::Warn), "● ", Ink::Warn),
             Role::Error => (
-                Row::new(&format!("Error: {}", self.text), Ink::Danger),
-                "· ",
-                Ink::Danger,
+                Row::new(&format!("Error: {}", self.text), Ink::Error),
+                "● ",
+                Ink::Error,
             ),
             Role::Aside => (Row::new(&self.text, Ink::Muted), BRANCH, Ink::Muted),
             Role::Info => (Row::new(&self.text, Ink::Plain), "", Ink::Plain),

@@ -216,6 +216,21 @@ pub struct ChatError {
     pub code: String,
     message: String,
 }
+impl ChatError {
+    /// Why the same model step can be asked again, in words for the user. A step changes nothing
+    /// until its whole answer is here, so asking twice is safe.
+    pub fn passing(&self) -> Option<&'static str> {
+        match (self.code.as_str(), self.status) {
+            ("network", _) if self.message == http::UNREACHABLE => Some("Cannot connect to Jarvis"),
+            ("network" | "stream", _) => Some("Connection dropped"),
+            ("busy", _) => Some("Jarvis is busy"),
+            // A proxy answers with a bare status while the gateway restarts. A code comes from
+            // the gateway itself, which has decided.
+            ("", 502..=504 | 520..=530) => Some("Server unavailable"),
+            _ => None,
+        }
+    }
+}
 impl std::fmt::Display for ChatError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
@@ -293,5 +308,35 @@ impl Gateway {
         }
         self.record_delivery(&body["messages"]);
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ChatError;
+    use crate::http;
+
+    #[test]
+    fn only_a_passing_failure_is_asked_again() {
+        let lost = "The connection broke off.";
+        for (status, code, message, reason) in [
+            (0, "network", http::UNREACHABLE, "Cannot connect to Jarvis"),
+            (0, "network", lost, "Connection dropped"),
+            (0, "stream", "", "Connection dropped"),
+            (502, "", "", "Server unavailable"),
+            (530, "", "", "Server unavailable"),
+            (503, "busy", "", "Jarvis is busy"),
+            (502, "upstream", "", ""),
+            (429, "", "", ""),
+            (0, "timeout", "", ""),
+            (0, "cancelled", "", ""),
+        ] {
+            let error = ChatError {
+                status,
+                code: code.into(),
+                message: message.into(),
+            };
+            assert_eq!(error.passing().unwrap_or(""), reason, "{status} {code}");
+        }
     }
 }

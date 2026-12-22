@@ -284,6 +284,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
     } else {
         match name {
             "read_file" => format!("Read {}", count(lines, "line", numbers)),
+            "list_files" if detail.trim() == "No entries." => "Empty folder".into(),
             "list_files" => format!("Listed {}", count(lines, "path", numbers)),
             "search_files" => format!("Found {}", count(lines, "line", numbers)),
             "web_read" | "reddit_read" => format!("Received {}", count(lines, "line", numbers)),

@@ -1103,6 +1103,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The CLI refused its own game guide.
 - The CLI looks up named people, companies, products and works before it answers. It gave wrong names from memory.
   Asked to check an answer, it compares each name, date and figure with the pages.
+- The CLI no longer ends a request when the connection to Jarvis drops, for example while the server restarts. It
+  asks for the same step again, up to ten times with growing pauses, and keeps the finished work. The progress line
+  shows the reason, the seconds left and the try. A busy server is asked again too.
+- The CLI notices within about a minute that the network went away while Jarvis was thinking. It could take ten.
+- Sources in CLI answers show the site's name as a link, once for a list that shares it. Some answers showed the
+  internal markup around a source.
+- Lists and errors in the CLI look as in Claude Code: a plain `-`, and an error in red with the same marker as a
+  reply. An empty folder is called that, not one path.
 - Token counts in the CLI no longer start with `~`.
 - CLI answers to simple questions are one short sentence, without background or closing offers.
 - The CLI's weather no longer gives a low chance of rain beside a forecast of rain.
