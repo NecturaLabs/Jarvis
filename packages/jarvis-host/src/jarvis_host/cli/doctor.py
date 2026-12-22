@@ -771,6 +771,7 @@ def tools_program_check(cfg: config.Config) -> _Checks:
         "web tools": cfg.tools.web,
         "Spotify": cfg.tools.spotify,
         "videos": cfg.tools.media,
+        "files": cfg.tools.pc,
         "windows and programs": cfg.tools.desktop,
     }
     which = [name for name, side in chosen.items() if side == "rust"]

@@ -96,6 +96,7 @@ verified email can admit the matching Google account.
 
 Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
 `jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
+What the account shared, documents and sites, is offline until one of its sign-ins is approved again.
 An independent approval can still admit the user again.
 
 To work on Jarvis without anyone using it, close Jarvis Web to everyone but its owners:

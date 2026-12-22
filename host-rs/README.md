@@ -85,14 +85,21 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
 | `tools-media/src/download.rs` | One download into the user's folder |
 | `tools-media/src/watch.rs`, `video.rs` | One video watched: its sound, frames and facts, and what FFprobe and FFmpeg are asked |
+| `tools-pc/src/lib.rs` | `call`, one tool call and its answer |
+| `tools-pc/src/apart.rs` | `jarvis-tools match`: the process that a search with a regular expression starts, and ends in time |
+| `tools-pc/src/boundary.rs`, `names.rs`, `path.rs` | Which paths are open, shell-style patterns, and where a path leads |
+| `tools-pc/src/serious.rs`, `words.rs` | Why a shell command is serious, and how a shell splits it |
+| `tools-pc/src/files.rs`, `search.rs`, `write.rs` | Listing, reading, searching and writing files |
+| `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
+| `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
 raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
-`web.json`, `spotify.json`, `media.json`, `files.json` and `desktop.json`. The `tools-` libraries and `system`
-know nothing of the socket, so the engine can use them.
+`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json` and `desktop.json`. The `tools-` libraries and
+`system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
 `cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
@@ -101,9 +108,10 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that way yet.
 
-- `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It writes the help pages and the version
-  itself, from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json). For every other line, for an agent, or when it was built from
-  other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+- `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
+  the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the
+  journal and the log files, and `status` while the voice service runs. For every other line, for a log line or setting that Python may read otherwise, and
+  when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
   ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
@@ -112,6 +120,7 @@ The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that
 |---|---|
 | `ctl/src/door.rs` | Which commands it answers, and the way to Python |
 | `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
+| `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` of a running service |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
@@ -165,11 +174,13 @@ uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/t
 uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
 uv run pytest tests/test_spotify_program.py
 uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
+uv run pytest -p rust_pc_plugin tests/test_pc_files.py tests/test_workspace.py
+uv run pytest tests/test_rustfiles_program.py
 ~~~
 
-The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify and
-the media tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
-moments. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
+The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
+the media tools and the file tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
 `contracts/cases/sources.json` holds the digest to one rule in both. The `Host programs` workflow

@@ -175,6 +175,9 @@ process cannot start with its arguments, plain text after the line says why and 
   `sound: true` says that it plays something now: only a whole answer is said from then on, and the request gets a step, a call and the
   time of this step, up to 60 seconds, for each of its first 16 sounds. `quiet` ends the request in silence, unless another call of the same
   answer failed. It holds what the model reads instead in that case.
+- **`limits.memory_tokens`** is the room for the chat, at three characters a token. `token_ratio` in the `meta` of `chat` says how many tokens
+  the server counted for each of those. Send back the one from `finish`, or your own: without it a chat near its limit loses its oldest
+  exchanges. With a `limits.compact_percent` of 100 no summary comes before an answer, and only the answer's own room is kept free.
 - **`limits.max_lookups`** is how many results from the web a request may read before only its answer is left. 0 is any number.
 - **`ran`** in `start` is a call of a defined tool that already ran for this request, with `name`, `args` and `result`, such as a plain
   command. The model reads it as its own.
