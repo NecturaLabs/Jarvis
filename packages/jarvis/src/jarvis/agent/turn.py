@@ -164,6 +164,7 @@ class TurnState:
     answered: bool = False  # a model call returned: the model is in and working
     wrote: bool = False  # the model wrote words of the reply: a call returned, or one stopped
     stopped: bool = False  # cancelled before its reply was whole: what was said is all there is
+    said: bool = False  # its reply was said, or shown, as it was written: nothing is left of it
     failed: bool = False  # model failure or an exhausted request
     estimate: int = 0  # the tokens the last model call was estimated to send
     last: bool = False  # the request's last step: the model may only answer

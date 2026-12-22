@@ -43,11 +43,14 @@ class EngineLostError(Exception):
 
 @dataclass(eq=False, slots=True)
 class Line:
-    """A running engine. `said` holds what it says, and None once it has ended."""
+    """A running engine. `said` holds what it says, and None once it has ended.
+
+    One request at a time reads it, which may also put its own messages there to wake itself.
+    """
 
     process: hostprogram.Process
     link: socket.socket
-    said: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
+    said: queue.SimpleQueue[Any] = field(default_factory=queue.SimpleQueue[Any])
     ended: bool = False
     cut_off: bool = False  # nothing can be sent any more, though its end is not seen yet
     _writing: threading.Lock = field(default_factory=threading.Lock)

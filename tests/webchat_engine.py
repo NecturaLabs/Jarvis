@@ -50,6 +50,14 @@ def require_sandbox(*, engine: bool = True) -> None:
         pytest.skip(why)
 
 
+def require_engine() -> None:
+    """Skip where no engine was built, unless this run is to test it."""
+    if why := problem(PROGRAM):
+        if os.environ.get("JARVIS_NEEDS_SANDBOX"):
+            pytest.fail(why)
+        pytest.skip(f"build the engine first: {why}")
+
+
 def said(text: str) -> dict[str, Any]:
     """An answer in words."""
     return {"role": "assistant", "content": text, "finish_reason": "stop"}
