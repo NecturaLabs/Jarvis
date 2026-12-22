@@ -150,12 +150,20 @@ def going_on(service: ChatService, root: Path, chat: str, cold: str = "") -> dic
     """
     if cold:
         _thaw(root, cold)
-    run = service.run_of(root.name, chat)
+    run, queue = _run_and_queue(service, root, chat)
     return {
         "running": run.info() if run is not None else None,
         "steers": run.steers() if run is not None else [],
-        "queue": service.queues.view(root, chat),
+        "queue": queue,
     }
+
+
+def _run_and_queue(service: ChatService, root: Path, chat: str) -> tuple[Run | None, QueueView]:
+    """Return the chat's run and queue. A message between the two is waited for until it runs."""
+    run, queue = service.run_of(root.name, chat), service.queues.view(root, chat)
+    if run is None and not queue["items"]:
+        run = await_run(service, root, chat)
+    return run, queue
 
 
 def chat_detail(
@@ -167,11 +175,12 @@ def chat_detail(
         found = history.get(key, with_images=True, identified=True, paged=paged)
     except ValueError, TypeError:
         return None
-    run = service.run_of(history.file.parent.name, key)
-    queue = service.queues.view(history.file.parent, key)
-    if found is None:  # a new chat's first request is not saved until it ends
-        if run is None and not queue["items"]:
+    run, queue = _run_and_queue(service, history.file.parent, key)
+    if found is None and run is None and not queue["items"]:  # or it was saved since the first look
+        found = history.get(key, with_images=True, identified=True, paged=paged)
+        if found is None:
             return None
+    if found is None:  # a new chat's first request is not saved until it ends
         shown: dict[str, object] = {"running": run.info()} if run is not None else {}
         if run is not None and (waiting := run.steers()):
             shown["steers"] = waiting
@@ -247,7 +256,7 @@ def follow(
         and (saved := history.committed(chat, request))
     ):
         return saved
-    run = await_run(service, history, chat)
+    run = await_run(service, history.file.parent, chat)
     if run and (not request or run.request == request):
         return run.subscribe(after)
     if request and (saved := history.committed(chat, request)):
@@ -255,14 +264,14 @@ def follow(
     return {"type": "error", "error": NO_RUN}
 
 
-def await_run(service: ChatService, chats: Chats, chat: str) -> Run | None:
+def await_run(service: ChatService, root: Path, chat: str) -> Run | None:
     """Return the run going on in `chat`, waiting a moment for one its queue is starting.
 
     It does not wait when no run can start in `chat` now: the service is restarting, or the
     profile's run is going on in another chat.
     """
-    root, end = chats.file.parent, time.monotonic() + FOLLOW_WAIT_S
-    while (run := service.run_of(root.name, chat)) is None and time.monotonic() < end:
+    end = time.monotonic() + FOLLOW_WAIT_S
+    while service.run_of(root.name, chat) is None and time.monotonic() < end:
         if (
             service.draining
             or service.run_of(root.name) is not None
@@ -270,7 +279,7 @@ def await_run(service: ChatService, chats: Chats, chat: str) -> Run | None:
         ):
             break
         time.sleep(0.05)
-    return run
+    return service.run_of(root.name, chat)  # it may have started since the last look
 
 
 def go_on(  # ruff: ignore[too-many-parameters] - the run's end and how its words were to be sent

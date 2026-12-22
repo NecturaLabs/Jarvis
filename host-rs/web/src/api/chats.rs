@@ -87,7 +87,8 @@ impl Api {
             return Ok(None);
         }
         let profile = &user.profile;
-        let kept = self.chats.of(profile).get(key, paged, &self.shown)?;
+        let read = || self.chats.of(profile).get(key, paged, &self.shown);
+        let mut kept = read()?;
         let mut told = self.ask(Question::Chat {
             request: asked.request,
             profile,
@@ -97,6 +98,13 @@ impl Api {
         let mut running = told["running"].take();
         let (steers, queue) = (told["steers"].take(), told["queue"].take());
         let has = |list: &Value| list.as_array().is_some_and(|list| !list.is_empty());
+        if kept.is_none() && running.is_null() && !has(&queue["items"]) {
+            // Its request may have ended, and been kept, since the first look.
+            kept = read()?;
+            if kept.is_none() {
+                return Ok(None);
+            }
+        }
         let mut chat = Map::new();
         let mut add = |name: &str, value: Value| {
             chat.insert(name.to_owned(), value);
@@ -117,9 +125,6 @@ impl Api {
             }
         } else {
             // The first request of a new chat is not kept until it ends.
-            if running.is_null() && !has(&queue["items"]) {
-                return Ok(None);
-            }
             add(
                 "title",
                 running["title"].as_str().unwrap_or_default().into(),
