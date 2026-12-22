@@ -1,8 +1,18 @@
 //! Where this Jarvis keeps its files and what it is started with.
 
-use std::{ffi::OsString, fs, path::Path, thread};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    thread,
+};
 
-use jarvis_settings::folders::{Folders, pure};
+use jarvis_settings::{
+    Settings,
+    folders::{Folders, pure},
+};
+
+use crate::Refused;
 
 /// The name of the host's folders. The terminal client has its own.
 const APP: &str = "jarvis-host";
@@ -27,6 +37,13 @@ pub struct Place {
     pub search: OsString,
     /// How many processors the computer has.
     pub processors: usize,
+    /// Whether this is the second profile. It shares the model server and never manages it.
+    pub sandbox: bool,
+    /// Where the kernel says how much memory is free.
+    pub meminfo: PathBuf,
+    /// Where the kernel says what each unit holds.
+    pub cgroups: PathBuf,
+    folders: Folders,
 }
 
 impl Place {
@@ -48,7 +65,21 @@ impl Place {
             python: python.to_str()?.to_owned(),
             search: std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into()),
             processors: processors(),
+            sandbox,
+            meminfo: "/proc/meminfo".into(),
+            cgroups: "/sys/fs/cgroup".into(),
+            folders: folders.clone(),
         })
+    }
+
+    /// Reads the settings as they are now.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read, or something in it is wrong.
+    pub fn settings(&self) -> Result<Settings, Refused> {
+        let read = jarvis_settings::load(Path::new(&self.settings_file()), &self.folders);
+        read.map_err(|refused| Refused(refused.said))
     }
 
     pub fn settings_file(&self) -> String {

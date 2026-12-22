@@ -58,7 +58,7 @@ RAM_SHORT_EXIT: Final[int] = contract.SERVICES["memory_check"]["exit"]
 _FAIL_OPEN: Final[str] = contract.SERVICES["memory_check"]["only_if_short"]
 
 
-def _said(name: str, **about: object) -> str:
+def said(name: str, **about: object) -> str:
     """Return the sentence `name` of the contract about these things."""
     words: str = contract.SERVICES["said"][name]
     return words.format(**about)
@@ -85,9 +85,9 @@ def _checked(value: str, what: str) -> str:
             backslash (which would continue the line).
     """
     if _CONTROL.search(value):
-        raise ConfigError(_said("control", what=what))
+        raise ConfigError(said("control", what=what))
     if value.endswith("\\"):
-        raise ConfigError(_said("backslash", what=what))
+        raise ConfigError(said("backslash", what=what))
     return value
 
 
@@ -115,7 +115,7 @@ def exec_program(value: str, what: str = "program") -> str:
         ConfigError: `value` is not an absolute path, or cannot be written into a unit.
     """
     if not value.startswith("/"):
-        raise ConfigError(_said("not_absolute", what=what, value=repr(value)))
+        raise ConfigError(said("not_absolute", what=what, value=repr(value)))
     return exec_word(value, what)
 
 
@@ -135,7 +135,7 @@ def memory_limit(memory_high: str) -> str:
     """
     found = _SIZE.fullmatch(memory_high)
     if found is None:
-        raise ConfigError(_said("not_a_size", value=repr(memory_high)))
+        raise ConfigError(said("not_a_size", value=repr(memory_high)))
     amount = int(found[1]) * _SIZE_UNITS[found[2]]
     limit = -(-amount * MEMORY_MAX_PERCENT // 100)
     for unit in ("T", "G", "M", "K"):
@@ -150,14 +150,19 @@ def environment_line(name: str, value: str) -> str:
     return f"Environment={_quoted(assignment) if _NEEDS_QUOTES.search(assignment) else assignment}"
 
 
-def xdg_environment() -> str:
+def _folders() -> list[str]:
     """Keep settings, state and model paths consistent between the terminal and user units."""
     values = {
         "XDG_CONFIG_HOME": paths.xdg_config_home(),
         "XDG_DATA_HOME": paths.xdg_data_home(),
         "XDG_STATE_HOME": paths.xdg_state_home(),
     }
-    return "".join(f"{environment_line(name, str(value))}\n" for name, value in values.items())
+    return [environment_line(name, str(value)) for name, value in values.items()]
+
+
+def xdg_environment() -> str:
+    """Return the lines that name the user's folders, for a unit written elsewhere."""
+    return "".join(f"{line}\n" for line in _folders())
 
 
 def _path(value: object, what: str) -> str:
@@ -384,7 +389,7 @@ def _reader(config: Config, declared: object = None) -> Path:
         else []
     )
     if not found:
-        raise StrataSetupError(_said("no_reader", reader=READER, engines=engines))
+        raise StrataSetupError(said("no_reader", reader=READER, engines=engines))
     return found[-1]
 
 
@@ -469,27 +474,27 @@ def read_run_config(config: Config) -> RunConfig:
             or port.
     """
     if config.strata.mode == "remote":
-        raise StrataSetupError(_said("on_the_backend"))
+        raise StrataSetupError(said("on_the_backend"))
     path = config.strata.run_config
     if path == Path():
-        raise StrataSetupError(_said("no_run_config"))
+        raise StrataSetupError(said("no_run_config"))
     try:
         loaded: object = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError) as exc:  # the last: nested too deeply
-        raise StrataSetupError(_said("unread", path=path, why=exc)) from exc
+        raise StrataSetupError(said("unread", path=path, why=exc)) from exc
     written = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
     data = cast("dict[str, object]", _current_paths(config, written))
     exe, raw = data.get("exe"), data.get("args")
     if not (isinstance(exe, str) and exe.startswith("component:strata-") and isinstance(raw, list)):
-        raise StrataSetupError(_said("not_a_run_config", path=path))
+        raise StrataSetupError(said("not_a_run_config", path=path))
     run = RunConfig(path, data, tuple(str(a) for a in cast("list[object]", raw)))
     if run.model != Path() and not run.model.is_absolute():
         # A relative path would mean one place to the unit, the RAM guard and the doctor, and
         # another to the engine; no single folder is the right one to resolve it against.
-        raise StrataSetupError(_said("relative_model", path=path, model=run.model))
+        raise StrataSetupError(said("relative_model", path=path, model=run.model))
     for flag in ("--host", "--port"):
         if any(a == flag or a.startswith(f"{flag}=") for a in run.args):
-            raise StrataSetupError(_said("own_address", path=path, flag=flag))
+            raise StrataSetupError(said("own_address", path=path, flag=flag))
     return run
 
 
@@ -534,7 +539,7 @@ def _require_files(run: RunConfig) -> None:
     """
     missing = missing_files(run)
     if missing:
-        raise StrataSetupError(_said("missing_files", path=run.path, files=", ".join(missing)))
+        raise StrataSetupError(said("missing_files", path=run.path, files=", ".join(missing)))
 
 
 def reads_pictures(config: Config) -> bool:
@@ -626,7 +631,7 @@ def _resident(s: StrataConfig, run: RunConfig, args: list[str]) -> list[str]:
         StrataSetupError: the engine has no expert cache to keep the other experts beside.
     """
     if not fills_the_card(run):
-        raise StrataSetupError(_said("resident_needs_a_cache", path=run.path))
+        raise StrataSetupError(said("resident_needs_a_cache", path=run.path))
     if "--resident-experts" not in args:
         args = [*args, "--resident-experts"]
     if s.min_free_ram_mib:
@@ -658,7 +663,7 @@ def _tuned_args(config: Config, run: RunConfig) -> list[str]:
     """
     s = config.strata
     if s.mode == "local" and fills_the_card(run) and not s.vram_reserve_mib:
-        raise StrataSetupError(_said("needs_a_reserve"))
+        raise StrataSetupError(said("needs_a_reserve"))
     args = _with(list(run.args), "--max-context", str(s.context))
     for flag in ("--expert-vram", "--vram-experts-gb"):
         if flag in args:
@@ -803,7 +808,7 @@ def due_expert_seed(config: Config) -> tuple[Path, Path] | None:
     if learned.is_file():
         return None
     if not (seed.is_absolute() and seed.is_file()):
-        raise StrataSetupError(_said("no_expert_profile", seed=seed))
+        raise StrataSetupError(said("no_expert_profile", seed=seed))
     return seed, learned
 
 
@@ -822,7 +827,7 @@ def seed_expert_profile(config: Config) -> None:
     try:
         write_atomic_bytes(learned, seed.read_bytes())
     except OSError as exc:
-        why = _said("expert_profile_not_started", learned=learned, seed=seed, why=exc)
+        why = said("expert_profile_not_started", learned=learned, seed=seed, why=exc)
         raise StrataSetupError(why) from exc
 
 
@@ -869,7 +874,7 @@ def strata_unit(config: Config, key_file: Path) -> str:
     """
     s = config.strata
     if s.mode == "remote":
-        raise StrataSetupError(_said("no_unit"))
+        raise StrataSetupError(said("no_unit"))
     model = read_run_config(config).model if s.run_config != Path() else Path()
     condition = [f"ConditionPathExists={_path(model, 'model file')}"] if model != Path() else []
     desktop = s.mode != "backend"
@@ -914,7 +919,7 @@ def jarvis_unit(*, remote: bool = False, pinned: int = 0) -> str:
     return _unit(
         JARVIS_UNIT,
         {
-            "folders": xdg_environment().splitlines(),
+            "folders": _folders(),
             "wants_server": [] if remote else [f"Wants={STRATA_UNIT}"],
             **({} if pinned > 0 else {"pinned": []}),
         },
@@ -926,7 +931,7 @@ def jarvis_unit(*, remote: bool = False, pinned: int = 0) -> str:
 
 def speech_unit() -> str:
     """Return the `jarvis-speech.service` unit text (the speech process)."""
-    return _unit(SPEECH_UNIT, {"folders": xdg_environment().splitlines()}, jarvisctl=_jarvisctl())
+    return _unit(SPEECH_UNIT, {"folders": _folders()}, jarvisctl=_jarvisctl())
 
 
 def write_speech_unit() -> Path:

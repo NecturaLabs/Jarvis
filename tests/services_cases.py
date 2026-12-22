@@ -28,7 +28,7 @@ HOME = "{home}"  # what a case has for the test's own folder
 type Case = dict[str, Any]
 
 
-def _write(home: Path, name: str, holds: object) -> None:
+def write(home: Path, name: str, holds: object) -> None:
     """Write one file; a name that ends in a slash is a folder, and what is no text is JSON."""
     path = home / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -37,18 +37,43 @@ def _write(home: Path, name: str, holds: object) -> None:
         return
     text = holds if isinstance(holds, str) else json.dumps(holds)
     path.write_text(text.replace(HOME, str(home)), encoding="utf-8")
+    if name.startswith("state/"):
+        path.chmod(0o600)  # as Jarvis writes them, and reads no others
 
 
-def _lay_out(home: Path, case: Case, runs: dict[str, Case]) -> None:
+def stand_in(home: Path, patch: pytest.MonkeyPatch, case: Case) -> None:
+    """Make `home` the folder of the user, of the programs and of this Python.
+
+    A case may give the user's folders for settings, state and data other names (`folders`).
+    """
+    for name in ("config", "state", "data"):
+        folder = case.get("folders", {}).get(name, name)
+        patch.setenv(f"XDG_{name.upper()}_HOME", str(home / folder))
+    patch.setenv("PATH", str(home / "bin"))
+    patch.setattr(sys, "executable", str(home / "jarvis/.venv/bin/python"))
+    patch.setattr(os, "cpu_count", lambda: PROCESSORS)
+    patch.setattr(paths, "_app", [paths.HOST_APP])
+
+
+def settings(home: Path, case: Case) -> Config:
+    """Return the settings a case has."""
+    return parse(case.get("settings", "").replace(HOME, str(home)), Path("config.toml"))
+
+
+def lay_out(home: Path, case: Case, runs: dict[str, Case]) -> None:
+    """Write the run config a case has and its files."""
     if name := case.get("run"):
         run = runs[name]
         data = {**run["data"], **case.get("change", {})}
-        _write(home, "install/run.json", {k: v for k, v in data.items() if v != "gone"})
+        write(home, "install/run.json", {k: v for k, v in data.items() if v != "gone"})
         for file in run["files"]:
             if file not in case.get("missing", []):
-                _write(home, file, "")
+                write(home, file, "")
     for file, holds in case.get("files", {}).items():
-        _write(home, file, holds)
+        write(home, file, holds)
+    for link, target in case.get("links", {}).items():
+        (home / link).parent.mkdir(parents=True, exist_ok=True)
+        (home / link).symlink_to(target)
 
 
 def _of_units(config: Config, given: dict[str, Any]) -> dict[str, Callable[[], object]]:
@@ -88,14 +113,9 @@ def _of_the_model(
 
 def answer(home: Path, monkeypatch: pytest.MonkeyPatch, case: Case, runs: dict[str, Case]) -> Case:
     """Return what `services.py` answers to `case`: `gives`, or `refused` with the reason."""
-    for name, folder in (("CONFIG", "config"), ("STATE", "state"), ("DATA", "data")):
-        monkeypatch.setenv(f"XDG_{name}_HOME", str(home / folder))
-    monkeypatch.setenv("PATH", str(home / "bin"))
-    monkeypatch.setattr(sys, "executable", str(home / "jarvis/.venv/bin/python"))
-    monkeypatch.setattr(os, "cpu_count", lambda: PROCESSORS)
-    monkeypatch.setattr(paths, "_app", [paths.HOST_APP])
-    _lay_out(home, case, runs)
-    config = parse(case.get("settings", "").replace(HOME, str(home)), Path("config.toml"))
+    stand_in(home, monkeypatch, case)
+    lay_out(home, case, runs)
+    config = settings(home, case)
     try:
         served = modes.effective(config, case.get("mode", "normal"))
         given = case.get("with", {})

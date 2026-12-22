@@ -1,49 +1,13 @@
 //! The cases in `contracts/cases/services.json`, which `services.py` answers with the same bytes.
 
-use std::{fs, path::Path};
+mod laid_out;
 
 use jarvis_program::pyjson;
 use jarvis_services::{
     Mode, Place, Refused, Strata, due_expert_seed, model_name, model_title, read_run_config,
     reads_pictures, stranded_files, strata_profile, units,
 };
-use jarvis_settings::folders::Folders;
 use serde_json::{Map, Value, json};
-
-/// Of the computer every case runs on.
-const PROCESSORS: usize = 12;
-
-/// Writes one file. A name that ends in a slash is a folder, and what is no text is JSON.
-fn write(home: &str, name: &str, holds: &Value) {
-    let path = Path::new(home).join(name);
-    if name.ends_with('/') {
-        return fs::create_dir_all(path).unwrap();
-    }
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let text = match holds {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    };
-    fs::write(path, text.replace("{home}", home)).unwrap();
-}
-
-fn lay_out(home: &str, case: &Value, runs: &Value) {
-    if let Some(run) = case["run"].as_str().map(|name| &runs[name]) {
-        let mut data = run["data"].as_object().unwrap().clone();
-        data.extend(case["change"].as_object().cloned().unwrap_or_default());
-        let data = data.into_iter().filter(|(_, value)| value != "gone");
-        write(home, "install/run.json", &Value::Object(data.collect()));
-        let missing = case["missing"].as_array().cloned().unwrap_or_default();
-        for file in run["files"].as_array().unwrap() {
-            if !missing.contains(file) {
-                write(home, file.as_str().unwrap(), &"".into());
-            }
-        }
-    }
-    for (name, holds) in case["files"].as_object().into_iter().flatten() {
-        write(home, name, holds);
-    }
-}
 
 fn asked(home: &str, strata: &Strata, place: &Place, case: &Value) -> Result<Value, Refused> {
     let given = &case["with"];
@@ -82,19 +46,13 @@ fn asked(home: &str, strata: &Strata, place: &Place, case: &Value) -> Result<Val
 }
 
 fn answer(home: &str, case: &Value, runs: &Value) -> Map<String, Value> {
-    lay_out(home, case, runs);
-    let folders = Folders {
-        home: home.into(),
-        config: format!("{home}/config").into(),
-        state: format!("{home}/state").into(),
-        data: format!("{home}/data").into(),
-    };
-    let python = format!("{home}/jarvis/.venv/bin/python");
-    let mut place = Place::new(&folders, false, Path::new(&python)).unwrap();
-    place.search = format!("{home}/bin").into();
-    place.processors = PROCESSORS;
+    laid_out::lay_out(home, case, runs);
+    let place = laid_out::place(home, false, case);
     let settings = case["settings"].as_str().unwrap_or_default();
-    let read = jarvis_settings::parse(&settings.replace("{home}", home), &folders).unwrap();
+    let file = place.settings_file();
+    let file = file.strip_prefix(&format!("{home}/")).unwrap();
+    laid_out::write(home, file, &settings.into());
+    let read = place.settings().unwrap();
     let mode = match case["mode"].as_str() {
         Some("coding") => Mode::Coding,
         _ => Mode::Normal,
