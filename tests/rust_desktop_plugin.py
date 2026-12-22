@@ -8,6 +8,7 @@ Jarvis would go on in Python.
 """
 
 import base64
+import contextlib
 import itertools
 import json
 import socket
@@ -26,14 +27,19 @@ from jarvis_host.pc.rustdesktop import RustScreenshots, RustWindows
 from jarvis_host.pc.screenshot import CaptureError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator, Iterator
     from datetime import datetime
     from pathlib import Path
 
+    from jarvis.operations import Result
     from jarvis.pictures import PictureCache
     from jarvis_host.pc.screenshot import Taken
     from jarvis_host.pc.windows import Desktop, Monitor, Seen, Win
     from jarvis_host.toolprogram import ToolProgram
+
+
+# An editor that is installed, and no game.
+EDITOR = "[Desktop Entry]\nType=Application\nName=An Editor\n"
 
 
 class _Nowhere:
@@ -136,6 +142,8 @@ class Hyprland:
                     return json.dumps([_client(w) for w in self._desktop.windows()])
                 case "j/monitors":
                     return json.dumps([_monitor(m) for m in self._desktop.monitors()])
+                case _ if (told := asked.removeprefix("eval ")) != asked:
+                    return "ok" if self._desktop.run(told) else "error: no"
                 case _:
                     return "unknown request"
         except OperationError:
@@ -216,7 +224,7 @@ def desktop_program(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ToolPr
 
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every test runs through it
-def _rust_windows(
+def _rust_windows(  # ruff: ignore[complex-structure] - the tools, as each test makes them
     desktop_program: ToolProgram,
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
@@ -235,13 +243,42 @@ def _rust_windows(
             own.mkdir()
             self.served = Hyprland(desktop, own)
             served.append(self.served)
+            (own / "editor.desktop").write_text(EDITOR, encoding="utf-8")
+            self._entries = own
+
+        @contextlib.contextmanager
+        def _at_work(self, name: str) -> Generator[None]:
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(rustdesktop.hyprland, "socket_path", lambda: self.served.path)
+                patch.setattr(rustdesktop, "application_dirs", lambda: [self._entries])
+                patch.setattr(rustdesktop, "steam_roots", list)
+                patch.setattr(windows.WindowOps, name, _python)
+                yield
 
         @override
         def look(self, args: dict[str, Any]) -> Seen:
-            with pytest.MonkeyPatch.context() as patch:
-                patch.setattr(rustdesktop.hyprland, "socket_path", lambda: self.served.path)
-                patch.setattr(windows.WindowOps, "look", _python)
+            with self._at_work("look"):
                 return super().look(args)
+
+        @override
+        def bind(self, args: dict[str, Any]) -> dict[str, Any]:
+            with self._at_work("bind"):
+                return super().bind(args)
+
+        @override
+        def act(self, args: dict[str, Any]) -> Result:
+            with self._at_work("act"):
+                return super().act(args)
+
+        @override
+        def bind_close(self, args: dict[str, Any]) -> dict[str, Any]:
+            with self._at_work("bind_close"):
+                return super().bind_close(args)
+
+        @override
+        def close(self, args: dict[str, Any]) -> Result:
+            with self._at_work("close"):
+                return super().close(args)
 
     class Screenshots(RustScreenshots):
         """The screenshots of one test. Python takes none."""

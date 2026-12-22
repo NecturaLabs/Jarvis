@@ -55,11 +55,15 @@ pub fn start(socket: Option<&Path>, command: &str) -> Start {
     }
 }
 
-/// Has Hyprland run one Lua statement, and says whether it took it. It takes one that moves a window that
-/// is gone.
+/// Has Hyprland run one Lua statement. False: it was not told, or refused. True is no proof: it says `ok`
+/// for a window that is gone, and may have done what it did not answer. Look at the windows afterwards.
 pub fn run(socket: Option<&Path>, lua: &str) -> bool {
-    let answer = socket.map(|socket| ask(socket, &format!("eval {lua}")));
-    answer.is_some_and(|answer| answer.is_ok_and(|answer| answer.trim_ascii() == b"ok"))
+    let request = format!("eval {lua}");
+    let told = socket.map(|socket| tell(socket, &request, FACTS.limits.answer()));
+    let Some(Ok(stream)) = told else {
+        return false;
+    };
+    !read(&stream).is_ok_and(|answer| !matches!(answer.trim_ascii(), b"" | b"ok"))
 }
 
 /// A text as Lua reads it, with every byte escaped that could end or bend it.

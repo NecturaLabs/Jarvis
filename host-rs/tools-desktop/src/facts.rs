@@ -61,6 +61,9 @@ pub struct Limits {
     open_s: f64,
     settle_s: f64,
     poll_s: f64,
+    verify_s: f64,
+    close_s: f64,
+    look_s: f64,
     /// How alike a name must be to be offered, and to be taken for the one that was meant.
     pub alike: f64,
     pub sure: f64,
@@ -97,6 +100,21 @@ impl Limits {
 
     pub fn poll(&self) -> Duration {
         seconds(self.poll_s)
+    }
+
+    /// How long a changed window has to show it.
+    pub fn verify(&self) -> Duration {
+        seconds(self.verify_s)
+    }
+
+    /// How long a window has to close.
+    pub fn close(&self) -> Duration {
+        seconds(self.close_s)
+    }
+
+    /// How long until a changed window is looked at again.
+    pub fn look(&self) -> Duration {
+        seconds(self.look_s)
     }
 }
 

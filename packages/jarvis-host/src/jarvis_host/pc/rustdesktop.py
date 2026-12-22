@@ -34,10 +34,11 @@ from jarvis.policy import Origin
 from jarvis_host.pc import hyprland
 from jarvis_host.pc.apps import STEAM_ONCE, AppOps, PageOps
 from jarvis_host.pc.desktopapps import application_dirs, installed_apps
+from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED
 from jarvis_host.pc.screenshot import MAX_PICTURE_BYTES, ScreenshotOps, Taken
 from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 from jarvis_host.pc.steamgames import steam_games, steam_roots
-from jarvis_host.pc.windows import Seen, Win, WindowOps
+from jarvis_host.pc.windows import UNNAMED, Seen, Win, WindowOps, naming
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -58,6 +59,10 @@ WITHIN_S: Final = {
     "check_app": 10.0,
     "open_app": 45.0,
     "open_url": 20.0,
+    "check_window": 10.0,
+    "pc_window": 45.0,
+    "check_close": 10.0,
+    "pc_window_close": 20.0,
 }
 PICTURE_S: Final = 30.0
 BEGIN_S: Final = 10.0
@@ -142,11 +147,40 @@ class _Handed(BaseModel):
     text: str
 
 
+class _Bound(BaseModel):
+    """The window that a call is about, as the owner is told of it."""
+
+    address: str
+    stable: str
+    app: str
+    title: str
+
+
+class _MayChange(BaseModel):
+    """The window may be changed or closed, unless the owner did not ask for what it `leaves`."""
+
+    window: _Bound
+    leaves: bool
+    open: list[_Identity]
+
+
+class _Changed(BaseModel):
+    """What came of changing or closing a window."""
+
+    text: str
+    note: str
+    ok: bool
+    acted: bool
+    open: list[_Identity]
+
+
 _WINDOWS: Final = TypeAdapter(_Windows)
 _TAKEN: Final = TypeAdapter(_Taken)
 _CHECKED: Final = TypeAdapter(_Checked)
 _OPENED: Final = TypeAdapter(_Opened)
 _HANDED: Final = TypeAdapter(_Handed)
+_MAY_CHANGE: Final = TypeAdapter(_MayChange)
+_CHANGED: Final = TypeAdapter(_Changed)
 _PROGRAMS: Final = TypeAdapter(dict[str, AppConfig])
 
 
@@ -236,11 +270,16 @@ def _caller() -> dict[str, Any] | None:
         "sandboxed": request.sandboxed,
         "noted": request.noted,
         "scheduled": request.scheduled,
+        "overlap": request.pc_overlap,
     }
 
 
 class RustWindows(WindowOps):
-    """The window tools, whose list is the program's."""
+    """The window tools, whose list is the program's, and what is done to a window.
+
+    Python keeps which window a number names, what PC audio opened, and which refusal a request had
+    already.
+    """
 
     def __init__(self, program: ToolProgram, *, spawns: CallerSpawns = SPAWNS) -> None:
         """Use `program`; the rest is as for `WindowOps`."""
@@ -257,6 +296,92 @@ class RustWindows(WindowOps):
         if isinstance(found, _Failed):
             raise found.error()
         return Seen(found.text, found.note, found.rows, found.windows)
+
+    def _whose(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Return the window a call names, for the program: as it was listed, or by its program.
+
+        Raises:
+            OperationError: it names none, or a number that this request was not shown.
+        """
+        if "window" not in args:
+            if "program" not in args:
+                raise OperationError(UNNAMED)
+            return {"program": str(args["program"])}
+        listed = self.listed(int(args["window"])).identity
+        return {"window": [listed.address, listed.stable, listed.klass, listed.pid]}
+
+    def _setting(self, request: Request) -> dict[str, Any]:
+        opened = self._spawns.opened() if request.foreign else []
+        return {
+            "caller": _caller(),
+            "socket": _socket(),
+            "opened": [[one.address, one.stable, one.klass, one.pid] for one in opened],
+            "outside": bool(request.outside - LISTING_OR_REMEMBERED),
+            **_folders(),
+        }
+
+    def _known[T: _MayChange | _Changed](self, found: T | _Failed) -> T:
+        """Return what the program did, and forget what PC audio opened that is closed now.
+
+        What the program did not do is raised, as Python itself would have.
+        """
+        if found.open is not None:
+            self.keep_open(itertools.starmap(WindowId, found.open))
+        if isinstance(found, _Failed):
+            raise found.error()
+        return found
+
+    @override
+    def bind(self, args: dict[str, Any]) -> dict[str, Any]:
+        request = self.owner_request()
+        action = str(args["action"])
+        moves = {"workspace": self.moved_to(args)} if action == "move" else {}
+        asked = {"named": self._whose(args), "action": action, **moves}
+        found = _ask(self._program, "check_window", asked, self._setting(request), _MAY_CHANGE)
+        if found is None:
+            return super().bind(args)
+        found = self._known(found)
+        if found.leaves:
+            self.asked_for(request, found.window.address, found.window.app)
+        window = found.window.model_dump(exclude={"stable"})
+        return {**naming(args), "action": action, **moves, **window}
+
+    @override
+    def act(self, args: dict[str, Any]) -> Result:
+        bound = args if "address" in args else self.bind(args)
+        request = self.owner_request()
+        asked = {"named": self._whose(bound), "action": bound["action"], "bound": bound["address"]}
+        if bound["action"] == "move":
+            asked["workspace"] = self.moved_to(bound)
+        done = self._do("pc_window", asked, request)
+        return super().act(bound) if done is None else done
+
+    @override
+    def bind_close(self, args: dict[str, Any]) -> dict[str, Any]:
+        request = self.may_close()
+        asked = {"named": self._whose(args)}
+        found = _ask(self._program, "check_close", asked, self._setting(request), _MAY_CHANGE)
+        if found is None:
+            return super().bind_close(args)
+        return {**naming(args), **self._known(found).window.model_dump()}
+
+    @override
+    def close(self, args: dict[str, Any]) -> Result:
+        bound = args if "address" in args else self.bind_close(args)
+        request = self.may_close()
+        window = {name: str(bound.get(name, "")) for name in _Bound.model_fields}
+        asked = {"named": self._whose(bound), "bound": window}
+        done = self._do("pc_window_close", asked, request)
+        return super().close(bound) if done is None else done
+
+    def _do(self, name: str, asked: dict[str, Any], request: Request) -> Result | None:
+        """Have the program change or close a window; None when it did not begin."""
+        setting = {**self._setting(request), "until": _until(BEGIN_S)}
+        done = _act(self._program, name, asked, setting, _CHANGED, stopped=request.cancelled)
+        if done is None:
+            return None
+        done = self._known(done)
+        return Result(done.text, Origin.PROCESS, ok=done.ok, acted=done.acted, note=done.note)
 
 
 class RustScreenshots(ScreenshotOps):

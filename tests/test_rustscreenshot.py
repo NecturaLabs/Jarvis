@@ -134,7 +134,7 @@ def test_the_program_is_told_whose_request_it_is(
     with request_scope(**who):
         _shots(script, tmp_path).screenshot({"of": "screen"})
 
-    caller = dict.fromkeys(("foreign", "delegated", "sandboxed", "scheduled"), False) | {
+    caller = dict.fromkeys(("foreign", "delegated", "sandboxed", "scheduled", "overlap"), False) | {
         "noted": ""
     }
     told = script.told[-1]["setting"]["caller"]

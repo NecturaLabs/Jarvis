@@ -98,6 +98,11 @@ impl Window {
         })
     }
 
+    /// Whether it is fullscreen and may be a game's.
+    pub fn is_game(&self, programs: &Programs) -> bool {
+        self.fullscreen && game::may_be(&self.class, self.game, programs)
+    }
+
     /// Sorts by workspace, those without a number last, then by where it is.
     fn place(&self) -> (u64, i64, i64, i64) {
         const LAST: u64 = 99;
@@ -273,6 +278,11 @@ impl Monitor {
     /// A length of the layout in pixels.
     pub fn pixels(&self, length: i64) -> i64 {
         (length as f64 * self.scale).round_ties_even() as i64
+    }
+
+    /// Whether the workspace is the one it shows, though a special one may cover it.
+    pub fn has(&self, workspace: &str) -> bool {
+        workspace == self.workspace
     }
 
     /// Whether the workspace is to be seen: a special one that is shown, or another that none covers.

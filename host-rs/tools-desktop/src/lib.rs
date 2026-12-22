@@ -2,6 +2,7 @@
 //! browser, and pictures of the screen.
 
 mod caller;
+mod change;
 pub mod entries;
 mod facts;
 mod failed;
@@ -25,15 +26,19 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::{failed::Failed, going::Going, windows::Desktop};
+use crate::{entries::Programs, failed::Failed, going::Going, windows::Desktop};
 
-const TOOLS: [&str; 6] = [
+const TOOLS: [&str; 10] = [
     "pc_windows",
     "installed_programs",
     "pc_screenshot",
     "check_app",
     "open_app",
     "open_url",
+    "check_window",
+    "pc_window",
+    "check_close",
+    "pc_window_close",
 ];
 
 /// Where things are on this PC. Each call says it, so none here can be old.
@@ -96,6 +101,30 @@ pub fn call(
                 &desktop,
                 &going,
             ))
+        }
+        "check_window" => {
+            let programs = Programs::new(&place.entries);
+            let (asked, setting) = (read(args)?, read(setting)?);
+            answer(change::check(&asked, &setting, &programs, &desktop))
+        }
+        "pc_window" => {
+            let programs = Programs::new(&place.entries);
+            let (asked, setting): (_, change::Setting) = (read(args)?, read(setting)?);
+            let going = Going::new(setting.until, is_stopped);
+            answer(change::change(
+                &asked, &setting, &programs, &desktop, &going,
+            ))
+        }
+        "check_close" => {
+            let programs = Programs::new(&place.entries);
+            let (asked, setting) = (read(args)?, read(setting)?);
+            answer(change::check_close(&asked, &setting, &programs, &desktop))
+        }
+        "pc_window_close" => {
+            let programs = Programs::new(&place.entries);
+            let (asked, setting): (_, change::Setting) = (read(args)?, read(setting)?);
+            let going = Going::new(setting.until, is_stopped);
+            answer(change::close(&asked, &setting, &programs, &desktop, &going))
         }
         _ => None,
     }

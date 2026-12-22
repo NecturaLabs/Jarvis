@@ -18,6 +18,14 @@ pub struct Caller {
     /// It runs because a job fell due.
     #[serde(default)]
     scheduled: bool,
+    /// The PC played something that may have been taken for the user's words. One that does not say so may
+    /// have.
+    #[serde(default = "yes")]
+    overlap: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Caller {
@@ -46,6 +54,11 @@ pub fn may_act(caller: Option<&Caller>, action: &str) -> Result<(), Failed> {
 pub fn asked_now(caller: Option<&Caller>, action: &str) -> Result<(), Failed> {
     let now = |caller: &Caller| caller.is_users() && !caller.scheduled;
     only(caller.is_some_and(now), action)
+}
+
+/// Whether it is what the user said just now, and nobody else and no job.
+pub fn own_words(caller: Option<&Caller>) -> bool {
+    caller.is_some_and(|caller| caller.is_users() && !caller.scheduled && !caller.overlap)
 }
 
 fn only(may: bool, action: &str) -> Result<(), Failed> {
