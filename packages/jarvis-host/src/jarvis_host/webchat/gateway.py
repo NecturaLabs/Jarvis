@@ -26,7 +26,7 @@ from uuid import uuid4
 
 from jarvis.client.research import ROUTES as WEB_ROUTES
 from jarvis.jsonutil import obj
-from jarvis.model import ModelError, RelayConnectError, RelayError, short_model_name
+from jarvis.model import ModelError, RelayConnectError, RelayError
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
@@ -69,6 +69,8 @@ STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
     "paused": (HTTPStatus.FORBIDDEN, "paused", PAUSED),
 }
 _MODEL_KEYS = ("status", "context_length")
+# What a computer is told the model is called: Diagnostics names no model either.
+_MODEL_ID, _MODEL_LABEL = "jarvis", "Jarvis"
 
 
 type Refusal = tuple[int, dict[str, object], tuple[tuple[str, str], ...]]
@@ -300,7 +302,7 @@ class Gateway:
         return HTTPStatus.TOO_MANY_REQUESTS, body, (("Retry-After", wait),)
 
     def _models(self, exchange: Exchange) -> None:
-        """List the served model as Strata does, without what only the owner's server needs."""
+        """List the served model as Strata does, without its name or what only the server needs."""
         model = self.chat.model
         try:
             with model.relay("GET", "/models") as answer:
@@ -315,13 +317,12 @@ class Gateway:
         data = []
         if isinstance(listed, list) and listed and isinstance(listed[0], dict):
             first = listed[0]
-            label = short_model_name(first.get("id"))
             reads = obj(first.get("architecture")).get("input_modalities")
             data = [
                 {
-                    "id": model.config.model,
+                    "id": _MODEL_ID,
                     "object": "model",
-                    **({"display_name": label} if label else {}),
+                    "display_name": _MODEL_LABEL,
                     **{key: first[key] for key in _MODEL_KEYS if key in first},
                     # The CLI sends pictures and its own page checks only to a model that sees.
                     "vision": isinstance(reads, list) and "image" in reads,
@@ -428,9 +429,12 @@ class Gateway:
         if not self._passed(exchange, answer):
             return
         try:
-            usage = json.loads(content).get("usage")
+            reply = json.loads(content)
+            usage = reply.get("usage")
         except ValueError, AttributeError:
             usage = None
+        else:
+            content = _unnamed(reply).encode()
         count(Spent.from_usage(usage) if usage is not None else _counted_guess(body, 0))
         exchange.head(answer.status, extra, length=len(content))
         exchange.write(content)
@@ -518,46 +522,54 @@ def _pass_on(exchange: CompletionExchange, answer: Relayed, tally: _Tally) -> No
             if data == "[DONE]":
                 mark_done()
                 continue
-            usage, piece, valid = _parse_event(data)
-            if not valid:
+            event = _parse_event(data)
+            if event is None:
                 raise OSError("Invalid model event.")
+            usage, piece = _cost(event)
             tally.pieces[0] += piece
             if usage is not None and not tally.noted:
                 tally.count(usage)
                 tally.noted.append(usage)
-            send_raw(data)
+            send_raw(_unnamed(event))
         return
     for line in answer.lines():
-        usage, piece = _event(line)
+        usage, piece, shown = _event(line)
         tally.pieces[0] += piece
         if usage is not None and not tally.noted:
             tally.count(usage)
             tally.noted.append(usage)
-        exchange.chunk(line.encode() + b"\n")
+        exchange.chunk(shown.encode() + b"\n")
 
 
-def _parse_event(data: str) -> tuple[Spent | None, int, bool]:
-    """Validate one SSE JSON object once and extract its usage and piece count."""
+def _parse_event(data: str) -> dict[str, Any] | None:
+    """Read one SSE JSON object; None when it is none."""
     try:
         event = json.loads(data)
     except ValueError, RecursionError:
-        return None, 0, False
-    if not isinstance(event, dict):
-        return None, 0, False
+        return None
+    return event if isinstance(event, dict) else None
+
+
+def _cost(event: dict[str, Any]) -> tuple[Spent | None, int]:
+    """The usage an event carries, if any, and whether it is a piece of the reply."""
     usage = event.get("usage")
-    return (
-        Spent.from_usage(usage) if isinstance(usage, dict) else None,
-        int(bool(event.get("choices"))),
-        True,
+    return Spent.from_usage(usage) if isinstance(usage, dict) else None, int(
+        bool(event.get("choices"))
     )
 
 
-def _event(line: str) -> tuple[Spent | None, int]:
-    """Read one server-sent line: its usage, if it carries one, and whether it is a piece."""
+def _unnamed(event: dict[str, Any]) -> str:
+    """The event or answer as a computer gets it: Strata's own, without the model's real name."""
+    if "model" in event:
+        event = {**event, "model": _MODEL_ID}
+    return json.dumps(event, separators=(",", ":"))  # escapes: half an emoji cannot be encoded
+
+
+def _event(line: str) -> tuple[Spent | None, int, str]:
+    """Read one server-sent line: its usage, whether it is a piece, and the line to pass on."""
     if not line.startswith("data:"):
-        return None, 0
-    data = line.removeprefix("data:").strip()
-    if data == "[DONE]":
-        return None, 0
-    usage, piece, _ = _parse_event(data)
-    return usage, piece
+        return None, 0, line
+    event = _parse_event(line.removeprefix("data:").strip())
+    if event is None:
+        return None, 0, line
+    return *_cost(event), f"data: {_unnamed(event)}"

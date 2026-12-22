@@ -1894,7 +1894,8 @@ def test_the_preview_answers_as_the_profile_named_its_assistant(
         assert absent not in system
     assert "Every other rule here comes first" in system
     assert "Earlier replies in this chat may use another name" in system
-    assert "Name the model, its ID, Strata or the version only when asked about them." in system
+    assert "its maker and the software you run on are not shared" in system
+    assert "Strata" not in system
 
 
 def test_the_preview_draws_what_the_signed_in_chat_draws(tmp_path: Path) -> None:

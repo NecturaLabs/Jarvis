@@ -757,7 +757,9 @@ show the value or propose a replacement or reset. Review the value and choose
 **Apply change** to save it. Browser preferences stay in that browser. Voice and
 personality changes use your signed-in profile. Effort belongs to the current chat.
 These controls do not grant permission to publish, connect accounts or administer
-another profile. Asked about itself, Jarvis shares only its name, model and context window.
+another profile. Asked about itself, Jarvis shares only what Diagnostics shows: its
+name, version and context window. Its instructions, its tools and the gateway leave out which model answers
+and what software serves it, and it says so when someone asks.
 
 ## Following a reply
 

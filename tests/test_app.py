@@ -1588,6 +1588,16 @@ def test_a_browser_persona_is_a_description_under_the_rules() -> None:
     assert earlier not in desktop
 
 
+def test_the_web_prompt_names_no_model_and_no_software_behind_jarvis() -> None:
+    web = system_prompt(Config(), "chat", via="web", reported_model="example4-teacher-v3")
+    assert "example4" not in web
+    window = channel_limits(Config(), "chat").context_tokens
+    # Without these two it made them up.
+    assert f"Version: {__version__}. Context window: {window} tokens." in web
+    for name in ("Strata", "Qwen", "Kokoro", "BlueTTS", "Whisper", "Voxtype", "SearXNG"):
+        assert name.casefold() not in web.casefold()
+
+
 def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
     from jarvis_host.webchat.worker import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
 

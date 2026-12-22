@@ -446,6 +446,7 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         "persona": persona_block(config.persona, described=web, owner=not web),
         "name": config.persona.name,
         "version": __version__,
+        "context": str(channel_limits(config, channel).context_tokens),
         "model": _served_model(config) if reported_model is None else reported_model,
         "words": str(words),
         "numbers": _number_rule(channel_format(config, channel).thousands_separator),

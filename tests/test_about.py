@@ -514,7 +514,9 @@ def test_web_facts_omit_host_paths_overrides_and_read_jarvis_file() -> None:
     assert [op.name for op in ops.operations()] == ["about_jarvis"]
     text = ops.about({}).text
     assert "browser chat" in text
-    assert "fixture-model" in text
+    assert "fixture-model" not in text  # Diagnostics names no model, so Jarvis cannot either
+    assert f"Version: {__version__}." in text
+    assert f"Context window: {LIMITS.context_tokens} tokens." in text
     assert "300 seconds" not in text
     assert "Strata" not in text
     assert "tool calls" not in text

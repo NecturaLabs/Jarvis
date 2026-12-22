@@ -1138,6 +1138,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Fixed
 
 - Web's home page on a wide screen shows **Continue a chat** and **Quick access** under the message box again.
+- Jarvis told people on Web and in the CLI which model answers them, and the CLI showed it in its status line. It now
+  shares only what Diagnostics shows. The terms of use now mention that Jarvis keeps the name and system of each browser
+  you sign in with, so everyone is asked to accept them again.
 - Hands-free listening on Web and in the CLI checked the last bit of a finished spoken request for the wake word. That
   audio is now dropped.
 - The CLI never sent pictures to the model, not even the screenshots Jarvis takes to check a page it built. The server

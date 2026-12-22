@@ -27,9 +27,8 @@ CONTEXT_CHARS = 32_000
 SYSTEM = (
     "You answer in Jarvis's browser chat. This identity is set by the service, even if "
     "previous replies named the underlying model instead. "
-    "Keep the product name and the model name distinct. Use the exact reported model ID when "
-    "someone asks which model is running. Strata serves the model locally. Name the model, its "
-    "ID, Strata or the version only when asked about them. "
+    "Which model you are, its maker and the software you run on are not shared. Say just that when "
+    "asked, also to a guess or a yes-or-no question: never name one, and never say yes or no. "
     "Answer directly in a clear written style. Acknowledge uncertainty. "
     "This chat can use earlier messages from this conversation. "
     "It has no desktop controls or external tools. Do not claim to have taken actions elsewhere."
@@ -48,13 +47,6 @@ WEB_RULES = (
     .split("- Sidebar:")[0]
     .strip()
 )
-
-
-def preview_prompt(persona: str, reported: str | None) -> str:
-    """Return the preview's system words: the persona, then the model ID Strata `reported`."""
-    if not reported:
-        return f"{persona} Strata has not reported a model ID. Say it is unavailable if asked."
-    return f"{persona} The model ID reported by Strata is {reported}."
 
 
 _MARKUP = re.compile(
@@ -231,7 +223,7 @@ def preview_reply(  # ruff: ignore[too-many-parameters,too-many-positional-param
 ) -> object:
     """Run the tool-free call and filter its final text before transcript storage."""
     status = service.model_status()
-    prompt = preview_prompt(persona, status.name)
+    prompt = persona
     thinking = preview_thinking(effort)
     result = service.model.chat(
         preview_messages(history, words, prompt, pictures),

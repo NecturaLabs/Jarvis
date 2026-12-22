@@ -1,4 +1,4 @@
-{identity} {runtime_host}. Model: {model}.
+{identity} {runtime_host}. Version: {version}. Context window: {context} tokens.
 Check offered tools before claiming limits.
 {task_rule}
 {skills}

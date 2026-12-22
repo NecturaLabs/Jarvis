@@ -65,9 +65,11 @@ ACCOUNT = "1300"
 TESTER = Identity(ACCOUNT, "Tester", email="tester@example.com")
 OWNER_KEY = "owner-strata-key"
 LIMITS = config.TestersConfig(t1=TierLimits(five_hours=1000, week=5000), reply_tokens=512)
+SECRET_MODEL = "example4-teacher-v3-30B-Q4_K_M"  # what the owner's server calls its model
 SSE = (
-    b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n'
-    b'data: {"choices":[{"delta":{"content":" there"}}]}\n\n'
+    b'data: {"model":"example4-teacher-v3-30B-Q4_K_M","choices":[{"delta":{"content":"Hi"}}]}\n\n'
+    b'data: {"model":"example4-teacher-v3-30B-Q4_K_M",'
+    b'"choices":[{"delta":{"content":" there"}}]}\n\n'
     b'data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":2,'
     b'"prompt_tokens_details":{"cached_tokens":90}}}\n\n'
     b"data: [DONE]\n\n"
@@ -94,7 +96,8 @@ class Strata:
         body = json.loads(request.content)
         if body.get("stream"):
             return httpx.Response(200, content=SSE, headers={"Content-Type": "text/event-stream"})
-        answer = {"choices": [{"message": {"role": "assistant", "content": "Hello"}}]}
+        said = {"message": {"role": "assistant", "content": "Hello"}}
+        answer = {"model": SECRET_MODEL, "choices": [said]}
         return httpx.Response(
             200, json={**answer, "usage": {"prompt_tokens": 40, "completion_tokens": 5}}
         )
@@ -188,14 +191,15 @@ def test_a_call_needs_an_access_token_and_never_takes_a_cookie(served: Served) -
     assert not served.strata.sent
 
 
-def test_the_model_list_names_the_owners_model_and_nothing_of_the_server(served: Served) -> None:
+def test_the_model_list_names_neither_the_model_nor_the_server(served: Served) -> None:
     with served.cli() as cli:
         listed = cli.get(MODELS)
     assert listed.status_code == 200
     (entry,) = listed.json()["data"]
     assert entry == {
-        "id": "owner-model",
+        "id": "jarvis",
         "object": "model",
+        "display_name": "Jarvis",
         "status": {"value": "loaded"},
         "context_length": 65536,
         "vision": False,
@@ -554,29 +558,35 @@ def test_gateway_can_disable_reddit_tools(tmp_path: Path, monkeypatch: pytest.Mo
         assert client.post("/gateway/v1/web/read", json=post).status_code == 403
 
 
-def test_model_list_shares_only_short_family_and_version(
+def test_half_an_emoji_does_not_break_a_streamed_reply(
     served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def listing(_self: Strata, req: httpx.Request) -> httpx.Response:
-        assert req.url.path.endswith("/models")
-        return httpx.Response(
-            200,
-            json={
-                "data": [
-                    {"id": "example4-teacher-v3-30B-Q4_K_M", "path": "/home/owner/weights.gguf"}
-                ]
-            },
-        )
+    half = rb'data: {"choices":[{"delta":{"content":"\ud83d"}}]}' + b"\n\n" + SSE
 
-    monkeypatch.setattr(Strata, "__call__", listing)
+    def streamed(_self: Strata, _request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=half, headers={"Content-Type": "text/event-stream"})
+
+    monkeypatch.setattr(Strata, "__call__", streamed)
     with served.cli() as cli:
-        (entry,) = cli.get(MODELS).json()["data"]
-    assert entry == {
-        "id": "owner-model",
-        "object": "model",
-        "display_name": "Example 4",
-        "vision": False,
-    }
+        asked = {"messages": [{"role": "user", "content": "hi"}], "stream": True}
+        answer = cli.post(COMPLETIONS, json=asked)
+    assert r'"content":"\ud83d"' in answer.text
+    assert answer.text.rstrip().endswith("data: [DONE]")
+
+
+def test_a_computer_never_hears_which_model_answers(served: Served) -> None:
+    asked: dict[str, Any] = {"messages": [{"role": "user", "content": "hi"}]}
+    with served.cli() as cli:
+        whole = cli.post(COMPLETIONS, json=asked)
+        streamed = cli.post(COMPLETIONS, json={**asked, "stream": True})
+        listed = cli.get(MODELS)
+    assert whole.json()["choices"][0]["message"]["content"] == "Hello"
+    assert '"content":" there"' in streamed.text
+    for answer in (whole, streamed):
+        assert '"model":"jarvis"' in answer.text
+    for answer in (whole, streamed, listed):
+        assert "example4" not in answer.text
+        assert "owner-model" not in answer.text
 
 
 @pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout])

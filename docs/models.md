@@ -1368,6 +1368,31 @@ Notes and decision:
 - The refusal projection was tuned again for `UD-Q4_K_XL` on 2026-12-07 and now covers layers 13 to 25; how it was
   made and measured is in [the projection playbook](playbook/projection-vector.md#last-result-qwen4-35b-a3b-ud-q4_k_xl-2026-12-07).
 
+### Strata 0.2.37 against 0.2.35
+
+Measured on 2026-12-22 on the reference machine with the served Qwen4-35B-A3B V3 0.75 (Q6_K), Control and `q4_lite` HIP
+engine 0.1.85, then 0.1.89, with the same run config: 65,536-token window, `--vram-reserve-mib 4096`, `--kv int8`,
+resident experts, MTP drafts. Requests went straight to the server, temperature 0. Each figure is the median of three
+runs (six for follow-ups).
+
+| Measure | 0.1.85 | 0.1.89 as shipped | 0.1.89 with the setting below |
+|---|---:|---:|---:|
+| Reading 4,000 / 16,000 / 32,000 tokens (tokens/s) | 2,206 / 2,829 / 2,841 | 2,771 / 2,998 / 3,223 | 3,062 / 3,025 / 3,222 |
+| Writing prose (tokens/s) | 98 | 95 | 109 |
+| Writing code (tokens/s) | 95 | 73 | 108 |
+| Writing lists and data (tokens/s) | 111 | 103 | 159 |
+| Reasoning (tokens/s) | 92 | 97 | 128 |
+| Writing code after 16,000 tokens of chat (tokens/s, one run) | 58 | 75 | 102 |
+| First word of a follow-up in that chat (ms) | 487 | 307 | 204 |
+
+- **Set `"env": {"STRATA_ADAPT_ZERO_STALL": "0"}` in the run config.** 0.1.89 swaps experts between RAM and the card more
+  cautiously. On this card, with 38% of the experts in VRAM, 12% of those a code reply needed then came over PCIe
+  instead of 1%, and code came out slower than on 0.1.85. The setting brings back the earlier swapping. Jarvis passes
+  `env` on from the run config. Try without it again at the next engine release.
+- Strata's tracker reports that replies turn into dots after a request of about 32,000 tokens on another AMD card
+  (Niko1221/Strata issue 10728). Ten short questions after three such requests were all answered here.
+- Look-ups (11 of 12), answers in a long chat (6 of 6) and pictures (4 of 4) were the same on both.
+
 ### Engine options for Qwen4-35B-A3B (Strata 0.1.77)
 
 Measured on 2026-12-08 on the reference machine (RX 7900 XT 20 GB, 60 GiB RAM, Gen4 NVMe) against the running

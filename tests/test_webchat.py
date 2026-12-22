@@ -41,7 +41,7 @@ def model_turns_granted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(worker_module.ModelTurns, "__call__", granted)
 
 
-def test_jarvis_sends_its_identity_and_the_actual_strata_model(tmp_path: Path) -> None:
+def test_jarvis_sends_its_identity_and_never_the_served_model(tmp_path: Path) -> None:
     messages: list[dict[str, str]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -65,7 +65,7 @@ def test_jarvis_sends_its_identity_and_the_actual_strata_model(tmp_path: Path) -
     prompt = messages[0]
     assert prompt["role"] == "system"
     assert prompt["content"].startswith("You are Jarvis. ")
-    assert "local-model-actual" in prompt["content"]
+    assert "local-model-actual" not in prompt["content"]  # Diagnostics names no model
     assert "previous replies" in prompt["content"]
 
 

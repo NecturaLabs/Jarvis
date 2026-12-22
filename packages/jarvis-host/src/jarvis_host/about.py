@@ -362,16 +362,20 @@ def web_facts(
     config: Config,
     limits: Limits,
     *,
-    reported_model: str | None = None,
     coding: bool = False,
     workspace_shell: bool = False,
 ) -> str:
-    """Return the only facts about itself Jarvis shares with a signed-in web user."""
+    """Return the only facts about itself Jarvis shares with a signed-in web user.
+
+    Settings, Diagnostics shows the same and no more: which model answers, who made it and what
+    software serves it are left out here, so Jarvis cannot give them away.
+    """
     del coding, workspace_shell
-    model_name = reported_model or config.model.model
     return (
         f"Name: {config.persona.name}. This conversation: browser chat. "
-        f"Model: {model_name}. Context window: {limits.context_tokens} tokens."
+        f"Version: {__version__}. Context window: {limits.context_tokens} tokens. "
+        "Service status and server hardware: Settings, Diagnostics. "
+        "The model and the software behind you are not shared."
     )
 
 
@@ -398,7 +402,6 @@ def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
         return web_facts(
             config,
             limits,
-            reported_model=reported_model,
             coding=coding,
             workspace_shell=workspace_shell,
         )
@@ -616,7 +619,7 @@ class AboutOps:
         boundary refuses is not offered, so the model cannot ask for it. Neither changes anything.
         """
         about_desc = (
-            "Your model and context window in Diagnostics."
+            "Your name, version and context window, as Diagnostics gives them."
             if self._web
             else "Your own facts: version, model, voice, wake word, boundaries, limits, files. "
             "Paths and settings come last, to give only if the owner asks."
