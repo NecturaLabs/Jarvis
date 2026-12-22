@@ -143,7 +143,7 @@ RETIRED: dict[str, tuple[str, ...]] = {
 
 # Sections of the terminal client, in a file from before the host had a folder of its own. They are
 # not read here, and stay in the file.
-NOT_READ = ("client",)
+NOT_READ = ("client", "pc_audio")
 
 
 _WARNED: set[str] = set()

@@ -710,7 +710,7 @@ def test_privacy_settings_survive_a_save_and_a_load(tmp_path: Path) -> None:
 
 def test_the_terminal_clients_settings_are_not_read_and_stay_in_the_file(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
-    theirs = '[client]\nptt_key = 3 # theirs\nanything = "goes"\n'
+    theirs = '[client]\nptt_key = 3 # theirs\nanything = "goes"\n\n[pc_audio]\nenabled = true\n'
     path.write_text(f"schema_version = 4\n\n[clock]\ntwelve_hour = false\n\n{theirs}", "utf-8")
 
     cfg = config.load(path)

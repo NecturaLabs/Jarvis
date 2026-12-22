@@ -74,6 +74,7 @@ fn session_lock(p: &Profile) -> Result<fs::File> {
                 let root = p.state.join("sessions");
                 recover_pending(&root, false)?;
                 recover_pending(&root.join("editor"), true)?;
+                recover_pending(&root.join(CALLERS), false)?;
                 return Ok(guard);
             }
             result => return result,
@@ -130,6 +131,9 @@ fn read_json(path: &Path) -> Result<Value> {
     )?)?)
 }
 
+/// Where the chats with the people in a call are kept (ADR 0078). Only the folder above is listed,
+/// so no other chat can find, resume or search them.
+const CALLERS: &str = "callers";
 const INPUT_LIMIT: usize = 200;
 const OWNER_PREFIX: &str = "# jarvis-owner ";
 
@@ -474,6 +478,40 @@ fn prune_editor(dir: &Path, days: usize, keep: usize) -> Result<()> {
     Ok(())
 }
 
+/// Delete old calls as any other chat opens: who tried the mode once may never start it again.
+/// The caller holds the session lock. A failure keeps no chat of the user's from opening.
+fn expire_calls_beside(p: &Profile) {
+    let root = p.state.join("sessions").join(CALLERS);
+    if root.is_dir() {
+        let _ = expire_calls(&root, p.number("privacy", "keep_days", 30));
+    }
+}
+
+/// Delete the calls that were last used longer ago than this. They hold what other people said.
+fn expire_calls(root: &Path, days: usize) -> Result<()> {
+    let age = Duration::from_secs((days as u64).saturating_mul(86400));
+    let Some(cutoff) = SystemTime::now().checked_sub(age).filter(|_| days > 0) else {
+        return Ok(());
+    };
+    let directory = ProfileDir::open(root, false)?;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let ours = name.to_str().filter(|name| {
+            let id = name.split('.').next().unwrap_or_default();
+            id.len() < name.len() && scoped_id(id)
+        });
+        let meta = entry.path().symlink_metadata()?;
+        if let Some(name) = ours
+            && meta.is_file()
+            && meta.modified()? < cutoff
+        {
+            directory.remove(name)?;
+        }
+    }
+    Ok(())
+}
+
 /// A conversation and where it is kept.
 pub struct Session {
     pub conv: Conversation,
@@ -513,6 +551,7 @@ impl Session {
         let project = folder_id(folder)?;
         let root = p.state.join("sessions");
         let _guard = session_lock(p)?;
+        expire_calls_beside(p);
         c.generation = Some(generation(&root)?);
         if let Some(prefix) = resume {
             c.conv.sid = resolve(p, folder, prefix)?;
@@ -530,6 +569,29 @@ impl Session {
         c.root = Some(root);
         ensure!(c.current_owner(p) && c.retained(), "Session unavailable");
         Ok(c)
+    }
+
+    /// A new chat with the people in a call. It works in the folder that keeps it, since it has
+    /// nothing to do with any of the user's.
+    pub fn callers(p: &Profile, effort: &str) -> Result<Self> {
+        let _guard = session_lock(p)?;
+        let sessions = p.state.join("sessions");
+        ProfileDir::open(&sessions, true)?.restrict()?;
+        let root = sessions.join(CALLERS);
+        let generation = generation(&root)?;
+        let root = storage::canonical(&root)?;
+        expire_calls(&root, p.number("privacy", "keep_days", 30))?;
+        let mut c = Self::new(&root, effort);
+        c.generation = Some(generation);
+        c.conv.meta["owner"] = json!(account(p)?);
+        c.conv.meta["project"] = json!(folder_id(&root)?);
+        c.conv.meta["kind"] = json!(CALLERS);
+        c.root = Some(root);
+        ensure!(c.current_owner(p) && c.retained(), "Session unavailable");
+        Ok(c)
+    }
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     fn load(&mut self, directory: &Path) -> Result<()> {
@@ -571,6 +633,7 @@ impl Session {
         });
         let dir = p.state.join("sessions").join("editor");
         let _lock = session_lock(p)?;
+        expire_calls_beside(p);
         ensure!(c.current_owner(p), "Editor session scope changed");
         ProfileDir::open(&p.state.join("sessions"), true)?.restrict()?;
         c.generation = Some(generation(&dir)?);
@@ -1166,6 +1229,62 @@ mod tests {
         p.settings = "[privacy]\nkeep_days=1".parse()?;
         assert!(Session::editor(&p, root.path(), "low", Some(&sid), &owner, false).is_err());
         assert!(!meta.exists() && !saved.exists());
+        Ok(())
+    }
+
+    /// Who tries the mode for callers once may never start it again.
+    #[test]
+    fn any_chat_that_opens_deletes_the_calls_past_their_days() -> Result<()> {
+        let (root, p, _) = fixture()?;
+        let folder = root.path().join("project");
+        fs::create_dir(&folder)?;
+        let calls = p.state.join("sessions").join(CALLERS);
+        let old = SystemTime::now() - Duration::from_secs(31 * 86400);
+        let opens: [fn(&Profile, &Path) -> Result<Session>; 2] = [
+            |p, folder| Session::terminal(p, folder, "low", None),
+            |p, folder| Session::editor(p, folder, "low", None, &account(p)?, false),
+        ];
+        for open in opens {
+            let mut call = Session::callers(&p, "low")?;
+            call.save(&p)?;
+            let mut recent = Session::callers(&p, "low")?;
+            recent.save(&p)?;
+            let kept = |of: &Session| {
+                let id = of.conv.sid.trim_start_matches("jarvis-").to_owned();
+                fs::read_dir(&calls).map(|all| {
+                    all.flatten()
+                        .filter(|one| one.file_name().to_string_lossy().starts_with(&id))
+                        .map(|one| one.path())
+                        .collect::<Vec<_>>()
+                })
+            };
+            assert!(!kept(&call)?.is_empty() && !kept(&recent)?.is_empty());
+            for file in kept(&call)? {
+                fs::File::options()
+                    .write(true)
+                    .open(file)?
+                    .set_modified(old)?;
+            }
+            open(&p, &folder)?;
+            assert!(kept(&call)?.is_empty(), "an old call stayed");
+            assert!(!kept(&recent)?.is_empty(), "a recent call went");
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn calls_that_cannot_be_deleted_keep_no_chat_from_opening() -> Result<()> {
+        let (root, p, _) = fixture()?;
+        let elsewhere = root.path().join("elsewhere");
+        fs::create_dir(&elsewhere)?;
+        fs::create_dir_all(p.state.join("sessions"))?;
+        // Never followed, so what is behind it stays and the calls cannot be read.
+        std::os::unix::fs::symlink(&elsewhere, p.state.join("sessions").join(CALLERS))?;
+        let calls = p.state.join("sessions").join(CALLERS);
+        assert!(expire_calls(&calls, 30).is_err(), "the link was followed");
+        Session::terminal(&p, root.path(), "low", None)?;
+        Session::editor(&p, root.path(), "low", None, &account(&p)?, false)?;
         Ok(())
     }
 

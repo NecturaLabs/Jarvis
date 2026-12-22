@@ -1,7 +1,7 @@
 {
   "link": "https://errors.pydantic.dev/2.14/v/",
   "unlinked": ["path_type"],
-  "not_read": ["client"],
+  "not_read": ["client", "pc_audio"],
   "retired": {
     "model": ["max_tokens"],
     "chat": ["resume", "verbosity", "toolbar", "project_line", "time_format", "while_working", "reply_text", "ask_timeout_s", "history_size"],

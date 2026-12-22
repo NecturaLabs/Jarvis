@@ -331,7 +331,7 @@ fn service_status(
     })
 }
 
-fn apply_model(rt: &mut Runtime, model: &Value) {
+pub fn apply_model(rt: &mut Runtime, model: &Value) {
     // Servers before 2026-12-22 never said, and a model taken for blind checks its pages unseen.
     rt.vision = model["pictures"] != false;
     rt.host.model = model["name"].as_str().unwrap_or("Jarvis").to_owned();

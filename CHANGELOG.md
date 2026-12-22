@@ -8,6 +8,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after
+  "Hey Jarvis" and hear the answers through your shared screen. They can chat, look things up and control what Spotify plays;
+  everything else is refused in code. It is off until `[pc_audio]` in the client's settings has `enabled = true` and names the
+  apps to hear ([ADR 0078](docs/adr/0078-callers-talk-to-the-terminal-client.md)).
 - `jarvisctl webchat maintenance --state-dir DIR on` closes Jarvis Web to everyone but its owners while you work on it.
   The page and the terminal client say that Jarvis is under maintenance; `off` opens it again.
 - Every program of Jarvis now logs in one format, with a name for each event and one ID for a request in all of
