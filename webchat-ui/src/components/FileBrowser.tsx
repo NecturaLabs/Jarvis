@@ -2,7 +2,7 @@ import * as React from "react";
 import {
   ArrowUp, ArrowUpDown, Download, File, FileArchive, FileCode2, FileImage,
   FileSpreadsheet, FileText, Folder, FolderOpen, LayoutGrid, List, Search,
-} from "lucide-react";
+} from "@/lib/icons";
 import { formatBytes } from "@/lib/api";
 import { folderEntries, type FileLayout, type FileOrder } from "@/lib/fileBrowser";
 import { useWorkspaceTime } from "@/lib/sentTime";

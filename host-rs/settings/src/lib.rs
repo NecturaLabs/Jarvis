@@ -10,7 +10,7 @@ pub mod definition;
 pub mod folders;
 mod migrate;
 mod rules;
-mod words;
+pub mod words;
 pub mod write;
 
 use std::{fs, io, path::Path};

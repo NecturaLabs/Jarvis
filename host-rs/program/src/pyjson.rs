@@ -7,11 +7,37 @@ use serde_json::{Number, Value};
 /// Writes `value` with a space after each comma and colon, and in ASCII alone.
 pub fn dumps(value: &Value) -> String {
     let mut out = String::new();
-    write(&mut out, value);
+    write(&mut out, value, None);
     out
 }
 
-fn write(out: &mut String, value: &Value) {
+/// Writes `value` with each entry on a line of its own, one space further in than what holds it.
+pub fn indented(value: &Value) -> String {
+    let mut out = String::new();
+    write(&mut out, value, Some(0));
+    out
+}
+
+/// What stands before an entry, or before the end of a list or an object: a new line with `depth`
+/// spaces, else what `inline` says.
+fn gap(out: &mut String, depth: Option<usize>, inline: &str) {
+    match depth {
+        Some(depth) => {
+            let _ = write!(out, "\n{:depth$}", "");
+        }
+        None => out.push_str(inline),
+    }
+}
+
+fn write(out: &mut String, value: &Value, depth: Option<usize>) {
+    let inner = depth.map(|depth| depth + 1);
+    let comma = if depth.is_some() { "," } else { "" };
+    let before = |out: &mut String, at: usize| {
+        if at > 0 {
+            out.push_str(comma);
+        }
+        gap(out, inner, if at > 0 { ", " } else { "" });
+    };
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(yes) => out.push_str(if *yes { "true" } else { "false" }),
@@ -20,22 +46,24 @@ fn write(out: &mut String, value: &Value) {
         Value::Array(items) => {
             out.push('[');
             for (at, item) in items.iter().enumerate() {
-                if at > 0 {
-                    out.push_str(", ");
-                }
-                write(out, item);
+                before(out, at);
+                write(out, item, inner);
+            }
+            if !items.is_empty() {
+                gap(out, depth, "");
             }
             out.push(']');
         }
         Value::Object(items) => {
             out.push('{');
             for (at, (name, item)) in items.iter().enumerate() {
-                if at > 0 {
-                    out.push_str(", ");
-                }
+                before(out, at);
                 write_words(out, name);
                 out.push_str(": ");
-                write(out, item);
+                write(out, item, inner);
+            }
+            if !items.is_empty() {
+                gap(out, depth, "");
             }
             out.push('}');
         }
@@ -53,7 +81,7 @@ fn write_number(out: &mut String, number: &Number) {
 
 /// A float as Python writes it: the shortest digits that read back as it, and an exponent for the
 /// very large and very small.
-fn repr(float: f64) -> String {
+pub fn repr(float: f64) -> String {
     let plain = format!("{float:?}");
     let size = float.abs();
     if float == 0.0 || (1e-4..1e16).contains(&size) {
@@ -121,5 +149,12 @@ mod tests {
             let read: Value = serde_json::from_str(text).unwrap();
             assert_eq!(dumps(&read), text);
         }
+    }
+
+    #[test]
+    fn it_indents_as_python_does() {
+        let text = "{\n \"a\": [\n  1,\n  {}\n ],\n \"b\": {\n  \"c\": []\n }\n}";
+        let read: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(indented(&read), text);
     }
 }

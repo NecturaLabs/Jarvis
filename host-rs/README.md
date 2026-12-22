@@ -38,7 +38,7 @@ Holds Jarvis Web's address in front of the Python server
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
 | `told.rs` | What the log says of each request and sign-in, as the Python server says it |
-| `words.rs`, `query.rs`, `pyjson.rs` | Text and queries read and JSON written exactly as Python does |
+| `words.rs`, `query.rs` | Text and queries read exactly as Python does |
 
 `link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
 Raise `PROTOCOL` in both when a message changes. The Python server refuses a program with another number
@@ -76,6 +76,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
 | `tools-media/src/download.rs` | One download into the user's folder |
 | `tools-media/src/watch.rs`, `video.rs` | One video watched: its sound, frames and facts, and what FFprobe and FFmpeg are asked |
+| `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
@@ -89,13 +90,19 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 ## `ctl`: `jarvisctl`
 
-Will be the command `jarvisctl`. So far it only reads settings: `jarvisctl settings check` takes the text of a
-`config.toml` on its standard input and prints every setting as JSON, or why the file is refused and which keys are wrong. The long-running
-Python programs compare that with their own reading when they start
-([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
+The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that way yet.
+
+- `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It writes the help pages and the version
+  itself, from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json). For every other line, for an agent, or when it was built from
+  other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+- `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
+  why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
+  ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
 
 | File | Holds |
 |---|---|
+| `ctl/src/door.rs` | Which commands it answers, and the way to Python |
+| `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
@@ -105,6 +112,21 @@ Python programs compare that with their own reading when they start
 
 Raise `PROTOCOL` in `ctl/src/main.rs` and `settingscheck.py` when the answer changes its form. A new setting goes
 into the contract, the Python model, `docs/configuration.md` and `config.example.toml`; `tests/test_settings_definition.py` says what is missing.
+
+## `services`: the units and the model server's profile
+
+A library for `jarvisctl`, which does not use it yet: Python's `services.py` still writes these files. Both write from
+`contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes.
+
+| File | Holds |
+|---|---|
+| `services/src/units.rs` | The systemd user units, how a value is written into one, and why they are as they are |
+| `services/src/profile.rs` | The profile the model server starts with: its run config with Jarvis's limits |
+| `services/src/runconfig.rs` | Strata's run config of a model, and the model's name |
+| `services/src/engine.rs` | What is installed of Strata: paths moved to the version in use, the picture reader |
+| `services/src/strata.rs`, `place.rs` | `[strata]` in both modes, and where Jarvis's files are |
+| `services/src/files.rs` | Files written whole, and private ones |
+| `services/src/python.rs` | Numbers and errors as Python writes them |
 
 ## `engine`: `jarvis-engine`
 

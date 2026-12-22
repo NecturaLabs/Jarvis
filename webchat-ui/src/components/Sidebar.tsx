@@ -8,7 +8,7 @@ import {
   Trash2,
   ListPlus,
   X,
-} from "lucide-react";
+} from "@/lib/icons";
 import { PageNav } from "@/components/PageNav";
 import { RowMenu } from "@/components/RowMenu";
 import { Bar, ChatRowsSkeleton, Skeleton } from "@/components/ui/skeleton";

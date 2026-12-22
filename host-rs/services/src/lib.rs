@@ -1,0 +1,35 @@
+//! What the Jarvis host runs under: its systemd user units and the profile of its model server.
+//!
+//! Python's `jarvis_host/services.py` writes the same files for as long as `jarvisctl` is Python.
+//! The lines of each unit and the words of each refusal are in `contracts/services.json`, for both.
+//! The cases in `contracts/cases/services.json` hold both to the same bytes.
+
+mod contract;
+mod engine;
+pub mod files;
+mod place;
+mod profile;
+mod python;
+mod runconfig;
+mod strata;
+pub mod units;
+
+use std::fmt;
+
+pub use engine::stranded_files;
+pub use place::Place;
+pub use profile::{due_expert_seed, strata_profile, write_strata_profile};
+pub use runconfig::{RunConfig, model_name, model_title, read_run_config, reads_pictures};
+pub use strata::{Mode, Role, Strata};
+
+/// Why something cannot be served or written, in the words people see.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused(pub String);
+
+impl fmt::Display for Refused {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
