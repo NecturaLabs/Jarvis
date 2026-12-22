@@ -594,6 +594,15 @@ impl History {
             self.blocks.push(b);
         }
     }
+    /// Remove the newest question and all that followed it.
+    pub fn take_back(&mut self) {
+        let last = self.blocks.iter().rposition(|b| b.role == Role::Question);
+        if let Some(at) = last {
+            self.blocks.truncate(at);
+            self.stream = None;
+            self.follow();
+        }
+    }
     pub fn interrupt(&mut self) {
         if self.streaming() {
             self.commit("", String::new());

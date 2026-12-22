@@ -121,6 +121,10 @@ impl LiveSnapshot {
         result.is_some() && matches!(field(msg, "type"), "queue" | "steer" | "interrupt_compact")
     }
 
+    pub(super) fn waiting(&self) -> bool {
+        !self.followups.items.is_empty()
+    }
+
     pub(super) fn claim(&mut self, tx: &Sender<Value>, steer: bool) -> Option<Value> {
         if steer && self.followups.items.front()?["type"] != "steer" {
             return None;

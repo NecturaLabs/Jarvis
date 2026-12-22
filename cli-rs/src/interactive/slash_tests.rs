@@ -817,15 +817,9 @@ fn cancellation_is_neutral_before_and_after_the_first_word() -> Result<()> {
         assert_eq!(events[0]["type"], "answer");
         assert_eq!(events[0]["cancelled"], true);
         assert_eq!(events[0]["text"], "");
-        // The next request still knows what was asked and that it was stopped.
-        assert_eq!(chat.rt.conv.turns().len(), usize::from(asked));
-        assert!(
-            chat.rt
-                .conv
-                .turns()
-                .iter()
-                .all(|t| t["unfinished"] == "stopped")
-        );
+        // Nothing came of it, so it goes back into the message box.
+        assert_eq!(events[0]["restore"], true);
+        assert_eq!(chat.rt.conv.turns().len(), 0, "asked: {asked}");
         assert_eq!(chat.ui.pending[0]["text"], "later");
     }
     let mut chat = Chat::new()?;
@@ -1042,8 +1036,9 @@ fn cancelling_a_long_command_review_emits_only_one_neutral_outcome() -> Result<(
     assert_eq!(events[0]["cancelled"], true);
     assert_eq!(chat.rt.receipts.len(), 1);
     assert_eq!(chat.rt.receipts[0]["started"], false);
-    assert_eq!(chat.rt.conv.turns()[0]["unfinished"], "stopped");
-    assert_eq!(chat.rt.conv.turns()[0]["actions"], "");
+    // The command never ran.
+    assert_eq!(events[0]["restore"], true);
+    assert_eq!(chat.rt.conv.turns().len(), 0);
     Ok(())
 }
 

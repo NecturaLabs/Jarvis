@@ -1079,6 +1079,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   history, and the same input twice in a row counts once.
 - In the CLI, Up takes waiting messages out of the queue and into the message box, where you can edit, resend
   or clear them. It replaces the separate edit mode, which could not drop a queued command.
+- Stopping a CLI request before anything came of it puts it back into the message box and takes it out of the
+  conversation. A request that already did something stays, marked as interrupted.
 - A finished task list stays in the CLI conversation above the answer. The finish line shows whole seconds
   and a rounded TPS. Commands no longer show the step into the project folder.
 - **Jump to bottom** in the CLI is a button with its own backdrop and counts new messages. The Linux text

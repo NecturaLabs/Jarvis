@@ -29,6 +29,11 @@ pub trait Interaction {
     fn steer(&mut self) -> Vec<String> {
         vec![]
     }
+    /// Whether a stopped request can go back into the message box. Never while more messages
+    /// wait: they go out next.
+    fn takes_back(&mut self) -> bool {
+        false
+    }
 }
 pub struct ContextEstimate {
     pub percent: usize,
@@ -86,6 +91,8 @@ pub struct Runtime {
     pub receipts: Vec<Value>,
     pub estimated_tps: Option<f64>,
     pub outcome: String,
+    /// The last request was stopped before anything came of it, and is the user's again.
+    pub given_back: bool,
     pub checks: Vec<Value>,
     pub context: usize,
     pub selected: Option<String>,
@@ -192,6 +199,7 @@ impl Runtime {
             estimated_tps: None,
             checks: vec![],
             outcome: String::new(),
+            given_back: false,
             context: 49152,
             selected: None,
             identity,
@@ -588,7 +596,7 @@ impl Runtime {
             ui,
         );
         if result.is_err()
-            && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire))
+            && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire), ui)
         {
             ui.emit(json!({"type":"notice","text":format!("Could not save the unfinished request. {error}")}));
         }
@@ -613,6 +621,7 @@ impl Runtime {
         self.places.clear();
         self.checks.clear();
         self.outcome = "failed".into();
+        self.given_back = false;
         self.local.begin_turn();
         self.local.user_words(typed);
     }
@@ -1345,7 +1354,12 @@ impl Runtime {
         Ok(reply.clone())
     }
     /// Keep a request that was stopped or failed, with what it did, so the next one knows of it.
-    fn keep_unfinished(&mut self, progress: Progress, stopped: bool) -> Result<()> {
+    fn keep_unfinished(
+        &mut self,
+        progress: Progress,
+        stopped: bool,
+        ui: &mut dyn Interaction,
+    ) -> Result<()> {
         let Progress {
             state,
             messages,
@@ -1355,7 +1369,11 @@ impl Runtime {
             ..
         } = progress;
         let mut work = messages.get(WORK_BEGINS..).unwrap_or_default();
-        if recorded || !asked || !self.active() {
+        if recorded || !self.active() {
+            return Ok(());
+        }
+        if !asked {
+            self.given_back = stopped && ui.takes_back();
             return Ok(());
         }
         // Nothing came of a request that failed at once, and its words may be what was too long.
@@ -1381,6 +1399,10 @@ impl Runtime {
             {
                 actions.push(format!("{name} (unconfirmed)"));
             }
+        }
+        if stopped && work.is_empty() && actions.is_empty() && ui.takes_back() {
+            self.given_back = true;
+            return Ok(());
         }
         let (kind, reply) = if stopped {
             ("stopped", "Stopped before it finished.")

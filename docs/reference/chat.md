@@ -66,6 +66,9 @@ stops the turn first. Jarvis waits for active tools to settle before moving on.
 Use Ctrl+X then Ctrl+S if your terminal sends plain Enter for Ctrl+Enter.
 Attachments require an idle prompt.
 The queue lasts for this session. Esc or Ctrl+C interrupts the current turn.
+If nothing came of the request yet, it returns to the message box and leaves the conversation,
+so you can edit and send it again. If Jarvis already read a file, ran a command or got another result, the
+request stays with that work, so the next one can build on it. It also stays while other messages wait.
 Check for changes before retrying an interrupted command.
 
 ### Shell mode

@@ -233,6 +233,9 @@ impl Interaction for Terminal {
             live.settling(active, &self.cancel);
         }
     }
+    fn takes_back(&mut self) -> bool {
+        self.live.lock().is_ok_and(|live| !live.waiting())
+    }
     fn steer(&mut self) -> Vec<String> {
         while let Ok(event) = self.rx.try_recv() {
             self.defer(event);
@@ -873,7 +876,8 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             // Clear the consumed signal before the editor can submit another
             // turn. Later cancellation during title generation belongs to it.
             cancel.store(false, Ordering::Release);
-            ui.emit(json!({"type":"answer","text":"","cancelled":true}));
+            let back = std::mem::take(&mut rt.given_back);
+            ui.emit(json!({"type":"answer","text":"","cancelled":true,"restore":back}));
             return Ok(());
         }
         other => other?,

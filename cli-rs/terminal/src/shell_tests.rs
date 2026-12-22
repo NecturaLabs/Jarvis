@@ -336,3 +336,46 @@ fn old_consoles_get_symbols_their_font_has() {
     assert!(!lacks(true, &[("TERM", "xterm-256color")]));
     assert!(!lacks(false, &[("TERM", "xterm-kitty")]) && !lacks(false, &[]));
 }
+
+#[test]
+fn a_request_stopped_before_anything_came_of_it_is_a_draft_again() {
+    let (mut app, _rx) = with_recall(json!([]));
+    enter(&mut app, "First question");
+    app.receive(json!({"type":"answer","text":"First answer."}));
+    let body = "sample ".repeat(90).trim_end().to_owned();
+    app.paste("Read this: ");
+    app.paste(&body);
+    let sent = app.draft.expand();
+    key(&mut app, K::Enter);
+    app.receive(
+        json!({"type":"tool","name":"web_search","outcome":"cancelled","label":"Web search"}),
+    );
+    app.paste("newer");
+    key(&mut app, K::Esc);
+    app.receive(json!({"type":"answer","text":"","cancelled":true,"restore":true}));
+    assert!(app.busy.is_none());
+    assert_eq!(app.draft.expand(), format!("{sent}\nnewer"));
+    let rows = screen(&mut app, 80, 30).join("\n");
+    let transcript = rows.split("Read this").next().unwrap();
+    assert!(transcript.contains("First answer."), "{rows}");
+    assert_eq!(rows.matches("Read this").count(), 1, "{rows}");
+    assert!(
+        !rows.contains("Web search") && !rows.contains("Interrupted"),
+        "{rows}"
+    );
+}
+
+#[test]
+fn a_stopped_request_with_finished_work_stays_in_the_conversation() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "Build it");
+    app.receive(json!({"type":"tool","name":"write_file","outcome":"ok","label":"Write"}));
+    key(&mut app, K::Esc);
+    app.receive(json!({"type":"answer","text":"","cancelled":true,"restore":false}));
+    assert!(app.draft.text.is_empty());
+    let rows = screen(&mut app, 80, 24).join("\n");
+    assert!(
+        rows.contains("❯ Build it") && rows.contains("Interrupted"),
+        "{rows}"
+    );
+}

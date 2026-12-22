@@ -98,3 +98,41 @@ fn a_queued_command_runs_when_its_turn_comes() -> Result<()> {
     assert!(at("accepted") < at("shell_output"));
     Ok(())
 }
+
+/// Stops at the second question to the model, after a file was listed.
+#[test]
+fn a_stopped_request_with_results_stays_and_waiting_messages_keep_it() -> Result<()> {
+    for (listed, queued) in [(true, false), (false, true)] {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+        let cancel = chat.ui.cancel.clone();
+        let mut answers = vec![json!({"pause":true,"content":"late"})];
+        if listed {
+            answers.insert(0, json!({"role":"assistant","tool_calls":[{"index":0,"id":"list",
+                "type":"function","function":{"name":"list_files","arguments":"{\"path\":\".\"}"}}]}));
+        }
+        let _server = gateway::serve_with(socket, answers, move || {
+            cancel.store(true, Ordering::Release);
+            thread::sleep(Duration::from_millis(200));
+        });
+        if queued {
+            chat.ui.status(&chat.rt, false);
+            let sid = chat.rt.conv.sid.clone();
+            chat.ui.defer(
+                json!({"type":"queue","id":"next","kind":"message","session_id":sid,"text":"Next"}),
+            );
+        }
+        let events = submit(&mut chat, "Look around")?;
+        let end = events.iter().find(|e| e["type"] == "answer").unwrap();
+        assert_eq!(
+            (&end["cancelled"], &end["restore"]),
+            (&json!(true), &json!(false))
+        );
+        let turn = &chat.rt.conv.turns()[0];
+        assert_eq!(
+            (&turn["request"], &turn["unfinished"]),
+            (&json!("Look around"), &json!("stopped"))
+        );
+    }
+    Ok(())
+}

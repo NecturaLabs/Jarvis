@@ -383,6 +383,8 @@ pub(crate) struct App {
     pastes: usize,
     media: usize,
     recall: Recall,
+    /// The request Jarvis is working on, in case it comes back.
+    sent: Option<Draft>,
     pub renaming: bool,
     token: Option<Range<usize>>,
     dismissed: bool,
@@ -420,6 +422,7 @@ impl App {
             pastes: 0,
             media: 0,
             recall: Recall::new(&initial_data),
+            sent: None,
             renaming: false,
             token: None,
             dismissed: false,
@@ -690,6 +693,18 @@ impl App {
                 let stats = if let Some(b) = &self.busy {
                     if b.cancelled || event["cancelled"] == true {
                         self.dismissed = true;
+                        if event["restore"] == true
+                            && !self.renaming
+                            && let Some(sent) = self.sent.take()
+                        {
+                            // Nothing came of it, so it is a draft again, above any newer one.
+                            self.history.take_back();
+                            self.draft.precede(sent);
+                            self.finish();
+                            self.edited();
+                            self.suggestions.clear();
+                            return;
+                        }
                         if !text.is_empty() {
                             self.history.commit(text, String::new());
                             self.history
@@ -769,11 +784,17 @@ impl App {
                         self.history.push(Role::Command, label);
                     } else {
                         self.history.push(Role::Question, label);
+                        // More than one message now belongs to the request.
+                        let first = self.busy.is_none();
+                        self.sent = first.then(|| draft.clone());
                     }
                     self.remember(draft);
                 } else {
                     // Voice input has no corresponding editor draft.
                     self.history.push(Role::Question, &masked(text));
+                    let mut draft = Draft::default();
+                    draft.insert(&clean(text));
+                    self.sent = self.busy.is_none().then_some(draft);
                 }
             }
             _ => {}
@@ -1057,6 +1078,7 @@ impl App {
             }
             "/exit" => self.quit(),
             _ => {
+                self.sent = (!slash && !text.starts_with('!')).then(|| draft.clone());
                 if !slash {
                     self.begin();
                 } else if text.split_whitespace().next() == Some("/compact") {
