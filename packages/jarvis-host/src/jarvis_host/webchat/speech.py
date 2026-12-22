@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from jarvis import config, contract
+from jarvis import config, contract, logfiles
 from jarvis.transcript import SESSION_ID, Transcript
 from jarvis_host import models, voices
 from jarvis_host.audioerror import HearingError
@@ -924,7 +924,10 @@ class StreamSpeaker:
         self._cancelled = lambda: False
         self.text = final_text
         thread = threading.Thread(
-            target=self.finish, args=(final_text,), name="jarvis-webchat-keep-reply", daemon=True
+            target=logfiles.carrying(self.finish),
+            args=(final_text,),
+            name="jarvis-webchat-keep-reply",
+            daemon=True,
         )
         thread.start()
         return thread
@@ -1012,7 +1015,7 @@ class StreamSpeaker:
         self._first_sent = True
         if self._thread is None:
             self._thread = threading.Thread(
-                target=self._run, name="jarvis-webchat-stream-tts", daemon=True
+                target=logfiles.carrying(self._run), name="jarvis-webchat-stream-tts", daemon=True
             )
             self._thread.start()
         self._queue.put((self._answer, clean))

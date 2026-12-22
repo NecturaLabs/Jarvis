@@ -739,6 +739,9 @@ def test_jarvis_logs_files_since_a_span_with_nothing_in_it_says_so(
 ) -> None:
     _sample(paths.logs_dir())
 
+    code, out = _logs_main("--limit", "1", capsys=capsys)  # a filter reads the files by itself
+    assert (code, len(out.splitlines())) == (0, 1)
+
     code, out = _logs_main("--files", "--since", "1m", capsys=capsys)
 
     assert code == 0
@@ -849,6 +852,32 @@ def test_following_shows_what_is_there_and_then_each_new_record(root: Path) -> N
     handler.close()
 
     assert seen == ["before", "one", "two"]
+
+
+def test_a_record_written_while_the_first_are_read_is_shown_once(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler = handler_for(root, "web")
+    handler.handle(record("before"))
+    read = logread.read
+
+    def slowly(
+        root: Path, query: logread.LogQuery, *, until: dict[Path, int]
+    ) -> list[dict[str, Any]]:
+        handler.handle(record("meanwhile"))
+        handler_for(root, "run").handle(record("in a new file"))
+        return read(root, query, until=until)
+
+    def stop(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(logread, "read", slowly)
+    seen: list[str] = []
+    with contextlib.suppress(KeyboardInterrupt):
+        seen.extend(entry["msg"] for entry in logread.follow(root, wait=stop))
+    handler.close()
+
+    assert sorted(seen) == ["before", "in a new file", "meanwhile"]
 
 
 def test_a_request_is_found_by_the_start_of_its_id_and_by_account_and_program(root: Path) -> None:

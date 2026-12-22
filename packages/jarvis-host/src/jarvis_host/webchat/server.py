@@ -68,7 +68,7 @@ from jarvis_host.webchat.device_api import (
 from jarvis_host.webchat.devices import DeviceStore
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.hardware import HARDWARE
-from jarvis_host.webchat.http_base import HttpHandler
+from jarvis_host.webchat.http_base import LOGGED, HttpHandler
 from jarvis_host.webchat.images import (
     ALLOWED_MIMES,
     MAX_IMAGE_BYTES,
@@ -221,10 +221,12 @@ class Server(ThreadingHTTPServer):
     def handle_error(
         self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]
     ) -> None:
-        """Log what a handler did not catch, without the address it came from."""
+        """Log what no handler logged under its request, without the address it came from."""
         error = sys.exception()
-        if not isinstance(error, ConnectionError | TimeoutError):
-            LOG.error("A web request failed.", exc_info=error)
+        if LOGGED not in getattr(error, "__notes__", ()) and not isinstance(
+            error, ConnectionError | TimeoutError
+        ):
+            LOG.error("A web connection failed.", exc_info=error)
 
     @override
     def process_request_thread(

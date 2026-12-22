@@ -52,6 +52,47 @@ impl Level {
     }
 }
 
+/// What may happen thousands of times a minute gets a line every `EVERY` at most, which says how
+/// many times it stands for.
+pub struct Sometimes {
+    /// In seconds since 1970; 0 before the first.
+    last: AtomicU64,
+    since: AtomicU64,
+}
+
+const EVERY: u64 = 10;
+
+impl Sometimes {
+    #[expect(clippy::new_without_default, reason = "it is for a static")]
+    pub const fn new() -> Self {
+        Self {
+            last: AtomicU64::new(0),
+            since: AtomicU64::new(0),
+        }
+    }
+
+    /// Counts one more, and returns how many the line to write now stands for, if one is due.
+    pub fn now(&self) -> Option<u64> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        self.at(now.as_secs())
+    }
+
+    fn at(&self, now: u64) -> Option<u64> {
+        self.since.fetch_add(1, Ordering::Relaxed);
+        let last = self.last.load(Ordering::Relaxed);
+        if now.abs_diff(last) < EVERY {
+            return None;
+        }
+        // Of two threads that come here at once, one writes the line.
+        self.last
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .ok()?;
+        Some(self.since.swap(0, Ordering::Relaxed))
+    }
+}
+
 /// How something ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -297,6 +338,15 @@ mod tests {
             contract["patterns"]["code"],
             format!("[A-Za-z0-9_.:/+*-]{{1,{LONGEST_CODE}}}")
         );
+    }
+
+    #[test]
+    fn what_happens_all_the_time_gets_a_line_now_and_then() {
+        let often = Sometimes::new();
+        assert_eq!(often.at(1000), Some(1));
+        assert_eq!([often.at(1000), often.at(1009)], [None, None]);
+        assert_eq!(often.at(1010), Some(3));
+        assert_eq!(often.at(500), Some(1), "the clock was set back");
     }
 
     #[test]

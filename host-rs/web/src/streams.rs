@@ -13,6 +13,7 @@ use tokio::{
 use crate::{
     door::{Door, Look, Reply},
     head::{self, Framing, LARGEST_HEAD, ReplyHead},
+    told::{Told, Via},
 };
 
 const PIECE: usize = 16 * 1024;
@@ -54,7 +55,12 @@ enum Ended {
     Malformed,
     /// The client is gone, or no longer listens.
     Gone,
+    /// The Python server broke off, for which this is the code.
+    Failed(&'static str),
 }
+
+/// The reply began and did not end.
+const CUT: &str = "reply-cut";
 
 /// Answers one request, or lets the Python server answer it.
 pub async fn serve(
@@ -62,22 +68,26 @@ pub async fn serve(
     mut body: impl Body,
     mut answer: impl Answer,
     door: &Door,
+    via: Via,
 ) -> io::Result<()> {
     let under_way = door.enter().await;
+    let mut told = Told::new(via);
     if let Some(head) = head::as_http1(request) {
         if let Look::Own(wanted) = door.look(&head)
             && let Some(reply) = door.answer(&wanted).await
         {
             send(reply, &mut answer).await?;
+            told.ok();
         } else {
             let length = head::length(request);
-            pass_on(&head, length, &mut body, &mut answer, door).await?;
+            pass_on(&head, length, &mut body, &mut answer, door, &mut told).await?;
         }
     } else {
+        told.refused("not-passed-on");
         let refused = ReplyHead::empty(StatusCode::BAD_REQUEST);
         answer.head(refused, true).await?;
     }
-    drop(under_way);
+    drop((told, under_way));
     drain(body, door.largest_body()).await;
     Ok(())
 }
@@ -125,8 +135,9 @@ async fn pass_on(
     body: &mut impl Body,
     answer: &mut impl Answer,
     door: &Door,
+    told: &mut Told,
 ) -> io::Result<()> {
-    let Ok(server) = door.hand_on().await else {
+    let Ok(server) = door.hand_on(told).await else {
         let failed = ReplyHead::empty(StatusCode::BAD_GATEWAY);
         return answer.head(failed, true).await;
     };
@@ -162,6 +173,13 @@ async fn pass_on(
         ended = up => ended,
     };
     match ended {
+        Ended::Done => told.ok(),
+        Ended::Failed(why) => told.failed(why),
+        Ended::TooLarge => told.refused("too-large"),
+        Ended::Malformed => told.refused("malformed"),
+        Ended::Gone => {}
+    }
+    match ended {
         Ended::TooLarge if !started => {
             let refused = ReplyHead::empty(StatusCode::PAYLOAD_TOO_LARGE);
             answer.head(refused, true).await
@@ -170,11 +188,11 @@ async fn pass_on(
             answer.cut(Fault::Client);
             Err(io::ErrorKind::InvalidData.into())
         }
-        Ended::TooLarge | Ended::Gone => {
+        Ended::TooLarge | Ended::Gone | Ended::Failed(CUT) => {
             answer.cut(Fault::Server);
             Err(io::ErrorKind::ConnectionAborted.into())
         }
-        Ended::Done => Ok(()),
+        Ended::Done | Ended::Failed(_) => Ok(()),
     }
 }
 
@@ -193,7 +211,7 @@ async fn down(
         *started = true;
         let failed = ReplyHead::empty(StatusCode::BAD_GATEWAY);
         return match answer.head(failed, true).await {
-            Ok(()) => Ended::Done,
+            Ok(()) => Ended::Failed("no-reply"),
             Err(_) => Ended::Gone,
         };
     };
@@ -216,7 +234,7 @@ async fn down(
                     Err(_) => Ended::Gone,
                 };
             }
-            Err(error) => Err(error),
+            Err(_) => return Ended::Failed(CUT),
         };
         if sent.is_err() {
             return Ended::Gone;

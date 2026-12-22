@@ -13,9 +13,11 @@ use std::{
     os::unix::net::UnixStream as StdUnixStream,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Instant,
 };
 
 use anyhow::Context as _;
+use jarvis_program::log::{Event, Level, Outcome};
 use jarvis_tools_web::{
     Session, Web,
     page::Gate,
@@ -27,7 +29,7 @@ use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
     net::{UnixStream, unix::OwnedReadHalf},
     sync::{Semaphore, mpsc, oneshot},
-    task::AbortHandle,
+    task::{AbortHandle, JoinError},
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
@@ -43,6 +45,8 @@ enum Said {
     Hello {
         versions: Vec<u32>,
         certificates: PathBuf,
+        /// The least severe lines to log, as Python logs.
+        log_level: String,
     },
     ToolCall {
         request: String,
@@ -95,6 +99,7 @@ async fn run(
     let Some(Said::Hello {
         versions,
         certificates,
+        log_level,
     }) = next(&mut read).await?
     else {
         anyhow::bail!("no hello");
@@ -120,6 +125,7 @@ async fn run(
         "program": env!("CARGO_PKG_VERSION"),
     });
     say.send(hello)?;
+    jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let program = Arc::new(Program {
         web,
         say,
@@ -210,6 +216,7 @@ impl Program {
 
     fn start(self: &Arc<Self>, call: Call) {
         let (request, id) = (call.request.clone(), call.id.clone());
+        let mut told = Told::new(&call.request, &call.name);
         let mut running = lock(&self.running);
         let program = self.clone();
         let work = tokio::spawn(async move { program.answer(call).await });
@@ -219,7 +226,9 @@ impl Program {
         tokio::spawn(async move {
             // An empty result: the call failed inside after it may have asked the network, so Python
             // counts it as one this program had. One that was cancelled is not waited for.
-            let result = work.await.unwrap_or_else(|_| json!({}));
+            let result = work.await;
+            told.ended(&result);
+            let result = result.unwrap_or_else(|_| json!({}));
             if lock(&program.running).remove(&id).is_some() {
                 let said = json!({
                     "type": "tool_result",
@@ -245,6 +254,54 @@ impl Program {
             .web
             .call(&call.session, &call.name, call.args, &call.setting, &asks);
         answered.await.unwrap_or(Value::Null)
+    }
+}
+
+/// A call, for its one line in the log: which tool, how it ended, and never what it was asked.
+struct Told {
+    request: String,
+    tool: String,
+    began: Instant,
+}
+
+impl Told {
+    fn new(request: &str, tool: &str) -> Self {
+        Self {
+            request: request.to_owned(),
+            tool: tool.to_owned(),
+            began: Instant::now(),
+        }
+    }
+
+    fn ended(&mut self, result: &Result<Value, JoinError>) {
+        let (level, outcome, error) = match result {
+            Ok(Value::Null) => (Level::Warning, Outcome::Refused, "unknown-tool"),
+            Ok(result) if result["ok"] == true => (Level::Info, Outcome::Ok, ""),
+            Ok(_) => (Level::Info, Outcome::Failed, ""),
+            Err(error) if error.is_cancelled() => (Level::Info, Outcome::Stopped, ""),
+            Err(_) => (Level::Error, Outcome::Failed, "panicked"),
+        };
+        let mut line = Event::new(level, "tools.call.ended", "The tool program did a call")
+            .request(&self.request)
+            .code("tool", &self.tool)
+            .outcome(outcome)
+            .took(self.began.elapsed());
+        if !error.is_empty() {
+            line = line.error(error);
+        }
+        if let Ok(result) = result {
+            // The status a site answered with, and how long the archive asks to be left alone.
+            if let Some(status) = result["status"].as_u64() {
+                line = line.count("status", status);
+            }
+            if let Some(found) = result["found"].as_array() {
+                line = line.count("found", found.len() as u64);
+            }
+            if result["busy"] == true {
+                line = line.flag("busy", true);
+            }
+        }
+        line.write();
     }
 }
 

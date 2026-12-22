@@ -686,7 +686,6 @@ def _logs_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     logs.add_argument(
         "--limit",
         type=int,
-        default=DEFAULT_LOG_RECORDS,
         metavar="N",
         help=f"at most the newest N records (default {DEFAULT_LOG_RECORDS})",
     )

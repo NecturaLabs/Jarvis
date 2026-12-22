@@ -10,7 +10,10 @@ use tokio::{
     time::timeout,
 };
 
-use crate::door::{Door, Look, Reply};
+use crate::{
+    door::{Door, Look, Reply},
+    told::{self, Told, Via},
+};
 
 /// How long a client may stay silent before its request is whole.
 const SILENCE: Duration = Duration::from_secs(10);
@@ -24,7 +27,8 @@ pub async fn accept(listener: TcpListener, most: usize, door: Arc<Door>) {
     loop {
         let client = next(&listener).await;
         let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
-            continue; // full: the connection closes
+            told::full(Via::Http1);
+            continue; // the connection closes
         };
         let door = Arc::clone(&door);
         tokio::spawn(async move {
@@ -38,10 +42,13 @@ pub async fn accept(listener: TcpListener, most: usize, door: Arc<Door>) {
 /// The next connection. Without room for one (too many open files) it waits a moment.
 pub async fn next(listener: &TcpListener) -> TcpStream {
     loop {
-        if let Ok((client, _)) = listener.accept().await {
-            // Each piece of a reply leaves at once.
-            let _ = client.set_nodelay(true);
-            return client;
+        match listener.accept().await {
+            Ok((client, _)) => {
+                // Each piece of a reply leaves at once.
+                let _ = client.set_nodelay(true);
+                return client;
+            }
+            Err(error) => told::no_connection(&error),
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -68,12 +75,18 @@ where
         }
     };
     let _under_way = door.enter().await;
-    if let Some(wanted) = wanted
+    let mut told = Told::new(Via::Http1);
+    let ended = if let Some(wanted) = wanted
         && let Some(reply) = door.answer(&wanted).await
     {
-        return write_reply(&mut client, &reply).await;
+        write_reply(&mut client, &reply).await
+    } else {
+        pass_on(client, &read, door, &mut told).await
+    };
+    if ended.is_ok() {
+        told.ok();
     }
-    pass_on(client, &read, door).await
+    ended
 }
 
 async fn write_reply(client: &mut (impl AsyncWrite + Unpin), reply: &Reply) -> io::Result<()> {
@@ -101,11 +114,11 @@ async fn write(client: &mut (impl AsyncWrite + Unpin), mut bytes: &[u8]) -> io::
 }
 
 /// Joins a client to the Python server, byte for byte, until the reply ends or the client is gone.
-async fn pass_on<S>(client: S, read: &[u8], door: &Door) -> io::Result<()>
+async fn pass_on<S>(client: S, read: &[u8], door: &Door, told: &mut Told) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let (mut from_server, mut to_server) = door.hand_on().await?.into_split();
+    let (mut from_server, mut to_server) = door.hand_on(told).await?.into_split();
     let (mut from_client, mut to_client) = tokio::io::split(client);
     let up = async {
         // The server may answer without reading everything: what follows is read and dropped.

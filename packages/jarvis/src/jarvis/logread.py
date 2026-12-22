@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 from jarvis.bounds import DEFAULT_LOG_RECORDS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Mapping
     from pathlib import Path
 
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -104,18 +104,25 @@ class LogQuery:
 
 
 def read(
-    root: Path, query: LogQuery = LogQuery(), *, now: datetime | None = None
+    root: Path,
+    query: LogQuery = LogQuery(),
+    *,
+    now: datetime | None = None,
+    until: Mapping[Path, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Return the newest records of the files in `root` that pass the query, oldest first.
 
-    A line that is not a record (a file cut by a full disk) is skipped.
+    With `until`, each file is read as far as it says, and one it does not name not at all. A line
+    that is not a record (a file cut by a full disk) is skipped.
     """
     cutoff = (now or datetime.now().astimezone()) - query.since if query.since is not None else None
     kept = [
         entry
         for path in _files(root, cutoff.date() if cutoff is not None else None)
-        for entry, _end in _records(path)
-        if query.takes(entry) and (cutoff is None or _when(entry) >= cutoff)
+        for entry, end in _records(path)
+        if (until is None or end <= until.get(path, 0))
+        and query.takes(entry)
+        and (cutoff is None or _when(entry) >= cutoff)
     ]
     kept.sort(key=_when)
     return list(deque(kept, maxlen=query.limit)) if query.limit > 0 else kept
@@ -128,8 +135,8 @@ def follow(
     wait: Callable[[float], None] = time.sleep,
 ) -> Generator[dict[str, Any]]:
     """Yield the records `read` returns, then each new one as it is written, until it is closed."""
-    seen = {path: path.stat().st_size for path in _files(root, _yesterday())}
-    yield from read(root, query)
+    seen = {path: _size(path) for path in _files(root, None)}
+    yield from read(root, query, until=seen)  # what comes meanwhile is new below
     while True:
         new: list[dict[str, Any]] = []
         for path in _files(root, _yesterday()):
@@ -139,6 +146,13 @@ def follow(
                     new.append(entry)
         yield from sorted(new, key=_when)
         wait(FOLLOW_S)
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:  # deleted meanwhile
+        return 0
 
 
 def _yesterday() -> date:

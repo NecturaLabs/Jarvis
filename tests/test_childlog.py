@@ -8,6 +8,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -188,6 +189,26 @@ def test_a_sandboxed_program_may_say_so_much_and_no_more(
     assert last["lines"] == 7
 
 
+def test_a_sandboxed_program_may_fill_so_much_and_no_more(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(childlog, "MOST_BYTES", 3 * len(json.dumps(LINE)) + 10)
+    run(say(*[LINE] * 10), ChildLog("web-worker", trusted=False))
+
+    *kept, last = logread.read(root)
+    assert len(kept) + last["lines"] == 10
+    assert len(kept) < 4
+
+
+def test_a_line_from_tomorrow_is_one_of_now(root: Path) -> None:
+    # It would begin tomorrow's file, and today's would be pruned as a day old.
+    ahead = (datetime.now(UTC) + timedelta(minutes=50)).isoformat()
+    run(say({**LINE, "ts": ahead}), ChildLog("web-worker", trusted=False))
+
+    (kept,) = logread.read(root)
+    assert datetime.fromisoformat(kept["ts"]) <= datetime.now(UTC)
+
+
 def test_a_program_in_python_speaks_and_its_own_programs_do_not(root: Path) -> None:
     code = """
         import logging, subprocess, sys
@@ -253,7 +274,7 @@ def test_every_event_is_in_the_contract_and_every_one_there_is_logged() -> None:
     text = "\n".join(file.read_text(encoding="utf-8").split("#[cfg(test)]")[0] for file in code)
     # `event(log, "a.b", ...)`, `{"event": "a.b"}` and Rust's `Event::new(level, "a.b", ...)`; the
     # names an event is chosen from stand in a table (`_NAMES`) or beside `or`.
-    kinds = "program|logs|agent|tool|model|web|sandbox|gateway|voice"
+    kinds = "program|logs|agent|tools?|model|web|front|sandbox|gateway|voice"
     names = rf'"((?:{kinds})\.[a-z_]+(?:\.[a-z_]+)?)"'
     said = set(
         re.findall(rf"(?:\blog,|\bLOG,|\"event\":|Event::new\([^\"]*|: |or )\s*{names}", text)

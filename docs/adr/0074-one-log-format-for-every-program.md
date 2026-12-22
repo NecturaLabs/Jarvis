@@ -40,6 +40,10 @@ file contents, keys, cookies, e-mail and IP addresses stay out. An account appea
 to the sandbox, the tools and the model call. A client may send its own as `Jarvis-Request`. It is only a label: nothing is allowed because of
 it.
 
+**The front program names a request first.** `jarvis-web` makes the ID and hands it on beside the socket, since the bytes of a
+request go on as they came. When the page or a client says its own ID, that one takes over, and `came_as` in the
+Python server's line says the first. `jarvis-tools` gets the ID with each call.
+
 **A log never holds a program up.** The parent gives the program a pipe that does not block. A line that does not fit is
 dropped, and the next one says how many were.
 

@@ -48,16 +48,20 @@ class Exchange:
         self.method = method if method.isalpha() and method.isupper() else "OTHER"
         self.route = route(target)
         self.status = 0  # none: a WebSocket, or the connection ended before an answer
+        self.timed_out = False  # the client went quiet, which the standard handler keeps to itself
         self._began = time.perf_counter()
+        self._came_as = logfiles.current().get("request", "")
         if known := logfiles.known_request(headers.get(HEADER, "")):
             logfiles.label(request=known)
 
     def ended(self, error: BaseException | None = None) -> None:
         """Log the request."""
-        took = ms_since(self._began)
+        took, came_as = ms_since(self._began), self._came_as  # the ID its first lines have
         level, outcome = logging.INFO, "ok"
         if isinstance(error, ConnectionError | TimeoutError):
             outcome = "stopped"  # the client went away
+        elif self.timed_out:
+            outcome = "timeout"
         elif error is not None or self.status >= HTTPStatus.INTERNAL_SERVER_ERROR:
             level, outcome = logging.WARNING, "failed"
         elif self.status >= HTTPStatus.BAD_REQUEST:
@@ -72,6 +76,7 @@ class Exchange:
             method=self.method,
             route=self.route,
             status=self.status or None,
+            came_as=came_as if came_as != logfiles.current().get("request") else None,
             outcome=outcome,
             error=error,
             duration_ms=took,
@@ -117,13 +122,9 @@ def run_labels(run: Run, session: str) -> AbstractContextManager[dict[str, str]]
     )
 
 
-def title_labels(
-    request: str, profile: str, session: str
-) -> AbstractContextManager[dict[str, str]]:
+def title_labels(request: str, profile: str) -> AbstractContextManager[dict[str, str]]:
     """Label what is logged while the chat of the message `request` gets its name."""
-    return logfiles.request_labels(
-        channel="web", source="job", request=request, account=profile, session=session
-    )
+    return logfiles.request_labels(channel="web", source="job", request=request, account=profile)
 
 
 @contextmanager
@@ -156,6 +157,7 @@ class GatewayCall:
         """Begin now, waiting for the model's turn."""
         self._came = time.perf_counter()
         self._waited: int | None = None  # none: its turn never came
+        self.busy = False  # turned away: there was no turn to wait for
         self.spent: Spent | None = None  # what it cost, once that is known
 
     def begins(self) -> None:
@@ -165,7 +167,10 @@ class GatewayCall:
     def ended(self, gone: Callable[[], bool]) -> None:
         """Log the call. One that cost nothing failed, or its computer is `gone`."""
         spent = self.spent
-        outcome = "ok" if spent is not None else "stopped" if gone() else "failed"
+        if self.busy:
+            outcome = "refused"
+        else:
+            outcome = "ok" if spent is not None else "stopped" if gone() else "failed"
         event(
             log,
             "gateway.call.ended",
@@ -199,7 +204,7 @@ def run_failed(run: Run | None, exc: Exception) -> None:
         run.failure = type(exc).__name__
 
 
-def run_ended(run: Run, began: float, timings: Mapping[str, float], *, cut: bool) -> None:
+def run_ended(run: Run, began: float, timings: Mapping[str, float] | None, *, cut: bool) -> None:
     """Log how the answer to a message ended, with what it waited for."""
     outcome = "cut" if cut else {"done": "ok", "error": "failed"}.get(run.outcome, "stopped")
     event(
@@ -210,7 +215,7 @@ def run_ended(run: Run, began: float, timings: Mapping[str, float], *, cut: bool
         outcome=outcome,
         error=run.failure or None,
         duration_ms=ms_since(began),
-        waited_ms=round(timings.get("waited_s", 0.0) * 1000),
-        model_wait_ms=round(timings.get("model_wait_s", 0.0) * 1000),
+        waited_ms=round(timings.get("waited_s", 0.0) * 1000) if timings else None,
+        model_wait_ms=round(timings.get("model_wait_s", 0.0) * 1000) if timings else None,
         events=run.seq,
     )

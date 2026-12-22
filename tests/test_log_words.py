@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
 import pytest
-from test_voice import CFG, REQUEST, Mic, Speaker, Vad, Wake
+from test_voice import CFG, REQUEST, SILENCE, Mic, Speaker, Vad, Wake
 from test_voice import Agent as VoiceAgent
 from waiting import wait_until
 
@@ -20,10 +20,11 @@ from jarvis.audit import AuditLog
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.logsetup import quiet_libraries
+from jarvis_host.schedule import Due, Job
 from jarvis_host.voice import VoiceLoop
 from jarvis_host.webchat import sandbox
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Handler, Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.workspaces import Workspaces
 
@@ -41,7 +42,8 @@ type Logs = Callable[[], list[dict[str, Any]]]
 ASKED = "marzipan"  # in what the user says or writes
 ANSWERED = "quagmire"  # in what the model answers
 READ = "zeppelin"  # in a tool's arguments and what comes back
-WORDS = (ASKED, ANSWERED, READ)
+DIGEST = "c0" * 32  # of the browser's sign-in cookie
+WORDS = (ASKED, ANSWERED, READ, DIGEST)
 REQUEST_ID = "a1" * 16
 
 
@@ -147,6 +149,10 @@ class _Strata(ThreadingHTTPServer):
         self.asked: list[dict[str, Any]] = []
         self.fails = False
 
+    def model(self) -> StrataModel:
+        url = f"http://127.0.0.1:{self.server_address[1]}/v1"
+        return StrataModel(ModelConfig(base_url=url, model="fixture"), "fixture", pin_prefix=False)
+
 
 class _Answers(BaseHTTPRequestHandler):
     @override
@@ -218,9 +224,10 @@ def _send(tmp_path: Path, strata: _Strata, monkeypatch: pytest.MonkeyPatch) -> l
         "worker_command",
         lambda *_args, **_kwargs: [sys.executable, "-P", "-s", "-m", "jarvis_host.webchat.worker"],
     )
-    url = f"http://127.0.0.1:{strata.server_address[1]}/v1"
-    model = StrataModel(ModelConfig(base_url=url, model="fixture"), "fixture", pin_prefix=False)
-    service = ChatService(model, sandbox=sandbox.Sandbox(_Folders(tmp_path / "workspaces")))
+    monkeypatch.setattr(Handler, "_session_key", lambda _self: DIGEST)
+    service = ChatService(
+        strata.model(), sandbox=sandbox.Sandbox(_Folders(tmp_path / "workspaces"))
+    )
     server = Server(0, Site("", tmp_path / "web", service))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
@@ -255,6 +262,8 @@ def test_a_web_message_is_followed_by_the_pages_own_id_through_its_worker(
         line.get("event") for line in worker
     }
     assert len({line["account"] for line in lines if "account" in line}) == 1
+    naming = [line for line in _named(logs, "model.call.ended") if line["process"] == "test"]
+    assert {line["request"] for line in naming} == {REQUEST_ID}  # the call that names the chat
 
 
 def test_a_web_message_the_model_fails_says_so_under_the_same_id(
@@ -288,6 +297,48 @@ def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(
     (ended,) = (line for line in lines if line.get("event") == "web.run.ended")
     assert (ended["outcome"], ended["error"]) == ("failed", "RuntimeError")
     assert any("in fail" in line.get("exc", "") for line in lines)
+
+
+def test_a_web_request_that_breaks_has_its_id_beside_the_traceback(
+    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_self: Handler) -> None:
+        msg = f"cannot show {READ}"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(Handler, "do_GET", fail)
+    server = Server(0, Site("", tmp_path / "web", ChatService(strata.model())))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(httpx.HTTPError):
+            httpx.get(f"http://127.0.0.1:{server.server_address[1]}/api/me", trust_env=False)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    (ended,) = _named(logs, "web.request.ended")
+    (broken,) = (line for line in logs() if "in fail" in line.get("exc", ""))
+    assert (ended["outcome"], broken["request"]) == ("failed", ended["request"])
+
+
+def test_a_reminder_is_no_spoken_request(logs: Logs) -> None:
+    job = Job(3, "remind", f"take the {READ} out", "none", "", (), 0, 1000.0)
+    due = iter([[Due(job, 5.0)]])
+    audit = AuditLog(None)
+    ears = (Mic(*[SILENCE] * 3), Wake(), Vad())
+    loop = VoiceLoop(
+        VoiceAgent(),
+        *ears,
+        Speaker(),
+        CFG,
+        lambda _samples: "",
+        audit=audit,
+        due=lambda: next(due, []),
+    )
+    loop.run(lambda: False)
+
+    (ended,) = _named(logs, "voice.request.ended")
+    assert ended["source"] == "job"
 
 
 def test_what_the_agent_notes_is_logged_as_names_and_numbers(logs: Logs) -> None:

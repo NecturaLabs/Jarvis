@@ -2,6 +2,7 @@
 
 import errno
 import json
+import logging
 import os
 import re
 import signal
@@ -15,12 +16,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 from front_program import needs_program, program
+from waiting import wait_until
 
+from jarvis import logfiles
 from jarvis.config import Config, ModelConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.model import StrataModel
@@ -326,6 +329,37 @@ def test_no_program_started_meanwhile_gets_a_request(
     monkeypatch.setattr(Server, "process_request", note)
     _get(rust.port, "/api/me")
     assert kept == [False]
+
+
+@needs_program
+def test_a_request_has_one_id_in_the_program_and_behind_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.handler.setFormatter(logfiles.JsonFormatter("web"))  # as each record is made
+
+    def told(name: str) -> list[dict[str, Any]]:
+        said = [json.loads(line) for line in caplog.text.splitlines()]
+        return [line for line in said if line.get("event") == name]
+
+    page = "ab" * 16
+    with (
+        caplog.at_level(logging.DEBUG),
+        _serving(tmp_path, rust=True) as running,
+    ):
+        port = running.server_address[1]
+        _exchange(port, _post("/api/consent"))
+        _exchange(port, _post("/api/consent", extra=f"Jarvis-Request: {page}\r\n"))
+        _get(port, "/mark.svg")
+        assert wait_until(lambda: len(told("front.request.ended")) == 3)
+
+    (started,) = told("program.started")
+    assert (started["process"], started["log_level"]) == ("jarvis-web", "DEBUG")
+    first, second, own = told("front.request.ended")
+    assert {line["outcome"] for line in (first, second, own)} == {"ok"}
+    behind, named = told("web.request.ended")
+    assert behind["request"] == first["request"]
+    assert "came_as" not in behind
+    assert (named["request"], named["came_as"]) == (page, second["request"])
 
 
 @needs_program

@@ -395,6 +395,7 @@ class Gateway:
                 call.begins()
                 self._forward(exchange, body, extra, count)
         except ChatBusyError, ChatDrainingError:
+            call.busy = True
             exchange.answer(
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 error("The server is busy. Try again shortly.", "busy"),

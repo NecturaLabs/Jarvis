@@ -5,7 +5,7 @@ pub mod log;
 
 use std::process::ExitCode;
 
-use crate::log::{Event, Level};
+use crate::log::{Event, Level, Outcome};
 
 /// Begins a program: answers `--version`, or has every panic say only where it was. Returns the exit
 /// code when that is all there was to do.
@@ -28,6 +28,40 @@ pub fn begin(name: &'static str, version: &str, protocol: u32, sources: &str) ->
             Some(ExitCode::from(2))
         }
     }
+}
+
+/// Logs that a program is ready. `level` is the `log_level` Python said, which holds from now on.
+pub fn ready(version: &str, level: &str) {
+    log::set_level(level);
+    Event::new(Level::Info, "program.started", "The program started")
+        .code("version", version)
+        .code("log_level", level)
+        .write();
+}
+
+/// Logs why a program ends that should not. `why` is a constant sentence of the code, which the
+/// line holds as one code: `no address to serve` as `no-address-to-serve`.
+pub fn failed(why: &str) -> ExitCode {
+    let why: String = why
+        .chars()
+        .map(|letter| {
+            if letter.is_ascii_alphanumeric() {
+                letter
+            } else {
+                '-'
+            }
+        })
+        .take(96)
+        .collect();
+    Event::new(
+        Level::Error,
+        "program.failed",
+        "The program could not start or go on",
+    )
+    .outcome(Outcome::Failed)
+    .code("reason", why)
+    .write();
+    ExitCode::FAILURE
 }
 
 /// The message of a panic may hold part of a request, which never goes to the log.

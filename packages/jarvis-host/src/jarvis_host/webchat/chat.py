@@ -474,7 +474,7 @@ class ChatService:
                 infer = idle and left > 0 and not job.stop.is_set()
                 self._current_title = job
             try:
-                with title_labels(job.request, job.chats.file.parent.name, job.session):
+                with title_labels(job.request, job.chats.file.parent.name):
                     self._name_chat(job, infer=infer)
             finally:
                 with self._turn:
@@ -784,7 +784,7 @@ class ChatService:
 
     def _drive_labelled(self, job: _Job, request: _Request) -> None:
         speaking: threading.Thread | None = None
-        began = time.perf_counter()
+        began, before = time.perf_counter(), self._last.get(job.run.profile)
         try:
             speaking = self._answer_run(job, request)
         except ChatStoppedError:
@@ -797,8 +797,8 @@ class ChatService:
             job.run.emit("error", error=MAINTENANCE)
         finally:
             job.ticket.release_run()
-            last = self._last.get(job.run.profile, {})
-            run_ended(job.run, began, last, cut=job.ticket.cut)
+            last = self._last.get(job.run.profile)  # an earlier message's, if this one kept none
+            run_ended(job.run, began, None if last is before else last, cut=job.ticket.cut)
             self._go_on(job, request)
             if speaking is not None:
                 speaking.join()

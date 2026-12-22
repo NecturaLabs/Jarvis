@@ -30,8 +30,10 @@ log = logging.getLogger(__name__)
 class VoiceServe(VoiceSteer):
     """Runs a request, then each one the owner spoke over it or followed it with."""
 
-    def _serve(self, request: Callable[[], None] | None) -> None:
+    def _serve(self, request: Callable[[], None] | None, source: str = "mic") -> None:
         """Run one request, then each one the owner starts by speaking over Jarvis or follows on.
+
+        `source` says in the logs where the first came from: the microphone, PC audio or a job.
 
         A failure is logged and apologised for, and the loop carries on; one that came from a
         lost microphone or speaker is not apologised for.
@@ -41,9 +43,9 @@ class VoiceServe(VoiceSteer):
             self._muted = False
             self._failed_cue = False  # armed by the request itself, if it is the owner's own
             self._note_activity()
-            with logfiles.request_labels(channel="voice", source="mic"):
+            with logfiles.request_labels(channel="voice", source=source):
                 self._serve_one(request)
-            request = self._next_request()
+            request, source = self._next_request(), "mic"
         self._end_clip("cut_off")  # a wake whose request was dropped
         self._close_recording()  # an activation whose request was dropped
         self._refresh_acknowledgements()  # a voice or name the request changed

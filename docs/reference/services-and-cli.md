@@ -161,6 +161,14 @@ The output omits prompts, answers and tool arguments.
 
 **Must not.** Touch a Strata on another machine, remove the engine or Control in use, a running, pinned or newest engine, or edit Strata's own run configs.
 
+### `childlog.py`
+
+**Owns.** The log lines of the programs Jarvis starts: `ChildLog` gives one a pipe for its standard error that never makes it wait, checks every field of a line, and logs it under the program's name with the request the parent knows. A sandboxed program (`trusted=False`) says neither whose request it serves nor more than 5,000 lines or 4 MB. `speak` is the other end, for one written in Python. **Must not** believe a sandboxed program about its request, account or name.
+
+### `stratalog.py`
+
+**Owns.** `move_when_full`: when the model server's own log passes 20 MB, its newest part moves to the dated log folder and the file is emptied, without a restart of the model server.
+
 ### `strataguard.py`
 
 **Owns.** `Keeper`, which the voice service asks every minute while idle whether the local model server stopped by itself: a `failed` unit (killed for memory, stopped by its start limit, crashed) is started again after 1, 2, 4 and 8 minutes and left, with one spoken and published notice (`VoiceLoop` `notices`), after five failed tries in a row (ten minutes running in a row starts the count again); only for a local Strata, and a unit that is not there is left alone; a start the memory check skipped is tried again every minute; a unit stopped on purpose (inactive, its condition met) stays stopped; nothing starts while a switch holds the mode lock. Audits `model_server_restarted` and `model_server_left`.

@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from jarvis import logfiles
 from jarvis.agent import Hooks
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
@@ -109,7 +110,10 @@ class VoiceRequest(VoiceAcknowledge):
 
     def _capture_mic(self, wake_at: float, commands: Reach = Reach.NONE) -> None:
         threading.Thread(
-            target=self._warm_and_read_ahead, args=(wake_at,), name="jarvis-prewarm", daemon=True
+            target=logfiles.carrying(self._warm_and_read_ahead),
+            args=(wake_at,),
+            name="jarvis-prewarm",
+            daemon=True,
         ).start()
         # The chime plays while the request is already being heard: words said right after the
         # wake word are kept. Measured: Silero rates the chime far below speech, and it does not

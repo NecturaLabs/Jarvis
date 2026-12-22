@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
+import socket
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
@@ -27,8 +29,16 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.server import Server, Site
     from jarvis_host.webchat.workspace_api import Answer
 
+LOG = logging.getLogger(__name__)
+LOGGED = "logged"  # a note on an exception that the server need not log again
 # Only the browser's own microphone, asked for by this page; nothing else it could reach.
 PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
+
+
+class Handed(socket.socket):
+    """A connection the front program handed on, and the ID it logs the request under."""
+
+    request_id: str = ""
 
 
 class HttpHandler(BaseHTTPRequestHandler):
@@ -60,16 +70,26 @@ class HttpHandler(BaseHTTPRequestHandler):
     def handle_one_request(self) -> None:
         """Handle a request under its own ID, and log how it ended."""
         self._exchange = None
-        with logfiles.request_labels(channel="web", source="http"):
+        handed = getattr(self.connection, "request_id", "")  # the front's own, in its lines too
+        with logfiles.request_labels(channel="web", source="http", request=handed):
             failure: BaseException | None = None
             try:
                 super().handle_one_request()
             except BaseException as exc:
                 failure = exc
+                if not isinstance(exc, ConnectionError | TimeoutError):
+                    LOG.exception("A web request failed.")  # here it has the request's ID
+                    exc.add_note(LOGGED)
                 raise
             finally:
                 if self._exchange is not None:
                     self._exchange.ended(failure)
+
+    @override
+    def log_error(self, format: str, *args: object) -> None:
+        """Keep that the client went quiet, the one thing the standard handler only says here."""
+        if self._exchange is not None and any(isinstance(arg, TimeoutError) for arg in args):
+            self._exchange.timed_out = True
 
     @override
     def parse_request(self) -> bool:

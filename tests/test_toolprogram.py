@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
+from jarvis import logfiles, logline
 from jarvis.config import Config, ToolsConfig, WeatherConfig
 from jarvis.operations import OperationError
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
@@ -163,10 +164,13 @@ def test_a_call_is_answered_and_the_program_starts_once(program: _Make) -> None:
     )
 
     assert _ask(script.link, "one") == {"ok": True, "name": "one"}
-    assert _ask(script.link, "two", setting={"b": 2}) == {"ok": True, "name": "two"}
+    with logfiles.request_labels(channel="web", source="typed", request="0f3c5a7e"):
+        assert _ask(script.link, "two", setting={"b": 2}) == {"ok": True, "name": "two"}
     assert script.starts == 1
-    hello, _, second = script.told
+    hello, first, second = script.told
     assert hello["versions"] == [PROTOCOL]
+    assert hello["log_level"] in logline.LEVELS
+    assert (first["request"], second["request"]) == ("", "0f3c5a7e")  # for its log lines
     assert Path(hello["certificates"]).is_file()
     assert second["args"] == {"a": 1}
     assert (second["session"], second["setting"]) == ("s", {"b": 2})

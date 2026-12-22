@@ -11,6 +11,7 @@ mod link;
 mod plain;
 mod streams;
 mod tls;
+mod told;
 
 use std::{process::ExitCode, sync::Arc, time::Duration};
 
@@ -36,10 +37,8 @@ fn main() -> ExitCode {
         .and_then(|runtime| runtime.block_on(serve()));
     match served {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("jarvis-web: {error:#}");
-            ExitCode::FAILURE
-        }
+        // The outermost words are this program's own, and what caused it may name a file.
+        Err(error) => jarvis_program::failed(&error.to_string()),
     }
 }
 
@@ -59,12 +58,14 @@ async fn serve() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let tls = hello.tls.as_ref().map(tls::Tls::load).transpose()?;
     let connections = hello.connections;
+    let log_level = hello.log_level.clone();
     let door = Arc::new(Door::new(hello, Arc::clone(&link)));
     let quic = match (&tls, sockets.pop()) {
         (Some(tls), Some(socket)) => Some(tls.quic(socket.into())?),
         _ => None,
     };
     link.ready().await?;
+    jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let tcp = match tls {
         Some(tls) => tokio::spawn(tls::accept(listener, tls, Arc::clone(&door))),
         None => tokio::spawn(plain::accept(listener, connections, Arc::clone(&door))),

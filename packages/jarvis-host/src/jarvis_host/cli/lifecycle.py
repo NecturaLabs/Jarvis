@@ -321,7 +321,7 @@ def reads_log_files(args: argparse.Namespace) -> bool:
 
     The bare `jarvisctl` overview, which has none of these options, follows the journal.
     """
-    options = ("files", "follow", "since", "level", "request", "account", "program")
+    options = ("files", "follow", "since", "level", "request", "account", "program", "limit")
     return any(getattr(args, name, None) for name in options)
 
 
@@ -333,7 +333,7 @@ def _read_log_files(args: argparse.Namespace) -> int:
         request=args.request,
         account=args.account,
         process=args.program,
-        limit=args.limit,
+        limit=logread.DEFAULT_LOG_RECORDS if args.limit is None else args.limit,
     )
     if args.follow:
         return _follow_log_files(query)

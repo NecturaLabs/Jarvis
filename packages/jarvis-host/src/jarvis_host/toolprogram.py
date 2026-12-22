@@ -24,9 +24,10 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final
 
 import certifi
 
+from jarvis import logfiles
 from jarvis.logline import event
 from jarvis_host import hostprogram
-from jarvis_host.hostprogram import START_S, end, hang_up
+from jarvis_host.hostprogram import START_S, end, hang_up, log_level
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -125,7 +126,7 @@ class ToolProgram:
         try:
             line = _line(
                 type="tool_call",
-                request=session,
+                request=logfiles.current().get("request", ""),
                 id=ident,
                 name=name,
                 args=args,
@@ -225,7 +226,8 @@ class ToolProgram:
         link.settimeout(START_S)
         reader = link.makefile("rb")
         try:
-            link.sendall(_line(type="hello", versions=[PROTOCOL], certificates=certifi.where()))
+            hello = {"versions": [PROTOCOL], "certificates": certifi.where()}
+            link.sendall(_line(type="hello", **hello, log_level=log_level()))
             hello = json.loads(reader.readline())
             ready = hello["type"] == "hello" and hello["version"] == PROTOCOL
         except OSError, ValueError, LookupError, TypeError:

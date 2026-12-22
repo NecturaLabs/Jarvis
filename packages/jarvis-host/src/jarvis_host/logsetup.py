@@ -91,13 +91,14 @@ def setup_logging(
         log_crashes()
 
 
-def log_start(began: float | None = None) -> None:
+def log_start(began: float | None = None, *, level: int = logging.INFO) -> None:
     """Log which version of this long-running program starts, and how long that took so far."""
     root = logging.getLogger()
     event(
         log,
         "program.started",
         "The program started",
+        level=level,
         version=__version__,
         log_level=logging.getLevelName(root.level),
         duration_ms=None if began is None else ms_since(began),

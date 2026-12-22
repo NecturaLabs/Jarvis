@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import socket
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from jarvis.logline import LEVELS
 from jarvis_host.childlog import ChildLog
 
 if TYPE_CHECKING:
@@ -160,6 +162,12 @@ def start(path: Path, theirs: socket.socket) -> Process:
         raise
     said.started(process.pid)
     return process
+
+
+def log_level() -> str:
+    """Return the least severe level a program should log, as this process does."""
+    name = logging.getLevelName(logging.getLogger().getEffectiveLevel())
+    return name if name in LEVELS else "INFO"
 
 
 def hang_up(link: socket.socket) -> None:

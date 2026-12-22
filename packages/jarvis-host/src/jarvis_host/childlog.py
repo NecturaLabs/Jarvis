@@ -44,6 +44,7 @@ log = logging.getLogger(__name__)
 
 PIPE_BYTES = 256 * 1024  # what a program may be ahead of this process
 MOST_LINES = 5000  # that one sandboxed program may say
+MOST_BYTES = 4 * 1024 * 1024  # in all of them: about a hundredth of what the logs may take
 MOST_FIELDS = 24
 TEXT_CHARS = 500  # of a message, or of a line that is no JSON
 EXC_CHARS = 8000
@@ -77,6 +78,7 @@ class ChildLog:
         self._pid = 0
         self._structured = False  # its first line of JSON came: what is before is its launcher's
         self._lines = 0
+        self._bytes = 0
         self._left_out = 0
         self._read, self._write = os.pipe2(os.O_CLOEXEC)
         os.set_blocking(self._write, False)
@@ -144,7 +146,8 @@ class ChildLog:
         if not line.strip():
             return
         self._lines += 1
-        if not self._trusted and self._lines > MOST_LINES:
+        self._bytes += len(line)
+        if not self._trusted and (self._lines > MOST_LINES or self._bytes > MOST_BYTES):
             self._left_out += 1
             return
         try:
@@ -235,8 +238,10 @@ def _when(value: object) -> float:
     now = time.time()
     with contextlib.suppress(ValueError, OverflowError, OSError):
         said = datetime.fromisoformat(str(value)).timestamp()
-        if abs(said - now) < CLOCK_S:
-            return said
+        if now - said < CLOCK_S:
+            return min(
+                said, now
+            )  # one from tomorrow would begin tomorrow's file, and prune today's
     return now
 
 
@@ -312,5 +317,10 @@ def log_crashes() -> None:
                 extra={"event": "program.crashed", "fields": {"error": kind.__name__}},
             )
 
-    sys.excepthook = told
+    def shown(kind: type[BaseException], exc: BaseException, tb: TracebackType | None) -> None:
+        told(kind, exc, tb)
+        if sys.stderr is not None and sys.stderr.isatty():  # a person at a terminal, no log
+            sys.__excepthook__(kind, exc, tb)
+
+    sys.excepthook = shown
     threading.excepthook = lambda args: told(args.exc_type, args.exc_value, args.exc_traceback)

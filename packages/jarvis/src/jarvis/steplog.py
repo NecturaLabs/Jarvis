@@ -42,12 +42,15 @@ _REASONS: Final = frozenset(
 )
 _NAMES: Final = {"tool_call": "tool.call.started", "tool_rejected": "tool.call.refused"}
 _NAMED: Final = ("op", "verdict")  # the fields of an audit event that are names of the code
+# Steps that a line of their own already tells, with more: `model.call.ended`, `tool.call.ended`.
+_TOLD: Final = frozenset({"model_call", "tool_result", "tool_outcome"})
 _TAKEN: Final = frozenset({"log", "name", "message", "level", "outcome", "what"})
 
 
 def noted(name: str, fields: Mapping[str, object]) -> None:
     """Log that the agent noted `name` in the audit log, with its numbers and its names."""
-    if not log.isEnabledFor(logging.INFO):
+    level = logging.DEBUG if name in _TOLD else logging.INFO
+    if not log.isEnabledFor(level):
         return
     kept: dict[str, object] = {
         key: value
@@ -71,7 +74,7 @@ def noted(name: str, fields: Mapping[str, object]) -> None:
     if known is None:
         kept["what"] = name
     name = known or "agent.noted"
-    event(log, name, "The agent noted a step", level=logging.INFO, **kept)
+    event(log, name, "The agent noted a step", level=level, **kept)
 
 
 class ModelCall:

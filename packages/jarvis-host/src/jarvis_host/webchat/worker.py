@@ -1356,7 +1356,7 @@ def main() -> None:
     logging.getLogger().setLevel(logging.INFO)
     childlog.speak("web-worker")
     childlog.log_crashes()
-    log_start(began)
+    log_start(began, level=logging.DEBUG)  # one a message
     beating = start_heartbeat()
     try:
         _serve_request()

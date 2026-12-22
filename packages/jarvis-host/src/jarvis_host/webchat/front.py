@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 from jarvis.logline import event
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
-from jarvis_host.webchat.http_base import PERMISSIONS
+from jarvis_host.webchat.http_base import PERMISSIONS, Handed
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
 from jarvis_host.webchat.server import MAX_CONNECTIONS, Server
@@ -185,6 +185,7 @@ class FrontServer:
             "tls": {"chain": str(cert), "key": str(key), "alt_svc": self._backend.alt_svc}
             if self._tls
             else None,
+            "log_level": hostprogram.log_level(),
         }
 
     def _start(self) -> tuple[socket.socket, hostprogram.Process]:
@@ -246,7 +247,9 @@ class FrontServer:
                 self._ask_status(link)
             elif sockets:
                 os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
-                self._take(socket.socket(fileno=sockets[0]))
+                request = Handed(fileno=sockets[0])
+                request.request_id = said.partition(b" ")[2].decode("ascii", "replace")
+                self._take(request)
         link.close()
         code = end(self._process)
         with self._lock:
