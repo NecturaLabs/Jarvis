@@ -948,7 +948,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         }
         "/compact" => {
             ui.emit(json!({"type":"progress","phase":"compacting"}));
-            if rt.compact(arg, &cancel)? {
+            if rt.compact_on_request(arg, &cancel)? {
                 ui.emit(json!({"type":"compacted"}));
                 ui.status(rt, false);
                 ui.notice("Conversation summarized.");

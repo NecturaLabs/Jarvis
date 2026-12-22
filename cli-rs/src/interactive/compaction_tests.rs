@@ -500,6 +500,26 @@ fn a_command_that_ran_out_of_time_does_not_end_the_request() -> Result<()> {
 }
 
 #[test]
+fn a_typed_compact_tries_again_after_a_failure() -> Result<()> {
+    static BUSY: AtomicBool = AtomicBool::new(true);
+    let summary: Summary = |_| {
+        if BUSY.load(Ordering::Acquire) {
+            ""
+        } else {
+            "NOTES: the shed is measured and half painted."
+        }
+    };
+    let (server, _) = serve(vec![], summary, false);
+    let mut chat = long_chat(&server, 3, 6000)?;
+    assert!(chat.command("/compact").is_err());
+    assert_eq!(chat.rt.conv.data["summary"], "");
+    BUSY.store(false, Ordering::Release);
+    chat.command("/compact")?;
+    assert!(field(&chat.rt.conv.data, "summary").contains("half painted"));
+    Ok(())
+}
+
+#[test]
 fn a_note_reaches_later_chats_unless_the_request_read_outside_text() -> Result<()> {
     let save = |n: usize| {
         call(

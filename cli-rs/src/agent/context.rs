@@ -384,7 +384,22 @@ impl Runtime {
         })
     }
 
+    /// Summarize on Jarvis's own initiative, never twice for the same history.
     pub fn compact(&mut self, focus: &str, cancel: &AtomicBool) -> Result<bool> {
+        self.compact_history(focus, false, cancel)
+    }
+
+    /// Summarize because the user asked. An earlier failure, such as a busy server, never blocks it.
+    pub fn compact_on_request(&mut self, focus: &str, cancel: &AtomicBool) -> Result<bool> {
+        self.compact_history(focus, true, cancel)
+    }
+
+    fn compact_history(
+        &mut self,
+        focus: &str,
+        requested: bool,
+        cancel: &AtomicBool,
+    ) -> Result<bool> {
         let Some(fold_count) = self.fold_count() else {
             return Ok(false);
         };
@@ -403,10 +418,8 @@ impl Runtime {
             "focus": focus,
         })
         .to_string();
-        if !self.conv.check_compaction_claim(&self.p, &claim_input)? {
-            anyhow::bail!(
-                "Already attempted to compact this history. Continue the conversation or pass a different focus before compacting again."
-            );
+        if !requested && !self.conv.check_compaction_claim(&self.p, &claim_input)? {
+            anyhow::bail!("Already attempted to compact this history.");
         }
         let lead = if focus.is_empty() {
             String::new()

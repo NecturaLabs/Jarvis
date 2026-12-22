@@ -1077,6 +1077,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `serve_site` and the browser preview refused the full path of a folder in the project with an unrelated
   message. A refused folder now says what to choose instead.
 - CLI answers showed the `#` marks of headings and lost the blank line after a list.
+- After `/compact` failed once, for example because the server was busy, the CLI refused to try again.
 - The CLI context figure no longer jumps when a task ends. It now uses the model server's own count.
 - The CLI shows Jarvis's own answer when it cannot confirm every claim, with a short note. Before, a
   finished job could end with only “I could only confirm that the page loaded.” Passing tests, builds
