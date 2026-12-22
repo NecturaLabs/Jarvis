@@ -303,6 +303,10 @@
     {
       "text": "eyJhbGciOiJI.eyJhbGciOiJI. eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl",
       "shown": "eyJhbGciOiJI.eyJhbGciOiJI. [redacted]"
+    },
+    {
+      "text": "\u009b32msk-abc123def456\u009b0m",
+      "shown": "\u009b32m[redacted]\u009b0m"
     }
   ],
   "paths": [
@@ -488,6 +492,14 @@
     {
       "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 and \u0646\u200c\u0645",
       "shown": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 and \u0646\u200c\u0645"
+    },
+    {
+      "text": "\u009b32msk-abc123def456\u009b0m",
+      "shown": "[redacted]"
+    },
+    {
+      "text": "sk-abc\u00ad123def456",
+      "shown": "[redacted]"
     }
   ]
 }
