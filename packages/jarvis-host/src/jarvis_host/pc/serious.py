@@ -54,6 +54,7 @@ class _Options:
     code: frozenset[str]  # they hand it code as text
     valued: frozenset[str]  # with a value: the rest of the word, or the next word
     joined: frozenset[str] = frozenset()  # with a value that is only ever the rest of the word
+    letter: frozenset[str] = frozenset()  # with a value that is the next letter of the word
     runs: frozenset[str] = frozenset()  # they say what runs in place of a script
 
 
@@ -61,6 +62,11 @@ _OPTIONS = {
     name: _Options(**{kind: frozenset(words) for kind, words in kinds.items()})
     for name, kinds in contract.SERIOUS["options"].items()
 }
+# What it runs may be an address, and one that starts with `data:` is the code itself, in any case
+# and after blanks. It is a word of its own, or the value of an option.
+_BY_ADDRESS = _names("runs_addresses")
+_CODE_ADDRESS = re.compile(r"(?:--?[^=]*=|-[A-Za-z])?[\x00-\x20]*[Dd][Aa][Tt][Aa]:")
+_LINE_BREAKS = str.maketrans("", "", "\t\r\n")  # an address is read without them
 _ASKS_ABOUT = _names("asks_about")  # it answers and runs nothing
 _AWKS = _names("awks")
 # Words that start a simple command after them, where a command starts: keywords and grouping.
@@ -630,13 +636,20 @@ def _option(word: str, options: _Options) -> tuple[str, str]:
         flags = [
             (f"-{letter}", letters[at:], at < len(letters)) for at, letter in enumerate(letters, 1)
         ]
+    skip = False
     for flag, value, attached in flags:
+        if skip:
+            skip = False
+            continue
         if flag in options.code:
             return "code", value
         if flag in options.runs:
             return "runs", value
         if flag in options.valued:
             return ("", value) if attached else ("valued", "")
+        if flag in options.letter:
+            skip = True
+            continue
         if flag in options.joined or not (flag[1:].isascii() and flag[1:].isalnum()):
             break
     return "", ""
@@ -796,8 +809,11 @@ def _shell_options(texts: list[str]) -> tuple[str, int]:
     is the command after a `-c` (`-ceuo pipefail '…'`), else the script; a lone `-` reads input.
     A value that looks like options is read as both, for zsh takes one attached (`-opipefail -s`).
     """
-    letters, values = "", 0
+    letters, values, named = "", 0, False
     for index, word in enumerate(texts):
+        if named:  # the file of `--rcfile`, whatever its name looks like
+            named = False
+            continue
         own = _letters(word)
         if values:
             values -= 1
@@ -806,8 +822,9 @@ def _shell_options(texts: list[str]) -> tuple[str, int]:
         elif not word.startswith(("-", "+")):
             return letters, index
         else:
-            values = own.count("o") + own.count("O") + (word in _SHELL_VALUED)
-        letters += own if word.startswith("-") else ""
+            values = own.count("o") + own.count("O")
+            named = word in _SHELL_VALUED
+        letters += own  # after a `+` as well: bash runs the command of `+c` too
     return letters, len(texts)
 
 
@@ -817,7 +834,7 @@ def _shell_lines(texts: list[str]) -> dict[int, str | None]:
     for index, word in enumerate(texts):
         flag, _, value = word.partition("=")
         after = texts[index + 1] if index + 1 < len(texts) else None
-        if word.startswith("-") and "c" in _letters(word):
+        if "c" in _letters(word):
             lines[index + 1] = after
         elif flag in _SHELL_CODE and (value or after):
             lines[index if value else index + 1] = value or after
@@ -843,7 +860,10 @@ def _code(name: str, texts: list[str]) -> str:
     options = _OPTIONS.get(_interpreter(name))
     if options is None:
         return ""
-    if options.code & set(texts):  # wherever it stands
+    addresses = _interpreter(name) in _BY_ADDRESS and any(
+        _CODE_ADDRESS.match(word.translate(_LINE_BREAKS)) for word in texts
+    )
+    if addresses or options.code & set(texts):  # wherever it stands
         return _WHY["code"]
     kind = ""
     for word in texts:
@@ -897,7 +917,7 @@ def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
         if at is None:
             return ""
         rest = rest[at + 1 :]
-    elif _name(head) not in _JARVIS or (guessed and not _runs_jarvis(head, rest)):
+    elif not _is_jarvis(head) or (guessed and not _runs_jarvis(head, rest)):
         return ""
     return _own(rest)
 
@@ -912,6 +932,12 @@ def _own(rest: list[str]) -> str:
     return _WHY["jarvis"]
 
 
+def _is_jarvis(word: str) -> bool:
+    """Whether a word names Jarvis's command, or a file that Python can run in its place."""
+    path = PurePosixPath(word)
+    return path.name in _JARVIS or any(path.match(file) for file in _JARVIS_FILES)
+
+
 def _runs_jarvis(word: str, after: list[str]) -> bool:
     """Whether a word that may be an argument is Jarvis's command, given the words after it.
 
@@ -922,10 +948,9 @@ def _runs_jarvis(word: str, after: list[str]) -> bool:
     Jarvis (`timeout 60 ruff check src/jarvis tests`).
     """
     path = PurePosixPath(word)
-    named = path.name in _JARVIS
-    if not named and not any(path.match(file) for file in _JARVIS_FILES):
+    if not _is_jarvis(word):
         return False
-    if named and (len(path.parts) == 1 or path.parent.name in {"bin", ""}):
+    if path.name in _JARVIS and (len(path.parts) == 1 or path.parent.name in {"bin", ""}):
         return True
     verb = next((w for w in after if w != "--" and not _is_agent_flag(w)), "")
     return verb in JARVIS_COMMANDS or _is_request_flag(verb) or verb in _JARVIS_CLIENT_COMMANDS

@@ -1314,7 +1314,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `sh .venv/bin/jarvisctl forget` and `python -m jarvis_host.cli forget`, and code that joined options hide, as in
   `python -Pc '…'` and `perl -we '…'`. `python -c '…' -m uv run ls` is serious for its code.
   It reads the options of each interpreter and shell as that program does, so `ruby -W0e '…'` and
-  `bash -ceuo pipefail 'sudo reboot'` are serious, and `python -I a.py` and `node --test` no longer are.
+  `bash -ceuo pipefail 'sudo reboot'` are serious, and `python -I a.py` and `node --test` no longer are. So is code in a
+  `data:` address, as in `node --import='data:…'`, and `uv run` with Jarvis's own file.
 - A search also refuses some regular expressions that could take forever when a space or a comment hides the repeat, as in
   `(a+)(?#again)+`, or when the repeat is written `{,}`. What only stands in a comment no longer gets one refused.
 - Jarvis says what is wrong when you change a file by a path through another file or an endless link, and lists a folder

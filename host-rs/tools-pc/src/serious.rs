@@ -50,6 +50,9 @@ struct Options {
     /// With a value that is only ever the rest of the word.
     #[serde(default)]
     joined: Set,
+    /// With a value that is the next letter of the word.
+    #[serde(default)]
+    letter: Set,
     /// They say what runs in place of a script.
     #[serde(default)]
     runs: Set,
@@ -80,6 +83,8 @@ struct Names {
     wrappers: Set,
     shells: Set,
     interpreters: Set,
+    /// What they run may be an address, and a `data:` one is the code itself.
+    runs_addresses: Set,
     asks_about: Set,
     awks: Set,
     keywords: Vec<String>,
@@ -168,6 +173,9 @@ static INTO_RUNNER: LazyLock<Regex> = LazyLock::new(|| {
         runners.join("|")
     ))
 });
+/// A word of its own, or the value of an option. Blanks before it and the case do not matter.
+static CODE_ADDRESS: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"^(?:--?[^=]*=|-[A-Za-z])?[\x00-\x20]*[Dd][Aa][Tt][Aa]:"));
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z_][A-Za-z0-9_]*\+?="));
 static VERSION: LazyLock<Regex> = LazyLock::new(|| pattern(r"[0-9.]+[td]*(\n?)$"));
 static POWERS: LazyLock<Regex> = LazyLock::new(|| {
@@ -580,7 +588,11 @@ impl Judge {
     fn shell_options(&self, texts: &[&str]) -> (String, usize) {
         let mut letters = String::new();
         let mut values = 0;
+        let mut named = false;
         for (at, word) in texts.iter().enumerate() {
+            if std::mem::take(&mut named) {
+                continue; // the file of `--rcfile`, whatever its name looks like
+            }
             let own = shell_letters(word);
             if values > 0 {
                 values -= 1;
@@ -590,14 +602,12 @@ impl Judge {
                 }
                 return (letters, at + 1);
             } else if word.starts_with(['-', '+']) {
-                values = own.matches(['o', 'O']).count()
-                    + usize::from(self.tables.names.shell_valued.contains(*word));
+                values = own.matches(['o', 'O']).count();
+                named = self.tables.names.shell_valued.contains(*word);
             } else {
                 return (letters, at);
             }
-            if word.starts_with('-') {
-                letters.push_str(own);
-            }
+            letters.push_str(own); // after a `+` as well: bash runs the command of `+c` too
         }
         (letters, texts.len())
     }
@@ -608,7 +618,7 @@ impl Judge {
         for (at, word) in texts.iter().enumerate() {
             let (flag, value) = word.split_once('=').unwrap_or((word, ""));
             let after = texts.get(at + 1).copied();
-            if word.starts_with('-') && shell_letters(word).contains('c') {
+            if shell_letters(word).contains('c') {
                 lines.insert(at + 1, after);
             } else if self.tables.names.shell_code.contains(flag) {
                 if !value.is_empty() {
@@ -636,8 +646,12 @@ impl Judge {
             let runs = program.is_some_and(|text| text.contains("system") || text.contains('|'));
             return (runs && !texts.contains(&"-f")).then_some(&*why.awk);
         }
-        let options = self.tables.options.get(&interpreter(name))?;
-        if any(&options.code, texts) {
+        let name = interpreter(name);
+        let options = self.tables.options.get(&name)?;
+        // An address is read without its line breaks and tabs.
+        let is_code = |word: &&str| CODE_ADDRESS.is_match(&word.replace(['\t', '\r', '\n'], ""));
+        let handed = names.runs_addresses.contains(&name) && texts.iter().any(is_code);
+        if handed || any(&options.code, texts) {
             return Some(&why.code);
         }
         let mut words = texts.iter();
@@ -821,7 +835,7 @@ impl Judge {
         let rest = if names.jarvis_starters.contains(&interpreter(name)) {
             let at = (0..rest.len()).find(|at| self.is_jarvis(rest[*at], &rest[at + 1..]))?;
             &rest[at + 1..]
-        } else if names.jarvis.contains(name) && (!guessed || self.is_jarvis(head, rest)) {
+        } else if self.names_jarvis(head) && (!guessed || self.is_jarvis(head, rest)) {
             rest
         } else {
             return None;
@@ -840,17 +854,22 @@ impl Judge {
         (!reports).then_some(&*why.jarvis)
     }
 
+    /// Whether a word names Jarvis's command, or a file that Python can run in its place.
+    fn names_jarvis(&self, word: &str) -> bool {
+        let (names, parts) = (&self.tables.names, parts(word));
+        let ends = |file: &String| parts.ends_with(&file.split('/').collect::<Vec<_>>());
+        names.jarvis.contains(last(word)) || names.jarvis_files.iter().any(ends)
+    }
+
     /// Whether a word that may be an argument is Jarvis's command, given the words after it. A file
     /// of that name outside a `bin` folder is one only when a command of Jarvis's follows.
     fn is_jarvis(&self, word: &str, after: &[&str]) -> bool {
         let names = &self.tables.names;
-        let named = names.jarvis.contains(last(word));
-        let parts = parts(word);
-        let mut files = names.jarvis_files.iter();
-        let ends = |file: &String| parts.ends_with(&file.split('/').collect::<Vec<_>>());
-        if !named && !files.any(ends) {
+        if !self.names_jarvis(word) {
             return false;
         }
+        let named = names.jarvis.contains(last(word));
+        let parts = parts(word);
         let folder = parts.iter().rev().nth(1).copied().unwrap_or("/");
         if named && (folder == "bin" || folder.starts_with('/')) {
             return true;
@@ -886,11 +905,16 @@ fn option<'a>(word: &'a str, options: &Options) -> Does<'a> {
         return does(flag, value).unwrap_or(Does::Nothing);
     }
     let letters = word.strip_prefix('-').unwrap_or_default();
-    for (at, letter) in letters.char_indices() {
+    let mut all = letters.char_indices();
+    while let Some((at, letter)) = all.next() {
         let flag = format!("-{letter}");
         let value = &letters[at + letter.len_utf8()..];
         if let Some(does) = does(&flag, (!value.is_empty()).then_some(value)) {
             return does;
+        }
+        if options.letter.contains(&flag) {
+            all.next();
+            continue;
         }
         if options.joined.contains(&flag) || !letter.is_ascii_alphanumeric() {
             break;

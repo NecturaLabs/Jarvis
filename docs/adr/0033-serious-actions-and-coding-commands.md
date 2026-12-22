@@ -349,7 +349,12 @@ own help, tried one by one, except those of PHP and Deno, which are from their d
 A shell's options are read the same way: each `o` or `O` among joined letters takes a word of its own, so the script of
 `bash -euo pipefail .venv/bin/jarvisctl forget` is found, and the command of `-c` is the first word that is no option, so
 `bash -ceuo pipefail 'sudo reboot'` is judged by its command. The word right after a `-c` is still judged too, wherever it
-stands, and so is that after fish's `-C`, `--command` and `--init-command`.
+stands, and so is that after fish's `-C`, `--command` and `--init-command`. Letters after a `+` count as those after a
+`-`: bash runs the command of `+c`, and reads its input for `+s`.
+
+`node`, `bun` and `deno` also run what an address names, and one that starts with `data:` is the code itself (`node
+--import='data:text/javascript,…'`, `bun 'data:…'`). Such an address counts wherever it stands. Jarvis's own file
+(`jarvis_host/cli/__main__.py`, or its folder) is its command also where a package runner starts it (`uv run`).
 
 Not covered: `find … -exec sh {} …`, where only `find` knows which file the shell runs, and a build tool that runs a
 program from its source, such as `cargo run -p jarvis-ctl -- command …`.
