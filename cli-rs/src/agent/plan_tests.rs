@@ -202,6 +202,141 @@ fn only_new_successful_work_replenishes_five_reminders() {
 }
 
 #[test]
+fn changed_code_is_sent_back_once_until_a_linter_passes() {
+    let write = |path: &str| ("write_file", json!({"path":path}), json!({"ok":true}));
+    let run = |command: &str, exit: i64| {
+        (
+            "run_command",
+            json!({"command":command}),
+            json!({"ok":exit == 0,"started":true,"exit_code":exit}),
+        )
+    };
+    for (steps, asked) in [
+        (vec![write("src/main.ts")], true),
+        (vec![write("src/main.ts"), run("bun run build", 0)], true),
+        (vec![write("src/main.ts"), run("bun run lint", 1)], true),
+        (vec![run("bun run lint", 0), write("app.py")], true),
+        (vec![write("src/main.ts"), run("bun run lint", 0)], false),
+        (
+            vec![write("app.py"), run("uvx ruff check app.py", 0)],
+            false,
+        ),
+        (vec![write("a.ts"), run("bash .lint/check.sh", 3)], false),
+        (vec![write("notes.md")], false),
+        // Installing or reading a linter is not running it, and a pipe hides how it ended.
+        (
+            vec![write("a.ts"), run("bun add -d @biomejs/biome", 0)],
+            true,
+        ),
+        (
+            vec![
+                write("a.ts"),
+                run("python3 lint-standards/lint.py install typescript", 0),
+            ],
+            true,
+        ),
+        (vec![write("a.ts"), run("cat .lint/biome.jsonc", 0)], true),
+        (
+            vec![write("a.ts"), run("bun run lint 2>&1 | tail -20", 0)],
+            true,
+        ),
+        (vec![write("a.ts"), run("bun run lint || true", 0)], true),
+        (
+            vec![write("a.ts"), run("bun install && bun run lint", 0)],
+            false,
+        ),
+    ] {
+        let mut turn = Turn::default();
+        for (name, args, result) in &steps {
+            turn.note_lint(name, args, result);
+        }
+        let mut messages = vec![];
+        assert_eq!(
+            turn.carry_on("Done", None, false, &mut messages),
+            asked,
+            "{steps:?}"
+        );
+        if asked {
+            let note = messages[1]["content"].as_str().unwrap();
+            assert!(note.contains("no linter has passed"), "{note}");
+            assert!(!note.contains("Open tasks"), "{note}");
+        }
+        // With nothing new done since, the answer stands.
+        assert!(!turn.carry_on("Done", None, false, &mut messages));
+    }
+}
+
+#[test]
+fn failing_lint_comes_back_while_work_continues_and_stops_after_three() {
+    let mut turn = Turn::default();
+    let (args, ok) = (json!({"path":"main.rs"}), json!({"ok":true}));
+    turn.note_lint("write_file", &args, &ok);
+    for _ in 0..3 {
+        assert!(turn.carry_on("Done", None, false, &mut vec![]));
+        assert!(!turn.carry_on("Done", None, false, &mut vec![]));
+        turn.note_lint(
+            "run_command",
+            &json!({"command":"cargo clippy"}),
+            &json!({"ok":false,"started":true,"exit_code":101}),
+        );
+    }
+    assert!(!turn.carry_on("Done", None, false, &mut vec![]));
+}
+
+#[test]
+fn larger_code_work_is_audited_once_after_its_tasks() {
+    let ok = json!({"ok":true});
+    let mut turn = Turn::default();
+    for path in ["a.md", "b.md", "c.md", "a.py", "b.py"] {
+        turn.note_lint("write_file", &json!({"path":path}), &ok);
+    }
+    let passed = json!({"ok":true,"started":true,"exit_code":0});
+    turn.note_lint("run_command", &json!({"command":"ruff check"}), &passed);
+    assert!(
+        !turn.carry_on("Done", None, false, &mut vec![]),
+        "two files"
+    );
+
+    let mut ui = Events::default();
+    let row = |status: &str| json!({"content":"Build it","status":status});
+    replace(
+        &mut turn,
+        &mut ui,
+        json!([row("completed"), row("in_progress")]),
+    );
+    let mut messages = vec![];
+    assert!(turn.carry_on("Done", None, false, &mut messages));
+    let note = messages[1]["content"].as_str().unwrap();
+    assert!(
+        note.contains("Open tasks") && !note.contains("Audit"),
+        "{note}"
+    );
+    replace(
+        &mut turn,
+        &mut ui,
+        json!([row("completed"), row("completed")]),
+    );
+    assert!(turn.carry_on("Done", None, false, &mut messages));
+    let note = messages[3]["content"].as_str().unwrap();
+    assert!(note.contains("Audit your work"), "{note}");
+    assert!(!turn.carry_on("Done", None, false, &mut messages));
+}
+
+#[test]
+fn a_question_with_choices_reaches_the_user_without_a_reminder() {
+    let mut turn = Turn {
+        pending: 1,
+        ..Default::default()
+    };
+    turn.note_lint("write_file", &json!({"path":"a.ts"}), &json!({"ok":true}));
+    let ask = "The board works.\n\nWhich style?\n1. Neon, easiest to read (Recommended)\n2. Paper\n3. Wood";
+    for id in [Some("reply-id"), None] {
+        assert!(!turn.carry_on(ask, id, false, &mut vec![]));
+    }
+    assert!(turn.carry_on("Which style?", None, false, &mut vec![]));
+}
+
+#[test]
 fn plan_cannot_override_a_terminal_stop() {
     let mut turn = Turn {
         pending: 1,
@@ -276,6 +411,8 @@ fn direct_guides_require_both_permissions_and_project_access_in_every_mode() {
                 for id in [
                     "project_repair",
                     "frontend_design",
+                    "project_setup",
+                    "testing",
                     "game_design",
                     "rendered_ui",
                     "security_guidance",

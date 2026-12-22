@@ -568,7 +568,7 @@ impl Local {
         if before.as_ref().is_some_and(|(_, i)| i.mode & 0o222 == 0) {
             return Err(Error::invalid("File is read-only."));
         }
-        let after = match (old, mode) {
+        let mut after = match (old, mode) {
             (None, "create" | "write") => content.to_owned(),
             (None, _) => return Err(Error::invalid("Read an existing file first.")),
             (Some(_), "create") => {
@@ -631,6 +631,14 @@ impl Local {
                 ));
             }
         };
+        // The model's tool calls lose the last line break. Text files end with one unless this file never did.
+        if mode != "restore"
+            && after.contains('\n')
+            && !after.ends_with('\n')
+            && old.is_none_or(|s| s.ends_with('\n'))
+        {
+            after.push('\n');
+        }
         if after.len() > LIMIT || after.contains('\0') {
             return Err(Error::invalid(
                 "Choose UTF-8 text within the 256 KiB write limit.",

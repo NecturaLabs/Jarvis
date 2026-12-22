@@ -26,7 +26,9 @@ before substituting a redraw or searching for a replacement.
 
 Use the conversation and attachments first. When materially different interpretations
 remain, present a selection UI in Web and the CLI. Group related questions together.
-When the request is clear, proceed without a question.
+When the request is clear, proceed without a question. If such a decision comes up during
+the work, the CLI finishes what does not depend on it and then asks. The menu also opens when a
+short report comes before the question. The recommended choice says why in a few words.
 
 For example, if the user wants a GIF but has supplied no subject or source, ask
 “What would you like to turn into a GIF?”

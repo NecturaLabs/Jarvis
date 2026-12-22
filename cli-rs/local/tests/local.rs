@@ -657,6 +657,31 @@ fn created_file_continuations_are_bound_to_this_turn_and_current_bytes() {
 }
 
 #[test]
+fn written_text_ends_with_a_line_break_unless_the_file_never_did() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let mut put = |args: Value| {
+        assert_eq!(
+            call(&mut l, "write_file", args.clone())["ok"],
+            true,
+            "{args}"
+        );
+    };
+    put(json!({"path":"new","content":"one\ntwo"}));
+    put(json!({"path":"new","mode":"append","content":"three\nfour"}));
+    put(json!({"path":"new","mode":"edit","find":"four\n","content":"five"}));
+    put(json!({"path":"word","content":"one"}));
+    let read = |name: &str| fs::read_to_string(f.root.join(name)).unwrap();
+    assert_eq!(read("new"), "one\ntwo\nthree\nfive\n");
+    assert_eq!(read("word"), "one");
+    fs::write(f.root.join("bare"), "a\nb").unwrap();
+    call(&mut l, "read_file", json!({"path":"bare"}));
+    let edit = json!({"path":"bare","mode":"edit","find":"a","content":"c"});
+    assert_eq!(call(&mut l, "write_file", edit)["ok"], true);
+    assert_eq!(read("bare"), "c\nb");
+}
+
+#[test]
 fn replacement_checks_literal_markup_and_unique_passages() {
     let f = Fixture::new();
     let mut l = f.local("yolo", false);

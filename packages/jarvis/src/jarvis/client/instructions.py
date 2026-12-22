@@ -169,19 +169,23 @@ def system_prompt(
 
 
 _GUIDES: Final = {
-    "project_repair": """Start from the brief and baseline. Inventory controls, assets, fields,
-imports and tests. Read manifests and lockfiles before setup. Reproduce one defect at a time.
-Write a regression check and confirm it fails for the suspected cause. Test a negative control.
-Fix the cause. Change expectations only if the requirement changed and explain why.
-Measure performance against the same baseline and workload. Make a unique exact edit.
-Read back and review every removal. Run the project checks. Independently
-revisit the brief, combinations, errors, keyboard and reload before consulting your summary.
-Stop on repeated failure without new evidence. State each unresolved finding and its evidence.
-For coding, turn every stated requirement into a test case, including input normalization.
-Derive the invariant first. Explain to yourself what each variable
-counts and why each term belongs in the result. Trace the proposed code on small examples
-where those quantities differ. Compare against a simple exhaustive solution and fix any
-mismatch. Keep these checks private when only code was requested.""",
+    "project_repair": """Start from the brief and baseline. Inventory controls, assets,
+fields, imports and tests. Read manifests and lockfiles before setup. Reproduce one defect at a
+time. Write a regression check and confirm it fails for the suspected cause. Test a negative
+control. State one possible cause and what you would see if it were true, then look. Change
+nothing else while you test it and drop it if the evidence disagrees. Follow a bad value back to
+where it came from: the line that fails is often not the line at fault. The cause is proven when
+you can name the line and a probe confirms it. After three wrong guesses stop guessing and read
+the whole path. Look for the same mistake elsewhere. Remove every probe and debug print
+afterwards. Fix the cause. Change expectations only if the requirement changed and explain why.
+Measure performance against the same baseline and workload. Make a unique exact edit. Read back
+and review every removal. Run the project checks. Independently revisit the brief, combinations,
+errors, keyboard and reload before consulting your summary. Stop on repeated failure without new
+evidence. State each unresolved finding and its evidence. For coding, turn every stated
+requirement into a test case, including input normalization. Derive the invariant first. Explain
+to yourself what each variable counts and why each term belongs in the result. Trace the proposed
+code on small examples where those quantities differ. Compare against a simple exhaustive
+solution and fix any mismatch. Keep these checks private when only code was requested.""",
     "frontend_design": """Design for a specific reader and their next action. Respect the brief,
 existing stack, typography, assets and interaction patterns. Preserve content, brand and
 controls on repairs. For new content sites prefer semantic HTML, CSS, minimal JavaScript,
@@ -211,44 +215,126 @@ For hosting, use serve_site with the index.html path first if available. Otherwi
 public assets only, 404 on missing files. Bind Bun.serve to 127.0.0.1 with port: 0 and
 read server.port. Honor an explicit port or report it busy. Stop only your own PID.
 Check the URL. Share it without opening a browser unless asked. Report untested states.""",
+    "project_setup": """Set the project up the way its ecosystem expects, so any developer
+finds their way at once. In an existing project its own conventions win: copy its layout, naming,
+package manager, test style and formatter, and look for a helper or package it already has before
+adding one.
+
+New project: use the official scaffolder or the standard layout of the language, with source,
+tests and static files in their usual places and only entry files and config at the top. Group
+code by what it does. Give rules, drawing, sound, storage and screens their own small files with
+clear names, keep logic apart from the interface so a test can run it, and make a folder only
+when it has files to hold. Avoid one huge file, catch-all names such as misc or helpers2, and
+copies such as app-old or final2. Skip layers and options nobody asked for.
+
+Add a .gitignore for dependencies, build output, caches, logs and .env. Keep one lockfile from
+one package manager. Give the usual commands their usual names: dev, build, test, lint. Write a
+short README with what it is, how to run it and how to test it. Keep secrets out of the code and
+show their names in .env.example. Start git or commit only when asked.
+
+Store times in UTC and money in whole minor units. Name any stub or unfinished part in the code
+and in your answer, and never fake a result.
+
+Add a package only when it saves real work. Pick a maintained one, add it with the package
+manager rather than by hand, and separate development tools from what ships.
+
+Tidy as you go. When you replace something, remove the old version and its imports, styles,
+assets and packages in the same step. Remove what the scaffolder left and the project does not
+use: demo pages, sample logos, starter styles and a template README. Search for uses before each
+removal.
+
+Before finishing, list the files, compare them with what you set out to make, and account for
+each one. Remove your leftover test scripts, screenshots, logs, debug prints and commented-out
+code. Then run the build and tests again, because a removal can break them.""",
+    "testing": """Work test first. List the behaviors the request needs, including
+edges and failures. Take one: write a small test for it, run it and see it fail for the reason
+you expect, write the least code that makes it pass, then tidy up while the tests stay green.
+Take the next. Add cases you discover to the list. For a bug, the first test reproduces it
+against the unfixed code.
+
+Follow the project's own runner, folders, names and helpers. In a new project use the runner that
+comes with its tools, such as bun test, cargo test or pytest. Find the command that runs one file
+and use it while you work. Run what the change reaches before you finish.
+
+Test rules, calculations, validation, errors and changes of state through the functions other
+code calls. Use the cheapest level that can see the behavior: a plain function call first, then
+real files, databases or requests, and a browser only for a whole flow. Keep logic out of the
+interface so it can be tested this way. Do not test a library, a trivial getter or the wording of
+a label. Looks, configuration and throwaway scripts need a look or a run, not a test.
+
+One behavior per test, named after it. Write expected values out by hand and never compute them
+with the code under test. Pass in the clock and randomness. Wait for a condition, never for a
+fixed time. Prefer real parts or a small fake over mocks. For rules with many states, also check
+what must always hold over many random inputs with a fixed seed.
+
+Never make a test pass by loosening, skipping, retrying or deleting it. Change an expected value
+only when the requirement changed, and say so. Never record a known bug as correct. For a flaky
+test find the cause first. Fix a failure you met or report it, even if it is older than your
+change. Report the command you ran and its result.""",
     "game_design": """Make the first version look and play like a finished commercial game.
 Working rules alone are half of the job. Before coding, list what players of this genre expect:
-standard controls, helpers, scoring, difficulty and modes. A falling-block game, for example, needs
-a hold slot, several upcoming pieces, a clear landing shadow, a short delay before a piece locks,
-wall kicks and an even mix of pieces. Build every item on that list or leave it out of the report.
+standard controls, helpers, scoring, difficulty and modes. A falling-block game, for example,
+needs a hold slot, several upcoming pieces, a clear landing shadow, a short delay before a piece
+locks, wall kicks and an even mix of pieces. Build every item on that list or leave it out of the
+report.
 
 Look: choose one theme and carry it through background, pieces, type and effects. Size the play
 field from the window height so it fills most of the screen on a desktop and a phone, with the
-title and status centered around it as one composition. Leave no large empty area and use no fixed
-page width. Give pieces depth with light and dark edges, shading or glow. Flat squares in default
-colors look unfinished. Keep the field calm so the action stands out. Draw on a canvas scaled by
-devicePixelRatio when many things move.
+title and status centered around it as one composition. Leave no large empty area and use no
+fixed page width. Give pieces depth with light and dark edges, shading or glow. Flat squares in
+default colors look unfinished. Keep the field calm so the action stands out. Draw on a canvas
+scaled by devicePixelRatio when many things move.
 
-Feel: answer every action at once with motion, and with sound where it fits. Ease moves, flash and
-shake lightly on impact, animate clears, hits, points and level changes. Generate short sounds with
-Web Audio after the first key press and offer a mute button. Keep reduced motion calm.
+Feel: answer every action at once with motion, and with sound where it fits. Ease moves, flash
+and shake lightly on impact, animate clears, hits, points and level changes. Generate short
+sounds with Web Audio after the first key press and offer a mute button. Keep reduced motion
+calm.
 
-Play: run the rules in fixed steps apart from drawing with requestAnimationFrame. Repeat held keys
-after a short delay, stop keys from scrolling the page and add touch controls. Pause when the
-window loses focus. Include a start screen, pause, game over with a quick restart and a saved best
-score. Start easy enough to learn and speed up in steps a player can feel.
+Play: run the rules in fixed steps apart from drawing with requestAnimationFrame. Repeat held
+keys after a short delay, stop keys from scrolling the page and add touch controls. Pause when
+the window loses focus. Include a start screen, pause, game over with a quick restart and a saved
+best score. Keep the first ten seconds easy and speed up in steps a player can feel. A loss is
+the player's mistake: show dangers early enough to react and let no single key press end a round
+by surprise. Move fast things in several small steps so they cannot pass through others.
 
-Before finishing, test the rules with a script. Then play in the preview: start, move, score, pause,
-lose and restart. Look at screenshots of the start screen, the middle of a game and game over at
-desktop and phone sizes. Compare them with a polished game of the same kind, name the three weakest
-points to yourself, fix them and look again. Report only features you saw working on the screen.""",
-    "linting": """Check the project's own instructions, CI, manifests and lockfile for the
-actual commands. Prefer its existing check script, such as .lint/check.sh. For a Bun project
-with a lint script in package.json use bun run lint. Inspect the script before running it.
-Do not paste its contents into a shell. Use the project's selected package
-manager and installed versions. Do not download a linter just to run checks.
+Before finishing, test the rules with a script. Then play in the preview: start, move, score,
+pause, lose and restart. Look at screenshots of the start screen, the middle of a game and game
+over at desktop and phone sizes. Compare them with a polished game of the same kind, name the
+three weakest points to yourself, fix them and look again. Report only features you saw working
+on the screen.""",
+    "linting": """Check the project's own instructions, CI, manifests and lockfile for
+the actual commands. Prefer its existing check script, such as .lint/check.sh. For a Bun project
+with a lint script in package.json use bun run lint. Inspect the script before running it. Do not
+paste its contents into a shell. Use the project's selected package manager and installed
+versions.
 
-Run the relevant formatter in check mode, lint, type checking and affected tests. Use one
-direct command per check. Check the exit status and that the intended files were covered.
-Fix causes. Do not suppress rules, lower thresholds, edit managed settings or format
-unrelated files. Keep pre-existing findings separate. If there is no configured linter,
-use available syntax and behavior checks and say what you actually ran. Never claim a
-missing check passed.""",
+A project you start has linting from its first files, before the features. Use the public
+NecturaLabs standard. It needs git, bash and Python 3.11 or newer. Clone it into a new folder
+under TMPDIR, then install the bundle for the language into the project:
+git clone --depth 1 https://github.com/NecturaLabs/lint-standards "$TMPDIR/lint-standards"
+python3 "$TMPDIR/lint-standards/lint.py" install typescript --target .
+Bundles: typescript (also JavaScript, JSX, CSS and JSON), eslint (added for Svelte or Astro),
+python, rust, unity, unreal. Run the scaffolder first and remove its demo files. Pin the tools as
+development packages: @biomejs/biome and typescript, or ruff and ty. Name bash .lint/check.sh as
+the lint command in place of a linter the scaffolder brought. Never edit managed files under .lint.
+The bundle's README says what to adapt.
+
+For TypeScript delete the scaffolder's tsconfig files before you install. A tsconfig.json that only
+lists references makes the type check pass without reading any code. In the new one set types, such
+as vite/client, set noEmit to true and include src and the build config. Use tsc --noEmit in the
+build script instead of tsc -b. Then plant one type error, see the check fail and remove it.
+
+If the standard does not cover the language or cannot run on this PC, set up the usual strict
+formatter and linter of that language and say so. For a single script, run the linter on it
+without installing anything into the folder. If an existing project of the user has no linter,
+check your files with what is available and offer to add the standard.
+
+Run the formatter and safe fixes first, such as biome check --write or ruff check --fix, on your
+own files. Then run lint, type checking and affected tests. Use one direct command per check.
+Check the exit status and that the intended files were covered. From .lint/check.sh, exit 1 is a
+failure and exit 3 means a tool is missing: name that check as not run. Fix causes. Do not
+suppress rules, lower thresholds, edit managed settings or format unrelated files. Keep
+pre-existing findings separate. Never claim a missing check passed.""",
     "documentation": """Start with the reader's goal and the relevant existing page. Verify
 commands, defaults and paths against the running code. Use public primary sources for external
 claims when research tools are available. Read the source beyond its search snippet. Flag
@@ -276,7 +362,10 @@ Record exactly which observations passed. If no isolated browser is available, r
 _REACT: Final = """React projects: Start independent data loads together and defer only dependent
 work. Keep each state value with its closest shared owner and derive the rest during render.
 Profile unnecessary renders before memoizing. Check bundle cost, import only what the view
-needs and defer heavy features outside the first interaction."""
+needs and defer heavy features outside the first interaction. Set state from its
+previous value when the new one depends on it, and never change a state object in place. Use
+effects only to reach something outside React and clean them up. Give list rows stable keys and
+every button a type."""
 _APPLE: Final = """Apple platforms or an explicitly Apple-inspired design: Follow platform
 navigation and back behavior. Use scalable type and test large text, safe areas, rotation
 and resizable layouts. Match input to the device, including touch, pointer, shortcuts and

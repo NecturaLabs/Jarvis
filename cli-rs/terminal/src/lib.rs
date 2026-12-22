@@ -753,6 +753,10 @@ fn tinted(row: &Row, tint: &text::Tint, palette: Palette) -> Vec<(text::Span, &'
 }
 
 /// Wrap reports in terminal cells, keeping continuations under their values.
+/// Whether the interface turns this reply into a selection menu.
+pub fn asks(reply: &str) -> bool {
+    menu::Picker::clarification(reply).is_some()
+}
 pub fn command_output(text: &str, width: usize) -> String {
     let mut lines = Vec::new();
     for line in text.lines() {

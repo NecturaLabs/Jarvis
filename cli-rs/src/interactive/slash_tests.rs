@@ -559,6 +559,23 @@ fn system_prompt_includes_clock_format_cleanup_and_inline_script_guidance() -> R
 }
 
 #[test]
+fn system_prompt_limits_cleanup_to_what_this_chat_made() -> Result<()> {
+    let mut chat = Chat::new()?;
+    let prompt = chat.rt.system_prompt_for_test();
+    for rule in [
+        "Remove only what you know you made here, by exact name",
+        "Deleting the user's own files needs their request",
+        "Never clean with a wildcard, git clean, git reset --hard",
+        "project_setup: start a new project",
+    ] {
+        assert!(prompt.contains(rule), "{rule}");
+    }
+    chat.rt.mode = "read_only".into();
+    assert!(!chat.rt.system_prompt_for_test().contains("by exact name"));
+    Ok(())
+}
+
+#[test]
 fn system_prompt_places_work_in_the_open_folder() -> Result<()> {
     let prompt = Chat::new()?.rt.system_prompt_for_test();
     assert!(prompt.contains("already start in the open project folder"));

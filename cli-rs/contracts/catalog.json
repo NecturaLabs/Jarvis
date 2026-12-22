@@ -127,6 +127,8 @@
                 "enum": [
                   "project_repair",
                   "frontend_design",
+                  "project_setup",
+                  "testing",
                   "game_design",
                   "linting",
                   "documentation",

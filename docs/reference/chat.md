@@ -268,11 +268,18 @@ and its instructions. The remaining optional groups still use `use_tools`.
 A guide can inform a read-only plan even if a command or preview it describes
 is unavailable. Reading a guide grants no access to those tools.
 
-Jarvis can combine guides for repairs, design, games, rendered UI checks, linting,
+Jarvis can combine guides for repairs, design, games, project setup, testing, rendered UI checks, linting,
 documentation and security. A repair to an upload handler calls for both
 `project_repair` and `security_guidance`. Editing a file alone does not imply
 a change to file handling. The client checks each call independently.
 Reading a guide supplies instructions and cannot prove a change happened.
+
+In every task that may change files, Jarvis is told to remove the scratch files, unused
+scaffolding and packages it added, and to stop the servers it started that you no longer need.
+It is told to delete only what it made in this chat, by exact name, and to mention anything
+else that looks left over. These are instructions to the model. The client enforces them
+only through the permission mode: in Ask mode you approve each command first.
+
 If the conversation loses or shortens a guide page, the client allows one
 reread of that page. File writes and other actions keep their duplicate checks.
 
@@ -285,13 +292,24 @@ revision.
 The linting guide starts with the project's
 own scripts and installed tools for formatting, linting, type checking and tests.
 Jarvis checks package scripts for risks and runs them by name using the project's
-package manager.
+package manager. A project Jarvis starts gets the public
+[NecturaLabs lint standard](https://github.com/NecturaLabs/lint-standards), downloaded with git,
+or the usual strict tools of its language where the standard does not apply. In an existing
+project without a linter Jarvis offers to add one.
+
+Jarvis is told to write a failing test before new behavior and before a bug fix. Two reminders
+back this up. If code changed and no linter has passed on it since, Jarvis is sent back
+before it answers, up to three times while it keeps working on the findings. After a task with a
+list or with three or more code files, it audits its own result once against your request.
+The reminders ask the model for the work and do not prove that it was done well.
+
 Frontend design includes React and Apple guidance for
 matching targets. These short guides ship with the client. An untrusted editor
 session has no project guides, local files, commands or previews, even with `--yolo`.
 
 Use the optional `path` in `search_files` to limit results to a file or folder.
 
+A text file of several lines ends with a line break, unless the file had none before.
 A write creates a file by default. Jarvis sends a file of up to about 12,000
 characters in one call and appends the rest of a longer one. For a
 larger complete call, the CLI splits the text at line or UTF-8 boundaries and

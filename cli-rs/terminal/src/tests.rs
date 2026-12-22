@@ -3096,8 +3096,22 @@ fn grouped_clarification_preserves_order_and_waits_for_the_last_answer() {
         menu::Picker::clarification("Which motion?\n\n1. Nod (Recommended)\n2. Wave\n3. Blink")
             .is_some()
     );
+    // A question can follow a report. The report stays in the chat.
+    for report in [
+        "The board works.\n\nThe sound is open. Is it loud?\n\n",
+        "The board works:\n",
+        "- Board done\n- Score done\n\n",
+    ] {
+        let reply =
+            format!("{report}Which sound?\n1. Soft clicks (Recommended)\n2. Chimes\n3. None");
+        let picker = menu::Picker::clarification(&reply).expect(&reply);
+        assert_eq!(picker.title, "Which sound?");
+        assert!(crate::asks(&reply));
+    }
     for text in [
         "No question",
+        "Three steps.\n\n1. Open it\n2. Play\n3. Stop",
+        "Which one?\n1. One (Recommended)\n2. Two\n3. Three\n\nTell me and I will start.",
         "Which?\n1. One (Recommended)\n2. Two",
         "/clear?\n1. One (Recommended)\n2. Two\n3. Three",
     ] {

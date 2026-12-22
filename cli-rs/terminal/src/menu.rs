@@ -150,13 +150,33 @@ impl Picker {
         }
     }
 
+    /// The questions that end a reply. What comes before them, such as a report, stays in the chat.
     pub fn clarification(text: &str) -> Option<Self> {
-        let mut group = Questions::default();
-        let normalized = text
+        let text = text
             .trim()
             .replace("\r\n", "\n")
             .replace("?\n\n1. ", "?\n1. ");
-        for block in normalized.split("\n\n") {
+        let mut lines = text.lines().peekable();
+        let mut spaced = String::new();
+        while let Some(line) = lines.next() {
+            if line.trim().ends_with('?') && lines.peek().is_some_and(|l| l.starts_with("1. ")) {
+                spaced.push('\n');
+            }
+            spaced.push_str(line);
+            spaced.push('\n');
+        }
+        let blocks: Vec<_> = spaced
+            .split("\n\n")
+            .map(str::trim)
+            .filter(|block| !block.is_empty())
+            .collect();
+        let start = blocks.iter().position(|b| b.contains(" (Recommended)"))?;
+        Self::questions(&blocks[start..])
+    }
+
+    fn questions(blocks: &[&str]) -> Option<Self> {
+        let mut group = Questions::default();
+        for block in blocks {
             let mut lines = block.lines().map(str::trim);
             let title = lines.next()?;
             if !title.ends_with('?') || title.starts_with(['/', '!']) || group.pending.len() >= 5 {

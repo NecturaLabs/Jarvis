@@ -251,7 +251,8 @@ def _available_tools(
         capabilities.append(
             "For new UI or redesigns, first call "
             "use_tools with guides and read_guide frontend_design. Use project_repair for "
-            "repairs, game_design for games, rendered_ui for browser checks and "
+            "repairs, project_setup to start or tidy a project, testing for tests, "
+            "game_design for games, rendered_ui for browser checks and "
             "documentation for guides. "
             "Before lint checks load the linting guide."
         )

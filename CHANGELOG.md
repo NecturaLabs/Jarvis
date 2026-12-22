@@ -20,6 +20,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `!` in the CLI's message box turns on a visible shell mode. Jarvis comments on the command's output and
   can use it in later requests. A command sent while Jarvis works runs after the reply.
 - The CLI has a guide for building games, covering their look, feel, controls and what to check by playing.
+- The CLI has guides for setting up projects and for testing. It works test first, follows the project's own
+  conventions, and removes the scratch files, unused scaffolding and packages it added. It is told to leave
+  files it did not make and to mention them.
+- The CLI lints the code it writes. A project it starts gets the public NecturaLabs lint standard. Changed code
+  that has not passed a linter goes back to Jarvis before it answers, and larger work gets one self-audit.
+- A question at the end of a CLI report opens the selection menu. Before, the whole reply had to be the question.
+  Jarvis asks this way when a decision comes up during the work, and says why it recommends the first choice.
 - The CLI answers the time from the computer's clock and the weather from Open-Meteo, without a web search.
 - A CLI web search can open its top three results in the same step, as Web does. Before, each page took a step
   of its own.
@@ -1094,6 +1101,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A page check in the CLI preview lists at most 12 controls of one kind in a row. A game board with 200 cells took
   a twelfth of the context window at every key press.
 - The CLI refused its own game guide.
+- Files the CLI writes end with a line break. The last one was lost in every file.
 - The CLI no longer saves a note for every folder when you asked for this session only.
 - CLI edits show the lines that really changed, on a backdrop like Claude Code's. A small edit was shown as
   the whole block removed and added again.

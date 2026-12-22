@@ -56,6 +56,8 @@ pub fn guide(id: &str) -> Option<&'static str> {
                 .1
         }
         "frontend_design" => include_str!("../guides/frontend_design.md"),
+        "project_setup" => include_str!("../guides/project_setup.md"),
+        "testing" => include_str!("../guides/testing.md"),
         "game_design" => include_str!("../guides/game_design.md"),
         "linting" => include_str!("../guides/linting.md"),
         "documentation" => include_str!("../guides/documentation.md"),
