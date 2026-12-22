@@ -6,7 +6,7 @@ second machine with a graphics card, it can do the transcribing: Jarvis sends it
 words back. Once you name it, only that machine turns speech into text: this PC does not do it instead when the
 machine is off ([ADR 0057](adr/0057-speech-server.md)).
 
-It serves everything Jarvis transcribes: spoken requests, PC audio, the web chat's microphone and the sound of
+It serves everything Jarvis transcribes: spoken requests, the web chat's microphone and the sound of
 videos. The wake word, the voice and the model stay on this PC.
 
 ## What you need

@@ -1272,6 +1272,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   changes nothing.
 - Gone with the listener: its recorders, its own wake word, the names it called a caller by and the
   recordings of PC audio in the voice library. Recordings an earlier release made there are still read.
+- Jarvis can no longer listen to the PC's sound for you (`pc_audio_listen`), and callers can no longer be given your
+  tools. The settings `audio.listen_to_pc`, `audio.pc_audio_apps`, `audio.pc_audio_name`, `audio.pc_audio_recall_s` and
+  `spotify.playlist_changes_by_others` are not read any more. A config file that has them still loads, and the log says to remove them.
 - `jarvisctl uninstall` has no `--remove-config`, `--remove-data` and `--remove-models` any more. It never deletes your
   settings, memory, transcripts, recordings, keys, models or voices, and says at the end where they are. With one of the
   old options it stops, exits 2 and removes nothing. `--remove-models` could delete model files of your own that lay in

@@ -153,7 +153,6 @@ def test_only_amounts_are_clamped_in_the_tools_jarvis_offers() -> None:
     assert clamped == {
         ("find_processes", "count"),
         ("image_search", "count"),
-        ("pc_audio_listen", "seconds"),
         ("pc_volume", "delta"),
         ("pc_volume", "percent"),
         ("pc_watch", "every_s"),

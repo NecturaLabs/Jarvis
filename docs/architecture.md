@@ -49,11 +49,11 @@ See [Voice and audio](reference/voice-and-audio.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `voice/`: `loop.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `pc.py`, `due.py`, `screens.py` | `VoiceLoop` in layers: states, steering, acks, PC audio, due jobs, screen watch | Decide what an operation may do; touch a device directly. |
-| `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `apps.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py`; `audioerror.py` | Mic, app capture, wake words, VAD, denoising, speech-to-text, speaker. | Edit Voxtype's config or drive its daemon. |
+| `voice/`: `loop.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `due.py`, `screens.py` | `VoiceLoop` in layers: states, steering, acks, due jobs, screen watch | Decide what an operation may do; touch a device directly. |
+| `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py`; `audioerror.py` | Mic, wake words, VAD, denoising, speech-to-text, speaker. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | Whether a microphone request is PC audio the speakers played; its last 10 s in RAM (#86). | Write or transcribe audio. |
-| `wakeclips.py`, `voicelibrary.py` | If set: wake clips (ADR 0038), requests (ADR 0044). | Hold up the voice loop; clip PC audio. |
+| `wakeclips.py`, `voicelibrary.py` | If set: wake clips (ADR 0038), requests (ADR 0044). | Hold up the voice loop. |
 | `espeak.py` | espeak-ng: phonemes for Kokoro, how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `speakable.py`, `vendor/renikud_onnx.py`, `pcm.py` | Synthesis, voice EQ, sayable words. | Play audio; download. |
 | `speechproc/`: `server.py`, `client.py`, `wire.py`, `engine.py`, `bank.py`, `turns.py`, `dictation.py`, `base.py`, `backend.py`, `remote.py` | The speech models, in place or in `jarvisctl speech` ([0069](adr/0069-one-speech-process.md)). | Log words; answer another user. |
@@ -220,7 +220,6 @@ See [PC operations](reference/pc-tools.md).
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
 | `pc/stats.py` | `pc_stats`: what is near its limit, then specs. | Start a program. |
 | `pc/volume.py` | `pc_volume`: the default output's volume. | Change one program's volume. |
-| `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
 | `pc/media.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
 | `pc/regexwork.py`, `pc/regexcost.py` | `search_files`' expressions: matched in a child by a deadline, or refused. | Read a file. |
 
@@ -236,7 +235,7 @@ See [Support, threads and state](reference/support-and-state.md).
 | `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `engine_shut.py`, `toolhost.py` | Rust, ADR 0073 | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Gateway, sites | [Testers](testers.md) |
-| `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
+| `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvisctl profile`. | Switch for anyone but the owner. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
 | `redact.py`, `archivezip.py` | Secrets masked in the audit log; its export. | Mask what the model reads. |

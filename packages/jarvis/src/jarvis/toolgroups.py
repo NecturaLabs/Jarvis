@@ -68,7 +68,6 @@ CORE = ToolGroup(
         "think_harder",
         "switch_model",
         "read_skill",
-        "pc_audio_authority",
         USE_TOOLS,
     ),
 )
@@ -99,11 +98,10 @@ GROUPS = (
     ToolGroup(
         "sound",
         "The PC's own sound, not Spotify's",
-        ("pc_volume", "pc_media", "pc_audio_listen", "set_voice", "sing", "voice_record"),
+        ("pc_volume", "pc_media", "set_voice", "sing", "voice_record"),
         (
             ("its volume", ("pc_volume",)),
             ("play and pause in other media players", ("pc_media",)),
-            ("hearing what the PC plays", ("pc_audio_listen",)),
             ("changing Jarvis's voice", ("set_voice",)),
             ("recording what Jarvis says", ("voice_record",)),
             ("singing", ("sing",)),

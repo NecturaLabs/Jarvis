@@ -348,11 +348,6 @@ The loop's state stays as it was while the watcher listens.
 The watcher reads the microphone from one frame after the work starts (`_watch_work`) until
 `_end_speaking` sets its `done` event and joins it; the loop reads the microphone only outside that
 span, so no frame is read by two threads (`CheckingMic` in `tests/test_voice.py` fails on a concurrent read).
-The voice service owns `PcAudioAuthority`, the grant the owner can enable by microphone
-([ADR 0031](../adr/0031-pc-audio-authority.md)). The grant is saved privately for the
-configured sources and only applies to requests heard after it started. The request keeps its
-PC-audio origin.
-
 A stretch of speech that ends without an interruption logs the closest score heard from
 `NEAR_MISS` (0.2) up. A request the agent answers with no words, or one where the owner asked for quiet
 (`stay_quiet`, which the agent passes on through `Hooks.quiet` even when words were heard first; it also hushes what was queued, unless a song was queued in the request, which then plays in full), opens no

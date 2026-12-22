@@ -446,7 +446,7 @@ def facts(  # ruff: ignore[too-many-parameters] - report context is keyword-only
         (
             f"Wake word: {wake}; a follow-up within {_seconds(audio.follow_up_s)} needs no wake"
             f" word; speaking over Jarvis {_yes(audio.barge_in)}; listening at the lock screen"
-            f" {_yes(audio.listen_when_locked)}; PC audio {_yes(audio.listen_to_pc)}."
+            f" {_yes(audio.listen_when_locked)}."
         ),
         (
             "Jarvis never asks before acting; a tool the owner switched off is refused."

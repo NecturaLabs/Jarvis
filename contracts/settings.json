@@ -5,7 +5,8 @@
   "retired": {
     "model": ["max_tokens"],
     "chat": ["resume", "verbosity", "toolbar", "project_line", "time_format", "while_working", "reply_text", "ask_timeout_s", "history_size"],
-    "audio": ["pc_audio_cooldown_s"]
+    "audio": ["pc_audio_cooldown_s", "listen_to_pc", "pc_audio_apps", "pc_audio_name", "pc_audio_recall_s"],
+    "spotify": ["playlist_changes_by_others"]
   },
   "replaced_by_run_config": ["model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"],
   "bluetts_voices": ["noa", "maya", "lily", "tamar", "shira", "yael", "emma", "sara", "adam", "daniel", "david", "jonathan", "ethan", "michael", "ariel"],
@@ -87,7 +88,6 @@
     "bluetts_name": "custom BlueTTS voice name conflicts with built-in voice: {names}",
     "pockettts_file": "a Pocket TTS voice's file must be the absolute path of a .npz file",
     "wake_words_are_distinct": "wake_words must not name a model twice",
-    "recall_is_off_or_long_enough": "pc_audio_recall_s must be 0 (off) or 3 to 60",
     "exit_is_not_above_entry": "vad_neg_threshold must not exceed vad_threshold",
     "point_length": "coordinates must be [latitude, longitude] or empty",
     "point_range": "coordinates must be a latitude within 90 and a longitude within 180 degrees",
@@ -259,10 +259,9 @@
       "queue_max": {"type": "int", "min": 1, "max": 100, "default": 20, "about": "Most songs added to the queue at once."},
       "search_pages": {"type": "int", "min": 1, "max": 20, "default": 8, "about": "Most pages of search results read."},
       "library_refresh_s": {"type": "float", "min": 60, "default": 21600.0, "about": "How often your playlists and liked songs are read again."},
-      "playlist_changes": {"type": "bool", "default": false, "about": "Let Jarvis add the playing song to your playlists."},
-      "playlist_changes_by_others": {"type": "bool", "default": false, "about": "Let requests that are not your own change a playlist, too."}
+      "playlist_changes": {"type": "bool", "default": false, "about": "Let Jarvis add the playing song to your playlists."}
     }},
-    "audio": {"type": "section", "called": "AudioConfig", "rules": ["rvc_voice_is_declared", "wake_words_are_distinct", "recall_is_off_or_long_enough", "exit_is_not_above_entry"], "keys": {
+    "audio": {"type": "section", "called": "AudioConfig", "rules": ["rvc_voice_is_declared", "wake_words_are_distinct", "exit_is_not_above_entry"], "keys": {
       "source": {"type": "text", "default": "", "about": "Microphone to listen to; empty: the default one."},
       "wake_words": {"type": "list", "of": {"type": "text", "pattern": "^[a-z0-9][a-z0-9_]{0,39}$"}, "min_length": 1, "max_length": 8, "default": ["hey_jarvis", "yo_jarvis"], "about": "Wake word models listened for."},
       "wake_threshold": {"type": "float", "above": 0, "below": 1, "default": 0.5, "about": "Score a wake word needs."},
@@ -344,11 +343,7 @@
       "transcribe_early": {"type": "bool", "default": true, "about": "Transcribe at the first pause of a request."},
       "transcribe_pin": {"type": "bool", "default": false, "about": "Hold the speech model's file in memory."},
       "vocabulary_hint": {"type": "bool", "default": true, "about": "Give speech to text Jarvis's name and your artists' names."},
-      "hint_names": {"type": "int", "min": 0, "max": 200, "default": 40, "about": "Most artist names in that hint."},
-      "listen_to_pc": {"type": "bool", "default": false, "about": "Take requests heard in this PC's own audio, too."},
-      "pc_audio_apps": {"type": "list", "of": {"type": "text"}, "default": ["discord"], "about": "Programs listened to; empty: all of them."},
-      "pc_audio_name": {"type": "text", "max_length": 40, "default": "", "about": "What Jarvis calls someone heard there."},
-      "pc_audio_recall_s": {"type": "float", "min": 0, "max": 60, "default": 10.0, "about": "Seconds of PC audio kept in memory to tell you what was just said; 0 none."}
+      "hint_names": {"type": "int", "min": 0, "max": 200, "default": 40, "about": "Most artist names in that hint."}
     }},
     "persona": {"type": "section", "called": "PersonaConfig", "keys": {
       "name": {"type": "text", "rules": [{"one_line": 40}, "not_empty"], "default": "Jarvis", "about": "What Jarvis calls itself."},

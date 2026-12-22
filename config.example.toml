@@ -236,7 +236,6 @@ queue_max = 20
 search_pages = 8
 library_refresh_s = 21600.0
 playlist_changes = false
-playlist_changes_by_others = false  # with playlist_changes on: requests not the owner's own may too
 
 # Microphone, wake word, speech to text and voice. Empty source: the default microphone.
 [audio]
@@ -295,11 +294,6 @@ transcribe_early = true
 transcribe_pin = false
 vocabulary_hint = true
 hint_names = 40
-listen_to_pc = false
-# With listen_to_pc on: seconds of PC audio kept in memory so Jarvis can say what was just said there; 0 keeps none.
-pc_audio_recall_s = 10.0
-pc_audio_apps = ["discord"]
-pc_audio_name = ""
 
 # A wake word's own score needed, by model name, in place of wake_threshold (e.g. jarvis = 0.85).
 [audio.wake_thresholds]

@@ -130,7 +130,14 @@ RETIRED: dict[str, tuple[str, ...]] = {
         "ask_timeout_s",
         "history_size",
     ),
-    "audio": ("pc_audio_cooldown_s",),  # requests queue instead
+    "audio": (  # requests queue instead of a cooldown; PC audio is the terminal client's
+        "pc_audio_cooldown_s",
+        "listen_to_pc",
+        "pc_audio_apps",
+        "pc_audio_name",
+        "pc_audio_recall_s",
+    ),
+    "spotify": ("playlist_changes_by_others",),
 }
 
 

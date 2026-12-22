@@ -36,7 +36,7 @@ event (`packages/jarvis-host/src/jarvis_host/voice/`); check there before compar
 | `audio_s` | The request's audio, in seconds: transcription time grows with it. |
 | `stt_runs` | Voxtype runs made for the request: early ones (stopped ones too) and its own. |
 | `model_cached` | Whether the speech model's file was in memory as the capture ended; left out when unknown. |
-| `primed` | Whether the model read the request's start ahead at the wake word (`conversation_primed`); left out when it had nothing new to read or none ran (PC audio, over speech). |
+| `primed` | Whether the model read the request's start ahead at the wake word (`conversation_primed`); left out when it had nothing new to read or none ran (over speech). |
 | `first_read_tokens` | The tokens the request's first model call read anew (its prompt less what the server reused). |
 
 `first_audio_s` is the number the owner feels. The others say where it went: a long `stt_s` is the transcription

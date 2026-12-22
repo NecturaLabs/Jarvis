@@ -28,7 +28,6 @@ from jarvis_host.app import (
     unknown_overrides,
 )
 from jarvis_host.osskills import OsSkill
-from jarvis_host.pc.hearing import PcAudioAuthority
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
@@ -55,7 +54,6 @@ def _full_config() -> Config:
     config = Config()
     return config.model_copy(
         update={
-            "audio": config.audio.model_copy(update={"listen_to_pc": True}),
             "shell": config.shell.model_copy(update={"enabled": True}),
             "coding": config.coding.model_copy(
                 update={
@@ -102,9 +100,6 @@ def _registry(
         channel_limits(config, channel),
         channel,
         watching=watch,
-        audio_authority=PcAudioAuthority(
-            config.audio, tmp_path / "audio-authority.json", AuditLog(None)
-        ),
         recording=recording,
         voice_control=VoiceControl(config.audio.voice),
         coding=coding,
@@ -212,7 +207,7 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # settings, since the chat window it named is gone. And (2026-12-22): the chat prompt lost the rule
 # for `ask_owner`, which only that window showed.
 _PROMPT_SHA256 = {
-    "voice": "9d516d6aa9c69b7ab209c71461bc2136f040bbf2e15a10937271c7151341b852",
+    "voice": "e88189f90272954fb0e03876ea56488c516de8d795792c674d317c415a322e62",
     "chat": "49c147b3d7e962222d35a9de280472de45fbb290bd51b6f7a9844714223e0d81",
 }
 

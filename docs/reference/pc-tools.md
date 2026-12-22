@@ -147,12 +147,6 @@ program may not make it (`until`).
 
 **Must not.** Change one program's volume, or pick an output device.
 
-### `pc/hearing.py`
-
-**Owns.** `PcHearing` and `HearingOps`: `pc_audio_listen` (`safe`, read-only), offered on the voice channel only with `audio.listen_to_pc`: the next 3 to 60 seconds of the frames the PC watcher reads, or with `audio.pc_audio_recall_s` the last ones, kept in memory (dropped on a pause or a PC audio mute, the recall also at the end of the stream; a listen ends on a pause, a mute or a suspend, and none starts while PC audio is muted), transcribed by the unhinted Voxtype transcriber and returned as `pc_audio` text: outside text, private like a file's, so a later stopped process or command is refused; the audit keeps only its digest. PC audio needs an authority grant. Refused for scheduled requests and outside the voice service; a listen ends when the request is stopped (`Request.cancelled`), and is shortened to end `RESERVE_S` before the request's time runs out, and refused when too little is left.
-
-**Must not.** Open a capture of its own, write audio to disk, or hear while Jarvis is paused or speaks.
-
 ### `pc/media.py`
 
 **Owns.** `MediaOps`: `pc_media` (`safe`): play, pause, skip or say what plays in other MPRIS players (a browser video, VLC) through `audio.playerctl`. Spotify is left to its own tools unless `everything` is set. `player` (a plain name `status` said) picks one when several are open; left out, the first paused (play) or playing player is used, and the summary names it. Only a player's plain name is said, never a title.

@@ -3906,7 +3906,6 @@ def test_doctor_passes_agent_browser_with_its_chrome(
     [
         (config.AudioConfig(), True),  # follow-ups shut while other audio plays: pw-dump tells
         (config.AudioConfig(follow_up_over_audio=True), False),
-        (config.AudioConfig(follow_up_over_audio=True, listen_to_pc=True), True),
     ],
 )
 def test_doctor_checks_pw_dump_when_jarvis_needs_what_plays(

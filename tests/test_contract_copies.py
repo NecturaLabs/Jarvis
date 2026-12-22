@@ -49,7 +49,6 @@ OWN_NUMBERS = {
     "cli/run.py:RESTART_WAIT_S": "the wait for systemd",
     "cloning/recordings.py:_SPEECH_THRESHOLD": "the detector's own threshold, for training clips",
     "cloning/voice.py:_MIN_EQ_SAMPLES": "the shortest sound worth an equalizer",
-    "pc/hearing.py:MAX_LISTEN_S": "how long the PC's sound is recorded",
     "plugins.py:MAX_DIR_NAME": "a plugin's folder",
     "rvc_worker.py:WARM_UP_RATE": "runs in the voice converter's own Python, without this package",
     "update.py:WAIT_S": "the wait for a service",

@@ -13,11 +13,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from jarvis.audit import AuditLog
-from jarvis.config import AudioConfig, CodingShellConfig, FilesConfig, ShellConfig
+from jarvis.config import CodingShellConfig, FilesConfig, ShellConfig
 from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.files import Boundary, FileOps
-from jarvis_host.pc.hearing import PcAudioAuthority
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import _stop_summary  # ruff: ignore[import-private-name]
@@ -41,7 +39,6 @@ def _said(summary: str) -> str:
 def _ops(tmp_path: Path) -> dict[str, Operation]:
     files = FilesConfig(read_roots=[str(tmp_path)], write_roots=[str(tmp_path)])
     boundary = Boundary.of(files, tmp_path, workspace=False)
-    audit = AuditLog(None)
     found: dict[str, Operation] = {}
     for ops in (
         PowerOps().operations(),
@@ -49,7 +46,6 @@ def _ops(tmp_path: Path) -> dict[str, Operation]:
         CodingShell(CodingShellConfig(), boundary, max_chars=100, bwrap="/bin/true").operations(),
         FileOps(boundary, max_chars=100).operations(),
         MediaOps(lambda _a: "").operations(),
-        [PcAudioAuthority(AudioConfig(), tmp_path / "a.json", audit).operation()],
         [OutputRecorder(tmp_path / "r").operation()],
         WindowOps().operations(),
     ):
@@ -62,8 +58,6 @@ CASES: list[tuple[str, dict[str, Any]]] = [
     ("pc_power", {"action": "cancel"}),
     ("run_command", {"command": "git status", "folder": "/home/owner/Projects/app"}),
     ("pc_media", {"action": "pause", "players": ["vlc"]}),
-    ("pc_audio_authority", {"action": "grant"}),
-    ("pc_audio_authority", {"action": "revoke"}),
     ("voice_record", {"action": "start"}),
     ("voice_record", {"action": "stop"}),
     ("pc_window", {"action": "fullscreen_off", "app": "kitty", "title": "a title"}),

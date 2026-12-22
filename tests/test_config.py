@@ -23,7 +23,7 @@ def test_save_then_load_round_trips(tmp_path: Path) -> None:
         spotify=config.SpotifyConfig(client_id="abc"),
         persona=config.PersonaConfig(addendum='Say "sir".\nKeep it short.'),
         boundaries=config.BoundariesConfig(classes={"spotify_play": "deny"}),
-        audio=config.AudioConfig(listen_to_pc=True, pc_audio_apps=["discord", "teamspeak"]),
+        audio=config.AudioConfig(listen_when_locked=False, transcribe_languages=["en", "fr"]),
     )
     path = tmp_path / "config.toml"
 
@@ -108,7 +108,6 @@ def _load_text(tmp_path: Path, text: str) -> config.Config:
 def test_shipped_defaults_are_the_safe_ones() -> None:
     cfg = config.Config()
 
-    assert cfg.audio.listen_to_pc is False
     assert cfg.audio.vocabulary_hint is True
     assert not cfg.model.base_url
     assert cfg.agent.reply_tokens == 1024
@@ -143,8 +142,6 @@ def test_an_unknown_key_is_refused(tmp_path: Path) -> None:
         '[model]\nthinking_temperature = "card"\n',
         "[strata]\nport = 80\n",
         "[audio]\nwake_threshold = 1.0\n",
-        "[audio]\npc_audio_recall_s = -1\n",
-        "[audio]\npc_audio_recall_s = 61\n",
         "[spotify]\nclose_match = 1.5\n",
     ],
 )
@@ -310,7 +307,7 @@ def test_a_non_default_config_round_trips_with_the_new_keys(tmp_path: Path) -> N
         agent=config.AgentConfig(reply_tokens=123, memory_idle_s=0),
         chat=config.ChatConfig(max_steps=50, archive_keep=7),
         strata=config.StrataConfig(memory_max="12G", port=9000),
-        audio=config.AudioConfig(barge_in=False, pc_audio_recall_s=12.5),
+        audio=config.AudioConfig(barge_in=False, follow_up_s=12.5),
     )
     path = tmp_path / "config.toml"
 
@@ -588,8 +585,8 @@ def test_saves_from_many_threads_each_keep_their_own_change(tmp_path: Path) -> N
     changes = [
         ("audio", {"speech_speed": 1.3}),
         ("boundaries", {"max_actions": 20}),
-        ("audio", {"listen_to_pc": True}),
-        ("audio", {"pc_audio_apps": ["discord"]}),
+        ("audio", {"follow_up_over_audio": True}),
+        ("audio", {"transcribe_languages": ["fr"]}),
     ]
     barrier = threading.Barrier(len(changes))
 
@@ -606,8 +603,8 @@ def test_saves_from_many_threads_each_keep_their_own_change(tmp_path: Path) -> N
     saved = config.load(path)
     assert saved.audio.speech_speed == pytest.approx(1.3)
     assert saved.boundaries.max_actions == 20
-    assert saved.audio.listen_to_pc is True
-    assert saved.audio.pc_audio_apps == ["discord"]
+    assert saved.audio.follow_up_over_audio is True
+    assert saved.audio.transcribe_languages == ["fr"]
 
 
 def test_a_save_holds_the_lock_from_the_read_to_the_write(

@@ -288,10 +288,8 @@ def _spotify_scope_notes(cfg: config.Config) -> list[str]:
 def _tool_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
     """Return the checks for the programs Jarvis runs, and notes for the optional ones."""
     needed = ["pw-record", "pw-play", "wpctl", "voxtype"]
-    if cfg.audio.listen_to_pc or not cfg.audio.follow_up_over_audio:
-        needed.append(
-            "pw-dump"
-        )  # who is playing: PC audio's source, and follow-ups shut over audio
+    if not cfg.audio.follow_up_over_audio:
+        needed.append("pw-dump")  # who is playing: follow-ups are shut over other audio
     checks = [(shutil.which(t) is not None, f"tool {t}", f"install {t}") for t in needed]
     notes: list[str] = []
     if not shutil.which("playerctl"):

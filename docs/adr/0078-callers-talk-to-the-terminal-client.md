@@ -1,6 +1,6 @@
 # ADR: Let the people in a call talk to Jarvis through a fixed mode of the terminal client
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-23 (below): PC audio left the voice service
 **Date:** 2026-12-22
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md), [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md)
 
@@ -72,7 +72,7 @@ Discord is working on sound per app, which may change all of this.
 - **Bad:** callers hear everything the PC plays while its sound is shared.
 - **Bad:** a real call has not been tested, nor how the model handles callers who press it.
 
-PC audio leaves the voice service in a later change. Until then ADR 0003 and 0031 hold for it.
+PC audio left the voice service on 2026-12-23 (below).
 
 ## Related
 
@@ -80,3 +80,18 @@ PC audio leaves the voice service in a later change. Until then ADR 0003 and 003
 - [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md): its line that PC audio stays on the host ends here
 - [ADR 0068](0068-one-contract-folder.md): where the list of tools lives
 - `cli-rs/voice/src/audio/apps.rs`
+
+## Amendment (2026-12-23): PC audio left the voice service
+
+The voice service hears the microphone and nothing the PC plays. These went:
+
+- the listener, its recorders, its own wake word and the recordings of PC audio in the voice library;
+- `pc_audio_listen`, with the seconds of PC audio kept in memory;
+- the grant that gave callers the owner's tools. No setting or command gives them those;
+- `audio.listen_to_pc`, `audio.pc_audio_apps`, `audio.pc_audio_name`, `audio.pc_audio_recall_s` and
+  `spotify.playlist_changes_by_others`. A config file that has them still loads, and the log says to remove them;
+- `jarvisctl pc-audio`, which now names `jarvis --pc-audio`.
+
+**What stays.** `Origin.PC_AUDIO` and its refusals stay in the gate. A job that a caller scheduled through an earlier release runs
+as theirs, and session transcripts and recordings from then are read as someone else's words. So what ADR 0003 and 0031
+say about whose words count holds. What they say about listening and the grant is history, as is all of ADR 0015.

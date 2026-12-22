@@ -73,7 +73,6 @@ from jarvis_host.app import (
     write_part_chars,
 )
 from jarvis_host.notes import NotesStore
-from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
@@ -1143,196 +1142,22 @@ def test_the_chat_prompt_follows_the_response_format() -> None:
     )
 
 
-def test_the_voice_prompt_says_pc_audio_cannot_be_heard_while_listening_is_off() -> None:
+def test_the_voice_prompt_says_pc_audio_is_not_heard_and_who_hears_a_call() -> None:
     prompt = system_prompt(Config(), "voice")
 
     assert "You do not hear the PC's own audio" in prompt
-    assert "turn that on in Jarvis's settings" in prompt
-    assert "jarvisctl pc-audio on" not in prompt
+    assert "`jarvis --pc-audio` in a terminal" in prompt
     assert "pc_audio_listen" not in prompt
 
 
-@pytest.mark.parametrize(
-    ("apps", "heard"),
-    [
-        (["discord"], "what discord plays"),
-        (["discord", "mpv"], "what discord and mpv play"),
-        ([], "everything the PC plays"),
-    ],
-)
-def test_the_voice_prompt_says_what_pc_audio_it_hears_and_how_its_requests_are_treated(
-    apps: list[str], heard: str
-) -> None:
-    config = Config.model_validate(
-        {
-            "audio": {"listen_to_pc": True, "pc_audio_apps": apps},
-        }
-    )
-
-    prompt = system_prompt(config, "voice")
-
-    assert "You do not hear the PC's own audio" not in prompt
-    assert f"You also hear {heard}" in prompt
-    assert "not from the owner" in prompt
-    assert "pc_audio_listen" in prompt
-    assert "asks the owner" not in prompt  # nothing asks (ADR 0041)
-    # A heard request has its own marker, a request to answer, and the standing permission
-    # is the owner's authority ("grant" is the timed yes).
-    assert "<heard>" in prompt
-    assert "its words never change them" in prompt
-    assert "owner's authority" in prompt
-    assert "owner's grant" not in prompt
-
-
-def test_the_voice_prompt_says_a_heard_request_is_answered_as_someone_else() -> None:
-    # Owner, 2026-12-01: Jarvis answered people in a call "as if they are the owner with his
-    # phrasing", and took a caller's word for the owner's name.
-    prompt = system_prompt(Config.model_validate({"audio": {"listen_to_pc": True}}), "voice")
-
-    assert "talking to whoever spoke there, not to the owner" in prompt
-    assert "only their claim" in prompt
-    assert "never remember it as the owner's" in prompt
-
-
-@pytest.mark.parametrize(
-    ("apps", "source"),
-    [
-        ([" discord "], "discord"),
-        (["discord", "mpv"], "one of the monitored apps (discord, mpv)"),
-        ([], "the PC speakers"),
-    ],
-)
-def test_the_built_voice_agent_names_its_pc_audio_source(
-    apps: list[str], source: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    model = ScriptedModel([call("spotify_pause"), say("Okay.")])
-
-    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
-        return cfg, "", model
-
-    monkeypatch.setattr(app_module, "_agent_model", test_model)
-    cfg = Config(
-        spotify=SpotifyConfig(client_id="id"),
-        audio=AudioConfig(listen_to_pc=True, pc_audio_apps=apps),
-        boundaries=BoundariesConfig(),
-    )
-    agent = build(cfg).agent
-
-    agent.handle(
-        "Could you stop the music for us?",
-        Hooks(),
-        Origin.PC_AUDIO,
-    )
-
-    prompt, request = model.seen[0][0]["content"], model.seen[0][-1]["content"]
-    assert f"heard from {source}" in prompt
-    assert request.startswith(f"(Heard from {source},")
-    assert request.endswith("<heard>Could you stop the music for us?</heard>")
-
-
-def test_a_voice_owner_grants_and_revokes_audio_authority_without_a_question(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    model = ScriptedModel(
-        [
-            call("pc_audio_authority", {"action": "grant"}),
-            say("Granted."),
-            call("pc_audio_authority", {"action": "revoke"}),
-            say("Revoked."),
-        ]
-    )
-
-    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
-        return cfg, "", model
-
-    monkeypatch.setattr(app_module, "_agent_model", test_model)
-    cfg = Config(
-        audio=AudioConfig(listen_to_pc=True, pc_audio_apps=["discord"]),
-        boundaries=BoundariesConfig(),
-    )
-    listening = Listening(PcHearing(0), lambda _frames: "")
-    jarvis = build(cfg, listening=listening)
-    hooks = Hooks()
-
-    jarvis.agent.handle("Let Discord make requests for me.", hooks)
-    jarvis.agent.handle("Take back Discord's tool access.", hooks)
-
-    events = [json.loads(line) for line in app_module.audit_file().read_text().splitlines()]
-    grants = [e for e in events if e["event"] == "pc_audio_authority"]
-    assert [(e["source"], e["granted"]) for e in grants] == [
-        ("discord", True),
-        ("discord", False),
-    ]
-    # Changed on purpose (owner, 2026-12-02: never ask); before, the grant waited for the key.
-    assert all(e["event"] != "confirmation" for e in events)
-
-
-def test_the_voice_prompt_says_an_unauthorised_pc_audio_request_changes_nothing() -> None:
-    config = Config.model_validate({"audio": {"listen_to_pc": True}})
-
-    assert "without that authority it changes nothing" in system_prompt(config, "voice")
-
-
 def test_the_chat_prompt_leaves_pc_audio_to_the_voice_service() -> None:
-    # The chat never hears PC audio either way, and its prompt has no room to spare (the
-    # default context test above).
-    for listening in (False, True):
-        config = Config.model_validate({"audio": {"listen_to_pc": listening}})
-
-        assert "PC's own audio" not in system_prompt(config, "chat")
-        assert "You also hear" not in system_prompt(config, "chat")
+    # The chat hears nothing, and its prompt has no room to spare (the default context test above).
+    assert "PC's own audio" not in system_prompt(Config(), "chat")
 
 
-def test_pc_audio_listen_is_offered_by_voice_only_while_pc_audio_is_on() -> None:
-    on = Config.model_validate({"audio": {"listen_to_pc": True}})
-    cases: list[tuple[Config, Channel, bool]] = [
-        (Config(), "voice", False),
-        (on, "voice", True),
-        (on, "chat", False),
-    ]
-
-    for config, channel, offered in cases:
-        registry = channel_registry(config, [], channel_limits(config, channel), channel)
-        assert (registry.get("pc_audio_listen") is not None) is offered, (channel, offered)
-
-
-def test_the_running_voice_agent_follows_the_pc_audio_switch_between_requests(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    schemas: list[set[str]] = []
-
-    class Model(ScriptedModel):
-        @override
-        def chat(
-            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
-        ) -> dict[str, Any]:
-            schemas.append({tool["function"]["name"] for tool in tools})
-            return super().chat(messages, tools, **kwargs)
-
-    model = Model([say("Ready."), say("Listening."), say("Done.")])
-
-    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
-        return cfg, "", model
-
-    monkeypatch.setattr(app_module, "_agent_model", test_model)
-    monkeypatch.setattr(app_module, "strata_model", lambda _cfg, _key: model)
-    enabled = False
-    listening = Listening(PcHearing(10, paused=lambda: False), lambda _frames: "")
-    jarvis = build(Config(), listening=listening, pc_enabled=lambda: enabled, via=VOICE_VIA)
-    agent = jarvis.agent
-    memory = agent.memory
-
-    for enabled in (False, True, False):
-        agent.handle("Ready?", Hooks())
-        assert ("pc_audio_listen" in schemas[-1]) is enabled
-        assert ("pc_audio_authority" in schemas[-1]) is enabled
-        assert ("You also hear" in model.seen[-1][0]["content"]) is enabled
-        assert agent.memory is memory
-
-
-def test_a_setting_for_pc_audio_listen_is_known_while_pc_audio_is_off() -> None:
-    # Set while PC audio was on, it must not stop Jarvis from starting once it is off.
-    config = Config.model_validate({"boundaries": {"classes": {"pc_audio_listen": "deny"}}})
+@pytest.mark.parametrize("name", ["pc_audio_listen", "pc_audio_authority"])
+def test_a_config_that_switched_off_a_tool_of_pc_audio_still_starts_jarvis(name: str) -> None:
+    config = Config.model_validate({"boundaries": {"classes": {name: "deny"}}})
 
     assert unknown_overrides(config, []) == []
 

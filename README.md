@@ -44,7 +44,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   them. With each request of yours it looks your words up and has the few facts that bear on them in front
   of it, without the facts taking room in every prompt. Ask what it remembers and it searches them; correct
   or forget one and it changes exactly the line it found. Nothing is saved unless you ask, a key, token or card number is refused, the same fact is not
-  kept twice, and a request heard in PC audio can neither read nor change it
+  kept twice, and only your own request reads or changes it
   ([ADR 0040](docs/adr/0040-long-term-memory.md)). `jarvisctl memory` lists, searches, corrects and forgets
   them at your terminal.
 - **Voice:** Kokoro by default (`kokoro:af_heart`); a Piper voice can be set instead. Ask Jarvis for a voice
@@ -53,9 +53,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   Voice requests get spoken replies, with no desktop notifications.
   Tell Jarvis to be quiet, in any words, and it stops without a word. Say the wake word while it speaks
   or works and it pauses to listen: correct or add to what you asked and the reply in progress takes it
-  in, ask something else and that is answered next, or say nothing and it goes on. A wake word heard in
-  PC audio steers only a request PC audio began, never yours; your own words take over a request PC
-  audio began ([ADR 0042](docs/adr/0042-outside-text-steers-no-side-effect.md)). Say the wake word
+  in, ask something else and that is answered next, or say nothing and it goes on. Say the wake word
   and wait, and it answers aloud before you ask.
 - **Singing:** ask Jarvis to sing, in any words, and the model writes the song as notes, up to 30 seconds
   per part. Jarvis can play parts in order for a longer song, or repeat one part when asked
@@ -66,8 +64,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
 - **Spotify:** play a track, album, artist, playlist, a genre or mood (as a playlist) or your liked songs; pause, resume, next, previous (each says which track plays now); jump
   within a song or restart it; move playback to another device; set or change the volume; shuffle; repeat; queue
   songs; like or unlike the current song, or add it to one of your playlists (only with
-  `spotify.playlist_changes` on, off by default, and for your own requests only unless
-  `spotify.playlist_changes_by_others` is on too); list your playlists;
+  `spotify.playlist_changes` on, off by default, and for your own requests only); list your playlists;
   say what is playing,
   what is queued next and which devices there are. When Spotify is
   closed, Jarvis says so and asks whether to open it, and where; it never opens a program unasked.
@@ -78,9 +75,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   (`~/Documents/Jarvis`, `files.workspace`), where what it makes goes by default. Keys, tokens, shell history and browser profiles are never read ([`[files]`](docs/configuration.md)).
   Ask it in any words to close, end or kill a program: Jarvis lists the programs of yours that
   match, asks which one when there are several, and stops only that one. It
-  protects the desktop, the sound server, dictation and itself from being stopped. A request from PC
-  audio needs an explicit authority grant to stop a program, and may stop, close
-  or change (focus, move, float, fullscreen) only what a request from PC audio opened; it never changes the volume
+  protects the desktop, the sound server, dictation and itself from being stopped
   ([Stopping a program](docs/configuration.md#stopping-a-program)). Jarvis opens any installed
   program you name, on the workspace you say.
   A shell command you say can run too, only if you turn it on (`[shell]`, off by default), at once,
@@ -139,7 +134,7 @@ Jarvis is pre-1.0 software; see [Status](#status).
   [docs/privacy.md](docs/privacy.md).
 - **Downloads:** give it a video's address (YouTube and most video sites) and it downloads the video, or only
   its sound, into `~/Downloads` in the background, through the system's `yt-dlp`, and says when it is done.
-  Only an address you typed or said yourself is taken, never one from a page or PC audio
+  Only an address you typed or said yourself is taken, never one from a page
   ([privacy](docs/privacy.md)).
 - **Videos and web pictures:** ask what a video says or shows, from a link (YouTube and most video sites)
   or a video file on the PC, and Jarvis watches it: a transcript made on the PC, several frames it looks
@@ -160,14 +155,9 @@ Jarvis is pre-1.0 software; see [Status](#status).
   before it clicks or types anything ([`[browser]`](docs/configuration.md#browser-the-headless-browser)).
   A page Jarvis built opens in a preview of its own that reaches only that page's folder, so it can check
   its work.
-- **Listening to PC audio (off by default):** Jarvis can also take requests heard in what the PC plays, such as
-  a Discord call. Jarvis keeps its source, and such a request changes nothing without your grant. Ask it what is being said there and it
-  listens for up to a minute and tells you; with `audio.pc_audio_recall_s` set (10 seconds by default) it can also tell you what was
-  just said. The audio is kept in memory and on disk only for the moment it is transcribed
-  ([ADR 0015](docs/adr/0015-listen-to-pc-audio.md)).
-  Ask by microphone to grant tool access to the monitored audio sources until you revoke it.
-  Your tool settings still apply to their requests, and a serious action (a power change, a scheduled
-  request, a change to memory) is never theirs to make.
+- **People in a call:** they can talk to Jarvis with `jarvis --pc-audio` in a terminal, a mode with its own short list
+  of harmless tools ([ADR 0078](docs/adr/0078-callers-talk-to-the-terminal-client.md)). The voice service hears only
+  your microphone.
 - **Talking:** Jarvis starts speaking as soon as the first clause of its reply is written, making the
   speech while a cue still plays. Say "Hey Jarvis" while it talks and it pauses and listens. See
   [the ADR](docs/adr/0008-speak-while-writing-and-barge-in.md).
@@ -337,7 +327,7 @@ These are the subcommands `jarvisctl --help` lists. `jarvisctl` on its own shows
 | `jarvisctl tools [NAME on\|off]` | List tools and their settings, or switch one on or off. |
 | `jarvisctl speed [RATE]` | Show or set speaking speed (0.5 to 3.0; 1.0 is normal). |
 | `jarvisctl voice [name]` | List Kokoro and configured RVC voices, or select one. Use `rvc:<name>` for an RVC entry, or a blend such as `'bf_emma*0.6+af_nicole*0.4'`. |
-| `jarvisctl profile [live\|sandbox]` | Show the profile Jarvis runs in, or switch between your own (`live`) and the `sandbox`, which has its own memory, settings and persona and lets PC audio use the web, memory and talking tools without a grant ([configuration](docs/configuration.md#the-sandbox-profile)). |
+| `jarvisctl profile [live\|sandbox]` | Show the profile Jarvis runs in, or switch between your own (`live`) and the `sandbox`, which has its own memory, settings and persona ([configuration](docs/configuration.md#the-sandbox-profile)). |
 | `jarvisctl run` | Run the voice loop in the foreground. This is what `jarvis.service` runs. |
 | `jarvisctl say TEXT --wav FILE [--timings FILE]` | Speak text into a WAV file in a Kokoro voice or blend, with each word's and sentence's time in a JSON file, for narration and captions made elsewhere. Plays nothing. |
 | `jarvisctl speech` | Serve the speech models to the voice service and Jarvis Web, with `audio.speech_process` on. This is what `jarvis-speech.service` runs. |

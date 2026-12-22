@@ -1,6 +1,6 @@
 # ADR: Speak a reply while the model writes it, and let the owner speak over Jarvis
 
-**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request; the first sound sooner; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no `unchecked_audio` mark
+**Status:** accepted; amended 2026-12-03 (below): no confirmation hand-off, a wake held while Jarvis works; words said over Jarvis steer the request; the first sound sooner; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no `unchecked_audio` mark; amended by [ADR 0078](0078-callers-talk-to-the-terminal-client.md) (2026-12-23): the voice service no longer listens to PC audio
 **Date:** 2026-11-21
 
 ## Context and problem statement

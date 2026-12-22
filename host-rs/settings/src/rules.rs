@@ -227,10 +227,6 @@ pub fn of_section(
                 .any(|(place, one)| all[..place].contains(one));
             require(!twice, name)
         }
-        "recall_is_off_or_long_enough" => {
-            let seconds = number(values, "pc_audio_recall_s");
-            require(!(seconds > 0.0 && seconds < 3.0), name)
-        }
         "exit_is_not_above_entry" => {
             let below = number(values, "vad_neg_threshold") <= number(values, "vad_threshold");
             require(below, name)

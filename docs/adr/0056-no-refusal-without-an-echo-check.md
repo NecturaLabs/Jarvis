@@ -1,6 +1,6 @@
 # ADR: A microphone request is the owner's when no echo check can run
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0078](0078-callers-talk-to-the-terminal-client.md) (2026-12-23): the voice service no longer listens to PC audio
 **Date:** 2026-12-10
 **Amends:** [ADR 0008](0008-speak-while-writing-and-barge-in.md),
 [ADR 0033](0033-serious-actions-and-coding-commands.md), [ADR 0041](0041-nothing-asks-before-an-action.md),
