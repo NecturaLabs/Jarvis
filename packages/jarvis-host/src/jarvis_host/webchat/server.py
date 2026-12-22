@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from jarvis import __version__, contract, logfiles
 from jarvis.config import ConfigError, TestersConfig
 from jarvis_host.spotify.auth import SpotifyAuthError
+from jarvis_host.spotify.errors import say
 from jarvis_host.webchat import (
     accounts,
     admin,
@@ -174,6 +175,12 @@ class Site:
     def site_store(self) -> SiteStore:
         """Return the shared hosting store."""
         return self.sites or SiteStore(self.root / "sites.sqlite3")
+
+
+def _spotify_page(name: str) -> bytes:
+    """Return the page for the browser that a computer sent to Spotify."""
+    title = "<!doctype html><meta charset=utf-8><title>Jarvis Spotify</title>"
+    return f"{title}<p>{say('account', name)}</p>".encode()
 
 
 def assistant_name(root: Path) -> str:
@@ -578,7 +585,7 @@ class Handler(HttpHandler):
         if started is None:
             self._error(
                 HTTPStatus.BAD_REQUEST,
-                "This Spotify connect link has expired. Run `jarvis spotify login` again.",
+                say("account", "expired"),
             )
             return
         location, state = started
@@ -602,11 +609,7 @@ class Handler(HttpHandler):
                 code=code,
             )
         except AuthError, SpotifyAuthError, OSError, ValueError:
-            body = (
-                b"<!doctype html><meta charset=utf-8><title>Jarvis Spotify</title>"
-                b"<p>Spotify connection failed. Run "
-                b"<code>jarvis spotify login</code> again.</p>"
-            )
+            body = _spotify_page("failed")
             self._headers(
                 HTTPStatus.BAD_REQUEST,
                 "text/html; charset=utf-8",
@@ -617,10 +620,7 @@ class Handler(HttpHandler):
             self.wfile.flush()
             return True
         if cli_done:
-            body = (
-                b"<!doctype html><meta charset=utf-8><title>Jarvis Spotify</title>"
-                b"<p>Spotify connected. You can close this tab and return to Jarvis CLI.</p>"
-            )
+            body = _spotify_page("connected")
             self._headers(HTTPStatus.OK, "text/html; charset=utf-8", len(body), cookies=(expired,))
             write_in_pieces(self.wfile, body)
             self.wfile.flush()
@@ -630,7 +630,7 @@ class Handler(HttpHandler):
     def _spotify(self, path: str, query: str) -> None:
         link = self._site.spotify
         if link is None:
-            self._error(HTTPStatus.UNAUTHORIZED, "Sign in to connect Spotify.")
+            self._error(HTTPStatus.UNAUTHORIZED, say("account", "sign_in"))
             return
         callback = self._origin() + "/spotify/callback"
         if path == gateway_spotify.CLI_START_ROUTE:
@@ -640,7 +640,7 @@ class Handler(HttpHandler):
             return
         user = self._identity()
         if user is None or not user.principal:
-            self._error(HTTPStatus.UNAUTHORIZED, "Sign in to connect Spotify.")
+            self._error(HTTPStatus.UNAUTHORIZED, say("account", "sign_in"))
             return
         if not self._consented(user):
             if path == "/spotify/callback":

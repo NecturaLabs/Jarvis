@@ -303,7 +303,7 @@ def _bounded_float(value: object, name: str, low: float, high: float) -> float:
 
 def _bounded_int(value: object, name: str, low: int, high: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
-        msg = f"malformed BlueTTS voice JSON: {name} must be an integer"
+        msg = f"malformed BlueTTS voice JSON: {name} is no integer"
         raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - malformed JSON is ValueError
     if not low <= value <= high:
         msg = f"malformed BlueTTS voice JSON: {name} out of range [{low}, {high}]"

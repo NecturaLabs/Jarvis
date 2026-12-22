@@ -848,6 +848,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "unicode-properties",
 ]
 
 [[package]]
@@ -885,7 +886,6 @@ dependencies = [
  "tempfile",
  "toml_edit",
  "unicode-normalization",
- "unicode-properties",
 ]
 
 [[package]]
@@ -968,6 +968,7 @@ dependencies = [
  "caseless",
  "getrandom 0.4.4",
  "http",
+ "jarvis-contracts",
  "jarvis-program",
  "jarvis-tools-web",
  "jiff",
@@ -1029,6 +1030,8 @@ dependencies = [
  "jarvis-contracts",
  "jarvis-program",
  "jarvis-secrets",
+ "jarvis-tools-spotify",
+ "jarvis-tools-web",
  "quinn",
  "regex-lite",
  "rusqlite",

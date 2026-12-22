@@ -20,10 +20,12 @@ import httpx
 from front_program import program
 
 from jarvis.config import ModelConfig
+from jarvis.config_tools import ToolsConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.front import FrontServer
+from jarvis_host.webchat.profile import SpotifyLink
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import Spent, UsageStore
@@ -178,20 +180,36 @@ def _seed(side: Side) -> None:
 
 
 @contextmanager
-def serving(root: Path, *, rust: bool, model: StrataModel | None = None) -> Generator[Side]:
-    """Run one server on accounts of its own, behind the Rust program or not."""
+def serving(
+    root: Path, *, rust: bool, model: StrataModel | None = None, spotify: str = ""
+) -> Generator[Side]:
+    """Run one server on accounts of its own, behind the Rust program or not.
+
+    `spotify` is the address of a test's own, for accounts to link.
+    """
 
     def respond(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
 
     config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
     mocked = StrataModel(config, "k", transport=httpx.MockTransport(respond))
-    chat = ChatService(model or mocked)
     store = AuthStore(root / "access.sqlite3")
     auth = DiscordAuth("2000", "a secret", f"{SITE}/auth/callback", store)
     google = GoogleAuth("fixture.apps.googleusercontent.com", "s%&", f"{SITE}/x", store)
     usage = UsageStore(root / "usage.sqlite3", owner=store.is_owner)
-    backend = Server(0, Site(SITE, root, chat, auth, page=PAGE, google=google, usage=usage))
+    tools = ToolsConfig(spotify="rust" if rust else "python")  # never the installed program
+    link = SpotifyLink("a client", store, tools, stand_in=spotify) if spotify else None
+    site = Site(
+        SITE,
+        root,
+        ChatService(model or mocked),
+        auth,
+        page=PAGE,
+        google=google,
+        usage=usage,
+        spotify=link,
+    )
+    backend = Server(0, site)
     port = backend.server_address[1]
     backend.site = replace(backend.site, loopback=f"http://127.0.0.1:{port}")
     side = Side(port, backend.site, [])
@@ -232,9 +250,12 @@ def stand_ins(monkeypatch: pytest.MonkeyPatch) -> Generator[Providers]:
 
 
 @contextmanager
-def both(root: Path) -> Generator[tuple[Side, Side]]:
+def both(root: Path, *, spotify: str = "") -> Generator[tuple[Side, Side]]:
     """Run the Python server, and one behind the Rust program, with the same accounts."""
-    with serving(root / "python", rust=False) as python, serving(root / "rust", rust=True) as rust:
+    with (
+        serving(root / "python", rust=False, spotify=spotify) as python,
+        serving(root / "rust", rust=True, spotify=spotify) as rust,
+    ):
         yield python, rust
 
 

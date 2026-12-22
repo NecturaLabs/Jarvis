@@ -36,8 +36,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   (the terminal client's requests for them, too) and the owner's pages. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's WebSocket: there the next call starts at once
   after one is cancelled, even when the model had not said a word. It holds the client's voice connections, too,
-  while the speech models stay in Python. The Python server answers the rest, and everything without the program or
-  with `server = "python"` under `[webchat]`.
+  while the speech models stay in Python. It signs accounts in at Spotify and does what the client asks of it there,
+  unless `spotify = "python"` is set under `[tools]`. The Python server answers the rest, and everything without the
+  program or with `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and

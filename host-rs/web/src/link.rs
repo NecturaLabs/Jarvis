@@ -38,7 +38,7 @@ use tokio::{
 };
 
 use crate::{
-    api::gateway::model,
+    api::{gateway::model, spotify},
     shown::Told,
     store::{settings::Choices, usage::Limits},
     words::Written,
@@ -109,6 +109,10 @@ pub struct Accounts {
     pub user_agent: String,
     /// The model server. Without it the Python server asks it.
     pub model: Option<model::Told>,
+    /// Without it nobody can link Spotify.
+    pub spotify: Option<spotify::Told>,
+    /// The owner's setting leaves Spotify to the Python server.
+    pub spotify_in_python: bool,
 }
 
 /// A provider people sign in with. It has no `Debug`, which would show the secret.
@@ -157,6 +161,10 @@ pub enum Question<'a> {
     EndSession { profile: &'a str, session: &'a str },
     /// Drops all that these accounts queued and stops what they run.
     StopProfiles { profiles: &'a [String] },
+    /// Stops what an account runs. What waits stays.
+    StopProfile { profile: &'a str },
+    /// How names sound, as phonemes.
+    Sounds { names: &'a [String] },
     /// The chats whose messages wait, and the one with a running request.
     Chats { profile: &'a str },
     /// What runs and waits in a chat. Its transcript is restored first when it is `cold`, which the

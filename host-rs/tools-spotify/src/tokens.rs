@@ -92,11 +92,6 @@ impl Tokens {
         }
     }
 
-    /// Whether a login is saved, also one that is damaged or cannot be read.
-    pub fn has_login(&self) -> bool {
-        !matches!(read_private(&self.login.file), Ok(None))
-    }
-
     /// The scopes the login was granted, or `None` when that is not known.
     pub fn granted(&self) -> Option<Vec<String>> {
         let scope = load(&self.login.file).ok()?.scope;
@@ -265,6 +260,20 @@ fn is_error_code(code: &str) -> bool {
 
 fn is_fresh(record: &Record, now: f64) -> bool {
     record.expires_at - FACTS.limits.expiry_margin_s > now
+}
+
+/// Whether a login is saved, also one that is damaged or cannot be read.
+pub fn has_login(file: &Path) -> bool {
+    !matches!(read_private(file), Ok(None))
+}
+
+/// Deletes a saved login, once no refresh of it is under way.
+pub async fn forget(file: &Path) -> Done<()> {
+    let _held = hold(file).await?;
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(auth("unreadable")),
+        _ => Ok(()),
+    }
 }
 
 fn load(file: &Path) -> Done<Record> {

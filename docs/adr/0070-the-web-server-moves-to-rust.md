@@ -115,6 +115,14 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - The Python server still gives each account one dictation and one detector, because the page's own go through it.
     They are free again before the client hears that a dictation is over.
   - The sound of a dictation waits in the client's socket while earlier sound is worked on, as before.
+- The program also has everything about an account's Spotify but the tools of a chat: the client's
+  `/gateway/v1/spotify/*`, and the sign-in at Spotify that the page or the client begins.
+  - It does the operations itself with the crate `tools-spotify` (ADR 0075) and starts no `jarvis-tools` for them.
+    Both, and Python, renew a saved login under the same lock. The program ends only when a login being renewed is
+    saved, or after the time its last answers have.
+  - What a computer may ask is in `contracts/spotify.json` (`operations`), which a test holds to Python's operations.
+  - Python is asked how names sound, because the phonemizer is there, and to stop what an account runs when it
+    disconnects Spotify.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

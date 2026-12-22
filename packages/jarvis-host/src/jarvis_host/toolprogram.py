@@ -27,7 +27,7 @@ import certifi
 from jarvis import logfiles
 from jarvis.logline import event
 from jarvis_host import hostprogram
-from jarvis_host.hostprogram import START_S, end, hang_up, log_level
+from jarvis_host.hostprogram import LAST_S, START_S, end, hang_up, log_level
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,9 +40,6 @@ PROTOCOL: Final = 3
 NAME: Final = "jarvis-tools"
 BUILT = hostprogram.BUILT / NAME
 SEND_S = 5.0  # for the program to take a line
-# For the program to end once its socket is closed. It may be renewing a Spotify login first, and a
-# new token it could not save would be lost.
-LAST_S = 30.0
 CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0

@@ -7,9 +7,9 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext, supp
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import starmap
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
-from jarvis.contract import LIMITS
+from jarvis.contract import LIMITS, TEXTS
 from jarvis.grounding import MAX_KEPT, plain, taken_from
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
@@ -40,6 +40,7 @@ _PROGRESS_ARG = {
     "description": "Said aloud as it runs",
 }
 MAX_INTEGER = 2**31 - 1
+_SAID: Final = TEXTS["argument"]
 # The agent's `<data origin="…">` and `</data>` around outside text, at the longest origin's name.
 DATA_WRAP_CHARS = len('<data origin=""></data>') + max(len(origin.value) for origin in Origin)
 
@@ -767,7 +768,7 @@ _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: bool = False) -> str:
     if not isinstance(value, str):
-        raise ArgumentError(f"{name} must be a string")
+        raise ArgumentError(_SAID["text"].format(name=name))
     if _LONE_SURROGATE.search(value):  # half a UTF-16 pair: it cannot be written, sent or shown
         raise ArgumentError(
             f"{name} holds a broken character: write an emoji whole, or leave it out"
@@ -775,13 +776,13 @@ def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: b
     text = value if verbatim else value.strip()
     least = spec.get("minLength", 0)
     if not text.strip() and least > 0:
-        raise ArgumentError(f"{name} must not be empty")
+        raise ArgumentError(_SAID["empty"].format(name=name))
     if len(text) < least:
-        raise ArgumentError(f"{name} must be at least {least} characters")
+        raise ArgumentError(_SAID["short"].format(name=name, least=least))
     if len(text) > (most := spec.get("maxLength", MAX_STRING)):
-        raise ArgumentError(f"{name} is too long: at most {most} characters")
+        raise ArgumentError(_SAID["long"].format(name=name, most=most))
     if "enum" in spec and text not in spec["enum"]:
-        raise ArgumentError(f"{name} must be one of {spec['enum']}")
+        raise ArgumentError(_SAID["one_of"].format(name=name, values=spec["enum"]))
     if "pattern" in spec and not re.fullmatch(spec["pattern"], text):
         raise ArgumentError(f"{name} must match the pattern {spec['pattern']}")
     return text
@@ -789,9 +790,9 @@ def _check_string(name: str, spec: dict[str, Any], value: object, *, verbatim: b
 
 def _check_integer(name: str, spec: dict[str, Any], value: object, *, clamp: bool = False) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ArgumentError(f"{name} must be an integer")
+        raise ArgumentError(_SAID["whole"].format(name=name))
     if isinstance(value, float) and not (math.isfinite(value) and value.is_integer()):
-        raise ArgumentError(f"{name} must be an integer")
+        raise ArgumentError(_SAID["whole"].format(name=name))
     number = int(value)
     low, high = spec.get("minimum", -MAX_INTEGER), spec.get("maximum", MAX_INTEGER)
     if clamp:
@@ -863,7 +864,7 @@ def _check_value(name: str, spec: dict[str, Any], value: object) -> object:
         return _check_number(name, spec, value)
     if kind == "boolean":
         if not isinstance(value, bool):
-            raise ArgumentError(f"{name} must be true or false")
+            raise ArgumentError(_SAID["yes_no"].format(name=name))
         return value
     if kind == "array":
         return _check_array(name, spec, value)
@@ -883,7 +884,7 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
             a value of the wrong type or range (a `clamped` number out of range is brought in).
     """
     if not isinstance(args, dict):
-        raise ArgumentError("arguments must be a JSON object")
+        raise ArgumentError(_SAID["no_object"])
     props: dict[str, dict[str, Any]] = op.parameters.get("properties", {})
     required: list[str] = op.parameters.get("required", [])
     cleaned: dict[str, Any] = {}
@@ -893,7 +894,7 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
         if key not in props:
             # Naming what it takes lets the model fix the call at once, not guess again.
             offered = ", ".join(repr(name) for name in props) or "none"
-            raise ArgumentError(f"unknown argument {key!r} (its arguments: {offered})")
+            raise ArgumentError(_SAID["unknown"].format(name=repr(key), offered=offered))
         kind = props[key].get("type")
         if key in op.verbatim and kind == "string":
             cleaned[key] = _check_string(key, props[key], value, verbatim=True)
@@ -905,7 +906,7 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
             cleaned[key] = _check_value(key, props[key], value)
     missing = [key for key in required if key not in cleaned]
     if missing:
-        raise ArgumentError(f"missing argument(s): {', '.join(missing)}")
+        raise ArgumentError(_SAID["missing"].format(names=", ".join(missing)))
     for key, spec in props.items():
         if key not in cleaned and "default" in spec:
             cleaned[key] = spec["default"]

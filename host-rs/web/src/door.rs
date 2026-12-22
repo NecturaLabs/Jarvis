@@ -28,6 +28,8 @@ const STATUS: &str = "/api/status";
 const REQUESTS: u32 = 1 << 20;
 /// A longer first line, or more headers, is for the Python server to refuse.
 const LONGEST_LINE: usize = 8 * 1024;
+/// Past what a renewal takes at most. The Python server waits a little longer (`LAST_S`).
+const LAST_LOGIN: Duration = Duration::from_secs(25);
 const MOST_HEADERS: usize = 64;
 
 /// A request for something this program serves, from a site address it answers to.
@@ -148,9 +150,13 @@ impl Door {
         &self.requests
     }
 
-    /// Waits until no request is under way, for `longest` at most.
+    /// Waits until no request is under way, for `longest` at most, and until each login that is being
+    /// renewed is saved.
     pub async fn finish(&self, longest: Duration) {
         let _ = tokio::time::timeout(longest, self.requests.acquire_many(REQUESTS)).await;
+        if let Some(api) = &self.api {
+            let _ = tokio::time::timeout(LAST_LOGIN, api.settle()).await;
+        }
     }
 
     /// Gives a request to the Python server: a socket to write it to and read the reply from.

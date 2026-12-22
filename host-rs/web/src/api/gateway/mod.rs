@@ -27,7 +27,7 @@ use tokio::{
     task::spawn_blocking,
 };
 
-use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files, room::Patience};
+use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files, room::Patience, spotify};
 use crate::{door::Wanted, socket::Socket, store::devices::Holder, told};
 
 const PREFIX: &str = "/gateway/v1/";
@@ -43,6 +43,7 @@ pub const LARGEST_CALL: usize = jarvis_contracts::LIMITS
     .at("model_call")
     .at("bytes")
     .whole();
+const SPOTIFY_ACTION: &str = "/gateway/v1/spotify/action";
 const NO_CALL: &str = "invalid_request";
 const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
 
@@ -83,6 +84,7 @@ pub fn largest_body(path: &str) -> usize {
     match path {
         COMPLETIONS => LARGEST_CALL,
         voice::SPEECH => voice::LARGEST_BODY,
+        SPOTIFY_ACTION => spotify::LARGEST_BODY,
         _ => LARGEST_BODY,
     }
 }
@@ -127,6 +129,10 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "chat/completions") | (false, "chat/ws" | "listen" | "wake-listen") => {
             |_, _, _| Err(Halt::HandOn)
         }
+        (false, "spotify/status") => Api::spotify_status,
+        (true, "spotify/connect") => Api::spotify_connect,
+        (true, "spotify/disconnect") => Api::spotify_disconnect,
+        (true, "spotify/action") => Api::spotify_action,
         (false, "wake") => Api::wake_info,
         (false, "vad/model") => Api::vad_model,
         (true, "speech") => Api::speech,

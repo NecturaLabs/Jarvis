@@ -13,11 +13,12 @@ from jarvis.config_tools import ToolsConfig
 from jarvis_host import voices
 from jarvis_host.personaprompt import web_personality
 from jarvis_host.spotify.auth import TokenStore, authorize_callback, make_pkce
+from jarvis_host.spotify.errors import say
 from jarvis_host.spotify.rustspotify import save_callback
 from jarvis_host.webchat.auth import MAX_OAUTH_CODE, TOKEN, AuthError
 from jarvis_host.webchat.profilefiles import checked, held
 
-NOT_DISCONNECTED = "Could not disconnect Spotify. Try again."
+NOT_DISCONNECTED = say("account", "not_disconnected")
 MAX_NAME = config.MAX_PERSONA_NAME
 MAX_PERSONALITY = config.MAX_PERSONALITY
 
@@ -143,6 +144,7 @@ class SpotifyLink:
     client_id: str
     store: AuthStore
     tools: ToolsConfig = field(default_factory=ToolsConfig)  # who reaches Spotify with these logins
+    stand_in: str = ""  # the address of a test's Spotify on loopback, for the Rust program
     # Until when (`time.monotonic`) Spotify takes no request of a profile, and if its quota is why.
     _limits: dict[Path, tuple[float, bool]] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)

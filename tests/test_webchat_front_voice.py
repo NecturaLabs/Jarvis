@@ -203,7 +203,7 @@ def settle_down(pair: Pair) -> None:
         except SpeechBusyError:
             return False
 
-    wait_until(is_free)
+    assert wait_until(is_free)
 
 
 def test_a_recording_nobody_can_make_out_is_told_the_same(pairs: tuple[Pair, Pair]) -> None:

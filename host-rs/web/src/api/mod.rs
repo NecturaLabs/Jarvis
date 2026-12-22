@@ -12,6 +12,7 @@ mod own;
 mod owner;
 pub mod room;
 mod sign_in;
+pub mod spotify;
 #[cfg(test)]
 mod tests;
 
@@ -263,6 +264,10 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "/auth/google/callback") => {
             Anyone(|api, asked| api.finish(asked, api.google.as_ref()))
         }
+        (false, "/spotify/start") => Anyone(Api::spotify_start),
+        (false, "/spotify/cli") => Anyone(Api::spotify_for_computer),
+        (false, "/spotify/callback") => Anyone(Api::spotify_back),
+        (true, "/spotify/disconnect") => Member(Api::spotify_leave),
         (true, "/auth/logout") => Anyone(Api::sign_out),
         (true, "/auth/link") => Member(Api::link),
         (true, "/device/start") => Anyone(Api::device_start),
@@ -372,6 +377,9 @@ pub struct Api {
     link: Arc<Link>,
     /// Where model calls go. Without it the Python server answers them.
     model: Option<gateway::model::Model>,
+    /// Spotify for the accounts that link it, when the site offers that.
+    music: Option<spotify::Music>,
+    music_in_python: bool,
     under_way: Semaphore,
     room: Rooms,
     chats_open: Arc<gateway::chat::Open>,
@@ -390,6 +398,7 @@ impl Api {
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
         let db = |file, seconds| Db::new(file, Duration::from_secs(seconds));
+        let roots = oauth::authorities(&accounts.certificates)?;
         Ok(Self {
             access: Access {
                 db: db(accounts.access, 5),
@@ -409,7 +418,7 @@ impl Api {
             shown: Shown::new(accounts.shown)?,
             maintenance: accounts.maintenance,
             exchange: Exchange::new(
-                &accounts.certificates,
+                roots.clone(),
                 accounts.user_agent,
                 Google {
                     issuers: accounts.google_issuers,
@@ -422,6 +431,11 @@ impl Api {
             page,
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
+            music_in_python: accounts.spotify_in_python,
+            music: accounts
+                .spotify
+                .map(|told| spotify::Music::new(told, roots))
+                .transpose()?,
             under_way: Semaphore::new(most),
             chats_open: Arc::default(),
             room: Rooms::default(),
@@ -429,6 +443,13 @@ impl Api {
             walks: Walks::default(),
             has_workspaces: AtomicBool::new(false),
         })
+    }
+
+    /// Waits until nothing is under way that a restart would lose.
+    pub async fn settle(&self) {
+        if let Some(music) = &self.music {
+            music.finish().await;
+        }
     }
 
     /// Room for a body this large, or any of a computer: only for someone who may use the site now.

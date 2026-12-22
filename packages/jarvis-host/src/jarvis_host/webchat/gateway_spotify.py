@@ -19,6 +19,7 @@ from jarvis.config import SpotifyConfig
 from jarvis.operations import ArgumentError, OperationError, UncertainOutcomeError, validate_args
 from jarvis.policy import Origin
 from jarvis_host.spotify.auth import authorize_callback, make_pkce
+from jarvis_host.spotify.errors import say
 from jarvis_host.spotify.rustspotify import save_callback, spotify_ops
 from jarvis_host.webchat import gateway_workspace, workspace_api
 from jarvis_host.webchat.auth import FLOW_AGE, MAX_OAUTH_CODE, TOKEN, AuthError
@@ -43,8 +44,8 @@ CLI_START_ROUTE: Final = "/spotify/cli"
 MAX_BODY: Final = 32_768
 _TICKET_PREFIX: Final = "cli-spotify-ticket:"
 _FLOW_PREFIX: Final = "cli-spotify-flow:"
-_UNCONFIGURED_MSG: Final = "Spotify is not configured on this server."
-_UNLINKED_MSG: Final = "Spotify is not connected. Run `jarvis spotify login` first."
+_UNCONFIGURED_MSG: Final = say("account", "unconfigured")
+_UNLINKED_MSG: Final = say("account", "unlinked")
 
 
 def begin_cli_ticket(link: SpotifyLink, profile: str) -> str:
@@ -130,7 +131,7 @@ def _run_spotify_op(
     op = by_name.get(op_name)
     if op is None:
         return workspace_api.Answer.error(
-            HTTPStatus.BAD_REQUEST, f"Unknown Spotify operation: {op_name!r}."
+            HTTPStatus.BAD_REQUEST, say("account", "unknown", name=repr(op_name))
         )
     try:
         validated: dict[str, Any] = validate_args(op, raw_args)

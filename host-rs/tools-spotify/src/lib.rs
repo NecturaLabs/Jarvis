@@ -13,6 +13,7 @@ mod library;
 pub mod log;
 pub mod names;
 mod net;
+pub mod offered;
 mod ops;
 mod play;
 mod player;
@@ -200,7 +201,7 @@ impl Spotify {
 }
 
 const REFRESH: &str = "spotify_refresh";
-const SIGN_IN: &str = "spotify_sign_in";
+pub const SIGN_IN: &str = "spotify_sign_in";
 const NAMES: [&str; 17] = [
     REFRESH,
     SIGN_IN,

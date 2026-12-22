@@ -19,7 +19,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `replies.json` | What Jarvis's own answers are checked for. By the engine and in Python: the words that the result of a call begins with when it did not work (`failed_call`), the stock interjections before one (`openers`), and as regular expressions a stock offer of more help after one (`offer`). In Python so far: the claim that a program is open or running (`program_state`; a match with the group `then` does not count) and a question about what was meant (`asked_meant`). They are matched without regard to case, and never against what the user says. |
 | `logs.json` | What a log line of any program holds: its fields, levels and outcomes, how a code and an error of Python look, and every event with what it means. |
 | `web.json` | What the web tools of the host share: the services and limits, the words for each failure, and the tables of countries, regions and weather. |
-| `spotify.json` | What Python and Rust share about Spotify: its addresses, what a login asks for, every limit and wait, and the words of each answer and failure. |
+| `spotify.json` | What Python and Rust share about Spotify: its addresses, what a login asks for, every limit and wait, the operations with the arguments each takes, and the words of each answer and failure. |
 | `settings.json` | Every setting of the host: its type, default, limits, further rules and what it does, with the words of each error ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md)). Rust reads `config.toml` by it. The Python models have the same rules for one more release, and a test compares them. |
 | `jarvisctl.json` | What `jarvisctl` takes on its command line, and its help: every command, action and option. Python builds its parser from it, and `host-rs/ctl` writes the help pages from it. |
 | `services.json` | What the host writes for systemd and Strata: the lines of each user unit, the numbers of the model server's profile, and the words of each refusal. `{name}` is filled in, and a line that is only `{name}` stands for a block of lines. Python and Rust both write from it. |
@@ -36,7 +36,7 @@ How each side reads them:
 
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
-  Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json`, `tools-media` `media.json` and
+  Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json` and `texts.json`, `tools-media` `media.json` and
   `files.json`, `tools-pc` `files.json` and `serious.json`, `tools-desktop` `desktop.json`, `settings` `settings.json`,
   `ctl` `jarvisctl.json`, `filter` the folder `filters/`, and `services` `services.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.

@@ -81,6 +81,8 @@ MOST_LINKS: Final = 40  # on one path, as in Linux itself
 SESSION: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TZ")
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
+# The same for one that may be renewing a Spotify login: a new token that is not saved is lost.
+LAST_S = 30.0
 # Where the user's folders are: all of the environment that a program with a question gets.
 FOLDERS: Final = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
 

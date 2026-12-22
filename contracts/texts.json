@@ -157,5 +157,17 @@
     "revoked": "This account no longer has access. Ask the owner.",
     "terms": "The terms of use changed. Open the web chat and accept them, then try again.",
     "paused": "The owner paused this account. Ask the owner."
+  },
+  "argument": {
+    "no_object": "arguments must be a JSON object",
+    "unknown": "unknown argument {name} (its arguments: {offered})",
+    "missing": "missing argument(s): {names}",
+    "text": "{name} must be a string",
+    "empty": "{name} must not be empty",
+    "short": "{name} must be at least {least} characters",
+    "long": "{name} is too long: at most {most} characters",
+    "one_of": "{name} must be one of {values}",
+    "whole": "{name} must be an integer",
+    "yes_no": "{name} must be true or false"
   }
 }

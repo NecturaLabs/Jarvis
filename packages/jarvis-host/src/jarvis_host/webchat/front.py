@@ -32,10 +32,11 @@ from uuid import uuid4
 import certifi
 
 from jarvis import contract, logfiles
+from jarvis.config import SpotifyConfig
 from jarvis.logline import event
 from jarvis.model import REMOTE_CONNECT_S
-from jarvis_host import hostprogram
-from jarvis_host.hostprogram import END_S, START_S, end
+from jarvis_host import espeak, hostprogram
+from jarvis_host.hostprogram import END_S, LAST_S, START_S, end
 from jarvis_host.webchat import (
     devices,
     front_speech,
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
     from jarvis.config_webchat import WebchatConfig
     from jarvis.model import StrataModel
     from jarvis_host.webchat.auth import OAuthProvider
+    from jarvis_host.webchat.profile import SpotifyLink
     from jarvis_host.webchat.server import Site
 
 LOG = logging.getLogger(__name__)
@@ -201,6 +203,20 @@ def _stop_profiles(site: Site, question: dict[str, object]) -> bool:
     return True
 
 
+def _stop_profile(site: Site, question: dict[str, object]) -> bool:
+    site.chat.stop_profile(str(question["profile"]))
+    return True
+
+
+def _sounds(_site: Site, question: dict[str, object]) -> list[str]:
+    """Return how names sound; none when that cannot be told, and spelling alone counts then."""
+    try:
+        return [espeak.sounds(name) for name in cast("list[str]", question["names"])]
+    except Exception:
+        LOG.exception("could not work out how names sound")
+        return []
+
+
 def _chats(site: Site, question: dict[str, object]) -> dict[str, object]:
     return run_control.unsaved_chats(site.chat, _root(site, question))
 
@@ -300,6 +316,8 @@ ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "abilities": _abilities,
     "end_session": _end_session,
     "stop_profiles": _stop_profiles,
+    "stop_profile": _stop_profile,
+    "sounds": _sounds,
     "chats": _chats,
     "chat": _chat,
     "workspaces": lambda site, _question: site.chat.sandbox is not None,
@@ -355,6 +373,17 @@ def _model(model: StrataModel) -> dict[str, object] | None:
     }
 
 
+def _spotify(link: SpotifyLink | None) -> dict[str, object] | None:
+    """Return the app accounts link at Spotify, and how the operations behave for them."""
+    if link is None:
+        return None
+    return {
+        "client_id": link.client_id,
+        "setting": SpotifyConfig().model_dump(),
+        "stand_in": link.stand_in or None,
+    }
+
+
 def prepare(site: Site) -> bool:
     """Make the tables of the accounts, and return whether the program may answer for them.
 
@@ -406,6 +435,8 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "google_pictures": GOOGLE_AVATAR_ORIGIN,
         "user_agent": USER_AGENT,
         "model": _model(site.chat.model),
+        "spotify": _spotify(site.spotify),
+        "spotify_in_python": bool(site.spotify and site.spotify.tools.spotify != "rust"),
     }
 
 
@@ -551,7 +582,7 @@ class FrontServer:
             else:  # no descriptor was left for its socket: the client's connection ends
                 LOG.error("A web request came without its socket: too many files are open.")
         link.close()
-        code = end(self._process)
+        code = end(self._process, LAST_S)
         with self._lock:
             if self._stopping:
                 return False
@@ -633,7 +664,7 @@ class FrontServer:
         """Stop, and free the address."""
         self.shutdown()
         self._link.close()
-        end(self._process)
+        end(self._process, LAST_S)
         for listener in self._listeners:
             listener.close()
         if isinstance(self._alone, TlsHttp3Server):

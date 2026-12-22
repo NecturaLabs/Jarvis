@@ -28,6 +28,8 @@ hyper-util = { version = "=0.1.22", features = ["tokio"] }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-program = { path = "../program" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }
+jarvis-tools-spotify = { path = "../tools-spotify" }
+jarvis-tools-web = { path = "../tools-web" }
 quinn = { version = "=0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 regex-lite = "=0.1.9"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
