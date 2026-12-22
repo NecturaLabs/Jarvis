@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from jarvis.config import AppConfig
     from jarvis.operations import Request
 
-WORKSPACES = tuple(str(number) for number in range(1, 11))
+WORKSPACES = tuple(str(number) for number in range(1, contract.DESKTOP["workspaces"] + 1))
 BACKGROUND = "background"
 SPECIAL: Final[str] = contract.DESKTOP["background"]  # a special workspace, shown only when toggled
 # Where a program opens when the owner named no place.

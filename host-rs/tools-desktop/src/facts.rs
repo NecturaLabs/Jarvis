@@ -25,6 +25,8 @@ pub struct Facts {
     pub page_launcher: Vec<String>,
     /// Where a program opens when the user names no place.
     pub default_workspace: String,
+    /// How many workspaces a user can name.
+    pub workspaces: u32,
     /// What starts the Steam client itself.
     pub steam: Vec<String>,
     /// What Steam starts a game by, before the game's number.

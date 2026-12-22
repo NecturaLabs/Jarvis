@@ -41,6 +41,7 @@
   "launch": ["uwsm-app", "--"],
   "page_launcher": ["uwsm-app", "--", "xdg-open"],
   "default_workspace": "1",
+  "workspaces": 10,
   "steam": ["steam", "com.valvesoftware.Steam"],
   "game_link": "steam://rungameid/",
   "backdrop": [20, 20, 24],
@@ -50,7 +51,8 @@
     },
     "place": {
       "workspace": "on workspace {workspace}",
-      "background": "in the background"
+      "background": "in the background",
+      "none": "a place is a workspace from 1 to {last}, or the background."
     },
     "windows": {
       "heading": "Open windows:",

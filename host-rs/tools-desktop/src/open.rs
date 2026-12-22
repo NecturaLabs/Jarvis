@@ -29,7 +29,7 @@ use crate::{
     hyprland::{Start, quoted},
     names::{Known, Named, is_steam},
     shell::joined,
-    windows::{Desktop, Identity, Placed, at, workspace_of},
+    windows::{Desktop, Identity, Placed, at, sent_to},
 };
 
 /// How long after the start its windows may be moved, more than it takes to wait for them.
@@ -127,6 +127,11 @@ pub fn open(
     if let Err(refused) = may_act(setting.caller.as_ref(), &say("open", "action", &[])) {
         return Some(Err(refused));
     }
+    let place = asked.place.as_deref();
+    let workspace = match sent_to(place.unwrap_or(&FACTS.default_workspace)) {
+        Ok(workspace) => workspace,
+        Err(refused) => return Some(Err(refused)),
+    };
     let known = known(setting, look);
     let named = match known.find(&asked.app) {
         Ok(named) => named,
@@ -136,9 +141,8 @@ pub fn open(
         .case_insensitive(true)
         .build()
         .ok()?;
-    let place = asked.place.as_deref();
     let opening = Opening {
-        workspace: workspace_of(place.unwrap_or(&FACTS.default_workspace)),
+        workspace,
         may_move: place.is_some() && !setting.caller.as_ref().is_some_and(Caller::is_foreign),
         named,
         windows,

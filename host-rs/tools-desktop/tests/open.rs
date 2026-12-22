@@ -433,6 +433,51 @@ fn a_fullscreen_window_is_not_taken_for_the_one_that_was_opened() {
     );
 }
 
+/// It is put into what Hyprland runs, so nothing else than a place is, whatever Python let through.
+#[test]
+fn a_place_that_is_none_is_refused_before_anything_is_read() {
+    let root = Root::new(&BTreeMap::new());
+    let wrong = [
+        "1 silent] x",
+        "1, follow = true",
+        "11",
+        "0",
+        "01",
+        "+1",
+        "1 ",
+        "",
+        "special:jarvis",
+        "e+1",
+        "Background",
+    ];
+    for (place, may) in wrong
+        .map(|place| (place, false))
+        .into_iter()
+        .chain([("10", true), ("background", true)])
+    {
+        let [(name, mut args, mut setting), _] = acts(&root);
+        let folder = Root::new(&BTreeMap::new());
+        let socket = folder.0.join("s");
+        // The list says that it is open already, unless nobody looks.
+        let open = r#"[{"address": "0xa1", "class": "editor", "workspace": {"address": "1"}}]"#;
+        let turns = Turns {
+            lists: VecDeque::from([open.to_owned()]),
+            ..plain()
+        };
+        let ran = hyprland(&socket, turns);
+        setting["socket"] = json!(socket);
+        args["where"] = json!(place);
+        let said = call(name, args, setting).unwrap();
+        assert_eq!(said["done"].is_object(), may, "{place:?} {said}");
+        assert_eq!(
+            said["failed"]["kind"] == "refused",
+            !may,
+            "{place:?} {said}"
+        );
+        assert!(ran.lock().unwrap().is_empty());
+    }
+}
+
 /// Hyprland was told, and goes, or says nothing.
 #[test]
 fn a_start_that_is_not_answered_may_have_opened_something() {

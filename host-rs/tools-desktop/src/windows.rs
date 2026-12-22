@@ -206,6 +206,17 @@ pub fn at(workspace: &str) -> String {
     say("place", "workspace", &[("workspace", workspace)])
 }
 
+/// The workspace that a call sends something to. Any other text is refused: it is put into what Hyprland
+/// runs.
+pub fn sent_to(named: &str) -> Result<&str, Failed> {
+    let last = FACTS.workspaces;
+    if named == BACKGROUND || (1..=last).any(|number| number.to_string() == named) {
+        return Ok(workspace_of(named));
+    }
+    let last = last.to_string();
+    Err(Failed::refused(say("place", "none", &[("last", &last)])))
+}
+
 /// The workspace that a call names.
 pub fn workspace_of(named: &str) -> &str {
     if named == BACKGROUND {
