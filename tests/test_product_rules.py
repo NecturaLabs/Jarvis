@@ -54,7 +54,8 @@ HTTPCORE_FILES = {
 SUBPROCESS_FILES = {
     "jarvis/client/pdf.py": "Poppler's readers in an offline bwrap namespace, for a PDF copy",
     "jarvis_host/webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope "
-    "and bwrap with only its profile mounted (ADR 0046)",
+    "and bwrap with only its profile mounted (ADR 0046), and `cat` in a scope that wants "
+    "the speech process's unit while the server runs (ADR 0069)",
     "jarvis_host/webchat/shell.py": "the browser profile's typed `run_command`, in a network "
     "namespace with checked public proxy egress (ADR 0048)",
     "jarvis_host/webchat/usrview.py": "ldd over the allowed programs, to show browser chat's "

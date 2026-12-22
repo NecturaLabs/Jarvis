@@ -198,11 +198,11 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
-    speech = speech_unit(updated)
+    speech, failed = speech_unit(updated)
     _record_setup(updated, args, STRATA_UNIT, JARVIS_UNIT, *speech)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}")
     print("units: " + ", ".join(str(u) for u in (*units, *speech.values())))
-    result = _setup_units(STRATA_UNIT, JARVIS_UNIT, *speech, enable=args.enable)
+    result = _setup_units(STRATA_UNIT, JARVIS_UNIT, *speech, enable=args.enable) or failed
     _setup_spotify(updated, failed=result)
     return result
 
@@ -285,22 +285,39 @@ def _installer_files() -> tuple[Path | None, Path | None]:
     return venv, None
 
 
-def speech_unit(cfg: config.Config) -> dict[str, Path]:
+def speech_unit(cfg: config.Config) -> tuple[dict[str, Path], int]:
     """Write the speech process's unit when the setting is on, else take it away.
 
     It is enabled at once, which starts nothing by itself: the voice service and the web chat's
-    bring it up. Return the unit by name when it is there.
+    bring it up. Return the unit by name when it is wanted, and 1 when systemd did not do its part,
+    which is said. A unit that could not be stopped keeps its file and its place in the record.
     """
     path = services.unit_dir() / SPEECH_UNIT
     if cfg.audio.speech_process:
         services.write_speech_unit()
-        systemctl("enable", SPEECH_UNIT)
-        return {SPEECH_UNIT: path}
+        return {SPEECH_UNIT: path}, _told_systemd("enable", "enable", SPEECH_UNIT)
     if path.is_file():
-        systemctl("disable", "--now", SPEECH_UNIT)
+        if _told_systemd("stop", "disable", "--now", SPEECH_UNIT):
+            return {}, 1
         path.unlink(missing_ok=True)
+        try:
+            installed.drop_units(SPEECH_UNIT)
+        except OSError as exc:
+            print(f"jarvis: the install record could not be written: {exc}", file=sys.stderr)
         print("the speech process is gone; `jarvisctl restart` has Jarvis load the voices itself")
-    return {}
+    return {}, 0
+
+
+def _told_systemd(what: str, *args: str) -> int:
+    """Run `systemctl` for the speech process; return 1, having said so, when it fails."""
+    try:
+        code = systemctl(*args)
+    except OSError as exc:
+        print(f"jarvis: could not reach the systemd user manager: {exc}", file=sys.stderr)
+        code = 1
+    if code:
+        print(f"jarvis: could not {what} {SPEECH_UNIT}; run setup again", file=sys.stderr)
+    return min(code, 1)
 
 
 def _setup_units(*units: str, enable: bool) -> int:
@@ -422,13 +439,14 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.
             services.write_remote_key(cfg, key)
         config.save(cfg, base=current)
     _setup_workspace(cfg)
-    speech = speech_unit(cfg)
+    speech, failed = speech_unit(cfg)
     _record_setup(cfg, args, JARVIS_UNIT, *speech)
     print(f"config: {paths.config_file()}\nvoice unit: {unit}")
     active = args.enable and unit_state(JARVIS_UNIT) == "active"
     code = _setup_units(JARVIS_UNIT, *speech, enable=args.enable)
     if code == 0 and active:
         code = systemctl("restart", JARVIS_UNIT)
+    code = code or failed
     _setup_spotify(cfg, failed=code)
     return code
 

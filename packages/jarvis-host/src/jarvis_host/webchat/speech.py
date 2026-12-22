@@ -563,8 +563,12 @@ class Speech:
         return self._models().speak(words, setting, fallback=fallback, stopped=stopped)
 
     def can_speak(self) -> bool:
-        """Whether a voice is there to speak replies, without loading one."""
-        return self.speaker is not None or (_voice_files(self.cfg) and self._models().ready())
+        """Whether a voice is there to speak replies now, without loading one."""
+        return self.speaker is not None or (self.has_voice() and self._models().ready())
+
+    def has_voice(self) -> bool:
+        """Whether a voice is installed; its process may be down for a moment (`can_speak`)."""
+        return self.speaker is not None or _voice_files(self.cfg)
 
     def hearing(self) -> State:
         """Whether speech becomes text now; "degraded" is here, while the speech server is off."""

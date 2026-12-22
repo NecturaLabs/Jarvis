@@ -20,7 +20,7 @@ from waiting import settle, wait_until
 import jarvis_host
 from jarvis import config, paths
 from jarvis.config import AudioConfig, Config
-from jarvis_host import services
+from jarvis_host import installed, services
 from jarvis_host.cli import doctor, lifecycle, main, uninstall
 from jarvis_host.cli import run as cli_run
 from jarvis_host.cli import setup as cli_setup
@@ -376,6 +376,7 @@ def test_the_unit_has_the_voice_services_limits_and_comes_back_after_a_crash() -
     assert "Restart=on-failure" in lines
     assert "RestartPreventExitStatus=2" in lines
     assert "Environment=PIPEWIRE_REMOTE=/nonexistent" in lines
+    assert "UMask=0077" in lines  # it writes nothing for the owner, unlike the voice service
 
 
 def test_the_voice_unit_does_not_name_the_process() -> None:
@@ -402,16 +403,48 @@ def test_setup_writes_the_unit_with_the_setting_and_takes_it_away_without(
 ) -> None:
     unit = services.unit_dir() / services.SPEECH_UNIT
     on, off = (Config(audio=AudioConfig(speech_process=on)) for on in (True, False))
-    assert cli_setup.speech_unit(off) == {}
+    installed.record(units=(services.JARVIS_UNIT, services.SPEECH_UNIT))
+    assert cli_setup.speech_unit(off) == ({}, 0)
     assert systemctl == []
-    assert cli_setup.speech_unit(on) == {services.SPEECH_UNIT: unit}
+    assert cli_setup.speech_unit(on) == ({services.SPEECH_UNIT: unit}, 0)
     assert unit.read_text(encoding="utf-8") == services.speech_unit()
-    assert cli_setup.speech_unit(off) == {}
+    assert cli_setup.speech_unit(off) == ({}, 0)
     assert not unit.exists()
+    record = installed.read()
+    assert record is not None
+    assert record.units == (services.JARVIS_UNIT,)
     assert systemctl == [
         ("enable", services.SPEECH_UNIT),
         ("disable", "--now", services.SPEECH_UNIT),
     ]
+
+
+def _refuses(*_args: str) -> int:
+    return 1
+
+
+def _unreachable(*_args: str) -> int:
+    raise FileNotFoundError
+
+
+@pytest.mark.parametrize("systemctl", [_refuses, _unreachable])
+def test_setup_says_when_systemd_does_not_take_the_unit(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    systemctl: Callable[..., int],
+) -> None:
+    unit = services.unit_dir() / services.SPEECH_UNIT
+    installed.record(units=(services.SPEECH_UNIT,))
+    monkeypatch.setattr(cli_setup, "systemctl", systemctl)
+    on, off = (Config(audio=AudioConfig(speech_process=on)) for on in (True, False))
+    assert cli_setup.speech_unit(on) == ({services.SPEECH_UNIT: unit}, 1)
+    assert "could not enable" in capsys.readouterr().err
+    assert cli_setup.speech_unit(off) == ({}, 1)
+    assert "could not stop" in capsys.readouterr().err
+    assert unit.is_file()  # it may still run: uninstall and the next setup find it
+    record = installed.read()
+    assert record is not None
+    assert services.SPEECH_UNIT in record.units
 
 
 def test_uninstall_stops_the_process_after_the_voice_and_before_the_model_server() -> None:

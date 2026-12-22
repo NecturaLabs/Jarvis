@@ -141,8 +141,8 @@ NoNewPrivileges=yes
 LockPersonality=yes
 RestrictSUIDSGID=yes
 """
-# Strata writes nothing for the owner: whatever it creates is private.
-_HARDENING_STRATA = """\
+# Strata and the speech process write nothing for the owner: whatever they create is private.
+_HARDENING_PRIVATE = """\
 UMask=0077
 """
 # What only the voice service takes: it runs no model engine, whose GPU runtime is not shown to
@@ -999,7 +999,7 @@ MemoryMax={limit}
 {in_ram}CPUWeight={_CPU_WEIGHT}
 Slice=background.slice
 TimeoutStopSec=45
-{_HARDENING}{_HARDENING_STRATA}
+{_HARDENING}{_HARDENING_PRIVATE}
 [Install]
 WantedBy={target}
 """
@@ -1045,9 +1045,10 @@ SPEECH_MEMORY_GIB = 8  # the speech process's cap: the voices, and Voxtype for t
 def speech_unit() -> str:
     """Return the `jarvis-speech.service` unit text (the speech process).
 
-    The voice service and the web chat's each bring it up and it ends with the last of them. They
-    go on without it: a crash restarts it for as long as it takes, soon at first. It plays nothing,
-    so it has no way to PipeWire.
+    The voice service and the web chat's each bring it up and it ends with the last of them. A web
+    server run in any other way wants it too (`webchat.sandbox.speech_wanted`). They go on without
+    it: a crash restarts it for as long as it takes, soon at first. It plays nothing, so it has no
+    way to PipeWire.
     """
     exe = exec_program(str(Path(sys.executable).parent / "jarvisctl"), "jarvisctl executable")
     users = f"{JARVIS_UNIT} {WEBCHAT_UNIT}"
@@ -1070,7 +1071,7 @@ RestartMaxDelaySec=30
 MemoryMax={SPEECH_MEMORY_GIB}G
 CPUWeight={_CPU_WEIGHT}
 TimeoutStopSec=15
-{_HARDENING}{_HARDENING_VOICE}
+{_HARDENING}{_HARDENING_PRIVATE}{_HARDENING_VOICE}
 [Install]
 WantedBy={users}
 """

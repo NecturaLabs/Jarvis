@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 
 MAX_CONNECTIONS = 64
 VOICE_CONNECTIONS = 8  # of those, how many only the voice service gets
+MAX_WAITING = 16  # connections beside them that have not said hello yet
 RETRY_S = 1.0  # after a connection could not be taken
 MAX_ENGINES = 8  # kinds of client and their settings kept
 MIN_SPEED, MAX_SPEED = 0.1, 10.0  # beyond what any setting allows
@@ -64,6 +65,7 @@ class SpeechProcess:
         self._engines: dict[str, SpeechEngine] = {}
         self._guard = threading.Lock()
         self._wires: dict[wire.Wire, Lane] = {}
+        self._waiting: dict[wire.Wire, None] = {}  # they have not said hello, the first one first
         self._sock: socket.socket | None = None
         self._lock_fd = -1
 
@@ -100,7 +102,7 @@ class SpeechProcess:
             self.path.unlink()
         os.close(self._lock_fd)
         with self._guard:
-            wires = list(self._wires)
+            wires = [*self._wires, *self._waiting]
         for one in wires:
             one.close()
 
@@ -124,27 +126,20 @@ class SpeechProcess:
         finally:
             with self._guard:
                 self._wires.pop(line, None)
+                self._waiting.pop(line, None)
             line.close()
 
     def _talk(self, line: wire.Wire) -> None:
-        with self._guard:  # counted before its hello: one that says none is a connection too
-            if self._sock is None:
-                return  # accepted as `close` ended the others
-            if len(self._wires) >= MAX_CONNECTIONS:
-                line.send(_busy())
-                return
-            self._wires[line] = "tool"
+        if not self._let_in(line):
+            return
         hello, _ = line.receive(wire.HELLO_S)
         if hello.get("hello") != wire.NAME or hello.get("version") != wire.VERSION:
             line.send({"error": "version", "version": wire.VERSION})
             return
         lane, cfg = _asked(hello)
-        with self._guard:
-            others = sum(kind != "voice" for kind in self._wires.values())
-            if lane != "voice" and others > MAX_CONNECTIONS - VOICE_CONNECTIONS:
-                line.send(_busy())
-                return
-            self._wires[line] = lane
+        if not self._has_room(line, lane):
+            line.send({"error": "busy", "message": "too many connections"})
+            return
         engine = self._engine_for(cfg, lane)
         line.send({"hello": wire.NAME, "version": wire.VERSION})
         while True:
@@ -155,6 +150,34 @@ class SpeechProcess:
                 raise wire.GarbledError
             _Request(line, _id(message)).answer(engine, message)
 
+    def _let_in(self, line: wire.Wire) -> bool:
+        """Count a new connection; of too many that have said nothing the oldest is let go."""
+        silent = None
+        with self._guard:
+            if self._sock is None:
+                return False  # accepted as `close` ended the others
+            if len(self._waiting) >= MAX_WAITING:
+                silent = next(iter(self._waiting))
+                del self._waiting[silent]
+            self._waiting[line] = None
+        if silent is not None:
+            silent.close()  # its thread finds out; who means to talk has said hello by now
+        return True
+
+    def _has_room(self, line: wire.Wire, lane: Lane) -> bool:
+        """Give a connection that said hello a place among its kind, if there is one."""
+        with self._guard:
+            others = sum(kind != "voice" for kind in self._wires.values())
+            if (
+                line not in self._waiting  # just let go
+                or len(self._wires) >= MAX_CONNECTIONS
+                or (lane != "voice" and others >= MAX_CONNECTIONS - VOICE_CONNECTIONS)
+            ):
+                return False
+            del self._waiting[line]
+            self._wires[line] = lane
+            return True
+
     def _engine_for(self, cfg: Config, lane: Lane) -> SpeechEngine:
         key = json.dumps([lane, str(cfg.data_dir), cfg.audio.model_dump_json()])
         with self._guard:
@@ -164,10 +187,6 @@ class SpeechProcess:
             while len(self._engines) > MAX_ENGINES:
                 del self._engines[next(iter(self._engines))]
             return engine
-
-
-def _busy() -> Mapping[str, object]:
-    return {"error": "busy", "message": "too many connections"}
 
 
 def _asked(hello: Mapping[str, object]) -> tuple[Lane, Config]:

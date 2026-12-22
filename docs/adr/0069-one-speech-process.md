@@ -62,14 +62,16 @@ RVC converter, which already runs apart and has one user; Praat; and driving Vox
   connection is closed.
 - Limits: 20,000 characters of text, 10 MiB of sound to a `hear`, `clean` or `listen` (a `wake` has no limit), 256 MiB
   of an answer, a `speed` from 0.1 to 10, a `video_s` up to 900, 2 s for a hello and 10 s for a message to be read.
-  There are 64 connections, of which 8 are kept for the voice service.
+  There are 64 connections, of which 8 are kept for the voice service, and beside them 16 that have not said hello yet;
+  one more of those ends the oldest.
 - The client gives up a process that is silent for 20 s during a request, and one that takes 15 minutes for the next
   part of an answer. The process gives up a `hear` or `clean` whose sound stops for 20 s; a `listen` or `wake` may be
   silent for as long as the client stays.
 
 **Whose turn it is:** the voice service's speech is made at once, beside the one piece another request may be at, and
 no other piece begins until it is done. Everyone else, web users and tools, takes turns, a piece each. The limits per
-person stay in the web server.
+person stay in the web server. Sixteen voices with their settings stay loaded for the voice service and sixteen for the
+others, so web users' voices never displace the one Jarvis speaks with.
 
 **When it is down:** a request fails at once: speech as a voice that cannot load, a recording as one that could not be
 transcribed. It waits up to 5 s only when the process was there within the last 10 s or Jarvis has just started. The
@@ -78,8 +80,9 @@ back; meanwhile recordings are transcribed uncleaned. The unit restarts it after
 goes on with the next process, from the sound the web server kept, and the web's wake word is listened for afresh;
 when no process comes back, the page is told that listening ended.
 
-**Its unit** starts with the voice service or `jarvis-webchat.service` and stops with the last of them. `jarvisctl setup`
-writes and enables it, or removes it when the setting is off. No text or sound is logged or written to disk, except
+**Its unit** starts with the voice service or `jarvis-webchat.service` and stops with the last of them. A web server
+started in any other way counts too: while it runs it holds a small systemd scope that wants the unit. `jarvisctl setup`
+writes and enables the unit, or removes it when the setting is off. No text or sound is logged or written to disk, except
 the private file Voxtype reads, as before.
 
 ## Consequences

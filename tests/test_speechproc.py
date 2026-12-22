@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast, override
 
 import numpy as np
@@ -21,6 +22,7 @@ from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc import client as client_module
 from jarvis_host.speechproc import server as server_module
 from jarvis_host.speechproc import wire
+from jarvis_host.speechproc.bank import MAX_VOICES, VoiceBank
 from jarvis_host.speechproc.base import NothingSpokenError
 from jarvis_host.speechproc.client import (
     RemoteEngine,
@@ -28,8 +30,15 @@ from jarvis_host.speechproc.client import (
     SpeechFailedError,
     SpeechProcessError,
 )
+from jarvis_host.speechproc.engine import SpeechEngine
 from jarvis_host.speechproc.remote import RemoteKokoro, cleaner
-from jarvis_host.speechproc.server import MAX_CONNECTIONS, VOICE_CONNECTIONS, SpeechProcess, serving
+from jarvis_host.speechproc.server import (
+    LANES,
+    MAX_CONNECTIONS,
+    VOICE_CONNECTIONS,
+    SpeechProcess,
+    serving,
+)
 from jarvis_host.speechproc.turns import StoppedError
 from jarvis_host.voice.parts import VadModel
 
@@ -353,6 +362,19 @@ def test_web_connections_leave_room_for_the_voice_service(path: Path) -> None:
         assert _said(full)["error"] == "busy"
         with _client(path, "voice") as spoken:
             assert spoken.ready()
+
+
+def test_connections_that_say_nothing_keep_nobody_out(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wire, "HELLO_S", 30.0)
+    monkeypatch.setattr(client_module, "COMING_S", 0.0)
+    with serving(path), contextlib.ExitStack() as opened:
+        silent = [opened.enter_context(_raw(path)) for _ in range(MAX_CONNECTIONS + 10)]
+        for lane in LANES:
+            with _client(path, lane) as client:
+                assert client.ask("status")["done"] is True
+        assert _said(silent[0]) == {}  # the ones silent longest are let go for new ones
 
 
 def test_messages_come_whole_however_they_are_cut() -> None:
@@ -822,6 +844,54 @@ def test_voices_lost_while_they_load_are_not_called_ready(
     assert ready == [2]
 
 
+def _refusing(path: Path) -> Generator[None]:
+    """Serve a process that refuses the first hello it gets and is gone."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as other:
+        other.bind(str(path))
+        other.listen()
+        yield
+        conn, _ = other.accept()
+        with conn:
+            conn.recv(wire.MAX_LINE)
+            conn.sendall(b'{"error":"refused","message":"that is not a request"}\n')
+    path.unlink()
+
+
+def _no_sockets(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+    """Have the client's next socket not made."""
+    failed = threading.Event()
+
+    def full(*args: int) -> socket.socket:
+        if not failed.is_set():
+            failed.set()
+            raise OSError(errno.EMFILE, "too many open files")
+        return socket.socket(*args)
+
+    stand_in = SimpleNamespace(**(vars(socket) | {"socket": full}))
+    monkeypatch.setattr(client_module, "socket", stand_in)
+    yield
+    assert failed.wait(5)
+
+
+@pytest.mark.parametrize("trouble", ["refused", "no socket"])
+def test_the_voices_come_back_whatever_kept_them_away(
+    path: Path, voice: _Voice, monkeypatch: pytest.MonkeyPatch, trouble: str
+) -> None:
+    # A process of another release refuses a setting it does not know until it is restarted too.
+    monkeypatch.setattr(client_module, "BACKOFF_S", (0.01, 0.05))
+    path.parent.mkdir()
+    ready = threading.Event()
+    away = _refusing(path) if trouble == "refused" else _no_sockets(monkeypatch)
+    with _client(path) as client:
+        next(away)
+        client.keep(["a voice"], ready.set)
+        with pytest.raises(StopIteration):
+            next(away)
+        with serving(path):
+            assert ready.wait(5)
+    assert voice.loads == ["a voice"]
+
+
 def test_a_voice_that_does_not_load_keeps_no_other_back(path: Path, voice: _Voice) -> None:
     voice.missing.add("gone")
     ready = threading.Event()
@@ -829,6 +899,31 @@ def test_a_voice_that_does_not_load_keeps_no_other_back(path: Path, voice: _Voic
         client.keep(["gone", "there"], ready.set)
         assert ready.wait(5)
     assert voice.loads == ["gone", "there"]
+
+
+# --- the loaded voices ---------------------------------------------------------------------------
+
+
+def test_the_voice_services_voice_stays_loaded_however_many_the_web_asks_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loads: list[str] = []
+
+    def load(_data_dir: Path, setting: str, *_: object, **__: object) -> tuple[str, object]:
+        loads.append(setting)
+        return setting, None
+
+    monkeypatch.setattr("jarvis_host.speechproc.bank.load_voice", load)
+    bank = VoiceBank()
+    jarvis, web = (SpeechEngine(Config(), lane, bank=bank) for lane in ("voice", "web"))
+    web.load("kokoro:af_heart")
+    jarvis.load("kokoro:af_heart")  # the same voice, which a web user had first
+    for number in range(MAX_VOICES + 1):
+        web.load(f"kokoro:af_heart*0.{number + 10}+af_bella*0.5")
+    jarvis.load("kokoro:af_heart")
+    assert len(loads) == MAX_VOICES + 2
+    web.load("kokoro:af_heart*0.10+af_bella*0.5")  # the web's own oldest did go
+    assert len(loads) == MAX_VOICES + 3
 
 
 # --- the web server without the speech stack ----------------------------------------------------

@@ -348,8 +348,10 @@ class SpeechClient:
             try:
                 self._hold()
                 wait = BACKOFF_S[0]
-            except SpeechProcessError as exc:
-                log.debug("waiting for the speech process: %s", exc)
+            except OSError as exc:
+                # Not there, or it refuses these settings until it, too, is of this release.
+                level = logging.DEBUG if isinstance(exc, SpeechProcessError) else logging.WARNING
+                log.log(level, "waiting for the speech process: %s", exc)
                 self._closed.wait(wait)
                 wait = min(wait * 2, longest)
 

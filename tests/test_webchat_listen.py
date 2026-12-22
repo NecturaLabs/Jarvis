@@ -20,7 +20,7 @@ from gateway_client import Computer, WebSocket
 from speech_paths import PATHS, Models, SpeechMaker, making
 from wsproto.events import BytesMessage, CloseConnection, Ping, Pong
 
-from jarvis.config import Config, ModelConfig
+from jarvis.config import AudioConfig, Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host import models
 from jarvis_host.audio.base import FRAME, RATE
@@ -937,6 +937,23 @@ def test_unavailable_voice_endpoints_refuse_a_computer(
             monkeypatch.setattr(Speech, "say", Mock(side_effect=error))
             answer = client.post("/gateway/v1/speech", json={"text": "ok"})
             assert answer.status_code == status
+
+
+def test_a_voice_whose_process_restarts_is_down_not_missing(
+    signed_in: tuple[Server, str, AuthStore, str],
+    computer: Computer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("jarvis_host.speechproc.client.COMING_S", 0.1)
+    cfg = Config(data_dir=tmp_path / "models", audio=AudioConfig(speech_process=True))
+    chat = signed_in[0].site.chat
+    chat.speech = Speech(cfg)  # no speech process is there
+    with computer.http() as client:
+        missing = client.post("/gateway/v1/speech", json={"text": "ok"})
+        (cfg.data_dir / "voices" / "kokoro").mkdir(parents=True)
+        down = client.post("/gateway/v1/speech", json={"text": "ok"})
+    assert (missing.status_code, down.status_code) == (404, 503)
 
 
 def test_vad_is_pinned_and_wake_weights_are_private(

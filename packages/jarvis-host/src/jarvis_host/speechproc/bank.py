@@ -12,14 +12,18 @@ if TYPE_CHECKING:
 
     from jarvis.config import Config
     from jarvis_host.audio.speaker import Voice
+    from jarvis_host.speechproc.base import Lane
 
 # Voices and their speeds and languages kept ready. The models themselves are shared by all of an
 # engine's voices and stay loaded, so what goes with a voice is its style alone.
-MAX_VOICES = 16
+MAX_VOICES = 16  # and as many again that the voice service uses
 
 
 class VoiceBank:
-    """Voices by all that decides how they sound; the one used longest ago goes first."""
+    """Voices by all that decides how they sound; the one used longest ago goes first.
+
+    What the voice service uses goes only for more of its own, never for web users' voices.
+    """
 
     def __init__(self) -> None:
         """Hold nothing yet."""
@@ -27,6 +31,7 @@ class VoiceBank:
         self._kept: collections.OrderedDict[Hashable, tuple[Voice, Callable[[], int]]] = (
             collections.OrderedDict()
         )
+        self._own: set[Hashable] = set()  # of those, the ones the voice service uses
         self._lock = threading.Lock()
         # An engine's model is loaded with its first voice: two at once would load it twice.
         self._loading: collections.defaultdict[str, threading.Lock] = collections.defaultdict(
@@ -34,7 +39,7 @@ class VoiceBank:
         )
 
     def get(
-        self, cfg: Config, setting: str, speed: float, language: str = ""
+        self, cfg: Config, setting: str, speed: float, language: str = "", lane: Lane = "web"
     ) -> tuple[Voice, Callable[[], int]]:
         """Return the voice `setting` names, and what tells the rate it speaks at.
 
@@ -42,12 +47,12 @@ class VoiceBank:
         `ValueError` or `RuntimeError`.
         """
         key = _key(cfg, setting, speed, language)
-        if (kept := self._used(key)) is not None:
+        if (kept := self._used(key, lane)) is not None:
             return kept
         with self._lock:
             loading = self._loading[setting.partition(":")[0]]
         with loading:
-            if (kept := self._used(key)) is not None:
+            if (kept := self._used(key, lane)) is not None:
                 return kept
             audio = cfg.audio
             loaded = load_voice(
@@ -61,15 +66,23 @@ class VoiceBank:
             )
             with self._lock:
                 self._kept[key] = loaded
-                while len(self._kept) > MAX_VOICES:
-                    self._kept.popitem(last=False)
+            self._used(key, lane)
             return loaded
 
-    def _used(self, key: Hashable) -> tuple[Voice, Callable[[], int]] | None:
+    def _used(self, key: Hashable, lane: Lane) -> tuple[Voice, Callable[[], int]] | None:
+        """Return the voice if it is kept, as the one `lane` used last."""
         with self._lock:
-            if key in self._kept:
-                self._kept.move_to_end(key)
-            return self._kept.get(key)
+            if (kept := self._kept.get(key)) is None:
+                return None
+            self._kept.move_to_end(key)
+            if lane == "voice":
+                self._own.add(key)
+            for own in (True, False):
+                alike = [one for one in self._kept if (one in self._own) is own]
+                for old in alike[:-MAX_VOICES]:
+                    del self._kept[old]
+                    self._own.discard(old)
+            return kept
 
 
 def _key(cfg: Config, setting: str, speed: float, language: str) -> Hashable:

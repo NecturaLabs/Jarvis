@@ -122,7 +122,7 @@ class SpeechEngine:
 
     def load(self, voice: str, *, speed: float | None = None, language: str = "") -> None:
         """Have a voice ready; one that cannot be loaded raises what `VoiceBank.get` does."""
-        self._bank.get(self.cfg, voice, self._speed(speed), language)
+        self._bank.get(self.cfg, voice, self._speed(speed), language, self.lane)
 
     def keep(self, voices: Sequence[str]) -> threading.Thread:
         """Load `voices` on a thread of its own, so the first reply has no delay."""
@@ -187,7 +187,7 @@ class SpeechEngine:
             bluetts=audio.bluetts,
             pockettts=audio.pockettts,
         )
-        loaded, rate = self._bank.get(self.cfg, target, self._speed(speed), language)
+        loaded, rate = self._bank.get(self.cfg, target, self._speed(speed), language, self.lane)
         with self._speaking(stopped) as between:
             for piece in loaded.pieces(words, between):
                 yield piece.tobytes(), rate()
@@ -215,7 +215,7 @@ class SpeechEngine:
     def _kokoro(self, voice: str) -> Kokoro:
         from jarvis_host.kokoro import Kokoro
 
-        loaded, _rate = self._bank.get(self.cfg, voice, 1.0)
+        loaded, _rate = self._bank.get(self.cfg, voice, 1.0, lane=self.lane)
         if not isinstance(loaded, Kokoro):
             msg = f"{voice} is not a Kokoro voice"
             raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - a setting's value

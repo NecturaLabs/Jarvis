@@ -1942,6 +1942,25 @@ def test_setup_with_enable_clears_a_failed_state_before_starting_the_units(
     ]
 
 
+def test_setup_fails_when_only_the_speech_unit_is_not_taken(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _stub_subprocess(monkeypatch)
+    monkeypatch.setattr(cli_setup, "systemctl", lambda *_: 1)
+    run = engine_run_config(home)
+    install_engine(home / "data")
+    config.save(
+        config.Config(
+            strata=config.StrataConfig(vram_reserve_mib=12000),
+            audio=config.AudioConfig(speech_process=True),
+        )
+    )
+
+    assert main(["setup", "--run-config", str(run)]) == 1
+
+    assert ["systemctl", "--user", "daemon-reload"] in calls  # the rest of the setup is done
+
+
 def test_a_config_command_clears_a_failed_state_before_restarting_jarvis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
