@@ -32,6 +32,28 @@ curl --http3-only --cacert /path/to/preview-state/tls/cert.pem \
   https://127.0.0.1:8765/api/status
 ~~~
 
+### The Rust front
+
+Jarvis Web's server is moving to Rust one group of addresses at a time
+([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` can hold the address
+today: it serves the page's files and `/api/status` and hands every other request to the Python
+server. Build it in the checkout, then set `server = "rust"` under `[webchat]` in the
+[configuration](configuration.md#webchat-the-server-at-jarvis-webs-address) and start the server as before:
+
+~~~sh
+cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
+~~~
+
+`jarvisctl webchat serve` starts the program itself and ends it. The one built in the checkout is used only while
+it matches the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)):
+`jarvisctl update --apply` builds it again, and after a `git pull` you run the command above and restart the
+server. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
+meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
+serves the address alone. The log names each of these. To go back, set `server = "python"` and restart
+the server.
+
+### Discord sign-in
+
 To enable Discord sign-in, save the Discord app's `client_id` and `client_secret` as a JSON object in a mode
 0600 file. Register the HTTPS site's /auth/callback URL in Discord. Forward HTTPS to the loopback
 listener with the original Host header.

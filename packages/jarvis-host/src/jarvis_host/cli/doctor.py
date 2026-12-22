@@ -18,10 +18,12 @@ from jarvis import (
     efforts,
     paths,
 )
+from jarvis.audit import AuditLog
 from jarvis.paths import spotify_token_file, strata_key_file
 from jarvis.secretfile import read_api_key
 from jarvis_host import (
     control,
+    hostprogram,
     models,
     modes,
     pluginsync,
@@ -30,6 +32,7 @@ from jarvis_host import (
     services,
     skills,
     t3push,
+    toolprogram,
     update,
 )
 from jarvis_host.cli.common import (
@@ -718,11 +721,52 @@ def _update_notes(cfg: config.Config) -> list[str]:
     ]
 
 
+type _Checks = tuple[list[tuple[bool, str, str]], list[str]]  # what is checked, and what to note
+
+
+def web_program_check(cfg: config.Config) -> _Checks:
+    """Say whether the program that is to hold Jarvis Web's address can (ADR 0070), if one is."""
+    if cfg.webchat.server != "rust":
+        return [], []
+    from jarvis_host.webchat import front  # ruff: ignore[import-outside-top-level] - loads the web server, which no other check needs
+
+    path = front.program(cfg.webchat)
+    return _program_check("Jarvis Web's Rust program", path, front.problem(path))
+
+
+def tools_program_check(cfg: config.Config) -> _Checks:
+    """Say whether the program that is to run the web tools can (ADR 0072), if one is."""
+    if cfg.tools.web != "rust":
+        return [], []
+    path = toolprogram.chosen(cfg.tools)
+    return _program_check("the web tools' Rust program", path, toolprogram.problem(path))
+
+
+def _program_check(what: str, path: Path, why: str) -> _Checks:
+    """Fail for a program that is there and cannot be used. Without one Python does the work."""
+    if not path.exists():
+        return [], [f"note {what}: {why}, so Python does this"]
+    if not why:
+        return [(True, what, "")], []
+    checkouts = hostprogram.checkouts_of(path)
+    folder = (*checkouts, hostprogram.CHECKOUT)[0] / "host-rs"
+    fix = (
+        f"run cargo build --release --locked --manifest-path {folder / 'Cargo.toml'} "
+        f"--target-dir {folder / 'target'}"
+    )
+    if not checkouts:
+        fix += f" and put the new program at {path}"
+    return [(False, f"{what}: {why}, so Python does this", fix)], []
+
+
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
     """Run every check `jarvisctl doctor` runs; print nothing."""
     cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
+    programs = (web_program_check(cfg), tools_program_check(cfg))
+    checks.extend(check for found, _ in programs for check in found)
+    notes.extend(note for _, noted in programs for note in noted)
     if cfg.strata.mode != "backend":
         # Not among the essential ones: without the server Jarvis still hears, so an update that
         # finds it off is a good one.
@@ -905,7 +949,7 @@ def _write_service_files(cfg: config.Config) -> None:
 
 
 def finish_update() -> int:
-    """Run the health work in the checkout's newly synced environment."""
+    """Run one phase of an update in the checkout's newly synced environment."""
     cfg = load_config()
     if sys.argv[1] == "ready":
         if "strata" in sys.argv[2:]:
@@ -919,6 +963,13 @@ def finish_update() -> int:
                 print("jarvis: voice service did not open its control socket", file=sys.stderr)
                 return 1
         _write_migrated(cfg)
+        return 0
+    if sys.argv[1] == "programs":
+        # A Ctrl+C reaches the update that started this too, and that one says so.
+        with contextlib.suppress(KeyboardInterrupt):
+            quiet = "--quiet" in sys.argv[2:]
+            audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
+            update.build_host_programs(Path.cwd(), launch_for_update, audit, quiet=quiet)
         return 0
     if sys.argv[1] != "health":
         return 2

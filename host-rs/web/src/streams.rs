@@ -1,0 +1,406 @@
+//! One request on a stream of an HTTP/2 or HTTP/3 connection.
+
+use std::{future::Future, io, time::Duration};
+
+use bytes::{Buf, Bytes, BytesMut};
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, request};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    net::unix::OwnedReadHalf,
+    time::timeout,
+};
+
+use crate::{
+    door::{Door, Look, Reply},
+    head::{self, Framing, LARGEST_HEAD, ReplyHead},
+};
+
+const PIECE: usize = 16 * 1024;
+const PAGE_PIECE: usize = 64 * 1024;
+const LONGEST_CHUNK_LINE: usize = 1024;
+/// How long a client may pause in the rest of a body nobody reads any more.
+const PAUSE: Duration = Duration::from_secs(10);
+
+/// What a client sends after the head of its request.
+pub trait Body: Send {
+    /// The next piece, or `None` at the end.
+    fn next(&mut self) -> impl Future<Output = io::Result<Option<Bytes>>> + Send;
+}
+
+/// The way back to the client.
+pub trait Answer: Send {
+    fn head(&mut self, reply: ReplyHead, last: bool)
+    -> impl Future<Output = io::Result<()>> + Send;
+    /// Sends a piece of the body, once the client has room for it.
+    fn piece(&mut self, piece: Bytes) -> impl Future<Output = io::Result<()>> + Send;
+    fn end(&mut self) -> impl Future<Output = io::Result<()>> + Send;
+    /// Ends the stream with an error, so that half a reply never looks like a whole one.
+    fn cut(&mut self, whose: Fault);
+    /// Returns when the client no longer wants the reply.
+    fn unwanted(&mut self) -> impl Future<Output = ()> + Send;
+}
+
+/// Whose doing it is that a stream ends early.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fault {
+    Client,
+    Server,
+}
+
+enum Ended {
+    Done,
+    TooLarge,
+    /// The body is not as long as the request said.
+    Malformed,
+    /// The client is gone, or no longer listens.
+    Gone,
+}
+
+/// Answers one request, or lets the Python server answer it.
+pub async fn serve(
+    request: &request::Parts,
+    mut body: impl Body,
+    mut answer: impl Answer,
+    door: &Door,
+) -> io::Result<()> {
+    let under_way = door.enter().await;
+    if let Some(head) = head::as_http1(request) {
+        if let Look::Own(wanted) = door.look(&head)
+            && let Some(reply) = door.answer(&wanted).await
+        {
+            send(reply, &mut answer).await?;
+        } else {
+            let length = head::length(request);
+            pass_on(&head, length, &mut body, &mut answer, door).await?;
+        }
+    } else {
+        let refused = ReplyHead::empty(StatusCode::BAD_REQUEST);
+        answer.head(refused, true).await?;
+    }
+    drop(under_way);
+    drain(body, door.largest_body()).await;
+    Ok(())
+}
+
+/// Reads and drops what is left of a body once its answer is sent. Some clients send all of it
+/// before they read the answer, and take a stream that ends before that for a failure.
+async fn drain(mut body: impl Body, most: usize) {
+    let mut dropped = 0;
+    while dropped <= most
+        && let Ok(Ok(Some(piece))) = timeout(PAUSE, body.next()).await
+    {
+        dropped += piece.len();
+    }
+}
+
+async fn send(reply: Reply, answer: &mut impl Answer) -> io::Result<()> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in reply.headers {
+        if name != "Connection" {
+            let name = HeaderName::from_bytes(name.as_bytes()).map_err(io::Error::other)?;
+            headers.append(
+                name,
+                HeaderValue::from_str(&value).map_err(io::Error::other)?,
+            );
+        }
+    }
+    let head = ReplyHead {
+        status: StatusCode::OK,
+        headers,
+        framing: Framing::Length(reply.body.len() as u64),
+    };
+    answer.head(head, false).await?;
+    let mut body = reply.body;
+    while body.has_remaining() {
+        answer
+            .piece(body.split_to(body.len().min(PAGE_PIECE)))
+            .await?;
+    }
+    answer.end().await
+}
+
+async fn pass_on(
+    head: &[u8],
+    length: Option<u64>,
+    body: &mut impl Body,
+    answer: &mut impl Answer,
+    door: &Door,
+) -> io::Result<()> {
+    let Ok(server) = door.hand_on().await else {
+        let failed = ReplyHead::empty(StatusCode::BAD_GATEWAY);
+        return answer.head(failed, true).await;
+    };
+    let (from_server, mut to_server) = server.into_split();
+    let up = async {
+        let mut heard = to_server.write_all(head).await.is_ok();
+        let mut sent = 0;
+        loop {
+            match body.next().await {
+                Ok(Some(piece)) => {
+                    sent += piece.len();
+                    if sent > door.largest_body() {
+                        return Ended::TooLarge;
+                    }
+                    if length.is_some_and(|length| sent as u64 > length) {
+                        return Ended::Malformed;
+                    }
+                    heard = heard && to_server.write_all(&piece).await.is_ok();
+                }
+                Ok(None) if length.is_some_and(|length| (sent as u64) < length) => {
+                    return Ended::Malformed;
+                }
+                Ok(None) => break,
+                Err(_) => return Ended::Gone,
+            }
+        }
+        let _ = to_server.shutdown().await;
+        std::future::pending().await
+    };
+    let mut started = false;
+    let ended = tokio::select! {
+        ended = down(from_server, answer, &mut started, head.starts_with(b"HEAD ")) => ended,
+        ended = up => ended,
+    };
+    match ended {
+        Ended::TooLarge if !started => {
+            let refused = ReplyHead::empty(StatusCode::PAYLOAD_TOO_LARGE);
+            answer.head(refused, true).await
+        }
+        Ended::Malformed => {
+            answer.cut(Fault::Client);
+            Err(io::ErrorKind::InvalidData.into())
+        }
+        Ended::TooLarge | Ended::Gone => {
+            answer.cut(Fault::Server);
+            Err(io::ErrorKind::ConnectionAborted.into())
+        }
+        Ended::Done => Ok(()),
+    }
+}
+
+async fn down(
+    from_server: OwnedReadHalf,
+    answer: &mut impl Answer,
+    started: &mut bool,
+    asked_for_head: bool,
+) -> Ended {
+    let mut server = Server::new(from_server);
+    let head = tokio::select! {
+        head = server.head() => head,
+        () = answer.unwanted() => return Ended::Gone,
+    };
+    let Ok(head) = head else {
+        *started = true;
+        let failed = ReplyHead::empty(StatusCode::BAD_GATEWAY);
+        return match answer.head(failed, true).await {
+            Ok(()) => Ended::Done,
+            Err(_) => Ended::Gone,
+        };
+    };
+    let head = ReplyHead::read(&head, asked_for_head);
+    let mut left = head.framing;
+    *started = true;
+    if answer.head(head, false).await.is_err() {
+        return Ended::Gone;
+    }
+    loop {
+        let piece = tokio::select! {
+            piece = server.piece(&mut left) => piece,
+            () = answer.unwanted() => return Ended::Gone,
+        };
+        let sent = match piece {
+            Ok(Some(piece)) => answer.piece(piece).await,
+            Ok(None) => {
+                return match answer.end().await {
+                    Ok(()) => Ended::Done,
+                    Err(_) => Ended::Gone,
+                };
+            }
+            Err(error) => Err(error),
+        };
+        if sent.is_err() {
+            return Ended::Gone;
+        }
+    }
+}
+
+/// The Python server's reply, as it writes it.
+struct Server<R> {
+    from: R,
+    read: BytesMut,
+    /// What is left of the chunk being read.
+    chunk: u64,
+    past_first: bool,
+}
+
+impl<R: AsyncRead + Unpin> Server<R> {
+    fn new(from: R) -> Self {
+        Self {
+            from,
+            read: BytesMut::with_capacity(PIECE),
+            chunk: 0,
+            past_first: false,
+        }
+    }
+
+    /// Reads more, and errs at the end.
+    async fn more(&mut self) -> io::Result<()> {
+        self.read.reserve(PIECE);
+        match self.from.read_buf(&mut self.read).await? {
+            0 => Err(io::ErrorKind::UnexpectedEof.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Reads up to `end` and past it, and errs when it does not come within `longest` bytes.
+    async fn up_to(&mut self, end: &[u8], longest: usize) -> io::Result<Bytes> {
+        loop {
+            let found = self.read.windows(end.len()).position(|bytes| bytes == end);
+            if let Some(at) = found {
+                let before = self.read.split_to(at).freeze();
+                self.read.advance(end.len());
+                return Ok(before);
+            }
+            if self.read.len() >= longest {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            self.more().await?;
+        }
+    }
+
+    async fn head(&mut self) -> io::Result<Bytes> {
+        self.up_to(b"\r\n\r\n", LARGEST_HEAD).await
+    }
+
+    /// The next piece of the body, `None` after the last, and an error when it stops before that.
+    async fn piece(&mut self, left: &mut Framing) -> io::Result<Option<Bytes>> {
+        match left {
+            Framing::Length(0) => Ok(None),
+            Framing::Length(left) => {
+                let piece = self.some(*left).await?;
+                *left -= piece.len() as u64;
+                Ok(Some(piece))
+            }
+            Framing::UntilTheEnd => match self.some(u64::MAX).await {
+                Ok(piece) => Ok(Some(piece)),
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+                Err(error) => Err(error),
+            },
+            Framing::Chunked => self.chunk().await,
+        }
+    }
+
+    async fn some(&mut self, most: u64) -> io::Result<Bytes> {
+        if self.read.is_empty() {
+            self.more().await?;
+        }
+        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        Ok(self.read.split_to(self.read.len().min(most)).freeze())
+    }
+
+    /// A piece of what a chunked reply holds.
+    async fn chunk(&mut self) -> io::Result<Option<Bytes>> {
+        if self.chunk == 0 {
+            if self.past_first {
+                self.up_to(b"\r\n", 2).await?; // the line end after the chunk before
+            }
+            let line = self.up_to(b"\r\n", LONGEST_CHUNK_LINE).await?;
+            self.chunk = std::str::from_utf8(&line)
+                .ok()
+                .and_then(|line| line.split(';').next())
+                .and_then(|size| u64::from_str_radix(size.trim(), 16).ok())
+                .ok_or(io::ErrorKind::InvalidData)?;
+            self.past_first = true;
+            if self.chunk == 0 {
+                return Ok(None);
+            }
+        }
+        let piece = self.some(self.chunk).await?;
+        self.chunk -= piece.len() as u64;
+        Ok(Some(piece))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn read(reply: &[u8]) -> (io::Result<()>, Vec<u8>) {
+        let mut server = Server::new(reply);
+        let head = server.head().await.unwrap();
+        let mut left = ReplyHead::read(&head, false).framing;
+        let mut body = Vec::new();
+        loop {
+            match server.piece(&mut left).await {
+                Ok(Some(piece)) => body.extend_from_slice(&piece),
+                Ok(None) => return (Ok(()), body),
+                Err(error) => return (Err(error), body),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_whole_body_ends_and_one_cut_short_errs() {
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for (reply, whole, body) in [
+            (
+                format!("{chunked}5;a=b\r\nhello\r\n1\r\n!\r\n0\r\n\r\n"),
+                true,
+                "hello!",
+            ),
+            (format!("{chunked}5\r\nhello\r\n"), false, "hello"),
+            (format!("{chunked}5\r\nhel"), false, "hel"),
+            (format!("{chunked}5\r\nhello\r\nZZ\r\n"), false, "hello"),
+            (chunked.to_owned(), false, ""),
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".to_owned(),
+                true,
+                "hello",
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhello".to_owned(),
+                false,
+                "hello",
+            ),
+            ("HTTP/1.1 200 OK\r\n\r\nhello".to_owned(), true, "hello"),
+        ] {
+            let (ended, read) = read(reply.as_bytes()).await;
+            assert_eq!(
+                (ended.is_ok(), read.as_slice()),
+                (whole, body.as_bytes()),
+                "{reply:?}"
+            );
+        }
+    }
+
+    /// A client that sends a piece every so often, without end.
+    struct Endless(Duration);
+
+    impl Body for Endless {
+        async fn next(&mut self) -> io::Result<Option<Bytes>> {
+            tokio::time::sleep(self.0).await;
+            Ok(Some(Bytes::from_static(&[0; 100])))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_rest_of_a_body_is_dropped_up_to_a_size_and_a_pause() {
+        let began = tokio::time::Instant::now();
+        drain(Endless(Duration::from_secs(1)), 1000).await;
+        assert_eq!(began.elapsed().as_secs(), 11);
+        drain(Endless(PAUSE * 2), 1000).await;
+        assert_eq!(began.elapsed().as_secs(), 11 + PAUSE.as_secs());
+    }
+
+    #[tokio::test]
+    async fn a_reply_head_past_the_limit_or_cut_off_errs() {
+        let long = [b'a'; LARGEST_HEAD + 1];
+        assert!(Server::new(&long[..]).head().await.is_err());
+        assert!(
+            Server::new(&b"HTTP/1.1 200 OK\r\n"[..])
+                .head()
+                .await
+                .is_err()
+        );
+    }
+}

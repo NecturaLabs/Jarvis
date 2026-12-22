@@ -1,0 +1,54 @@
+name: Rust advisories
+
+# Checks the crates in cli-rs/Cargo.lock and host-rs/Cargo.lock when one of them changes and once a
+# week, as advisories.yml does for Python. A change that touches neither does not wait for it.
+on:
+  schedule:
+    - cron: "37 6 * * 1"
+  workflow_dispatch:
+  push:
+    branches-ignore: [main, dev]
+    paths:
+      - "*-rs/Cargo.lock"
+      - ".github/workflows/rust-advisories.yml"
+  pull_request:
+    branches: [dev]
+    paths:
+      - "*-rs/Cargo.lock"
+      - ".github/workflows/rust-advisories.yml"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  advisories:
+    name: cargo-deny advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Bump the version and its sha256 together.
+      - name: Install cargo-deny
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          name=cargo-deny-0.22.0-x86_64-unknown-linux-musl
+          ci_fetch "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$name.tar.gz" \
+            98c56e6a408bfa5c3c60744b6015aaa6aa08f743fdeb88386d06fca035bb1786 "$name.tar.gz"
+          tar -xzf "$CI_TOOL_CACHE/$name.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 "$name/cargo-deny"
+
+      - name: Known vulnerabilities in the locked crates
+        run: |
+          set -euo pipefail
+          for lock in *-rs/Cargo.lock; do
+            echo "$lock"
+            "$RUNNER_TEMP/cargo-deny" --manifest-path "${lock%.lock}.toml" --locked check advisories
+          done

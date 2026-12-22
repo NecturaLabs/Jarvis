@@ -1,0 +1,299 @@
+"""The Rust program `jarvis-tools`, which runs tools for this process (ADR 0072).
+
+It is started on the first call and shared by the whole process. The two talk over a private pair of
+sockets, one JSON object to a line, and the program ends when this end closes. Every call may come
+back without an answer: the program is missing, was built from another version or crashed. The
+caller then answers by itself, as it did before there was a program.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import functools
+import itertools
+import json
+import logging
+import queue
+import socket
+import struct
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, BinaryIO, Final
+
+import certifi
+
+from jarvis_host import hostprogram
+from jarvis_host.hostprogram import START_S, end, hang_up
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from jarvis.config import ToolsConfig
+
+LOG = logging.getLogger(__name__)
+# Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/tools/src/lib.rs.
+PROTOCOL: Final = 1
+NAME: Final = "jarvis-tools"
+BUILT = hostprogram.BUILT / NAME
+SEND_S = 5.0  # for the program to take a line
+CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
+CRASH_WINDOW_S = 60.0
+# As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which ends at a longer one.
+LONGEST_LINE = 256 * 1024
+
+
+def problem(path: Path) -> str:
+    """Return why the program at `path` cannot be used, or "" when it can."""
+    return hostprogram.problem(path, NAME, PROTOCOL)
+
+
+def chosen(settings: ToolsConfig) -> Path:
+    """Return the program to start: the one named in the settings, or the checkout's own build."""
+    return Path(settings.program).expanduser() if settings.program else BUILT
+
+
+@functools.cache
+def shared(path: Path) -> ToolProgram:
+    """Return this process's one program at `path`. It starts with its first call."""
+    return ToolProgram(path)
+
+
+@dataclass(eq=False, slots=True)
+class _Running:
+    """The program as it was started once, and the calls it still has to answer."""
+
+    process: hostprogram.Process
+    link: socket.socket
+    waiting: dict[str, queue.SimpleQueue[dict[str, Any] | None]] = field(default_factory=dict)
+    ended: bool = False
+
+    def hand_over(self, said: dict[str, Any]) -> None:
+        """Give a line to the call it belongs to, unless that call has been given up."""
+        ended = said["type"] == "tool_result"
+        answers = self.waiting.pop(said["id"], None) if ended else self.waiting.get(said["id"])
+        if answers is not None:
+            answers.put(said)
+
+
+class ToolProgram:
+    """The program, started when it is needed and again after a crash."""
+
+    def __init__(self, path: Path) -> None:
+        """Use the program at `path`, not started yet."""
+        super().__init__()
+        self._path = path
+        # Over all below, and what is written to the socket. Re-entrant: `forget` runs when a
+        # conversation is collected, which can be in the thread that holds this already.
+        self._lock = threading.RLock()
+        self._running: _Running | None = None
+        self._crashes: list[float] = []
+        self._given_up: tuple[int, ...] | None = None  # the file that is not used, as it was
+        self._ids = itertools.count(1)
+
+    @property
+    def pid(self) -> int:
+        """The program's process ID, or 0 while it does not run."""
+        running = self._running
+        return running.process.pid if running is not None else 0
+
+    def call(  # ruff: ignore[too-many-parameters] - one message's fields
+        self,
+        name: str,
+        args: dict[str, Any],
+        *,
+        session: str,
+        within: float,
+        setting: dict[str, Any] | None = None,
+        redirect: Callable[[str], bool] | None = None,
+    ) -> dict[str, Any] | None:
+        """Return the result of one call, None when the program does not take it, or an empty one.
+
+        An empty one says that the program had the call and ended: it may have asked the network.
+        `redirect` is asked before the program follows a redirect to an address; without it none is
+        followed.
+
+        Raises:
+            TimeoutError: the program said nothing `within` that many seconds. It hangs, so it is
+                ended, and the next call starts another.
+        """
+        ident = str(next(self._ids))
+        answers: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
+        until = time.monotonic() + within
+        try:
+            line = _line(
+                type="tool_call",
+                request=session,
+                id=ident,
+                name=name,
+                args=args,
+                session=session,
+                setting=setting or {},
+            )
+        except UnicodeEncodeError:  # half a character, which JSON between the two cannot carry
+            return None
+        if len(line) > LONGEST_LINE:
+            return None
+        running = self._send(line, ident, answers)
+        if running is None:
+            return None
+        hung = False
+        try:
+            while (said := _next(answers, until)) is not None and said["type"] != "tool_result":
+                go = redirect is not None and redirect(said["url"])
+                self._tell(running, type="redirect", id=ident, go=go)
+            return {} if said is None else said["result"]
+        except TimeoutError:
+            hung = True
+            raise
+        finally:
+            if running.waiting.pop(ident, None) is not None:
+                self._tell(running, type="cancel", id=ident)
+            if hung:
+                self._replace(running)
+
+    def _replace(self, running: _Running) -> None:
+        """Hang up on a program that hangs. `_listen` does the rest, as after a crash."""
+        with self._lock:
+            if self._running is running:
+                self._running = None
+            with contextlib.suppress(OSError):
+                running.link.shutdown(socket.SHUT_RDWR)
+
+    def forget(self, session: str) -> None:
+        """Drop what the program keeps for `session`, if it runs."""
+        running = self._running
+        if running is not None:
+            self._tell(running, type="forget", session=session)
+
+    def close(self) -> None:
+        """End the program. A later call starts it again."""
+        with self._lock:
+            running, self._running = self._running, None
+        if running is not None:
+            running.ended = True
+            hang_up(running.link)
+            end(running.process)
+
+    def _send(
+        self, line: bytes, ident: str, answers: queue.SimpleQueue[dict[str, Any] | None]
+    ) -> _Running | None:
+        """Send a call to the running program, started if need be; None when there is none."""
+        with self._lock:
+            running = self._running
+            if running is None or running.ended:
+                running = self._running = self._start()
+            if running is None:
+                return None
+            running.waiting[ident] = answers
+            try:
+                running.link.sendall(line)
+            except OSError:  # it ended, or stopped reading for `SEND_S`
+                running.waiting.pop(ident, None)
+                self._replace(running)
+                return None
+            return running
+
+    def _tell(self, running: _Running, **said: object) -> None:
+        with self._lock:
+            if running.ended:
+                return
+            try:
+                running.link.sendall(_line(**said))
+            except OSError:
+                self._replace(running)
+
+    def _start(self) -> _Running | None:
+        """Start the program; None when it cannot run, or crashed too often (the lock is held)."""
+        if self._given_up == _as_it_is(self._path):
+            return None
+        now = time.monotonic()
+        self._crashes = [at for at in self._crashes if now - at < CRASH_WINDOW_S]
+        if len(self._crashes) >= CRASHES:
+            return self._give_up("it crashed too often")
+        if why := problem(self._path):
+            return self._give_up(why)
+        link, theirs = socket.socketpair()
+        with theirs:
+            try:
+                process = hostprogram.start(self._path, theirs)
+            except OSError as exc:
+                link.close()
+                return self._give_up(f"{self._path}: {exc.strerror}")
+        link.settimeout(START_S)
+        reader = link.makefile("rb")
+        try:
+            link.sendall(_line(type="hello", versions=[PROTOCOL], certificates=certifi.where()))
+            hello = json.loads(reader.readline())
+            ready = hello["type"] == "hello" and hello["version"] == PROTOCOL
+        except OSError, ValueError, LookupError, TypeError:
+            ready = False
+        if not ready:
+            hang_up(link)
+            reader.close()
+            end(process)
+            return self._give_up(f"{self._path} did not get ready")
+        # The reader waits for as long as it takes, and only what is sent has a limit.
+        link.settimeout(None)
+        whole, part = divmod(SEND_S, 1)
+        limit = struct.pack("ll", int(whole), int(part * 1_000_000))
+        link.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, limit)
+        running = _Running(process, link)
+        threading.Thread(
+            target=self._listen, args=(running, reader), name=NAME, daemon=True
+        ).start()
+        return running
+
+    def _give_up(self, why: str) -> None:
+        self._given_up = _as_it_is(self._path)
+        self._crashes.clear()
+        LOG.error(
+            "The tool program is not used until it is built again or Jarvis starts again: %s.", why
+        )
+
+    def _listen(self, running: _Running, reader: BinaryIO) -> None:
+        """Hand each line to the call it answers until the program ends, then tell every call."""
+        try:
+            with reader:
+                for line in reader:
+                    running.hand_over(json.loads(line))
+        except OSError, ValueError, LookupError, TypeError:
+            LOG.exception("The tool program said something that cannot be read.")
+        with self._lock:
+            crashed = not running.ended
+            running.ended = True
+            if crashed:
+                hang_up(running.link)
+                self._crashes.append(time.monotonic())
+        for ident in list(running.waiting):
+            if (answers := running.waiting.pop(ident, None)) is not None:
+                answers.put(None)
+        if crashed:
+            LOG.error("The tool program ended by itself (exit %s).", end(running.process))
+
+
+def _as_it_is(path: Path) -> tuple[int, ...]:
+    """Return what changes when the file at `path` is written again, or nothing without a file."""
+    try:
+        found = path.stat()
+    except OSError:
+        return ()
+    return (found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns)
+
+
+def _next(answers: queue.SimpleQueue[dict[str, Any] | None], until: float) -> dict[str, Any] | None:
+    """Return the next line for a call, or None when the program has ended.
+
+    Raises:
+        TimeoutError: none came in time.
+    """
+    try:
+        return answers.get(timeout=max(until - time.monotonic(), 0.0))
+    except queue.Empty:
+        LOG.warning("The tool program did not answer in time.")
+        raise TimeoutError from None
+
+
+def _line(**said: object) -> bytes:
+    return json.dumps(said, ensure_ascii=False).encode() + b"\n"

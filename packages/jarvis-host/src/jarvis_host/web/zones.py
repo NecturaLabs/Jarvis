@@ -16,6 +16,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from datetime import datetime
 
@@ -25,33 +27,11 @@ _WORDS = re.compile(r"[^a-z0-9 ]+")
 # Zones whose city is the largest on its clock in its country, where the database's own ranking
 # (below) names a smaller one: Winnipeg over Toronto once Manitoba keeps Eastern time, Boa Vista
 # over Manaus, Saratov over Samara, Barnaul over Novosibirsk.
-_PRINCIPAL = frozenset({"America/Toronto", "America/Manaus", "Europe/Samara", "Asia/Novosibirsk"})
+_PRINCIPAL: frozenset[str] = frozenset(contract.WEB["countries"]["principal"])
 _ZONE = 2  # the zone's column in the database's tables; the comment follows it
 _NAMED = 2  # a country row in `iso3166.tab`: its code, then its name
 # English names the database spells otherwise ("Britain (UK)", "Korea (South)").
-_ALSO = {
-    "america": "US",
-    "usa": "US",
-    "us": "US",
-    "united states of america": "US",
-    "uk": "GB",
-    "united kingdom": "GB",
-    "great britain": "GB",
-    "england": "GB",
-    "scotland": "GB",
-    "wales": "GB",
-    "northern ireland": "GB",
-    "uae": "AE",
-    "czechia": "CZ",
-    "holland": "NL",
-    "democratic republic of the congo": "CD",
-    "dr congo": "CD",
-    "republic of the congo": "CG",
-    "ivory coast": "CI",
-    "turkiye": "TR",
-    "burma": "MM",
-    "swaziland": "SZ",
-}
+_ALSO: dict[str, str] = contract.WEB["countries"]["also"]
 
 
 @dataclass(frozen=True, slots=True)

@@ -19,6 +19,7 @@ classifiers = [
 ]
 dependencies = [
     "jarvis",
+    "certifi==2026.11.20",
     "h2==4.4.1",
     "httpcore==1.0.9",
     "numpy==2.5.5",

@@ -35,7 +35,14 @@ from jarvis.addresses import (
 )
 from jarvis.bounds import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.config_merge import changed_since, merge_toml
-from jarvis.config_testers import TestersConfig, check_client_temp_dir, normalize_server_url
+from jarvis.config_testers import (
+    TestersConfig,
+    check_client_temp_dir,
+    check_ptt_key,
+    normalize_server_url,
+)
+from jarvis.config_tools import ToolsConfig
+from jarvis.config_webchat import WebchatConfig
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
     DESKTOP_SETTINGS,
@@ -1256,9 +1263,6 @@ class PluginsConfig(_Section):
     cooldown_days: int = Field(default=7, ge=0, le=90)
 
 
-_CLIENT_PTT_KEY = re.compile(r"^[a-z0-9-]{1,24}$")
-
-
 def _check_client_server(value: str) -> str:
     cleaned = value.strip().rstrip("/")
     if not cleaned:
@@ -1267,19 +1271,11 @@ def _check_client_server(value: str) -> str:
     return normalize_server_url(cleaned)
 
 
-def _check_ptt_key(value: str) -> str:
-    cleaned = value.strip().lower()
-    if not _CLIENT_PTT_KEY.fullmatch(cleaned):
-        msg = "client.ptt_key must be a prompt_toolkit key name like 'c-g' or 'f4'"
-        raise ValueError(msg)
-    return cleaned
-
-
 class ClientConfig(_Section):
     """Settings for the cross-platform `jarvis` user CLI and inline TUI (ADR 0062)."""
 
     server_url: Annotated[str, AfterValidator(_check_client_server)] = ""
-    ptt_key: Annotated[str, AfterValidator(_check_ptt_key)] = "c-g"
+    ptt_key: Annotated[str, AfterValidator(check_ptt_key)] = "c-g"
     wake_enabled: bool = False
     speak_replies: bool = False
     effort: Effort = "high"
@@ -1309,6 +1305,7 @@ class Config(_Section):
     format: FormatConfig = Field(default_factory=FormatConfig)
     weather: WeatherConfig = Field(default_factory=WeatherConfig)
     research: ResearchConfig = Field(default_factory=ResearchConfig)
+    tools: ToolsConfig = Field(default_factory=ToolsConfig)
     browser: BrowserConfig = Field(default_factory=BrowserConfig)
     files: FilesConfig = Field(default_factory=FilesConfig)
     apps: AppsConfig = Field(default_factory=AppsConfig)
@@ -1317,6 +1314,7 @@ class Config(_Section):
     boundaries: BoundariesConfig = Field(default_factory=BoundariesConfig)
     privacy: PrivacyConfig = Field(default_factory=PrivacyConfig)
     logging: logfiles.LoggingConfig = Field(default_factory=logfiles.LoggingConfig)
+    webchat: WebchatConfig = Field(default_factory=WebchatConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     plugins: PluginsConfig = Field(default_factory=PluginsConfig)
     testers: TestersConfig = Field(default_factory=TestersConfig)

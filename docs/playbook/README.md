@@ -105,11 +105,11 @@ writable paths nobody has listed.
 
 ## Traps
 
-- `dev` refuses a commit that has not passed CI. A merge commit made on `dev` is new, so push it to
-  the topic branch first, let CI pass on it there, then push it to `dev`: the check belongs to the commit.
+- `dev` takes a commit before CI has run on it, so a red run there is yours to fix or revert at once. The commit
+  hook runs lint and the affected tests, but only where it is installed (`tools/install-hooks.sh`).
 - CI runs only on the branch prefixes `.github/workflows/ci.yml` lists (`feature/`, `bugfix/`, `docs/`,
-  `chore/` and the like). A branch named otherwise, such as `fix/`, gets no run, so its commit can never
-  reach `dev`: rename it to a listed prefix and push again.
+  `chore/` and the like). A branch named otherwise, such as `fix/`, gets no run before it is
+  on `dev`: rename it to a listed prefix and push again.
 
 - `.lint/check.sh` on an empty index passes without checking anything. Stage first.
 - The pre-commit hook lints and tests the files as they are on disk, not as staged: another uncommitted edit in

@@ -11,7 +11,8 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
 - Install the environment: `uv sync`
 - For CI-equivalent checks, `tools/check.sh` runs everything CI runs (lint, tests without `local`,
   `reuse lint`, the licence, docs and advisories checks). Exit 1 is a failure. Exit 3 means a check
-  could not run because `actionlint` is missing or PyPI is unreachable. Report the skipped check.
+  could not run: `actionlint`, `bun` or `cargo-deny` is missing, or PyPI or GitHub is unreachable. Report the
+  skipped check.
 - Agents run only affected tests plus `uv run .lint/check.sh` (owner, 2026-11-26). Pass the changed
   paths to `uv run python tools/affected_tests.py <paths>`, then run the listed files with
   `uv run pytest -q -m "not local" <test files>`. Skip pytest when the list is empty.
@@ -105,8 +106,9 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
   `dev` and fast-forward that checkout. Tagging or publishing a release needs an explicit request.
 - Conventional Commits; push every commit on a non-release branch at once. Commits are signed (the repository's
   local git config holds the SSH signing key).
-- `dev` takes only a commit that already passed CI (ruleset "CI for dev"). Make the merge commit locally, push it
-  to the topic branch first (`git push origin HEAD:<topic>`), wait for CI there, then push the same commit to `dev`.
+- Push reviewed work straight to `dev` once the local checks pass: no pull request and no wait for CI (owner,
+  2026-12-22). Look at the CI run afterwards, and fix or revert what is red before other work. Only `main` requires
+  a pull request and green checks. It becomes production once Jarvis is more mature.
 
 ## Open source
 

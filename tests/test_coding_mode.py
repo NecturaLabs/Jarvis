@@ -13,7 +13,7 @@ from test_web_ops import Net
 from jarvis import config, operations, paths
 from jarvis.agent import Agent, Hooks, Limits, Setup
 from jarvis.audit import AuditLog
-from jarvis.config import Config
+from jarvis.config import Config, ToolsConfig
 from jarvis.model import TODAY
 from jarvis.operations import Operation, OperationError, Registry, Result, validate_args
 from jarvis.pictures import Picture
@@ -1114,7 +1114,9 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
     monkeypatch.setattr("jarvis_host.app.Searxng", search)
     monkeypatch.setattr("jarvis_host.app.PageReader", pages)
 
-    built = build(installed, via="chat", units=_Unit())
+    # The stand-ins above are for Python's clients.
+    config = installed.model_copy(update={"tools": ToolsConfig(web="python")})
+    built = build(config, via="chat", units=_Unit())
     assert built.modes is not None
     normal = built.modes.setup("normal").registry
     coding = built.modes.setup("coding").registry

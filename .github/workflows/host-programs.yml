@@ -1,0 +1,126 @@
+# The host's Rust programs (host-rs/), and Python's own tests of what each of them does.
+# Beside CI, only for changes that can break them, so no other change waits for a Rust build.
+name: Host programs
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feature/**"
+      - "bugfix/**"
+      - "hotfix/**"
+      - "refactor/**"
+      - "test/**"
+      - "chore/**"
+      - "ci/**"
+      - "build/**"
+      - "perf/**"
+      - "revert/**"
+    paths:
+      - "host-rs/**"
+      - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/web/*.py"
+      - "packages/jarvis/src/jarvis/web/*.py"
+      - "contracts/*.json"
+      - "cli-rs/contracts/**"
+      - "contracts/cases/web_*.json"
+      - "contracts/cases/sources.json"
+      - "packages/jarvis/src/jarvis/config_webchat.py"
+      - "tests/front_*.py"
+      - "tests/rust_*.py"
+      - "tests/test_hostprogram.py"
+      - "tests/test_web*.py"
+      - ".github/workflows/host-programs.yml"
+  pull_request:
+    branches: [dev]
+    paths:
+      - "host-rs/**"
+      - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/web/*.py"
+      - "packages/jarvis/src/jarvis/web/*.py"
+      - "contracts/*.json"
+      - "cli-rs/contracts/**"
+      - "contracts/cases/web_*.json"
+      - "contracts/cases/sources.json"
+      - "packages/jarvis/src/jarvis/config_webchat.py"
+      - "tests/front_*.py"
+      - "tests/rust_*.py"
+      - "tests/test_hostprogram.py"
+      - "tests/test_web*.py"
+      - ".github/workflows/host-programs.yml"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: x86_64-unknown-linux-gnu
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    env:
+      UV_PYTHON_PREFERENCE: managed
+      PIPEWIRE_REMOTE: /nonexistent
+      PULSE_SERVER: unix:/nonexistent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check, test and build the programs
+        working-directory: host-rs
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
+          rustup override set 1.100.1
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked --bins --examples
+          mkdir dist
+          cp target/release/jarvis-web target/release/jarvis-tools dist/
+          (cd dist && sha256sum jarvis-web jarvis-tools | tee sha256.txt)
+
+      - name: Install uv and Python
+        run: |
+          set -euo pipefail
+          . tools/ci-tool-install.sh
+          ci_install_python
+
+      - name: The web server's tests, with the program in front
+        env:
+          JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv sync --locked
+          uv run --no-sync pytest -q tests/test_webchat_front.py tests/test_webchat_http3.py
+          mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
+            | grep -vE 'test_webchat_(front|http3)\.py')
+          printf '%s\n' "${servers[@]}"
+          uv run --no-sync pytest -q -p front_plugin -m "not local" "${servers[@]}"
+
+      - name: The web tools' tests, with the program at the network
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          host-rs/dist/jarvis-tools --version
+          uv run --no-sync pytest -q -p rust_web_plugin -m "not local" \
+            tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: host-x86_64-unknown-linux-gnu
+          path: host-rs/dist/
+          if-no-files-found: error
+          retention-days: 7

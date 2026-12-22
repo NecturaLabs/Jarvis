@@ -9,7 +9,9 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Literal
 
+from jarvis import __version__
 from jarvis_host.web.searxng import Searxng
+from jarvis_host.webchat.pagefiles import UI_BUILD
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -18,6 +20,20 @@ if TYPE_CHECKING:
 
 type State = Literal["available", "degraded", "unavailable"]
 CHECK_EVERY_S: Final = 15.0
+
+
+def public_status(chat: ChatService) -> dict[str, object]:
+    """Report, to anyone, whether Jarvis can answer now: no names, paths or profiles."""
+    status = chat.model_status()
+    line = chat.line("")
+    return {
+        "online": True,
+        "model": {"reachable": status.reachable, "state": status.state},
+        "line": {key: line[key] for key in ("slots", "running", "waiting")},
+        "speech": chat.speech is not None,
+        "version": __version__,
+        "ui_build": UI_BUILD,
+    }
 
 
 @dataclass(slots=True)

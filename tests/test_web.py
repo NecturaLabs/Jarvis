@@ -226,9 +226,7 @@ def test_a_public_address_on_this_pcs_own_networks_is_refused(address: str) -> N
 @pytest.mark.usefixtures("this_pc")
 def test_a_6to4_address_is_checked_against_ipv4_own_networks() -> None:
     # Python already treats 6to4 as non-global. Check the own-network decision independently.
-    assert guard._on_own_network(  # address classification
-        "2002:5d0b:3908::", guard.own_networks()
-    )
+    assert guard.on_own_network("2002:5d0b:3908::", guard.own_networks())
 
 
 @pytest.mark.usefixtures("this_pc")
@@ -1178,6 +1176,30 @@ def test_a_redirect_to_an_address_httpx_cannot_request_is_refused(location: str)
     client, _ = _guarded(_http("302 Found", Location=location))
 
     with pytest.raises(PageError):
+        PageReader(client).read("http://public.example/")
+
+
+def test_a_broken_picture_address_costs_only_the_picture() -> None:
+    html = (
+        b'<html><head><title>Kettles</title><link rel="canonical" href="http://public.example/">'
+        b'<meta property="og:image" content="//["></head><body><article>'
+        b"<p>The kettle holds one litre and boils it in three minutes.</p>"
+        b'<img src="//["><img src="http://[">'
+        b"</article></body></html>"
+    )
+    client, _ = _guarded(_http("200 OK", html, **{"Content-Type": "text/html"}))
+
+    page = PageReader(client).read("http://public.example/")
+
+    assert "holds one litre" in page.text
+    assert (page.title, page.image, page.images) == ("Kettles", "", ())
+
+
+@pytest.mark.parametrize("location", ["//[", "http://[", "//]", "//a]b/"])
+def test_a_redirect_to_a_broken_address_says_the_page_could_not_be_read(location: str) -> None:
+    client, _ = _guarded(_http("302 Found", Location=location))
+
+    with pytest.raises(PageError, match="couldn't be read"):
         PageReader(client).read("http://public.example/")
 
 

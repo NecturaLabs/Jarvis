@@ -368,6 +368,10 @@ style and memory notes can change without shifting that boundary.
 
 **Must not.** Know `Config` or read or write a file: `config.save` does both.
 
+### `config_webchat.py`
+
+The `[webchat]` section: which server holds Jarvis Web's address (ADR 0070).
+
 ### `config_testers.py`
 
 **Owns.** The `[testers]` configuration models (`TierLimits`, `TestersConfig`): each tier's five-hour and weekly token limits, reply cap, warning threshold and cached-token weight (ADR 0061).

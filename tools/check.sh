@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Everything CI runs (.github/workflows/ci.yml), in one command, before calling work done. Audio is cut for every
-# step. The advisories check needs the network and the workflow check needs actionlint; a check that cannot run is
-# reported as not run and the script exits 3, so a pass is never claimed without it.
+# Everything CI runs (.github/workflows/ci.yml, and the crates of rust-advisories.yml), in one command, before
+# calling work done. Audio is cut for every step. The advisories checks need the network, the one for the crates
+# also cargo-deny, and the workflow check needs actionlint; a check that cannot run is reported as not run and the
+# script exits 3, so a pass is never claimed without it.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -28,6 +29,15 @@ audit() {
   uv export --frozen --all-groups --no-emit-project --no-emit-workspace --no-hashes -q >"${requirements}" \
     && uv run pip-audit --strict --disable-pip --no-deps --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r "${requirements}" || status=$?
   rm -f "${requirements}"
+  return "${status}"
+}
+
+# As .github/workflows/rust-advisories.yml does.
+audit_crates() {
+  local lock status=0
+  for lock in *-rs/Cargo.lock; do
+    cargo-deny --manifest-path "${lock%.lock}.toml" --locked check advisories || status=$?
+  done
   return "${status}"
 }
 
@@ -85,6 +95,16 @@ if getent hosts pypi.org >/dev/null 2>&1; then
   step "known vulnerabilities" audit
 else
   printf '\nNOT RUN  known vulnerabilities (pypi.org is unreachable)\n'
+  not_run=1
+fi
+
+if ! command -v cargo-deny >/dev/null || ! command -v cargo >/dev/null; then
+  printf '\nNOT RUN  known vulnerabilities in the crates (cargo-deny or cargo is not installed)\n'
+  not_run=1
+elif getent hosts github.com index.crates.io >/dev/null 2>&1; then
+  step "known vulnerabilities in the crates" audit_crates
+else
+  printf '\nNOT RUN  known vulnerabilities in the crates (github.com is unreachable)\n'
   not_run=1
 fi
 

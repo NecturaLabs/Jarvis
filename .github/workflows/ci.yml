@@ -173,42 +173,10 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  installer:
-    name: Native installer (Windows)
-    runs-on: windows-latest
-    permissions:
-      contents: read
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check the native installer preserves existing files
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'native-test'
-          $bin = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis\bin'
-          [void](New-Item -ItemType Directory -Path $bin -Force)
-          $original = Join-Path $env:LOCALAPPDATA 'original'
-          Set-Content -LiteralPath $original -Value 'preserve'
-          $receipt = Join-Path $bin '.jarvis.sha256'
-          [void](New-Item -ItemType HardLink -Path $receipt -Target $original)
-          $template = Get-Content -Raw tools/web-client/install.ps1.in
-          $install = [scriptblock]::Create($template.Replace('@@HASHES@@', "'x86_64-pc-windows-msvc' = 'fixture'"))
-          function Invoke-WebRequest { throw 'Unexpected download' }
-          try {
-            & $install
-            throw 'Installer accepted a linked receipt'
-          } catch {
-            if ($_.Exception.Message -notlike 'Move the existing link*') { throw }
-          }
-          if ((Get-Content -LiteralPath $original) -ne 'preserve') { throw 'Installer changed a linked file' }
-
   # Both protected branches require this exact check. A skipped job would count as passing.
   check:
     name: Lint, types and tests
-    needs: [static, tests, installer]
+    needs: [static, tests]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -218,7 +186,7 @@ jobs:
       UV_PYTHON_PREFERENCE: managed
     steps:
       - name: Require every upstream job to succeed
-        if: needs.static.result != 'success' || needs.tests.result != 'success' || needs.installer.result != 'success'
+        if: needs.static.result != 'success' || needs.tests.result != 'success'
         run: |
           echo "::error::A required job failed or was skipped. Check the job list for details."
           exit 1

@@ -14,8 +14,8 @@ consequential ones are recorded as ADRs in [docs/adr/](docs/adr/).
 
 ## Review
 
-Every pull request into `dev` or `main` is reviewed by the maintainer, and its checks must pass before it
-merges. Changes to the security-sensitive areas in [AGENTS.md](AGENTS.md) (the policy engine, the
+The maintainer reviews every pull request, and merges it once its checks pass. GitHub enforces this for `main`
+only, as the maintainer pushes reviewed work straight to `dev`. Changes to the security-sensitive areas in [AGENTS.md](AGENTS.md) (the policy engine, the
 refusals, the Spotify login, the PC-operation tools and the web tools) also get a security review.
 While there is one maintainer, the maintainer's own pull requests are reviewed by someone who did not write
 the change, and the findings are answered in the pull request. The practice is review by an agent that did not

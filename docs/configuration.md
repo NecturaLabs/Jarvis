@@ -211,6 +211,10 @@ files. If the old environment cannot be synced, rollback still tries to start ea
 and reports both failures. If another program edits the checkout during an update, rollback can stop
 and report the previous commit for manual recovery.
 
+After that, `--apply` builds the Rust programs in `host-rs/` when they are missing or their sources changed, if
+[Cargo](https://doc.rust-lang.org/cargo/) is installed. This can take some minutes. Python does their work until
+then, and also without Cargo or after a failed build. Neither fails the update.
+
 The timer checks daily with up to two hours of randomized delay. Update attempts go to the local
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvisctl doctor`
 shows availability as of the last fetch, automatic update settings and the last audit result.
@@ -1354,6 +1358,26 @@ the hidden files under home stay shut unless you open them.
 | `audit_text` | `"full"` | `"full"`, `"digest"` | `"full"` logs what was said, replied and asked of a tool in words. `"digest"` keeps only the length and SHA-256 of each such text (a request's or reply's text, and the text in a tool call's arguments and result), the way what `write_file` writes is already kept. What the event is (its name, the operation, the verdict, times and counts) is kept as it is. A window that follows the log shows no words from it then; the conversation itself still holds them. |
 
 `jarvisctl forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
+
+## `[tools]`: tools run by the Rust program
+
+Jarvis reads this section when it starts ([ADR 0072](adr/0072-the-web-tools-move-to-rust.md)). To build the program,
+run `cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target` in the
+checkout. `jarvisctl update --apply` does that too. After its sources change, it is not used until it is built again.
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. The tools in Jarvis Web's sandbox stay on Python. |
+| `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
+
+## `[webchat]`: the server at Jarvis Web's address
+
+`jarvisctl webchat serve` reads this section when it starts ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)).
+
+| Key | Default | Allowed | What it does |
+|---|---|---|---|
+| `server` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
+| `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
 
 ## `[testers]`: tester accounts and their limits
 

@@ -1,0 +1,76 @@
+# Rust programs of the host
+
+Programs that run on the computer that hosts Jarvis, never in the client testers install (`cli-rs/`).
+This workspace is Linux only.
+
+Each program says with `--version` which protocol it speaks and the digest of the sources it was built from.
+Python uses a program of its checkout only while the checkout has the same sources
+([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), so
+build again after every change. A new crate goes on the list in `host-rs/program/src/build.rs` and the one in
+`hostprogram.py`. The programs share `program/`: their build scripts use the first of these files, and
+`host-rs/program/src/lib.rs` has the version line and a panic message that says only where.
+
+## `web`: `jarvis-web`
+
+Holds Jarvis Web's address in front of the Python server
+([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md)). `jarvisctl webchat serve` starts it when
+`[webchat] server` is `rust` ([web chat](../docs/web-chat.md#the-rust-front)).
+
+| File | Holds |
+|---|---|
+| `main.rs` | Start and end |
+| `link.rs` | The private socket to the Python server and its messages |
+| `door.rs` | Which requests are answered here, and those answers |
+| `files.rs` | The page's files, one copy for everyone reading |
+| `plain.rs` | HTTP/1.1, and passing a connection on byte for byte |
+| `tls.rs` | TLS, HTTP/2 and HTTP/3 |
+| `streams.rs` | One HTTP/2 or HTTP/3 request passed on as HTTP/1.1 |
+| `head.rs` | Request and reply heads |
+
+`link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
+Raise `PROTOCOL` in both when a message changes. The Python server refuses a program with another number
+and serves alone.
+
+## `tools`: `jarvis-tools`
+
+Runs tools for the Python side ([ADR 0072](../docs/adr/0072-the-web-tools-move-to-rust.md)): the time and the
+weather whole, and every request of web search, page reading and Reddit. Python starts it with its first call
+when `[tools] web` is `rust` ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
+
+| File | Holds |
+|---|---|
+| `host-rs/tools/src/lib.rs` | The private socket to Python and its messages |
+| `host-rs/tools/examples/relayed.rs` | A build for tests whose network ends at a local server. Never installed. |
+| `tools-web/src/lib.rs` | `Web::call`, one tool call and its answer |
+| `tools-web/src/guard.rs` | Which addresses may be reached |
+| `tools-web/src/address.rs` | Reading, checking and joining web addresses |
+| `tools-web/src/client.rs`, `wire.rs` | HTTP/1.1 and HTTP/2, TLS, names and sockets |
+| `tools-web/src/body.rs` | A body up to its limit, decompressed |
+| `tools-web/src/page.rs` | One page or picture, a checked redirect at a time, and cookies |
+| `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
+| `tools-web/src/weather.rs`, `forecast.rs`, `places.rs`, `tools.rs` | Weather, clocks and regions, and their sentences |
+
+`lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
+raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/web.json`.
+`tools-web` knows nothing of the socket, so the engine can use it as a library.
+
+## Checks
+
+~~~sh
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked --bins --examples
+export JARVIS_WEB_PROGRAM=$PWD/target/release/jarvis-web PYTHONPATH=tests
+cd .. && uv run pytest tests/test_webchat_front.py tests/test_webchat_http3.py
+uv run pytest -p front_plugin tests/test_webchat_service.py
+export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
+uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/test_web_fallbacks.py
+~~~
+
+The two `-p` commands run the web server's own tests with `jarvis-web` in front, and the web tools' with
+`jarvis-tools` at the network. `contracts/cases/web_*.json` holds what both languages must do with addresses,
+redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
+`contracts/cases/sources.json` holds the digest to one rule in both. The `Host programs` workflow
+(`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server. The `Rust
+advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.

@@ -5,29 +5,26 @@ outside
 text. `WebOps.time` and `WebOps.weather` (`jarvis_host.web.ops`) call these.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
+from jarvis import contract
 from jarvis.operations import OperationError, Result
 
 if TYPE_CHECKING:
     from jarvis_host.web.openmeteo import Day, Forecast
 
 NOON = 12
-WORTH_SAYING = 2  # degrees between the temperature and how it feels
-_UNIT_WORDS = {"celsius": "degrees Celsius", "fahrenheit": "degrees Fahrenheit"}
-_WIND_WORDS = {
-    "kmh": "kilometres per hour",
-    "mph": "miles per hour",
-    "ms": "metres per second",
-    "kn": "knots",
-}
-_STRONG_WIND = {"kmh": 30, "mph": 20, "ms": 8, "kn": 16}  # from here the wind is worth saying
-WORTH_RAIN = 40  # percent chance of rain from which the rain is worth saying
+_FACTS = contract.WEB["forecast"]
+_SAID = contract.WEB["said"]["weather"]
+WORTH_SAYING: int = _FACTS["worth_saying"]  # degrees between the temperature and how it feels
+_UNIT_WORDS: dict[str, str] = _FACTS["units"]
+_WIND_WORDS: dict[str, str] = {unit: wind["words"] for unit, wind in _FACTS["winds"].items()}
+# From here the wind is worth saying.
+_STRONG_WIND: dict[str, float] = {unit: wind["strong"] for unit, wind in _FACTS["winds"].items()}
+WORTH_RAIN: int = _FACTS["worth_rain"]  # percent chance from which the rain is worth saying
 # Conditions that read as a state ("partly cloudy"); the others name what falls ("light rain").
-_STATES = frozenset(
-    {"clear", "mostly clear", "partly cloudy", "overcast", "foggy", "foggy with frost"}
-)
+_STATES = frozenset(_FACTS["states"])
 
 
 def _round(value: float) -> int:
@@ -49,6 +46,12 @@ def utc_offset(moment: datetime) -> str:
     sign = "-" if minutes < 0 else "+"
     hours, rest = divmod(abs(minutes), 60)
     return f"UTC{sign}{hours}" + (f":{rest:02d}" if rest else "")
+
+
+def zone_note(moment: datetime) -> str:
+    """Return the zone a time is in, for the model to set a time given in another zone against."""
+    note: str = contract.WEB["said"]["time"]["note"]
+    return note.format(offset=utc_offset(moment), utc=f"{moment.astimezone(UTC):%H:%M}")
 
 
 def spoken_date(day: date) -> str:
@@ -107,9 +110,16 @@ def _now_text(forecast: Forecast, where: str, *, details: bool) -> str:
 
 
 def _week_text(forecast: Forecast, where: str, *, details: bool) -> str:
-    """Return the week for the model: a one-line summary, then a line for each day."""
+    """Return the week for the model: a one-line summary, then a line for each day.
+
+    Raises:
+        OperationError: the forecast has no days.
+    """
     sign = _unit(forecast)
     days = forecast.days
+    if not days:
+        msg = _SAID["no_when"].format(when="the week")
+        raise OperationError(msg)
     wet = [
         f"{date.fromisoformat(d.date):%A}"
         for d in days
@@ -142,7 +152,7 @@ def weather_result(forecast: Forecast, when: str, where: str, *, details: bool =
     index = {"today": 0, "tomorrow": 1}.get(when)
     if index is not None:
         if len(forecast.days) <= index:
-            msg = f"the forecast has no data for {when}"
+            msg = _SAID["no_when"].format(when=when)
             raise OperationError(msg)
         day = forecast.days[index]
         label = when.capitalize()
@@ -175,12 +185,12 @@ def hour_result(
     when, hour = asked
     today = forecast.local_now[:10] or (forecast.days[0].date if forecast.days else "")
     if not today:
-        msg = "the forecast does not say what day it is at that place"
+        msg = _SAID["no_day"]
         raise OperationError(msg)
     try:
         day = date.fromisoformat(today)
     except ValueError as exc:  # the service's own clock, malformed
-        msg = "the forecast's date could not be read"
+        msg = _SAID["bad_day"]
         raise OperationError(msg) from exc
     passed = bool(forecast.local_now) and int(forecast.local_now[11:13]) > hour
     tomorrow = when == "tomorrow" or (when == "now" and passed)
@@ -188,7 +198,7 @@ def hour_result(
         day += timedelta(days=1)
     found = next((h for h in forecast.hours if h.time == f"{day.isoformat()}T{hour:02d}:00"), None)
     if found is None:
-        msg = f"the forecast has no data for hour {hour} of {'tomorrow' if tomorrow else 'today'}"
+        msg = _SAID["no_hour"].format(hour=hour, day="tomorrow" if tomorrow else "today")
         raise OperationError(msg)
     label = "Tomorrow" if tomorrow else "Today"
     clock = spoken_time(datetime(day.year, day.month, day.day, hour), twelve_hour=twelve_hour)  # ruff: ignore[call-datetime-without-tzinfo] - only its hour is said

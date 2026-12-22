@@ -6,11 +6,13 @@ import signal
 import threading
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from jarvis import config
 from jarvis_host import services
 from jarvis_host.app import strata_model, switched_off
+from jarvis_host.webchat import front
 from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, OAuthProvider
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.coldstore import start_sweeper
@@ -27,9 +29,14 @@ from jarvis_host.webchat.usage import TIERS, UsageStore
 from jarvis_host.webchat.videos import VideoHost
 from jarvis_host.webchat.workspaces import Workspaces
 
+if TYPE_CHECKING:
+    from jarvis.config_webchat import WebchatConfig
+
 MAX_PORT = 65535
 MAX_SLOTS = 8
 MAX_COMMAND_S = 3600  # the longest one command may be allowed to run (the worker checks it too)
+type Listener = Server | TlsHttp3Server | front.FrontServer
+
 DRAIN_S = 20.0  # how long a restart waits for running requests to be set aside
 
 
@@ -239,7 +246,24 @@ def _tls_paths(
     return None
 
 
-def drain_on_term(site: Site, server: Server | TlsHttp3Server) -> None:
+def listener(
+    port: int, site: Site, tls: tuple[Path, Path] | None, settings: WebchatConfig
+) -> Listener:
+    """Bind the address, for the server the settings choose."""
+    if settings.server == "rust":
+        path = front.program(settings)
+        try:
+            return (
+                front.serve_https(path, port, site, *tls)
+                if tls
+                else front.serve_http(path, port, site)
+            )
+        except front.FrontError as exc:
+            print(f"The Python server holds the address, not the Rust one: {exc}.", flush=True)
+    return TlsHttp3Server(port, site, *tls) if tls else Server(port, site)
+
+
+def drain_on_term(site: Site, server: Listener) -> None:
     """On SIGTERM take no new request, set the running ones aside to resume, then stop."""
 
     def stop() -> None:
@@ -323,17 +347,15 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
         page=args.page or "",
         google=google,
         testers=cfg.testers,
-        research=ResearchGateway(cfg.research, frozenset(switched_off(cfg))),
+        research=ResearchGateway.of(cfg),
         services=ServiceMonitor(
             "" if "web_search" in switched_off(cfg) else cfg.research.searxng_url
         ),
         usage=usage,
     )
     try:
-        listener: Server | TlsHttp3Server = (
-            TlsHttp3Server(args.port, site, *tls_pair) if tls_pair else Server(args.port, site)
-        )
-        with speech_wanted(cfg), listener as server:
+        bound = listener(args.port, site, tls_pair, cfg.webchat)
+        with speech_wanted(cfg), bound as server:
             if site.chat.speech is not None:
                 site.chat.speech.warm()
             protocols = " (HTTP/3, HTTP/2, HTTP/1.1)" if tls_pair is not None else ""

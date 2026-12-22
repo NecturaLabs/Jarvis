@@ -3,13 +3,14 @@
 import json
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from strata_fixture import engine_run_config
 
 from jarvis import config, paths
-from jarvis_host import cli, installed, modes, ramguard, services, update
+from jarvis.audit import AuditLog
+from jarvis_host import cli, hostprogram, installed, modes, ramguard, services, update
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import entry as cli_entry
 
@@ -59,8 +60,40 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git: Path) -> tupl
     return remote, local, previous
 
 
+class _Cargo:
+    """Cargo as the update starts it: how it was called, and what it does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[tuple[str, ...]] = []
+        self.code = 0
+        self.builds = True
+        self.worker_fails = False
+        self.error: BaseException | None = None
+
+    def build(self, args: tuple[str, ...], root: Path) -> update.Finished:
+        self.calls.append(args)
+        if self.error is not None:
+            raise self.error
+        if self.builds:
+            sources = hostprogram.digest(root)
+            for name in hostprogram.NAMES:
+                path = root / "host-rs" / "target" / "release" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    f"#!/bin/sh\necho {name} 0 protocol 1 sources {sources}\n", encoding="utf-8"
+                )
+                path.chmod(0o755)
+        return subprocess.CompletedProcess(args, self.code, "", "error: it does not compile\n")
+
+
 @pytest.fixture
-def called(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+def cargo() -> _Cargo:
+    return _Cargo()
+
+
+@pytest.fixture
+def called(monkeypatch: pytest.MonkeyPatch, cargo: _Cargo) -> list[tuple[str, ...]]:
     calls: list[tuple[str, ...]] = []
     original = update._run  # keep real Git within the fixture
 
@@ -69,6 +102,15 @@ def called(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     ) -> update.Finished:
         if args[0] == "git":
             return original(args, cwd=cwd, timeout=timeout, show=show)
+        if "programs" in args and not cargo.worker_fails:  # which runs in the updated Jarvis
+            launch = cast("Any", None)  # `fake` stands before it
+            audit = AuditLog(paths.audit_file())
+            update.build_host_programs(cwd, launch, audit, quiet="--quiet" in args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if "programs" in args:
+            return subprocess.CompletedProcess(args, 1, "", "")
+        if "build" in args:
+            return cargo.build(args, cwd)
         calls.append(args)
         return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -808,3 +850,135 @@ def test_turning_auto_update_off_keeps_a_setting_another_command_saved_meanwhile
 
 
 pytestmark = pytest.mark.usefixtures("host_namespace")
+
+
+# --- the Rust programs ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def programs(
+    checkout: tuple[Path, Path, str],
+    called: list[tuple[str, ...]],
+    cargo: _Cargo,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> _Cargo:
+    """Give the release sources of the programs, not pulled yet, and the computer a Cargo."""
+    remote, _, _ = checkout
+    del called  # which starts `cargo`
+    for name in hostprogram.SOURCES:
+        path = remote / name if "Cargo" in name else remote / name / "a"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    (remote / "host-rs" / ".gitignore").write_text("target/\n", encoding="utf-8")
+    _git(remote, "add", "host-rs", "cli-rs", "contracts")
+    _commit(remote, "with programs")
+    program = tmp_path / "cargo"
+    program.touch(0o755)
+
+    def which(command: str) -> str:
+        return str(program) if command == "cargo" else f"/usr/bin/{command}"
+
+    monkeypatch.setattr(update.shutil, "which", which)
+    return cargo
+
+
+def test_an_update_builds_the_programs_and_says_so(
+    checkout: tuple[Path, Path, str], programs: _Cargo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, local, _ = checkout
+    assert cli.main(["update"]) == 0
+    assert not programs.calls
+    capsys.readouterr()
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    said = capsys.readouterr().out
+    assert said.index("updated ") < said.index("building the Rust programs")
+    assert "built the Rust programs" in said
+    (args,) = programs.calls
+    assert args[:3] == ("nice", "-n", "19")
+    assert "--locked" in args
+    assert args[-1] == str(local / "host-rs" / "target")
+    assert not hostprogram.outdated(local)
+
+    assert cli.main(["update", "--apply"]) == 0
+    assert "Rust" not in capsys.readouterr().out
+    assert len(programs.calls) == 1
+
+
+def test_an_update_with_nothing_to_pull_builds_what_is_missing(
+    checkout: tuple[Path, Path, str], programs: _Cargo
+) -> None:
+    _, local, _ = checkout
+    _git(local, "pull", "--ff-only")
+    assert cli.main(["update", "--apply"]) == 0
+    assert len(programs.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("way", "why"),
+    [
+        ("exit", "cargo build failed"),
+        ("nothing", "cargo built no current jarvis-tools and jarvis-web"),
+        ("error", "ran too long"),
+        ("stopped", "interrupted"),
+        ("worker", "the updated Jarvis could not check them"),
+    ],
+)
+def test_a_build_that_fails_fails_no_update(
+    checkout: tuple[Path, Path, str],
+    programs: _Cargo,
+    capsys: pytest.CaptureFixture[str],
+    way: str,
+    why: str,
+) -> None:
+    remote, local, _ = checkout
+    programs.builds = False
+    programs.code = int(way == "exit")
+    errors = {"error": update.UpdateError("ran too long"), "stopped": KeyboardInterrupt()}
+    programs.error = errors.get(way)
+    programs.worker_fails = way == "worker"
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    said = capsys.readouterr().err
+    assert f"not built ({why})" in said
+    assert "Python does their work" in said
+    assert ("it does not compile" in said) == (way == "exit")
+    assert _git(local, "rev-parse", "HEAD") == _git(remote, "rev-parse", "HEAD")
+    assert _results() == ["applied", "not built"]
+
+
+def test_the_updated_jarvis_builds_its_own_programs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[Path, bool]] = []
+
+    def build(root: Path, launch: update.Launch, audit: AuditLog, *, quiet: bool) -> None:
+        assert callable(launch)
+        audit.record("host-programs", result="built")
+        asked.append((root, quiet))
+
+    monkeypatch.setattr(update, "build_host_programs", build)
+    monkeypatch.chdir(tmp_path)
+    for more in ([], ["--quiet"]):
+        monkeypatch.setattr(sys, "argv", ["-c", "programs", *more])
+        assert cli.finish_update() == 0
+    assert asked == [(tmp_path, False), (tmp_path, True)]
+
+
+def test_without_cargo_an_update_says_who_does_the_work(
+    programs: _Cargo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    which = update.shutil.which
+
+    def without(command: str) -> str | None:
+        return None if command == "cargo" else which(command)
+
+    monkeypatch.setattr(update.shutil, "which", without)
+    assert cli.main(["update", "--apply"]) == 0
+    assert "there is no cargo. Python does their work." in capsys.readouterr().out
+    assert cli.main(["update", "--apply", "--quiet"]) == 0  # as the daily one does
+    assert not capsys.readouterr().out
+    assert not programs.calls

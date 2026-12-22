@@ -38,6 +38,9 @@ CI_ONLY = {
     Path("uv.lock"),
 }
 CONTRACTS = Path("contracts")  # what Rust, Python and the page share, linked into the package
+HOST_PROGRAMS = Path("host-rs")
+# What the tests that start a host program import. Without a built program they are skipped.
+HOST_PROGRAM_FINDER = TESTS / "front_program.py"
 WORKFLOWS = Path(".github/workflows")
 WORKFLOW_CHECKS = TESTS / "test_workflows.py"  # permissions, pins, expressions of every workflow
 WEBCHAT_UI = Path("webchat-ui")
@@ -197,6 +200,8 @@ def _select_tests(root: Path, changed: set[Path]) -> list[Path]:
     shared = {path for path in changed if path.is_relative_to(CONTRACTS)}
     changed |= _linked(root, shared)
     graph = _graph(root)
+    if any(path.is_relative_to(HOST_PROGRAMS) for path in changed):
+        changed.add(HOST_PROGRAM_FINDER)
     source_paths = {
         path.relative_to(base)
         for path in changed

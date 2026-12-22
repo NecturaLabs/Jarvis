@@ -11,6 +11,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
   listening models. It is off by default.
+- A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
+  Reddit, also for the research the terminal client asks your server for. `jarvisctl update --apply` builds it when
+  `cargo` is there. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
+- A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
+  status and hands the rest to the Python server. It is off by default: build it and set
+  `server = "rust"` under `[webchat]`.
+- `jarvisctl update --apply` builds both Rust programs when Cargo is installed. A program built from other sources
+  than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
+  program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
@@ -1202,6 +1211,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
+- A new conversation starts without the cookies that sites set in the one before.
+- A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a
+  reason.
+- A page with a broken picture address in it can be read.
+- Pages can no longer be read from two more address ranges that are never public sites: `5f00::/16` and
+  `100:0:0:1::/64`.
 - A very long answer in the CLI goes on up to 12 times instead of three, without repeating the words around
   each cut. What was already written stays when the rest cannot be fetched. An answer that repeats itself stops.
 - When an action worked but Jarvis found no words for it, the CLI says "Done." instead of showing an error.

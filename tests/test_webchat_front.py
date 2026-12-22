@@ -1,0 +1,472 @@
+"""The Rust program at Jarvis Web's address: the same answers, and what happens when a half ends."""
+
+import errno
+import json
+import os
+import re
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import httpx
+import pytest
+from front_program import needs_program, program
+
+from jarvis.config import Config, ModelConfig
+from jarvis.config_webchat import WebchatConfig
+from jarvis.model import StrataModel
+from jarvis_host.cli import doctor
+from jarvis_host.webchat import __main__ as entry
+from jarvis_host.webchat import front, server
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.front import FrontError, FrontServer
+from jarvis_host.webchat.pagefiles import ASSETS
+from jarvis_host.webchat.server import MAX_BODY, Server, Site
+from jarvis_host.webchat.terms import TERMS_VERSION
+
+if TYPE_CHECKING:
+    from collections.abc import Generator, Iterator
+
+SITE = "https://chat.example.test"
+PAGE = "https://page.example.test"
+HOST = "Host: chat.example.test\r\n"
+JSON = "Content-Type: application/json\r\n"
+CONSENT = json.dumps({"version": TERMS_VERSION})
+
+
+def _site(root: Path, port: int = 0) -> Site:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "k",
+        transport=httpx.MockTransport(respond),
+    )
+    return Site(SITE, root, ChatService(model), loopback=f"http://127.0.0.1:{port}", page=PAGE)
+
+
+@contextmanager
+def _serving(root: Path, *, rust: bool) -> Generator[Server | FrontServer]:
+    backend = Server(0, _site(root))
+    backend.site = _site(root, backend.server_address[1])
+    running = FrontServer(program(), backend, [backend.socket]) if rust else backend
+    with running:
+        thread = threading.Thread(target=running.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield running
+        finally:
+            running.shutdown()
+            thread.join(5)
+        assert not thread.is_alive()
+
+
+@pytest.fixture
+def rust(tmp_path: Path) -> Iterator[FrontServer]:
+    with _serving(tmp_path, rust=True) as running:
+        assert isinstance(running, FrontServer)
+        yield running
+
+
+def _exchange(port: int, *pieces: str | bytes, stop: bool = False) -> bytes:
+    """Send a request as it is, piece by piece, and return the reply as it came."""
+    reply = bytearray()
+    with socket.create_connection(("127.0.0.1", port), timeout=8) as client:
+        for number, piece in enumerate(pieces):
+            if number:
+                time.sleep(0.05)
+            client.sendall(piece if isinstance(piece, bytes) else piece.encode())
+        if stop:
+            client.shutdown(socket.SHUT_WR)
+        while part := client.recv(65536):
+            reply += part
+    return bytes(reply)
+
+
+def _get(port: int, path: str = "/api/status") -> bytes:
+    return _exchange(port, f"GET {path} HTTP/1.1\r\n{HOST}\r\n")
+
+
+def _post(path: str, body: str = CONSENT, origin: str = SITE, extra: str = "") -> str:
+    head = f"POST {path} HTTP/1.1\r\n{HOST}Origin: {origin}\r\n{JSON}{extra}"
+    return f"{head}Content-Length: {len(body)}\r\n\r\n{body}"
+
+
+# Each is the pieces of one request; one that ends in None stops sending and waits for the reply.
+REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
+    "status": (f"GET /api/status HTTP/1.1\r\n{HOST}\r\n",),
+    "status with a query": (f"GET /api/status?x=1 HTTP/1.1\r\n{HOST}\r\n",),
+    "a file for the page itself": (f"GET /chat.css HTTP/1.1\r\n{HOST}Origin: {PAGE}\r\n\r\n",),
+    "a file for another origin": (f"GET /chat.css HTTP/1.1\r\n{HOST}Origin: {SITE}\r\n\r\n",),
+    "a file over loopback": ("GET /mark.svg HTTP/1.1\r\nHost: 127.0.0.1:PORT\r\n\r\n",),
+    "a sign-in's return": (f"GET /?link=failed HTTP/1.1\r\n{HOST}\r\n",),
+    "a file and more": (f"GET /mark.svg HTTP/1.1\r\n{HOST}\r\n", "GET / HTTP/1.1\r\n\r\n"),
+    "a file asked in pieces": ("GE", "T /mark.svg HT", f"TP/1.1\r\n{HOST}", "\r\n"),
+    "a file, then no more": (f"GET /mark.svg HTTP/1.1\r\n{HOST}\r\n", None),
+    "another host": ("GET / HTTP/1.1\r\nHost: evil.example.test\r\n\r\n",),
+    "a space after the host": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test \r\n\r\n",),
+    "a tab after the host": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test\t\r\n\r\n",),
+    "a space and a line feed": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test \n\r\n\r\n",),
+    "a header after a line feed": (
+        "GET /mark.svg HTTP/1.1\r\nHost: chat.example.test\t\nX-A: 1\r\n\r\n",
+    ),
+    "two spaces before the host": ("GET /mark.svg HTTP/1.1\r\nHost:  chat.example.test\r\n\r\n",),
+    "a space after the page": (f"GET /chat.css HTTP/1.1\r\n{HOST}Origin: {PAGE} \r\n\r\n",),
+    "no host": ("GET / HTTP/1.1\r\n\r\n",),
+    "two hosts": (f"GET / HTTP/1.1\r\n{HOST}{HOST}\r\n",),
+    "a host of another case": ("GET / HTTP/1.1\r\nHost: CHAT.example.test\r\n\r\n",),
+    "lowercase header names": ("GET /mark.svg HTTP/1.1\r\nhost: chat.example.test\r\n\r\n",),
+    "head": (f"HEAD / HTTP/1.1\r\n{HOST}\r\n",),
+    "put": (f"PUT / HTTP/1.1\r\n{HOST}\r\n",),
+    "lowercase method": (f"get / HTTP/1.1\r\n{HOST}\r\n",),
+    "options of the page": (
+        f"OPTIONS /api/me HTTP/1.1\r\n{HOST}Origin: {PAGE}\r\n",
+        "Access-Control-Request-Method: POST\r\n\r\n",
+    ),
+    "options of another": (f"OPTIONS /api/me HTTP/1.1\r\n{HOST}Origin: {SITE}\r\n\r\n",),
+    "http 1.0": (f"GET /mark.svg HTTP/1.0\r\n{HOST}\r\n",),
+    "http 0.9": ("GET /mark.svg\r\n",),
+    "http 2.0": (f"GET / HTTP/2.0\r\n{HOST}\r\n",),
+    "no version number": (f"GET / HTTP/x\r\n{HOST}\r\n",),
+    "words": ("hello there, how are you\r\n\r\n",),
+    "bytes": (bytes(range(256)) + b"\r\n\r\n",),
+    "an empty line": ("\r\n", None),
+    "nothing": ("", None),
+    "half a request line": ("GET /mark.s", None),
+    "half a head": (f"GET /mark.svg HTTP/1.1\r\n{HOST}", None),
+    "line ends of one byte": ("GET /mark.svg HTTP/1.1\nHost: chat.example.test\n\n", None),
+    "two slashes": (f"GET //mark.svg HTTP/1.1\r\n{HOST}\r\n",),
+    "a whole address": (f"GET {SITE}/mark.svg HTTP/1.1\r\n{HOST}\r\n",),
+    "a path up": (f"GET /../server.py HTTP/1.1\r\n{HOST}\r\n",),
+    "an encoded path": (f"GET /%6dark.svg HTTP/1.1\r\n{HOST}\r\n",),
+    "an unknown page": (f"GET /nothing HTTP/1.1\r\n{HOST}\r\n",),
+    "a folded header": (f"GET / HTTP/1.1\r\n{HOST}X-A: 1\r\n 2\r\n\r\n",),
+    "a header without a name": (f"GET / HTTP/1.1\r\n{HOST}: 1\r\n\r\n",),
+    "a space before a colon": ("GET / HTTP/1.1\r\nHost : chat.example.test\r\n\r\n",),
+    "many headers": (f"GET / HTTP/1.1\r\n{HOST}{'X-A: 1\r\n' * 90}\r\n",),
+    "too many headers": (f"GET / HTTP/1.1\r\n{HOST}{'X-A: 1\r\n' * 100}\r\n",),
+    "a long address": (f"GET /?{'a' * 60_000} HTTP/1.1\r\n{HOST}\r\n",),
+    "a long header": (f"GET / HTTP/1.1\r\n{HOST}X-A: {'a' * 60_000}\r\n\r\n",),
+    "expecting to go on": (f"GET / HTTP/1.1\r\n{HOST}Expect: 100-continue\r\n\r\n",),
+    "who am I": (f"GET /api/me?init=1 HTTP/1.1\r\n{HOST}\r\n",),
+    "chats before the terms": (f"GET /api/chats HTTP/1.1\r\n{HOST}\r\n",),
+    "consent from another site": (_post("/api/consent", origin="https://evil.example.test"),),
+    "consent to old terms": (_post("/api/consent", json.dumps({"version": "old"})),),
+    "consent as text": (_post("/api/consent").replace("application/json", "text/plain"),),
+    "consent in two lengths": (_post("/api/consent", extra="Content-Length: 3\r\n"),),
+    "consent in chunks": (_post("/api/consent", extra="Transfer-Encoding: chunked\r\n"),),
+    "too large a body": (_post("/api/consent", "x" * (MAX_BODY + 1)),),
+    "half a body": (_post("/api/consent")[:-5], None),
+    "consent, slowly": (_post("/api/consent")[:-9], _post("/api/consent")[-9:]),
+    "consent, again": (_post("/api/consent"),),
+    "chats after the terms": (f"GET /api/chats HTTP/1.1\r\n{HOST}\r\n",),
+    "an unknown action": (_post("/api/nothing"),),
+}
+
+
+def _seen(port: int, name: str) -> bytes:
+    pieces = [
+        piece.replace("PORT", str(port)) if isinstance(piece, str) else piece
+        for piece in REQUESTS[name]
+        if piece is not None
+    ]
+    reply = _exchange(port, *pieces, stop=REQUESTS[name][-1] is None)
+    return re.sub(rb"\r\nDate: [^\r]+", b"", reply)
+
+
+@needs_program
+def test_every_request_gets_the_same_bytes_from_both(tmp_path: Path) -> None:
+    roots = tmp_path / "python", tmp_path / "rust"
+    with _serving(roots[0], rust=False) as python, _serving(roots[1], rust=True) as rust:
+        ports = python.server_address[1], rust.server_address[1]
+        for name in REQUESTS:
+            # In order: a later request sees what an earlier one changed.
+            assert _seen(ports[1], name) == _seen(ports[0], name), name
+        for path in ASSETS:
+            ours, theirs = (_get(port, path) for port in reversed(ports))
+            assert ours == theirs, path
+            assert ours.startswith(b"HTTP/1.1 200 OK\r\n")
+    kept = [sorted(p.relative_to(root).as_posix() for p in root.rglob("*")) for root in roots]
+    assert kept[0] == kept[1]
+    for root in roots:
+        with closing(sqlite3.connect(root / "consent.sqlite3")) as db:
+            rows = db.execute("SELECT version FROM consent").fetchall()
+            assert rows == [(TERMS_VERSION,)]
+
+
+@needs_program
+def test_many_who_ask_for_the_status_cost_one_answer(
+    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[float] = []
+
+    def slow(chat: ChatService) -> dict[str, object]:
+        asked.append(time.monotonic())
+        time.sleep(0.2)
+        return {"line": chat.line("")["running"]}
+
+    monkeypatch.setattr(front, "public_status", slow)
+    with ThreadPoolExecutor(24) as pool:
+        replies = list(pool.map(_get, [rust.port] * 24))
+    assert all(reply.endswith(b'{"line": 0}') for reply in replies)
+    assert len(asked) <= 4
+
+
+@needs_program
+def test_a_status_the_program_was_not_told_comes_from_the_python_server(
+    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_chat: ChatService) -> dict[str, object]:
+        raise OSError
+
+    monkeypatch.setattr(front, "public_status", broken)
+    monkeypatch.setattr(threading, "excepthook", lambda _args: None)
+    assert b'"online": true' in _get(rust.port)
+
+
+@needs_program
+def test_a_program_that_is_killed_starts_again_and_refuses_no_one(rust: FrontServer) -> None:
+    before = rust.pid
+    os.kill(before, signal.SIGKILL)
+    assert b'"online": true' in _get(rust.port)  # at once: it waits for the new one
+    assert b"terms" in _get(rust.port, "/api/me")
+    assert rust.pid != before
+
+
+@needs_program
+def test_after_too_many_crashes_the_python_server_serves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(front, "CRASHES", 2)
+    with _serving(tmp_path, rust=True) as running:
+        assert isinstance(running, FrontServer)
+        for _ in range(2):
+            pid = running.pid
+            os.kill(pid, signal.SIGKILL)
+            assert b'"online": true' in _get(running.port)
+        time.sleep(0.1)
+        assert not Path(f"/proc/{running.pid}").exists()
+        assert b'"online": true' in _get(running.port)
+
+
+@needs_program
+def test_after_too_many_crashes_https_is_served_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from jarvis_host.webchat.transport import ensure_self_signed_cert  # ruff: ignore[import-outside-top-level] - this test alone needs it
+
+    monkeypatch.setattr(front, "CRASHES", 1)
+    cert, key = ensure_self_signed_cert(tmp_path / "tls")
+    site = Site("", tmp_path, _site(tmp_path).chat)
+    with front.serve_https(program(), 0, site, cert, key) as running:
+        thread = threading.Thread(target=running.serve_forever, daemon=True)
+        thread.start()
+        os.kill(running.pid, signal.SIGKILL)
+        thread.join(1)
+        transport = httpx.HTTPTransport(verify=False, http2=True, retries=5)
+        with httpx.Client(transport=transport, trust_env=False) as client:
+            reply = client.get(f"https://127.0.0.1:{running.port}/api/status")
+        assert reply.json()["online"] is True
+        running.shutdown()
+        thread.join(5)
+        assert not thread.is_alive()
+
+
+@needs_program
+def test_a_program_that_no_socket_can_be_made_for_is_given_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object) -> None:
+        raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
+
+    with _serving(tmp_path, rust=True) as running:
+        assert isinstance(running, FrontServer)
+        monkeypatch.setattr(front.socket, "socketpair", full)
+        os.kill(running.pid, signal.SIGKILL)
+        assert b'"online": true' in _get(running.port)
+
+
+@needs_program
+def test_a_status_without_a_thread_to_tell_it_is_still_answered(
+    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = threading.Thread.start
+
+    def none_left(thread: threading.Thread) -> None:
+        if thread.name == "jarvis-web-status":
+            raise RuntimeError
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", none_left)
+    for _ in range(2):
+        assert b'"online": true' in _get(rust.port)
+
+
+@needs_program
+def test_no_program_started_meanwhile_gets_a_request(
+    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept: list[bool] = []
+    take = Server.process_request
+
+    def note(self: Server, request: socket.socket, client: tuple[str, int]) -> None:
+        kept.append(request.get_inheritable())
+        take(self, request, client)
+
+    monkeypatch.setattr(Server, "process_request", note)
+    _get(rust.port, "/api/me")
+    assert kept == [False]
+
+
+@needs_program
+def test_a_stop_signal_alone_does_not_end_the_program(rust: FrontServer) -> None:
+    # systemd sends it to both at once, and the Python server still has pages to tell.
+    pid = rust.pid
+    for sent in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        os.kill(pid, sent)
+    assert b'"online": true' in _get(rust.port)
+    assert rust.pid == pid
+
+
+@needs_program
+def test_the_program_ends_when_the_python_server_is_killed(tmp_path: Path) -> None:
+    script = (
+        "import sys; from pathlib import Path; sys.path.insert(0, 'tests')\n"
+        "import test_webchat_front as t\n"
+        "with t._serving(Path(sys.argv[1]), rust=True) as running:\n"
+        "    print(running.pid, flush=True); sys.stdin.read()\n"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        cwd=Path(__file__).parents[1],
+        env={**os.environ, "JARVIS_WEB_PROGRAM": str(program())},
+    ) as python:
+        assert python.stdout is not None
+        pid = int(python.stdout.readline())
+        assert Path(f"/proc/{pid}").exists()
+        python.kill()
+    deadline = time.monotonic() + 4
+    while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not Path(f"/proc/{pid}").exists()
+
+
+@needs_program
+def test_a_reply_already_written_still_arrives_after_a_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    size = 200_000  # what the sockets hold, so all of it is written before the stop
+    written = threading.Event()
+
+    class Body(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.wfile.write(b"x" * size)
+            written.set()
+
+    monkeypatch.setattr(server, "Handler", Body)
+    with _serving(tmp_path, rust=True) as running:
+        port = running.server_address[1]
+        with socket.create_connection(("127.0.0.1", port), timeout=8) as client:
+            client.sendall(b"GET /big HTTP/1.1\r\n\r\n")
+            assert written.wait(5)
+            threading.Thread(target=running.shutdown, daemon=True).start()
+            time.sleep(0.2)
+            taken = 0
+            while part := client.recv(65536):
+                taken += len(part)
+        assert taken == size
+
+
+def _script(path: Path, body: str) -> Path:
+    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        (None, "there is no program at"),
+        ("exit 1", "does not run"),
+        ("echo jarvis-web 0.1.0 protocol 0", "built from another version"),
+        ("echo something else", "built from another version"),
+    ],
+)
+def test_without_a_usable_program_the_python_server_serves(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], body: str | None, why: str
+) -> None:
+    path = tmp_path / "jarvis-web"
+    if body is not None:
+        _script(path, body)
+    assert why in front.problem(path)
+    with pytest.raises(FrontError, match=why):
+        front.serve_http(path, 0, _site(tmp_path))
+    settings = WebchatConfig(server="rust", program=str(path))
+    with entry.listener(0, _site(tmp_path), None, settings) as running:
+        assert isinstance(running, Server)
+    said = capsys.readouterr().out
+    assert "The Python server holds the address" in said
+    assert why in said
+
+
+def test_the_program_is_named_by_its_whole_path_and_told_nothing_of_the_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SOMETHING_OF_THE_SERVER", "1")
+    says = f'[ -z "$SOMETHING_OF_THE_SERVER" ] && echo jarvis-web 0.1.0 protocol {front.PROTOCOL}'
+    path = _script(tmp_path / "jarvis-web", says)
+    assert not front.problem(path)
+    monkeypatch.chdir(tmp_path)
+    for name in ("jarvis-web", "./jarvis-web", "~nobody-by-this-name/jarvis-web"):
+        with pytest.raises(ValueError, match="whole path"):
+            WebchatConfig(program=name)
+    assert (
+        front.program(WebchatConfig(program="~/bin/jarvis-web")) == Path.home() / "bin/jarvis-web"
+    )
+
+
+def test_python_alone_is_what_no_setting_gives(tmp_path: Path) -> None:
+    with entry.listener(0, _site(tmp_path), None, WebchatConfig()) as running:
+        assert isinstance(running, Server)
+    assert front.program(WebchatConfig()) == front.BUILT
+    assert front.BUILT.parents[2] == Path(__file__).parents[1] / "host-rs"
+
+
+@needs_program
+def test_the_setting_puts_the_program_at_the_address(tmp_path: Path) -> None:
+    assert not front.problem(program())
+    settings = WebchatConfig(server="rust", program=str(program()))
+    with entry.listener(0, _site(tmp_path), None, settings) as running:
+        assert isinstance(running, FrontServer)
+
+
+def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) -> None:
+    path = _script(tmp_path / "jarvis-web", f"echo jarvis-web 0.1.0 protocol {front.PROTOCOL}")
+    cfg = Config(webchat=WebchatConfig(server="rust", program=str(path)))
+    assert doctor.web_program_check(cfg) == ([(True, "Jarvis Web's Rust program", "")], [])
+    _script(path, "echo jarvis-web 0.1.0 protocol 0")
+    ((ok, what, fix),), notes = doctor.web_program_check(cfg)
+    assert not ok
+    assert "another version of Jarvis, so Python does this" in what
+    assert "run cargo build --release" in fix
+    assert str(path) in fix  # where the new one goes, as it lies in no checkout
+    assert not notes
+    path.unlink()
+    checks, (note,) = doctor.web_program_check(cfg)
+    assert not checks
+    assert note.startswith("note Jarvis Web's Rust program: there is no program at")
+    assert note.endswith("so Python does this")
+    assert doctor.web_program_check(Config()) == ([], [])
