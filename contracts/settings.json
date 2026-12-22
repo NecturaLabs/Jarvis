@@ -2,7 +2,11 @@
   "link": "https://errors.pydantic.dev/2.14/v/",
   "unlinked": ["path_type"],
   "not_read": ["client"],
-  "retired": {"model": ["max_tokens"]},
+  "retired": {
+    "model": ["max_tokens"],
+    "chat": ["resume", "verbosity", "toolbar", "project_line", "time_format", "while_working", "reply_text", "ask_timeout_s", "history_size"],
+    "audio": ["pc_audio_cooldown_s"]
+  },
   "replaced_by_run_config": ["model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"],
   "bluetts_voices": ["noa", "maya", "lily", "tamar", "shira", "yael", "emma", "sara", "adam", "daniel", "david", "jonathan", "ethan", "michael", "ariel"],
   "private_suffixes": [".local", ".internal", ".lan", ".localhost", ".home.arpa"],
@@ -149,16 +153,7 @@
       "browser": {"type": "bool", "default": true, "about": "Offer the headless browser tools, when agent-browser is installed."},
       "tools": {"type": "choice", "of": ["all", "routed"], "default": "all", "about": "Offer every tool on every call, or the core ones first and the rest when asked for."},
       "auto_compact_percent": {"type": "int", "strict": true, "min": 1, "max": 100, "default": 80, "about": "How full the context may be, in percent, before the conversation is compacted."},
-      "resume": {"type": "bool", "default": true, "about": "Not read any more: the terminal client has settings of its own."},
-      "verbosity": {"type": "choice", "of": ["replies", "steps", "everything"], "default": "steps", "about": "Not read any more: the terminal client has settings of its own."},
-      "toolbar": {"type": "bool", "default": true, "about": "Not read any more: the terminal client has settings of its own."},
-      "project_line": {"type": "bool", "default": true, "about": "Not read any more: the terminal client has settings of its own."},
-      "time_format": {"type": "choice", "of": ["12h", "24h"], "default": "12h", "about": "Not read any more: the terminal client has settings of its own."},
-      "while_working": {"type": "choice", "of": ["steer", "queue"], "default": "steer", "about": "Not read any more: the terminal client has settings of its own."},
       "response_format": {"type": "choice", "of": ["concise", "normal", "verbose"], "default": "concise", "about": "How long replies are written."},
-      "reply_text": {"type": "choice", "of": ["animated", "instant"], "default": "animated", "about": "Not read any more: the terminal client has settings of its own."},
-      "ask_timeout_s": {"type": "float", "min": 0, "max": 86400, "default": 300.0, "about": "How long the terminal client waits for your answer in a code editor; 0 for ever. Read from its own file."},
-      "history_size": {"type": "int", "min": 0, "max": 100000, "default": 1000, "about": "Not read any more: the terminal client has settings of its own."},
       "archive_keep": {"type": "int", "min": 0, "max": 1000, "default": 50, "about": "Conversations kept for /resume; 0 none."}
     }},
     "channels": {"type": "section", "called": "ChannelsConfig", "keys": {
@@ -351,7 +346,6 @@
       "listen_to_pc": {"type": "bool", "default": false, "about": "Take requests heard in this PC's own audio, too."},
       "pc_audio_apps": {"type": "list", "of": {"type": "text"}, "default": ["discord"], "about": "Programs listened to; empty: all of them."},
       "pc_audio_name": {"type": "text", "max_length": 40, "default": "", "about": "What Jarvis calls someone heard there."},
-      "pc_audio_cooldown_s": {"type": "float", "min": 0, "max": 600, "default": 5.0, "about": "No longer used; still read from old files."},
       "pc_audio_recall_s": {"type": "float", "min": 0, "max": 60, "default": 10.0, "about": "Seconds of PC audio kept in memory to tell you what was just said; 0 none."}
     }},
     "persona": {"type": "section", "called": "PersonaConfig", "keys": {
@@ -446,7 +440,7 @@
     "webchat": {"type": "section", "called": "WebchatConfig", "keys": {
       "server": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which program holds Jarvis Web's address."},
       "program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-web`; empty: the checkout's."},
-      "engine": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "What answers requests in Jarvis Web."},
+      "engine": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "What answers requests in Jarvis Web."},
       "engine_accounts": {"type": "list", "of": {"type": "text"}, "default": [], "about": "Accounts that get the other engine."},
       "engine_program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-engine`; empty: the checkout's."}
     }},

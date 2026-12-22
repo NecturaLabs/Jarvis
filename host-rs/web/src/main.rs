@@ -18,6 +18,7 @@ mod streams;
 mod tls;
 mod told;
 mod words;
+mod workspace;
 
 use std::{process::ExitCode, sync::Arc, time::Duration};
 

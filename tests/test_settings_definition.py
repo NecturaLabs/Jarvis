@@ -158,14 +158,9 @@ def test_the_example_config_names_every_setting() -> None:
             section = head[1].replace("some-voice", "<name>").replace("some-program", "<name>")
         elif key := re.match(r"(?:# )?(\w+)(?: =|: default)", line):
             named.add(f"{section}.{key[1]}" if section else key[1])
-    # A voice's further keys are on the page. A table of names shows as the section itself. A key
-    # that nothing reads is only allowed for older files.
+    # A voice's further keys are on the page. A table of names shows as the section itself.
     asked = {
-        way
-        for way, node in _keys(SETTINGS)
-        if "<name>" not in way
-        and node["type"] != "named"
-        and not node["about"].startswith("Not read any more")
+        way for way, node in _keys(SETTINGS) if "<name>" not in way and node["type"] != "named"
     }
     assert sorted(asked - named) == []
 

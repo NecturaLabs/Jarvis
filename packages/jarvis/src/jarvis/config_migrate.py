@@ -117,7 +117,21 @@ FIRST_VERSION = 1  # every release wrote schema_version; a file without it was w
 
 # Keys this release no longer has, taken out without a step: section to keys. A file holding one
 # still loads, with a warning, until the next schema step drops it for good.
-RETIRED: dict[str, tuple[str, ...]] = {"model": ("max_tokens",)}  # now reply_tokens
+RETIRED: dict[str, tuple[str, ...]] = {
+    "model": ("max_tokens",),  # now reply_tokens
+    "chat": (  # of the old chat window; the terminal client reads its own file
+        "resume",
+        "verbosity",
+        "toolbar",
+        "project_line",
+        "time_format",
+        "while_working",
+        "reply_text",
+        "ask_timeout_s",
+        "history_size",
+    ),
+    "audio": ("pc_audio_cooldown_s",),  # requests queue instead
+}
 
 
 # Sections of the terminal client, in a file from before the host had a folder of its own. They are

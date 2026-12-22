@@ -12,7 +12,7 @@ import socket
 from pathlib import Path
 from typing import cast
 
-from jarvis.jsonutil import objs
+from jarvis.jsonutil import obj, objs
 
 HYPR_TIMEOUT_S = 0.5
 STABLE_ID = re.compile(r"[0-9a-f]{1,16}")  # a window's stable id, as `grim -T` takes it
@@ -76,6 +76,19 @@ def clients(timeout_s: float = HYPR_TIMEOUT_S) -> list[dict[str, object]]:
 def monitors(timeout_s: float = HYPR_TIMEOUT_S) -> list[dict[str, object]]:
     """Return Hyprland's monitors as it describes them (`j/monitors`); [] when it cannot answer."""
     return listing(b"j/monitors", timeout_s) or []
+
+
+def workspace_of(found: object) -> str | None:
+    """Return which workspace a window or monitor lists: "3", or "special:jarvis"; None for none.
+
+    Its `address` says that. Its `name` is only what is shown and can be changed, and was both
+    before Hyprland had the other.
+    """
+    listed = obj(found)
+    address, name = listed.get("address"), listed.get("name")
+    if isinstance(address, str) and address:
+        return address
+    return name if isinstance(name, str) else None
 
 
 def lua_string(text: str) -> str:

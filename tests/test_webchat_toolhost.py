@@ -1,5 +1,6 @@
 """The profile's own tools beside the Rust engine, as the program in their sandbox runs them."""
 
+import itertools
 import json
 import os
 import queue
@@ -14,15 +15,20 @@ from jarvis import config
 from jarvis.operations import (
     Operation,
     OperationError,
+    Request,
     Result,
     UncertainOutcomeError,
     current_request,
 )
+from jarvis.policy import Origin
 from jarvis_host.webchat import download, toolhost, worker
+from jarvis_host.webchat.proof import Proof
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
+
+    from jarvis.operations import Registry
 
 
 @dataclass
@@ -32,6 +38,15 @@ class Host:
     root: Path
     to_it: int
     said: queue.SimpleQueue[dict[str, Any]] = field(default_factory=queue.SimpleQueue)
+    tell: Callable[[dict[str, Any]], None] = lambda _message: None
+
+    def __post_init__(self) -> None:
+        """Keep what it says, unless the test puts something else in `tell`."""
+        self.tell = self.said.put
+
+    def hear(self, message: dict[str, Any]) -> None:
+        """Take a message as the server does."""
+        self.tell(message)
 
     def send(self, **message: object) -> None:
         """Send one message."""
@@ -72,7 +87,7 @@ def _serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Callabl
         monkeypatch.setattr("sys.stdin", ends[-1])
         host = Host(root, write)
         monkeypatch.setattr(worker, "emit", host.said.put)
-        thread = threading.Thread(target=toolhost.serve, args=(host.said.put,), daemon=True)
+        thread = threading.Thread(target=toolhost.serve, args=(host.hear,), daemon=True)
         began.append((write, thread))
         host.send(words="Save the tides.", run_id="ab" * 16, **setup)
         thread.start()
@@ -208,10 +223,203 @@ def test_only_the_call_that_was_withdrawn_ends(
         host.send(call={"id": question, "name": "time_now", "args": {}})
     host.send(cancel="b")
     host.send(cancel="a")
-    first, second, third = (host.next("result") for _ in "abc")
-    assert (first["id"], first["text"]) == ("a", "Ended.")
-    assert (second["id"], second["ok"], second["started"]) == ("b", False, False)
-    assert (third["id"], third["ok"]) == ("c", True)
+    ended = {result["id"]: result for result in (host.next("result") for _ in "abc")}
+    assert ended["a"]["text"] == "Ended."
+    assert (ended["b"]["ok"], ended["b"]["started"]) == (False, False)
+    assert ended["c"]["ok"]
+
+
+@dataclass
+class Searches:
+    """In place of the web search: each says that it began, and waits to be let go or stopped."""
+
+    began: queue.SimpleQueue[str] = field(default_factory=queue.SimpleQueue)
+    go: threading.Event = field(default_factory=threading.Event)
+
+    def run(self, args: dict[str, Any]) -> Result:
+        """Return what was asked for, once the test lets it go."""
+        request = current_request()
+        assert request is not None
+        self.began.put(args["query"])
+        while not self.go.wait(0.01):
+            if request.cancelled() or request.time_left() <= 0:
+                return Result("Ended.", ok=False)
+        return Result(args["query"], origin=Origin.WEB)
+
+
+def _searches(monkeypatch: pytest.MonkeyPatch) -> Searches:
+    searches, real = Searches(), Proof.registry
+
+    def replaced(self: Proof, registry: Registry) -> Registry:
+        whole = real(self, registry)
+        search = whole.get("web_search")
+        assert search is not None
+        return whole.with_replaced([replace(search, run=searches.run, prepare=None)])
+
+    monkeypatch.setattr(Proof, "registry", replaced)
+    return searches
+
+
+def test_look_ups_run_side_by_side_and_what_follows_waits(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searches, host = _searches(monkeypatch), serve(describe=True)
+    offered = {
+        t["schema"]["function"]["name"]: t["concurrent"] for t in host.next("ready")["tools"]
+    }
+    assert (offered["web_search"], offered["create_document"]) == (True, False)
+    for query in ("tides", "wind"):
+        host.send(call={"id": query, "name": "web_search", "args": {"query": query}})
+    assert {searches.began.get(timeout=20) for _ in range(2)} == {"tides", "wind"}
+    fields = [{"name": "High", "value": "noon"}]
+    args = {"output": "tides.docx", "title": "Tides", "fields": fields}
+    host.send(call={"id": "after", "name": "create_document", "args": args})
+    time.sleep(0.1)
+    assert host.said.empty()  # it has not even asked what the user's words allow
+    searches.go.set()
+    ended = {result["id"]: result for result in (host.next("result") for _ in range(2))}
+    assert {key: result["text"] for key, result in ended.items()} == {
+        "tides": "tides",
+        "wind": "wind",
+    }
+    host.next("scope")
+    host.send(scoped={"label": "CHANGE", "task": {"words": "Save the tides."}})
+    assert host.next("result")["id"] == "after"
+
+
+def test_of_two_look_ups_only_the_withdrawn_or_late_one_ends(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searches, host = _searches(monkeypatch), serve()
+    host.next("ready")
+    for query, seconds in (("tides", 60), ("wind", 60), ("late", 0.05)):
+        args = {"query": query}
+        host.send(call={"id": query, "name": "web_search", "args": args, "seconds": seconds})
+    assert host.next("result")["id"] == "late"
+    host.send(cancel="wind")
+    ended = host.next("result")
+    assert (ended["id"], ended["text"]) == ("wind", "Ended.")
+    searches.go.set()
+    assert host.next("result")["id"] == "tides"
+
+
+def test_a_look_up_waits_when_the_request_has_heard_something_new(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searches, host = _searches(monkeypatch), serve()
+    host.next("ready")
+    host.send(call={"id": "tides", "name": "web_search", "args": {"query": "tides"}})
+    assert searches.began.get(timeout=20) == "tides"
+    marks = {"outside": ["web"], "first": ["web"], "lost": []}
+    host.send(call={"id": "wind", "name": "web_search", "args": {"query": "wind"}, "marks": marks})
+    time.sleep(0.1)
+    assert searches.began.empty()
+    searches.go.set()
+    assert [host.next("result")["id"] for _ in range(2)] == ["tides", "wind"]
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        {"words": "Only today."},
+        {"finish": "At noon.", "complete": True, "site": False},
+        {
+            "call": {
+                "id": "wind",
+                "name": "web_search",
+                "args": {"query": "wind"},
+                "heard": [{"origin": "web", "text": "High at noon."}],
+            }
+        },
+    ],
+    ids=["words", "finish", "heard"],
+)
+def test_what_changes_the_request_waits_for_the_look_ups(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, after: dict[str, Any]
+) -> None:
+    searches, host = _searches(monkeypatch), serve()
+    order: list[str] = []
+    real_words, real_heard, real_finish = Request.added, toolhost.take_in, toolhost.ToolHost.finish
+
+    def noted(what: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def note(*args: object) -> Any:  # ruff: ignore[any-type] - as the real one
+            order.append(what)
+            return real(*args)
+
+        return note
+
+    monkeypatch.setattr(Request, "added", noted("words", real_words))
+    monkeypatch.setattr(toolhost, "take_in", noted("heard", real_heard))
+    monkeypatch.setattr(toolhost.ToolHost, "finish", noted("finish", real_finish))
+    host.next("ready")
+    host.send(call={"id": "tides", "name": "web_search", "args": {"query": "tides"}})
+    assert searches.began.get(timeout=20) == "tides"
+    host.send(**after)
+    time.sleep(0.1)
+    assert order == []
+    searches.go.set()
+    assert host.next("result")["id"] == "tides"
+    assert host.call("time_now")["ok"] if "words" in after else host.said.get(timeout=20)
+    assert order == ["heard" if "call" in after else next(iter(after))]
+
+
+def test_a_fault_beside_a_look_up_ends_the_program(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searches, ended = _searches(monkeypatch), threading.Event()
+    real = toolhost.serve
+
+    def serving(emit: Callable[[dict[str, object]], None]) -> None:
+        try:
+            with pytest.raises(ZeroDivisionError):
+                real(emit)
+        finally:
+            ended.set()
+
+    def broken(_found: object) -> str:
+        raise ZeroDivisionError
+
+    monkeypatch.setattr(toolhost, "serve", serving)
+    monkeypatch.setattr(toolhost, "snapshot_web_state", broken)
+    host = serve()
+    host.next("ready")
+    host.send(call={"id": "tides", "name": "web_search", "args": {"query": "tides"}})
+    searches.go.set()
+    assert ended.wait(10)  # so the server knows at once that no result comes
+
+
+def test_the_newest_state_of_the_searches_is_told_last(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    searches, taken = _searches(monkeypatch), itertools.count(1)
+    monkeypatch.setattr(toolhost, "snapshot_web_state", lambda _found: str(next(taken)))
+    host = serve()
+    tell, slow = host.said.put, threading.Event()
+
+    def told(message: dict[str, Any]) -> None:
+        if "result" in message and not slow.is_set():
+            slow.set()
+            time.sleep(0.2)  # the first result is a long one to write
+        tell(message)
+
+    host.next("ready")
+    monkeypatch.setattr(host, "tell", told)
+    for query in ("tides", "wind"):
+        host.send(call={"id": query, "name": "web_search", "args": {"query": query}})
+    searches.go.set()
+    assert [host.next("result")["web_state"] for _ in range(2)] == ["1", "2"]
+
+
+def test_the_rust_program_makes_the_web_look_ups_where_the_sandbox_has_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    assert toolhost.program() is None
+    there = tmp_path / "jarvis-tools"
+    there.touch()
+    monkeypatch.setattr(toolhost, "TOOL_PROGRAM", str(there))
+    tools = toolhost.program()
+    assert tools is not None
+    assert (tools.web, tools.spotify, tools.program) == ("rust", "python", str(there))
 
 
 def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> None:

@@ -4,14 +4,25 @@ import io
 import json
 import logging
 import os
+import threading
 import time
-from typing import TYPE_CHECKING, Any
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING, Any, Literal, override
 
 import pytest
 from PIL import Image
-from webchat_engine import ListModel, called, engine_sandbox, said, with_model
+from webchat_engine import (
+    TOOLS,
+    ListModel,
+    called,
+    engine_sandbox,
+    require_tools,
+    said,
+    with_model,
+)
 
 from jarvis import logfiles
+from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
 from jarvis_host.webchat.turn_memory import stopped_turn
@@ -20,6 +31,7 @@ from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
 from jarvis_host.webchat.worker import UNREAD_PICTURES
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
     from jarvis.model import StrataModel
@@ -101,6 +113,83 @@ def test_a_stop_ends_the_command_and_keeps_what_was_done(
     assert kept is not None
     assert kept["unfinished"] == "stopped"
     assert "run_command" in kept["actions"]
+
+
+def test_a_file_that_only_an_error_names_may_be_mended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    workspace = sandbox.workspaces.mount("p1")
+    (workspace / "total.py").write_text("def total(a, b):\n    return a - b\n")
+    (workspace / "check.sh").write_text('echo "total.py, line 2: 3 is not 7"; exit 1\n')
+    model = ListModel(
+        [
+            called("run_command", command="sh check.sh"),
+            called("read_file", path="total.py"),
+            called("write_file", path="total.py", mode="edit", find="a - b", content="a + b"),
+            said("It adds now."),
+        ]
+    )
+    steps: list[dict[str, Any]] = []
+    sandbox.reply(
+        profile,
+        with_model(monkeypatch, model),
+        [],
+        "The check fails. Find out why and fix it.",
+        cancelled=lambda: False,
+        draft=lambda _text: None,
+        session="s1",
+        web_turn=WebTurn(run_id="ab" * 16),
+        step=steps.append,
+    )
+    assert (workspace / "total.py").read_text() == "def total(a, b):\n    return a + b\n"
+    ended = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
+    assert ended == ["failed", "done", "done"]
+
+
+def test_a_reply_cut_in_its_words_is_written_again_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server went away before the first step ended, and no tool had been called."""
+    sandbox, profile = engine_sandbox(tmp_path, monkeypatch), tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    saved: list[dict[str, object]] = []
+    gone = threading.Event()
+
+    def cut(_messages: object) -> dict[str, Any]:
+        gone.set()
+        raise ModelCancelledError
+
+    words = "Tell me of the tides."
+    more: dict[str, Any] = {"draft": lambda _text: None, "session": "s1"}
+    with pytest.raises(ModelCancelledError):
+        sandbox.reply(
+            profile,
+            with_model(monkeypatch, ListModel([cut])),
+            [],
+            words,
+            cancelled=gone.is_set,
+            web_turn=WebTurn(run_id="ab" * 16),
+            checkpoint=lambda snapshot: saved.append(json.loads(json.dumps(snapshot))),
+            **more,
+        )
+    assert not any('"role": "assistant"' in json.dumps(snapshot) for snapshot in saved)
+    kept = clean_checkpoint(saved[-1])
+    assert kept is not None
+    second = ListModel([said("They follow the moon.")])
+    reply = sandbox.reply(
+        profile,
+        with_model(monkeypatch, second),
+        [],
+        words,
+        cancelled=lambda: False,
+        web_turn=WebTurn(run_id="ab" * 16, recovering=True),
+        resume=kept,
+        **more,
+    )
+    assert reply == "They follow the moon."
+    assert words in json.dumps(second.asked[0])
 
 
 def test_a_cut_request_goes_on_from_its_checkpoint(
@@ -215,6 +304,65 @@ def test_the_profiles_own_tools_run_beside_the_engine(
     assert last["content"].startswith("Which boat do I sail?")
     assert "Earlier chats by tag" in system["content"]
     assert "I sail a small boat" in system["content"]
+
+
+@pytest.fixture(name="search")
+def _search() -> Generator[tuple[str, list[str]]]:
+    """A search engine that answers two searches together or none, and who asked it."""
+    askers: list[str] = []
+    both = threading.Barrier(2, timeout=15)
+
+    class Search(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            """Answer once another search is here too."""
+            askers.append(self.headers.get("User-Agent", ""))
+            both.wait()
+            found = {"title": "Tides", "url": "https://tides.example/", "content": "High at noon."}
+            body = json.dumps({"query": "tides", "results": [found]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        @override
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Search) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        yield f"http://127.0.0.1:{server.server_port}", askers
+        server.shutdown()
+        thread.join()
+
+
+@pytest.mark.parametrize("web", ["rust", "python"])
+def test_two_searches_of_one_message_are_made_together(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    search: tuple[str, list[str]],
+    web: Literal["rust", "python"],
+) -> None:
+    url, askers = search
+    tools = ToolsConfig(web=web, spotify="python", program=str(TOOLS))
+    if web == "rust":
+        require_tools()
+    sandbox = engine_sandbox(tmp_path, monkeypatch, search_url=url, tools=tools)
+    profile = tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    asks = called("web_search", "first", query="high tide")
+    asks["tool_calls"] += called("web_search", "second", query="low tide")["tool_calls"]
+    model = ListModel([asks, said("At noon.")])
+    reply, steps, _ = _ask(
+        sandbox, profile, with_model(monkeypatch, model), "When are the tides today?"
+    )
+    assert reply == "At noon."
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert len(results) == 2
+    assert all("High at noon." in result for result in results), results
+    assert [step["outcome"] for step in steps if step["kind"] == "tool_done"] == ["done", "done"]
+    assert [asker.startswith("python-httpx") for asker in askers] == [web == "python"] * 2, askers
 
 
 def test_what_the_engine_and_its_tools_do_is_logged_under_the_request_without_its_words(

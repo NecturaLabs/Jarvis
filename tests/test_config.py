@@ -110,11 +110,9 @@ def test_shipped_defaults_are_the_safe_ones() -> None:
 
     assert cfg.audio.listen_to_pc is False
     assert cfg.audio.vocabulary_hint is True
-    assert cfg.audio.pc_audio_cooldown_s == pytest.approx(5.0)
     assert not cfg.model.base_url
     assert cfg.agent.reply_tokens == 1024
     assert cfg.chat.reply_tokens == 2048
-    assert cfg.chat.resume is True
 
 
 def test_a_saved_reply_cap_from_an_older_version_still_loads(tmp_path: Path) -> None:
@@ -145,8 +143,8 @@ def test_an_unknown_key_is_refused(tmp_path: Path) -> None:
         '[model]\nthinking_temperature = "card"\n',
         "[strata]\nport = 80\n",
         "[audio]\nwake_threshold = 1.0\n",
-        "[audio]\npc_audio_cooldown_s = -1\n",
-        "[audio]\npc_audio_cooldown_s = 601\n",
+        "[audio]\npc_audio_recall_s = -1\n",
+        "[audio]\npc_audio_recall_s = 61\n",
         "[spotify]\nclose_match = 1.5\n",
     ],
 )
@@ -310,9 +308,9 @@ def test_a_non_default_config_round_trips_with_the_new_keys(tmp_path: Path) -> N
             base_url="http://localhost:9000/v1",
         ),
         agent=config.AgentConfig(reply_tokens=123, memory_idle_s=0),
-        chat=config.ChatConfig(max_steps=50, resume=False),
+        chat=config.ChatConfig(max_steps=50, archive_keep=7),
         strata=config.StrataConfig(memory_max="12G", port=9000),
-        audio=config.AudioConfig(barge_in=False, pc_audio_cooldown_s=12.5),
+        audio=config.AudioConfig(barge_in=False, pc_audio_recall_s=12.5),
     )
     path = tmp_path / "config.toml"
 

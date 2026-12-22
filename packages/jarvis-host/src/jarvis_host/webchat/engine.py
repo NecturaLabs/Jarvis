@@ -25,6 +25,7 @@ from jarvis.operations import Request
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import PICTURES, Transcript, index_note
+from jarvis_host import hostprogram, toolprogram
 from jarvis_host.childlog import ChildLog
 from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
@@ -34,6 +35,7 @@ from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
 from jarvis_host.webchat.engine_sandbox import prepared
 from jarvis_host.webchat.engine_scope import Lookups, RequestLimits
+from jarvis_host.webchat.engine_shut import Shut
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
 from jarvis_host.webchat.engine_turn import HERE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
@@ -117,6 +119,7 @@ class EngineSandbox:
     engine: str = "rust"  # what answers a profile, or "python"
     others: frozenset[str] = frozenset()  # the profiles the other one answers
     known: Described = field(default_factory=Described)
+    tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
 
     @property
     def workspaces(self) -> Workspaces:
@@ -152,9 +155,7 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self.takes(profile.name, web_turn, resume) or (
-            resume is None and settings_of(profile).files.deny  # only the worker keeps those shut
-        ):
+        if not self.takes(profile.name, web_turn, resume):
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -187,6 +188,19 @@ class EngineSandbox:
             turns=turns,
             model_wait=model_wait,
         )
+
+    def tool_program(self) -> Path | None:
+        """Return the program for the web look-ups, or None when Python makes them.
+
+        It is checked here, for its sandbox has no sources to compare it with.
+        """
+        if self.tools.web != "rust":
+            return None
+        path = toolprogram.chosen(self.tools)
+        if why := toolprogram.problem(path):
+            log.warning("Python makes the web look-ups: %s.", hostprogram.nameless(why, path))
+            return None
+        return path
 
     def described(self, tools: HostTools, profile: Path) -> dict[str, Any]:
         """Return the instructions and tools of a request, from the profile's own Jarvis."""
@@ -238,7 +252,7 @@ class EngineSandbox:
         prior = turn.prior_summary if turn is not None else None
         run.window = window or config.Config().strata.context
         run.session, run.words, run.effort = session, words, effort
-        run.lookups = Lookups(budgets.max_lookups, budgets.thorough_lookups)
+        run.lookups = Lookups.of(budgets, run.window)
         folded = prior.get("folded") if isinstance(prior, dict) else 0
         unfolded = history[folded * 2 :] if type(folded) is int and folded > 0 else history
         waiting = run.steers if run.resume is not None and not run.resumed() else []
@@ -276,6 +290,8 @@ class EngineSandbox:
                     ),
                     max_steps=budgets.max_steps,
                     max_tool_calls=budgets.max_tool_calls,
+                    no_progress_calls=budgets.no_progress_calls,
+                    tool_text_chars=budgets.tool_text_chars,
                     memory_tokens=budgets.memory_tokens,
                     max_seconds=budgets.max_seconds or NO_LIMIT_S,
                     compact_percent=budgets.auto_compact_percent,
@@ -404,11 +420,13 @@ class _Run:
         request = Request(
             foreign=False, typed=self.words, steered=self.steers, cancelled=self.cancelled
         )
+        shut = Shut.of(settings_of(self.profile).files.deny, workspace)
+        start["shut"] = shut.told()
         wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
         with (
             contextlib.closing(_Wake(wake)) as bell,
             self._records() as kept,
-            prepared(self.sandbox.program, self.profile, workspace) as ready,
+            prepared(self.sandbox.program, self.profile, workspace, shut) as ready,
             CommandNetwork(ready.shared, request),
             ChildLog(NAME, trusted=False, labels=logfiles.current()) as said,
             open_sandbox(ready.command, said, ready.keep) as process,
@@ -446,6 +464,7 @@ class _Run:
                 steers=self.steers,
                 chat=self.chat,
                 lookups=self.lookups,
+                commands=ready.commands,
             )
             for mark in marks(self.chat):
                 request.saw(mark)
@@ -520,7 +539,11 @@ class _Run:
         browser = find_agent_browser(python.agent_browser)
         tools = HostTools(
             lambda: worker_command(
-                self.profile, workspace, agent_browser=browser, module=toolhost.__name__
+                self.profile,
+                workspace,
+                agent_browser=browser,
+                module=toolhost.__name__,
+                tool_program=self.sandbox.tool_program(),
             ),
             {
                 "spotify": python.spotify_client_id,
@@ -593,6 +616,8 @@ class _Run:
         site = (staged or pages or lines.seen.get("built") is True) and (
             SITES in tools.names and lines.outcome == "completed"
         )
+        if staged and not site:  # the request failed, so nobody can say that the site is done
+            reply += INCOMPLETE
         if not site and lines.asked.isdisjoint(WRITERS | CHECKS):
             return lines.receipts.told(reply), None
         try:

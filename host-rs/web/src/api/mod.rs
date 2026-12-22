@@ -4,18 +4,28 @@
 //! request that cannot be answered here is handed on, and the Python server answers it instead.
 
 mod chats;
+mod files;
 mod oauth;
 mod own;
 mod owner;
 mod sign_in;
 
-use std::{cell::OnceCell, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    cell::OnceCell,
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
 
 use bytes::Bytes;
 use http::StatusCode;
 use jarvis_program::pyjson;
 use serde_json::{Map, Value, json};
-use tokio::{runtime::Handle, sync::Semaphore, task::spawn_blocking};
+use tokio::{
+    runtime::Handle,
+    sync::{Semaphore, mpsc},
+    task::spawn_blocking,
+};
 
 use crate::{
     door::{Call, Wanted},
@@ -32,6 +42,7 @@ use crate::{
         usage::Usage,
     },
     told::SignIn,
+    workspace::{LARGEST_PREVIEW, download::Walks},
 };
 use oauth::{Exchange, Google};
 
@@ -41,6 +52,15 @@ const LARGEST_DEVICE_BODY: usize = jarvis_contracts::LIMITS
     .at("json_body")
     .at("device_bytes")
     .whole();
+/// Edited text and what is around it, each letter of it escaped.
+const LARGEST_EDIT: usize = LARGEST_PREVIEW * 2 + 4096;
+/// A document as Base64, and what is around it.
+const LARGEST_FILE: usize = 4 * jarvis_contracts::LIMITS
+    .at("document")
+    .at("bytes")
+    .whole()
+    .div_ceil(3)
+    + 4096;
 const SESSION_COOKIE: &str = "jarvis-chat";
 const SIGN_IN_FIRST: &str = "Sign in to Jarvis first.";
 const TERMS_FIRST: &str = jarvis_contracts::TEXTS
@@ -52,12 +72,30 @@ const MAINTENANCE: &str = jarvis_contracts::TEXTS
     .at("maintenance")
     .words();
 
+/// What an answer holds.
+#[derive(Debug)]
+pub enum Content {
+    Whole(Bytes),
+    /// It is made while it is sent. An empty piece says that nothing is missing: without one the
+    /// reply ends as a broken one.
+    Pieces {
+        size: Option<u64>,
+        taken: mpsc::Receiver<Bytes>,
+    },
+}
+
+impl<T: Into<Bytes>> From<T> for Content {
+    fn from(whole: T) -> Self {
+        Self::Whole(whole.into())
+    }
+}
+
 /// An answer, without the headers every answer has.
 #[derive(Debug)]
 pub struct Said {
     pub status: StatusCode,
     pub kind: String,
-    pub body: Bytes,
+    pub body: Content,
     /// `Location` and cookies, in the order they are sent.
     pub extra: Vec<(&'static str, String)>,
     /// The sign-in that ended with it.
@@ -83,7 +121,7 @@ impl Said {
         Self {
             status,
             kind: "text/plain".to_owned(),
-            body: Bytes::new(),
+            body: Bytes::new().into(),
             extra,
             sign_in: None,
         }
@@ -130,26 +168,31 @@ struct Asked<'a> {
     account: &'a OnceCell<String>,
 }
 
+/// One opaque token of a browser's cookies, or "". A name said twice counts for nothing.
+fn cookie<'a>(cookies: &'a str, name: &str, secure: bool) -> &'a str {
+    let prefix = if secure { "__Host-" } else { "" };
+    let mut found = cookies.split(';').filter_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        (key.trim().strip_prefix(prefix) == Some(name)).then(|| value.trim())
+    });
+    let (Some(value), None) = (found.next(), found.next()) else {
+        return "";
+    };
+    let quoted = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+    Some(quoted.unwrap_or(value))
+        .filter(|value| is_token(value))
+        .unwrap_or_default()
+}
+
 impl Asked<'_> {
     fn words(&self, name: &str) -> Option<&str> {
         self.body.get(name).and_then(Value::as_str)
     }
 
-    /// One opaque token of the browser's cookies, or "". A name said twice counts for nothing.
+    /// One opaque token of the browser's cookies, or "".
     fn cookie(&self, name: &str) -> &str {
-        let prefix = if self.wanted.secure { "__Host-" } else { "" };
         let cookies = self.call.cookies.as_deref().unwrap_or_default();
-        let mut found = cookies.split(';').filter_map(|part| {
-            let (key, value) = part.split_once('=')?;
-            (key.trim().strip_prefix(prefix) == Some(name)).then(|| value.trim())
-        });
-        let (Some(value), None) = (found.next(), found.next()) else {
-            return "";
-        };
-        let quoted = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
-        Some(quoted.unwrap_or(value))
-            .filter(|value| is_token(value))
-            .unwrap_or_default()
+        cookie(cookies, name, self.wanted.secure)
     }
 
     /// A cookie to set; an age of 0 deletes it.
@@ -207,6 +250,13 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "/api/usage") => Member(Api::usage),
         (false, "/api/chats") => Member(|api, _, user| api.chats(user)),
         (false, "/api/chat") => Member(Api::chat),
+        (false, "/api/files") => Member(|api, asked, user| api.files(asked, user, true)),
+        (false, "/api/file") => Member(|api, asked, user| api.files(asked, user, false)),
+        (false, "/api/download") => Member(Api::download),
+        (true, "/api/files/create") => Member(Api::create_file),
+        (true, "/api/files/save") => Member(Api::save_file),
+        (true, "/api/files/rename") => Member(Api::rename_file),
+        (true, "/api/files/delete") => Member(Api::delete_file),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
@@ -243,21 +293,20 @@ pub fn is_for_computers(path: &str) -> bool {
 
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
 pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
-    route(is_post, path).map(|_| {
-        if is_for_computers(path) {
-            LARGEST_DEVICE_BODY
-        } else {
-            LARGEST_BODY
-        }
+    route(is_post, path).map(|_| match path {
+        "/api/files/save" => LARGEST_EDIT,
+        "/api/files/create" => LARGEST_FILE,
+        _ if is_for_computers(path) => LARGEST_DEVICE_BODY,
+        _ => LARGEST_BODY,
     })
 }
 
 /// What is said to a body that does not come, or not in time.
 pub fn unreadable(path: &str) -> Said {
-    let words = if is_for_computers(path) {
-        "invalid_request"
-    } else {
-        "Invalid request."
+    let words = match path {
+        "/api/files/create" => "Invalid workspace upload.",
+        _ if is_for_computers(path) => "invalid_request",
+        _ => "Invalid request.",
     };
     Said::error(StatusCode::BAD_REQUEST, words)
 }
@@ -279,6 +328,11 @@ pub struct Api {
     page: String,
     link: Arc<Link>,
     under_way: Semaphore,
+    /// Threads that send downloads.
+    downloads: Arc<Semaphore>,
+    walks: Walks,
+    /// Whether accounts have workspaces, once that was asked.
+    has_workspaces: AtomicBool,
 }
 
 impl Api {
@@ -321,11 +375,31 @@ impl Api {
             page,
             link,
             under_way: Semaphore::new(most),
+            downloads: Arc::new(Semaphore::new(most)),
+            walks: Walks::default(),
+            has_workspaces: AtomicBool::new(false),
         })
     }
 
-    /// Answers a request, `request` in the log, on a thread that may wait for a file. It goes on when the client leaves,
-    /// so that nothing stays half done.
+    /// Whether to read a body this large: only for someone who may use the site now. The Python
+    /// server says what is wrong otherwise, and does not read it either.
+    pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> bool {
+        if length <= LARGEST_BODY {
+            return true;
+        }
+        let (api, wanted) = (Arc::clone(self), wanted.clone());
+        let admitted = spawn_blocking(move || {
+            let cookies = wanted.call.as_ref()?.cookies.as_deref()?;
+            let session = cookie(cookies, SESSION_COOKIE, wanted.secure);
+            let user = api.access.session(&hashed(session)).ok()?;
+            let user = api.with_provider(user)?;
+            api.refusal(&user).ok()?.is_none().then_some(())
+        });
+        matches!(admitted.await, Ok(Some(())))
+    }
+
+    /// Answers a request, `request` in the log, on a thread that may wait for a file. It goes on when
+    /// the client leaves, so that nothing stays half done.
     ///
     /// The other half is the account of whoever asked, or "", for the log.
     pub async fn answer(
@@ -378,14 +452,10 @@ impl Api {
                 let Some(user) = self.identity(&asked)? else {
                     return Ok(Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST));
                 };
-                if !self.consent.accepted(&user.profile)? {
-                    let terms = json!({"error": TERMS_FIRST, "terms": true});
-                    return Ok(Said::json(StatusCode::FORBIDDEN, &terms));
+                match self.refusal(&user)? {
+                    Some(refused) => Ok(refused),
+                    None => answer(self, &asked, &user),
                 }
-                if self.turns_away(&user.profile)? {
-                    return Ok(closed());
-                }
-                answer(self, &asked, &user)
             }
         }
     }
@@ -400,7 +470,20 @@ impl Api {
         if let Some(user) = &user {
             asked.account.get_or_init(|| user.profile.clone());
         }
-        Ok(user.filter(|user| self.provider(user.provider()).is_some()))
+        Ok(self.with_provider(user))
+    }
+
+    fn with_provider(&self, user: Option<Identity>) -> Option<Identity> {
+        user.filter(|user| self.provider(user.provider()).is_some())
+    }
+
+    /// Why someone who is signed in may not use the site now.
+    fn refusal(&self, user: &Identity) -> anyhow::Result<Option<Said>> {
+        if !self.consent.accepted(&user.profile)? {
+            let terms = json!({"error": TERMS_FIRST, "terms": true});
+            return Ok(Some(Said::json(StatusCode::FORBIDDEN, &terms)));
+        }
+        Ok(self.turns_away(&user.profile)?.then(closed))
     }
 
     /// Whether an account is refused because the site is closed for maintenance.

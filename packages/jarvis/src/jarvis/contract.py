@@ -27,6 +27,12 @@ def settings() -> dict[str, Any]:
     return _read("settings")
 
 
+@functools.cache
+def jarvisctl() -> dict[str, Any]:
+    """What `jarvisctl` takes on its command line, and its help."""
+    return _read("jarvisctl")
+
+
 # How large and how long things may be, by what they are about.
 LIMITS: Final[dict[str, dict[str, Any]]] = _read("limits")
 # The values each option may have, in order, by the option's name; most with the label shown.

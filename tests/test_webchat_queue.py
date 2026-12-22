@@ -1,7 +1,9 @@
 """A web chat's queue is the server's: it sends itself when a run ends (ADR 0055)."""
 
+import contextlib
 import hashlib
 import io
+import itertools
 import json
 import sqlite3
 import stat
@@ -18,7 +20,7 @@ from PIL import Image
 
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
-from jarvis_host.webchat import run_control
+from jarvis_host.webchat import chat, run_control
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatDrainingError, ChatService
 from jarvis_host.webchat.queue import MAX_QUEUED, Queued, Queues, queue_file
@@ -55,6 +57,7 @@ class _Worker:
         self.gates: dict[str, threading.Event] = {}
         self.fail: set[str] = set()
         self.running = threading.Event()
+        self.ending: Callable[[], object] = lambda: None  # called when a request is cancelled
 
     def gate(self, words: str) -> threading.Event:
         return self.gates.setdefault(words, threading.Event())
@@ -70,6 +73,7 @@ class _Worker:
         gate = self.gate(words)
         while not gate.wait(0.02):
             if cancelled():
+                self.ending()
                 raise ModelCancelledError
         return f"Answered: {words}"
 
@@ -1046,6 +1050,133 @@ def test_interrupt_message_runs_before_waiting_text_with_its_images(
     assert not list((tmp_path / "uploads" / "local").glob(f"{image}.*"))
     worker.gate(worker.words[1]).set()
     _until(lambda: worker.words[-1] == "Later.")
+
+
+@pytest.mark.parametrize("known", [False, True])
+@pytest.mark.parametrize("queued", [False, True])
+@pytest.mark.parametrize("in_line", [False, True])
+def test_a_message_another_interrupts_stays_in_the_chat_though_nothing_came_of_it(
+    site: tuple[ChatService, _Worker, str], *, known: bool, queued: bool, in_line: bool
+) -> None:
+    service, worker, origin = site
+    chat = None
+    if known:
+        worker.gate("Before.").set()
+        chat = _start(origin, "Before.", "b" * 32)
+        _until(lambda: not service.holds("local"))
+    with contextlib.ExitStack() as held:
+        if in_line:  # another account's request has the only model turn
+            seat = service.seated(service.admit("another", "c" * 32, threading.Event()))
+            held.enter_context(seat)
+        first = {"chat": chat, "message": "First."}
+        run = _post(origin, "/api/queue/add", first).json()["run"]
+        chat, request = run["chat"], run["request"]
+        _until(lambda: in_line or "First." in worker.words)
+        if queued:
+            waiting = _post(origin, "/api/queue/add", {"chat": chat, "message": "Second."})
+            item = waiting.json()["queue"]["items"][0]["id"]
+            sent = _post(origin, "/api/queue/send", {"chat": chat, "id": item})
+        else:
+            body = {"chat": chat, "request": request, "message": "Second.", "interrupt": True}
+            sent = _post(origin, "/api/queue/add", body)
+        assert sent.status_code == 200
+        _until(lambda: (run := service.run_of("local", chat)) and run.request != request)
+    worker.gate("Second.").set()
+    _until(lambda: not service.holds("local"))
+    said = _chat(origin, chat)["messages"][2 if known else 0 :]
+    assert [(one["role"], one["content"], one.get("stopped", False)) for one in said] == [
+        ("user", "First.", False),
+        ("assistant", "", True),
+        ("user", "Second.", False),
+        ("assistant", "Answered: Second.", False),
+    ]
+    assert ("First." in worker.words) != in_line
+
+
+def test_a_stop_after_an_interrupt_takes_no_message_away(
+    site: tuple[ChatService, _Worker, str], tmp_path: Path
+) -> None:
+    service, worker, origin = site
+    worker.ending = lambda: service.stop("local", "a" * 32)
+    chat = _start(origin, "First.", "a" * 32)
+    _until(worker.running.is_set)
+    worker.gate("Second.").set()
+    body = {"chat": chat, "request": "a" * 32, "message": "Second.", "interrupt": True}
+    assert _post(origin, "/api/queue/add", body).status_code == 200
+    _until(lambda: "Second." in worker.words and not service.holds("local"))
+    assert _saved(tmp_path, chat) == ["First.", "", "Second.", "Answered: Second."]
+
+
+@pytest.mark.parametrize("replaced", [True, False])
+def test_a_stop_during_the_look_at_the_account_is_not_missed_in_the_line(
+    tmp_path: Path, *, replaced: bool
+) -> None:
+    service = ChatService(_model(), sandbox=cast("Any", _Worker()))
+    chats = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
+    chats.file.parent.mkdir(parents=True)
+
+    def alive() -> bool:
+        service.stop("local", "a" * 32, replaced=replaced)
+        return True
+
+    with service.seated(service.admit("another", "c" * 32, threading.Event())):
+        run = service.start_run(chats, None, "First.", request="a" * 32, alive=alive)
+        _until(lambda: run.outcome)
+    assert run.outcome == "stopped"
+    assert _saved(tmp_path, run.chat) == (["First.", ""] if replaced else [])
+
+
+def test_a_revoked_account_keeps_nothing_of_what_waits_in_the_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = ChatService(_model(), sandbox=cast("Any", _Worker()))
+    chats = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
+    chats.file.parent.mkdir(parents=True)
+    kept: list[object] = []
+    monkeypatch.setattr(chat, "keep_waiting", lambda *args, **_kw: bool(kept.append(args)))
+    for stop in (service.stop_profile, lambda name: service.stop_session(name, "browser")):
+        with service.seated(service.admit("another", "c" * 32, threading.Event())):
+            run = service.start_run(chats, None, "First.", request="a" * 32, session="browser")
+            stop("local")
+            _until(lambda run=run: run.outcome and not service.holds("local"))
+    assert not kept
+
+
+def test_a_chat_whose_first_message_was_interrupted_still_gets_a_title(
+    site: tuple[ChatService, _Worker, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, worker, origin = site
+    monkeypatch.setattr(chat, "infer_title", lambda _model, words, *_: f"About {words}")
+    worker.gate("Second.").set()
+    worker.gate("Third.").set()
+    key = _start(origin, "First.", "a" * 32)
+    _until(worker.running.is_set)
+    body = {"chat": key, "request": "a" * 32, "message": "Second.", "interrupt": True}
+    assert _post(origin, "/api/queue/add", body).status_code == 200
+    _until(lambda: _chat(origin, key)["title"] == "About Second.")
+    _start(origin, "Third.", "d" * 32, key)
+    _until(lambda: "Third." in worker.words and not service.holds("local"))
+    assert _chat(origin, key)["title"] == "About Second."
+
+
+def test_a_reply_that_is_whole_when_the_stop_comes_is_kept(tmp_path: Path) -> None:
+    worker = _Worker()
+    ticks = itertools.count()  # so late each time that the account is looked at again
+    service = ChatService(_model(), sandbox=cast("Any", worker), clock=lambda: next(ticks))
+    chats = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3")
+    chats.file.parent.mkdir(parents=True)
+    worker.gate("First.").set()
+    looks: list[None] = []
+
+    def alive() -> bool:
+        if worker.words:
+            looks.append(None)
+        return len(looks) < 3  # after its worker's end and once more it is kept, unasked
+
+    run = service.start_run(chats, None, "First.", request="a" * 32, alive=alive)
+    _until(lambda: run.outcome)
+    assert run.outcome == "done"
+    assert _saved(tmp_path, run.chat) == ["First.", "Answered: First."]
 
 
 def test_interrupt_again_uses_the_replacement_request(
