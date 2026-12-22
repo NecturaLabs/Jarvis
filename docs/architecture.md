@@ -142,17 +142,17 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `hostprogram.py`, `toolprogram.py`, `web/rustclients.py` | Run them. | Pass on the environment; retry a refusal. |
+| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `web/rustclients.py` | Run them. | Pass on the environment; retry a refusal. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logsetup.py`, `logview.py`, `logfiles.py`, `logline.py`, `logread.py`, `childlog.py`, `stratalog.py`, `steplog.py` | Logs. | Hold words. |
-| `ramguard.py` | Whether the model fits in free RAM; the unit's start check. | Start, stop or load anything. |
+| `ramguard.py` | Whether the model fits in free RAM; start check. | Start, stop or load anything. |
 | `services.py` | The Strata profile and the user units, written. | Write a control character or relative path into a unit. |
 | `install.sh` and `tools/get_models.py` | The installer and verified model downloader. | Run a package manager; replace a user's model. |
-| `update.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; the record. | Cut a request; overwrite edits; start stopped services. |
+| `update.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; record. | Cut a request; overwrite edits; start stopped services. |
 | `programbuilds.py` | `host-rs/` builds (0077). | Skip the check. |
-| `strataupdate.py` | Keeping local Strata current (ADR 0032). | Touch a remote Strata or remove the engine in use. |
+| `strataupdate.py` | Keeping local Strata current (0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
 | `loadbar.py` | The progress line while the model loads. | Read the journal; guess a time. |
 | `modes.py`, `agentmodes.py`, `choices.py` | Desktop coding mode (ADR 0017). | Run `systemctl`; run two models. |
@@ -186,7 +186,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `calc.py` | `calculate`: exact arithmetic. | Run the text; compute without a bound. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
-| `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: versioned schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
+| `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
 | `filedefaults.py` | The file-access defaults: desktop settings read by default, system folders, the deny-entry form. | Read or write a file. |
 
 ### Terminal and editor sessions
@@ -242,7 +242,7 @@ See [Support, threads and state](reference/support-and-state.md).
 | `secretfile.py` | `write_private`, `read_private`: 0600 files, no links. | |
 | `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. | |
 | `privacy.py` | What Jarvis keeps: narrowing modes and expiry. | |
-| `contract.py` | Reads `contracts/` once (ADR 0068). | Hold a value of its own. |
+| `contract.py` | Reads `contracts/` once (0068). | Hold a value of its own. |
 | `jsonutil.py` | `obj` and `objs`: typed JSON from outside. | |
 | `wording.py` | The one shape of a refused or failed tool result. | |
 

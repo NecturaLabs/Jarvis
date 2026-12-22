@@ -60,6 +60,8 @@
     "program.panicked": "A part of a Rust program failed: where",
     "program.crashed": "An error nothing caught: which",
     "program.output": "What a program printed that is no log line",
+    "settings.compared": "The new reader of the settings read the file, too: how many keys it reads otherwise",
+    "settings.differed": "It reads a key otherwise than the old one, or a file (`file`) that the old one refuses: which, never the values",
     "logs.dropped": "Lines were left out, because there were too many or one could not be read",
     "logs.full": "Today's files passed the size limit, so only warnings are written, or nothing",
     "logs.model_log_moved": "The model server's log was full and moved to the log folder",

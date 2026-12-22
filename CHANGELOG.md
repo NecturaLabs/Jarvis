@@ -231,6 +231,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
+  gains the keys of `[chat]` and `[channels]`, `audio.fallback_voice` and `apps.installed`, and the right limit of
+  `persona.personality`, 4,000 characters. `config.example.toml` now has every setting.
+- As they start, the voice service, Jarvis Web, the speech process and `jarvisctl acp` also read
+  `config.toml` with a new reader written in Rust, to compare the two. Jarvis still uses the old reader's values. The log names
+  a key they read differently, never its value.
+- The host no longer reads a `[client]` section in its `config.toml`. It was only ever for the terminal client,
+  which has its own file. The section may stay.
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the
   maintenance screen, not the sign-in page. The screen has no button to try again: it goes on by itself when Jarvis
   is back. An account without access gets a page that says so. The sign-in page shows only the ways to sign in.

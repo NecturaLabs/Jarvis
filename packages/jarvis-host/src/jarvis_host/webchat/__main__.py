@@ -17,6 +17,7 @@ from jarvis.logline import event, ms_since
 from jarvis_host import hostprogram, services, stratalog
 from jarvis_host.app import strata_model, switched_off
 from jarvis_host.logsetup import log_start, setup_logging
+from jarvis_host.settingscheck import compare_in_background
 from jarvis_host.webchat import engine, front
 from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, OAuthProvider
 from jarvis_host.webchat.chat import ChatService
@@ -440,6 +441,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
             protocols = " (HTTP/3, HTTP/2, HTTP/1.1)" if tls_pair is not None else ""
             print(f"Jarvis Chat is listening at {site.origin}{protocols}", flush=True)
             log_start(began)
+            compare_in_background()
             drain_on_term(site, server)
             resume_cut_runs(site, store, args.state_dir)
             server.serve_forever()

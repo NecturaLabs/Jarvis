@@ -19,7 +19,9 @@ def checkout(tmp_path: Path) -> Path:
     for name in (
         "Cargo.lock",
         "Cargo.toml",
+        "ctl/a",
         "program/a",
+        "settings/a",
         "tools/src/lib.rs",
         "tools-spotify/a",
         "tools-web/a",

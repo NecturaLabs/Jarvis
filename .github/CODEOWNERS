@@ -74,6 +74,7 @@
 /packages/jarvis-host/src/jarvis_host/childlog.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/stratalog.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/toolprogram.py         @Nectura
+/packages/jarvis-host/src/jarvis_host/settingscheck.py       @Nectura
 /deploy/                                       @Nectura
 /cli-rs/                                       @Nectura
 /host-rs/                                      @Nectura

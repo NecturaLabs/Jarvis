@@ -35,12 +35,7 @@ from jarvis.addresses import (
 )
 from jarvis.bounds import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.config_merge import changed_since, merge_toml
-from jarvis.config_testers import (
-    TestersConfig,
-    check_client_temp_dir,
-    check_ptt_key,
-    normalize_server_url,
-)
+from jarvis.config_testers import TestersConfig
 from jarvis.config_tools import ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.filedefaults import (
@@ -1263,26 +1258,6 @@ class PluginsConfig(_Section):
     cooldown_days: int = Field(default=7, ge=0, le=90)
 
 
-def _check_client_server(value: str) -> str:
-    cleaned = value.strip().rstrip("/")
-    if not cleaned:
-        return ""
-    no_control(cleaned)
-    return normalize_server_url(cleaned)
-
-
-class ClientConfig(_Section):
-    """Settings for the cross-platform `jarvis` user CLI and inline TUI (ADR 0062)."""
-
-    server_url: Annotated[str, AfterValidator(_check_client_server)] = ""
-    ptt_key: Annotated[str, AfterValidator(check_ptt_key)] = "c-g"
-    wake_enabled: bool = False
-    speak_replies: bool = False
-    effort: Effort = "high"
-    temp_dir: Annotated[str, AfterValidator(check_client_temp_dir)] = ""
-    background_checks: bool = Field(default=True, strict=True)
-
-
 class Config(_Section):
     """The whole file."""
 
@@ -1318,7 +1293,6 @@ class Config(_Section):
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     plugins: PluginsConfig = Field(default_factory=PluginsConfig)
     testers: TestersConfig = Field(default_factory=TestersConfig)
-    client: ClientConfig = Field(default_factory=ClientConfig)
 
     @model_validator(mode="after")
     def _model_endpoint(self) -> Self:
@@ -1353,15 +1327,25 @@ class ConfigError(Exception):
 def load(path: Path | None = None, *, links: bool = True) -> Config:
     """Read and validate the config; a missing file gives the defaults, a link is read with `links`.
 
-    Raises:
-        ConfigError: the file is not valid TOML, has an unknown or newer schema version or fails
-            validation.
+    A file that is not valid is a `ConfigError`, as `parse` says.
     """
     path = path or paths.config_file()
     try:
-        raw = tomllib.loads(read_text(path, links=links))
+        text = read_text(path, links=links)
     except FileNotFoundError:
         return Config()
+    return parse(text, path)
+
+
+def parse(text: str, path: Path) -> Config:
+    """Return the config `text` says; `path` is the file named in an error.
+
+    Raises:
+        ConfigError: it is not valid TOML, has an unknown or newer schema version or fails
+            validation.
+    """
+    try:
+        raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         msg = f"{path}: {exc}"
         raise ConfigError(msg) from exc
@@ -1432,7 +1416,7 @@ def dumps(config: Config, text: str = "") -> str:
     doc = tomlkit.parse(text) if text.strip() else tomlkit.document()
     if "schema_version" not in doc:
         doc["schema_version"] = SCHEMA_VERSION
-    merge_toml(doc, config, Config(), keep=frozenset({"schema_version"}))
+    merge_toml(doc, config, Config(), keep=frozenset({"schema_version", *config_migrate.NOT_READ}))
     return tomlkit.dumps(doc)
 
 

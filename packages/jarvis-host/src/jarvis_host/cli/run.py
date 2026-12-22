@@ -44,6 +44,7 @@ from jarvis_host.persona import PersonaStore
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.schedule import JobStore
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis_host.settingscheck import compare_in_background
 from jarvis_host.sing.handover import SongQueue, sweep
 
 if TYPE_CHECKING:
@@ -735,6 +736,7 @@ def cmd_run(_args: argparse.Namespace) -> int:
     began = time.perf_counter()
     stratalog.move_when_full()
     log_start()
+    compare_in_background()
     try:
         return _run_voice_service()
     finally:

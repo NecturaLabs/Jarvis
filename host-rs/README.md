@@ -70,6 +70,25 @@ raise `PROTOCOL` in both when a message changes. Words, limits and tables come f
 and `contracts/spotify.json`. `tools-web` and `tools-spotify` know nothing of the socket, so the engine can use them
 as libraries.
 
+## `ctl`: `jarvisctl`
+
+Will be the command `jarvisctl`. So far it only reads settings: `jarvisctl settings check` takes the text of a
+`config.toml` on its standard input and prints every setting as JSON, or why the file is refused and which keys are wrong. The long-running
+Python programs compare that with their own reading when they start
+([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
+
+| File | Holds |
+|---|---|
+| `settings/src/definition.rs` | `contracts/settings.json` as types |
+| `settings/src/check.rs` | A file held against it: types, limits, defaults |
+| `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
+| `settings/src/migrate.rs` | Files of older releases |
+| `settings/src/write.rs` | A change to a file that leaves the rest of it alone |
+| `settings/src/folders.rs`, `words.rs` | Folders, paths and text as Python reads them |
+
+Raise `PROTOCOL` in `ctl/src/main.rs` and `settingscheck.py` when the answer changes its form. A new setting goes
+into the contract, the Python model, `docs/configuration.md` and `config.example.toml`; `tests/test_settings_definition.py` says what is missing.
+
 ## `engine`: `jarvis-engine`
 
 Answers requests in Jarvis Web's sandboxes ([ADR 0073](../docs/adr/0073-jarvis-web-on-the-rust-engine.md)). The
