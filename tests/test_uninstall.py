@@ -273,6 +273,72 @@ def test_an_environment_with_the_models_in_it_stays(
     assert installed.record_file().exists()  # for a second run
 
 
+@pytest.mark.parametrize(
+    "named",
+    [
+        ["--native", "{model}"],
+        ["--mmproj={model}"],
+        ["--control-vector-scaled", "/far/a.gguf:1,{model}:0.5"],
+        None,  # the run config cannot be read
+    ],
+)
+@pytest.mark.parametrize("key", ["run_config", "coding_run_config"])
+def test_an_environment_with_a_file_of_a_run_config_stays(
+    systemd: FakeSystemd, tmp_path: Path, named: list[str] | None, key: str
+) -> None:
+    del systemd
+    home = Install()
+    model = _touch(home.venv / "lib" / "llm" / "m.gguf")
+    run = tmp_path / "run.json"
+    args = [arg.format(model=model) for arg in named or []]
+    run.write_text("{" if named is None else json.dumps({"args": args}), encoding="utf-8")
+    old = config.load()
+    strata = old.strata.model_copy(update={key: run})
+    config.save(old.model_copy(update={"strata": strata}))
+
+    assert _uninstall("--yes") == 0
+
+    assert model.exists()
+
+
+def test_an_environment_with_a_file_of_the_user_stays(
+    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
+) -> None:
+    del systemd
+    home = Install()
+    model = _touch(home.venv / "model.gguf")
+
+    assert _uninstall("--yes") == 0
+
+    assert model.exists()
+    assert "model.gguf in it is not of a Python environment" in capsys.readouterr().out
+
+
+def test_an_environment_as_uv_makes_it_goes(systemd: FakeSystemd) -> None:
+    del systemd
+    home = Install()
+    for name in (".gitignore", ".lock", "CACHEDIR.TAG", "CMakeLists.txt", "COPYING", "lib/a.py"):
+        _touch(home.venv / name)
+    (home.venv / "lib64").symlink_to("lib")
+
+    assert _uninstall("--yes") == 0
+
+    assert not home.venv.exists()
+
+
+def test_an_environment_with_a_file_that_the_settings_name_stays(systemd: FakeSystemd) -> None:
+    del systemd
+    home = Install()
+    model = _touch(home.venv / "lib" / "whisper" / "mine.bin")
+    old = config.load()
+    audio = old.audio.model_copy(update={"transcribe_model": str(model)})
+    config.save(old.model_copy(update={"audio": audio}))
+
+    assert _uninstall("--yes") == 0
+
+    assert model.exists()
+
+
 @pytest.mark.parametrize("broken", [False, True])
 def test_a_model_in_the_environment_that_the_settings_do_not_tell_of_stays(
     systemd: FakeSystemd, *, broken: bool, capsys: pytest.CaptureFixture[str]

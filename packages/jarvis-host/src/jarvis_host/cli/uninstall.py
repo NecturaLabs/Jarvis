@@ -10,6 +10,8 @@ recordings, the audit log, keys), whatever is asked: the end of the command says
 a person to delete by hand. Never touched either: the source checkout, the workspace and Strata.
 """
 
+import json
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -28,8 +30,11 @@ if TYPE_CHECKING:
 # Stopped in this order: the timer before the update it starts, the voice before its model server.
 UNITS = (update.TIMER, update.JOB, JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT)
 CONFIRM = "yes"
-# The folders `uv` and packages make at the top of an environment. Another one is somebody's own.
+# What `uv` and packages make at the top of an environment. Anything else there is somebody's own.
 VENV_FOLDERS = frozenset({"bin", "lib", "lib64", "include", "share", "etc"})
+VENV_FILES = frozenset(
+    {"pyvenv.cfg", ".gitignore", ".lock", "CACHEDIR.TAG", "CMakeLists.txt", "COPYING"}
+)
 # Options of earlier releases that deleted these (`contracts/jarvisctl.json` has them hidden).
 OLD_OPTIONS = ("config", "data", "models")
 
@@ -176,14 +181,50 @@ def _may_hold_own_files(venv: Path, cfg: config.Config | None) -> str:
     """Return why the owner's files may be in the environment, or "" when nothing says so."""
     if cfg is None:
         return "the config cannot be read, and it may name files in there"
-    place = venv.resolve()
-    kept = (cfg.data_dir, paths.config_dir(), paths.state_dir())
-    if any(path.resolve().is_relative_to(place) for path in kept):
-        return "your files are in it"
-    for path in sorted(venv.iterdir()):
-        if path.is_dir() and not path.is_symlink() and path.name not in VENV_FOLDERS:
+    if why := _named_in(venv.resolve(), cfg):
+        return why
+    try:
+        parts = sorted(venv.iterdir())
+    except OSError as exc:
+        return str(exc)
+    for path in parts:
+        usual = VENV_FOLDERS if path.is_dir() else VENV_FILES
+        if not path.is_symlink() and path.name not in usual:
             return f"{path.name} in it is not of a Python environment"
     return ""
+
+
+def _named_in(place: Path, cfg: config.Config) -> str:
+    """Return why the settings or a run config may name something in `place`, or ""."""
+    kept = (
+        cfg.data_dir,
+        workspace_path(cfg.files, Path.home()),
+        paths.config_dir(),
+        paths.state_dir(),
+    )
+    if any(path.resolve().is_relative_to(place) for path in kept):
+        return "your files are in it"
+    named: list[object] = [cfg.model_dump(mode="json")]
+    for run in (cfg.strata.run_config, cfg.strata.coding_run_config):
+        if run == Path():
+            continue
+        try:
+            named.append(json.loads(run.read_text(encoding="utf-8")))
+        except OSError, ValueError, RecursionError:
+            return f"{run} cannot be read, and it may name files in there"
+    if any(_names_a_part_of(place, value) for value in named):
+        return "your files are in it"
+    return ""
+
+
+def _names_a_part_of(place: Path, value: object) -> bool:
+    """Whether a text in `value`, settings or a run config, has the path of something in `place`."""
+    return any(
+        Path(part).resolve().is_relative_to(place)
+        for text in services.texts_in(value)
+        for part in (text, *re.split(r"[,=]", text))  # `--mmproj=/a`, `/a:0.5,/b:1`
+        if part.startswith("/") and "\0" not in part
+    )
 
 
 def _answer(plan: Plan) -> dict[str, object]:

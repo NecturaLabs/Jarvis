@@ -311,16 +311,16 @@ def _moved_path(config: Config, value: str, gone: Path | None = None) -> str:
     return str(moved) if moved is not None and moved.exists() else value
 
 
-def _texts(value: object) -> Iterator[str]:
+def texts_in(value: object) -> Iterator[str]:
     """Yield every text in a loaded JSON value."""
     if isinstance(value, str):
         yield value
     elif isinstance(value, list):
         for item in cast("list[object]", value):
-            yield from _texts(item)
+            yield from texts_in(item)
     elif isinstance(value, dict):
         for item in cast("dict[str, object]", value).values():
-            yield from _texts(item)
+            yield from texts_in(item)
 
 
 def stranded_files(config: Config, gone: Path) -> list[str]:
@@ -337,7 +337,7 @@ def stranded_files(config: Config, gone: Path) -> list[str]:
             loaded: object = json.loads(path.read_text(encoding="utf-8"))
         except OSError, ValueError, RecursionError:
             continue
-        for text in _texts(loaded):
+        for text in texts_in(loaded):
             if str(gone) in text:
                 moved = _current_path(config, text, gone)
                 if moved == str(gone) or f"{gone}/" in moved:
