@@ -28,6 +28,7 @@ export function RowMenu({ label, icon, className, children }: {
       const top = below + height <= innerHeight - 8 ? below : anchor.top - height - 4;
       element.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
       element.style.left = Math.max(8, Math.min(anchor.right, innerWidth - 8) - element.offsetWidth) + "px";
+      element.dataset.placed = "";
     };
     align();
     const observer = new ResizeObserver(align);
@@ -36,6 +37,7 @@ export function RowMenu({ label, icon, className, children }: {
     window.addEventListener("scroll", align, true);
     element.focus({ preventScroll: true });
     return () => {
+      delete element.dataset.placed;
       observer.disconnect();
       window.removeEventListener("resize", align);
       window.removeEventListener("scroll", align, true);

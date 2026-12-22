@@ -35,11 +35,12 @@ from jarvis_host.webchat.workspaces import (
     create_file,
     delete_file,
     download_file,
-    download_zip,
     list_dir,
     meter_written,
+    open_download,
     read_preview,
     update_file,
+    zip_download,
 )
 
 if TYPE_CHECKING:
@@ -534,9 +535,67 @@ def test_zip_omits_names_that_change_paths_on_windows(tmp_path: Path) -> None:
     (tmp_path / r"..\outside.txt").write_bytes(b"bad")
     (tmp_path / "C:folder").mkdir()
     (tmp_path / "C:folder" / "file").write_bytes(b"bad")
-    _, data = download_zip(tmp_path)
+    data = b"".join(zip_download(tmp_path).pieces())
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         assert archive.namelist() == ["notes.txt"]
+
+
+def test_a_zip_leaves_out_what_went_and_never_follows_a_link_put_in_its_place(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "work"
+    root.mkdir()
+    (tmp_path / "secret.txt").write_bytes(b"secret")
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (root / name).write_bytes(b"kept")
+    found = zip_download(root)
+    (root / "a.txt").unlink()
+    (root / "b.txt").unlink()
+    (root / "b.txt").symlink_to(tmp_path / "secret.txt")
+    (root / "c.txt").write_bytes(b"kept, and longer now")
+    with zipfile.ZipFile(io.BytesIO(b"".join(found.pieces()))) as archive:
+        assert archive.namelist() == ["c.txt"]
+        assert archive.read("c.txt") == b"kept"  # no more than what was charged
+
+
+def test_a_file_changed_before_it_is_sent_is_not_sent(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_bytes(b"first")
+    found = open_download(tmp_path, "a.txt")
+    (tmp_path / "a.txt").write_bytes(b"second")
+    with pytest.raises(WorkspaceStaleError):
+        list(found.pieces())
+
+
+def test_a_file_dated_outside_the_years_a_zip_can_name_still_downloads(tmp_path: Path) -> None:
+    for name, changed in (("old.txt", -1_000_000_000), ("new.txt", 6_000_000_000)):
+        (tmp_path / name).write_text(name)
+        os.utime(tmp_path / name, (changed, changed))
+    data = b"".join(zip_download(tmp_path).pieces())
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        years = {entry.filename: entry.date_time[0] for entry in archive.infolist()}
+    assert years == {"old.txt": 1980, "new.txt": 2107}
+
+
+def test_a_download_is_held_to_what_is_left_of_the_hour_before_it_starts(
+    ws_server: WorkspaceServer,
+) -> None:
+    root = ws_server.workspaces.mount(ws_server.tester_a_profile)
+    (root / "notes.txt").write_bytes(b"x" * 200)
+    usage = ws_server.site.usage_store()
+    limit = usage.limits.download_bytes_per_hour
+    usage.charge_transfer(ws_server.tester_a_profile, "download", limit - 300)
+    used = usage.usage(ws_server.tester_a_profile).download.used
+    route = "/gateway/v1/workspace/download"
+    with ws_server.cli(ws_server.tester_a_token) as client:
+        ask = {"format": "zip", "check": "1"}
+        assert client.get(route, params=ask).json() == {"files": 1, "bytes": 200}
+        assert usage.usage(ws_server.tester_a_profile).download.used == used
+        assert client.get(route, params={"format": "zip"}).status_code == 200
+        assert usage.usage(ws_server.tester_a_profile).download.used == used + 200
+        for params in (ask, {"format": "zip"}):
+            refused = client.get(route, params=params)
+            assert refused.status_code == 429
+            assert "hourly download limit" in refused.json()["error"]
 
 
 @pytest.mark.parametrize("rel", ["../work-other/file", "sub/../../work-other/file", "sub/../file"])
@@ -549,7 +608,7 @@ def test_workspace_rejects_traversal_before_normalizing(tmp_path: Path, rel: str
     (other / "file").write_bytes(b"other")
     (root / "file").write_bytes(b"own")
     for path in (rel, str(other / "file")):
-        for operation in (list_dir, read_preview, download_file, download_zip):
+        for operation in (list_dir, read_preview, download_file, open_download, zip_download):
             with pytest.raises(ValueError, match=r"^$"):
                 operation(root, path)
         with pytest.raises(ValueError, match=r"^$"):

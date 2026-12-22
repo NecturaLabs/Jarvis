@@ -18,10 +18,12 @@ from jarvis_host.webchat.auth import (
 )
 from jarvis_host.webchat.pagefiles import CSP
 from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.workspaces import WorkspaceStaleError
 from jarvis_host.webchat.writes import write_in_pieces
 
 if TYPE_CHECKING:
     from jarvis_host.webchat.server import Server, Site
+    from jarvis_host.webchat.workspace_api import Answer
 
 # Only the browser's own microphone, asked for by this page; nothing else it could reach.
 PERMISSIONS = "microphone=(self), camera=(), geolocation=(), payment=(), usb=()"
@@ -180,3 +182,44 @@ class HttpHandler(BaseHTTPRequestHandler):
         self._headers(
             HTTPStatus.SEE_OTHER, "text/plain", 0, cookies=cookies, extra=(("Location", location),)
         )
+
+    def _line(self, payload: bytes) -> None:
+        """Write one event line, framed as the response is."""
+        frame = f"{len(payload):x}\r\n".encode() + payload + b"\r\n" if self._chunked else payload
+        with self._write_lock or contextlib.nullcontext():
+            self.wfile.write(frame)
+            self.wfile.flush()
+
+    def _end_stream(self) -> None:
+        if self._chunked:
+            self._chunked = False
+            with self._write_lock or contextlib.nullcontext(), contextlib.suppress(OSError):
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+
+    def _workspace(self, answer: Answer) -> None:
+        """Send what a workspace request gave: JSON, or a file to download."""
+        opened = self.headers.get("Sec-Fetch-Mode") == "navigate"
+        if answer.body is not None and opened and answer.status != HTTPStatus.OK:
+            # The page asks first and then lets the browser save it. A refusal in between must not
+            # take the place of the page, and with it what is being written there.
+            self._headers(HTTPStatus.NO_CONTENT, "text/plain", 0)
+            return
+        if answer.body is not None:
+            payload = json.dumps(answer.body).encode()
+            self._headers(answer.status, "application/json", len(payload), extra=answer.extra)
+            write_in_pieces(self.wfile, payload)
+            self.wfile.flush()
+            return
+        disposition = f'attachment; filename="{answer.name}"'
+        size = len(answer.data) if answer.pieces is None else answer.size
+        extra = (("Content-Disposition", disposition), *answer.extra)
+        self._headers(answer.status, answer.mime, size, extra=extra)
+        if answer.pieces is None:
+            write_in_pieces(self.wfile, answer.data)
+            return
+        # A file that changes or a reader that leaves cuts the body short, with no end to it.
+        with contextlib.suppress(OSError, WorkspaceStaleError):
+            for piece in answer.pieces:
+                self._line(piece)
+            self._end_stream()

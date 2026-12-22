@@ -35,7 +35,7 @@ test("the context window pairs manual compaction with New chat", () => {
       busy={busy} onNewChat={() => {}} onCompact={() => {}} />);
     expect(html).toContain(busy ? "Interrupt and compact" : ">Compact<");
     expect(html).toContain("New chat");
-    expect(html.match(/<button[^>]*border-border-strong[^>]*bg-subtle[^>]*>/g)).toHaveLength(2);
+    expect(html.match(/<button[^>]*bg-hover text-foreground[^>]*>/g)).toHaveLength(2);
     expect(html).not.toContain("<details");
   }
 });

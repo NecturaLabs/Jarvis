@@ -284,7 +284,7 @@ export const MessageRow = React.memo(function MessageRow({
     return (
       <li
         role="status"
-        className="rounded-xl border border-border bg-subtle p-4 text-sm leading-relaxed"
+        className="rounded-xl fill border border-transparent bg-subtle p-4 text-sm leading-relaxed"
       >
         <div className="mb-2 flex items-center justify-between gap-2">
           <strong className="text-xs font-semibold text-foreground">
@@ -338,7 +338,7 @@ export const MessageRow = React.memo(function MessageRow({
                     })
                   }
                   aria-label="View attached image full size"
-                  className="overflow-hidden rounded-lg border border-border bg-subtle transition-colors hover:border-primary"
+                  className="overflow-hidden rounded-lg fill border border-transparent bg-subtle transition-colors hover:bg-active"
                 >
                   <img
                     src={src}
@@ -452,7 +452,7 @@ export const MessageRow = React.memo(function MessageRow({
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-xs">{children}</kbd>
+    <kbd className="rounded fill border border-transparent bg-subtle px-1.5 py-0.5 font-mono text-xs">{children}</kbd>
   );
 }
 

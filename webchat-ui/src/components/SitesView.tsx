@@ -2,11 +2,13 @@ import { useWorkspaceTime } from "@/lib/sentTime";
 import * as React from "react";
 import { ChevronDown, Copy, ExternalLink, Plus } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { EmptyState, SiteArt } from "@/components/ui/empty-state";
+import { SitesSkeleton } from "@/components/ui/skeleton";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";
 import { copyLabel, useCopy } from "@/lib/useCopy";
 import { useReloadOnReturn } from "@/lib/refreshable";
-import { cn } from "@/lib/utils";
+import { cn, keepUnits } from "@/lib/utils";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { API, call } from "@/lib/api";
 import type { SiteItem, SiteReceipt, SiteVisibility, WorkspaceDirData } from "@/types";
@@ -174,18 +176,18 @@ export function SiteRow({ item, open, busy, error, notice, onToggle, onSave, onR
       <div className="min-w-0">
         <h2 dir="auto" className="site-title">{item.title}</h2>
         <p className="setting-about">
-          <span className="site-state" data-live={item.live || undefined}>{status}</span>
-          {" · "}{shared ? "Public" : "Private"}{" · "}{item.views_today.toLocaleString()} {item.views_today === 1 ? "visit" : "visits"} today
+          <span className="site-state" data-live={item.live || undefined}>{keepUnits(status)}</span>
+          {"\u00a0· "}{shared ? "Public" : "Private"}{"\u00a0· "}<span className="whitespace-nowrap">{`${item.views_today.toLocaleString()} ${item.views_today === 1 ? "visit" : "visits"} today`}</span>
         </p>
         {item.live ? <a href={url} target="_blank" rel="noopener noreferrer" dir="ltr" className="site-link">{shortUrl(url)}</a> : null}
       </div>
       <div className="site-actions">
         {item.live ? <>
-          <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.title}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
+          <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.title}`} className={buttonVariants({ variant: "ghost", size: "sm" })}>
             <ExternalLink className="size-4" aria-hidden="true"/>Open
           </a>
-          <Button variant="secondary" size="sm" onClick={() => void copy(url)}><Copy className="size-4" aria-hidden="true"/>{copyLabel(copied, "Copy link")}</Button>
-        </> : item.expired ? <Button size="sm" onClick={resume}>Put online</Button> : null}
+          <Button variant="ghost" size="sm" onClick={() => void copy(url)}><Copy className="size-4" aria-hidden="true"/>{copyLabel(copied, "Copy link")}</Button>
+        </> : item.expired ? <Button variant="secondary" size="sm" onClick={resume}>Put online</Button> : null}
         <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={id} onClick={onToggle}>
           Manage<ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden="true"/>
         </Button>
@@ -319,12 +321,15 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
     } finally { locked.current = false; setBusy(""); }
   }
 
+  const none = !items.length && !loading && !errors.list && !creating;
+  const newSite = <Button ref={opener} size="sm" className="main-action min-h-9 px-3" aria-label="New site"
+    onClick={() => { setNotice(null); setCreating(true); }}>
+    <Plus className="size-4" aria-hidden="true"/><span>New site</span>
+  </Button>;
+
   return <section aria-label="Sites" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface text-foreground">
     <PageActions host={actionHost}>
-      {creating ? null : <Button ref={opener} size="sm" className="main-action min-h-9 px-3" aria-label="New site"
-        onClick={() => { setNotice(null); setCreating(true); }}>
-        <Plus className="size-4" aria-hidden="true"/><span>New site</span>
-      </Button>}
+      {creating || none ? null : newSite}
     </PageActions>
     <div className="page-column pb-10">
       {transfer?.remaining === 0 && <p role="alert" className="mb-3 text-sm text-error-text">
@@ -361,12 +366,12 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
           <Button variant="ghost" disabled={!!busy} onClick={close}>Cancel</Button>
         </div>
       </form>}
-      <p role="status" className="pb-2 text-sm text-muted-foreground empty:hidden">{loading && !items.length ? "Loading your sites…" : notice?.id ? "" : notice?.text}</p>
+      <p role="status" className="pb-2 text-sm text-muted-foreground empty:hidden">{notice?.id ? "" : notice?.text}</p>
+      {loading && !items.length && !creating ? <SitesSkeleton /> : null}
       {errors.list && <LoadError text={errors.list} retrying={loading} onRetry={() => void load()} />}
-      {!items.length && !loading && !errors.list && !creating && <div className="py-12 text-center">
-        <h2 className="font-semibold">No sites yet</h2>
-        <p className="mx-auto mt-2 max-w-md text-sm">Ask Jarvis to build one in a chat, or choose New site to put a folder from Files online.</p>
-      </div>}
+      {none && <EmptyState art={<SiteArt/>} title="No sites yet" actions={newSite}>
+        Put a page or a small app online from a folder in Files. Keep it to yourself, or share it with a link.
+      </EmptyState>}
       <ul className="site-list">
         {items.map(item => <SiteRow key={item.id} item={item} open={managing === item.id} busy={busy === item.id}
           error={errors[item.id]} notice={notice?.id === item.id ? notice.text : ""} onToggle={() => setManaging(prev => prev === item.id ? "" : item.id)}

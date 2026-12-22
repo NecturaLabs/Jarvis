@@ -478,21 +478,23 @@ export function FilesView({
   ) : null;
 
   return (
-    <section aria-label="Workspace files" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <section aria-label="Workspace files" data-split={mobileDetailOpen || undefined} className="files-page flex min-h-0 flex-1 flex-col overflow-hidden">
       {actionHost && createPortal(
-        <div className={cn("flex items-center gap-1", mobileDetailOpen && "max-md:hidden")}>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Download folder as zip"
-            title="Download zip"
-            onClick={() => {
-              const folder = currentPath ? currentPath.split("/").pop() || "workspace" : "workspace";
-              onDownload(currentPath, "zip", `${folder}.zip`);
-            }}
-          >
-            <Download className="size-4" aria-hidden="true" />
-          </Button>
+        <div className={cn("flex items-center gap-2", mobileDetailOpen && "max-md:hidden")}>
+          {currentPath || dirData?.entries.length ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!dirData}
+              title={currentPath ? "Download this folder as a zip" : "Download all your files as a zip"}
+              aria-label={currentPath ? "Download this folder" : "Download all files"}
+              onClick={() => onDownload(currentPath, "zip", `${parts.at(-1) ?? "workspace"}.zip`)}
+              className="main-action min-h-9 px-3"
+            >
+              <Download className="size-4" aria-hidden="true" />
+              <span>{currentPath ? "Download folder" : "Download all"}</span>
+            </Button>
+          ) : null}
           {canEdit ? (
             <>
               <input
@@ -528,7 +530,7 @@ export function FilesView({
       {parts.length > 0 && (
         <nav
           aria-label="Workspace path"
-          className={cn("flex min-w-0 shrink-0 items-center gap-0.5 overflow-x-auto px-3 pt-2 text-sm", mobileDetailOpen && "max-md:hidden")}
+          className={cn("file-path flex min-w-0 shrink-0 items-center gap-0.5 overflow-x-auto text-sm", mobileDetailOpen && "max-md:hidden")}
         >
           <button
             type="button"
@@ -585,7 +587,7 @@ export function FilesView({
           "folder-pane min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain",
           mobileDetailOpen && "hidden border-e border-border md:block",
         )}>
-          {loadingDir && !dirData ? <FilesListSkeleton /> : dirData ? (
+          {!dirData && !errorText ? <FilesListSkeleton /> : dirData ? (
             <FileBrowser key={currentPath}
               folder={currentPath}
               layout={layout}
@@ -669,7 +671,7 @@ export function FilesView({
                         const preview = event.key === "End" || (event.key !== "Home" && !mdPreview);
                         focusMarkdownView(preview, event.currentTarget);
                       }}
-                      className="relative grid shrink-0 grid-cols-2 rounded-lg border border-border bg-subtle p-0.5"
+                      className="relative grid shrink-0 grid-cols-2 rounded-lg fill border border-transparent bg-subtle p-0.5"
                     >
                       <span
                         aria-hidden="true"
@@ -814,7 +816,7 @@ export function FilesView({
                           })
                         }
                         aria-label={`Enlarge ${selectedFile.name || selectedFile.path}`}
-                        className="group relative overflow-hidden rounded-xl border border-border bg-surface p-2 transition-colors hover:border-border-strong focus-visible:outline-2 focus-visible:outline-ring"
+                        className="group relative overflow-hidden rounded-xl border border-border bg-surface p-2 transition-colors focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         <img
                           src={imagePreviewUrl}
@@ -988,7 +990,7 @@ export function FilesView({
         </div>
       </div>
       {usagePct !== null && typeof used === "number" && typeof total === "number" && !mobileDetailOpen ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-border px-4 py-2 text-xs tabular-nums text-muted-foreground">
+        <div className="file-storage flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
           <span>Storage</span>
           <span className="inline-flex items-center gap-2">
             <span className="w-20" aria-hidden="true"><span className="usage-track"><span style={{ width: `${usagePct}%` }} /></span></span>

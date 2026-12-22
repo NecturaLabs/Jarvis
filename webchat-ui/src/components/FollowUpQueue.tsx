@@ -173,7 +173,7 @@ export function FollowUpQueue({
       {(!compact || expanded || editing) && <section
         ref={root}
         aria-label="Waiting messages"
-        className="@container mb-2 w-full max-h-[32dvh] overflow-y-auto overscroll-contain rounded-xl border border-border bg-subtle text-xs"
+        className="@container mb-2 w-full max-h-[32dvh] overflow-y-auto overscroll-contain rounded-xl fill border border-transparent bg-subtle text-xs"
       >
         {pendingSteers.length ? (
           <>

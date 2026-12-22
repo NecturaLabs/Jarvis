@@ -253,7 +253,7 @@ function InlineNodes({
                   target="_blank"
                   rel="noopener noreferrer"
                   title={node.title || node.href}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-subtle px-2 py-0.5 align-baseline text-[0.84em] font-medium text-foreground no-underline transition-colors [unicode-bidi:isolate] hover:border-border-strong hover:bg-hover"
+                  className="inline-flex items-center gap-1.5 rounded-md fill border border-transparent bg-subtle px-2 py-0.5 align-baseline text-[0.84em] font-medium text-foreground no-underline transition-colors [unicode-bidi:isolate] hover:bg-hover"
                 >
                   <ImageIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span>
@@ -386,7 +386,7 @@ export const CodeCard = React.memo(function CodeCard({
             <span
               translate="no"
               title={metaLabel}
-              className="min-w-0 truncate rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+              className="min-w-0 truncate rounded fill border border-transparent bg-subtle px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
             >
               {metaLabel}
             </span>
@@ -613,7 +613,7 @@ function FencedBlock({
         <div
           role="status"
           aria-label="Drafting chart"
-          className="grid gap-2.5 rounded-xl border border-border bg-subtle p-4"
+          className="grid gap-2.5 rounded-xl fill border border-transparent bg-subtle p-4"
         >
           <span className="text-xs font-medium text-muted-foreground">Drafting chart…</span>
           <Skeleton className="h-44 w-full rounded-lg" />
@@ -636,7 +636,7 @@ function FencedBlock({
         <div
           role="status"
           aria-label="Drafting diagram"
-          className="grid gap-2.5 rounded-xl border border-border bg-subtle p-4"
+          className="grid gap-2.5 rounded-xl fill border border-transparent bg-subtle p-4"
         >
           <span className="text-xs font-medium text-muted-foreground">Drafting diagram…</span>
           <Skeleton className="h-40 w-full rounded-lg" />
@@ -1034,7 +1034,7 @@ function DetailsCard({
     <details
       open={defaultOpen || undefined}
       className={cn(
-        "group overflow-hidden rounded-xl border border-border bg-subtle",
+        "group overflow-hidden rounded-xl fill border border-transparent bg-subtle",
         enterCls,
       )}
     >
@@ -1082,7 +1082,7 @@ function InteractiveChecklistCard({ list, animateBlock }: { list: ListNode; anim
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-xl border border-border bg-subtle",
+        "overflow-hidden rounded-xl fill border border-transparent bg-subtle",
         animateBlock && "animate-block-reveal",
       )}
     >
@@ -1317,7 +1317,7 @@ function BlockList({
                 key={idx}
                 dir="auto"
                 className={cn(
-                  "m-0 grid grid-cols-[minmax(0,1fr)] gap-2 rounded-xl border border-border bg-subtle px-4 py-3 text-start text-muted-foreground",
+                  "m-0 grid grid-cols-[minmax(0,1fr)] gap-2 rounded-xl fill border border-transparent bg-subtle px-4 py-3 text-start text-muted-foreground",
                   enterCls,
                 )}
               >
@@ -1474,7 +1474,7 @@ export const ReplyContent = React.memo(function ReplyContent({
         <div
           role="status"
           aria-label="Drafting next section"
-          className="grid gap-2 rounded-xl border border-border bg-subtle/70 p-3.5"
+          className="grid gap-2 rounded-xl fill border border-transparent bg-subtle/70 p-3.5"
         >
           <div className="inline-flex items-center gap-2 text-xs font-medium text-muted-foreground">
             <span className="inline-flex items-center gap-1" aria-hidden="true">
@@ -1500,7 +1500,7 @@ export const ReplyContent = React.memo(function ReplyContent({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={src.href}
-                className="hit-expand-sm inline-flex min-h-7 items-center gap-1.5 rounded-full border border-border bg-subtle px-2.5 py-0.5 text-xs font-medium text-foreground no-underline transition-colors hover:border-border-strong hover:bg-hover"
+                className="hit-expand-sm inline-flex min-h-7 items-center gap-1.5 rounded-full fill border border-transparent bg-subtle px-2.5 py-0.5 text-xs font-medium text-foreground no-underline transition-colors hover:bg-hover"
               >
                 <span>{src.host}</span>
                 <ExternalLink className="size-3 shrink-0 text-accent-text rtl:-scale-x-100" aria-hidden="true" />

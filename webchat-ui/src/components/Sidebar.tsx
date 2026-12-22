@@ -1,19 +1,17 @@
 import * as React from "react";
 import {
-  LogOut,
   Ellipsis,
   PanelLeft,
   Pencil,
   Plus,
   Settings,
-  SquareTerminal,
   Trash2,
   ListPlus,
   X,
 } from "lucide-react";
 import { PageNav } from "@/components/PageNav";
 import { RowMenu } from "@/components/RowMenu";
-import { AccountMenu, type AccountMenuItem } from "@/components/AccountMenu";
+import { PersonAvatar, roleOf } from "@/components/ui/person-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -38,10 +36,8 @@ interface SidebarProps {
   onOpenChat: (id: string) => void;
   onRequestRenameChat: (chat: ChatListItem) => void;
   onRequestDeleteChats: (ids: string[], title?: string) => void;
-  installActive?: boolean;
-  onOpenInstall?: () => void;
+  installer?: boolean;
   onOpenSettings: () => void;
-  onLogout: () => void;
 }
 
 const BUSY_REASON = "Jarvis is replying. Stop the reply or let it finish before you delete a chat.";
@@ -62,14 +58,11 @@ export function Sidebar({
   onOpenChat,
   onRequestRenameChat,
   onRequestDeleteChats,
-  installActive,
-  onOpenInstall,
+  installer,
   onOpenSettings,
-  onLogout,
 }: SidebarProps) {
   const [selecting, setSelecting] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
-  const [avatarFailed, setAvatarFailed] = React.useState(false);
   const drawerRef = React.useRef<HTMLElement | null>(null);
   const closeBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const restoreFocusRef = React.useRef<HTMLElement | null>(null);
@@ -119,10 +112,6 @@ export function Sidebar({
   }, [drawerOpen, onCloseDrawer]);
 
   React.useEffect(() => {
-    setAvatarFailed(false);
-  }, [profile.avatar]);
-
-  React.useEffect(() => {
     if (!chats.length && selecting) {
       setSelecting(false);
       setSelectedIds(new Set());
@@ -150,15 +139,7 @@ export function Sidebar({
     else setSelectedIds(new Set(chats.map((c) => c.id)));
   };
 
-  const initial = (Array.from(profile.name || "J")[0] || "J").toUpperCase();
-  const roleLabel = profile.owner ? "Owner" : profile.local ? "Local preview" : "Tester";
-  const menu: AccountMenuItem[] = [
-    { label: "Settings", Icon: Settings, onSelect: onOpenSettings },
-    ...(onOpenInstall
-      ? [{ label: "CLI & ACP", Icon: SquareTerminal, onSelect: onOpenInstall, current: installActive, desktopOnly: true }]
-      : []),
-  ];
-
+  const roleLabel = roleOf(profile);
   return (
     <>
       {drawerOpen ? (
@@ -234,13 +215,13 @@ export function Sidebar({
         <button
           type="button"
           onClick={onNewChat}
-          className="flex min-h-9.5 w-full shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-[0.84rem] font-semibold text-foreground transition-colors hover:border-border-strong hover:bg-hover active:bg-active"
+          className="flex min-h-9.5 w-full shrink-0 items-center gap-2 rounded-xl px-3 text-[0.84rem] font-semibold text-foreground transition-colors hover:bg-hover active:bg-active"
         >
           <Plus className="size-4 text-muted-foreground" aria-hidden="true" />
           <span>New chat</span>
         </button>
 
-        <PageNav profile={profile} activeView={activeView} onChangeView={onChangeView} />
+        <PageNav profile={profile} activeView={activeView} onChangeView={onChangeView} installer={installer} />
 
         <div className="sidebar-chats flex min-h-[9rem] flex-1 flex-col gap-1">
           <div className="flex min-h-7 items-center justify-between gap-2 ps-[0.8125rem] pe-1">
@@ -370,7 +351,7 @@ export function Sidebar({
           </nav>
 
           {selecting ? (
-            <div className="sidebar-select grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 rounded-xl border border-border bg-subtle p-2">
+            <div className="sidebar-select grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 rounded-xl fill border border-transparent bg-subtle p-2">
               <span className="text-xs tabular-nums text-muted-foreground" role="status">
                 {selectedIds.size ? `${selectedIds.size} selected` : "None selected"}
               </span>
@@ -400,32 +381,15 @@ export function Sidebar({
           ) : null}
         </div>
 
-        <AccountMenu
-          name={profile.name}
-          role={roleLabel}
-          items={menu}
-          onSignOut={profile.local ? undefined : onLogout}
-          signOutIcon={LogOut}
-          avatar={
-            <span
-              aria-hidden="true"
-              className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-lg bg-elevated text-xs font-semibold text-foreground"
-            >
-              {profile.avatar && !avatarFailed ? (
-                <img
-                  src={profile.avatar}
-                  alt=""
-                  width={28}
-                  height={28}
-                  onError={() => setAvatarFailed(true)}
-                  className="size-full object-cover"
-                />
-              ) : (
-                initial
-              )}
-            </span>
-          }
-        />
+        <button type="button" onClick={onOpenSettings} aria-haspopup="dialog"
+          aria-label={`Settings, ${profile.name ?? "Jarvis"}, ${roleLabel}`} className="account-row">
+          <PersonAvatar name={profile.name} src={profile.avatar} className="size-7 rounded-lg" />
+          <span className="grid min-w-0 flex-1">
+            <span dir="auto" className="truncate text-left text-[0.8125rem] font-medium text-foreground">{profile.name}</span>
+            <span className="truncate text-xs text-muted-foreground">{roleLabel}</span>
+          </span>
+          <Settings className="size-4 shrink-0" aria-hidden="true" />
+        </button>
       </aside>
     </>
   );

@@ -1,7 +1,7 @@
 import { compactionFacts } from "./lib/operationActivity";
 import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
-import { type Draft, ChatDrafts, ImageSend, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
+import { type Draft, ChatDrafts, ImageSend, VIEW_NAMES, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
 import * as React from "react";
 import { serviceLabel } from "@/components/StatusDetails";
 import { AccountUsage, UsageView } from "@/components/UsageView";
@@ -44,7 +44,6 @@ import {
   describeTimings,
   numberFormat,
 } from "@/lib/api";
-import { downloadedWords, readWithProgress } from "@/lib/download";
 import { canRenameChat, chatRows, mergeChatList, provisionalTitle, settleChatRow, waitForChatTitle } from "@/lib/chatTitles";
 import {
   CONNECTION_LOST,
@@ -281,7 +280,7 @@ export function App() {
   const [updateAvailable, setUpdateAvailable] = React.useState(false);
   const [updateDismissed, setUpdateDismissed] = React.useState(false);
 
-  const [activeView, setActiveView] = React.useState<ActiveView>("chat");
+  const [activeView, setActiveView] = React.useState<ActiveView>(() => readDestination(new URL(location.href)).view);
   const [showInstaller, setShowInstaller] = React.useState(false);
   React.useEffect(() => {
     if (!hasInstaller) return;
@@ -484,6 +483,7 @@ export function App() {
   const [a11yOpen, setA11yOpen] = React.useState(false);
   const [mobileOptionsOpen, setMobileOptionsOpen] = React.useState(false);
   const [settingsTab, setSettingsTab] = React.useState<SettingsTab | null>(null);
+  const [settingsFromMenu, setSettingsFromMenu] = React.useState(false);
   const profileRequest = React.useRef(0);
   const [profileError, setProfileError] = React.useState("");
   const [retrying, setRetrying] = React.useState(false);
@@ -714,18 +714,7 @@ export function App() {
     }
   }, []);
 
-  const headerHeading = activeView === "whitelist" ? "Whitelist" :
-    activeView === "usage" ? "Usage" :
-    activeView === "install" ? "CLI & ACP" :
-    activeView === "files" || activeView === "artifacts"
-      ? "Files"
-        : activeView === "sites"
-          ? "Sites"
-          : activeView === "memory"
-          ? "Memory"
-          : activeView === "voices"
-            ? "Speech"
-            : activeChatTitle || "New chat";
+  const headerHeading = activeView === "chat" ? activeChatTitle || "New chat" : VIEW_NAMES[activeView];
 
   React.useEffect(() => {
     const setFavicon = (href: string) => {
@@ -750,28 +739,11 @@ export function App() {
       return;
     }
 
-    let baseTitle: string;
-    if (activeView === "whitelist") {
-      baseTitle = "Whitelist · Jarvis Chat";
-    } else if (activeView === "usage") {
-      baseTitle = "Usage · Jarvis Chat";
-    } else if (activeView === "install") {
-      baseTitle = "CLI & ACP · Jarvis Chat";
-    } else if (activeView === "files") {
-      baseTitle = selectedFile?.name
-        ? `${selectedFile.name} · Files · Jarvis Chat`
-        : "Files · Jarvis Chat";
-    } else if (activeView === "artifacts") {
-      baseTitle = "Artifacts · Jarvis Chat";
-    } else if (activeView === "sites") {
-      baseTitle = "Sites · Jarvis Chat";
-    } else if (activeView === "memory") {
-      baseTitle = "Memory · Jarvis Chat";
-    } else if (activeView === "voices") {
-      baseTitle = "Speech · Jarvis Chat";
-    } else {
-      baseTitle = activeChatTitle ? `${activeChatTitle} · Jarvis Chat` : "Jarvis Chat";
-    }
+    const name = activeView === "chat" ? activeChatTitle
+      : activeView === "artifacts" ? "Artifacts"
+        : activeView === "files" && selectedFile?.name ? `${selectedFile.name} · Files`
+          : VIEW_NAMES[activeView];
+    const baseTitle = name ? `${name} · Jarvis Chat` : "Jarvis Chat";
 
     const stage = liveRun?.queuedPlace != null
       ? "Waiting…"
@@ -980,7 +952,7 @@ export function App() {
     async (status = "", tone: "" | "ok" | "warn" | "error" = "") => {
       const epoch = sessionEpochRef.current;
       setDrawerOpen(false);
-      setSettingsTab("connections");
+      setSettingsTab("account");
       setConnectionsLoading(true);
       setConnectionsStatus({ text: status, tone });
       try {
@@ -992,7 +964,7 @@ export function App() {
       } catch (err) {
         if (err instanceof SessionEndedError || epoch !== sessionEpochRef.current) return;
         setConnectionsStatus({
-          text: failureText(err, "Could not load connections."),
+          text: failureText(err, "Could not load your connections."),
           tone: "error",
         });
       } finally {
@@ -1164,7 +1136,7 @@ export function App() {
 
   /** Open the settings at one section, loading what that section shows. */
   const openSettings = React.useCallback((tab: SettingsTab) => {
-    if (tab === "connections") return void openConnections();
+    if (tab === "account") return void openConnections();
     if (tab === "diagnostics") return openDiagnostics();
     setDrawerOpen(false);
     setSettingsTab(tab);
@@ -1638,26 +1610,29 @@ export function App() {
     [api, previews],
   );
 
+  const savingRef = React.useRef(false);
   const downloadWorkspaceItem = React.useCallback(
     async (path: string, format: "raw" | "zip", filename: string) => {
       setFilesError("");
       try {
         const params = new URLSearchParams({ format });
         if (path) params.set("path", path);
-        setDownloadNote(`Downloading ${filename}…`);
-        const res = await api(`/api/download?${params.toString()}`);
-        const blob = await readWithProgress(res, (received, total) =>
-          setDownloadNote(`Downloading ${filename}: ${downloadedWords(received, total)}`));
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        a.hidden = true;
-        document.body.append(a); // some browsers start no download from a detached link
-        a.click();
-        a.remove();
-        // A large file is still being written to disk after the click: freeing it at once broke it.
-        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        setDownloadNote(`Preparing ${filename}…`);
+        // Asked first, so a refusal is said here; then the browser saves it itself, whatever its size.
+        const query = params.toString();
+        params.set("check", "1");
+        await api(`/api/download?${params.toString()}`);
+        const link = document.createElement("a");
+        link.href = `${API}/api/download?${query}`;
+        link.download = filename;
+        link.hidden = true;
+        document.body.append(link); // some browsers start no download from a detached link
+        savingRef.current = true; // the page stays: unsaved edits are not at risk
+        link.click();
+        link.remove();
+        window.setTimeout(() => { savingRef.current = false; }, 1000);
+        setDownloadNote(`Downloading ${filename}. Your browser shows its progress.`);
+        await new Promise((resolve) => window.setTimeout(resolve, 6000));
       } catch (err) {
         if (!(err instanceof SessionEndedError)) {
           setFilesError(failureText(err, "Download failed."));
@@ -1788,6 +1763,14 @@ export function App() {
       settingsData, profileError, loadProfileSettings, loadWhitelist],
   );
 
+  /** Go to the chat with `words` started in the message box, after what is already written there. */
+  const askInChat = (words: string) => {
+    changeView("chat");
+    const written = activeDraft.current.text;
+    setInputValue(`${written}${written ? "\n\n" : ""}${words}`);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
   const workspaceTab = activeView === "artifacts" ? "files" : activeView;
   const chooseTab = (view: ActiveView) => changeView(view === "files" ? lastFilesView.current : view);
   const browseFolder = (folder: string) => {
@@ -1806,6 +1789,7 @@ export function App() {
   React.useEffect(() => {
     if (!fileDirty && !artifactDirty && !siteDirty && !voiceDirty && !personalityDirty) return;
     const warn = (event: BeforeUnloadEvent) => {
+      if (savingRef.current) return;
       event.preventDefault();
       event.returnValue = true;
     };
@@ -1899,7 +1883,7 @@ export function App() {
       window.location.assign("/");
     } catch (err) {
       if (!(err instanceof SessionEndedError)) {
-        setErrorText(failureText(err, "Could not sign out."));
+        setConnectionsStatus({ text: failureText(err, "Could not sign out."), tone: "error" });
       }
     }
   }, [api]);
@@ -3692,7 +3676,7 @@ export function App() {
   );
 
   if (loading) {
-    return <AppBootSkeleton />;
+    return <AppBootSkeleton sidebarHidden={sidebarHidden} />;
   }
 
   if (gateState) {
@@ -3753,12 +3737,10 @@ export function App() {
           setDeleteError("");
           setDeleteDialog({ ids, title });
         }}
-        installActive={activeView === "install"}
-        onOpenInstall={showInstaller ? () => changeView("install") : undefined}
-        onOpenSettings={() => openSettings(settingsTabs[0])}
+        installer={showInstaller}
+        onOpenSettings={() => { setSettingsFromMenu(true); openSettings(settingsTabs[0]); }}
         hidden={sidebarHidden}
         onHide={() => showSidebar(false)}
-        onLogout={() => void handleLogout()}
       />
 
       <main
@@ -3772,7 +3754,7 @@ export function App() {
           heading={headerHeading}
           pageActionsRef={setPageActions}
           inChat={activeView === "chat"}
-          wide={activeView === "files" || activeView === "artifacts"}
+          wide={activeView === "artifacts" || (activeView === "files" && (mobileFileDetail || fileDirty))}
           drawerOpen={drawerOpen}
           sidebarHidden={sidebarHidden}
           onToggleDrawer={() => {
@@ -3867,7 +3849,7 @@ export function App() {
           <WhitelistView
             actionHost={pageActions}
             data={whitelistData}
-            loading={whitelistLoading}
+            loading={whitelistLoading || (!whitelistData && !whitelistStatus.text)}
             refreshing={whitelistRefreshing}
             recentLabels={whitelistRecentLabels}
             statusText={whitelistStatus.text}
@@ -3963,10 +3945,7 @@ export function App() {
               changeView("artifacts", { view: "artifacts", item, folder: "" });
             }}
             onAskJarvis={(path) => {
-              changeView("chat");
-              const words = activeDraft.current.text;
-              setInputValue(`${words}${words ? "\n\n" : ""}Look at ${path} in my workspace: `);
-              window.setTimeout(() => inputRef.current?.focus(), 0);
+              askInChat(`Look at ${path} in my workspace: `);
             }}
             onOpenLightbox={openLightbox}
             onExpandVisual={expandVisual}
@@ -3993,10 +3972,7 @@ export function App() {
         {profile.sandbox && (activeView === "sites" || siteDirty) ? (
           <div key={`sites-${profile.subject}`} className={activeView === "sites" ? "contents" : "hidden"}>
           <SitesView actionHost={activeView === "sites" ? pageActions : null} onDirtyChange={setSiteDirty} api={api} selected={manageSite} onEdit={path => {
-          changeView("chat");
-          const words = activeDraft.current.text;
-          setInputValue(`${words}${words ? "\n\n" : ""}Update the site built from ${JSON.stringify(path)}. `);
-          requestAnimationFrame(() => inputRef.current?.focus());
+          askInChat(`Update the site built from ${JSON.stringify(path)}. `);
         }} />
           </div>
         ) : null}
@@ -4010,7 +3986,7 @@ export function App() {
             count={loadedQuery === memoryQuery.trim() ? memoryCount : 0}
             more={loadedQuery === memoryQuery.trim() && memoryMore}
             query={memoryQuery}
-            loading={memoryLoading}
+            loading={memoryLoading || (loadedQuery === null && !memoryError)}
             refreshing={memoryResetLoading}
             errorText={memoryError}
             selectedIds={selectedMemories}
@@ -4066,7 +4042,7 @@ export function App() {
             onToggleSpeak={profile.speech ? toggleSpeak : undefined}
             key={profile.subject}
             data={settingsData}
-            loading={profileLoading}
+            loading={profileLoading || (!settingsData && !profileError)}
             profileError={profileError}
             onRetry={loadProfileSettings}
             previewVoiceId={previewVoiceId}
@@ -4121,13 +4097,16 @@ export function App() {
         tab={settingsTab}
         tabs={settingsTabs}
         onTab={openSettings}
-        onClose={() => setSettingsTab(null)}
+        fromMenu={settingsFromMenu}
+        onClose={() => { setSettingsTab(null); setSettingsFromMenu(false); }}
         onDirtyChange={setPersonalityDirty}
         prefs={prefs}
         onPrefs={updatePrefs}
         personality={{ data: settingsData, error: profileError, onRetry: () => void loadProfileSettings(), onSave: saveProfile }}
         diagnostics={{ data: diagnosticsData, errorText: diagnosticsError, contextState, compaction }}
-        connections={{
+        account={{
+          profile,
+          onSignOut: profile.local ? undefined : () => void handleLogout(),
           loading: connectionsLoading,
           loginProviders: profile.login,
           linkedSignins: profile.linked_signins,

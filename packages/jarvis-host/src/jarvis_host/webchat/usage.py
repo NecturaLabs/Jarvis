@@ -281,6 +281,7 @@ class _Transfer:
     source: str
     enforce: bool = True
     clock_time: bool = True
+    count: bool = True  # False asks whether it would be allowed
 
 
 @dataclass(frozen=True, slots=True)
@@ -560,6 +561,8 @@ class UsageStore:
             return transfer_refusal_words(op.direction, resets, now, clock_time=op.clock_time), (
                 resets
             )
+        if not op.count:
+            return "", None
         new_start = now if start is None else start
         new_used = used + op.amount
         if op.direction == "upload":
@@ -599,6 +602,14 @@ class UsageStore:
         if amount <= 0:
             return "", None
         op = _Transfer(direction, amount, source, enforce=True, clock_time=clock_time)
+        with self._open() as db:
+            return self._write_transfer(db, profile, op, self.clock())
+
+    def check_transfer(
+        self, profile: str, direction: TransferDirection, amount: int, *, clock_time: bool = True
+    ) -> tuple[str, float | None]:
+        """Say what `charge_transfer` would answer for `amount` bytes, and charge nothing."""
+        op = _Transfer(direction, amount, "", clock_time=clock_time, count=False)
         with self._open() as db:
             return self._write_transfer(db, profile, op, self.clock())
 

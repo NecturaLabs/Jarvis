@@ -131,7 +131,7 @@ export function GateView({
           {mode === "terms" ? (
             <form
               onSubmit={handleTermsSubmit}
-              className="mt-2 grid w-full gap-4 rounded-2xl border border-border bg-subtle p-5 text-left"
+              className="mt-2 grid w-full gap-4 rounded-2xl fill border border-transparent bg-subtle p-5 text-left"
             >
               <ul className="grid list-disc gap-2 pl-5 text-sm text-muted-foreground">
                 <li>

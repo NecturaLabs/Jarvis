@@ -21,7 +21,7 @@ export function OtherRunNotice({ chat, title, startedAt, onOpen, onStop }: {
   return (
     <div
       role="status"
-      className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-border bg-subtle px-3 py-2 text-xs"
+      className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl fill border border-transparent bg-subtle px-3 py-2 text-xs"
     >
       <p className="m-0 min-w-0 flex-1 basis-48 text-foreground">
         Jarvis is working in{" "}

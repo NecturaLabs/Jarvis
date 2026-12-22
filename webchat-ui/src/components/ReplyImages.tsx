@@ -24,7 +24,7 @@ function ReplyImageCard({
   onOpen: () => void;
 }) {
   return (
-    <figure className="m-0 flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-subtle">
+    <figure className="m-0 flex min-w-0 flex-col overflow-hidden rounded-xl fill border border-transparent bg-subtle">
       {src && !failed ? (
         <button
           type="button"
@@ -61,7 +61,7 @@ function ReplyImageCard({
           <button
             type="button"
             onClick={onRetry}
-            className="hit-expand-sm min-h-7 shrink-0 rounded-md border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-hover"
+            className="hit-expand-sm min-h-7 shrink-0 rounded-md border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-hover"
           >
             Try again
           </button>

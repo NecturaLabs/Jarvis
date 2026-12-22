@@ -26,10 +26,9 @@ test("never offer a missing or unsafe installer", () => {
   }
 });
 
-test("installation is opened from the account menu, apart from the chat and the list of pages", async () => {
+test("installation is a page of its own in the list of pages, apart from the chat", async () => {
   const src = (path: string) => Bun.file(new URL("../src/" + path, import.meta.url)).text();
   expect(await src("components/ChatView.tsx")).not.toContain("InstallClient");
-  expect(await src("components/PageNav.tsx")).not.toContain("install");
-  expect(await src("components/Sidebar.tsx")).toContain('label: "CLI & ACP"');
+  expect(await src("components/PageNav.tsx")).toContain("CLI & ACP");
   expect(await src("App.tsx")).toContain('activeView === "install"');
 });

@@ -8,7 +8,7 @@ When several requests open a new profile’s chat database together, one sets it
 the others read or save messages. Other profiles can open their databases independently.
 
 On a site built with a public page origin, **CLI & ACP** opens a separate page
-from the menu under your name in the desktop sidebar after sign-in. Choose your system and copy the command
+from the page list in the desktop sidebar after sign-in. Choose your system and copy the command
 to [install both clients](testers.md). If the clipboard is unavailable, the page selects
 the command for manual copying. Run `jarvis` in a new terminal to sign in, then use
 `jarvis acp` as the agent command in an editor that supports ACP.
@@ -87,8 +87,8 @@ isolated workspaces.
 
 ### Link sign-in methods
 
-Sign in to the profile you want both accounts to open. Open **Settings → Connections** from the menu under your name,
-choose **Link Google** or **Link Discord** and sign in to that account. The two verified
+Sign in to the profile you want both accounts to open. Choose your name at the foot of the
+sidebar to open **Settings → Account**, choose **Link Google** or **Link Discord** and sign in to that account. The two verified
 accounts can use different email addresses. Once linked, both methods open the profile
 where you started. Any chats and files from a separate profile stay separate.
 
@@ -122,14 +122,14 @@ five-hour or weekly limit is used up, or the owner has paused the account, a lin
 and links to **Usage**.
 
 Owners open **Usage** in the sidebar.
-It shows each account’s tier, five-hour and weekly use, last activity and signed-in computers. From there an owner can change a
-tier, reset an account's use, pause it (its web chat and its computers are refused until it is
-resumed) or sign out individual computers with **Sign out**. Every change is recorded in the account audit log. The
+It lists each account’s five-hour and weekly use, what it uploaded and downloaded this hour, its tier and when it was
+last active. An owner changes a tier in the row. The menu at the end of the row resets an account's use or pauses it
+(its web chat and its computers are refused until it is resumed). Every change is recorded in the account audit log. The
 list never shows anyone's chats or workspace files. Personal limits come from `/api/usage?status=1`.
 The owner’s account list comes from `/api/accounts`.
 Only owners can make changes with `POST /api/accounts/tier`, `/reset`, `/reset-all`, `/pause` and `/unlink`. Other users receive HTTP 404.
 
-Choose **Reset usage** on an account or **Reset usage for everyone** above the list. Select all
+Choose **Reset usage** in an account's menu or **Reset everyone** above the list. Select all
 counters or just the five-hour, weekly, upload or download counter, then confirm. A bulk reset covers
 the approved accounts with profiles, including paused accounts. It records a change for each profile
 in one transaction. The weekly reset time, tiers, pauses, signed-in computers and usage history stay intact.
@@ -145,7 +145,7 @@ A tester who runs Jarvis on their own computer ([testers.md](testers.md), ADR 00
 with `jarvis login`, which prints an eight-letter code and a link to /device. The page asks for the
 code there after sign-in and the terms, shows the name, system and version the computer gave, and
 signs it in on **Allow**. A browser session that types five wrong codes in ten minutes is refused
-until it signs out and in again. **Settings → Connections** lists the account's signed-in computers under
+until it signs out and in again. **Settings → Account** lists the account's signed-in computers under
 **Computers**, each with **Sign out**. Revoking an account signs out all its computers; a new
 version of the terms pauses them until it is accepted. The routes the CLI calls, `/device/start`,
 `/device/token` and `/device/logout`, take no cookie and keep only digests of the codes and
@@ -400,7 +400,7 @@ took.
 
 To offer Spotify, configure the Spotify app's client ID on the host, register the site's
 /spotify/callback URL in the developer dashboard, and pass --spotify. Testers connect from
-**Settings → Connections** and play through their own Spotify devices. Development Mode apps also
+**Settings → Account** and play through their own Spotify devices. Development Mode apps also
 require Spotify's tester allowlist. The site's audio preference is stored for the profile.
 
 ## Workspace files
@@ -1011,11 +1011,13 @@ comes across, below every other rule, never as what it is. Earlier replies in a 
 as history; the model is told that replies made under an earlier personality don't bind it, so a
 chat carries on under the current settings.
 
-The sidebar lists the pages above your recent chats: **Memory** and **Speech** on every profile,
-**Files** and **Sites** with a workspace, and **Whitelist** and **Usage** for the owner. Find
+The sidebar lists the pages above your recent chats: **Memories** and **Speech** on every profile,
+**Files** and **Sites** with a workspace, **Whitelist** and **Usage** for the owner, and **CLI & ACP** on a computer when
+the site offers the client. Find
 **Artifacts** inside **Files**. Below 1024 pixels wide the sidebar is closed and the menu button, at the top
-left of every page, opens it. On a desktop, **Hide sidebar** beside the name closes it, and the browser remembers that. **Settings** and
-sign-out are in the menu under your name. In **Speech**, turn on **Speak replies** for this device.
+left of every page, opens it. On a desktop, **Hide sidebar** beside the name closes it, and the browser remembers that. Your name
+at the foot of the sidebar opens **Settings**, where **Account** has your sign-in methods, Spotify, signed-in computers
+and **Sign out**. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
 Back, Forward and reload restore the current destination. File and artifact paths appear
@@ -1047,7 +1049,7 @@ Shift+Enter inserts a new line.
 If Jarvis Chat can’t connect, check your connection and choose **Try again**. A chat that cannot be loaded stays
 open with what was already shown of it, takes no messages, and loads by itself when the connection returns. Opening
 a chat again goes back to where you were reading, unless it has new messages or the page was reloaded.
-Files, Sites, Memory, Whitelist and Usage load again when you return to the tab after 15 seconds or
+Files, Sites, Memories, Whitelist and Usage load again when you return to the tab after 15 seconds or
 more, so changes made on another computer show without a refresh button.
 
 When a newer version of the page is published, a notice at the top of the page says **A new version is
@@ -1075,9 +1077,9 @@ Choose **Rename** to rename a file in the same folder without replacing another 
 normalizes Unicode and refuses hidden names, path separators and control characters. Wait for the
 profile's current reply to finish before editing or renaming.
 
-## Memory
+## Memories
 
-**Memory** lists the long-term memories Jarvis keeps for the profile (ADR 0040), newest first,
+**Memories** lists the long-term memories Jarvis keeps for the profile (ADR 0040), newest first,
 fifty at a time, or those that share a word with a search. Each shows what it is found by and
 when it was saved and recalled; one saved while outside text (a page, a file, a command's
 output) was in the request says so. Forget one with its bin, or tick several and choose

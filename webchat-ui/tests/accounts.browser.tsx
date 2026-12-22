@@ -52,7 +52,7 @@ function ProfileFixture() {
     <SettingsDialog tab={tab} tabs={["personality", "appearance"]} onTab={setTab} onClose={() => setTab(null)} onDirtyChange={noop}
       prefs={DEFAULT_PREFS} onPrefs={noop}
       personality={{ data, error: "", onRetry: noop, onSave: async (payload) => setData((prev) => ({ ...prev, ...payload })) }}
-      connections={{ loading: false, linkingProvider: null, spotifyEnabled: false, spotifyLinked: false, statusText: "",
+      account={{ profile: { name: "Fixture", avatar: "", owner: false, local: false, sandbox: false }, loading: false, linkingProvider: null, spotifyEnabled: false, spotifyLinked: false, statusText: "",
         statusTone: "", disconnecting: false, onLinkProvider: noop, onDisconnectSpotify: noop }}
       diagnostics={{ data: null, errorText: "", contextState: null }} />
   </>;
@@ -108,6 +108,9 @@ const tests = {
   },
   async pause() {
     root.render(<UsageView />);
+    const menu = () => button(/^Actions for Fixture account|Fixture account/)!;
+    await wait(menu, "no account menu");
+    menu().click();
     await wait(() => button(/^Pause( access)?( for.*)?$/), "no account pause button");
     button(/^Pause( access)?( for.*)?$/)!.click();
     await wait(() => dialog() || requests.some((request) => request.method === "POST"), "no pause response");
@@ -116,6 +119,8 @@ const tests = {
     button(/cancel/i, dialog())!.click();
     await wait(() => !dialog(), "confirmation did not close");
     assert(!requests.some((request) => request.method === "POST"), "cancelling pause sent a request");
+    menu().click();
+    await wait(() => button(/^Pause( access)?( for.*)?$/), "the account menu did not open again");
     button(/^Pause( access)?( for.*)?$/)!.click();
     await wait(dialog, "could not reopen pause confirmation");
     button(/^Pause access$/, dialog())!.click();

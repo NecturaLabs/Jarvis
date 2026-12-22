@@ -266,7 +266,7 @@ def test_the_tmp_folder_is_not_shown_edited_or_downloaded_as_workspace_files(
 
     listed = cast("list[dict[str, object]]", workspaces.list_dir(tmp_path)["entries"])
     names = [entry["name"] for entry in listed]
-    _name, data = workspaces.download_zip(tmp_path, "")
+    data = b"".join(workspaces.zip_download(tmp_path).pieces())
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         archived = archive.namelist()
 

@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ConfirmAction } from "@/components/ui/confirm-action";
+import { SettingsRowsSkeleton } from "@/components/ui/skeleton";
 import { LoadError } from "@/components/ui/load-error";
 import { call } from "@/lib/api";
 import { useRefreshable, useVisibleClock } from "@/lib/refreshable";
@@ -61,19 +62,19 @@ export function DevicesSection() {
   };
 
   return (
-    <section aria-labelledby="devices-title" className="mt-6">
+    <section aria-labelledby="devices-title">
       <h4 ref={titleRef} tabIndex={-1} id="devices-title" className="setting-group">Computers</h4>
       {error ? <LoadError text={error} retrying={loading} onRetry={() => void reload()} /> : null}
-      {devices === null ? null : devices.length === 0 ? (
-        <p className="setting-about">No computer is signed in to this account.</p>
+      {devices === null ? (error ? null : <SettingsRowsSkeleton label="Loading your computers" />) : devices.length === 0 ? (
+        <div><p className="setting-about py-3">No computers yet. Run <code>jarvis login</code> on one to add it.</p></div>
       ) : (
         <ul className="divide-y divide-border">
           {devices.map((device) => {
             const target = describeDevice(device);
             return (
-              <li key={device.id} className="grid gap-2 py-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="min-w-0 flex-1 basis-36">
+              <li key={device.id} className="grid gap-2 py-2.5">
+                <div className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium wrap-anywhere">{target}</p>
                     <p className="text-xs text-muted-foreground">Last used {seenWords(device.seen, now)}</p>
                   </div>
@@ -209,7 +210,7 @@ export function DeviceApprovalDialog({
               />
             </label>
             {waiting ? (
-              <div className="rounded-lg border border-border bg-subtle px-3 py-2 text-sm">
+              <div className="rounded-lg fill border border-transparent bg-subtle px-3 py-2 text-sm">
                 <p className="font-medium">{describeDevice(waiting.device)}</p>
               </div>
             ) : null}

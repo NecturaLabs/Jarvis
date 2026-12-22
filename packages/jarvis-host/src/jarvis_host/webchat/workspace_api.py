@@ -27,22 +27,23 @@ from jarvis_host.webchat.workspaces import (
     WorkspaceTooLargeError,
     create_file,
     delete_file,
-    download_file,
-    download_zip,
     folder_totals,
     list_dir,
+    open_download,
     read_preview,
     rename_file,
     update_file,
     write_file,
+    zip_download,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.usage import TransferDirection, UsageStore
+    from jarvis_host.webchat.workspaces import Download
 
 UNAVAILABLE = "Workspace files are unavailable here."
 BUSY = "Wait for the current chat or file change to finish."
@@ -58,13 +59,23 @@ class Meter:
     source: str = "web"
     clock_time: bool = True
 
-    def charge(self, profile: str, direction: TransferDirection, amount: int) -> Answer | None:
-        """Charge `amount` bytes; return a 429 Answer when over the hourly limit, else None."""
+    def charge(
+        self, profile: str, direction: TransferDirection, amount: int, *, count: bool = True
+    ) -> Answer | None:
+        """Charge `amount` bytes; return a 429 Answer when over the hourly limit, else None.
+
+        `count=False` only asks.
+        """
         if amount <= 0:
             return None
-        words, resets = self.usage.charge_transfer(
-            profile, direction, amount, source=self.source, clock_time=self.clock_time
-        )
+        if count:
+            words, resets = self.usage.charge_transfer(
+                profile, direction, amount, source=self.source, clock_time=self.clock_time
+            )
+        else:
+            words, resets = self.usage.check_transfer(
+                profile, direction, amount, clock_time=self.clock_time
+            )
         if not words:
             return None
         extra: tuple[tuple[str, str], ...] = ()
@@ -86,6 +97,8 @@ class Answer:
     mime: str = ""
     name: str = ""
     extra: tuple[tuple[str, str], ...] = ()
+    pieces: Iterator[bytes] | None = None  # a body written as it is read, in place of `data`
+    size: int | None = None  # how long `pieces` is, when that is known
 
     @classmethod
     def error(
@@ -259,7 +272,8 @@ _RENAME_ERRORS: dict[type[Exception], Answer] = {
 }
 _DOWNLOAD_ERRORS: dict[type[Exception], Answer] = {
     WorkspaceTooLargeError: Answer.error(
-        HTTPStatus.CONTENT_TOO_LARGE, "This download is too large (limit is 50 MB or 1,000 files)."
+        HTTPStatus.CONTENT_TOO_LARGE,
+        "This is too large for one download. Download its folders one at a time.",
     ),
     WorkspaceError: Answer.error(HTTPStatus.SERVICE_UNAVAILABLE, NOT_MOUNTED),
     ValueError: Answer.error(HTTPStatus.NOT_FOUND, "This path could not be downloaded."),
@@ -327,29 +341,40 @@ def download(
     *,
     meter: Meter | None = None,
 ) -> Answer:
-    """One file, or a folder as a zip, of the profile's workspace."""
+    """One file, or a folder as a zip, of the profile's workspace.
+
+    The size of the files read is charged before the first byte, so a download that starts can
+    finish. `check=1` answers what would be sent, or why it would be refused, and charges nothing.
+    """
     if chat.sandbox is None:
         return Answer.error(HTTPStatus.NOT_FOUND, UNAVAILABLE)
-    params = _params(query, "path", "format")
+    params = _params(query, "path", "format", "check")
     if params is None:
         return _DOWNLOAD_ERRORS[ValueError]
-    rel, fmt = params
+    rel, fmt, check = params
     if fmt not in {"", "raw", "zip"}:
         return Answer.error(HTTPStatus.BAD_REQUEST, "Unsupported download format.")
     try:
         mount = chat.sandbox.workspaces.mount(profile)
-        name, data = download_zip(mount, rel) if fmt == "zip" else download_file(mount, rel)
+        found = zip_download(mount, rel) if fmt == "zip" else open_download(mount, rel)
     except (WorkspaceTooLargeError, WorkspaceError, ValueError, OSError) as error:
         return _failed(error, _DOWNLOAD_ERRORS)
-    if meter is not None and (refused := meter.charge(profile, "download", len(data))):
-        return refused
-    safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in name).strip("._")
-    zipped = fmt == "zip"
+    asking = check == "1"
+    refused = meter.charge(profile, "download", found.size, count=not asking) if meter else None
+    if asking:
+        return refused or Answer(HTTPStatus.OK, {"files": found.files, "bytes": found.size})
+    return refused or _sent(found, zipped=fmt == "zip")
+
+
+def _sent(found: Download, *, zipped: bool) -> Answer:
+    """Answer with a download's own bytes, under a name every system takes."""
+    safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in found.name).strip("._")
     return Answer(
         HTTPStatus.OK,
-        data=data,
         mime="application/zip" if zipped else "application/octet-stream",
         name=safe or ("workspace.zip" if zipped else "file"),
+        pieces=found.pieces(),
+        size=None if zipped else found.size,
     )
 
 

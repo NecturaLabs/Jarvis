@@ -233,8 +233,7 @@ the web chat warn; over a limit the call is refused with the reset time. Your ac
 the web chat's config (`[testers]`, see [configuration.md](configuration.md#testers-tester-accounts-and-their-limits)).
 
 The tester sees their use under **Settings → Usage** in the web chat. You see every account in
-**Usage**, where you can change a tier, reset or pause an account, or sign out its
-computers; the server's `--usage` flag prints the same list and Strata's cache hit rate. When several
+**Usage**, where you can change a tier, or reset or pause an account; the server's `--usage` flag prints the same list and Strata's cache hit rate. When several
 testers use Jarvis at once, raise `strata.conversation_cache_slots` so each conversation keeps its cache.
 
 Each non-T0 account also has hourly workspace transfer limits (configurable under `[testers]`): 2 GB per hour
@@ -243,7 +242,9 @@ limit. Both appear as bars beside token usage. A signed-in computer can also lis
 rename and delete files in its own workspace through `/gateway/v1/workspace/`; the server always binds each
 call to the signed-in account's own workspace and enforces the same transfer limits. Web chat and CLI
 conversations stay separate: only the account, sign-in, limits and workspace files are shared.
-Workspace ZIPs omit entries with backslashes or colons in their names because Windows treats them as
+A whole workspace or any folder downloads as one ZIP, however many files it holds, up to the 10 GB a workspace
+can be. Its size before compression counts toward the hourly limit. A ZIP larger than what is left is refused before
+it starts. Workspace ZIPs omit entries with backslashes or colons in their names because Windows treats them as
 path separators, drive names or alternate data streams.
 
 In **Usage**, the owner can reset one account or everyone, for all four
@@ -272,8 +273,8 @@ from **Files → Artifacts** if you want people to see it.
 
 ## Taking access away
 
-- One computer: **Sign out** beside it, on your **Usage** page or in the tester's **Settings → Connections**, or
-  `jarvis logout` on the computer itself.
+- One computer: the tester chooses **Sign out** beside it in **Settings → Account**, or runs `jarvis logout` on it. To stop
+  it yourself, pause the account in **Usage**: that stops the web chat and all its computers until you resume it.
 - An account: `--revoke` as for the web chat. All its computers stop at once.
 - Everyone: a new version of the terms pauses every computer until its owner accepts.
 

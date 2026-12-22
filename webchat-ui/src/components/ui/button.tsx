@@ -10,15 +10,15 @@ const buttonVariants = cva(
         default:
           "bg-primary text-primary-foreground hover:bg-primary-hover active:opacity-90",
         secondary:
-          "border border-border-strong bg-subtle text-foreground hover:bg-hover active:bg-active",
+          "fill border border-transparent bg-hover text-foreground hover:bg-active",
         outline:
-          "border border-border bg-transparent text-muted-foreground hover:border-border-strong hover:bg-hover hover:text-foreground active:bg-active",
+          "fill border border-transparent bg-hover text-muted-foreground hover:bg-active hover:text-foreground",
         ghost:
           "bg-transparent text-muted-foreground hover:bg-hover hover:text-foreground active:bg-active",
         destructive:
           "bg-destructive text-destructive-foreground hover:brightness-95 active:brightness-90",
         "destructive-outline":
-          "border border-border-strong bg-subtle text-error-text hover:bg-error-tint active:bg-error-tint",
+          "fill border border-transparent bg-hover text-error-text hover:bg-error-tint active:bg-error-tint",
       },
       size: {
         xs: "min-h-7 px-2 text-xs rounded-md pointer-coarse:min-h-11",

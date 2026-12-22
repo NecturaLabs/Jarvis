@@ -1,12 +1,14 @@
 import * as React from "react";
+import { flushSync } from "react-dom";
 import * as Tabs from "@radix-ui/react-tabs";
-import { ExternalLink } from "lucide-react";
+import { Activity, ChevronLeft, ChevronRight, CircleUserRound, ExternalLink, Gauge, LogOut, MessageSquare, Palette, Sparkles } from "lucide-react";
 import { DevicesSection } from "@/components/DevicesView";
 import { SlidingSegmentGroup, StatusMessage } from "@/components/Dialogs";
 import { DiagnosticsSettings, type DiagnosticsProps } from "@/components/DiagnosticsSettings";
 import { PersonalUsage } from "@/components/UsageView";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { PersonAvatar, roleOf } from "@/components/ui/person-avatar";
 import { ProfileLoadNotice, ProfileLoading } from "@/components/ui/profile-load";
 import { Switch } from "@/components/ui/switch";
 import { API, MAX_PERSONALITY_LEN, numberFormat } from "@/lib/api";
@@ -14,31 +16,41 @@ import { failureText } from "@/lib/connection";
 import { DEFAULT_PREFS } from "@/lib/preferences";
 import type { AccessibilityPrefs, Profile, ProfileSettingsData } from "@/types";
 
-export type SettingsTab = "personality" | "appearance" | "chat" | "connections" | "usage" | "diagnostics";
+export type SettingsTab = "account" | "personality" | "appearance" | "chat" | "usage" | "diagnostics";
 
-/** The sections one person has: only a profile with a workspace has a personality and connections, and only a tester
+/** The sections one person has: only a profile with a workspace has a personality, and only a tester
     limits of their own to read (the owner sees everyone's on the Usage page). */
 export function settingsTabsFor({ owner, local, sandbox }: Pick<Profile, "owner" | "local" | "sandbox">): SettingsTab[] {
   return [
+    "account",
     ...(sandbox ? ["personality"] as const : []),
     "appearance",
     "chat",
-    ...(sandbox ? ["connections"] as const : []),
     ...(!owner && !local ? ["usage"] as const : []),
     "diagnostics",
   ];
 }
 
-const TAB_NAMES: Record<SettingsTab, string> = {
-  personality: "Personality",
-  appearance: "Appearance",
-  chat: "Chat",
-  connections: "Connections",
-  usage: "Usage",
-  diagnostics: "Diagnostics",
+const TABS: Record<SettingsTab, { name: string; Icon: typeof Gauge }> = {
+  account: { name: "Account", Icon: CircleUserRound },
+  personality: { name: "Personality", Icon: Sparkles },
+  appearance: { name: "Appearance", Icon: Palette },
+  chat: { name: "Chat", Icon: MessageSquare },
+  usage: { name: "Usage", Icon: Gauge },
+  diagnostics: { name: "Diagnostics", Icon: Activity },
 };
 
 type Prefs = { prefs: AccessibilityPrefs; onChange: (next: AccessibilityPrefs) => void };
+
+/** Rows that belong together, under their name. */
+function SettingGroup({ title, children }: { title?: string; children: React.ReactNode }) {
+  return (
+    <section>
+      {title ? <h4 className="setting-group">{title}</h4> : null}
+      <div>{children}</div>
+    </section>
+  );
+}
 
 /** One setting: its name and what it does on one side, its control on the other. */
 function SettingRow({ id, name, about, children }: {
@@ -100,11 +112,14 @@ function AppearanceSettings({ prefs, onChange }: Prefs) {
     ...Object.fromEntries(APPEARANCE.map((key) => [key, DEFAULT_PREFS[key]])),
   });
   return (
-    <>
+    <div className="settings-groups">
+      <SettingGroup title="Display">
       <ChoiceRow id="set-theme" name="Theme" value={prefs.theme} onSelect={(theme) => onChange({ ...prefs, theme })}
         options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
       <ChoiceRow id="set-size" name="Text size" value={prefs.textSize} onSelect={(textSize) => onChange({ ...prefs, textSize })}
         options={[{ value: "default", label: "Default" }, { value: "lg", label: "Large" }, { value: "xl", label: "Larger" }]} />
+      </SettingGroup>
+      <SettingGroup title="Reading and motion">
       <SwitchRow id="set-contrast" name="Higher contrast" checked={prefs.highContrast}
         onToggle={(highContrast) => onChange({ ...prefs, highContrast })} />
       <SwitchRow id="set-motion" name="Reduce motion" checked={prefs.reduceMotion}
@@ -113,11 +128,12 @@ function AppearanceSettings({ prefs, onChange }: Prefs) {
         onToggle={(relaxedSpacing) => onChange({ ...prefs, relaxedSpacing })} />
       <SwitchRow id="set-links" name="Underline links" checked={prefs.underlineLinks}
         onToggle={(underlineLinks) => onChange({ ...prefs, underlineLinks })} />
+      </SettingGroup>
       <div className="setting-foot">
         <p className="setting-about">Saved in this browser.</p>
         {changed ? <Button variant="ghost" size="sm" onClick={reset}>Reset appearance</Button> : null}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -133,7 +149,8 @@ function ChatSettings({ prefs, onChange }: Prefs) {
     onChange({ ...prefs, notifications: on && allowed === "granted" });
   };
   return (
-    <>
+    <div className="settings-groups">
+      <SettingGroup title="Replies">
       <ChoiceRow id="set-replies" name="Show replies" value={prefs.responseMode}
         about={prefs.responseMode === "blocks" ? "A section at a time, once it is complete." : "Word by word, as Jarvis writes."}
         onSelect={(responseMode) => onChange({ ...prefs, responseMode })}
@@ -142,6 +159,8 @@ function ChatSettings({ prefs, onChange }: Prefs) {
         about={prefs.busySendMode === "queue" ? "A hands-free request waits for the reply to finish." : "A hands-free request joins the reply at its next step."}
         onSelect={(busySendMode) => onChange({ ...prefs, busySendMode })}
         options={[{ value: "steer", label: "Steer" }, { value: "queue", label: "Queue" }]} />
+      </SettingGroup>
+      <SettingGroup title="Time and notifications">
       <ChoiceRow id="set-clock" name="Clock" value={prefs.timeFormat} onSelect={(timeFormat) => onChange({ ...prefs, timeFormat })}
         options={[{ value: "12h", label: "4:54 PM" }, { value: "24h", label: "16:54" }]} />
       <SwitchRow id="set-notify" name="Notify me when a reply is ready"
@@ -150,7 +169,8 @@ function ChatSettings({ prefs, onChange }: Prefs) {
             : "Only while this tab is in the background."}
         checked={prefs.notifications && permission === "granted"}
         disabled={permission === "unsupported" || permission === "denied"} onToggle={(on) => void notify(on)} />
-    </>
+      </SettingGroup>
+    </div>
   );
 }
 
@@ -168,12 +188,34 @@ export interface ConnectionsProps {
   onDisconnectSpotify: () => void;
 }
 
-function ConnectionsSettings(props: ConnectionsProps) {
+export interface AccountProps extends ConnectionsProps {
+  profile: Pick<Profile, "name" | "avatar" | "owner" | "local" | "sandbox">;
+  /** Absent in the local preview, where nobody signs in. */
+  onSignOut?: () => void;
+}
+
+/** Who is signed in, how, and on which computers. */
+function AccountSettings({ profile, onSignOut, ...props }: AccountProps) {
   const providers = (["discord", "google"] as const).filter((name) => props.loginProviders?.[name]);
   const linked = props.linkedSignins ?? [];
   return (
-    <>
-      {props.statusText ? <div className="pb-3"><StatusMessage text={props.statusText} tone={props.statusTone} /></div> : null}
+    <div className="settings-groups">
+      <div>
+        <div className="setting-row">
+          <div className="flex min-w-0 items-center gap-3">
+            <PersonAvatar name={profile.name} src={profile.avatar} className="size-10 rounded-xl text-sm" />
+            <div className="min-w-0">
+              <p dir="auto" className="setting-name wrap-anywhere">{profile.name}</p>
+              <p className="setting-about">{roleOf(profile)}</p>
+            </div>
+          </div>
+          {onSignOut ? (
+            <Button variant="secondary" size="sm" onClick={onSignOut}><LogOut className="size-3.5" aria-hidden="true" />Sign out</Button>
+          ) : null}
+        </div>
+      </div>
+      {props.statusText ? <StatusMessage text={props.statusText} tone={props.statusTone} /> : null}
+      {profile.sandbox && (providers.length || props.spotifyEnabled) ? <SettingGroup title="Connections">
       {providers.map((provider) => {
         const label = provider === "discord" ? "Discord" : "Google";
         const isLinked = linked.includes(provider);
@@ -181,7 +223,7 @@ function ConnectionsSettings(props: ConnectionsProps) {
           <div key={provider} className="setting-row">
             <div className="min-w-0">
               <p className="setting-name">{label}</p>
-              <p className="setting-about">{isLinked ? "You can sign in with it." : "Not linked. Link it to sign in to this account with either one."}</p>
+              <p className="setting-about">{isLinked ? "You can sign in with it." : "Link it to sign in with either one."}</p>
             </div>
             {isLinked || linked.length !== 1 ? null : (
               <Button variant="secondary" size="sm" disabled={props.linkingProvider !== null} onClick={() => props.onLinkProvider(provider)}>
@@ -195,7 +237,7 @@ function ConnectionsSettings(props: ConnectionsProps) {
         <div className="setting-row">
           <div className="min-w-0">
             <p className="setting-name">Spotify</p>
-            <p className="setting-about">{props.spotifyLinked ? "Jarvis can play music and find your playlists." : "Let Jarvis play music and find your playlists."}</p>
+            <p className="setting-about">{props.spotifyLinked ? "Jarvis plays music and finds your playlists." : "Let Jarvis play music and find your playlists."}</p>
           </div>
           {props.loading ? null : props.spotifyLinked ? (
             <Button variant="secondary" size="sm" disabled={props.disconnecting} onClick={props.onDisconnectSpotify}>
@@ -208,8 +250,9 @@ function ConnectionsSettings(props: ConnectionsProps) {
           )}
         </div>
       ) : null}
-      <DevicesSection />
-    </>
+      </SettingGroup> : null}
+      {profile.sandbox ? <DevicesSection /> : null}
+    </div>
   );
 }
 
@@ -279,7 +322,7 @@ function PersonalitySettings({ data, error, onRetry, personality }: PersonalityP
   );
 }
 
-export function SettingsDialog({ tab, tabs, onTab, onClose, onDirtyChange, prefs, onPrefs, personality, connections, diagnostics }: {
+export function SettingsDialog({ tab, tabs, onTab, onClose, onDirtyChange, prefs, onPrefs, personality, account, diagnostics, fromMenu = false }: {
   /** The section on screen; null while the window is closed. */
   tab: SettingsTab | null;
   tabs: readonly SettingsTab[];
@@ -289,9 +332,25 @@ export function SettingsDialog({ tab, tabs, onTab, onClose, onDirtyChange, prefs
   prefs: AccessibilityPrefs;
   onPrefs: (next: AccessibilityPrefs) => void;
   personality: PersonalityProps;
-  connections: ConnectionsProps;
+  account: AccountProps;
   diagnostics: DiagnosticsProps;
+  /** Opened as a whole, not at one section: a phone then starts with the list of sections. */
+  fromMenu?: boolean;
 }) {
+  const [listing, setListing] = React.useState(fromMenu);
+  const panel = React.useRef<HTMLDivElement>(null);
+  const open = tab !== null;
+  const [wasOpen, setWasOpen] = React.useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    setListing(open && fromMenu);
+  }
+  /** On a phone the list and the section take each other's place, and the reader's focus goes along. */
+  const showList = (next: boolean) => {
+    flushSync(() => setListing(next));
+    if (next) list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    else if (!list.current?.offsetParent) panel.current?.focus({ preventScroll: true });
+  };
   const draft = usePersonality(personality);
   React.useEffect(() => {
     onDirtyChange(draft.dirty);
@@ -313,7 +372,7 @@ export function SettingsDialog({ tab, tabs, onTab, onClose, onDirtyChange, prefs
   return (
     <Dialog open={tab !== null} onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent closeLabel="Close settings" className={asking ? "sm:max-w-md" : "settings-window"} showClose={!asking}>
-        <DialogHeader className={asking ? "pr-0" : "mb-0 sm:mb-0"}><DialogTitle>{asking ? "Save your personality changes?" : "Settings"}</DialogTitle></DialogHeader>
+        {asking ? <DialogHeader className="pr-0"><DialogTitle>Save your personality changes?</DialogTitle></DialogHeader> : null}
         {asking ? (
           <div className="grid gap-4">
             {draft.note?.tone === "error" ? <p role="alert" className="text-sm text-error-text">{draft.note.text}</p> : null}
@@ -326,16 +385,25 @@ export function SettingsDialog({ tab, tabs, onTab, onClose, onDirtyChange, prefs
             </div>
           </div>
         ) : (
-          <Tabs.Root value={shown} onValueChange={(next) => onTab(next as SettingsTab)} className="settings-body">
-            <Tabs.List ref={list} aria-label="Settings" className="settings-tabs">
-              {tabs.map((name) => <Tabs.Trigger key={name} value={name}>{TAB_NAMES[name]}</Tabs.Trigger>)}
-            </Tabs.List>
-            <Tabs.Content value={shown} className="settings-panel">
-              <h3 className="sr-only">{TAB_NAMES[shown]}</h3>
-              {shown === "personality" ? <PersonalitySettings {...personality} personality={draft} />
+          <Tabs.Root value={shown} onValueChange={(next) => onTab(next as SettingsTab)} orientation="vertical" data-list={listing || undefined} className="settings-body">
+            <div className="settings-rail">
+              {listing ? null : <button type="button" className="settings-back" onClick={() => showList(true)}><ChevronLeft aria-hidden="true" />Settings</button>}
+              <DialogTitle className="settings-title">Settings</DialogTitle>
+              <Tabs.List ref={list} aria-label="Settings" className="settings-tabs">
+                {tabs.map((name) => {
+                  const { name: label, Icon } = TABS[name];
+                  return <Tabs.Trigger key={name} value={name} onClick={() => showList(false)}>
+                    <Icon aria-hidden="true" />{label}<ChevronRight className="settings-go" aria-hidden="true" />
+                  </Tabs.Trigger>;
+                })}
+              </Tabs.List>
+            </div>
+            <Tabs.Content ref={panel} value={shown} className="settings-panel">
+              <h3 className="settings-heading">{TABS[shown].name}</h3>
+              {shown === "account" ? <AccountSettings {...account} />
+                : shown === "personality" ? <PersonalitySettings {...personality} personality={draft} />
                 : shown === "appearance" ? <AppearanceSettings prefs={prefs} onChange={onPrefs} />
                   : shown === "chat" ? <ChatSettings prefs={prefs} onChange={onPrefs} />
-                    : shown === "connections" ? <ConnectionsSettings {...connections} />
                       : shown === "usage" ? <PersonalUsage />
                         : <DiagnosticsSettings {...diagnostics} />}
             </Tabs.Content>
