@@ -36,6 +36,7 @@ case $name:$1 in
   uv:sync)
     mkdir -p .venv/bin
     ln -sf "$INSTALL_BIN/jarvisctl" .venv/bin/jarvisctl
+    ln -sf "$INSTALL_BIN/python" .venv/bin/python
     ;;
   jarvisctl:setup)
     if [[ ${2:-} == --has-run-config ]]; then
@@ -50,6 +51,7 @@ case $name:$1 in
     if [[ $* == *chrome_found* ]]; then [[ -f "$INSTALL_CALLS.chrome" ]]; fi
     ;;
   agent-browser:install) ;;
+  python:-c) [[ $* == *finish_update*\\ programs ]] ;;
   jarvisctl:doctor|jarvisctl:update) ;;
   sudo:*|pacman:*|curl:*) exit 91 ;;
   *) exit 90 ;;
@@ -67,7 +69,17 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Install:
     stub = folder / "stub"
     stub.write_text(_STUB, encoding="utf-8")
     stub.chmod(0o755)
-    for name in ("git", "uv", "systemctl", "jarvisctl", "sudo", "pacman", "curl", "agent-browser"):
+    for name in (
+        "git",
+        "uv",
+        "systemctl",
+        "jarvisctl",
+        "sudo",
+        "pacman",
+        "curl",
+        "agent-browser",
+        "python",
+    ):
         (folder / name).symlink_to(stub)
     for name in (
         "python3.14",
@@ -78,6 +90,7 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Install:
         "pw-record",
         "pw-dump",
         "wpctl",
+        "gh",
     ):
         (folder / name).symlink_to("/usr/bin/true")
     for name in ("mkdir", "touch", "ln"):
@@ -145,6 +158,21 @@ def test_missing_prerequisite_prints_command_and_never_runs_sudo(
     assert "pw-play" in done.stderr
     assert "sudo pacman -S pipewire" in done.stderr
     assert not (tmp_path / "calls").exists()
+
+
+def test_without_gh_the_programs_need_cargo(tmp_path: Path, install: Install) -> None:
+    (tmp_path / "bin" / "gh").unlink()
+    run = _strata_config()
+    done = install("--run-config", str(run))
+    assert done.returncode == 1
+    assert "Missing gh. Run: sudo pacman -S github-cli" in done.stderr
+
+    (tmp_path / "bin" / "cargo").symlink_to("/usr/bin/true")
+    done = install("--run-config", str(run))
+    assert done.returncode == 0, done.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8")
+    assert calls.index("jarvisctl setup --update-branch") < calls.index("python -c")
+    assert calls.index("python -c") < calls.index("jarvisctl doctor")
 
 
 def test_a_missing_browser_stops_the_install_with_how_to_get_it(

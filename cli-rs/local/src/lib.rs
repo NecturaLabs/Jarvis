@@ -20,9 +20,10 @@ mod storage;
 mod trust;
 
 pub use args::TOOLS;
+pub use calc::Sources as Numbers;
 pub use jarvis_secrets::credential_input;
 pub use notes::{note_block, outside_note};
-pub use provenance::from_outside;
+pub use provenance::{from_outside, owned, owns_effect, repeats};
 pub use trust::{
     canonical as project_path, display_folder, is_trusted, trust, trusted_paths, untrust,
 };
@@ -430,8 +431,9 @@ impl Local {
         self.turn.owner.push_str(text);
         self.turn.numbers.add(text);
     }
-    pub fn remember_numbers(&mut self, text: &str) {
-        self.turn.numbers.add(text);
+    /// The numbers that somebody gave the model in this request.
+    pub fn numbers(&mut self) -> &mut Numbers {
+        &mut self.turn.numbers
     }
     pub fn commands_blocked(&self) -> bool {
         self.turn.edit_denied || self.turn.command_stop
@@ -608,7 +610,7 @@ impl Local {
         }
         for text in outside {
             if !self.turn.outside.contains(text) {
-                self.turn.numbers.add(text);
+                self.turn.numbers.found(text);
                 self.turn.outside.insert(text.clone());
             }
         }
@@ -627,7 +629,7 @@ impl Local {
             && let Some(text) = out["text"].as_str()
             && !text.is_empty()
         {
-            self.turn.numbers.add(text);
+            self.turn.numbers.found(text);
             self.turn.outside.insert(text.to_owned());
         }
         let outcome = out["category"].as_str().unwrap_or("ok").to_owned();

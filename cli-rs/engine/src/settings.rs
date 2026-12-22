@@ -18,6 +18,8 @@ pub struct Settings {
     pub max_time: Duration,
     pub max_steps: usize,
     pub max_tool_calls: usize,
+    /// Look-ups on the web after which only an answer is left. 0 for any number.
+    pub max_lookups: usize,
     /// How full the window may be before older work is summarized.
     pub compact_percent: usize,
     /// Tokens of earlier conversation a request carries. Most of the window when not set.
@@ -42,6 +44,7 @@ impl Default for Settings {
             max_time: Duration::from_secs(600),
             max_steps: 30,
             max_tool_calls: 40,
+            max_lookups: 0,
             compact_percent: 80,
             memory_tokens: None,
             keep_work: true,

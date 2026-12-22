@@ -4,6 +4,13 @@ from typing import Literal
 
 from jarvis import contract, wording
 
+
+def _owned(name: str) -> str:
+    """Return a sentence of the engine's that names the user, as the voice's prompt names them."""
+    text = contract.TEXTS["request"][name]
+    return text.replace("the user", "the owner").replace("The user", "The owner")
+
+
 MAX_STEPS = 8
 MAX_SECONDS = 90.0
 CLAIM_TRIES = 3  # reads of the shared file a request may need to claim its session id
@@ -169,10 +176,7 @@ LAST_STEP_REMINDER = (
     "That was the last step this request may take, so no more look-ups or actions. "
     "Answer now from what you found, and say plainly what you could not find."
 )
-LOOKED_ENOUGH = (
-    "That is as much looking up as one spoken answer takes, so no more look-ups or actions. "
-    "Answer now from what you found, and say plainly what you could not find."
-)
+LOOKED_ENOUGH: str = contract.TEXTS["request"]["looked_enough"]
 CUT_SHORT = "That is as far as one reply goes. Ask me to go on."
 # A reply the length cap ends is carried on in further answers, each joined to the last, so a long
 # reply is never cut; this many at most, after which it ends with CUT_SHORT.
@@ -344,17 +348,8 @@ MORE_THAN_DONE_REMINDER = (
     "was done. If the owner asked for more, call the tools for it now; otherwise say only what "
     "was done. The owner has not seen your last reply, so give your answer in full."
 )
-UNLOOKED_REMINDER = (
-    "System check: your reply says whether a program is open or running, but nothing in this "
-    "request looked. Do now what the owner asked for, or look with a tool before you say it. "
-    "The owner has not seen your last reply, so give your answer in full."
-)
-ASKED_FIRST_REMINDER = (
-    "System check: you asked what the owner meant without doing anything. Their words may be "
-    "misheard: if this conversation makes one meaning likely, do that now with its tool, without "
-    "quoting what you heard. Ask only if none is likely, or if it would stop, close or delete "
-    "something. The owner has not seen your last reply."
-)
+UNLOOKED_REMINDER: str = _owned("unlooked")
+ASKED_FIRST_REMINDER: str = _owned("asked_first")
 LOOKED_REMINDER = (
     "System check: the tools you called in this request only look things up, so nothing has "
     "changed. If the owner asked for an action, call the right tool now. Otherwise answer "

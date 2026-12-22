@@ -20,11 +20,25 @@ static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     r"(?i)^(?:0x(?:_?[0-9a-f])+|0b(?:_?[01])+|0o(?:_?[0-7])+|(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)(?:e[+-]?[0-9](?:_?[0-9])*)?)"
 ).unwrap()
 });
-static SOURCE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-    r"(?i)0x[_0-9a-f]+|0b[_01]+|0o[_0-7]+|(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9_]+)e[+-]?[0-9_]+|[0-9_]+(?:[.,' \x{a0}\x{202f}][0-9_]+)*|\.[0-9]+"
-).unwrap()
+/// A number as people write it, at the start of a text: in the forms the calculator reads, with an
+/// exponent, below one (0,125 or .125: the digits after the mark are a fraction and no number of
+/// their own) and as plain digits.
+static BASED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:0[xX](?:_?[0-9a-fA-F])+|0[bB](?:_?[01])+|0[oO](?:_?[0-7])+)").unwrap()
 });
+static EXPONENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[0-9](?:_?[0-9])*(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*)[eE][+-]?[0-9](?:_?[0-9])*").unwrap()
+});
+static FRACTION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:0(?:_?0)*[.,]|\.)[0-9](?:_?[0-9])*").unwrap());
+static DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9](?:_?[0-9])*").unwrap());
+static BELOW_ONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^0(?:_?0)*[.,][0-9]").unwrap());
+/// What stands between groups of digits.
+const MARKS: [char; 6] = ['.', ',', '\'', ' ', '\u{a0}', '\u{202f}'];
+/// The numbers kept of each kind of source.
+const MOST_KNOWN: usize = 4000;
+/// A longer run of digits and marks is read one number at a time.
+const LONGEST: usize = 64;
 
 fn integer(n: i32) -> Number {
     Number::from_integer(n.into())
@@ -70,7 +84,10 @@ fn literal(token: &str) -> Math<(Number, usize)> {
         (s.as_str(), 0)
     };
     let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    if whole.starts_with('0') && whole.len() > 1 {
+    if whole.starts_with('0')
+        && whole.len() > 1
+        && !(whole.trim_matches('0').is_empty() && mantissa.contains('.'))
+    {
         return Err(SYNTAX);
     }
     let raw = format!("{whole}{frac}");
@@ -408,68 +425,212 @@ fn grouped(raw: &str) -> String {
     out
 }
 
+/// Digits in groups, as one number or several. After a comma or a space, 0.125 begins a number of
+/// its own. Only 000 can be a group of thousands there.
+fn grouped_digits(text: &str) -> usize {
+    let mut end = 0;
+    let mut rest = text;
+    while let Some(digits) = DIGITS.find(rest) {
+        end = text.len() - rest.len() + digits.end();
+        rest = &text[end..];
+        let Some(mark) = rest.chars().next().filter(|c| MARKS.contains(c)) else {
+            break;
+        };
+        rest = &rest[mark.len_utf8()..];
+        let thousands = rest.starts_with("000.") || rest.starts_with("000,");
+        if mark != '.' && !thousands && BELOW_ONE.is_match(rest) {
+            break;
+        }
+    }
+    end
+}
+
+/// Three significant digits or more need a source, and more than 40 never have one.
+fn keep(number: &str, out: &mut Vec<Number>) {
+    let number = number.trim_start_matches('0');
+    if number.len() <= 2 * LONGEST
+        && let Ok((value, 3..=40)) = literal(if number.is_empty() { "0" } else { number })
+        && size(&value) <= 4000
+    {
+        out.push(value);
+    }
+}
+
+/// Every number a reader could take from digits in groups: each part, and the whole.
+fn readings(token: &str, out: &mut Vec<Number>) {
+    let runs = |text: &str, out: &mut Vec<Number>| {
+        text.split(|c: char| !c.is_ascii_digit())
+            .filter(|run| run.trim_start_matches('0').len() <= 40)
+            .for_each(|run| keep(run, out));
+    };
+    runs(token, out);
+    let plain = token.replace('_', "");
+    if plain != token {
+        runs(&plain, out);
+    }
+    if token.chars().count() > LONGEST {
+        return;
+    }
+    let parts: Vec<_> = plain.split(MARKS).collect();
+    let marks: Vec<_> = plain.chars().filter(|c| MARKS.contains(c)).collect();
+    let (Some(&last), [head @ .., tail]) = (marks.last(), &parts[..]) else {
+        return;
+    };
+    let same = |marks: &[char]| marks.windows(2).all(|pair| pair[0] == pair[1]);
+    let threes = |parts: &[&str]| parts.iter().all(|part| part.len() == 3);
+    if same(&marks) && threes(&parts[1..]) {
+        keep(&parts.concat(), out);
+    }
+    let before = &marks[..marks.len() - 1];
+    if matches!(last, '.' | ',')
+        && (head.len() == 1 || same(before) && before[0] != last && threes(&head[1..]))
+    {
+        keep(&format!("{}.{tail}", head.concat()), out);
+    }
+}
+
+/// The numbers in a text, in every way they could be meant.
+fn numbers_in(text: &str) -> Vec<Number> {
+    let mut out = vec![];
+    let mut at = 0;
+    let mut after_digit = false;
+    while let Some(next) = text[at..].find(|c: char| c.is_ascii_digit() || c == '.') {
+        after_digit &= next == 0;
+        at += next;
+        let rest = &text[at..];
+        let token = |pattern: &Regex| pattern.find(rest).map(|found| found.as_str());
+        let read = if let Some(token) = token(&BASED).or_else(|| token(&EXPONENT)) {
+            let power = token.to_ascii_lowercase().replace('_', "");
+            let power = power.split_once('e').filter(|_| !BASED.is_match(token));
+            let near = |power: &str| power.parse::<i32>().is_ok_and(|n| n.abs() <= 1000);
+            if token.len() <= LONGEST && power.is_none_or(|(_, power)| near(power)) {
+                keep_exact(token, &mut out);
+            }
+            token.len()
+        } else if let Some(token) = token(&FRACTION).filter(|_| !after_digit) {
+            if token.len() <= LONGEST {
+                let digits = token.rsplit(['.', ',']).next().unwrap_or_default();
+                keep(&format!(".{digits}"), &mut out);
+            }
+            token.len()
+        } else {
+            let end = grouped_digits(rest);
+            readings(&rest[..end], &mut out);
+            end
+        };
+        // A lone point is no number.
+        at += read.max(1);
+        after_digit = read > 0;
+    }
+    out
+}
+/// A number in a form of its own, whose zeros in front mean something.
+fn keep_exact(token: &str, out: &mut Vec<Number>) {
+    let based = BASED.is_match(token);
+    if based {
+        if let Ok((value, 3..=40)) = literal(token) {
+            out.push(value);
+        }
+    } else {
+        keep(token, out);
+    }
+}
+
+/// Numbers up to the most that are kept. A full one takes no more, or drops its oldest.
 #[derive(Default)]
+struct Known {
+    all: HashSet<Number>,
+    newest: std::collections::VecDeque<Number>,
+    unread: Vec<String>,
+    drops: bool,
+}
+impl Known {
+    fn read(&mut self) {
+        for text in self.unread.drain(..) {
+            for number in numbers_in(&text) {
+                if self.all.contains(&number) {
+                    continue;
+                }
+                if self.all.len() >= MOST_KNOWN {
+                    let oldest = self.newest.pop_front().filter(|_| self.drops);
+                    let Some(oldest) = oldest else { break };
+                    self.all.remove(&oldest);
+                }
+                self.newest.push_back(number.clone());
+                self.all.insert(number);
+            }
+        }
+    }
+}
+
+/// The numbers that somebody gave the model, so that a sum on invented ones is noticed. The user's
+/// are apart from those of the chat before and of what tools returned.
 pub struct Sources {
-    known: HashSet<Number>,
+    words: Known,
+    before: Known,
+    results: Known,
     nudged: HashSet<String>,
-    pending: Vec<String>,
     staged: Vec<String>,
     current_nudges: HashSet<String>,
 }
 
-impl Sources {
-    pub fn add(&mut self, text: &str) {
-        if !text.is_empty() && self.known.len() < 4000 {
-            self.pending.push(text.into());
+impl Default for Sources {
+    fn default() -> Self {
+        Self {
+            words: Known::default(),
+            before: Known::default(),
+            results: Known {
+                drops: true,
+                ..Known::default()
+            },
+            nudged: HashSet::new(),
+            staged: vec![],
+            current_nudges: HashSet::new(),
         }
     }
+}
+
+impl Sources {
+    /// The user's own words, or text that came with them.
+    pub fn add(&mut self, text: &str) {
+        self.words.unread.push(text.into());
+    }
+    /// A text of the chat before this request, the newest first.
+    pub fn earlier(&mut self, text: &str) {
+        self.before.unread.push(text.into());
+    }
+    /// A text the model has read in this request.
+    pub fn found(&mut self, text: &str) {
+        self.results.unread.push(text.into());
+    }
+    /// A result the model reads next. A call it wrote before cannot have used its numbers.
     pub fn stage(&mut self, text: &str) {
-        if self.known.len() < 4000 && !text.is_empty() {
-            self.staged.push(text.into());
-        }
+        self.staged.push(text.into());
     }
     pub fn next_message(&mut self) {
-        self.pending.append(&mut self.staged);
+        self.results.unread.append(&mut self.staged);
         self.nudged.extend(self.current_nudges.drain());
     }
-    fn take(&mut self) {
-        for source in self.pending.drain(..) {
-            for token in SOURCE.find_iter(&source) {
-                let s = token.as_str();
-                if s.len() > 64 {
-                    continue;
-                }
-                let mut candidates = vec![s.to_owned()];
-                let groups: Vec<_> = s
-                    .split([',', '.', '\'', ' ', '\u{a0}', '\u{202f}'])
-                    .collect();
-                if groups.len() > 1 && !matches!(groups[0], "" | "0") {
-                    candidates.extend(groups.iter().map(|s| s.to_string()));
-                    if groups[1..].iter().all(|s| s.len() == 3) {
-                        candidates.push(groups.concat());
-                    }
-                    let (last, whole) = groups.split_last().unwrap();
-                    candidates.push(format!("{}.{last}", whole.concat()));
-                }
-                for candidate in candidates {
-                    if let Ok((value, 3..=40)) = literal(&candidate)
-                        && size(&value) <= 4000
-                    {
-                        self.known.insert(value);
-                        if self.known.len() >= 4000 {
-                            return;
-                        }
-                    }
-                }
-            }
-        }
+    fn given(&self, number: &Number) -> bool {
+        [&self.words, &self.before, &self.results]
+            .iter()
+            .any(|known| known.all.contains(number))
     }
-    pub fn calculate(&mut self, s: &str) -> Result<Value> {
+    /// The answer to the call of `calculate` with these arguments, for a request without a folder.
+    pub fn answer(&mut self, args: &Value) -> Value {
+        crate::args::validate("calculate", args, false)
+            .and_then(|()| self.calculate(args["expression"].as_str().unwrap_or_default()))
+            .unwrap_or_else(Error::value)
+    }
+    pub(crate) fn calculate(&mut self, s: &str) -> Result<Value> {
         let expr = s.trim();
         let (raw, numbers) = evaluate(expr).map_err(Error::invalid)?;
-        self.take();
-        let key: String = expr.split_whitespace().collect();
-        if numbers.iter().any(|n| !self.known.contains(n)) && !self.nudged.contains(&key) {
+        self.words.read();
+        self.before.read();
+        self.results.read();
+        // The same numbers in the same order with the same answer, however it was written.
+        let key = format!("{raw} {numbers:?}");
+        if numbers.iter().any(|n| !self.given(n)) && !self.nudged.contains(&key) {
             self.current_nudges.insert(key);
             return Err(Error::new(
                 "blocked",
@@ -522,6 +683,41 @@ mod tests {
             assert!(evaluate(input).is_err(), "{input}");
         }
     }
+    /// The server works out the same.
+    #[test]
+    fn every_shared_sum_has_its_answer() {
+        let cases = include_str!("../../../contracts/cases/sums.json");
+        let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
+        let mut wrong = vec![];
+        for case in cases {
+            let expression = case["expression"].as_str().unwrap();
+            let got = evaluate(expression.trim()).ok().map(|(answer, _)| answer);
+            if json!(got) != case["answer"] {
+                wrong.push(format!("{expression:.60}: {} not {got:?}", case["answer"]));
+            }
+        }
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+    #[test]
+    fn every_shared_text_gives_its_numbers() {
+        let cases = include_str!("../../../contracts/cases/numbers.json");
+        let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
+        let mut wrong = vec![];
+        for case in cases {
+            let text = case["text"].as_str().unwrap();
+            for (key, given) in [("gives", true), ("not", false)] {
+                for number in case[key].as_array().unwrap() {
+                    let mut sources = Sources::default();
+                    sources.add(text);
+                    let sum = format!("{} + 1", number.as_str().unwrap());
+                    if sources.calculate(&sum).is_ok() != given {
+                        wrong.push(format!("{text:.60?}: {key} {number}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
     #[test]
     fn a_source_or_one_nudge() {
         let mut s = Sources::default();
@@ -530,6 +726,8 @@ mod tests {
         assert!(s.calculate("98765 + 1").is_err());
         assert!(s.calculate("98765+1").is_err());
         s.next_message();
-        assert_eq!(s.calculate("98765+1").unwrap()["answer"], "98,766");
+        // However it is written now, it is the same sum. Another one is not.
+        assert_eq!(s.calculate("(98765+1)").unwrap()["answer"], "98,766");
+        assert!(s.calculate("98764+2").is_err());
     }
 }

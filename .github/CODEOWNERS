@@ -69,6 +69,8 @@
 /packages/jarvis-host/src/jarvis_host/wakeclips.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/privacy.py             @Nectura
 /packages/jarvis-host/src/jarvis_host/hostprogram.py         @Nectura
+/packages/jarvis-host/src/jarvis_host/programbuilds.py       @Nectura
+/packages/jarvis-host/src/jarvis_host/update.py              @Nectura
 /packages/jarvis-host/src/jarvis_host/childlog.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/stratalog.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/toolprogram.py         @Nectura
@@ -81,4 +83,6 @@
 /.github/workflows/native-client.yml           @Nectura
 /.github/workflows/web-client.yml              @Nectura
 /.github/workflows/host-programs.yml           @Nectura
+/.github/workflows/publish-host-programs.yml   @Nectura
+/tools/pack_host_programs.py                   @Nectura
 /.github/workflows/rust-advisories.yml         @Nectura

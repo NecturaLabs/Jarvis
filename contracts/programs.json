@@ -1,0 +1,35 @@
+{
+  "programs": [
+    "jarvis-engine",
+    "jarvis-tools",
+    "jarvis-web"
+  ],
+  "sources": [
+    "host-rs/Cargo.lock",
+    "host-rs/Cargo.toml",
+    "host-rs/engine",
+    "host-rs/program",
+    "host-rs/system",
+    "host-rs/tools",
+    "host-rs/tools-media",
+    "host-rs/tools-spotify",
+    "host-rs/tools-web",
+    "host-rs/web",
+    "cli-rs/Cargo.toml",
+    "cli-rs/contracts",
+    "cli-rs/engine",
+    "cli-rs/local",
+    "cli-rs/log",
+    "cli-rs/process",
+    "cli-rs/secrets",
+    "contracts"
+  ],
+  "left_out": [
+    "README.md",
+    "cases",
+    "dist",
+    "examples",
+    "target",
+    "tests"
+  ]
+}

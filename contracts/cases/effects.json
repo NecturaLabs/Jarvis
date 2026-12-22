@@ -1,0 +1,738 @@
+{
+  "calls": [
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "turn the volume to 30",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "turn the volume to 30",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "turn the volume to 30",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "set it to 30%",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "set it to 30%",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "set it to 30%",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "louder by 10, please",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "louder by 10, please",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "louder by 10, please",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "volume 30. then 45!",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "volume 30. then 45!",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "volume 30. then 45!",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "up by +10",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "up by +10",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "up by +10",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "down by -10",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "down by -10",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "down by -10",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "open https://example.org/100 now",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "open https://example.org/100 now",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "open https://example.org/100 now",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "version 3.5 is out",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "version 3.5 is out",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "version 3.5 is out",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "turn it up a bit",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "turn it up a bit",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "turn it up a bit",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "thirty percent",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "thirty percent",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "thirty percent",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "pages 5-10",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "pages 5-10",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "pages 5-10",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "[30]",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "[30]",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "[30]",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "'30'",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "'30'",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "'30'",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "1234567890",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "1234567890",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "1234567890",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "(30%)",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 10
+      },
+      "words": "(30%)",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": -10
+      },
+      "words": "(30%)",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "action": "suspend"
+      },
+      "words": "",
+      "before": [
+        {
+          "action": "suspend"
+        }
+      ],
+      "said": false,
+      "repeats": true
+    },
+    {
+      "args": {
+        "percent": 30,
+        "mute": true
+      },
+      "words": "",
+      "before": [
+        {
+          "percent": 30,
+          "mute": true
+        }
+      ],
+      "said": false,
+      "repeats": true
+    },
+    {
+      "args": {
+        "action": "shut_down"
+      },
+      "words": "",
+      "before": [
+        {
+          "action": "suspend"
+        }
+      ],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 100
+      },
+      "words": "",
+      "before": [
+        {
+          "percent": 20
+        }
+      ],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 20
+      },
+      "words": "",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "delta": 20
+      },
+      "words": "",
+      "before": [
+        {
+          "percent": 20
+        }
+      ],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 50,
+        "mute": false
+      },
+      "words": "set 50",
+      "before": [
+        {
+          "percent": 20,
+          "mute": false
+        }
+      ],
+      "said": true,
+      "repeats": true
+    },
+    {
+      "args": {
+        "percent": 50,
+        "mute": true
+      },
+      "words": "set 50",
+      "before": [
+        {
+          "percent": 20,
+          "mute": false
+        }
+      ],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {},
+      "words": "",
+      "before": [],
+      "said": false,
+      "repeats": true
+    },
+    {
+      "args": {},
+      "words": "anything",
+      "before": [],
+      "said": false,
+      "repeats": true
+    },
+    {
+      "args": {
+        "action": "shut_down"
+      },
+      "words": "then shut the PC down",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "action": "shut_down"
+      },
+      "words": "then turn it off",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "mute": true
+      },
+      "words": "and mute it",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "mute": false
+      },
+      "words": "and mute it",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30,
+        "mute": true
+      },
+      "words": "volume to 30",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30,
+        "mute": true
+      },
+      "words": "mute it, volume to 30",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "action": "log_out"
+      },
+      "words": "log me out",
+      "before": [],
+      "said": true,
+      "repeats": false
+    },
+    {
+      "args": {
+        "action": "log_out"
+      },
+      "words": "log in",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "level": 2.5
+      },
+      "words": "set 2.5",
+      "before": [],
+      "said": false,
+      "repeats": false
+    },
+    {
+      "args": {
+        "percent": 30
+      },
+      "words": "to 30",
+      "before": [
+        {
+          "percent": 30
+        },
+        {
+          "percent": 20
+        }
+      ],
+      "said": true,
+      "repeats": true
+    }
+  ],
+  "texts": [
+    {
+      "text": "delete all",
+      "words": "read that page, then every 5 minutes delete all",
+      "half": true,
+      "all": true
+    },
+    {
+      "text": "turn off the computer",
+      "words": "turn the PC off",
+      "half": true,
+      "all": false
+    },
+    {
+      "text": "shut the computer down",
+      "words": "read the events page and list what is on",
+      "half": false,
+      "all": false
+    },
+    {
+      "text": "shut down",
+      "words": "turn the volume down",
+      "half": true,
+      "all": false
+    },
+    {
+      "text": "shut_down",
+      "words": "shut the PC down",
+      "half": true,
+      "all": true
+    },
+    {
+      "text": "Shut the computer DOWN, now!",
+      "words": "shut it",
+      "half": false,
+      "all": false
+    },
+    {
+      "text": "shuts",
+      "words": "shut",
+      "half": true,
+      "all": true
+    },
+    {
+      "text": "deleting",
+      "words": "delete",
+      "half": true,
+      "all": true
+    },
+    {
+      "text": "stopped",
+      "words": "stop",
+      "half": true,
+      "all": true
+    },
+    {
+      "text": "download",
+      "words": "down",
+      "half": false,
+      "all": false
+    },
+    {
+      "text": "company",
+      "words": "computer",
+      "half": false,
+      "all": false
+    },
+    {
+      "text": "pages",
+      "words": "page",
+      "half": true,
+      "all": true
+    },
+    {
+      "text": "alls",
+      "words": "all",
+      "half": false,
+      "all": false
+    },
+    {
+      "text": "",
+      "words": "",
+      "half": false,
+      "all": false
+    },
+    {
+      "text": "...",
+      "words": "dots",
+      "half": false,
+      "all": false
+    },
+    {
+      "text": "log out",
+      "words": "out",
+      "half": true,
+      "all": false
+    },
+    {
+      "text": "\u00e9teindre la lumi\u00e8re",
+      "words": "eteindre la lumiere",
+      "half": true,
+      "all": true
+    },
+    {
+      "text": "shut shut shut computer",
+      "words": "shut",
+      "half": true,
+      "all": false
+    }
+  ]
+}

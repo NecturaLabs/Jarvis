@@ -69,6 +69,9 @@ impl Log {
         if finish["outcome"] == "failed" {
             event = event.error(if code.is_empty() { "other" } else { code });
         }
+        if let Some(turns) = finish["forgotten"]["turns"].as_array() {
+            event = event.count("forgotten", turns.len() as u64);
+        }
         let request = std::mem::take(&mut *self.now());
         event
             .took(since(request.began))
@@ -122,6 +125,13 @@ impl Log {
             }
         }
         event.write();
+    }
+
+    /// The engine applied a rule of its own, such as leaving out a line about the work.
+    pub fn step(&self, what: &str) {
+        self.line(Level::Info, "agent.noted", "The agent noted a step")
+            .code("what", what)
+            .write();
     }
 
     /// The user took so long to say yes or no.

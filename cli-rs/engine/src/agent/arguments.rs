@@ -45,7 +45,7 @@ pub(super) fn validate(schemas: &[Value], name: &str, args: &mut Value) -> bool 
 /// Says which argument was wrong, so the next call can correct it. Never repeats a value.
 pub(super) fn invalid_reason(schemas: &[Value], name: &str, args: &Value) -> Option<String> {
     let Some(schema) = schemas.iter().find(|s| s["function"]["name"] == name) else {
-        return Some("No such tool is available now.".into());
+        return Some(TEXTS.at("request").at("no_such_tool").words().into());
     };
     let Some(map) = args.as_object() else {
         return Some("The arguments were not a complete JSON object. Send the call again.".into());

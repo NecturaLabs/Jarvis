@@ -1,0 +1,408 @@
+[
+  {
+    "name": "a program said to be open goes back until something looked",
+    "request": "Open the map",
+    "tools": [
+      "open_app"
+    ],
+    "model": [
+      "The map is already open on workspace 1.",
+      {
+        "call": "open_app",
+        "args": {
+          "target": "map"
+        }
+      },
+      "The map is on the screen."
+    ],
+    "results": [
+      {
+        "text": "Opened."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "open_app"
+      ],
+      "answer": "The map is on the screen."
+    }
+  },
+  {
+    "name": "said again it stands",
+    "request": "Is the map open?",
+    "tools": [
+      "open_app"
+    ],
+    "model": [
+      "The map is already open on workspace 1.",
+      "The map is already open on workspace 1."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "The map is already open on workspace 1.",
+      "tells": [
+        "your reply says whether a program is open or running, but nothing in this request looked"
+      ]
+    }
+  },
+  {
+    "name": "after a look it stands",
+    "request": "Is the map open?",
+    "tools": [
+      "open_app",
+      "about"
+    ],
+    "model": [
+      {
+        "call": "about",
+        "args": {
+          "target": "map"
+        }
+      },
+      "The map is already open on workspace 1."
+    ],
+    "results": [
+      {
+        "text": "Open on workspace 1."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "about"
+      ],
+      "answer": "The map is already open on workspace 1.",
+      "untold": [
+        "your reply says whether a program is open or running, but nothing in this request looked"
+      ]
+    }
+  },
+  {
+    "name": "where no program can be opened it stands",
+    "request": "Is the map open?",
+    "tools": [
+      "about"
+    ],
+    "model": [
+      "The map is already open on workspace 1."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "The map is already open on workspace 1."
+    }
+  },
+  {
+    "name": "someone heard in PC audio gets no second try",
+    "request": "Is the map open?",
+    "tools": [
+      "open_app"
+    ],
+    "model": [
+      "The map is already open on workspace 1."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "The map is already open on workspace 1."
+    },
+    "from": "pc_audio",
+    "granted": false
+  },
+  {
+    "name": "what nothing looked at is not said",
+    "request": "Open the map",
+    "tools": [
+      "open_app"
+    ],
+    "model": [
+      "The map is already open on workspace 1. You can see it there.",
+      {
+        "call": "open_app",
+        "args": {
+          "target": "map"
+        }
+      },
+      "The map is on the screen."
+    ],
+    "results": [
+      {
+        "text": "Opened."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "open_app"
+      ],
+      "answer": "The map is on the screen.",
+      "said": [
+        "The map is on the screen."
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "nor when it comes in a call",
+    "request": "Open the map",
+    "tools": [
+      "open_app",
+      "no_action"
+    ],
+    "model": [
+      {
+        "call": "no_action",
+        "args": {
+          "reply": "The map is already open on workspace 1."
+        }
+      },
+      {
+        "call": "open_app",
+        "args": {
+          "target": "map"
+        }
+      },
+      "The map is on the screen."
+    ],
+    "results": [
+      {
+        "text": "Opened."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "open_app"
+      ],
+      "answer": "The map is on the screen.",
+      "said": [
+        "The map is on the screen."
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "what was meant is asked only after a try",
+    "request": "Open the mat",
+    "tools": [
+      "open_app"
+    ],
+    "model": [
+      "Did you mean the map?",
+      {
+        "call": "open_app",
+        "args": {
+          "target": "map"
+        }
+      },
+      "The map is on the screen."
+    ],
+    "results": [
+      {
+        "text": "Opened."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "open_app"
+      ],
+      "answer": "The map is on the screen."
+    },
+    "hears": true
+  },
+  {
+    "name": "asked again it stands",
+    "request": "Open the mat",
+    "tools": [
+      "open_app"
+    ],
+    "model": [
+      "Did you mean the map?",
+      "Did you mean the map?"
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "Did you mean the map?",
+      "tells": [
+        "without doing anything. Their words may be misheard"
+      ]
+    },
+    "hears": true
+  },
+  {
+    "name": "a question after a try stands",
+    "request": "Open the mat",
+    "tools": [
+      "open_app"
+    ],
+    "model": [
+      {
+        "call": "open_app",
+        "args": {
+          "target": "mat"
+        }
+      },
+      "Did you mean the map?"
+    ],
+    "results": [
+      {
+        "text": "No such program.",
+        "ok": false,
+        "started": false
+      }
+    ],
+    "expect": {
+      "ran": [
+        "open_app"
+      ],
+      "answer": "Did you mean the map?",
+      "untold": [
+        "without doing anything. Their words may be misheard"
+      ]
+    },
+    "hears": true
+  },
+  {
+    "name": "words that were written are not misheard",
+    "request": "Open the mat",
+    "tools": [
+      "open_app"
+    ],
+    "model": [
+      "Did you mean the map?"
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "Did you mean the map?"
+    }
+  },
+  {
+    "name": "a time that nothing told is looked up",
+    "request": "What time is it?",
+    "tools": [
+      "time_now"
+    ],
+    "model": [
+      "It is 14:05.",
+      {
+        "call": "time_now",
+        "args": {
+          "target": "here"
+        }
+      },
+      "It is 15:10."
+    ],
+    "results": [
+      {
+        "text": "15:10"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "time_now"
+      ],
+      "answer": "It is 15:10."
+    }
+  },
+  {
+    "name": "a time in a call is looked up and not said",
+    "request": "What time is it?",
+    "tools": [
+      "time_now",
+      "no_action"
+    ],
+    "model": [
+      {
+        "call": "no_action",
+        "args": {
+          "reply": "It is 14:05."
+        }
+      },
+      {
+        "call": "time_now",
+        "args": {
+          "target": "here"
+        }
+      },
+      "It is 15:10."
+    ],
+    "results": [
+      {
+        "text": "15:10"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "time_now"
+      ],
+      "answer": "It is 15:10.",
+      "said": [
+        "It is 15:10."
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "nor does someone heard there make it look up a time",
+    "request": "What time is it?",
+    "tools": [
+      "time_now"
+    ],
+    "model": [
+      "It is 14:05."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "It is 14:05."
+    },
+    "from": "pc_audio",
+    "granted": false
+  },
+  {
+    "name": "not even in a call",
+    "request": "What time is it?",
+    "tools": [
+      "time_now",
+      "no_action"
+    ],
+    "model": [
+      {
+        "call": "no_action",
+        "args": {
+          "reply": "It is 14:05."
+        }
+      }
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "It is 14:05."
+    },
+    "speaks": true,
+    "from": "pc_audio",
+    "granted": false
+  },
+  {
+    "name": "a time the user wrote is no guess",
+    "request": "Is 14:05 before three?",
+    "tools": [
+      "time_now",
+      "no_action"
+    ],
+    "model": [
+      {
+        "call": "no_action",
+        "args": {
+          "reply": "14:05 is before three."
+        }
+      }
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "14:05 is before three."
+    },
+    "speaks": true
+  }
+]

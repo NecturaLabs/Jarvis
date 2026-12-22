@@ -8,6 +8,7 @@ use crate::{
     openers::{is_offer, may_lead, without_lead},
     sentences,
 };
+use std::borrow::Cow;
 
 /// Characters said of an answer that is not whole yet.
 const MOST: usize = 4000;
@@ -22,6 +23,8 @@ pub(super) struct Speech {
     /// What was said of this answer before its connection was lost.
     #[serde(skip)]
     lost: String,
+    /// A sound plays that words between two calls would interrupt, so only a whole answer is said.
+    whole: bool,
     #[serde(skip)]
     answer: Answer,
 }
@@ -60,6 +63,7 @@ pub(super) struct Checks<'a> {
     pub(super) earlier: &'a str,
     /// The conversation, while a time or temperature could still be a guess.
     pub(super) guesses: Option<&'a Value>,
+    pub(super) unlooked: Unlooked,
     /// An answer may come as a `no_action` call.
     pub(super) replies: bool,
 }
@@ -68,11 +72,11 @@ impl Speech {
     /// Another message of the model begins. Where it goes on with a cut answer, so does speech.
     /// With `again`, the connection was lost and the same message comes once more.
     pub(super) fn begin(&mut self, goes_on: bool, again: bool) {
-        if !again {
-            self.lost.clear();
-        } else if !self.spoken.is_empty() {
-            self.lost.clone_from(&self.spoken);
-        }
+        self.lost = if again {
+            self.so_far().into_owned()
+        } else {
+            String::new()
+        };
         if !goes_on {
             self.set_aside();
         }
@@ -89,6 +93,21 @@ impl Speech {
     }
     /// The user added words, so what was said before them may be said again.
     pub(super) fn steered(&mut self) {
+        *self = Self {
+            whole: self.whole,
+            ..Self::default()
+        };
+    }
+    /// A sound plays from here on.
+    pub(super) fn sounds(&mut self) {
+        self.whole = true;
+    }
+    /// The user wants no answer. What was said and not heard yet goes, but not a sound.
+    pub(super) fn quiet(&mut self, ui: &mut dyn Interaction) {
+        if !self.whole {
+            ui.emit(json!({"type":"hush"}));
+        }
+        ui.emit(json!({"type":"quiet"}));
         *self = Self::default();
     }
     /// What another process said since the checkpoint.
@@ -98,16 +117,26 @@ impl Speech {
         }
     }
     /// What was said of the answer that was never finished.
-    pub(super) fn so_far(&self) -> &str {
-        if self.spoken.len() < self.lost.len() {
-            &self.lost
+    pub(super) fn so_far(&self) -> Cow<'_, str> {
+        if self.spoken.starts_with(&self.lost) {
+            Cow::from(&self.spoken)
+        } else if self.lost.starts_with(&self.spoken) {
+            Cow::from(&self.lost)
         } else {
-            &self.spoken
+            Cow::from(format!("{} {}", self.lost.trim_end(), self.spoken))
         }
+    }
+    /// The user stopped the finished answer where only this much of it was heard.
+    pub(super) fn stopped_at(&mut self, heard: &str) {
+        self.lost.clear();
+        self.spoken = heard.trim().to_owned();
     }
 
     /// Take in a part of the message and say what is ready.
     pub(super) fn add(&mut self, delta: &Value, checks: &Checks<'_>, ui: &mut dyn Interaction) {
+        if self.whole {
+            return;
+        }
         let answer = &mut self.answer;
         let mut part = delta["content"].as_str().unwrap_or_default();
         if answer.source == Source::Reply {
@@ -199,13 +228,14 @@ impl Speech {
             self.answer.begun = true;
             ui.emit(json!({"type":"answering"}));
         }
+        let limit = MOST + checks.earlier.chars().count();
+        // Each look reads all of it, so there are no more of them past the limit.
+        self.answer.waits =
+            words.chars().count() > limit || self.answer.text.chars().count() > 4 * MOST;
         if self.spoken.is_empty() && may_lead(&words) {
             return;
         }
         let words = without_lead(&words);
-        let limit = MOST + checks.earlier.chars().count();
-        // Each look reads all of it, so there are no more of them past the limit.
-        self.answer.waits = words.chars().count() > limit;
         if !self.place(&words) {
             return;
         }
@@ -224,7 +254,10 @@ impl Speech {
             if so_far.chars().count() > limit
                 || !checks.guard.speakable(so_far)
                 || is_offer(piece)
-                || checks.guesses.is_some_and(|asked| guessed(piece, asked))
+                || checks
+                    .guesses
+                    .is_some_and(|asked| guessed(piece, asked).is_some())
+                || checks.unlooked.note(piece).is_some()
             {
                 self.answer.waits = true;
                 return;

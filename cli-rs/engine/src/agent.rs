@@ -19,8 +19,8 @@ mod title;
 mod window;
 
 use crate::{
-    Abilities, Call, Conversation, Given, Host, Interaction, ModelError, Original, SearchLimits,
-    Steer, Submission, asks, claims, clean,
+    Abilities, Call, Conversation, Given, Host, Interaction, ModelError, Origin, Original,
+    SearchLimits, Steer, Submission, asks, claims, clean,
     conversation::{self, digest, id},
     inert, redacted, test_summary, tools,
 };
@@ -34,20 +34,25 @@ use std::{
 };
 
 use arguments::{invalid_reason, validate};
-pub use begin::Asked;
 use begin::Begin;
+pub use begin::{Asked, Ran};
 pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
+use jarvis_contracts::TEXTS;
+pub use notes::named;
+pub use notes::overheard;
 pub use receipts::display_outcome;
-use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
+use receipts::{
+    denial, local_receipt, masked, public_receipt, steered_first, tool_event, tool_receipt,
+};
 use replies::{
-    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, Writing, explicit_answer, guessed, joined,
-    looped_at, measured_completion, part_of_reply, picture_message, second_try, typed_call,
+    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, Unlooked, Writing, explicit_answer, guessed,
+    joined, looped_at, measured_completion, part_of_reply, picture_message, second_try, typed_call,
 };
 use speech::Speech;
 use state::Turn;
-use steps::{Answered, Limits};
+use steps::{Answered, Limits, More, Silence};
 use summary::{cut, has_calls};
 use window::Window;
 
@@ -84,7 +89,8 @@ struct Progress {
     #[serde(skip)]
     given: usize,
     /// What the user added while it ran.
-    steers: Vec<String>,
+    #[serde(deserialize_with = "crate::host::steers")]
+    steers: Vec<Steer>,
     asked: bool, // the model was called for it
     #[serde(skip)]
     recorded: bool, // `record` was reached, whether or not saving worked
@@ -108,6 +114,10 @@ struct Progress {
     interrupted: bool,
     /// The action in progress. Its result is unknown if the process ends now.
     running: Option<String>,
+    #[serde(default)]
+    more: More,
+    #[serde(default)]
+    silence: Silence,
 }
 const WORK_BEGINS: usize = 2;
 /// One chat and the request in it.
@@ -136,6 +146,8 @@ pub struct Runtime<H> {
     pub selected: Option<String>,
     /// When this process took the request up.
     started: Instant,
+    /// When the last answer of the model was asked for.
+    step_began: Instant,
     /// Part of an answer is on the screen.
     drafted: bool,
     /// Words that the last process was sent and its checkpoint does not hold.
@@ -166,6 +178,7 @@ impl<H: Host> Runtime<H> {
             context: 49152,
             selected: None,
             started: Instant::now(),
+            step_began: Instant::now(),
             before: Duration::ZERO,
             waited: Duration::ZERO,
             drafted: false,
@@ -381,7 +394,9 @@ impl<H: Host> Runtime<H> {
             typed,
             references,
             beside: "",
+            overheard: None,
             submission,
+            ran: None,
         };
         self.turn_with(asked, cancel, ui)
     }
@@ -392,6 +407,7 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         self.begin_turn(asked.typed);
+        self.attached(&asked);
         self.answer(Progress::default(), Begin::New(asked), cancel, ui)
     }
 
@@ -404,8 +420,10 @@ impl<H: Host> Runtime<H> {
     ) -> Result<String> {
         let result = self.generate(&mut progress, begin, cancel, ui);
         self.proof = progress.proof();
+        let stopped = cancel.load(Ordering::Acquire)
+            || result.as_ref().is_err_and(|error| error.is::<Cancelled>());
         if result.is_err()
-            && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire), ui)
+            && let Err(error) = self.keep_unfinished(progress, stopped, ui)
         {
             ui.emit(json!({"type":"notice","text":format!("Could not save the unfinished request. {error}")}));
         }
@@ -419,6 +437,15 @@ impl<H: Host> Runtime<H> {
             }
         }
         result
+    }
+
+    /// What came with the request is a source for sums, but not what was only heard.
+    fn attached(&mut self, asked: &Asked<'_>) {
+        if asked.overheard.is_none() {
+            for text in asked.references {
+                self.host.also_read(text);
+            }
+        }
     }
 
     fn begin_turn(&mut self, typed: &str) {
@@ -464,6 +491,7 @@ impl<H: Host> Runtime<H> {
                     outside: &[],
                     reviewed: false,
                     automatic: self.automatic(),
+                    early: false,
                 },
                 cancel,
                 &mut |q| ui.approve(q),
@@ -505,7 +533,9 @@ impl<H: Host> Runtime<H> {
             typed: text,
             references: &[],
             beside: "",
+            overheard: None,
             submission: Submission::default(),
+            ran: None,
         });
         let reply = self.answer(progress, begin, cancel, ui)?;
         Ok((reply, false))

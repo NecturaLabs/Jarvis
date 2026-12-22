@@ -2,7 +2,7 @@
 use crate::inert;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
 pub fn message_chars(items: &[Value]) -> usize {
@@ -89,6 +89,14 @@ pub struct Conversation {
     pub data: Value,
 }
 
+/// What of a chat went after a silence.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Forgotten {
+    pub all: bool,
+    /// Where the turns that went stood in the chat.
+    pub turns: Vec<usize>,
+}
+
 /// Whether a value that comes back from elsewhere has the type this field of a chat must have.
 pub fn chat_field(key: &str, value: &Value) -> bool {
     match key {
@@ -118,6 +126,60 @@ impl Conversation {
     }
     pub fn active_turns(&self) -> &[Value] {
         &self.turns()[self.summary_upto()..]
+    }
+    /// Forget all of it after a silence longer than `all`, and what text from outside marks after
+    /// one longer than `outside`: turns that read such text or private files, those answered while
+    /// it was in the chat, as they may repeat it, and a summary of them. Zero is never.
+    pub fn forget(
+        &mut self,
+        silent: Duration,
+        all: Duration,
+        outside: Duration,
+    ) -> Option<Forgotten> {
+        let after = |limit: Duration| !limit.is_zero() && silent > limit;
+        let flag = |key: &str| self.data[key] == true;
+        let mut marked = !self.data["summary"].as_str().unwrap_or_default().is_empty()
+            && (flag("summary_outside") || flag("summary_private"));
+        let whole = after(all);
+        if !whole && !after(outside) {
+            return None;
+        }
+        let summary = marked;
+        let kept = self.summary_upto();
+        let mut turns = vec![];
+        for (at, turn) in self.turns().iter().enumerate() {
+            let own = turn["outside"].as_str().is_some_and(|by| !by.is_empty())
+                || turn["private"] == true
+                || turn["pictures"] == true;
+            // An archived one is in no request any more, so it taints nothing but the summary.
+            marked |= own && at >= kept;
+            if whole || own || marked && at >= kept {
+                turns.push(at);
+            }
+        }
+        let had = !self.turns().is_empty() || self.data["summary"] != "";
+        if turns.is_empty() && !summary && !(whole && had) {
+            return None;
+        }
+        let archived = turns.iter().filter(|&&at| at < kept).count();
+        if let Some(rows) = self.data["turns"].as_array_mut() {
+            let mut at = 0;
+            rows.retain(|_| {
+                at += 1;
+                !turns.contains(&(at - 1))
+            });
+        }
+        self.data["summary_upto"] = json!(kept - archived);
+        if whole || summary {
+            self.data["summary"] = json!("");
+            self.data["summary_outside"] = json!(false);
+            self.data["summary_private"] = json!(false);
+        }
+        self.keep_groups(&[]);
+        // A task or a file name can repeat what such text said, and neither keeps where it came from.
+        self.data["plan"] = json!([]);
+        self.data["touched"] = json!([]);
+        Some(Forgotten { all: whole, turns })
     }
     pub fn set_plan(&mut self, entries: Vec<Value>) {
         self.data["plan"] = json!(entries);
@@ -308,6 +370,19 @@ impl Conversation {
         messages.extend(chosen.into_iter().rev().flatten());
         messages
     }
+    /// The tool groups that the last request used, where the program around the engine keeps them.
+    pub fn groups(&self) -> Vec<String> {
+        let groups = self.data["groups"].as_array().into_iter().flatten();
+        groups
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    }
+    /// Remember them for the next request, if the chat came with a list of them.
+    pub fn keep_groups(&mut self, groups: &[String]) {
+        if self.data["groups"].is_array() {
+            self.data["groups"] = json!(groups);
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn append(
         &mut self,
@@ -323,5 +398,121 @@ impl Conversation {
             .as_array_mut()
             .expect("checked conversation")
             .push(turn);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat(turns: &[Value]) -> Conversation {
+        let mut chat = Conversation::new(Path::new("."), "low", 0.);
+        chat.data["turns"] = json!(turns);
+        chat.data["groups"] = json!(["music"]);
+        chat
+    }
+    fn turn(request: &str, outside: &str, private: bool) -> Value {
+        json!({"request":request,"reply":"Yes.","outside":outside,"private":private})
+    }
+    fn left(chat: &Conversation) -> Vec<&str> {
+        let turns = chat.turns().iter();
+        turns
+            .map(|turn| turn["request"].as_str().unwrap())
+            .collect()
+    }
+    fn seconds(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    #[test]
+    fn a_long_silence_ends_the_chat() {
+        let whole = |silent, limit| {
+            let mut chat = chat(&[turn("One", "", false), turn("Two", "", false)]);
+            chat.data["summary"] = json!("Before");
+            chat.data["summary_upto"] = json!(1);
+            chat.data["plan"] = json!([{"content":"Paint","status":"pending"}]);
+            let gone = chat.forget(seconds(silent), seconds(limit), Duration::ZERO);
+            (gone, chat)
+        };
+        let (gone, chat) = whole(901, 900);
+        assert_eq!(
+            gone,
+            Some(Forgotten {
+                all: true,
+                turns: vec![0, 1]
+            })
+        );
+        assert!(chat.messages(usize::MAX).is_empty());
+        assert_eq!(
+            (&chat.data["plan"], &chat.data["groups"]),
+            (&json!([]), &json!([]))
+        );
+        for (silent, limit) in [(900, 900), (90_000, 0)] {
+            let (gone, chat) = whole(silent, limit);
+            assert_eq!(gone, None);
+            assert_eq!(left(&chat), ["One", "Two"]);
+        }
+        let mut empty = super::tests::chat(&[]);
+        assert_eq!(empty.forget(seconds(901), seconds(900), seconds(1)), None);
+    }
+
+    #[test]
+    fn a_shorter_one_ends_what_text_from_outside_marks() {
+        let after = |turns: &[Value], change: &dyn Fn(&mut Value)| {
+            let mut chat = chat(turns);
+            change(&mut chat.data);
+            let gone = chat.forget(seconds(901), Duration::ZERO, seconds(900));
+            (gone.map(|gone| (gone.all, gone.turns)), chat)
+        };
+        let turns = [
+            turn("One", "", false),
+            turn("Two", "web", false),
+            turn("Three", "", false),
+        ];
+        // The third was answered while the page was still in the chat.
+        let (gone, chat) = after(&turns, &|_| ());
+        assert_eq!(gone, Some((false, vec![1, 2])));
+        assert_eq!(left(&chat), ["One"]);
+        // Neither a task nor a file name says where its words come from.
+        let list = |data: &mut Value| {
+            data["plan"] = json!([{"content":"Mail the keys","status":"pending"}]);
+            data["touched"] = json!(["keys.txt"]);
+        };
+        let (_, chat) = after(&turns, &list);
+        assert_eq!(
+            (&chat.data["plan"], &chat.data["touched"]),
+            (&json!([]), &json!([]))
+        );
+        let (gone, chat) = after(&[turn("One", "", false)], &list);
+        assert_eq!(
+            (gone, chat.data["touched"][0].as_str()),
+            (None, Some("keys.txt"))
+        );
+        // A shared picture is text from outside too.
+        let mut seen = turn("Two", "", false);
+        seen["pictures"] = json!(true);
+        let shown = [turn("One", "", false), seen, turn("Three", "", false)];
+        assert_eq!(after(&shown, &|_| ()).0, Some((false, vec![1, 2])));
+        let private = [turn("One", "", true), turn("Two", "", false)];
+        assert_eq!(after(&private, &|_| ()).0, Some((false, vec![0, 1])));
+        let own = [turn("One", "", false)];
+        assert_eq!(after(&own, &|_| ()).0, None);
+        // A summary of such text goes, with all that was answered after it.
+        let (gone, chat) = after(&own, &|data| {
+            data["summary"] = json!("A page said so.");
+            data["summary_outside"] = json!(true);
+        });
+        assert_eq!(gone, Some((false, vec![0])));
+        assert_eq!(chat.data["summary"], "");
+        assert_eq!(chat.data["summary_outside"], false);
+        // What was summarized before stays out of the next request.
+        let (gone, chat) = after(&turns, &|data| {
+            data["summary"] = json!("We talked.");
+            data["summary_upto"] = json!(2);
+        });
+        assert_eq!(gone, Some((false, vec![1])));
+        assert_eq!(left(&chat), ["One", "Three"]);
+        assert_eq!(chat.summary_upto(), 1);
+        assert_eq!(chat.data["summary"], "We talked.");
     }
 }

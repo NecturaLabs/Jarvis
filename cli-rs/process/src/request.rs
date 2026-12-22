@@ -8,8 +8,8 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::{
     Conversation, Submission,
-    agent::{Asked, Runtime, Since, Unreadable, shorten},
-    conversation::chat_field,
+    agent::{Asked, Ran, Runtime, Since, Unreadable, overheard, shorten},
+    conversation::{Forgotten, chat_field},
     given::{Given, OWN},
 };
 use serde_json::{Map, Value, json};
@@ -20,6 +20,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 /// Boundaries of this process never fall away, so the mode that lifts them does not exist here.
@@ -27,18 +28,27 @@ const MODES: [&str; 5] = ["ask", "auto_edit", "plan", "read_only", "yolo"];
 
 pub fn run(start: Start, place: Option<&Place>, link: &Arc<Link>) -> Value {
     match prepare(start, place, link) {
-        Ok((mut rt, ask)) => {
+        Ok((mut rt, ask, forgotten)) => {
             let turns = rt.host.conv.turns().len();
             let private = ask.private;
-            let mut compacted = None;
-            let result = match &ask.compact {
-                Some(focus) => summarize(&mut rt, focus, link).map(|done| {
-                    compacted = Some(done);
+            let mut did = Map::new();
+            if let Some(gone) = forgotten {
+                did.insert("forgotten".into(), json!(gone));
+            }
+            let result = if let Some(focus) = &ask.compact {
+                summarize(&mut rt, focus, link).map(|done| {
+                    did.insert("compacted".into(), json!(done));
                     String::new()
-                }),
-                None => carry_out(&mut rt, ask, link),
+                })
+            } else if ask.prime {
+                read_ahead(&mut rt, link).map(|done| {
+                    did.insert("primed".into(), json!(done));
+                    String::new()
+                })
+            } else {
+                carry_out(&mut rt, ask, link)
             };
-            ended(&rt, result, turns, private, compacted, link)
+            ended(&rt, result, turns, private, did, link)
         }
         Err(error) => {
             let why: String = format!("{error:#}").chars().take(1000).collect();
@@ -50,14 +60,16 @@ pub fn run(start: Start, place: Option<&Place>, link: &Arc<Link>) -> Value {
 /// The request itself, once everything around it is set up.
 struct Ask {
     compact: Option<String>,
-    input: String,
-    typed: String,
-    outside: Vec<String>,
-    beside: String,
+    /// Only the model reads ahead.
+    prime: bool,
+    words: Words,
+    /// Only words heard in the computer's own sound ask for it.
+    overheard: bool,
     pictures: Vec<String>,
     /// Some of it is from the user's own files, commands or conversations.
     private: bool,
     resume: Option<(Value, Since)>,
+    ran: Option<Ran>,
 }
 
 fn name(text: &str, most: usize) -> bool {
@@ -71,7 +83,7 @@ fn prepare(
     mut start: Start,
     place: Option<&Place>,
     link: &Arc<Link>,
-) -> Result<(Runtime<Program>, Ask)> {
+) -> Result<(Runtime<Program>, Ask, Option<Forgotten>)> {
     ensure!(name(&start.request, 64), "Invalid request name");
     ensure!(name(&start.session, 128), "Invalid session name");
     ensure!(MODES.contains(&start.mode.as_str()), "Unknown mode");
@@ -89,20 +101,43 @@ fn prepare(
                 .all(|b| b.is_ascii_lowercase()),
         "Name what text from outside is called"
     );
+    ensure!(
+        start.abilities.person.len() <= 40
+            && start
+                .abilities
+                .person
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b' '),
+        "Name the person in a few plain words"
+    );
     let given = defined(&mut start.tools)?;
     let here = offered(&start.tools, &given, place)?;
-    let conv = conversation(&mut start)?;
-    let compact = start.compact.take();
-    ensure!(
-        compact.is_none()
-            || start.parts.is_empty() && start.pictures.is_empty() && start.resume.is_none(),
-        "A summary comes with no request"
+    let mut conv = conversation(&mut start)?;
+    let forgotten = conv.forget(
+        Duration::from_millis(start.chat.idle_ms),
+        Duration::from_secs(start.limits.forget_after),
+        Duration::from_secs(start.limits.forget_outside_after),
     );
-    let (input, typed, outside, beside) = if compact.is_some() {
+    let compact = start.compact.take();
+    let alone = compact.is_some() || start.prime;
+    let nothing = start.parts.is_empty()
+        && start.pictures.is_empty()
+        && start.resume.is_none()
+        && start.ran.is_none();
+    ensure!(
+        !alone || nothing && !(compact.is_some() && start.prime),
+        "A summary or reading ahead comes with no request"
+    );
+    let only_heard = start.overheard();
+    let mut words = if alone {
         Default::default()
     } else {
         words(&start.parts)?
     };
+    if !only_heard {
+        // In a request of the user's, only their words name what it acts on.
+        words.outside.append(&mut words.granted);
+    }
     let private = |part: &Part| {
         matches!(
             part.origin.as_str(),
@@ -111,27 +146,46 @@ fn prepare(
     };
     let ask = Ask {
         compact,
-        input,
-        typed,
-        outside,
-        beside,
+        prime: start.prime,
+        words,
+        overheard: only_heard,
         pictures: std::mem::take(&mut start.pictures),
         private: start.parts.iter().any(private),
         resume: start.resume.take().map(taken_up),
+        ran: start.ran.take().map(|ran| Ran {
+            name: ran.name,
+            args: ran.args.into(),
+            result: received(ran.result),
+        }),
     };
+    ensure!(
+        ask.ran.as_ref().is_none_or(|ran| ask.resume.is_none()
+            && start.tools.iter().any(|tool| tool.name == ran.name)
+            && given.defined(&ran.name).is_some()),
+        "A call that ran before a new request is one of the defined tools it offers"
+    );
     let abilities = std::mem::take(&mut start.abilities);
     let (mode, effort) = (start.mode.clone(), start.effort.clone());
     let (window, vision, model) = (start.window, start.vision, start.model.clone());
+    let acts_here = here.iter().find(|name| given.acts(name)).cloned();
     let host = Program::new(start, here, conv, place, &abilities, link.clone())?;
     let mut rt = Runtime::new(host, abilities, &mode, &effort);
     rt.given = given;
+    if rt.abilities.speaks
+        && let Some(name) = acts_here
+    {
+        // Nothing here would wait for words that are said while it is approved or checked.
+        bail!(
+            "Tool {name:?} changes something, so it runs on the other side of a request that speaks"
+        );
+    }
     if let Some((name, needs)) = rt.unusable() {
         bail!("Tool {name:?} is offered but needs {needs}");
     }
     rt.context = window;
     rt.vision = vision;
     rt.selected = model;
-    Ok((rt, ask))
+    Ok((rt, ask, forgotten))
 }
 
 fn taken_up(resume: Resume) -> (Value, Since) {
@@ -189,7 +243,7 @@ fn offered(offers: &[Offer], given: &Given, place: Option<&Place>) -> Result<BTr
             "Tool {name:?} cannot run in this process"
         );
         ensure!(
-            place.is_some(),
+            place.is_some() || name == "calculate",
             "Tool {name:?} needs the folder this process was not started with"
         );
         here.insert(name.to_owned());
@@ -197,11 +251,29 @@ fn offered(offers: &[Offer], given: &Given, place: Option<&Place>) -> Result<BTr
     Ok(here)
 }
 
-/// What the model reads, what the user wrote of it, what came from elsewhere, and what the other
-/// side adds in its own words.
-fn words(parts: &[Part]) -> Result<(String, String, Vec<String>, String)> {
-    let (mut input, mut typed, mut outside, mut own) = (vec![], vec![], vec![], vec![]);
+/// The parts of a request, by whose words they are.
+#[derive(Default)]
+struct Words {
+    /// What the model reads.
+    input: String,
+    /// What the user wrote of it.
+    typed: String,
+    /// What came from elsewhere.
+    outside: Vec<String>,
+    /// What was heard in the computer's own sound and may name what the request acts on.
+    granted: Vec<String>,
+    /// What the other side adds in its own words.
+    beside: String,
+}
+fn words(parts: &[Part]) -> Result<Words> {
+    let (mut input, mut typed, mut own) = (vec![], vec![], vec![]);
+    let mut words = Words::default();
     for part in parts {
+        let heard = part.origin == "pc_audio";
+        ensure!(
+            heard || !part.granted && part.note.is_empty(),
+            "Only words heard in the computer's own sound have a note or a grant"
+        );
         if part.origin == "user" {
             input.push(part.text.clone());
             typed.push(part.text.as_str());
@@ -219,17 +291,23 @@ fn words(parts: &[Part]) -> Result<(String, String, Vec<String>, String)> {
                     .all(|b| b.is_ascii_lowercase() || b == b'_'),
             "Invalid origin"
         );
-        let text = part.text.replace('<', "&lt;").replace('>', "&gt;");
-        input.push(format!("<data origin=\"{}\">{text}</data>", part.origin));
-        outside.push(part.text.clone());
+        input.push(if heard && !part.note.is_empty() {
+            overheard(&part.note, &part.text)
+        } else {
+            let text = part.text.replace('<', "&lt;").replace('>', "&gt;");
+            format!("<data origin=\"{}\">{text}</data>", part.origin)
+        });
+        if part.granted {
+            words.granted.push(part.text.clone());
+        } else {
+            words.outside.push(part.text.clone());
+        }
     }
     ensure!(!input.is_empty(), "The request has no words");
-    Ok((
-        input.join("\n\n"),
-        typed.join("\n"),
-        outside,
-        own.join("\n\n"),
-    ))
+    words.input = input.join("\n\n");
+    words.typed = typed.join("\n");
+    words.beside = own.join("\n\n");
+    Ok(words)
 }
 
 /// Take the chat only as far as every field has the type the engine expects.
@@ -253,7 +331,7 @@ fn conversation(start: &mut Start) -> Result<Conversation> {
             "plan" => value
                 .as_array()
                 .is_some_and(|rows| rows.iter().all(Value::is_object)),
-            "touched" => value
+            "touched" | "groups" => value
                 .as_array()
                 .is_some_and(|rows| rows.iter().all(Value::is_string)),
             "turns" => value.as_array().is_some_and(|rows| rows.iter().all(turn)),
@@ -286,20 +364,31 @@ fn summarize(rt: &mut Runtime<Program>, focus: &str, link: &Arc<Link>) -> Result
     Ok(done)
 }
 
+/// Have the model read what the next request begins with. False when that will change first.
+fn read_ahead(rt: &mut Runtime<Program>, link: &Arc<Link>) -> Result<bool> {
+    let mut page = Page {
+        link: link.clone(),
+        checkpoints: false,
+    };
+    rt.prime(&link.cancel, &mut page)
+}
+
 fn carry_out(rt: &mut Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Result<String> {
     let mut page = Page {
         link: link.clone(),
         checkpoints: rt.abilities.checkpoints,
     };
     let asked = Asked {
-        input: &ask.input,
-        typed: &ask.typed,
-        references: &ask.outside,
-        beside: &ask.beside,
+        input: &ask.words.input,
+        typed: &ask.words.typed,
+        references: &ask.words.outside,
+        overheard: ask.overheard.then_some(&*ask.words.granted),
+        beside: &ask.words.beside,
         submission: Submission {
             pictures: ask.pictures,
             originals: vec![],
         },
+        ran: ask.ran,
     };
     match ask.resume {
         Some((state, since)) => rt.resume(state, since, asked, &link.cancel, &mut page),
@@ -313,7 +402,7 @@ fn ended(
     result: Result<String>,
     turns: usize,
     private: bool,
-    compacted: Option<bool>,
+    did: Map<String, Value>,
     link: &Arc<Link>,
 ) -> Value {
     let is = |flag: &AtomicBool| flag.load(Ordering::Acquire);
@@ -331,6 +420,8 @@ fn ended(
         Err(_) if too_long => {
             json!({"outcome":"failed","code":"too_large","error":"The request became too long to go on."})
         }
+        // The other side stopped the answer while it was heard.
+        Err(error) if error.is::<jarvis_engine::agent::Cancelled>() => json!({"outcome":"stopped"}),
         Err(error) => {
             let code = match error.downcast_ref::<crate::host::Refused>() {
                 Some(refused) => refused.code.as_str(),
@@ -340,8 +431,8 @@ fn ended(
             json!({"outcome":"failed","code":code,"error":error.to_string()})
         }
     };
-    if let Some(done) = compacted {
-        out["compacted"] = json!(done);
+    for (key, what) in did {
+        out[key] = what;
     }
     out["turn"] = json!(rt.host.conv.turns().get(turns));
     if private && out["turn"].is_object() {
@@ -361,6 +452,7 @@ fn ended(
         "compact_meta",
         "plan",
         "touched",
+        "groups",
     ];
     let chat: Map<String, Value> = keys
         .into_iter()

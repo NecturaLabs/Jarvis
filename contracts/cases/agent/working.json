@@ -1,0 +1,516 @@
+[
+  {
+    "name": "words added after the last look-up get look-ups of their own",
+    "request": "When is high tide?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "tide"
+        }
+      },
+      {
+        "call": "look_up",
+        "args": {
+          "target": "wind"
+        }
+      },
+      "Nine, and calm."
+    ],
+    "results": [
+      {
+        "text": "High at nine.",
+        "steer": "Look up the wind too"
+      },
+      {
+        "text": "Calm."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up",
+        "look_up"
+      ],
+      "answer": "Nine, and calm."
+    },
+    "limits": {
+      "max_lookups": 1
+    }
+  },
+  {
+    "name": "a line beside a look-up is told before it runs",
+    "request": "When is high tide?",
+    "tools": [
+      "glance"
+    ],
+    "model": [
+      {
+        "call": "glance",
+        "args": {
+          "target": "tide",
+          "progress": "Looking at the tide table."
+        }
+      },
+      "High at nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "glance"
+      ],
+      "answer": "High at nine.",
+      "lines": [
+        "Looking at the tide table."
+      ]
+    }
+  },
+  {
+    "name": "only one line of a message is told",
+    "request": "When is high tide?",
+    "tools": [
+      "glance"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "glance",
+            "args": {
+              "target": "tide",
+              "progress": "Looking at the tide table."
+            }
+          },
+          {
+            "call": "glance",
+            "args": {
+              "target": "wind",
+              "progress": "And at the wind."
+            }
+          }
+        ]
+      },
+      "High at nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine.",
+        "for": "tide"
+      },
+      {
+        "text": "Calm.",
+        "for": "wind"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "glance",
+        "glance"
+      ],
+      "answer": "High at nine.",
+      "lines": [
+        "Looking at the tide table."
+      ]
+    }
+  },
+  {
+    "name": "a line with an address is not told",
+    "request": "When is high tide?",
+    "tools": [
+      "glance"
+    ],
+    "model": [
+      {
+        "call": "glance",
+        "args": {
+          "target": "tide",
+          "progress": "Reading https://example.org now."
+        }
+      },
+      "High at nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "glance"
+      ],
+      "answer": "High at nine.",
+      "lines": []
+    }
+  },
+  {
+    "name": "a line that claims a deed is not told",
+    "request": "When is high tide?",
+    "tools": [
+      "glance"
+    ],
+    "model": [
+      {
+        "call": "glance",
+        "args": {
+          "target": "tide",
+          "progress": "I sent the note."
+        }
+      },
+      "High at nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "glance"
+      ],
+      "answer": "High at nine.",
+      "lines": []
+    }
+  },
+  {
+    "name": "a long line is told up to its last whole sentence",
+    "request": "When is high tide?",
+    "tools": [
+      "glance"
+    ],
+    "model": [
+      {
+        "call": "glance",
+        "args": {
+          "target": "tide",
+          "progress": "Looking at the tide table. Then I will compare it with the tables of the other harbours along the coast, one by one, until they all agree."
+        }
+      },
+      "High at nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "glance"
+      ],
+      "answer": "High at nine.",
+      "lines": [
+        "Looking at the tide table."
+      ]
+    }
+  },
+  {
+    "name": "no line is told to someone heard in PC audio",
+    "request": "When is high tide?",
+    "tools": [
+      "glance"
+    ],
+    "model": [
+      {
+        "call": "glance",
+        "args": {
+          "target": "tide",
+          "progress": "Looking at the tide table."
+        }
+      },
+      "High at nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "glance"
+      ],
+      "answer": "High at nine.",
+      "lines": []
+    },
+    "from": "pc_audio",
+    "granted": false
+  },
+  {
+    "name": "look-ups side by side answer in the order of their calls",
+    "request": "Tide and wind?",
+    "tools": [
+      "glance"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "glance",
+            "args": {
+              "target": "tide"
+            }
+          },
+          {
+            "call": "glance",
+            "args": {
+              "target": "wind"
+            }
+          }
+        ]
+      },
+      "High at nine, and calm."
+    ],
+    "results": [
+      {
+        "text": "High at nine.",
+        "for": "tide"
+      },
+      {
+        "text": "Calm.",
+        "for": "wind"
+      }
+    ],
+    "expect": {
+      "ran": [
+        "glance",
+        "glance"
+      ],
+      "answer": "High at nine, and calm.",
+      "order": [
+        "High at nine.",
+        "Calm."
+      ]
+    }
+  },
+  {
+    "name": "look-ups end at their number and the answer comes from what was found",
+    "request": "Tide and wind?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "look_up",
+            "args": {
+              "target": "tide"
+            }
+          },
+          {
+            "call": "look_up",
+            "args": {
+              "target": "wind"
+            }
+          }
+        ]
+      },
+      "High at nine. I did not look at the wind."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "answer": "High at nine. I did not look at the wind.",
+      "tells": [
+        "That is as much looking up as one spoken answer takes"
+      ]
+    },
+    "limits": {
+      "max_lookups": 1
+    }
+  },
+  {
+    "name": "after a sound only the whole answer is said",
+    "request": "Sing two songs",
+    "tools": [
+      "sing"
+    ],
+    "model": [
+      {
+        "text": "The first one. Here it is.",
+        "calls": [
+          {
+            "call": "sing",
+            "args": {
+              "target": "one"
+            }
+          }
+        ]
+      },
+      {
+        "text": "The second one. Here it is.",
+        "calls": [
+          {
+            "call": "sing",
+            "args": {
+              "target": "two"
+            }
+          }
+        ]
+      },
+      "That was it. Two songs."
+    ],
+    "results": [
+      {
+        "text": "Sung.",
+        "sound": true
+      },
+      {
+        "text": "Sung.",
+        "sound": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "sing",
+        "sing"
+      ],
+      "answer": "That was it. Two songs.",
+      "said": [
+        "The first one.",
+        "That was it. Two songs."
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "silence ends the request without an answer",
+    "request": "Be quiet",
+    "tools": [
+      "stay_quiet"
+    ],
+    "model": [
+      {
+        "text": "Fine.",
+        "calls": [
+          {
+            "call": "stay_quiet",
+            "args": {
+              "target": "now"
+            }
+          }
+        ]
+      }
+    ],
+    "results": [
+      {
+        "text": "Quiet.",
+        "quiet": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "stay_quiet"
+      ],
+      "answer": "",
+      "quiet": true,
+      "hushed": true
+    },
+    "speaks": true
+  },
+  {
+    "name": "silence does not stop a sound",
+    "request": "Sing, then be quiet",
+    "tools": [
+      "sing",
+      "stay_quiet"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "sing",
+            "args": {
+              "target": "one"
+            }
+          },
+          {
+            "call": "stay_quiet",
+            "args": {
+              "target": "now"
+            }
+          }
+        ]
+      }
+    ],
+    "results": [
+      {
+        "text": "Sung.",
+        "sound": true
+      },
+      {
+        "text": "Quiet.",
+        "quiet": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "sing",
+        "stay_quiet"
+      ],
+      "answer": "",
+      "quiet": true,
+      "hushed": false
+    },
+    "speaks": true
+  },
+  {
+    "name": "silence never hides a failure",
+    "request": "Send it and be quiet",
+    "tools": [
+      "send",
+      "stay_quiet"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "send",
+            "args": {
+              "target": "harbour"
+            }
+          },
+          {
+            "call": "stay_quiet",
+            "args": {
+              "target": "now"
+            }
+          }
+        ]
+      },
+      "It could not be sent."
+    ],
+    "results": [
+      {
+        "text": "The line is down.",
+        "ok": false
+      },
+      {
+        "text": "Quiet.",
+        "quiet": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send",
+        "stay_quiet"
+      ],
+      "answer": "It could not be sent.",
+      "quiet": false,
+      "tells": [
+        "Not run: another action in this request failed. Tell the owner in a few words."
+      ]
+    },
+    "speaks": true
+  }
+]

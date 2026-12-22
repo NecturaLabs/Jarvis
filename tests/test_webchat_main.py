@@ -145,6 +145,7 @@ def test_invalid_gateway_startup_is_refused(
 def test_preview_wires_unlimited_account_and_usage_recording(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    config.save(Config(webchat=config.WebchatConfig(server="python")))  # it is stood in for below
     sites: list[entry.Site] = []
     monkeypatch.setattr(entry.services, "read_key", lambda _: "test")
     monkeypatch.setattr(entry.services, "reads_pictures", lambda _: False)
@@ -239,7 +240,8 @@ def test_the_server_goes_on_without_systemd(monkeypatch: pytest.MonkeyPatch) -> 
 def test_a_started_server_asks_for_the_speech_process(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    config.save(_speech(process=True))
+    alone = config.WebchatConfig(server="python")  # the server that is stood in for below
+    config.save(_speech(process=True).model_copy(update={"webchat": alone}))
     scope = _Scope(monkeypatch)
     running: list[bool] = []
     monkeypatch.setattr(entry.services, "read_key", lambda _: "test")

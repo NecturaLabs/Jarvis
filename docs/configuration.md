@@ -211,9 +211,14 @@ files. If the old environment cannot be synced, rollback still tries to start ea
 and reports both failures. If another program edits the checkout during an update, rollback can stop
 and report the previous commit for manual recovery.
 
-After that, `--apply` builds the Rust programs in `host-rs/` when they are missing or their sources changed, if
-[Cargo](https://doc.rust-lang.org/cargo/) is installed. This can take some minutes. Python does their work until
-then, and also without Cargo or after a failed build. Neither fails the update.
+Before it moves the checkout, `--apply` gets the Rust programs of the new version ready, while the services still run
+([ADR 0077](adr/0077-builds-of-the-rust-programs.md)). It downloads the build that this repository publishes for x64
+Linux and checks its SHA-256 and GitHub's attestation. That needs `curl` and `gh` (`sudo pacman -S github-cli`), but
+no login. When there is no build it can use, it says why and builds them with
+[Cargo](https://doc.rust-lang.org/cargo/), which can take some minutes. Without Cargo the update of
+Jarvis is refused and the checkout stays as it is. A build is published some minutes after a change:
+when that is the reason given, try again later. A rollback
+brings back the programs of before.
 
 The timer checks daily with up to two hours of randomized delay. Update attempts go to the local
 audit log, with errors and applied revisions also in the timer's systemd journal. `jarvisctl doctor`
@@ -1362,14 +1367,16 @@ the hidden files under home stay shut unless you open them.
 ## `[tools]`: tools run by the Rust program
 
 Jarvis reads this section when it starts ([ADR 0072](adr/0072-the-web-tools-move-to-rust.md),
-[ADR 0075](adr/0075-spotify-moves-to-rust.md)). To build the program,
-run `cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target` in the
-checkout. `jarvisctl update --apply` does that too. After its sources change, it is not used until it is built again.
+[ADR 0075](adr/0075-spotify-moves-to-rust.md), [ADR 0076](adr/0076-videos-move-to-rust.md)). `jarvisctl update --apply`
+brings the program ([update](#update)). To build it yourself, run
+`cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target` in the checkout.
+After its sources change, it is not used until there is a new build.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. The tools in Jarvis Web's sandbox stay on Python. |
 | `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login, also for the accounts connected to your server. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
+| `media` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` downloads and watches videos, also the ones Jarvis Web watches for its accounts. Without a usable program Python does. A download that had started when the program crashed has failed, and Jarvis says so. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the programs behind Jarvis Web
@@ -1378,7 +1385,7 @@ checkout. `jarvisctl update --apply` does that too. After its sources change, it
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `server` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
+| `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and hands on to the Python server what it does not answer itself. Without a usable program the Python server serves alone and the log says why. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
 | `engine` | `"python"` | `"python"`, `"rust"` | What answers a request: the Python worker or the Rust engine. Web search, documents, sites and the other tools it cannot run itself run in the worker's sandbox beside it. Without a usable program the Python worker answers and the log says why. |
 | `engine_accounts` | `[]` | Google emails, Discord IDs | The accounts answered by whichever of the two `engine` does not name: to try the Rust engine, or to keep a few accounts on Python. |

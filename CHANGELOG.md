@@ -21,17 +21,20 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
   listening models. It is off by default.
 - A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
-  Reddit, also for the research the terminal client asks your server for. `jarvisctl update --apply` builds it when
-  `cargo` is there. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
+  Reddit, also for the research the terminal client asks your server for. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
 - `jarvis-tools` also does everything Jarvis does on Spotify, for you and for the accounts connected to your
   server. It shares the saved login with Python, and neither loses it when both renew it at once. Python does it all
   without the program, and always with `spotify = "python"` under `[tools]`.
-- A Rust program, `jarvis-web`, can hold Jarvis Web's address. It serves the page's files and the public
+- `jarvis-tools` can also download and watch videos, in the same sandbox as before. It is off by default: set
+  `media = "rust"` under `[tools]`.
+- A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
-  and the owner's pages. The Python server answers the rest. It is off by default: build it and set
-  `server = "rust"` under `[webchat]`.
-- `jarvisctl update --apply` builds these Rust programs when Cargo is installed. A program built from other sources
-  than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
+  and the owner's pages. The Python server answers the rest, and everything without the program or with
+  `server = "python"` under `[webchat]`.
+- `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
+  x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
+  (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
+  leaves the checkout as it is. A rollback brings back the programs of before. A program built from other sources than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
   program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
 - The Rust engine can answer requests in Jarvis Web in place of the Python worker, for everyone or for
   the accounts you name, with the same tools. It is off by default (`engine` and `engine_accounts` under
@@ -230,6 +233,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An
+  answer that claims more than what worked is corrected with the names of the actions that did not.
 - During maintenance, and when the page cannot reach the server, Jarvis Web shows people who are signed out the
   maintenance screen, not the sign-in page. The screen has no button to try again: it goes on by itself when Jarvis
   is back. An account without access gets a page that says so. The sign-in page shows only the ways to sign in.

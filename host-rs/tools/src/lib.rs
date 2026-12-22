@@ -4,10 +4,12 @@
 //! a `tool_result` with the same `id`, whose `result` is null when this program does not take the call
 //! and empty when it failed inside. Python must then find its own. A call under way may ask Python back:
 //! `redirect`, before a redirect is followed, as Python knows the sites that refused, and `sounds`, how
-//! names sound, as Python has the phonemizer. `keep` tells it what later calls are held to, in case
-//! this program ends before the call does. The fields follow the engine's messages
-//! (`cli-rs/process`). At the end of its input the program ends, once every login being refreshed is
-//! saved. No signal but a kill ends it earlier.
+//! names sound, as Python has the phonemizer. `hear` asks what is said in a piece of sound and `show`
+//! hands over a picture for the model; both name a file. `keep` tells it what later calls are held to,
+//! in case this program ends before the call does, and `started` that a long one has begun. The fields
+//! follow the engine's messages (`cli-rs/process`). `stop` asks a call to end what it started and
+//! answer; `cancel` says that nobody waits for it. At the end of its input the program ends, once every
+//! login being refreshed is saved and every sandbox is gone. No signal but a kill ends it earlier.
 
 use std::{
     collections::HashMap,
@@ -15,13 +17,16 @@ use std::{
     os::fd::AsFd as _,
     os::unix::net::UnixStream as StdUnixStream,
     path::{Path, PathBuf},
+    process::ExitCode,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 
 use anyhow::Context as _;
 use jarvis_program::log::{Event, Level, Outcome};
-use jarvis_tools_spotify::{Caller, Memory, Spotify, Step, world::World};
+use jarvis_system::scope::{Runner, Stop};
+use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
+use jarvis_tools_spotify::{Memory, Spotify, Step, world::World};
 use jarvis_tools_web::{
     Web,
     page::Gate,
@@ -38,7 +43,7 @@ use tokio::{
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 /// The longest line Python may send: a query and an address are far shorter.
 const LONGEST_LINE: u64 = 256 * 1024;
 /// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
@@ -76,6 +81,19 @@ enum Said {
         id: String,
         sounds: Vec<String>,
     },
+    /// Python's answer to a `hear`: nothing when the words could not be found out.
+    Hear {
+        id: String,
+        words: Option<String>,
+    },
+    /// Python's answer to a `show`.
+    Show {
+        id: String,
+        ok: bool,
+    },
+    Stop {
+        id: String,
+    },
     Cancel {
         id: String,
     },
@@ -89,6 +107,20 @@ enum Said {
 enum Back {
     Go(bool),
     Sounds(Vec<String>),
+    Heard(Option<String>),
+    Shown(bool),
+}
+
+impl Back {
+    /// The type of the messages, there and back.
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Go(_) => "redirect",
+            Self::Sounds(_) => "sounds",
+            Self::Heard(_) => "hear",
+            Self::Shown(_) => "show",
+        }
+    }
 }
 
 /// What the tools remember for one conversation.
@@ -98,11 +130,36 @@ struct Session {
     spotify: jarvis_tools_spotify::Session,
 }
 
+/// What the tools need of the computer, next to the network.
+pub struct Place {
+    /// Where Linux lists this PC's own networks.
+    pub networks: PathBuf,
+    pub world: Arc<dyn World>,
+    pub runner: Arc<dyn Runner>,
+    /// This program, for a sandbox to run its `bridge`.
+    pub program: PathBuf,
+}
+
+/// Does `bridge <folder> <port> <socket>` when the command line says so: the program is then in the
+/// sandbox of a download that it started itself.
+pub fn bridged() -> Option<ExitCode> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [command, folder, port, socket] = &args[..] else {
+        return None;
+    };
+    (command == "bridge").then(|| {
+        let ran = port
+            .parse()
+            .ok()
+            .and_then(|port| bridge::run(folder.as_ref(), port, socket.as_ref()).ok());
+        ran.unwrap_or_else(|| jarvis_program::failed("the bridge of a download could not run"))
+    })
+}
+
 /// Runs until Python closes the socket. `connect` makes the network, given Python's certificate
-/// authorities, and `networks` is where Linux lists this PC's own.
+/// authorities.
 pub fn serve(
-    networks: &str,
-    world: Arc<dyn World>,
+    place: Place,
     connect: impl FnOnce(&Path) -> anyhow::Result<Arc<dyn Wire>>,
 ) -> anyhow::Result<()> {
     let socket = StdUnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
@@ -114,7 +171,7 @@ pub fn serve(
         .worker_threads(2)
         .enable_all()
         .build()?
-        .block_on(run(socket, networks, world, connect))
+        .block_on(run(socket, place, connect))
 }
 
 /// Takes the signals that ask a process to end. A service manager sends them to Python too, whose
@@ -129,8 +186,7 @@ fn stay() -> io::Result<[Signal; 3]> {
 
 async fn run(
     socket: StdUnixStream,
-    networks: &str,
-    world: Arc<dyn World>,
+    place: Place,
     connect: impl FnOnce(&Path) -> anyhow::Result<Arc<dyn Wire>>,
 ) -> anyhow::Result<()> {
     let _taken = stay()?;
@@ -170,8 +226,9 @@ async fn run(
     say.send(hello.into())?;
     jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let program = Arc::new(Program {
-        web: Web::new(wire.clone(), networks),
-        spotify: Spotify::new(wire, world),
+        web: Web::new(wire.clone(), &place.networks),
+        spotify: Spotify::new(wire.clone(), place.world),
+        media: Media::new(wire, place.networks, place.runner, place.program),
         say,
         turns: Semaphore::new(AT_ONCE),
         sessions: Mutex::default(),
@@ -185,10 +242,10 @@ async fn run(
             Err(error) => break Err(error),
         }
     };
-    for (_, call) in lock(&program.running).drain() {
-        call.abort();
+    for (_, (work, _)) in lock(&program.running).drain() {
+        work.abort();
     }
-    program.spotify.finish().await;
+    tokio::join!(program.spotify.finish(), program.media.finish());
     ended
 }
 
@@ -224,12 +281,13 @@ impl From<Value> for Line {
 struct Program {
     web: Web,
     spotify: Spotify,
+    media: Media,
     say: mpsc::UnboundedSender<Line>,
     turns: Semaphore,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
-    running: Mutex<HashMap<String, AbortHandle>>,
-    /// The calls that asked Python back.
-    asked: Mutex<HashMap<String, oneshot::Sender<Back>>>,
+    running: Mutex<HashMap<String, (AbortHandle, Stop)>>,
+    /// What the calls asked Python back, by call and type.
+    asked: Mutex<HashMap<(String, &'static str), oneshot::Sender<Back>>>,
 }
 
 struct Call {
@@ -239,6 +297,7 @@ struct Call {
     args: Value,
     setting: Value,
     session: Arc<Session>,
+    stop: Stop,
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -265,14 +324,22 @@ impl Program {
                     args,
                     setting,
                     session,
+                    stop: Stop::default(),
                 });
             }
-            Said::Redirect { id, go } => self.back(&id, Back::Go(go)),
-            Said::Sounds { id, sounds } => self.back(&id, Back::Sounds(sounds)),
+            Said::Redirect { id, go } => self.back(id, Back::Go(go)),
+            Said::Sounds { id, sounds } => self.back(id, Back::Sounds(sounds)),
+            Said::Hear { id, words } => self.back(id, Back::Heard(words)),
+            Said::Show { id, ok } => self.back(id, Back::Shown(ok)),
+            Said::Stop { id } => {
+                if let Some((_, stop)) = lock(&self.running).get(&id) {
+                    stop.set();
+                }
+            }
             Said::Cancel { id } => {
-                lock(&self.asked).remove(&id);
-                if let Some(running) = lock(&self.running).remove(&id) {
-                    running.abort();
+                lock(&self.asked).retain(|(call, _), _| *call != id);
+                if let Some((work, _)) = lock(&self.running).remove(&id) {
+                    work.abort();
                 }
             }
             Said::Forget { session } => {
@@ -281,19 +348,22 @@ impl Program {
         }
     }
 
-    fn back(&self, id: &str, said: Back) {
-        if let Some(waiting) = lock(&self.asked).remove(id) {
+    fn back(&self, id: String, said: Back) {
+        if let Some(waiting) = lock(&self.asked).remove(&(id, said.kind())) {
             let _ = waiting.send(said);
         }
     }
 
     fn start(self: &Arc<Self>, call: Call) {
-        let (request, id) = (call.request.clone(), call.id.clone());
+        let (request, id, stop) = (call.request.clone(), call.id.clone(), call.stop.clone());
         let told = Told::new(&call.request, &call.name);
         let mut running = lock(&self.running);
         let program = self.clone();
-        let work = tokio::spawn(async move { program.answer(call).await });
-        running.insert(id.clone(), work.abort_handle());
+        let work = tokio::spawn(async move {
+            let request = call.request.clone();
+            jarvis_program::request::within(&request, program.answer(call)).await
+        });
+        running.insert(id.clone(), (work.abort_handle(), stop));
         drop(running);
         let program = self.clone();
         tokio::spawn(async move {
@@ -331,8 +401,24 @@ impl Program {
             let answered = self
                 .spotify
                 .call(session, &call.name, step, &args, setting, &asks);
-            let answered = jarvis_tools_spotify::log::within(&call.request, answered);
             return answered.await.unwrap_or(Value::Null);
+        }
+        match &*call.name {
+            "media_download" => {
+                let Ok(what) = Download::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                let done = self.media.download(&what, &asks, call.stop).await;
+                return media_answer(done.map(|line| json!({"line": line})));
+            }
+            "watch_video" => {
+                let Ok(what) = Watch::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                let seen = self.media.watch(&what, &asks, call.stop).await;
+                return media_answer(seen.map(|seen| json!({"seen": seen})));
+            }
+            _ => {}
         }
         let answered = self.web.call(
             &call.session.web,
@@ -343,6 +429,15 @@ impl Program {
         );
         answered.await.unwrap_or(Value::Null)
     }
+}
+
+/// An empty one lets Python find out for itself, and say in its own way, what fails on this computer.
+fn media_answer(answer: Result<Value, Failed>) -> Value {
+    answer.unwrap_or_else(|failed| match failed {
+        Failed::Said(text) => json!({"failed": {"kind": "operation", "text": text}}),
+        Failed::Stopped(text) => json!({"failed": {"kind": "stopped", "text": text}}),
+        Failed::Inside(_) => json!({}),
+    })
 }
 
 /// The arguments of a call that has two steps.
@@ -405,6 +500,7 @@ impl End {
             // Python answers it: this program lacks the tool or its data, or cannot read the call.
             Ok(Value::Null) => (Level::Info, Outcome::Refused, "left-to-python"),
             Ok(result) => match failure(result) {
+                Some("stopped") => (Level::Info, Outcome::Stopped, ""),
                 Some(error) => (Level::Info, Outcome::Failed, error),
                 None => (Level::Info, Outcome::Ok, ""),
             },
@@ -430,8 +526,12 @@ impl End {
 }
 
 /// The kind of failure an answer tells of, "" when it names none, or `None` when it tells of none.
-/// The web's answers and Spotify's `answer` have `ok`; what Spotify could not do is under `failed`.
+/// The web's answers and Spotify's `answer` have `ok`; what Spotify and videos could not do is under
+/// `failed`.
 fn failure(result: &Value) -> Option<&str> {
+    if result.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Some("inside"); // something on this computer, which Python words
+    }
     if let Some(failed) = result.get("failed") {
         return Some(failed["kind"].as_str().unwrap_or_default());
     }
@@ -456,26 +556,57 @@ struct Asks<'a> {
 }
 
 impl Asks<'_> {
-    async fn ask(&self, mut asked: Value) -> Option<Back> {
+    async fn ask(&self, kind: &'static str, mut asked: Value) -> Option<Back> {
         let (answer, waiting) = oneshot::channel();
-        lock(&self.program.asked).insert(self.id.to_owned(), answer);
-        asked["request"] = self.request.into();
-        asked["id"] = self.id.into();
-        self.program.say.send(asked.into()).ok()?;
+        lock(&self.program.asked).insert((self.id.to_owned(), kind), answer);
+        asked["type"] = kind.into();
+        self.tell(asked)?;
         waiting.await.ok()
+    }
+
+    fn tell(&self, said: Value) -> Option<()> {
+        self.program.say.send(self.marked(said).into()).ok()
+    }
+
+    fn marked(&self, mut said: Value) -> Value {
+        said["request"] = self.request.into();
+        said["id"] = self.id.into();
+        said
     }
 }
 
 impl Gate for Asks<'_> {
     fn may_open<'a>(&'a self, address: &'a str) -> Later<'a, bool> {
         Box::pin(async move {
-            let asked = json!({"type": "redirect", "url": address});
-            matches!(self.ask(asked).await, Some(Back::Go(true)))
+            let asked = json!({"url": address});
+            matches!(self.ask("redirect", asked).await, Some(Back::Go(true)))
         })
     }
 }
 
-impl Caller for Asks<'_> {
+impl jarvis_tools_media::Caller for Asks<'_> {
+    fn started(&self, text: &str, note: &str) {
+        self.tell(json!({"type": "started", "text": text, "note": note}));
+    }
+
+    fn hear<'a>(&'a self, piece: Piece<'a>) -> Later<'a, Option<String>> {
+        Box::pin(async move {
+            match self.ask("hear", json!({"piece": piece})).await {
+                Some(Back::Heard(words)) => words,
+                _ => None,
+            }
+        })
+    }
+
+    fn show<'a>(&'a self, name: &'a str, file: &'a Path) -> Later<'a, bool> {
+        Box::pin(async move {
+            let asked = json!({"name": name, "file": file});
+            matches!(self.ask("show", asked).await, Some(Back::Shown(true)))
+        })
+    }
+}
+
+impl jarvis_tools_spotify::Caller for Asks<'_> {
     fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
         Box::pin(async move {
             let mut all = Vec::with_capacity(names.len());
@@ -484,8 +615,7 @@ impl Caller for Asks<'_> {
                     .iter()
                     .map(|name| name.chars().take(LONGEST_NAME).collect())
                     .collect();
-                let asked = json!({"type": "sounds", "names": some});
-                let mut said = match self.ask(asked).await {
+                let mut said = match self.ask("sounds", json!({"names": some})).await {
                     Some(Back::Sounds(said)) => said.into_iter().map(Some).collect(),
                     _ => Vec::new(),
                 };
@@ -497,15 +627,9 @@ impl Caller for Asks<'_> {
     }
 
     fn keep(&self, memory: &Memory) -> Later<'_, ()> {
-        let said = json!({
-            "type": "keep",
-            "request": self.request,
-            "id": self.id,
-            "kept": memory,
-        });
         let (written, wait) = oneshot::channel();
         let line = Line {
-            said,
+            said: self.marked(json!({"type": "keep", "kept": memory})),
             written: Some(written),
         };
         let _ = self.program.say.send(line);
@@ -519,6 +643,7 @@ mod tests {
 
     use std::net::{IpAddr, SocketAddr};
 
+    use jarvis_system::scope::Systemd;
     use jarvis_tools_spotify::world::Computer;
     use jarvis_tools_web::wire::{Opened, Secure};
 
@@ -549,6 +674,12 @@ mod tests {
         let program = Arc::new(Program {
             web: Web::new(Arc::new(Fails), "/nonexistent"),
             spotify: Spotify::new(Arc::new(Fails), Arc::new(Computer::default())),
+            media: Media::new(
+                Arc::new(Fails),
+                "/nonexistent",
+                Arc::new(Systemd),
+                "/nonexistent",
+            ),
             say,
             turns: Semaphore::new(AT_ONCE),
             sessions: Mutex::default(),
@@ -574,7 +705,7 @@ mod tests {
         assert_eq!(result_of("no such call", json!({})).await, Value::Null);
     }
 
-    /// Every shape `jarvis_tools_web` and `jarvis_tools_spotify` answer in.
+    /// Every shape that the web, Spotify and videos answer in.
     #[test]
     fn how_a_call_ended_is_read_from_its_answer() {
         let ends = |result: Value| {
@@ -629,6 +760,15 @@ mod tests {
             (json!({"artists": ["A name"], "kept": {}}), Outcome::Ok, ""),
             (json!({"artists": []}), Outcome::Ok, ""),
             (json!({"artists": null}), Outcome::Failed, "no-library"),
+            // A video's.
+            (json!({"line": "The video is downloaded."}), Outcome::Ok, ""),
+            (
+                json!({"seen": {"text": "A name", "note": ""}}),
+                Outcome::Ok,
+                "",
+            ),
+            (failed("stopped"), Outcome::Stopped, ""),
+            (json!({}), Outcome::Failed, "inside"),
             (failed("operation"), Outcome::Failed, "operation"),
             (failed("no_device"), Outcome::Failed, "no_device"),
             (failed("uncertain"), Outcome::Failed, "uncertain"),
