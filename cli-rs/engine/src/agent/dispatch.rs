@@ -56,6 +56,32 @@ impl<H: Host> Runtime<H> {
         }
         seen
     }
+    /// Whether an action has a target the user did not name. Without all the text from outside, that
+    /// target may come from there.
+    fn unnamed(&self, name: &str, args: &Value) -> bool {
+        let alone = |value: &str| self.host.named_outside(value, &[value.to_owned()]);
+        if tools::document(name) {
+            let mut all = vec![];
+            strings(args, &mut all);
+            return self.host.document_allowed(args, &[])
+                && !self.host.document_allowed(args, &all);
+        }
+        let targets: Vec<&str> = match name {
+            "run_command" => vec!["command"],
+            _ if name == "write_file" || tools::media(name) => vec!["path"],
+            _ if tools::local(name) => vec![],
+            _ => tools::lookup(name)
+                .filter(|spec| spec["effect"] == true)
+                .and_then(|spec| spec["targets"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect(),
+        };
+        targets
+            .iter()
+            .any(|key| args[*key].as_str().is_some_and(alone))
+    }
     pub(super) fn execute(
         &mut self,
         name: &str,
@@ -106,17 +132,11 @@ impl<H: Host> Runtime<H> {
             let seen = self.seen_text(t);
             return Ok(self.host.remember(args, &seen));
         }
-        // Without all the text from outside, everything the user did not name counts as from there.
-        let mut everything = vec![];
-        if t.outside_cut {
-            everything.clone_from(&t.outside);
-            strings(args, &mut everything);
+        let outside = &t.outside;
+        if t.outside_cut && self.unnamed(name, args) {
+            return Ok(json!({"ok":false,"started":false,"reason":"outside_target",
+                "text":"Not done: this request read more text from outside than can be compared, so it can act only on what the user named. Ask the user to name the target or command in a message of their own."}));
         }
-        let outside = if t.outside_cut {
-            &everything
-        } else {
-            &t.outside
-        };
         if tools::media(name) {
             if !self.active() || !self.host.allowed() || self.host.commands_blocked() || t.denied {
                 return Ok(denial("blocked"));

@@ -199,8 +199,9 @@ impl Workspace for Fake {
     fn named_outside(&self, value: &str, outside: &[String]) -> bool {
         outside.iter().any(|text| text.contains(value))
     }
-    fn document_allowed(&self, _args: &Value, _outside: &[String]) -> bool {
-        !is(&self.world.no_documents)
+    fn document_allowed(&self, args: &Value, outside: &[String]) -> bool {
+        let output = args["output"].as_str().unwrap_or_default();
+        !is(&self.world.no_documents) && !self.named_outside(output, outside)
     }
     fn starts_project(&self, _path: &str) -> bool {
         false

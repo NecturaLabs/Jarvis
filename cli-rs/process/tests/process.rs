@@ -1197,7 +1197,7 @@ fn a_no_to_a_command_there_holds_for_the_request() {
     other.calls("run_command", json!({"command":"make"}));
     let ask = other.next("tool_call");
     // Without words of its own, it is still a no.
-    let no = json!({"ok":false,"reason":"denied"});
+    let no = json!({"ok":false,"reason":"denied","text":null});
     other.answer(&ask, "tool_result", json!({"result":no}));
     let call = other.calls("run_command", json!({"command":"make all"}));
     assert!(
@@ -1264,6 +1264,11 @@ fn tools_that_could_never_be_used_are_refused_with_the_reason() {
         (&three[..], &documents, None),
         (&["read_file", "read_guide"][..], &plain, Some("use_tools")),
         (&["spotify_pause"][..], &plain, Some("use_tools")),
+        (
+            &["preview_open", "use_tools"][..],
+            &plain,
+            Some("a tool for files"),
+        ),
         (&["spotify_pause", "use_tools"][..], &plain, None),
         (&["remember"][..], &plain, Some("saves_notes")),
     ]
@@ -1367,4 +1372,176 @@ fn wants_command_unchecked(other: &mut Other, command: &str) -> Value {
     other.start("r1", "Try this", tools);
     other.calls("run_command", json!({"command":command}));
     other.next("approve")
+}
+
+/// Start a request with checkpoints whose commands run on `side`.
+fn keeping(other: &mut Other, side: &str, mode: &str) -> Value {
+    let start = json!({"tools":tools(&["run_command"], side),"mode":mode,
+        "abilities":serde_json::from_str::<Value>(KEEPS).unwrap()});
+    other.start("r1", "Build it", start.clone());
+    start
+}
+
+#[test]
+fn a_stop_or_a_sign_out_still_counts_when_the_process_ends_after_it() {
+    for (kind, outcome, code) in [
+        ("stop", "stopped", Value::Null),
+        ("revoked", "failed", json!("revoked")),
+    ] {
+        for how in [End::Told, End::Closed] {
+            let mut other = Other::ready();
+            keeping(&mut other, "there", "yolo");
+            let call = other.past_checkpoints("model_call");
+            other.asks_for(&call, "run_command", &json!({"command":"make"}));
+            other.past_checkpoints("tool_call");
+            other.say(json!({"type":kind,"request":"r1"}));
+            other.next("cancel");
+            other.end(how);
+            let done = other.rest().pop().unwrap();
+            assert_eq!(done["outcome"], outcome, "{how:?} {done}");
+            assert_eq!(done["code"], code, "{how:?} {done}");
+            assert_eq!(other.ends(), Some(0));
+        }
+    }
+}
+
+#[test]
+fn a_no_to_a_command_there_outlives_a_restart() {
+    let mut other = Other::ready();
+    let start = keeping(&mut other, "there", "yolo");
+    let call = other.past_checkpoints("model_call");
+    other.asks_for(&call, "run_command", &json!({"command":"make"}));
+    let ask = other.past_checkpoints("tool_call");
+    let no = json!({"ok":false,"started":false,"reason":"denied","text":"The user said no."});
+    other.answer(&ask, "tool_result", json!({"result":no}));
+    let state = other.next("checkpoint")["state"].clone();
+    let mut other = Cut { start, state, call }.taken_up(json!({}));
+    let call = other.past_checkpoints("model_call");
+    other.asks_for(&call, "run_command", &json!({"command":"make all"}));
+    let call = other.past_checkpoints("model_call");
+    assert!(
+        last(&call).contains("Commands are blocked"),
+        "{}",
+        last(&call)
+    );
+}
+
+#[test]
+fn commands_the_user_named_still_run_when_text_from_outside_was_lost() {
+    let mut cut = cut_at("tool_call", "there", "yolo");
+    cut.state["progress"]["state"]["outside_cut"] = json!(true);
+    let mut other = cut.taken_up(json!({"steers":["Then run touch other"]}));
+    let call = other.past_checkpoints("model_call");
+    other.asks_for(&call, "run_command", &json!({"command":"cargo test --all"}));
+    let call = other.past_checkpoints("model_call");
+    assert!(
+        last(&call).contains("only on what the user named"),
+        "{}",
+        last(&call)
+    );
+    other.asks_for(&call, "run_command", &json!({"command":"touch other"}));
+    let ask = other.past_checkpoints("tool_call");
+    assert_eq!(ask["args"]["command"], "touch other");
+    // Only what was read crosses, not the mark that some of it is gone.
+    let outside = ask["outside"].as_array().unwrap();
+    assert!(outside.iter().all(|text| text != ""), "{outside:?}");
+}
+
+#[test]
+fn a_cancel_before_this_request_is_remembered_after_a_restart() {
+    let mut other = Other::ready();
+    long_command(&mut other);
+    other.say(json!({"type":"stop","request":"r1"}));
+    other.rest();
+    let start = keeping(&mut other, "here", "yolo");
+    let call = other.past_checkpoints("model_call");
+    let careful = |call: &Value| {
+        let rules = call["body"]["messages"][0].to_string();
+        rules.contains("Never resume cancelled work")
+    };
+    assert!(careful(&call));
+    other.asks_for(&call, "run_command", &json!({"command":"exec sleep 300"}));
+    let kept = other.next("checkpoint");
+    other.stored(&kept);
+    other.end(End::Closed);
+    other.leaves_no_trace();
+    let folder = std::mem::replace(&mut other.folder, tempfile::tempdir().unwrap());
+    let mut again = Other::within(folder);
+    again.hello();
+    let mut start = start;
+    start["resume"] = json!({"checkpoint":kept["state"]});
+    again.start("r1", "Build it", start);
+    assert!(careful(&again.past_checkpoints("model_call")));
+}
+
+#[test]
+fn a_question_too_long_to_send_ends_the_request_and_not_the_process() {
+    let mut other = Other::new(false);
+    other.hello();
+    let list = tools(&["use_tools", "artifact_create"], "there");
+    let start = json!({"tools":list,"window":4_000_000});
+    other.start("r1", "Make a page", start);
+    other.calls("use_tools", json!({"groups":["artifacts"]}));
+    // The question holds it twice: to show it, and in the arguments.
+    let page = "<p>tide</p>".repeat(800 * 1024);
+    let args = json!({"title":"Tides","category":"html","kind":"html","content":page});
+    other.calls("artifact_create", args);
+    let done = other.next("finish");
+    assert_eq!(done["code"], "too_large", "{:.300}", done.to_string());
+    other.start("r2", "Say hello", json!({}));
+    other.reply("Hello.");
+    assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
+fn a_call_too_long_to_send_is_refused_and_its_text_from_outside_not_forgotten() {
+    let mut other = Other::new(false);
+    other.hello();
+    // Few enough for the model, and more bytes than one message may have.
+    let parts = json!([{"text":"Look up the tide","origin":"user"},
+        {"text":"🦉".repeat(4_400_000),"origin":"file"}]);
+    let fields = json!({"window":4_000_000,"parts":parts,
+        "tools":tools(&["web_search"], "there")});
+    other.start("r1", "", fields);
+    for query in ["tide", "high water"] {
+        other.calls("web_search", json!({"query":query}));
+        let call = other.next("model_call");
+        assert!(last(&call).contains("this call is too long"), "{query}");
+        // Answer this one with the next search or with words.
+        if query == "tide" {
+            other.asks_for(&call, "web_search", &json!({"query":"low water"}));
+        } else {
+            other.says(&call, "I cannot look.");
+        }
+    }
+    assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
+fn only_the_start_of_an_endless_result_is_kept() {
+    let mut other = Other::new(false);
+    other.hello();
+    let start = json!({"tools":tools(&["web_search"], "there")});
+    other.start("r1", "Look up the tide", start);
+    other.calls("web_search", json!({"query":"tide"}));
+    let ask = other.next("tool_call");
+    let result = json!({"ok":true,"text":"é".repeat(300_000)});
+    other.answer(&ask, "tool_result", json!({"result":result}));
+    other.calls("web_search", json!({"query":"high water"}));
+    let kept = other.next("tool_call")["outside"][0].clone();
+    assert_eq!(kept.as_str().unwrap().chars().count(), 256 * 1024);
+}
+
+#[test]
+fn a_finish_too_long_to_send_goes_without_its_turn() {
+    let mut other = Other::new(false);
+    other.hello();
+    let words = "🦉".repeat(5_000_000);
+    other.start("r1", &words, json!({"window":4_000_000}));
+    // Once as the reply and once in the turn.
+    let call = other.next("model_call");
+    other.says(&call, &"High water. ".repeat(700_000));
+    let done = other.next("finish");
+    assert_eq!(done["outcome"], "completed", "{:.300}", done.to_string());
+    assert!(done["turn"].is_null());
 }

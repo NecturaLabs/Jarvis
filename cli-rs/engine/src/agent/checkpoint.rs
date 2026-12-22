@@ -230,9 +230,10 @@ impl<H: Host> Runtime<H> {
         }
         let held = progress.steers.len();
         self.late = since.steers[held..].to_vec();
-        let words: String = progress.steers.iter().map(|s| format!("\n{s}")).collect();
-        progress.request = format!("{}{words}", asked.input);
-        progress.intent_words = format!("{}{words}", asked.typed);
+        // All of them, as the request may end before the model reads the late ones.
+        progress.request = format!("{}{added}", asked.input);
+        progress.intent_words = format!("{}{added}", asked.typed);
+        progress.state.interactive_auto = self.interactive_auto();
         progress.given = asked.references.len();
         let read = std::mem::take(&mut progress.state.outside);
         progress.state.outside = asked.references.iter().cloned().chain(read).collect();
@@ -281,6 +282,7 @@ impl<H: Host> Runtime<H> {
             || progress
                 .rejected
                 .is_some_and(|at| !(WORK_BEGINS..=progress.messages.len()).contains(&at))
+            || progress.step == 0 && pending(&progress.messages).is_some()
         {
             return Err("its state does not fit together");
         }

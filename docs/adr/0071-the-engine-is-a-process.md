@@ -92,8 +92,9 @@ with everything that was refused. An action that was running is reported to the 
 repeated. One that still waited for its approval is asked about again. A restart does not count as a cancel by the user.
 
 A process that is told to end, or loses its input, sends no more checkpoints, results or events: an action cut off with it has
-no result. A checkpoint stays under 32 MiB. Old work in it is shortened. If it had to leave out text from outside,
-only what the user named can be a target afterwards.
+no result. A stop or sign-out that came before it still counts, and the request does not go on. A checkpoint stays
+under 32 MiB. Old work in it is shortened. If it had to leave out text from outside, the request acts only on what the
+user named afterwards, commands included. If it had to leave out other results, it saves no notes.
 
 A checkpoint passes through the sandbox, so it can be changed there. The user's words, their origin, the mode and the
 effort come from `start`, and the words added later from the other side. A checkpoint with other words is refused. What the
@@ -101,6 +102,7 @@ checkpoint alone holds could be lowered, so the other side keeps its own record 
 
 - that the request read text from outside, and which
 - what the user refused
+- in the mode `auto_edit`, whether the user asked for a change to files. A changed answer lets an edit run without a question
 - how many steps, calls and how much time the request has used
 
 If a checkpoint cannot be read, the request fails and its words stay in the chat. The format has a number, a stored example

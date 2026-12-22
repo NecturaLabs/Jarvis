@@ -15,7 +15,10 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeSet,
     path::Path,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// The engine answers these itself.
@@ -224,17 +227,21 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
             &mut page,
         ),
     };
-    if result.is_err() && link.over() {
+    let is = |flag: &AtomicBool| flag.load(Ordering::Acquire);
+    let (revoked, stopped, too_long) = (is(&link.revoked), is(&link.stopped), is(&link.too_long));
+    if result.is_err() && link.over() && !(revoked || stopped || too_long) {
         // Whoever takes the request up has everything that counts.
         return json!({"outcome":"failed","code":"ended","error":"The process was told to end."});
     }
-    let stopped = link.cancel.load(Ordering::Acquire);
     let mut out = match &result {
-        Err(_) if link.revoked.load(Ordering::Acquire) => {
+        Err(_) if revoked => {
             json!({"outcome":"failed","code":"revoked","error":"The access to this request ended."})
         }
         Ok(reply) => json!({"outcome":"completed","reply":reply}),
         Err(_) if stopped => json!({"outcome":"stopped"}),
+        Err(_) if too_long => {
+            json!({"outcome":"failed","code":"too_large","error":"The request became too long to go on."})
+        }
         Err(error) => {
             let code = match error.downcast_ref::<crate::host::Refused>() {
                 Some(refused) => refused.code.as_str(),

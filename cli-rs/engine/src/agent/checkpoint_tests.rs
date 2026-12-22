@@ -286,7 +286,7 @@ fn a_checkpoint_stays_small_and_forgets_no_text_from_outside() {
     resume(&mut rt, state, &[]).unwrap();
     assert!(world.ran.borrow().is_empty());
     let last = world.asked.borrow().last().unwrap().to_string();
-    assert!(last.contains("outside_target"), "{last}");
+    assert!(last.contains("only on what the user named"), "{last}");
 }
 
 #[test]
@@ -402,4 +402,111 @@ fn the_words_of_the_user_come_from_the_program_and_are_never_lost() {
         );
         assert!(world.asked.borrow().is_empty());
     }
+}
+
+/// A request that goes on from this state with "In blue" added.
+fn with_words(rt: &mut Runtime<Fake>, state: Value, cancel: bool) -> Result<String> {
+    let since = Since {
+        steers: vec!["In blue".into()],
+        ..Since::default()
+    };
+    let asked = Asked {
+        input: "Write the plan",
+        typed: "Write the plan",
+        references: &[],
+        submission: Submission::default(),
+    };
+    let cancel = AtomicBool::new(cancel);
+    rt.resume(state, since, asked, &cancel, &mut person(|_| "once"))
+}
+
+#[test]
+fn words_the_model_did_not_get_to_read_stay_in_the_chat() {
+    let whole = "Write the plan\nIn blue";
+    // The user stops it, or it reaches a limit, before the model is asked again.
+    let (mut rt, world) = with_checkpoints(vec![]);
+    assert!(with_words(&mut rt, todays(), true).is_err());
+    assert_eq!(turn(&world)["request"], whole);
+    let (mut rt, world) = with_checkpoints(vec![]);
+    rt.abilities.unlimited = false;
+    rt.host.settings.max_tool_calls = 1;
+    let failed = with_words(&mut rt, todays(), false).unwrap_err();
+    assert_eq!(failed.to_string(), "Tool call limit reached");
+    assert_eq!(turn(&world)["request"], whole);
+    // Otherwise the model reads them once, and the chat holds them once.
+    let (mut rt, world) = with_checkpoints(vec![say("Fine.")]);
+    with_words(&mut rt, todays(), false).unwrap();
+    assert_eq!(turn(&world)["request"], whole);
+    let asked = world.asked.borrow()[0]["messages"].to_string();
+    assert_eq!(asked.matches("In blue").count(), 1);
+}
+
+#[test]
+fn without_all_text_from_outside_nothing_unnamed_is_touched() {
+    let mut state = todays();
+    state["progress"]["state"]["outside_cut"] = json!(true);
+    state["progress"]["state"]["loaded"] = json!(["preview", "workspace"]);
+    // Nothing the model writes was named by the user of this test.
+    for (name, args) in [
+        ("write_file", json!({"path":"plan.md","content":"One"})),
+        ("run_command", json!({"command":"cargo test --all"})),
+        ("preview_open", json!({"path":"site"})),
+        ("serve_site", json!({"path":"site"})),
+        (
+            "create_document",
+            json!({"output":"plan.docx","title":"Plan","fields":[{"name":"One"}]}),
+        ),
+        ("workspace_write", json!({"path":"plan.md","content":"One"})),
+    ] {
+        let answers = vec![calls(&[(name, args)]), say("No.")];
+        let (mut rt, world) = with_checkpoints(answers);
+        resume(&mut rt, state.clone(), &[]).unwrap();
+        assert!(world.ran.borrow().is_empty(), "{name}");
+        let last = world.asked.borrow().last().unwrap()["messages"].to_string();
+        assert!(
+            last.contains("only on what the user named"),
+            "{name}: {last}"
+        );
+        assert_eq!(turn(&world)["outside"], "web", "{name}");
+    }
+    // Looking is no action.
+    let read = calls(&[("read_file", json!({"path":"other.md"}))]);
+    let (mut rt, world) = with_checkpoints(vec![read, say("Read.")]);
+    resume(&mut rt, state, &[]).unwrap();
+    assert_eq!(world.ran.borrow().len(), 1);
+}
+
+#[test]
+fn what_a_checkpoint_left_out_stays_known_after_another_restart() {
+    let mut state = todays();
+    for cut in ["outside_cut", "results_cut"] {
+        state["progress"]["state"][cut] = json!(true);
+    }
+    for _ in 0..2 {
+        let (mut rt, world) = with_checkpoints(vec![say("Fine.")]);
+        resume(&mut rt, state, &[]).unwrap();
+        state = world.kept.borrow().last().unwrap().2.clone();
+        assert_eq!(state["progress"]["state"]["outside_cut"], true);
+        assert_eq!(state["progress"]["state"]["results_cut"], true);
+    }
+}
+
+#[test]
+fn a_checkpoint_cannot_switch_off_the_check_of_edits() {
+    let mut state = todays();
+    state["mode"] = json!("auto_edit");
+    let (mut rt, world) = with_checkpoints(vec![say("Fine.")]);
+    rt.mode = "auto_edit".into();
+    resume(&mut rt, state, &[]).unwrap();
+    let kept = world.kept.borrow().last().unwrap().2.clone();
+    assert_eq!(kept["progress"]["state"]["interactive_auto"], true);
+}
+
+#[test]
+fn a_call_without_a_step_does_not_fit_together() {
+    let mut state = todays();
+    state["progress"]["step"] = json!(0);
+    let (mut rt, _) = with_checkpoints(vec![]);
+    let failed = resume(&mut rt, state, &[]).unwrap_err();
+    assert!(failed.is::<Unreadable>(), "{failed}");
 }

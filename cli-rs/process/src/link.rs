@@ -60,6 +60,9 @@ struct Open {
 pub struct Link {
     pub cancel: AtomicBool,
     pub revoked: AtomicBool,
+    pub stopped: AtomicBool,
+    /// A message of this request was too long to send, so the request cannot go on.
+    pub too_long: AtomicBool,
     gone: AtomicBool,
     open: Mutex<Open>,
     /// Why this process no longer trusts the line.
@@ -79,6 +82,8 @@ impl Link {
         let link = Arc::new(Self {
             cancel: AtomicBool::new(false),
             revoked: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            too_long: AtomicBool::new(false),
             gone: AtomicBool::new(false),
             open: Mutex::default(),
             broken: Mutex::default(),
@@ -141,8 +146,8 @@ impl Link {
             return;
         }
         if !Self::fits(kind, &fields) {
-            *held(&self.broken) = Some("A message was too long to send.");
-            return self.end();
+            self.too_long.store(true, Ordering::Release);
+            return self.cancel.store(true, Ordering::Release);
         }
         fields["type"] = json!(kind);
         fields["request"] = json!(held(&self.open).request);
@@ -236,6 +241,11 @@ impl Link {
         held(&self.open).questions.insert(id.clone());
         fields["id"] = json!(id);
         self.tell(kind, fields);
+        if self.too_long.load(Ordering::Acquire) {
+            // The other side never heard of it.
+            held(&self.open).questions.remove(&id);
+            return None;
+        }
         let mut end = wait.map(|wait| Instant::now() + wait);
         let mut settling = false;
         let inbox = held(&self.inbox);
@@ -351,7 +361,9 @@ impl Link {
                 }
                 open.request = Some(start.request.clone());
                 self.cancel.store(self.over(), Ordering::Release);
-                self.revoked.store(false, Ordering::Release);
+                for flag in [&self.revoked, &self.stopped, &self.too_long] {
+                    flag.store(false, Ordering::Release);
+                }
                 let Message::Start(start) = message else {
                     unreachable!("matched above")
                 };
@@ -391,8 +403,47 @@ impl Link {
                 self.revoked.store(true, Ordering::Release);
                 self.cancel.store(true, Ordering::Release);
             }
-            _ => self.cancel.store(true, Ordering::Release),
+            _ => {
+                self.stopped.store(true, Ordering::Release);
+                self.cancel.store(true, Ordering::Release);
+            }
         }
         Ok(Some(Incoming::Wake))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A start may still be on its way when the process is told to end.
+    #[test]
+    fn a_request_that_begins_at_the_end_is_already_cancelled() {
+        for gone in [false, true] {
+            let (wake, inbox) = channel();
+            let link = Link {
+                cancel: AtomicBool::new(true),
+                revoked: AtomicBool::new(true),
+                stopped: AtomicBool::new(true),
+                too_long: AtomicBool::new(true),
+                gone: AtomicBool::new(gone),
+                open: Mutex::new(Open {
+                    greeted: true,
+                    ..Open::default()
+                }),
+                broken: Mutex::default(),
+                count: AtomicU64::new(0),
+                inbox: Mutex::new(inbox),
+                wake,
+            };
+            let start = json!({"type":"start","request":"r1","session":"s1","parts":[],"tools":[],
+                "mode":"ask","effort":"low","window":32768});
+            assert!(link.route(start.to_string().as_bytes()).is_ok());
+            assert_eq!(link.cancel.load(Ordering::Acquire), gone);
+            // Nothing else of the request before holds for it.
+            for flag in [&link.revoked, &link.stopped, &link.too_long] {
+                assert!(!flag.load(Ordering::Acquire));
+            }
+        }
     }
 }

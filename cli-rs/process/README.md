@@ -68,8 +68,12 @@ may be 64 MiB, a `model_result`, `tool_result` or `pages` 16 MiB and any other m
 most 24 MiB in a `model_call` (`model_call` in `contracts/limits.json`), 32 MiB in a `checkpoint` or `finish` and 16 MiB in any
 other message. Of a result's `text` it keeps the first 262,144 characters.
 
+A tool call longer than that is refused and the model is told. Any other message that is too long ends its request
+with the code `too_large`, and the process takes the next one.
+
 At the end of its input, or on SIGTERM, the process stops its commands and exits. It sends only a `finish` with the
-code `ended` then: no checkpoint, result or event, and no answer to an open question.
+code `ended` then: no checkpoint, result or event, and no answer to an open question. If a `stop` or `revoked`
+came first, `finish` says so instead, and nothing may take the request up again.
 
 ## A request
 
@@ -83,7 +87,8 @@ code `ended` then: no checkpoint, result or event, and no answer to an open ques
   also applies to `use_tools`, `todo_write` and `no_action`. The engine answers these three itself, so either side
   is fine. A `start` with a tool
   that could never be used is refused with what it lacks: tools in optional groups need `use_tools`, the document tools need
-  `read_file`, `write_file`, `run_command` and the ability `documents`, and `remember` needs `saves_notes`.
+  `read_file`, `write_file`, `run_command` and the ability `documents`, previews need `preview_open` and a tool for files, and
+  `remember` needs `saves_notes`.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
 - **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.
@@ -102,6 +107,10 @@ The user's words come from here, not from the checkpoint.
   `ok` false and the `reason` `denied` in `finished`
 - `steers`: the text of every `steer` sent so far, confirmed or not, in order. The engine takes in those the
   checkpoint does not hold. Do not send them again
+
+A checkpoint has room for 8 MiB of text from outside and 4 MiB of other results. If text from
+outside had to be left out, the request changes and runs only what the user named, commands included. If other results
+had to be, it saves no notes. Reading stays possible.
 
 If the checkpoint cannot be used, `finish` has the code `invalid_checkpoint` and a turn with the user's words.
 

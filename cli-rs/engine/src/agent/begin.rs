@@ -76,6 +76,11 @@ impl<H: Host> Runtime<H> {
         }
     }
 
+    /// Edits run on their own once it is clear that the user asked for them.
+    pub(super) fn interactive_auto(&self) -> bool {
+        self.abilities.asks && self.mode == "auto_edit"
+    }
+
     /// The request as the model reads it, with its pictures.
     fn first_message(&self, words: &str, pictures: &[String]) -> Result<Value> {
         if pictures.is_empty() {
@@ -118,7 +123,7 @@ impl<H: Host> Runtime<H> {
         } = asked;
         progress.given = references.len();
         progress.state = Turn {
-            interactive_auto: self.abilities.asks && self.mode == "auto_edit",
+            interactive_auto: self.interactive_auto(),
             media: submission.originals,
             outside: references.to_vec(),
             ..Turn::default()

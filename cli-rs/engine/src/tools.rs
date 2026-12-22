@@ -66,8 +66,10 @@ pub fn unusable(
         _ if document(name) => {
             "read_file, write_file, run_command and the ability documents".to_owned()
         }
-        "serve_site" => "preview_open, run_command and the ability serves_sites".to_owned(),
-        _ if media(name) => "preview_open and use_tools".to_owned(),
+        "serve_site" => {
+            "use_tools, preview_open, run_command and the ability serves_sites".to_owned()
+        }
+        _ if media(name) => "use_tools, preview_open and a tool for files".to_owned(),
         "remember" => "the ability saves_notes".to_owned(),
         _ => "use_tools or a tool for files".to_owned(),
     };

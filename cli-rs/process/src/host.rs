@@ -113,15 +113,19 @@ impl Program {
 
     /// Have the other side run a tool. Without an answer nobody knows what became of it.
     fn there(&self, call: &Call<'_>) -> Value {
+        self.send(call).unwrap_or_else(|refused| refused)
+    }
+    /// The same. An error is the result of a call that the other side never got.
+    fn send(&self, call: &Call<'_>) -> Result<Value, Value> {
         if self.link.cancel.load(Ordering::Acquire) {
-            return json!({"ok":false,"started":false,"reason":"cancelled",
-                "text":"Stopped before it began."});
+            return Err(json!({"ok":false,"started":false,"reason":"cancelled",
+                "text":"Stopped before it began."}));
         }
         let ask = json!({"call":self.link.call(),"approved":self.link.approved(),"name":call.name,"args":call.args,
             "outside":call.outside,"reviewed":call.reviewed,"automatic":call.automatic});
         if !Link::fits("tool_call", &ask) {
-            return json!({"ok":false,"started":false,"reason":"too_large",
-                "text":"Not done: this call is too long."});
+            return Err(json!({"ok":false,"started":false,"reason":"too_large",
+                "text":"Not done: this call is too long."}));
         }
         let answer = self.link.ask("tool_call", ask, None, SETTLE, |message| {
             let Message::ToolResult { result, .. } = message else {
@@ -129,21 +133,21 @@ impl Program {
             };
             Some(result)
         });
-        answer.map_or_else(
+        Ok(answer.map_or_else(
             || {
                 json!({"ok":false,"started":true,"uncertain":true,"reason":"cancelled",
                     "text":"Stopped. Its result is unknown."})
             },
             received,
-        )
+        ))
     }
 }
 
 /// A result from the other side, without what the engine believes only of its own tools.
 pub fn received(mut result: Map<String, Value>) -> Value {
-    for key in ["tool_outcome", "model_text", "own_words"] {
-        result.remove(key);
-    }
+    result.retain(|key, value| {
+        !value.is_null() && !["tool_outcome", "model_text", "own_words"].contains(&key.as_str())
+    });
     if result.get("ok") == Some(&json!(false)) && !result.contains_key("text") {
         let reason = result.get("reason").and_then(Value::as_str);
         let text = format!("Action refused: {}", reason.unwrap_or("failed"));
@@ -257,13 +261,23 @@ impl Tools for Program {
                     "text":"Commands are blocked for this request."}),
                 );
             }
-            // Each piece of text from outside crosses once.
-            let new = |text: &&String| self.told.insert(self.marks.hash_one(text));
-            let outside: Vec<_> = call.outside.iter().filter(new).cloned().collect();
-            let result = self.there(&Call {
+            // Each piece of text from outside crosses once. An empty one only says that some was lost.
+            let mut new = HashSet::new();
+            let mut outside = vec![];
+            for text in call.outside.iter().filter(|text| !text.is_empty()) {
+                let mark = self.marks.hash_one(text);
+                if !self.told.contains(&mark) && new.insert(mark) {
+                    outside.push(text.clone());
+                }
+            }
+            let sent = self.send(&Call {
                 outside: &outside,
                 ..call
             });
+            if sent.is_ok() {
+                self.told.extend(new);
+            }
+            let result = sent.unwrap_or_else(|refused| refused);
             self.no_commands |= command && result["reason"] == "denied";
             return Ok(result);
         };
