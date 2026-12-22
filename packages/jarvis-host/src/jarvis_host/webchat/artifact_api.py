@@ -342,9 +342,9 @@ def _read_shared_content(
     try:
         _, raw = download_file(mount, share.path, max_bytes=MAX_ARTIFACT_BYTES)
     except WorkspaceTooLargeError, ValueError, OSError:
-        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
+        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
     if share.mode != "private" and not ctx.store.matches_content(share, raw):
-        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
+        return "", workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
     if refused := workspace_api.Meter(ctx.usage, source="web").charge(
         share.profile, "download", len(raw)
     ):
@@ -352,9 +352,7 @@ def _read_shared_content(
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        return "", workspace_api.Answer.error(
-            HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "This artifact cannot be previewed."
-        )
+        return "", workspace_api.Answer.error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, TEXTS["no_text"])
     return text, None
 
 
@@ -368,7 +366,9 @@ def view_shared_page(
     """Serve the standalone read-only HTML viewer page at `/a/<id>`."""
     share = ctx.store.get_by_id(artifact_id)
     if share is None:
-        return ViewReply(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Artifact not found.")
+        return ViewReply(
+            HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", TEXTS["not_found"].encode()
+        )
     allowed = can_view(
         share,
         owner_profile=web_user.profile if web_user else "",
@@ -382,7 +382,9 @@ def view_shared_page(
                 share.id, google=ctx.google, discord=ctx.discord, viewer=viewer
             )
             return ViewReply(HTTPStatus.FORBIDDEN, "text/html; charset=utf-8", gate)
-        return ViewReply(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Artifact not found.")
+        return ViewReply(
+            HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", TEXTS["not_found"].encode()
+        )
     text, err = _read_shared_content(ctx, share)
     if err is not None:
         msg = str((err.body or {}).get("error", TEXTS["gone"])).encode("utf-8")
@@ -407,7 +409,7 @@ def view_shared_json(
     artifact_id = _query_one(query, "id")
     share = ctx.store.get_by_id(artifact_id)
     if share is None:
-        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
     allowed = can_view(
         share,
         owner_profile=web_user.profile if web_user else "",
@@ -419,7 +421,7 @@ def view_shared_json(
         if share.mode == "whitelist":
             return workspace_api.Answer.error(
                 HTTPStatus.FORBIDDEN,
-                "Sign in to view this artifact.",
+                TEXTS["sign_in"],
                 more={
                     "signin": True,
                     "google": ctx.google,
@@ -427,7 +429,7 @@ def view_shared_json(
                     "artifact": share.id,
                 },
             )
-        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact not found.")
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
     text, err = _read_shared_content(ctx, share)
     if err is not None:
         return err

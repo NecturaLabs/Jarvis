@@ -35,6 +35,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/artifacts.rs` | The saved artifacts in a workspace: their owner lists, reads, makes, edits, deletes and shares them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
+| `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |

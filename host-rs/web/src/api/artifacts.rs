@@ -27,7 +27,7 @@ use crate::{
 const MOST_FIELDS: usize = 4;
 const MOST_PEOPLE: usize = jarvis_contracts::LIMITS.at("artifact").at("people").whole();
 /// What the page is told, from `contracts/texts.json`.
-const fn text(name: &str) -> &'static str {
+pub(super) const fn text(name: &str) -> &'static str {
     jarvis_contracts::TEXTS.at("artifacts").at(name).words()
 }
 
@@ -77,7 +77,7 @@ impl Api {
         if !self.has_workspaces()? {
             return Ok(shown(asked, no(UNAVAILABLE)));
         }
-        let root = match self.workspace(user, false)?.0 {
+        let root = match self.workspace(&user.profile, false)?.0 {
             Access::Folder(root, _) => root,
             Access::Refused(why) => return Ok(shown(asked, no(why))),
         };
@@ -292,7 +292,7 @@ impl Api {
         if !self.has_workspaces()? {
             return Ok(Err(no(UNAVAILABLE)));
         }
-        let root = match self.workspace(user, false)?.0 {
+        let root = match self.workspace(&user.profile, false)?.0 {
             Access::Folder(root, _) => root,
             Access::Refused(why) => return Ok(Err(no(why))),
         };

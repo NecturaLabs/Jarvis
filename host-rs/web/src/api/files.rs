@@ -243,12 +243,7 @@ impl Api {
     }
 
     /// The account's workspace to read, and the bytes in use there when that `counts`.
-    pub(super) fn workspace(
-        &self,
-        user: &Identity,
-        counts: bool,
-    ) -> anyhow::Result<(Access, Value)> {
-        let profile = &user.profile;
+    pub(super) fn workspace(&self, profile: &str, counts: bool) -> anyhow::Result<(Access, Value)> {
         let mut told = self.ask(Question::Workspace { profile, counts })?;
         Ok((access(&told, None)?, told["used"].take()))
     }
@@ -263,15 +258,13 @@ impl Api {
     /// Counts what is read or written, and the answer when that is too much for this hour.
     pub(super) fn meter(
         &self,
-        user: &Identity,
+        profile: &str,
         way: Way,
         bytes: i64,
         counts: bool,
     ) -> anyhow::Result<Option<Said>> {
-        let is_owner = || self.access.is_owner(&user.profile);
-        let over = self
-            .usage
-            .transfer(&user.profile, way, bytes, counts, is_owner)?;
+        let is_owner = || self.access.is_owner(profile);
+        let over = self.usage.transfer(profile, way, bytes, counts, is_owner)?;
         Ok(over.map(|(words, resets)| {
             let limit = match way {
                 Way::Up => "upload",
@@ -303,7 +296,7 @@ impl Api {
         let Some((path, totals)) = fields else {
             return Ok(shown(asked, no(UNREADABLE)));
         };
-        let (access, used) = self.workspace(user, lists && totals != "1")?;
+        let (access, used) = self.workspace(&user.profile, lists && totals != "1")?;
         let root = match access {
             Access::Folder(root, _) => root,
             Access::Refused(why) => return Ok(shown(asked, no(why))),
@@ -332,7 +325,7 @@ impl Api {
 
     /// At most `limit` bytes of a file, once they are counted.
     pub(super) fn read_file(&self, user: &Identity, path: &str, limit: usize) -> Changed {
-        match self.workspace(user, false)?.0 {
+        match self.workspace(&user.profile, false)?.0 {
             Access::Folder(root, _) => self.read_from(user, &root, path, limit),
             Access::Refused(why) => Ok(Err(no(why))),
         }
@@ -348,7 +341,7 @@ impl Api {
         let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
         let is_whole = read["truncated"] == json!(false) && read["binary"] == json!(false);
         read.insert("complete".to_owned(), is_whole.into());
-        if let Some(refused) = self.meter(user, Way::Down, bytes, true)? {
+        if let Some(refused) = self.meter(&user.profile, Way::Down, bytes, true)? {
             return Ok(Err(refused));
         }
         read.insert("versions".to_owned(), json!([1, 2]));
@@ -366,7 +359,7 @@ impl Api {
     ) -> Changed {
         let access = self.hold(user)?;
         let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
-        if let Some(refused) = self.meter(user, Way::Up, bytes, true)? {
+        if let Some(refused) = self.meter(&user.profile, Way::Up, bytes, true)? {
             return Ok(Err(refused));
         }
         let (root, _held) = match access {
@@ -524,7 +517,7 @@ impl Api {
         if !matches!(format, "" | "raw" | "zip") {
             return Ok(shown(asked, no((400, text("download_format")))));
         }
-        let root = match self.workspace(user, false)?.0 {
+        let root = match self.workspace(&user.profile, false)?.0 {
             Access::Folder(root, _) => root,
             Access::Refused(why) => return Ok(shown(asked, no(why))),
         };
@@ -557,7 +550,7 @@ impl Api {
         let thread = Arc::clone(&self.downloads).try_acquire_owned();
         let thread = thread.map_err(|_| Halt::HandOn)?;
         let asks = check == "1";
-        if let Some(refused) = self.meter(user, Way::Down, found.size, !asks)? {
+        if let Some(refused) = self.meter(&user.profile, Way::Down, found.size, !asks)? {
             return Ok(shown(asked, refused));
         }
         if asks {

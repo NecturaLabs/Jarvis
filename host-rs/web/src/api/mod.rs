@@ -9,6 +9,7 @@ mod files;
 mod oauth;
 mod own;
 mod owner;
+mod shared;
 mod sign_in;
 
 use std::{
@@ -265,6 +266,15 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/artifacts/save") => Member(Api::save_artifact),
         (true, "/api/artifacts/delete") => Member(Api::delete_artifact),
         (true, "/api/artifacts/share") => Member(Api::share_artifact),
+        (false, "/api/shared/artifact") => Anyone(Api::shared_artifact),
+        (false, "/artifact-auth/google/start") => {
+            Anyone(|api, asked| api.view_start(asked, api.google.as_ref()))
+        }
+        (false, "/artifact-auth/discord/start") => {
+            Anyone(|api, asked| api.view_start(asked, api.discord.as_ref()))
+        }
+        (true, shared::SIGN_OUT) => Anyone(Api::view_end),
+        (false, path) if shared::is_page(path) => Anyone(Api::shared_page),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
@@ -297,6 +307,11 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
 /// Whether `path` is asked by the terminal client, which has no cookie and no page.
 pub fn is_for_computers(path: &str) -> bool {
     path.starts_with("/device/")
+}
+
+/// Whether a page's own form sends `path`: with a query, and with nothing in its body.
+pub fn is_form(path: &str) -> bool {
+    path == shared::SIGN_OUT
 }
 
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
@@ -445,6 +460,7 @@ impl Api {
         let call = wanted.call.as_ref().ok_or(Halt::HandOn)?;
         let route = route(call.length.is_some(), &wanted.path).ok_or(Halt::HandOn)?;
         let body = match call.length {
+            Some(0) => Map::new(),
             // What is not a plain object is for the Python server to refuse.
             Some(_) => serde_json::from_slice(body).map_err(|_| Halt::HandOn)?,
             None => Map::new(),

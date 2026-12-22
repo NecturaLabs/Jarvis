@@ -315,7 +315,7 @@ def alike(words: str) -> str:
         (r"\b[A-Z]{4}-[A-Z]{4}\b", "CODE"),
         (r'"(id|device)": "[0-9a-f]{16}"', r"\1"),
         (r'"id": "[\w-]{24}"', "ARTIFACT"),
-        (r"/a/[\w-]{24}\b", "/a/ARTIFACT"),
+        (r'(/a/|artifact=|"artifact": ")[\w-]{24}(?![\w-])', r"\1ARTIFACT"),
     ):
         words = re.sub(pattern, name, words)
     return re.sub(r"\b1[78]\d{8}(\.\d+)?\b", from_now, words)

@@ -1,9 +1,19 @@
 """Read-only presentation of workspace artifacts and their sign-in gate."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from jarvis_host.webchat.artifact_store import ViewerIdentity
 from jarvis_host.webchat.artifact_view import render_markdown_html, render_signin_gate
+
+CASES = Path(__file__).parent.parent / "contracts/cases/artifact_page.json"
+
+
+def test_a_text_becomes_the_page_that_the_rust_program_makes() -> None:
+    for words, page in json.loads(CASES.read_text(encoding="utf-8")):
+        assert render_markdown_html(words) == page, words
 
 
 def test_shared_markdown_keeps_tables_and_ordered_lists() -> None:

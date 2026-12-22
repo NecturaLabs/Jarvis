@@ -71,8 +71,12 @@ to compare the two halves in use. Option 4 adds a program to install and configu
 - The program keeps who may see an account's saved artifacts, in the `artifacts.sqlite3` that the Python server
   makes, with that server's rules. A new file starts private even where a shared one had its name. An edited one
   is private again. What is shared is the exact content that was approved, by its SHA-256. The names and
-  kinds of artifacts are one module of `cli-rs/contracts`, which the terminal client uses too. The pages that visitors
-  see stay with the Python server until the next step.
+  kinds of artifacts are one module of `cli-rs/contracts`, which the terminal client uses too.
+- The program writes the pages of shared artifacts and signs visitors in for them alone. Such a sign-in has its
+  own cookie and its own table, opens no account, and is good for seven days. The pages are templates in
+  `contracts/pages.json` for both servers, and `contracts/cases/artifact_page.json` holds both to the same HTML
+  for a Markdown text. A shared page of HTML is shown in a frame without rights. The log names a shared address
+  without its ID.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

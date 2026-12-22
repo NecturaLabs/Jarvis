@@ -63,7 +63,10 @@
     "many": "At most {most} people may be listed per artifact.",
     "google": "Use a valid Google email address.",
     "discord": "Use a numeric Discord user ID.",
-    "provider": "Use google or discord as the share provider."
+    "provider": "Use google or discord as the share provider.",
+    "not_found": "Artifact not found.",
+    "no_text": "This artifact cannot be previewed.",
+    "sign_in": "Sign in to view this artifact."
   },
   "run": {
     "none": "No run is going on in this chat."
