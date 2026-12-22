@@ -1275,6 +1275,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The download and voice tools never replace or delete a model or voice that is not Jarvis's own. `tools/get_singer.py` and
+  `tools/get_speech_tools.py` name a file that is in the way and stop, and `tools/voice_clone.py build` stops when a
+  voice has that name. Before, they wrote over it, and `get_singer.py` deleted whatever else was in the singer's folder.
+- `jarvisctl update --apply` keeps an old Strata version with a model of yours in it, also when no run config names the
+  model.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
   exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
