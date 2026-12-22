@@ -24,6 +24,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
+from jarvis import contract
 from jarvis.client.research import ROUTES as WEB_ROUTES
 from jarvis.jsonutil import obj
 from jarvis.model import ModelError, RelayConnectError, RelayError
@@ -47,7 +48,7 @@ MODELS = "/gateway/v1/models"
 COMPLETIONS = "/gateway/v1/chat/completions"
 USAGE = "/gateway/v1/usage"
 GATEWAY_ROUTES = frozenset({MODELS, COMPLETIONS, USAGE, *WEB_ROUTES})
-MAX_CALL_BODY = 24 * 1024 * 1024  # a conversation with its pictures
+MAX_CALL_BODY: int = contract.LIMITS["model_call"]["bytes"]  # a conversation with its pictures
 BODY_S = 60.0  # the whole body arrives within this
 WRITE_S = 30.0
 BUSY_RETRY_S = 2

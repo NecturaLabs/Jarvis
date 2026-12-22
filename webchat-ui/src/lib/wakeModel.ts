@@ -1,4 +1,4 @@
-import { audio, speech_burst, speech_detector } from "@contracts/limits.json";
+import { audio, speech_burst, speech_detector, wake_listen } from "@contracts/limits.json";
 
 /** Minimal ONNX Runtime session interface used by Silero VAD. */
 export interface Tensor {
@@ -68,6 +68,17 @@ export class SileroVadStream {
   }
 }
 
+/**
+ * How many chunks one burst may hold: the server drops what is longer. A multiple of five, where a
+ * chunk of this detector and a frame of the server's wake word end together (2,560 samples).
+ */
+export const BURST_CHUNKS = Math.floor((wake_listen.burst_s * RATE) / VAD_CHUNK / 5) * 5;
+
+/** Whether the server can have heard the wake word: speech went to it a moment ago (`at`, in ms). */
+export function wakeExpected(at: number | null, now: number): boolean {
+  return at !== null && now - at < wake_listen.after_burst_s * 1000;
+}
+
 export type GateEvent =
   | { type: "burst_start" }
   | { type: "audio"; samples: Int16Array<ArrayBuffer> }
@@ -75,7 +86,8 @@ export type GateEvent =
 
 /**
  * Local VAD-gated burst emitter: buffers `preRollS` before speech onset and holds open for
- * `hangoverS` after speech falls below `negThresh`. Silence never leaves the device.
+ * `hangoverS` after speech falls below `negThresh`. Speech longer than the server takes in one
+ * burst goes on in the next. Silence never leaves the device.
  */
 export class VadBurstGate {
   private readonly preRollChunks: number;
@@ -83,6 +95,7 @@ export class VadBurstGate {
   private preRoll: Int16Array<ArrayBuffer>[] = [];
   private active = false;
   private silentChunks = 0;
+  private sent = 0; // chunks of this burst
 
   constructor(private readonly params: VadConfig = speech_burst) {
     this.preRollChunks = Math.max(1, Math.ceil((params.pre_roll_s * RATE) / VAD_CHUNK));
@@ -104,6 +117,7 @@ export class VadBurstGate {
         this.active = true;
         this.silentChunks = 0;
         events.push({ type: "burst_start" });
+        this.sent = this.preRoll.length;
         for (const buffered of this.preRoll) {
           events.push({ type: "audio", samples: buffered });
         }
@@ -112,7 +126,12 @@ export class VadBurstGate {
       return events;
     }
 
+    if (this.sent === BURST_CHUNKS) {
+      events.push({ type: "burst_end" }, { type: "burst_start" });
+      this.sent = 0;
+    }
     events.push({ type: "audio", samples: chunk });
+    this.sent += 1;
     if (prob >= this.params.neg_thresh) {
       this.silentChunks = 0;
     } else {

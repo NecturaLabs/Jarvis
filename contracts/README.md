@@ -9,6 +9,7 @@ all of them ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `choices.json` | The values each option may have, in order, most with the label shown. |
 | `texts.json` | Sentences that more than one side says, or that one side recognizes when the other says it. Installed clients compare some of them, so reword one only when an older client may miss it. |
 | `errors.json` | Error numbers, such as the ones an editor gets over ACP. |
+| `messages.json` | What the server, the page and the terminal client send each other, by channel: for each message the fields it always has and the ones it may have, each with an example whose JSON kind is its type. An example of `null` may be a number. Every event of a run but `audio` and `ping` also has its number, `seq`. |
 | `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |
 | `help.json` | The terminal client's commands, help text and settings names. |
 | `guides/` | Guides that both the client and the server give the model. |

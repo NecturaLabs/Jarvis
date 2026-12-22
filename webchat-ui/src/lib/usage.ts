@@ -1,3 +1,5 @@
+import { usage_tier } from "@contracts/choices.json";
+import { valuesOf } from "@/lib/choices";
 import type { TimeFormat } from "@/types";
 /** An account's usage limits (ADR 0060): the bars on the Usage section and the owner's Accounts page. */
 
@@ -26,7 +28,7 @@ export type AccountRow = {
 
 export type Change = { at: number; profile: string; actor: string; what: string };
 
-export const TIERS = ["T0", "T1", "T2", "T3"] as const;
+export const TIERS = valuesOf(usage_tier);
 
 const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 

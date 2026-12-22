@@ -18,11 +18,14 @@ const AUDIO: Json = LIMITS.at("audio");
 const POLL: Duration = Duration::from_millis(20);
 const MIC_TIMEOUT: Duration = Duration::from_secs(5);
 const FINAL_TIMEOUT: Duration = Duration::from_secs(AUDIO.at("words_wait_s").whole() as u64);
-const PING: Duration = Duration::from_secs(60);
+const WAKE: Json = LIMITS.at("wake_listen");
+const PING: Duration = Duration::from_secs(WAKE.at("ping_s").whole() as u64);
+// A wake word is heard within this of the speech it was in.
+const AFTER_BURST: Duration = Duration::from_secs(WAKE.at("after_burst_s").whole() as u64);
 const MAX_TURN: Duration = Duration::from_secs(AUDIO.at("recording_s").whole() as u64);
-// The host discards bytes beyond 30 seconds. Split on a common boundary
+// The host discards what is longer. Split on a common boundary
 // between 512-sample input windows and the detector's 1280-sample frames.
-const BURST_FRAMES: usize = (30 * RATE / SAMPLES) / 5 * 5;
+const BURST_FRAMES: usize = (WAKE.at("burst_s").whole() * RATE / SAMPLES) / 5 * 5;
 const MIC_ERROR: &str = "Microphone stopped. Check the input device and microphone permission.";
 
 pub(crate) enum Packet<'a> {
@@ -192,9 +195,7 @@ impl<D: Detector> Wake<D> {
                 // A match must follow audio we actually sent. Never switch to
                 // ungated capture on an unsolicited or repeated wake event.
                 if self.turn.is_some()
-                    || !self
-                        .last_burst
-                        .is_some_and(|t| t.elapsed() < Duration::from_secs(10))
+                    || !self.last_burst.is_some_and(|t| t.elapsed() < AFTER_BURST)
                 {
                     return Err("Unexpected wake event from the gateway.".into());
                 }
@@ -455,15 +456,67 @@ mod tests {
         let mut wake = wake();
         let mut socket = Script::default();
         let flag = AtomicBool::new(false);
-        for _ in 0..950 {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../contracts/cases/speech_burst.json"))
+                .unwrap();
+        let long = &cases["long"];
+        let chunks = long["chunks"].as_u64().unwrap() as usize;
+        for _ in 0..chunks {
             wake.frame(&[120; 1024], &mut socket, &flag).unwrap();
         }
-        assert_eq!(socket.frames, vec![120; 950]);
-        assert_eq!(
-            socket.commands,
-            [("burst_start", 0), ("burst_end", 935), ("burst_start", 935)]
-        );
+        assert_eq!(socket.frames, vec![120; chunks]);
+        assert_eq!(json!(socket.commands), long["sent"]);
         assert_eq!(wake.detector.resets, 0);
+    }
+
+    #[test]
+    fn the_shared_messages_are_the_ones_sent_and_understood() {
+        let shared: Value =
+            serde_json::from_str(include_str!("../../../contracts/messages.json")).unwrap();
+        let message = |channel: &str, kind: &str| {
+            let mut fields = shared[channel][kind]["required"].clone();
+            fields["type"] = json!(kind);
+            fields
+        };
+        let flag = AtomicBool::new(false);
+        let mut socket = Script::default();
+        let mut events = vec![];
+        let mut wake = wake();
+        for i in [100, 1, 2, 3] {
+            wake.frame(&[i; 1024], &mut socket, &flag).unwrap();
+        }
+        for kind in [
+            "ready",
+            "alive",
+            "pong",
+            "wake",
+            "words",
+            "final",
+            "cancelled",
+            "error",
+        ] {
+            wake.event(&message("wake_listen_down", kind), &mut |e| events.push(e))
+                .unwrap();
+        }
+        let kinds: Vec<_> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["wake", "final", "error"]);
+        assert_eq!(events[1]["text"], "Play jazz.");
+        assert_eq!(shared["wake_listen_down"].as_object().unwrap().len(), 8);
+        for (command, _) in socket.commands {
+            assert!(shared["wake_listen_up"][command].is_object(), "{command}");
+        }
+
+        let (tx, rx) = mpsc::channel();
+        tx.send([1; 1024]).unwrap();
+        drop(tx);
+        let mut socket = Script::default();
+        socket
+            .replies
+            .extend(["ready", "words", "final"].map(|kind| message("listen_down", kind)));
+        let words = dictate(&mut socket, &rx, &AtomicBool::new(true), &flag).unwrap();
+        assert_eq!(words, "Play jazz.");
+        assert_eq!(socket.commands, [("stop", 1)]);
+        assert!(shared["listen_up"]["stop"].is_object());
     }
 
     #[test]

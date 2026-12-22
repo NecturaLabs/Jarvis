@@ -23,6 +23,24 @@
     "in_progress": {},
     "completed": {}
   },
+  "step_outcome": {
+    "done": "Done",
+    "failed": "Failed",
+    "blocked": "Not run",
+    "stopped": "Stopped",
+    "unconfirmed": "Not confirmed"
+  },
+  "run_end": {
+    "done": {},
+    "stopped": {},
+    "error": {}
+  },
+  "usage_tier": {
+    "T0": {},
+    "T1": {},
+    "T2": {},
+    "T3": {}
+  },
   "artifact_category": {
     "research": "Research",
     "plans": "Plans",

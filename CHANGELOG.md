@@ -204,6 +204,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   was 100,000.
 - `jarvisctl acp` reports a busy session with error -32003, as the CLI does. It used -32000, which editors read as
   "sign in".
+- A chat stopped while a step was running shows that step as **Stopped** after a reload, too. It changed to **Not
+  confirmed** before.
+- In hands-free mode, the web page sends speech of over 30 seconds in parts, as the CLI does. The server ignored
+  the rest, so a wake word late in a long speech was missed. The page also ends the connection when the server
+  reports a wake word without speech having been sent.
 - The web page refuses microphone settings from a server that would stream silence, as the CLI does.
 - The CLI opens Jarvis Web files whose names use decomposed letters. It listed them as unavailable before.
 - In Jarvis Web, commands keep network access after Jarvis reads files, command output or web

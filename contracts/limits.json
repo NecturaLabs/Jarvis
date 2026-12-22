@@ -62,6 +62,15 @@
     "pre_roll_s": 0.8,
     "hangover_s": 1.0
   },
+  "wake_listen": {
+    "burst_s": 30,
+    "after_burst_s": 10,
+    "ping_s": 60
+  },
+  "model_call": {
+    "bytes": 25165824,
+    "last_id": 2147483647
+  },
   "editor": {
     "sessions": 32,
     "prompt_characters": 131072

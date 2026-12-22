@@ -28,6 +28,7 @@ from jarvis_host.webchat import (
     gateway_workspace,
     listen,
     run_control,
+    runs,
     site_api,
     site_relay,
     wake_listen,
@@ -1492,4 +1493,4 @@ class Handler(HttpHandler):
                     self.wfile.flush()
 
     def _event(self, kind: str, /, **values: object) -> None:
-        self._line(json.dumps({"type": kind, **values}).encode() + b"\n")
+        self._line(runs.event_line({"type": kind, **values}))

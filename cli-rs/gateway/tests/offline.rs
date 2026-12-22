@@ -24,6 +24,21 @@ const AUTH: &str = "tester-auth.json";
 const FRESH: u64 = 9_999_999_999;
 const WAIT: Duration = Duration::from_secs(5);
 
+/// A chat socket message as the contract gives it, with these fields filled in.
+fn told(channel: &str, kind: &str, fields: Value) -> Value {
+    let shared: Value =
+        serde_json::from_str(include_str!("../../../contracts/messages.json")).unwrap();
+    let shape = &shared[channel][kind];
+    let mut message = shape["required"].clone();
+    for (name, value) in fields.as_object().unwrap() {
+        let known = !shape["required"][name].is_null() || !shape["optional"][name].is_null();
+        assert!(known, "{channel} {kind}: {name}");
+        message[name] = value.clone();
+    }
+    message["type"] = json!(kind);
+    message
+}
+
 struct Request {
     method: String,
     route: String,
@@ -442,6 +457,15 @@ fn probe_uses_only_public_metadata_and_quota_windows_are_local() {
     assert_eq!(probe["state"], "loaded");
     assert_eq!(probe["context"], 8192);
     assert_eq!(probe["pictures"], false);
+    let shared = told("answer", "/gateway/v1/usage", json!({}));
+    assert_eq!(
+        format_usage_lines(&shared, false),
+        [
+            "Tier: T1",
+            "5-hour      10  (unlimited)",
+            "Weekly      10  (unlimited)"
+        ]
+    );
     let usage = gateway.usage(&RUN).unwrap();
     let lines = format_usage_lines(&usage, false);
     assert!(lines[1].contains("50%") && lines[1].contains("resets"));
@@ -954,9 +978,14 @@ fn voice_uses_the_active_device_without_opening_audio_hardware() {
         }
         let mut ws = accept_hdr(stream, Device).unwrap();
         assert_eq!(ws.read().unwrap(), Message::binary(vec![0, 0]));
-        assert_eq!(ws.read().unwrap(), Message::text(r#"{"type":"stop"}"#));
-        ws.send(Message::text(r#"{"type":"final","text":"fixture"}"#))
-            .unwrap();
+        assert_eq!(
+            ws.read().unwrap(),
+            Message::text(told("chat_socket_down", "stop", json!({})).to_string())
+        );
+        ws.send(Message::text(
+            told("chat_socket_down", "final", json!({"text":"fixture"})).to_string(),
+        ))
+        .unwrap();
     });
     let (_state, gateway) = fixture(&server, FRESH);
     assert!(gateway.voice_socket("/gateway/v1/other", &RUN).is_err());
@@ -1216,15 +1245,22 @@ fn wake_connection_recovers_after_rejection_and_interrupted_burst() {
             let mut ws = accept(connect()).unwrap();
             assert_eq!(
                 ws.read().unwrap(),
-                Message::text(r#"{"type":"burst_start"}"#)
+                Message::text(told("chat_socket_down", "burst_start", json!({})).to_string())
             );
             assert_eq!(ws.read().unwrap(), Message::binary(vec![sample; 1024]));
             if sample == 2 {
-                assert_eq!(ws.read().unwrap(), Message::text(r#"{"type":"burst_end"}"#));
-                ws.send(Message::text(r#"{"type":"wake","phrase":"hello"}"#))
-                    .unwrap();
-                ws.send(Message::text(r#"{"type":"final","text":"fresh"}"#))
-                    .unwrap();
+                assert_eq!(
+                    ws.read().unwrap(),
+                    Message::text(told("chat_socket_down", "burst_end", json!({})).to_string())
+                );
+                ws.send(Message::text(
+                    told("chat_socket_down", "wake", json!({"phrase":"hello"})).to_string(),
+                ))
+                .unwrap();
+                ws.send(Message::text(
+                    told("chat_socket_down", "final", json!({"text":"fresh"})).to_string(),
+                ))
+                .unwrap();
             }
         }
     });
@@ -1274,7 +1310,12 @@ fn chat_websocket_reuses_connection_compresses_large_requests_and_cancels_in_ban
         })
         .unwrap();
         ws.send(Message::text(
-            r#"{"type":"ready","version":1,"capabilities":["cancel","zlib"]}"#,
+            told(
+                "chat_socket_down",
+                "ready",
+                json!({"version":1,"capabilities":["cancel","zlib"]}),
+            )
+            .to_string(),
         ))
         .unwrap();
 
@@ -1288,27 +1329,49 @@ fn chat_websocket_reuses_connection_compresses_large_requests_and_cancels_in_ban
             .read_to_string(&mut decoded)
             .unwrap();
         let frame: Value = serde_json::from_str(&decoded).unwrap();
-        assert_eq!(frame["type"], "generate");
-        assert_eq!(frame["id"], 1);
+        assert_eq!(
+            frame,
+            told(
+                "chat_socket_up",
+                "generate",
+                json!({"id":1, "body":frame["body"]})
+            )
+        );
         assert!(bytes.len() < decoded.len() / 2);
         ws.send(Message::text(
-            r#"{"type":"start","id":1,"status":200,"headers":{}}"#,
+            told(
+                "chat_socket_down",
+                "start",
+                json!({"id":1,"status":200,"headers":{}}),
+            )
+            .to_string(),
         ))
+        .unwrap();
+        ws.send(Message::text(told("chat_socket_down", "delta", json!({"id":1,"event":{"choices":[{"index":0,"delta":{"content":"ok1"},"finish_reason":"stop"}]}})).to_string()))
         .unwrap();
         ws.send(Message::text(
-            r#"{"type":"delta","id":1,"event":{"choices":[{"index":0,"delta":{"content":"ok1"},"finish_reason":"stop"}]}}"#,
+            told("chat_socket_down", "done", json!({"id":1})).to_string(),
         ))
         .unwrap();
-        ws.send(Message::text(r#"{"type":"done","id":1}"#)).unwrap();
 
         // Turn 2: cancelled mid-stream with an in-band cancel frame; socket stays open.
         let _ = ws.read().unwrap();
         ws.send(Message::text(
-            r#"{"type":"start","id":2,"status":200,"headers":{}}"#,
+            told(
+                "chat_socket_down",
+                "start",
+                json!({"id":2,"status":200,"headers":{}}),
+            )
+            .to_string(),
         ))
         .unwrap();
         ws.send(Message::text(
-            r#"{"type":"delta","id":2,"event":{"choices":[{"index":0,"delta":{"content":"part"}}]}}"#,
+            told(
+                "chat_socket_down",
+                "delta",
+                json!({"id":2,"event":{"choices":[{"index":0,"delta":{"content":"part"}}]}}),
+            )
+            .to_string(),
         ))
         .unwrap();
         let cancel_msg = ws.read().unwrap();
@@ -1316,9 +1379,14 @@ fn chat_websocket_reuses_connection_compresses_large_requests_and_cancels_in_ban
             panic!("expected cancel text frame, got {cancel_msg:?}");
         };
         let cancel_frame: Value = serde_json::from_str(&cancel_text).unwrap();
-        assert_eq!(cancel_frame, json!({"type":"cancel","id":2}));
-        ws.send(Message::text(r#"{"type":"interrupted","id":2}"#))
-            .unwrap();
+        assert_eq!(
+            cancel_frame,
+            told("chat_socket_up", "cancel", json!({"id":2}))
+        );
+        ws.send(Message::text(
+            told("chat_socket_down", "interrupted", json!({"id":2})).to_string(),
+        ))
+        .unwrap();
 
         // Turn 3: immediately reuses the SAME socket after in-band cancel!
         let msg3 = ws.read().unwrap();
@@ -1327,9 +1395,7 @@ fn chat_websocket_reuses_connection_compresses_large_requests_and_cancels_in_ban
         };
         let frame3: Value = serde_json::from_str(&text3).unwrap();
         assert_eq!(frame3["id"], 3);
-        ws.send(Message::text(
-            r#"{"type":"result","id":3,"status":200,"headers":{},"body":{"choices":[{"index":0,"message":{"role":"assistant","content":"recovered"}}]}}"#,
-        ))
+        ws.send(Message::text(told("chat_socket_down", "result", json!({"id":3,"status":200,"headers":{},"body":{"choices":[{"index":0,"message":{"role":"assistant","content":"recovered"}}]}})).to_string()))
         .unwrap();
     });
 
@@ -1385,17 +1451,30 @@ fn closed_idle_link_reconnects_before_dispatch() {
             socket.set_read_timeout(Some(WAIT)).unwrap();
             let mut ws = accept(socket).unwrap();
             ws.send(Message::text(
-                r#"{"type":"ready","version":1,"capabilities":[]}"#,
+                told(
+                    "chat_socket_down",
+                    "ready",
+                    json!({"version":1,"capabilities":[]}),
+                )
+                .to_string(),
             ))
             .unwrap();
             let frame: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
             assert_eq!(frame["id"], 1);
             ws.send(Message::text(
-                r#"{"type":"start","id":1,"status":200,"headers":{}}"#,
+                told(
+                    "chat_socket_down",
+                    "start",
+                    json!({"id":1,"status":200,"headers":{}}),
+                )
+                .to_string(),
             ))
             .unwrap();
-            ws.send(Message::text(r#"{"type":"delta","id":1,"event":{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}}"#)).unwrap();
-            ws.send(Message::text(r#"{"type":"done","id":1}"#)).unwrap();
+            ws.send(Message::text(told("chat_socket_down", "delta", json!({"id":1,"event":{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}})).to_string())).unwrap();
+            ws.send(Message::text(
+                told("chat_socket_down", "done", json!({"id":1})).to_string(),
+            ))
+            .unwrap();
             ws.close(None).unwrap();
             drop(ws);
             send.send(()).unwrap();

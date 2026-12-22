@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Final, override
 
 import numpy as np
 
+from jarvis import contract
 from jarvis_host.audio.base import FRAME, RATE
 from jarvis_host.audio.stt import is_phantom
 from jarvis_host.voice.constants import TAIL_GAP_FRAMES
@@ -41,8 +42,8 @@ log = logging.getLogger(__name__)
 
 FRAME_BYTES: Final = FRAME * 2  # 1280 int16 samples = 80 ms @ 16 kHz
 KEEPALIVE_S: Final = 30.0
-BURST_CAP_S: Final = 30.0
-BURST_CAP_BYTES: Final = int(BURST_CAP_S * RATE * 2)
+BURST_CAP_S: Final[int] = contract.LIMITS["wake_listen"]["burst_s"]
+BURST_CAP_BYTES: Final = BURST_CAP_S * RATE * 2
 DICTATE_IDLE_S: Final = 10.0
 DICTATE_LATE_S: Final = 60.0
 WAKE_IDLE_S: Final = 180.0  # client sends ping or audio within 3 min, else disconnect

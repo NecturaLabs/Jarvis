@@ -2,21 +2,29 @@
 
 import ast
 import json
+import operator
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, get_args
+from typing import Any, get_args
+
+import messages
+import pytest
 
 import jarvis
 from jarvis import config, config_migrate, contract, todos
-from jarvis_host.webchat import artifact_store, devices, gateway, sandbox
-
-if TYPE_CHECKING:
-    import pytest
+from jarvis_host.spotify.api import SpotifyApi
+from jarvis_host.spotify.auth import TokenStore
+from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.webchat import artifact_store, devices, gateway, sandbox, steps, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
 PACKAGE = ROOT / "packages/jarvis/src/jarvis"
+
+
+def _cases(name: str) -> list[dict[str, Any]]:
+    return json.loads((CONTRACTS / f"cases/{name}.json").read_text(encoding="utf-8"))
 
 
 def _links() -> list[Path]:
@@ -58,6 +66,7 @@ def test_python_types_name_the_shared_choices() -> None:
     assert get_args(config.TimeFormat.__value__) == tuple(choices["time_format"])
     assert get_args(devices.GrantError.__value__) == tuple(choices["sign_in_error"][:5])
     assert contract.LIMITS["settings"]["schema_version"] == config_migrate.SCHEMA_VERSION
+    assert tuple(choices["usage_tier"]) == usage.TIERS
     assert get_args(artifact_store.ShareMode) == tuple(choices["artifact_share"])
     assert get_args(artifact_store.ViewerProvider) == tuple(choices["share_provider"])
     assert [status.value for status in todos.Status] == list(choices["todo_status"])
@@ -133,8 +142,51 @@ def test_the_server_gives_only_the_error_codes_the_client_knows() -> None:
     assert _error_codes("error") | standing == set(contract.CHOICES["gateway_error"])
     assert _error_codes("_error") <= set(contract.CHOICES["sign_in_error"])
 
-    cases = json.loads((CONTRACTS / "cases/gateway_errors.json").read_text(encoding="utf-8"))
+    cases = _cases("gateway_errors")
     bodies = [case["body"]["error"] for case in cases if case["code"] in _error_codes("error")]
     assert bodies == [gateway.error(body["message"], body["type"])["error"] for body in bodies]
     waits = {case["retry_s"] for case in cases} - {None}
     assert waits == {gateway.BUSY_RETRY_S}
+
+
+@pytest.mark.parametrize("case", _cases("step_log"), ids=operator.itemgetter("about"))
+def test_saved_steps_read_as_the_page_showed_them(case: dict[str, Any]) -> None:
+    trace = steps.StepTrace()
+    for event in case["events"]:
+        trace.observe(sandbox.clean_step(event) or {})
+    assert json.loads(trace.saved(stopped=case.get("end") == "stopped")) == case["rows"]
+
+
+def test_every_message_in_the_contract_has_a_sender() -> None:
+    webchat = ROOT / "packages/jarvis-host/src/jarvis_host/webchat"
+    source = "\n".join(file.read_text(encoding="utf-8") for file in webchat.glob("*.py"))
+    sent = set(re.findall(r'(?:emit|send|_event|_finished|_send)\(\s*"([a-z_]+)"', source))
+    sent |= set(re.findall(r'"type":"([a-z_]+)"', source))  # sent as text as it is
+    told = [name for name in messages.MESSAGES if name != "answer" and not name.endswith("_up")]
+    assert {kind for channel in told for kind in messages.MESSAGES[channel]} == sent
+
+
+def test_the_server_runs_every_spotify_tool_the_client_offers(tmp_path: Path) -> None:
+    api = SpotifyApi(TokenStore("id", tmp_path / "token.json"))
+    served = {operation.name for operation in SpotifyOps(api, config.SpotifyConfig()).operations()}
+    catalog = json.loads((CONTRACTS / "catalog.json").read_text(encoding="utf-8"))
+    offered = {tool["schema"]["function"]["name"] for tool in catalog["tools"]}
+    offered = {name for name in offered if name.startswith("spotify_")}
+    assert offered
+    assert offered <= served
+
+
+@pytest.mark.parametrize(
+    ("kind", "message", "wrong"),
+    [
+        ("steered", {"count": 2}, ""),
+        ("steered", {}, "run steered: no ['count']"),
+        ("steered", {"count": True}, "run steered: count is True, unlike 1"),
+        ("steered", {"count": 2, "more": 1}, "run steered: 'more' is not in the contract"),
+        ("arrived", {}, "run has no 'arrived'"),
+    ],
+)
+def test_a_message_unlike_the_contract_is_found(
+    kind: str, message: dict[str, Any], wrong: str
+) -> None:
+    assert messages.problem("run", kind, message) == wrong

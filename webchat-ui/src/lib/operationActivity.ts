@@ -1,3 +1,4 @@
+import { step_outcome } from "@contracts/choices.json";
 import { compaction } from "@contracts/texts.json";
 import { shortTokens } from "@/lib/runWords";
 import type { StepItem, StepStatus, StreamEvent } from "@/types";
@@ -12,15 +13,9 @@ export const MAX_ROWS = 2000;
 export const NOTE_ACTION = "note";
 export const isActivityNote = (step: StepItem) =>
   step.action === NOTE_ACTION && (step.step_id === undefined || step.step_id < 0);
-const DONE_STATES = new Set<StepStatus>(["done", "failed", "blocked", "stopped", "unconfirmed"]);
-
 export const STEP_RESULT: Record<StepStatus, string> = {
   running: "Running…",
-  done: "Done",
-  failed: "Failed",
-  blocked: "Not run",
-  stopped: "Stopped",
-  unconfirmed: "Not confirmed",
+  ...step_outcome,
 };
 
 const PAST: Record<string, string> = {
@@ -101,7 +96,7 @@ export function applyOperationEvent(steps: StepItem[], event: StreamEvent): Step
   const index = steps.findLastIndex((row) => row.status === "running" && row.action !== "thought" &&
     (event.step_id === undefined ? row.step_id === undefined : row.step_id === event.step_id));
   if (index < 0) return steps;
-  const status = event.outcome && DONE_STATES.has(event.outcome) ? event.outcome :
+  const status = event.outcome && Object.hasOwn(step_outcome, event.outcome) ? event.outcome :
     event.ok === true ? "done" : event.ok === false ? "failed" : "unconfirmed";
   return steps.map((row, i) => i === index ? { ...row, status, seconds: seconds(event.seconds) } : row);
 }
