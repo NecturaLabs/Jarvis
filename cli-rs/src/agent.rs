@@ -3,44 +3,20 @@ pub(crate) mod context;
 mod intent;
 mod shown;
 mod title;
-use crate::{
-    Profile,
-    sessions::{Session, folder_id},
-    storage, tools,
-};
 use anyhow::{Context, Result, ensure};
 use jarvis_engine::{
+    Call, Conversation, Host, Interaction, ModelError, Original, SearchLimits, Submission, asks,
     claims, clean,
-    conversation::{Conversation, digest, id},
-    test_summary,
+    conversation::{self, digest, id},
+    inert, redacted, test_summary, tools,
 };
-pub use jarvis_engine::{conversation, inert};
-use jarvis_gateway::{Gateway, SearchLimits};
-use jarvis_local::Local;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-pub trait Interaction {
-    fn emit(&mut self, event: Value);
-    fn approve(&mut self, request: Value) -> String;
-    fn settling(&mut self, _active: bool) {}
-    fn reports(&mut self) -> Vec<String> {
-        vec![]
-    }
-    fn steer(&mut self) -> Vec<String> {
-        vec![]
-    }
-    /// Whether a stopped request can go back into the message box. Never while more messages
-    /// wait: they go out next.
-    fn takes_back(&mut self) -> bool {
-        false
-    }
-}
 pub struct ContextEstimate {
     pub percent: usize,
     pub used: usize,
@@ -78,23 +54,9 @@ const TYPED_COMMAND: &str = "(The user ran this command themselves and has alrea
 /// Longest section one `write_file` call may carry. The model is asked for shorter ones.
 const MAX_WRITE: u64 = 64 * 1024;
 
-/// What the agent works with on this side: the settings, the sign-in, the project and the chat.
-pub struct Host {
-    pub p: Profile,
-    pub folder: PathBuf,
-    pub session: Session,
-    pub gateway: Gateway,
-    pub local: Local,
-    pub model: String,
-    pub model_label: Option<String>,
-    media: jarvis_media::Media,
-    approved_site: bool,
-    identity: String,
-    access: bool,
-}
-
-pub struct Runtime {
-    pub host: Host,
+/// One chat and the request in it.
+pub struct Runtime<H> {
+    pub host: H,
     pub mode: String,
     pub channel: &'static str,
     pub effort: String,
@@ -111,88 +73,10 @@ pub struct Runtime {
     pub context: usize,
     pub selected: Option<String>,
 }
-pub fn budget(p: &Profile, effort: &str) -> (usize, usize) {
-    let coding = |k: &str, default| {
-        p.setting("coding", "chat")
-            .and_then(|v| v.get(k))
-            .and_then(|v| v.as_integer())
-            .and_then(|n| usize::try_from(n).ok())
-            .unwrap_or(default)
-    };
-    let reply = coding("reply_tokens", 8192).clamp(64, 65536);
-    let high = coding("thinking_raised_tokens", 8192)
-        .max(p.number("coding", "reasoning_budget_tokens", 4096))
-        .max(p.number("chat", "thinking_raised_tokens", 4096))
-        .clamp(32, 32768);
-    let low = p.number("chat", "thinking_tokens", 1024).min(high);
-    (
-        reply,
-        match effort {
-            "none" => 0,
-            "low" => low,
-            "medium" => (low + high) / 2,
-            _ => high,
-        },
-    )
-}
-impl Runtime {
-    pub fn open(
-        p: Profile,
-        folder: PathBuf,
-        channel: &'static str,
-        mode: &str,
-        effort: &str,
-        session: Session,
-    ) -> Result<Self> {
-        let folder = storage::canonical(&folder)?;
-        let mut gateway = Gateway::new(p.state.clone()).map_err(anyhow::Error::msg)?;
-        let identity = folder_id(&folder)?;
-        let access = storage::trusted(&p)?.contains(folder.to_str().context("Invalid folder")?)
-            || (channel != "editor" && matches!(mode, "yolo" | "yolofr"));
-        ensure!(
-            access || channel == "editor",
-            "Trust the starting folder in a terminal first"
-        );
-        let sid = &session.conv.sid[session.conv.sid.len().saturating_sub(12)..];
-        let mut local = Local::new(
-            folder.clone(),
-            p.state.clone(),
-            sid,
-            mode,
-            channel == "editor",
-        )
-        .map_err(anyhow::Error::msg)?;
-        local.set_one_shot(channel == "one-shot");
-        let budget = p
-            .setting("coding", "chat")
-            .and_then(|i| i.get("tool_text_chars"))
-            .and_then(|i| i.as_integer())
-            .unwrap_or(20000)
-            .clamp(500, 200000) as usize;
-        local.set_budget(budget);
-        let _ = local.bind_scratch(&p.temp_dir(), &session.conv.sid);
-        let disabled = tools::CATALOG["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|s| s["schema"]["function"]["name"].as_str())
-            .filter(|name| tools::denied(&p, name));
-        gateway.configure_tools(budget, disabled);
-        let helpers = jarvis_media::Media::new(folder.clone());
-        Ok(Self {
-            host: Host {
-                p,
-                folder,
-                session,
-                gateway,
-                local,
-                model: String::new(),
-                model_label: None,
-                media: helpers,
-                approved_site: false,
-                identity,
-                access,
-            },
+impl<H: Host> Runtime<H> {
+    pub fn new(host: H, channel: &'static str, mode: &str, effort: &str) -> Self {
+        Self {
+            host,
             mode: mode.into(),
             channel,
             effort: effort.into(),
@@ -206,30 +90,35 @@ impl Runtime {
             given_back: false,
             context: 49152,
             selected: None,
-        })
+        }
     }
     pub fn active(&self) -> bool {
-        self.host.session.retained()
-            && self.host.session.current_owner(&self.host.p)
-            && folder_id(&self.host.folder).is_ok_and(|v| v == self.host.identity)
-            && (!self.host.access || self.host.local.allowed())
-            && self.host.gateway.active()
+        self.host.active()
+    }
+    /// Whether the mode answers permission questions with yes.
+    fn automatic(&self) -> bool {
+        matches!(self.mode.as_str(), "yolo" | "yolofr")
+    }
+    fn schemas(&self, loaded: &[String]) -> Vec<Value> {
+        tools::schemas(
+            &self.host.settings(),
+            &self.mode,
+            self.host.access(),
+            self.channel,
+            &|name| self.host.available(name),
+            loaded,
+        )
     }
     pub fn report_tests(&self, result: &Value, ui: &mut dyn Interaction) {
         if self.channel == "interactive"
-            && self
-                .host
-                .p
-                .setting("chat", "project_line")
-                .and_then(|v| v.as_bool())
-                != Some(false)
+            && self.host.settings().show_tests
             && let Some(summary) = result["test_tail"].as_str().and_then(test_summary)
         {
             ui.emit(json!({"type":"status","tests":summary,"local_tests":true}));
         }
     }
     pub(crate) fn compact_at(&self) -> usize {
-        let percent = self.host.p.number("chat", "auto_compact_percent", 80);
+        let percent = self.host.settings().compact_percent;
         self.context
             * if (1..=100).contains(&percent) {
                 percent
@@ -240,38 +129,27 @@ impl Runtime {
     }
     pub fn memory_budget(&self) -> usize {
         self.host
-            .p
-            .number(
-                "chat",
-                "memory_tokens",
-                self.context.saturating_sub(12000.min(self.context / 2)),
-            )
+            .settings()
+            .memory_tokens
+            .unwrap_or_else(|| self.context.saturating_sub(12000.min(self.context / 2)))
             .min(self.context)
     }
     pub fn context_estimate(&self) -> ContextEstimate {
-        let schemas = tools::schemas(
-            &self.host.p,
-            &self.mode,
-            self.host.access,
-            self.channel,
-            &self.host.media,
-            &[],
-        );
+        let schemas = self.schemas(&[]);
         // The model server's own count, once known, so the figure does not jump when a task ends.
-        let ratio = self.host.session.conv.meta["token_ratio"]
+        let ratio = self.host.conversation().meta["token_ratio"]
             .as_f64()
             .unwrap_or(1.);
         let counted = |estimate: usize| (estimate as f64 * ratio).ceil() as usize;
         let fixed = counted(
-            (self.system().chars().count() + json!(schemas).to_string().chars().count())
+            (self.system_prompt().chars().count() + json!(schemas).to_string().chars().count())
                 .div_ceil(3)
                 + 8,
         );
         let budget = self.memory_budget();
         let memory = self
             .host
-            .session
-            .conv
+            .conversation()
             .messages(budget * 3)
             .iter()
             .map(|v| {
@@ -285,9 +163,9 @@ impl Runtime {
         let memory = counted(memory);
         let used = fixed + memory;
         let percent = ((used as f64 * 100. / self.context.max(1) as f64).round() as usize).min(100);
-        let turns = self.host.session.conv.turns().len();
+        let turns = self.host.conversation().turns().len();
         let suffix = if turns == 1 { "" } else { "s" };
-        let summary = if self.host.session.conv.data["summary"]
+        let summary = if self.host.conversation().data["summary"]
             .as_str()
             .is_some_and(|s| !s.is_empty())
         {
@@ -308,8 +186,7 @@ impl Runtime {
         let mut report = report;
         if let Some(metrics) = self
             .host
-            .session
-            .conv
+            .conversation()
             .active_turns()
             .iter()
             .rev()
@@ -334,8 +211,7 @@ impl Runtime {
                 ));
             }
         }
-        let report =
-            jarvis_engine::figures(&report, self.host.p.text("chat", "number_format", "comma"));
+        let report = jarvis_engine::figures(&report, &self.host.settings().number_format);
         ContextEstimate {
             percent,
             report,
@@ -349,10 +225,8 @@ impl Runtime {
                 && matches!(mode, "ask" | "auto_edit" | "plan" | "yolo" | "yolofr"),
             "Permission mode is fixed"
         );
-        self.host.gateway.clear_revisions();
-        self.host.media.clear();
-        self.host.approved_site = false;
-        self.host.local.set_mode(mode);
+
+        self.host.set_mode(mode);
         self.mode = mode.into();
         Ok(())
     }
@@ -360,39 +234,18 @@ impl Runtime {
         if self.channel != "editor" {
             return;
         }
-        self.host.gateway.clear_revisions();
-        self.host.media.clear();
-        self.host.approved_site = false;
-        self.host.local.set_mode(mode);
+
+        self.host.set_mode(mode);
         self.mode = mode.into();
     }
-    #[cfg(test)]
-    pub(crate) fn system_prompt_for_test(&self) -> String {
-        self.system()
-    }
-    #[cfg(test)]
-    pub(crate) fn remember_after_reading(
-        &mut self,
-        page: &str,
-        args: &Value,
-        ui: &mut dyn Interaction,
-    ) -> Result<Value> {
-        let mut turn = Turn {
-            outside: (!page.is_empty())
-                .then(|| page.to_owned())
-                .into_iter()
-                .collect(),
-            ..Default::default()
-        };
-        self.execute("remember", args, &mut turn, &AtomicBool::new(false), ui)
-    }
-    fn system(&self) -> String {
+    /// The instructions every model call of this chat begins with.
+    pub fn system_prompt(&self) -> String {
         let mut out = tools::CATALOG["system"].as_str().unwrap().to_owned();
         out.push_str(&format!(
             "\n\nChannel: {}. Permissions: {}.\nLocal project access: {}. OS: {}.",
             self.channel,
             self.mode,
-            if self.host.access {
+            if self.host.access() {
                 "available"
             } else {
                 "unavailable"
@@ -400,12 +253,7 @@ impl Runtime {
             std::env::consts::OS
         ));
         // Without it the model fills in a day from its training. The day alone keeps the cache.
-        out.push_str(
-            &jiff::Timestamp::now()
-                .to_zoned_datetime(jiff::tz::TimeZone::system())
-                .strftime(" Today is %A, %Y-%m-%d.")
-                .to_string(),
-        );
+        out.push_str(&format!(" Today is {}.", self.host.today()));
         if matches!(self.mode.as_str(), "plan" | "read_only") {
             out.push_str(
                 " Inspect and research only. Do not change files, services or run commands.",
@@ -414,10 +262,10 @@ impl Runtime {
         if self.mode == "plan" {
             out.push_str(" Give the proposed plan and stop before implementation.");
         }
-        if self.mode != "plan" && !tools::denied(&self.host.p, "todo_write") {
+        if self.mode != "plan" && !self.host.settings().denies("todo_write") {
             out.push_str("\nUse todo_write for multi-step implementation; skip it for short read-only answers. Keep the list true as you go: as soon as a task is done, mark it completed and the next one in_progress, in the same response as your next call.");
         }
-        if self.host.access {
+        if self.host.access() {
             out.push_str("\nFile tools and commands already start in the open project folder on this PC. Use relative paths such as src/main.ts, with . for the folder itself. Never guess an absolute path. If one is needed, run pwd. Start a server or watcher with & so the command returns. It keeps running until this chat closes.");
             if !matches!(self.mode.as_str(), "plan" | "read_only") {
                 out.push_str("\nWhere a new project goes: list the open folder first. If it is empty, hidden files aside, build the project directly in it. If it holds anything else, make one new folder named after the project and keep every file of it in there, unless the user names a place or is extending what is already there. Say in the answer which folder it is in.");
@@ -432,13 +280,13 @@ impl Runtime {
                 out.push_str("\nCode is done only when the project's formatter, linter and type check pass after your last change, with every finding fixed at its cause, and you have reviewed your work against the request. A new project gets its linter before its features.");
                 out.push_str("\nBefore you call anything interactive done, use it the way its user would: check that each main action does the right thing, also a few seconds later, and test its rules with a short script. A clean build and a page that loads show neither.");
             }
-            if self.host.local.scratch_dir().is_some() {
+            if self.host.has_scratch() {
                 out.push_str(" Use TMPDIR for scratch files and read_file for <persisted-output>.");
             }
         }
-        if self.host.access
-            && !tools::denied(&self.host.p, "use_tools")
-            && !tools::denied(&self.host.p, "read_guide")
+        if self.host.access()
+            && !self.host.settings().denies("use_tools")
+            && !self.host.settings().denies("read_guide")
         {
             out.push_str(
                 "\nBefore any other tool or answer on a matching project task, call read_guide ALONE (never alongside list_files or read_file) for ALL matching guides at once, even for a short review, one-line sketch or simple fix, and wait for their text:\n\
@@ -470,9 +318,9 @@ impl Runtime {
              Disclose failed verification when requested or material; omit irrelevant lookup failures. \
              Distinguish snippets, secondary reports, abstracts and full papers. Keep namesakes separate without connecting evidence.",
         );
-        if self.host.access {
-            if !tools::denied(&self.host.p, "use_tools")
-                && !tools::denied(&self.host.p, "artifact_create")
+        if self.host.access() {
+            if !self.host.settings().denies("use_tools")
+                && !self.host.settings().denies("artifact_create")
             {
                 out.push_str(
                     "\nFor detailed research reports or plans, write a local .md file on this PC with write_file; if the user explicitly asks for an artifact, load artifacts via use_tools and save a frontend-designed one-page sidebar-navigation HTML report on Jarvis Web with artifact_create (private by default unless visibility is specified). Answer quick single-fact lookups directly in chat.",
@@ -483,13 +331,13 @@ impl Runtime {
                 );
             }
         }
-        let clock_rule = if self.host.p.text("chat", "time_format", "12h") == "24h" {
+        let clock_rule = if self.host.settings().day_clock {
             "\nFormat clock times in 24-hour syntax (for example, 14:30) unless the user asks otherwise."
         } else {
             "\nFormat clock times in 12-hour syntax with AM/PM (for example, 2:30 PM) unless the user asks otherwise."
         };
         out.push_str(clock_rule);
-        let numbers = match self.host.p.text("chat", "number_format", "comma") {
+        let numbers = match self.host.settings().number_format.as_str() {
             "dot" => "a dot between thousands and a comma for decimals (for example, 1.234,5)",
             "none" => "no separator between thousands (for example, 1234.5)",
             _ => "",
@@ -500,13 +348,13 @@ impl Runtime {
         if matches!(self.channel, "interactive" | "editor") {
             out.push_str("\nCite file and page reads with the [S-number] label from this turn, and only where that result itself states the fact.");
         }
-        let recovery = self.host.local.recovery();
+        let recovery = self.host.recovery();
         if recovery["unresolved"].as_u64().unwrap_or(0) > 0 {
             out.push_str("\nAn interrupted action may have partially succeeded. Inspect its effects before retrying. Retry only what still needs doing.");
         }
         if recovery["recovering"] == true {
-            if self.host.access {
-                out.push_str(&format!("\n{}", self.host.local.interrupted_changes()));
+            if self.host.access() {
+                out.push_str(&format!("\n{}", self.host.interrupted_changes()));
             }
             out.push_str("\nFollow the newest request. Inspect the interrupted work first. Keep completed work. Clean up only your own partial changes as needed, then follow the new direction. Never resume cancelled work on your own.");
         }
@@ -514,17 +362,17 @@ impl Runtime {
         if self.channel == "interactive" {
             out.push_str("\nIf the subject, source or goal is missing or materially different outcomes remain possible, clarify BEFORE acting. If a decision only the user can make, such as the look, the scope or a trade-off, comes up later, finish what does not depend on it, then ask the same way instead of guessing. Settle small details yourself. To ask, end the reply with a question ending in ? and 3-8 short choices on separate lines, ending choice 1 with ` (Recommended)`:\n1. Best option (Recommended)\n2. Alternative\n3. Another alternative\nSay in a few words inside choice 1 why you recommend it. Put any report before the question and nothing after the choices. Separate related questions by a blank line. The interface adds free text. Skip when clear.");
         }
-        let prefs = self.host.local.preferences();
+        let prefs = self.host.preferences();
         if let Some(text) = prefs["user"].as_str().filter(|s| !s.is_empty()) {
             out.push_str(&format!("\n\n<jarvis-user>\n{text}\n</jarvis-user>"));
         }
-        if self.host.access
+        if self.host.access()
             && let Some(text) = prefs["project"].as_str().filter(|s| !s.is_empty())
         {
             out.push_str(&format!("\n\n<jarvis-project>\n{text}\n</jarvis-project>"));
         }
         if self.channel != "editor" {
-            out.push_str(&self.host.local.saved_notes());
+            out.push_str(&self.host.saved_notes());
         }
         out
     }
@@ -532,12 +380,12 @@ impl Runtime {
     fn remembers(&self) -> bool {
         self.channel == "interactive"
             && !matches!(self.mode.as_str(), "plan" | "read_only")
-            && !tools::denied(&self.host.p, "remember")
+            && !self.host.settings().denies("remember")
     }
     /// Text the user did not write: what tools returned in this chat, and answers drawn from it.
     fn seen_text(&self, t: &Turn) -> Vec<String> {
         let mut seen = t.results.clone();
-        for turn in self.host.session.conv.turns() {
+        for turn in self.host.conversation().turns() {
             let work = turn["work"].as_array().into_iter().flatten();
             seen.extend(
                 work.filter(|m| m["role"] == "tool")
@@ -548,17 +396,17 @@ impl Runtime {
             }
         }
         for summary in [
-            &self.host.session.conv.data["summary"],
+            &self.host.conversation().data["summary"],
             &json!(t.window.summary),
         ] {
-            if self.host.session.conv.data["summary_outside"] == true || !t.outside.is_empty() {
+            if self.host.conversation().data["summary_outside"] == true || !t.outside.is_empty() {
                 seen.extend(summary.as_str().map(str::to_owned));
             }
         }
         seen
     }
     pub fn request(&self, messages: &[Value], schemas: &[Value], stream: bool) -> Value {
-        let (reply, think) = budget(&self.host.p, &self.effort);
+        let (reply, think) = self.host.settings().budget(&self.effort);
         let mut req =
             json!({"messages":messages,"max_tokens":reply+think,"reasoning_effort":self.effort});
         if think == 0 {
@@ -573,12 +421,7 @@ impl Runtime {
         if let Some(selected) = &self.selected {
             req["model"] = json!(selected);
         }
-        if let Some(n) = self
-            .host
-            .p
-            .setting("coding", "temperature")
-            .and_then(|v| v.as_float())
-        {
+        if let Some(n) = self.host.settings().temperature {
             req["temperature"] = json!(n);
         }
         req["stream"] = json!(stream);
@@ -597,7 +440,7 @@ impl Runtime {
         input: &str,
         typed: &str,
         references: &[String],
-        submission: jarvis_media::Submission,
+        submission: Submission,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
@@ -613,7 +456,7 @@ impl Runtime {
         input: &str,
         typed: &str,
         references: &[String],
-        submission: jarvis_media::Submission,
+        submission: Submission,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
@@ -631,13 +474,10 @@ impl Runtime {
         {
             ui.emit(json!({"type":"notice","text":format!("Could not save the unfinished request. {error}")}));
         }
-        if self.host.session.retained() && !self.receipts.is_empty() {
-            self.host
-                .local
-                .finish_turn(result.is_err())
-                .map_err(anyhow::Error::msg)?;
+        if self.host.retained() && !self.receipts.is_empty() {
+            self.host.finish_turn(result.is_err())?;
             if !self.checks.is_empty() {
-                self.checks = self.host.local.recovery()["checks"]
+                self.checks = self.host.recovery()["checks"]
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
@@ -654,8 +494,8 @@ impl Runtime {
         self.checks.clear();
         self.outcome = "failed".into();
         self.given_back = false;
-        self.host.local.begin_turn();
-        self.host.local.user_words(typed);
+        self.host.begin_turn();
+        self.host.user_words(typed);
     }
 
     /// Run a command the user typed, show its output and let the model say what matters in it.
@@ -670,25 +510,30 @@ impl Runtime {
         self.begin_turn(text);
         let args =
             json!({"command":text.strip_prefix('!').context("Missing command prefix")?.trim()});
-        let result = if tools::denied(&self.host.p, "run_command") {
+        let result = if self.host.settings().denies("run_command") {
             let result = json!({"ok":false,"reason":"tool_disabled","text":"Commands are disabled","started":false});
             let receipt = tool_receipt("run_command", &args, &result, Duration::ZERO);
-            storage::audit(&self.host.p, &receipt)?;
+            self.host.audit(&receipt)?;
             self.receipts.push(public_receipt(&receipt));
             result
         } else {
             ui.settling(true);
-            let result = self
-                .host
-                .local
-                .execute("run_command", &args, &[], cancel, &mut |q| ui.approve(q));
+            let result = self.host.execute(
+                Call {
+                    name: "run_command",
+                    args: &args,
+                    outside: &[],
+                    reviewed: false,
+                    automatic: self.automatic(),
+                },
+                cancel,
+                &mut |q| ui.approve(q),
+            );
             ui.settling(false);
+            let result = result?;
             self.receipts
                 .push(public_receipt(local_receipt(&result, ui)));
-            self.host
-                .local
-                .finish_turn(cancel.load(Ordering::Acquire))
-                .map_err(anyhow::Error::msg)?;
+            self.host.finish_turn(cancel.load(Ordering::Acquire))?;
             result
         };
         self.report_tests(&result, ui);
@@ -697,17 +542,17 @@ impl Runtime {
         if !cancelled || display_outcome(receipt) != "cancelled" {
             let mut event = tool_event(
                 receipt["attempt"].as_str().unwrap_or_default(),
-                &self.host.local.shown_args(&args),
+                &self.host.shown_args(&args),
                 &result,
                 receipt,
-                self.host.p.text("chat", "number_format", "comma"),
+                &self.host.settings().number_format,
             );
             // The answer that follows shows the whole output.
             event["direct"] = json!(true);
             ui.emit(event);
         }
         ensure!(!cancelled, Cancelled("Cancelled"));
-        let shown = storage::redacted(&shown::printed(&result));
+        let shown = redacted(&shown::printed(&result));
         if !result["exit_code"].is_i64() {
             return Ok((shown, true));
         }
@@ -730,14 +575,14 @@ impl Runtime {
                     self.active() && !cancel.load(Ordering::Acquire),
                     Cancelled("Cancelled")
                 );
-                self.host.session.verify_revision()?;
+                self.host.verify_revision()?;
                 "Could not summarize earlier turns. History unchanged."
             }
         };
         let quiet = text == "Conversation compacted";
         let mut notice = json!({"type":"notice","text":text,"quiet":quiet});
         if quiet {
-            notice["summary"] = self.host.session.conv.data["summary"].clone();
+            notice["summary"] = self.host.conversation().data["summary"].clone();
         }
         ui.emit(notice);
         Ok(())
@@ -749,14 +594,13 @@ impl Runtime {
         input: &str,
         typed: &str,
         references: &[String],
-        submission: jarvis_media::Submission,
+        submission: Submission,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         let unlimited = self.channel != "editor";
-        let started = Instant::now();
-        let deadline = (!unlimited)
-            .then(|| started + self.host.p.seconds("chat", "max_seconds", 600., 10., 3600.));
+        let started = self.host.instant();
+        let deadline = (!unlimited).then(|| started + self.host.settings().max_time);
         let Progress {
             state,
             messages,
@@ -771,10 +615,10 @@ impl Runtime {
             outside: references.to_vec(),
             ..Turn::default()
         };
-        messages.push(json!({"role":"system","content":self.system()}));
+        messages.push(json!({"role":"system","content":self.system_prompt()}));
         *request = input.to_owned();
-        self.host.session.verify_revision()?;
-        if !self.host.session.conv.active_turns().is_empty()
+        self.host.verify_revision()?;
+        if !self.host.conversation().active_turns().is_empty()
             && self.context_estimate().used >= self.compact_at()
         {
             state.window.history_tried = true;
@@ -792,13 +636,10 @@ impl Runtime {
                 .media
                 .iter()
                 .map(|source| {
-                    self.host
-                        .local
-                        .stage_attachment(source.extension(), source.bytes())
-                        .map_or_else(
-                            || "unavailable".to_owned(),
-                            |name| format!("$TMPDIR/{name}"),
-                        )
+                    self.host.stage_attachment(source).map_or_else(
+                        || "unavailable".to_owned(),
+                        |name| format!("$TMPDIR/{name}"),
+                    )
                 })
                 .collect::<Vec<_>>();
             let prompt = if copies.is_empty() {
@@ -811,14 +652,10 @@ impl Runtime {
         let begin = WORK_BEGINS;
         let mut continuation = String::new();
         let mut continuations = 0;
-        let count = self.host.p.number("chat", "max_steps", 30).clamp(1, 100);
-        let max_calls = self
-            .host
-            .p
-            .number("chat", "max_tool_calls", 40)
-            .clamp(1, 200);
+        let count = self.host.settings().max_steps.clamp(1, 100);
+        let max_calls = self.host.settings().max_tool_calls.clamp(1, 200);
         let mut calls = 0;
-        let mut guard = claims::Guard::after(self.host.session.conv.turns());
+        let mut guard = claims::Guard::after(self.host.conversation().turns());
         if let Some((args, result)) = ran.take() {
             messages[begin - 1]["content"] = json!(format!("{input}\n\n{TYPED_COMMAND}"));
             messages.extend(typed_call(&args, &result));
@@ -846,7 +683,7 @@ impl Runtime {
             );
             ensure!(!cancel.load(Ordering::Acquire), Cancelled("Cancelled"));
             ensure!(
-                deadline.is_none_or(|end| Instant::now() < end),
+                deadline.is_none_or(|end| self.host.instant() < end),
                 "Request timed out"
             );
             for report in ui.reports() {
@@ -856,22 +693,15 @@ impl Runtime {
             for steer in ui.steer() {
                 continuation.clear();
                 continuations = 0;
-                self.host.local.user_words(&steer);
+                self.host.user_words(&steer);
                 intent_words.push_str(&format!("\n{steer}"));
                 state.steered();
-                self.host.local.revisit_inspections();
+                self.host.revisit_inspections();
                 request.push_str(&format!("\n{steer}"));
                 state.window.steers.push(messages.len() - begin);
                 messages.push(json!({"role":"user","content":format!("{steer}\n\n{STEERED}")}));
             }
-            let mut schemas = tools::schemas(
-                &self.host.p,
-                &self.mode,
-                self.host.access,
-                self.channel,
-                &self.host.media,
-                &state.loaded,
-            );
+            let mut schemas = self.schemas(&state.loaded);
             schemas.retain(|schema| {
                 schema["function"]["name"]
                     .as_str()
@@ -884,7 +714,7 @@ impl Runtime {
                 state.window.history_tried = true;
                 self.compact_earlier(cancel, ui)?;
             }
-            let rehydration = state.rehydration(&self.host.session.conv);
+            let rehydration = state.rehydration(self.host.conversation());
             let through = state.window.through;
             let mut body = state.window.request(
                 self,
@@ -898,25 +728,22 @@ impl Runtime {
             )?;
             if state.window.through != through {
                 state.condensed();
-                self.host.local.revisit_inspections();
+                self.host.revisit_inspections();
             }
             if std::mem::take(&mut state.must_look) {
                 body["tool_choice"] = json!("required");
             }
             state.visible_guides(&body["messages"]);
-            let request_timeout =
-                self.host
-                    .p
-                    .seconds("coding", "request_timeout_s", 600., 1., 86400.);
+            let request_timeout = self.host.settings().request_timeout;
             *asked = true;
             let mut tries = 0;
             let response = loop {
                 let timeout = deadline.map_or(request_timeout, |end| {
-                    end.saturating_duration_since(Instant::now())
+                    end.saturating_duration_since(self.host.instant())
                         .min(request_timeout)
                 });
                 let answer = if self.channel == "interactive" {
-                    measured_completion(&self.host.gateway, body.clone(), cancel, timeout, ui).map(
+                    measured_completion(&self.host, body.clone(), cancel, timeout, ui).map(
                         |(response, rate)| {
                             self.estimated_tps = rate;
                             response
@@ -924,46 +751,40 @@ impl Runtime {
                     )
                 } else {
                     self.host
-                        .gateway
                         .complete(body.clone(), cancel, &mut |_| {}, timeout)
-                        .map_err(Into::into)
                 };
                 let interactive = self.channel == "interactive";
                 let most = if interactive { 10 } else { 3 };
                 let reason = answer
                     .as_ref()
                     .err()
-                    .and_then(|error| error.downcast_ref::<jarvis_gateway::ChatError>())
-                    .and_then(|error| Some((error.passing()?, error.code == "busy")))
+                    .and_then(|error| Some((error.passing?, error.busy)))
                     // An editor or a script waits for its turn in its own way. After a drop,
                     // what keeps Jarvis busy may be the lost call itself.
                     .filter(|(_, busy)| interactive || tries > 0 || !busy);
                 match (answer, reason) {
                     (Err(_), Some((reason, _))) if tries < most => {
-                        // Half a second, doubled each time up to 32. The tests go through every
-                        // try, only faster.
-                        let unit = Duration::from_millis(if cfg!(test) { 1 } else { 500 });
-                        let pause = unit * (1 << tries.min(6));
+                        let pause = self.host.retry_pause(tries);
                         tries += 1;
                         ui.emit(json!({
                             "type":"progress","phase":"retrying","reason":reason,
                             "attempt":tries,"limit":most,"wait_ms":pause.as_millis() as u64,
                         }));
-                        let resume = Instant::now() + pause;
-                        while Instant::now() < resume {
+                        let resume = self.host.instant() + pause;
+                        while self.host.instant() < resume {
                             ensure!(
                                 !cancel.load(Ordering::Acquire),
                                 Cancelled("Cancelled or session changed")
                             );
-                            std::thread::sleep(pause.min(Duration::from_millis(20)));
+                            self.host.sleep(pause.min(Duration::from_millis(20)));
                         }
                     }
                     (Err(error), Some((_, false))) => {
-                        return Err(error.context(
+                        return Err(error.error.context(
                             "Jarvis cannot be reached. The work so far is kept. Send a message to continue.",
                         ));
                     }
-                    (answer, _) => break answer?,
+                    (answer, _) => break answer.map_err(|failed| failed.error)?,
                 }
             };
             if let Some(warning) = response["usage_warning"].as_str() {
@@ -980,7 +801,7 @@ impl Runtime {
                 && continuation.is_empty()
                 && state.edit_requested.is_none()
                 && !state.denied
-                && !self.host.local.edit_denied()
+                && !self.host.edit_denied()
                 && self.automatic_write(&response, &schemas)
             {
                 state.edit_requested = Some(self.edit_requested(&intent_words, cancel, ui));
@@ -995,10 +816,10 @@ impl Runtime {
                 continuation.clear();
                 continuations = 0;
                 for steer in steers {
-                    self.host.local.user_words(&steer);
+                    self.host.user_words(&steer);
                     intent_words.push_str(&format!("\n{steer}"));
                     state.steered();
-                    self.host.local.revisit_inspections();
+                    self.host.revisit_inspections();
                     request.push_str(&format!("\n{steer}"));
                     state.window.steers.push(messages.len() - begin);
                     messages.push(json!({"role":"user","content":format!("{steer}\n\n{STEERED}")}));
@@ -1008,7 +829,7 @@ impl Runtime {
             if let Some(count) = response["usage"]["prompt_tokens"].as_u64() {
                 state.window.calibrate(count);
                 if let Some(ratio) = state.window.ratio {
-                    self.host.session.conv.meta["token_ratio"] = json!(ratio);
+                    self.host.conversation_mut().meta["token_ratio"] = json!(ratio);
                 }
             }
             if let Some(metrics) = &mut state.window.metrics
@@ -1168,7 +989,7 @@ impl Runtime {
                     ui.emit(json!({"type":"message","text":words}));
                 }
             }
-            self.host.local.begin_message();
+            self.host.begin_message();
             let mut screenshots = Vec::new();
             if state.report_only() {
                 return self.finish(
@@ -1197,7 +1018,7 @@ impl Runtime {
                     .context("Missing tool call identifier")?;
                 // A terminal stop cancels the rest of this batch. Each call still gets a receipt.
                 let stopped = state.stop.is_some() || inspecting != state.inspection_only;
-                if !stopped && Turn::counts_call(name, self.host.local.unrestricted_local(name)) {
+                if !stopped && Turn::counts_call(name, self.host.unrestricted(name)) {
                     calls += 1;
                 }
                 if !unlimited && calls > max_calls {
@@ -1210,26 +1031,17 @@ impl Runtime {
                 let allowed = !stopped && validate(&schemas, name, &mut args);
                 let vetoed = state.vetoed(name);
                 let fresh = allowed && !vetoed && state.new_call(name, &args);
-                let timeout = self
-                    .host
-                    .p
-                    .setting("coding", "shell")
-                    .and_then(|s| s.get("timeout_s"))
-                    .and_then(|s| s.as_integer())
-                    .unwrap_or(180)
-                    .clamp(1, 3600);
+                let timeout = self.host.settings().command_seconds.clamp(1, 3600);
                 let shell_timeout = Duration::from_secs(timeout as u64);
-                self.host
-                    .local
-                    .set_timeout(deadline.map_or(shell_timeout, |end| {
-                        shell_timeout.min(end.saturating_duration_since(Instant::now()))
-                    }));
-                let tool_started = Instant::now();
+                self.host.set_timeout(deadline.map_or(shell_timeout, |end| {
+                    shell_timeout.min(end.saturating_duration_since(self.host.instant()))
+                }));
+                let tool_started = self.host.instant();
                 if self.channel == "interactive" && allowed && fresh && name != "no_action" {
                     ui.emit(json!({"type":"progress","phase":"tool","name":name}));
                 }
                 if self.channel == "editor" && name != "no_action" {
-                    ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.host.access && self.host.local.allowed()}));
+                    ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.host.access() && self.host.allowed()}));
                 }
                 let mut new_project = false;
                 let result = if stopped {
@@ -1267,7 +1079,7 @@ impl Runtime {
                 } else if !fresh && name == "todo_write" {
                     // After a compaction the model often sends the list it already has.
                     json!({"ok":true,"text":"The list already says this. Go on with the work."})
-                } else if !fresh && !self.host.local.unrestricted_local(name) {
+                } else if !fresh && !self.host.unrestricted(name) {
                     denial("duplicate")
                 } else if name == "no_action" {
                     if let Some(reply) = explicit_answer(&args, tools.len()) {
@@ -1320,10 +1132,9 @@ impl Runtime {
                     new_project = !state.setup_known
                         && matches!(name, "list_files" | "write_file")
                         && !matches!(self.mode.as_str(), "plan" | "read_only")
-                        && !tools::denied(&self.host.p, "read_guide")
+                        && !self.host.settings().denies("read_guide")
                         && self
                             .host
-                            .local
                             .starts_project(args["path"].as_str().unwrap_or_default());
                     ui.settling(true);
                     let execution = self.execute(name, &args, state, cancel, ui);
@@ -1345,7 +1156,7 @@ impl Runtime {
                     self.report_tests(&result, ui);
                 }
                 if fresh {
-                    state.file_revision(&self.host.local, name, &args, &result);
+                    state.file_revision(&|path| self.host.revision_key(path), name, &args, &result);
                 }
                 let call_stagnant = state.stagnant(name, &args, &result);
                 rejected_batch &= call_stagnant;
@@ -1375,7 +1186,7 @@ impl Runtime {
                 let length = raw_text.chars().count();
                 let long = name == "run_command" && length > COMMAND_CHARS;
                 let persisted_path = if long || result["model_text"].is_null() && length > 20000 {
-                    self.host.local.persist_tool_output(uid, raw_text)
+                    self.host.persist_output(uid, raw_text)
                 } else {
                     None
                 };
@@ -1386,7 +1197,7 @@ impl Runtime {
                     && result["snippets_only"] != true
                 {
                     self.sources
-                        .push(storage::redacted(&content).chars().take(8192).collect());
+                        .push(redacted(&content).chars().take(8192).collect());
                     self.places.push(claims::place(name, &args));
                     source = Some(self.sources.len());
                     content = format!("[S{}] {content}", self.sources.len());
@@ -1434,8 +1245,13 @@ impl Runtime {
                 let receipt = if result["tool_outcome"].is_object() {
                     local_receipt(&result, ui).clone()
                 } else {
-                    let receipt = tool_receipt(name, &args, &result, tool_started.elapsed());
-                    storage::audit(&self.host.p, &receipt)?;
+                    let receipt = tool_receipt(
+                        name,
+                        &args,
+                        &result,
+                        self.host.instant().duration_since(tool_started),
+                    );
+                    self.host.audit(&receipt)?;
                     receipt
                 };
                 if self.channel == "editor" && name != "no_action" {
@@ -1447,16 +1263,16 @@ impl Runtime {
                 }
                 let interrupted = self.channel == "interactive" && cancel.load(Ordering::Acquire);
                 if self.channel != "interactive" {
-                    ui.emit(json!({"type":"tool","id":uid,"name":name,"source":source,"exit_code":result["exit_code"],"reason":result["reason"],"text":format!("{} {name}",if ok{"✓"}else{"×"}),"detail":storage::redacted(&content),"ok":ok}));
+                    ui.emit(json!({"type":"tool","id":uid,"name":name,"source":source,"exit_code":result["exit_code"],"reason":result["reason"],"text":format!("{} {name}",if ok{"✓"}else{"×"}),"detail":redacted(&content),"ok":ok}));
                 } else if result["background"] != true
                     && (!interrupted || display_outcome(&receipt) != "cancelled")
                 {
                     ui.emit(tool_event(
                         uid,
-                        &self.host.local.shown_args(&args),
+                        &self.host.shown_args(&args),
                         &result,
                         &receipt,
-                        self.host.p.text("chat", "number_format", "comma"),
+                        &self.host.settings().number_format,
                     ));
                 }
                 ensure!(!interrupted, Cancelled("Cancelled"));
@@ -1476,7 +1292,7 @@ impl Runtime {
                 }
                 if ok
                     && let Some(list) =
-                        state.stale_list(name, at + 1 == tools.len(), &self.host.session.conv)
+                        state.stale_list(name, at + 1 == tools.len(), self.host.conversation())
                 {
                     reminder = Some(list);
                 }
@@ -1619,8 +1435,8 @@ impl Runtime {
         state: &Turn,
         unfinished: Option<&str>,
     ) -> Result<()> {
-        let keep = self.host.p.text("chat", "memory_detail", "full") == "full";
-        self.host.session.conv.append(
+        let keep = self.host.settings().keep_work;
+        self.host.conversation_mut().append(
             input,
             reply,
             if keep {
@@ -1652,22 +1468,22 @@ impl Runtime {
             && unfinished.is_none()
             && state.outside.is_empty()
             && !state.thought.trim().is_empty()
-            && let Some(last) = self.host.session.conv.data["turns"]
+            && let Some(last) = self.host.conversation_mut().data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
             let thought: String = state.thought.trim().chars().take(MAX_THOUGHT).collect();
-            last["thought"] = json!(storage::redacted(&thought));
+            last["thought"] = json!(redacted(&thought));
         }
         if let Some(kind) = unfinished
-            && let Some(last) = self.host.session.conv.data["turns"]
+            && let Some(last) = self.host.conversation_mut().data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
             last["unfinished"] = json!(kind);
         }
         if let Some(metrics) = &state.window.metrics
-            && let Some(last) = self.host.session.conv.data["turns"]
+            && let Some(last) = self.host.conversation_mut().data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
@@ -1675,7 +1491,7 @@ impl Runtime {
         }
         if keep
             && state.window.through > 0
-            && let Some(last) = self.host.session.conv.data["turns"]
+            && let Some(last) = self.host.conversation_mut().data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
@@ -1692,18 +1508,18 @@ impl Runtime {
         if self.channel == "editor"
             && keep
             && !state.activity.is_empty()
-            && let Some(last) = self.host.session.conv.data["turns"]
+            && let Some(last) = self.host.conversation_mut().data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
             last["activity"] = json!(state.activity);
         }
         if let Some(entries) = &state.plan_entries {
-            self.host.session.conv.set_plan(entries.clone());
+            self.host.conversation_mut().set_plan(entries.clone());
         }
-        self.host.session.conv.record_touched(&state.touched);
-        self.host.session.conv.meta["effort"] = json!(self.effort);
-        self.host.session.save_turn(&self.host.p, &state.media)
+        self.host.conversation_mut().record_touched(&state.touched);
+        self.host.conversation_mut().meta["effort"] = json!(self.effort);
+        self.host.save_turn(&state.media)
     }
     fn execute(
         &mut self,
@@ -1713,7 +1529,7 @@ impl Runtime {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<Value> {
-        if (t.denied || self.host.local.edit_denied()) && Turn::blocked_after_denial(name) {
+        if (t.denied || self.host.edit_denied()) && Turn::blocked_after_denial(name) {
             return Ok(denial("edit_denied"));
         }
         // A batch can still contain calls from before the last failed search.
@@ -1742,51 +1558,36 @@ impl Runtime {
             }
             // Every later chat reads the notes, so a password or key never goes in one.
             let note = args["note"].as_str().unwrap_or_default();
-            if storage::redacted(note) != note {
+            if redacted(note) != note {
                 return Ok(
                     json!({"ok":false,"reason":"blocked","text":"Not saved: this looks like a password or key."}),
                 );
             }
             let seen = self.seen_text(t);
-            return Ok(self.host.local.remember_note(args, &seen));
+            return Ok(self.host.remember(args, &seen));
         }
         if tools::media(name) {
-            if !self.active()
-                || !self.host.local.allowed()
-                || self.host.local.commands_blocked()
-                || t.denied
-            {
+            if !self.active() || !self.host.allowed() || self.host.commands_blocked() || t.denied {
                 return Ok(denial("blocked"));
             }
             if args["path"]
                 .as_str()
-                .is_some_and(|v| self.host.local.from_outside(v, &t.outside))
+                .is_some_and(|v| self.host.named_outside(v, &t.outside))
             {
                 return Ok(
                     json!({"ok":false,"reason":"blocked","text":"Not opened: this path appears in text from outside, such as a web page. Ask the user which folder to open."}),
                 );
             }
-            let automatic = self.host.approved_site
-                || self.host.local.commands_approved()
-                || matches!(self.mode.as_str(), "yolo" | "yolofr");
-            let result = self.host.media.execute(name, args, cancel, &mut |action| {
-                let choice = if automatic {
-                    "once".to_string()
-                } else {
-                    ui.approve(action)
-                };
-                if !self.host.gateway.active()
-                    || !self.host.local.allowed()
-                    || !self.host.session.retained()
-                    || cancel.load(Ordering::Acquire)
-                {
-                    return "deny".into();
-                }
-                if choice == "session" {
-                    self.host.approved_site = true;
-                }
-                choice
-            });
+            let call = Call {
+                name,
+                args,
+                outside: &t.outside,
+                reviewed: false,
+                automatic: self.automatic(),
+            };
+            let result = self
+                .host
+                .execute(call, cancel, &mut |request| ui.approve(request))?;
             if result["reason"] == "denied" {
                 t.denied = true;
             }
@@ -1812,66 +1613,40 @@ impl Runtime {
                 );
                 return Ok(wrong);
             }
-            if !self.host.local.document_allowed(args, &t.outside) || !self.active() {
+            if !self.host.document_allowed(args, &t.outside) || !self.active() {
                 return Ok(denial("document_blocked"));
             }
-            let root = self.host.folder.clone();
-            let mut started = false;
-            let automatic = matches!(self.mode.as_str(), "yolo" | "yolofr");
-            let result = jarvis_documents::execute_checked(
-                &root,
+            let call = Call {
                 name,
                 args,
-                cancel,
-                &mut |q| {
-                    if automatic {
-                        "once".into()
-                    } else {
-                        ui.approve(q)
-                    }
-                },
-                &mut || {
-                    if started
-                        || !self.active()
-                        || !self.host.local.document_allowed(args, &t.outside)
-                    {
-                        return false;
-                    }
-                    started = self.host.local.start_document(name, args).is_ok();
-                    started
-                },
-            );
-            if started {
-                self.host
-                    .local
-                    .finish_document(
-                        args["output"].as_str().unwrap_or_default(),
-                        result["ok"] == true,
-                    )
-                    .map_err(anyhow::Error::msg)?;
-            }
+                outside: &t.outside,
+                reviewed: false,
+                automatic: self.automatic(),
+            };
+            let result = self
+                .host
+                .execute(call, cancel, &mut |request| ui.approve(request))?;
             if result["ok"] != true {
                 t.denied = true;
             }
             return Ok(result);
         }
         if tools::local(name) {
-            let mut approve = |prompt| ui.approve(prompt);
-            let result = if t.interactive_auto
+            let reviewed = t.interactive_auto
                 && t.edit_requested != Some(intent::Vote::Edit)
                 && (name == "write_file"
                     || name == "run_command"
-                        && (t.edit_requested.is_some()
-                            || self.host.local.automatic_file_command(args)))
-            {
-                self.host
-                    .local
-                    .execute_reviewed(name, args, &t.outside, cancel, &mut approve)
-            } else {
-                self.host
-                    .local
-                    .execute(name, args, &t.outside, cancel, &mut approve)
+                        && (t.edit_requested.is_some() || self.host.automatic_file_command(args)));
+            let call = Call {
+                name,
+                args,
+                outside: &t.outside,
+                reviewed,
+                automatic: self.automatic(),
             };
+            let result = self
+                .host
+                .execute(call, cancel, &mut |prompt| ui.approve(prompt))?;
             if name == "run_command" && result["ok"] == true && self.active() {
                 for output in result["builds"]
                     .as_array()
@@ -1879,10 +1654,10 @@ impl Runtime {
                     .flatten()
                     .filter_map(Value::as_str)
                 {
-                    self.host.media.bind_build(output);
+                    self.host.built(output);
                 }
             }
-            if self.host.local.edit_denied()
+            if self.host.edit_denied()
                 || name == "write_file"
                     && result["ok"] != true
                     && matches!(
@@ -1915,7 +1690,7 @@ impl Runtime {
                 .filter_map(Value::as_str)
             {
                 if let Some(path) = args[target].as_str()
-                    && self.host.local.from_outside(path, &t.outside)
+                    && self.host.named_outside(path, &t.outside)
                 {
                     return Ok(denial("outside_target"));
                 }
@@ -1939,47 +1714,69 @@ impl Runtime {
                 return Ok(json!({"ok":false,"started":false,"reason":"challenge",
                     "text":"This page required browser verification. Use a different source."}));
             }
-            let result = self
-                .host
-                .gateway
-                .read_with_search_limits(args, cancel, &mut t.searches);
+            let result = self.host.read_page(args, cancel, &mut t.searches);
             if result["reason"] == "challenge" {
                 t.challenges.insert(address);
             }
             return Ok(result);
         }
         if name == "web_search" && args["read"].is_u64() {
-            return Ok(self.search_and_read(args, t, cancel));
+            return self.search_and_read(args, t, cancel, ui);
         }
-        Ok(self.host.gateway.execute(name, args, cancel))
+        self.host.execute(
+            Call {
+                name,
+                args,
+                outside: &t.outside,
+                reviewed: false,
+                automatic: self.automatic(),
+            },
+            cancel,
+            &mut |request| ui.approve(request),
+        )
     }
     /// A search that also opens its first results, which saves the model a step for each page.
-    fn search_and_read(&mut self, args: &Value, t: &mut Turn, cancel: &AtomicBool) -> Value {
+    fn search_and_read(
+        &mut self,
+        args: &Value,
+        t: &mut Turn,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<Value> {
         let mut query = args.clone();
         let count = query
             .as_object_mut()
             .and_then(|fields| fields.remove("read"))
             .and_then(|n| n.as_u64())
             .unwrap_or(0) as usize;
-        let mut result = self.host.gateway.execute("web_search", &query, cancel);
-        if result["ok"] != true || tools::denied(&self.host.p, "web_read") {
-            return result;
+        let call = Call {
+            name: "web_search",
+            args: &query,
+            outside: &t.outside,
+            reviewed: false,
+            automatic: self.automatic(),
+        };
+        let mut result = self
+            .host
+            .execute(call, cancel, &mut |request| ui.approve(request))?;
+        if result["ok"] != true || self.host.settings().denies("web_read") {
+            return Ok(result);
         }
         let mut text = result["text"].as_str().unwrap_or_default().to_owned();
         result["listed"] = json!(shown::listed(&text));
         let words = args["query"].as_str().unwrap_or_default();
-        let pages = self.host.gateway.read_results(&text, words, count, cancel);
+        let pages = self.host.read_results(&text, words, count, cancel);
         result["read"] = json!(pages.len());
         for (url, page) in &pages {
             let page: String = page.chars().take(PAGE_CHARS).collect();
-            self.sources.push(storage::redacted(&page));
+            self.sources.push(redacted(&page));
             self.places
                 .push(claims::place("web_read", &json!({"url":url})));
             t.opened_urls.insert(page_address(url));
             text.push_str(&format!("\n\n[S{}] {url}\n{page}", self.sources.len()));
         }
         result["text"] = json!(text);
-        result
+        Ok(result)
     }
 }
 /// What a search shows of each page it opens. The page itself can still be read whole.
@@ -1996,23 +1793,23 @@ fn page_address(raw: &str) -> String {
 // The protocol can append a call even after several sentences. Report activity
 // without giving the display any of the model's provisional content.
 fn measured_completion(
-    gateway: &Gateway,
+    host: &impl Host,
     body: Value,
     cancel: &AtomicBool,
     timeout: Duration,
     ui: &mut dyn Interaction,
-) -> Result<(Value, Option<f64>)> {
+) -> Result<(Value, Option<f64>), ModelError> {
     let mut first = None;
     let mut span = Duration::ZERO;
     let mut chars = 0;
     let mut activity = 0usize;
-    let mut next = Instant::now();
+    let mut next = host.instant();
     ui.emit(json!({"type":"progress","phase":"generating"}));
-    let response = gateway.complete(
+    let response = host.complete(
         body,
         cancel,
         &mut |delta| {
-            let now = Instant::now();
+            let now = host.instant();
             if let Some(text) = delta["content"].as_str().filter(|s| !s.is_empty()) {
                 span = now.duration_since(*first.get_or_insert(now));
                 chars += text.chars().count();
@@ -2094,7 +1891,7 @@ fn tool_event(uid: &str, args: &Value, result: &Value, receipt: &Value, numbers:
         _ => format!("{action} · {outcome}"),
     };
     let target = target.map(|v| {
-        storage::redacted(&clean(v))
+        redacted(&clean(v))
             .replace(['\n', '\t'], " ")
             .chars()
             .take(80)
@@ -2104,7 +1901,7 @@ fn tool_event(uid: &str, args: &Value, result: &Value, receipt: &Value, numbers:
         text.push_str(&format!(" · {label}"));
     }
 
-    let detail = storage::redacted(&clean(result["text"].as_str().unwrap_or_default()));
+    let detail = redacted(&clean(result["text"].as_str().unwrap_or_default()));
     let mut event = json!({"type":"tool","id":uid,"name":name,"exit_code":result["exit_code"],
            "reason":result["reason"],"text":text,"detail":detail,"ok":result["ok"]==true,
            "outcome":outcome,"action":action,"target":target});
@@ -2207,7 +2004,7 @@ fn denial(reason: &str) -> Value {
 #[derive(Default)]
 struct Turn {
     window: context::Window,
-    media: Vec<jarvis_media::Original>,
+    media: Vec<Original>,
     actions: Vec<String>,
     loaded: Vec<String>,
     outside: Vec<String>,
@@ -2494,7 +2291,13 @@ impl Turn {
     // Only invalidate reads of this file. A stale edit never started and can
     // only be proposed again after a successful read. Local still checks its
     // revision, authorization and exact approval independently.
-    fn file_revision(&mut self, local: &Local, name: &str, args: &Value, result: &Value) {
+    fn file_revision(
+        &mut self,
+        revision_key: &dyn Fn(&str) -> Option<String>,
+        name: &str,
+        args: &Value,
+        result: &Value,
+    ) {
         let changed = name == "run_command" && result["started"] == true
             || name == "write_file" && result["ok"] == true;
         if changed || name.starts_with("preview_") && result["ok"] != true {
@@ -2516,7 +2319,7 @@ impl Turn {
         if !matches!(name, "read_file" | "write_file") {
             return;
         }
-        let Some(path) = args["path"].as_str().and_then(|p| local.revision_key(p)) else {
+        let Some(path) = args["path"].as_str().and_then(revision_key) else {
             return;
         };
         let key = || digest(&format!("{name}:{args}"));
@@ -2563,7 +2366,7 @@ impl Turn {
                 self.inspection_only = true;
             } else {
                 let text = result["text"].as_str().unwrap_or("Command stopped.");
-                self.stop = Some(storage::redacted(&clean(text)));
+                self.stop = Some(redacted(&clean(text)));
             }
         }
     }
@@ -2918,7 +2721,7 @@ impl Turn {
         messages: &mut Vec<Value>,
     ) -> bool {
         // A question with choices waits for the user.
-        if last || self.report_only() || self.stop.is_some() || jarvis_engine::asks(text) {
+        if last || self.report_only() || self.stop.is_some() || asks(text) {
             return false;
         }
         let tasks = self.tasks_due();

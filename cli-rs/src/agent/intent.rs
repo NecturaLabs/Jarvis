@@ -1,5 +1,5 @@
 //! Veto unsolicited automatic edits. A positive vote never grants permission.
-use super::{Interaction, Runtime, validate};
+use super::{Host, Interaction, Runtime, validate};
 use serde_json::{Value, json};
 use std::{sync::atomic::AtomicBool, time::Duration};
 
@@ -53,7 +53,7 @@ fn automatic(channel: &str, mode: &str) -> bool {
     (channel == "one-shot" && mode == "ask") || (channel != "editor" && mode == "auto_edit")
 }
 
-impl Runtime {
+impl<H: Host> Runtime<H> {
     pub(super) fn automatic_write(&self, response: &Value, schemas: &[Value]) -> bool {
         automatic(self.channel, &self.mode)
             && response["choices"][0]["finish_reason"] != "length"
@@ -71,7 +71,7 @@ impl Runtime {
                             .is_some_and(|mut args| {
                                 validate(schemas, name, &mut args)
                                     && (name == "write_file"
-                                        || self.host.local.automatic_file_command(&args))
+                                        || self.host.automatic_file_command(&args))
                             })
                     })
                 })
@@ -153,12 +153,11 @@ impl Runtime {
         }
         let timeout = self
             .host
-            .p
-            .seconds("coding", "request_timeout_s", 600., 1., 86400.)
+            .settings()
+            .request_timeout
             .min(Duration::from_secs(12));
         let reply = self
             .host
-            .gateway
             .complete(body, cancel, &mut |_| {}, timeout)
             .ok()?;
         if let Some(warning) = reply["usage_warning"].as_str() {

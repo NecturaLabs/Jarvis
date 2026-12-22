@@ -8,6 +8,7 @@ description = "How Jarvis carries out a request, for any program around it"
 publish = false
 
 [dependencies]
+anyhow = "=1.0.105"
 jarvis-local = { path = "../local" }
 jiff = "=1.1.1"
 regex = "=1.13.2"

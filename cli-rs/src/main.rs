@@ -6,6 +6,7 @@ mod agent;
 mod audio;
 
 mod help;
+mod host;
 mod interactive;
 mod sessions;
 mod settings;
@@ -288,7 +289,7 @@ impl Args {
 struct Console {
     agent: bool,
 }
-impl agent::Interaction for Console {
+impl jarvis_engine::Interaction for Console {
     fn emit(&mut self, event: Value) {
         if !self.agent && event["type"] == "notice" {
             eprintln!("{}", event["text"].as_str().unwrap_or_default());
@@ -364,7 +365,7 @@ fn one_shot(
     }
     let effort = args.effort.clone().unwrap_or_else(|| p.effort().into());
     let conv = sessions::Session::new(&folder, &effort);
-    let mut runtime = match agent::Runtime::open(p, folder, "one-shot", mode, &effort, conv) {
+    let mut runtime = match host::open(p, folder, "one-shot", mode, &effort, conv) {
         Ok(rt) => rt,
         Err(e) => {
             let prefix = warning

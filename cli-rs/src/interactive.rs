@@ -7,11 +7,13 @@ mod jobs;
 mod slash_tests;
 use crate::{
     Args, Profile, Reply, account,
-    agent::{self, ContextEstimate, Interaction, Runtime},
+    agent::{self, ContextEstimate},
+    host::{self, Runtime},
     sessions::{self, Session},
     storage,
 };
 use anyhow::{Context, Result, ensure};
+use jarvis_engine::Interaction;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -148,7 +150,7 @@ impl Terminal {
         if choices.is_empty() {
             return None;
         }
-        let key = agent::conversation::id();
+        let key = jarvis_engine::conversation::id();
         self.emit(json!({"type":if approval{"approval"}else{"picker"},"id":key,"text":prompt,"choices":choices}));
         while let Ok(event) = self.rx.recv() {
             if matches!(field(&event, "type"), "cancel" | "exit" | "interrupt") {
@@ -382,7 +384,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     }
     let mut snapshot = LiveSnapshot::default();
     let startup = if trusted || forced {
-        let mut rt = Runtime::open(
+        let mut rt = host::open(
             p.clone(),
             folder.clone(),
             "interactive",
@@ -480,7 +482,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
                     return Ok(());
                 }
                 jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
-                let mut rt = Runtime::open(p, folder, "interactive", mode, &effort, *session)?;
+                let mut rt = host::open(p, folder, "interactive", mode, &effort, *session)?;
                 let (model, spotify) = service_status(&rt.host.gateway, None, &ui.cancel);
                 apply_model(&mut rt, &model);
                 ui.emit(json!({"type":"status","spotify_linked":spotify["linked"].as_bool()}));
@@ -862,7 +864,7 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     let result = if command && text.starts_with('!') {
         rt.direct_command(text, &cancel, ui)
     } else {
-        let submission = jarvis_media::submission(files).map_err(anyhow::Error::msg)?;
+        let submission = host::submission(files)?;
         rt.turn_parts(text, text, &[], submission, &cancel, ui)
             .map(|reply| (reply, false))
     };
@@ -998,7 +1000,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                     ui.notice("Wake-word listening is already active.");
                     return Ok(());
                 }
-                let id = agent::conversation::id();
+                let id = jarvis_engine::conversation::id();
                 ui.emit(json!({"type":"notice","text":crate::audio::DISCLOSURE,"disclosure":id}));
                 while let Ok(event) = ui.rx.recv() {
                     if event["type"] == "displayed" && event["id"] == id {
@@ -1126,7 +1128,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.voice.close();
                 ui.emit(ui.voice.status());
             }
-            *rt = Runtime::open(
+            *rt = host::open(
                 rt.host.p.clone(),
                 rt.host.folder.clone(),
                 "interactive",
@@ -1166,7 +1168,7 @@ mod tests {
             settings: Default::default(),
         };
         let conv = Session::new(&folder, "low");
-        let mut rt = Runtime::open(p, folder, "interactive", "ask", "low", conv).unwrap();
+        let mut rt = host::open(p, folder, "interactive", "ask", "low", conv).unwrap();
         let (tx, updates) = mpsc::channel();
         let (relay, rx) = mpsc::channel();
         let mut ui = Terminal {

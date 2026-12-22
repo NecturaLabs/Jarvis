@@ -2,10 +2,11 @@
 //! and permission responses while an outstanding request waits for the gateway.
 use crate::{
     Profile,
-    agent::{Interaction, Runtime, conversation::id, inert},
+    host::{self, Runtime},
     sessions, storage,
 };
 use anyhow::{Context, Result, ensure};
+use jarvis_engine::{Interaction, conversation::id, inert};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -558,7 +559,7 @@ impl Server {
         } else {
             self.mode.as_str()
         };
-        let mut rt = Runtime::open(p, folder, "editor", rt_mode, &effort, session)?;
+        let mut rt = host::open(p, folder, "editor", rt_mode, &effort, session)?;
         if !rt.active() {
             missing(&self.out, key, &sid);
             return Ok(());

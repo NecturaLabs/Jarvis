@@ -175,7 +175,7 @@ impl Supervisor for Runner {
                 json!({"ok":false,"reason":"unavailable","category":"blocked","dispatched":false,"text":"Isolated check not started."}),
             );
         }
-        let id = agent::conversation::id();
+        let id = jarvis_engine::conversation::id();
         let (send, wait) = mpsc::channel();
         let phase = Arc::new(AtomicU8::new(FOREGROUND));
         let cancel = Arc::new(AtomicBool::new(false));

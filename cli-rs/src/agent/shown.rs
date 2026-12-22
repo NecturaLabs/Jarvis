@@ -1,6 +1,5 @@
 //! What the terminal shows for one tool call: a name, its main argument, one result line and a preview.
-use super::clean;
-use crate::storage;
+use jarvis_engine::clean;
 use serde_json::{Value, json};
 
 /// Unchanged lines kept on each side of an edit.
@@ -11,7 +10,7 @@ const MAX_ROWS: usize = 400;
 const MAX_INPUT: usize = 4000;
 
 fn safe(text: &str) -> String {
-    storage::redacted(&clean(text))
+    jarvis_engine::redacted(&clean(text))
 }
 
 fn count(n: usize, noun: &str, numbers: &str) -> String {

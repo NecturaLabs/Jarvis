@@ -6,6 +6,7 @@
 
 pub mod claims;
 pub mod conversation;
+mod host;
 mod numbers;
 mod questions;
 mod redact;
@@ -16,6 +17,10 @@ mod text;
 pub mod tools;
 
 pub use conversation::Conversation;
+pub use host::{
+    Call, Clock, Host, Interaction, Model, ModelError, Original, Store, Submission, Tools,
+    Workspace,
+};
 pub use numbers::{figures, grouped};
 pub use questions::{asks, questions};
 pub use redact::redacted;

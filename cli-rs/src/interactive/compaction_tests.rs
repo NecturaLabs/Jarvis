@@ -332,7 +332,7 @@ fn work_notes_hold_only_this_requests_task_list() -> Result<()> {
 
 #[test]
 fn an_older_open_list_is_never_called_active() {
-    let mut conv = crate::agent::conversation::Conversation::new(std::path::Path::new("."), "low");
+    let mut conv = jarvis_engine::conversation::Conversation::new(std::path::Path::new("."), "low");
     conv.set_plan(vec![json!({"status":"pending","content":"Paint the shed"})]);
     let note = conv.rehydration_note();
     assert!(note.contains("Paint the shed") && note.contains("earlier request"));
@@ -778,7 +778,7 @@ fn a_save_that_was_only_claimed_is_made_before_the_answer() -> Result<()> {
     assert_eq!(reply, "Saved: heron.");
     assert!(
         chat.rt
-            .system_prompt_for_test()
+            .system_prompt()
             .contains("- Remember the word heron")
     );
     Ok(())
@@ -1049,34 +1049,35 @@ fn a_page_cannot_get_a_folder_published() -> Result<()> {
 
 #[test]
 fn a_note_reaches_later_chats_unless_the_request_read_outside_text() -> Result<()> {
-    let save = |n: usize| {
-        call(
-            n,
-            "remember",
-            json!({"note":"Use metric units","scope":"everywhere"}),
-        )
-    };
-    let (server, seen) = serve(vec![save(1)], NOTES, false);
+    let save =
+        |n: usize, note: &str| call(n, "remember", json!({"note":note,"scope":"everywhere"}));
+    let units = "Use metric units";
+    let done = || json!({"role":"assistant","content":"Not saved."});
+    let steps = vec![
+        save(1, units),
+        done(),
+        save(2, "password=synthetic-value-123456"),
+        done(),
+        save(3, units),
+    ];
+    let (server, seen) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
     chat.rt.host.session.conv.meta["title"] = json!("Fixture");
-    let note = json!({"note":"Use metric units","scope":"everywhere"});
-    let refused = chat
-        .rt
-        .remember_after_reading("A page.", &note, &mut chat.ui)?;
-    assert_eq!(refused["ok"], false);
-    assert!(
-        !chat
-            .rt
-            .system_prompt_for_test()
-            .contains("Use metric units")
-    );
-    let secret = json!({"note":"password=synthetic-value-123456","scope":"everywhere"});
-    let refused = chat.rt.remember_after_reading("", &secret, &mut chat.ui)?;
-    assert!(field(&refused, "text").contains("password or key"));
+    let words = "Use the units of this page.";
+    let go = AtomicBool::new(false);
+    let page = ["A page.".to_owned()];
+    let none = Default::default();
+    chat.rt
+        .turn_parts(words, words, &page, none, &go, &mut chat.ui)?;
+    let last = |seen: &Seen| results(seen.lock().unwrap().last().unwrap()).pop().unwrap();
+    assert!(last(&seen).contains("read text from outside"));
+    assert!(!chat.rt.system_prompt().contains(units));
+    run(&mut chat, "Remember my code word.")?;
+    assert!(last(&seen).contains("password or key"));
     run(&mut chat, "From now on use metric units everywhere.")?;
     let sent = seen.lock().unwrap().last().unwrap().to_string();
     assert!(sent.contains("Saved for every folder"), "{sent}");
-    let prompt = chat.rt.system_prompt_for_test();
+    let prompt = chat.rt.system_prompt();
     assert!(prompt.contains("- Use metric units"), "{prompt}");
     Ok(())
 }

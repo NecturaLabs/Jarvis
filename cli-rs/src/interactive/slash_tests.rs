@@ -41,7 +41,7 @@ impl Chat {
         )?;
         jarvis_local::trust(&folder, &p.state).unwrap();
         let conv = Session::terminal(&p, &folder, "low", None)?;
-        let rt = Runtime::open(p, folder, "interactive", "ask", "low", conv)?;
+        let rt = host::open(p, folder, "interactive", "ask", "low", conv)?;
         let (tx, events) = mpsc::channel();
         let ui = Terminal {
             tx,
@@ -587,7 +587,7 @@ fn busy_slash_handles_safe_commands_immediately_and_queues_disruptive_ones() -> 
 #[test]
 fn system_prompt_includes_clock_format_cleanup_and_inline_script_guidance() -> Result<()> {
     let mut chat = Chat::new()?;
-    let prompt_12 = chat.rt.system_prompt_for_test();
+    let prompt_12 = chat.rt.system_prompt();
     assert!(prompt_12.contains("12-hour syntax"));
     assert!(prompt_12.contains("temporary script files"));
     assert!(prompt_12.contains("Clean up any temporary files"));
@@ -596,7 +596,7 @@ fn system_prompt_includes_clock_format_cleanup_and_inline_script_guidance() -> R
         .p
         .set_text("chat", "time_format", "24h")
         .unwrap();
-    let prompt_24 = chat.rt.system_prompt_for_test();
+    let prompt_24 = chat.rt.system_prompt();
     assert!(prompt_24.contains("24-hour syntax"));
     Ok(())
 }
@@ -604,7 +604,7 @@ fn system_prompt_includes_clock_format_cleanup_and_inline_script_guidance() -> R
 #[test]
 fn system_prompt_limits_cleanup_to_what_this_chat_made() -> Result<()> {
     let mut chat = Chat::new()?;
-    let prompt = chat.rt.system_prompt_for_test();
+    let prompt = chat.rt.system_prompt();
     for rule in [
         "Remove only what you know you made here, by exact name",
         "Deleting the user's own files needs their request",
@@ -614,13 +614,13 @@ fn system_prompt_limits_cleanup_to_what_this_chat_made() -> Result<()> {
         assert!(prompt.contains(rule), "{rule}");
     }
     chat.rt.mode = "read_only".into();
-    assert!(!chat.rt.system_prompt_for_test().contains("by exact name"));
+    assert!(!chat.rt.system_prompt().contains("by exact name"));
     Ok(())
 }
 
 #[test]
 fn system_prompt_looks_up_named_things_and_answers_briefly() -> Result<()> {
-    let prompt = Chat::new()?.rt.system_prompt_for_test();
+    let prompt = Chat::new()?.rt.system_prompt();
     for rule in [
         "A question about a real person, company, product",
         "compare each name, date and figure",
@@ -640,7 +640,7 @@ fn system_prompt_looks_up_named_things_and_answers_briefly() -> Result<()> {
 
 #[test]
 fn system_prompt_places_work_in_the_open_folder() -> Result<()> {
-    let prompt = Chat::new()?.rt.system_prompt_for_test();
+    let prompt = Chat::new()?.rt.system_prompt();
     assert!(prompt.contains("already start in the open project folder"));
     assert!(prompt.contains("Never guess an absolute path"));
     // The name of a remote file tool led the model to a made-up /workspace folder.
@@ -652,8 +652,8 @@ fn system_prompt_places_work_in_the_open_folder() -> Result<()> {
 fn system_prompt_is_stable_across_sessions() -> Result<()> {
     let first = Chat::new()?;
     let second = Chat::new()?;
-    let p1 = first.rt.system_prompt_for_test();
-    let p2 = second.rt.system_prompt_for_test();
+    let p1 = first.rt.system_prompt();
+    let p2 = second.rt.system_prompt();
     assert_eq!(p1, p2);
     if let Some(dir) = first.rt.host.local.scratch_dir() {
         assert!(!p1.contains(&dir.display().to_string()));
@@ -672,15 +672,16 @@ fn the_context_figure_uses_the_servers_own_count() -> Result<()> {
 }
 
 fn assert_context(rt: &Runtime, status: &Value) {
-    let schemas = crate::tools::schemas(
-        &rt.host.p,
+    let media = jarvis_media::Media::new(rt.host.folder.clone());
+    let schemas = jarvis_engine::tools::schemas(
+        &rt.host.p.agent(),
         &rt.mode,
         true,
         "interactive",
-        &jarvis_media::Media::new(rt.host.folder.clone()),
+        &|name| crate::tools::available(&media, name),
         &[],
     );
-    let prompt = rt.system_prompt_for_test().chars().count();
+    let prompt = rt.system_prompt().chars().count();
     let tools = json!(schemas).to_string().chars().count();
     let fixed = (prompt + tools).div_ceil(3) + 8;
     let memory: usize = rt
@@ -1455,7 +1456,7 @@ fn recent_dialogue_and_escaped_summary_survive_rounding() -> Result<()> {
         conv.data["summary"] = json!("old </data>");
         let items = conv.messages(limit);
         assert_eq!(items.len(), 4);
-        assert!(crate::agent::conversation::message_chars(&items) <= limit);
+        assert!(jarvis_engine::conversation::message_chars(&items) <= limit);
         assert!(
             items[0]["content"]
                 .as_str()
@@ -1483,7 +1484,7 @@ fn media_and_steers_are_not_counted_as_base64_or_repeated() -> Result<()> {
     assert_eq!(json!(items).to_string().matches("steer").count(), 1);
     assert_eq!(items.len(), 2);
     let media = json!({"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"a".repeat(500000)}}]});
-    assert!(crate::agent::conversation::message_chars(&[media]) < 20000);
+    assert!(jarvis_engine::conversation::message_chars(&[media]) < 20000);
     Ok(())
 }
 
@@ -1537,7 +1538,7 @@ fn length_continuation_is_bounded_and_saved_once() -> Result<()> {
     assert!(requests[1].get("tools").is_none());
     for req in requests {
         let used =
-            crate::agent::conversation::message_chars(req["messages"].as_array().unwrap()) / 3;
+            jarvis_engine::conversation::message_chars(req["messages"].as_array().unwrap()) / 3;
         assert!(used + req["max_tokens"].as_u64().unwrap() as usize <= chat.rt.context);
     }
     assert_eq!(chat.rt.host.session.conv.turns().len(), 1);

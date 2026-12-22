@@ -1,10 +1,7 @@
 //! Terminal metadata and private conversation snapshots have independent lifetimes.
-use crate::{
-    Profile,
-    agent::conversation::{Conversation, digest, id, now},
-    storage,
-};
+use crate::{Profile, storage};
 use anyhow::{Context, Result, bail, ensure};
+use jarvis_engine::conversation::{Conversation, digest, id, now};
 use jarvis_local::ProfileDir;
 use serde_json::{Value, json};
 use std::{
@@ -757,7 +754,7 @@ impl Session {
         Ok(())
     }
 
-    pub fn save_turn(&mut self, p: &Profile, media: &[jarvis_media::Original]) -> Result<()> {
+    pub fn save_turn(&mut self, p: &Profile, media: &[jarvis_engine::Original]) -> Result<()> {
         let old = self.old.clone();
         let result = if media.is_empty() {
             self.save(p)
@@ -771,7 +768,7 @@ impl Session {
         result
     }
 
-    fn save_attachments(&mut self, p: &Profile, media: &[jarvis_media::Original]) -> Result<()> {
+    fn save_attachments(&mut self, p: &Profile, media: &[jarvis_engine::Original]) -> Result<()> {
         let _guard = session_lock(p)?;
         ensure!(
             !self.editor && scoped_id(&self.conv.sid) && self.current_owner(p) && self.retained(),
@@ -793,13 +790,12 @@ impl Session {
         let mut lines = Vec::new();
         for (index, original) in media.iter().enumerate() {
             let number = index + 1;
-            let name = format!("{uid}-{number}.{}", original.extension());
+            let name = format!("{uid}-{number}.{}", original.extension);
             lines.push(format!(
                 "{} {number}: sessions/{}/media/{name}",
-                original.kind(),
-                self.conv.sid
+                original.kind, self.conv.sid
             ));
-            staged.push((name, directory.stage(original.bytes(), 0o600, || Ok(()))?));
+            staged.push((name, directory.stage(&original.bytes, 0o600, || Ok(()))?));
         }
         let note = lines.join("\n");
         turn["request"] =

@@ -1,4 +1,5 @@
 use super::*;
+use jarvis_engine::Settings;
 
 #[derive(Default)]
 struct Events(Vec<Value>);
@@ -11,19 +12,21 @@ impl Interaction for Events {
     }
 }
 
-fn offered(config: &str) -> Vec<Value> {
-    let profile = Profile {
-        config: PathBuf::new(),
-        state: PathBuf::new(),
-        cache: PathBuf::new(),
-        settings: config.parse().unwrap(),
-    };
+fn denying(tool: &str) -> Settings {
+    Settings {
+        denied: [tool.to_owned()].into(),
+        ..Settings::default()
+    }
+}
+
+/// What an editor's request is offered without project access, less one denied tool.
+fn offered(denied: &str) -> Vec<Value> {
     tools::schemas(
-        &profile,
+        &denying(denied),
         "read_only",
         false,
         "editor",
-        &jarvis_media::Media::new(PathBuf::new()),
+        &|_| false,
         &[],
     )
 }
@@ -91,7 +94,7 @@ fn plan_replaces_normalized_tasks_and_clears_without_granting_access() {
     );
     assert_eq!(ui.0[2], json!({"type":"plan","entries":[]}));
     assert!(turn.denied && turn.loaded.is_empty() && turn.actions.is_empty());
-    let disabled = offered("[boundaries.classes]\ntodo_write='deny'");
+    let disabled = offered("todo_write");
     assert!(!validate(&disabled, "todo_write", &mut json!({"todos":[]})));
     for schema in offered("") {
         assert!(!matches!(
@@ -407,19 +410,8 @@ fn skipped_check_only_allows_inspection_with_work_left() {
 
 #[test]
 fn direct_guides_require_both_permissions_and_project_access_in_every_mode() {
-    let helpers = jarvis_media::Media::new(PathBuf::new());
     for deny in ["", "read_guide", "use_tools"] {
-        let settings = if deny.is_empty() {
-            String::new()
-        } else {
-            format!("[boundaries.classes]\n{deny}='deny'")
-        };
-        let profile = Profile {
-            config: PathBuf::new(),
-            state: PathBuf::new(),
-            cache: PathBuf::new(),
-            settings: settings.parse().unwrap(),
-        };
+        let settings = denying(deny);
         for mode in ["plan", "read_only", "ask"] {
             for (channel, access) in [
                 ("editor", false),
@@ -428,11 +420,11 @@ fn direct_guides_require_both_permissions_and_project_access_in_every_mode() {
                 ("one-shot", true),
             ] {
                 let schemas = tools::schemas(
-                    &profile,
+                    &settings,
                     mode,
                     access,
                     channel,
-                    &helpers,
+                    &|_| false,
                     &["guides".into()],
                 );
                 let allowed = access && deny.is_empty();
@@ -724,13 +716,28 @@ fn a_rebuilt_page_can_be_opened_again() {
     assert!(turn.new_call("preview_open", &page));
     assert!(!turn.new_call("preview_open", &page));
     let build = json!({"command":"bun run build"});
-    turn.file_revision(&local, "run_command", &build, &json!({"started":true}));
+    turn.file_revision(
+        &|path| local.revision_key(path),
+        "run_command",
+        &build,
+        &json!({"started":true}),
+    );
     assert!(turn.new_call("preview_open", &page));
     // A preview closes by itself after a while. Then opening it again is no repeat either.
     let key = json!({"handle":"old","action":"key"});
-    turn.file_revision(&local, "preview_interact", &key, &json!({"ok":true}));
+    turn.file_revision(
+        &|path| local.revision_key(path),
+        "preview_interact",
+        &key,
+        &json!({"ok":true}),
+    );
     assert!(!turn.new_call("preview_open", &page));
-    turn.file_revision(&local, "preview_interact", &key, &json!({"ok":false}));
+    turn.file_revision(
+        &|path| local.revision_key(path),
+        "preview_interact",
+        &key,
+        &json!({"ok":false}),
+    );
     assert!(turn.new_call("preview_open", &page));
 }
 
@@ -744,17 +751,32 @@ fn a_command_runs_again_once_something_changed() {
     let test = json!({"command":"cargo test"});
     let ran = json!({"started":true,"ok":false});
     assert!(turn.new_call("run_command", &test));
-    turn.file_revision(&local, "run_command", &test, &ran);
+    turn.file_revision(&|path| local.revision_key(path), "run_command", &test, &ran);
     assert!(!turn.new_call("run_command", &test));
     // A failed edit changed nothing. A saved one, another command or the user's word did.
     let edit = json!({"path":"code","mode":"edit"});
-    turn.file_revision(&local, "write_file", &edit, &json!({"ok":false}));
+    turn.file_revision(
+        &|path| local.revision_key(path),
+        "write_file",
+        &edit,
+        &json!({"ok":false}),
+    );
     assert!(!turn.new_call("run_command", &test));
-    turn.file_revision(&local, "write_file", &edit, &json!({"ok":true}));
+    turn.file_revision(
+        &|path| local.revision_key(path),
+        "write_file",
+        &edit,
+        &json!({"ok":true}),
+    );
     assert!(turn.new_call("run_command", &test));
     let install = json!({"command":"cargo fetch"});
     assert!(turn.new_call("run_command", &install));
-    turn.file_revision(&local, "run_command", &install, &json!({"started":true}));
+    turn.file_revision(
+        &|path| local.revision_key(path),
+        "run_command",
+        &install,
+        &json!({"started":true}),
+    );
     assert!(!turn.new_call("run_command", &install));
     assert!(turn.new_call("run_command", &test));
     turn.steered();
