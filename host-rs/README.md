@@ -84,15 +84,17 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/boundary.rs`, `names.rs`, `path.rs` | Which paths are open, shell-style patterns, and where a path leads |
 | `tools-pc/src/serious.rs`, `words.rs` | Why a shell command is serious, and how a shell splits it |
 | `tools-pc/src/files.rs`, `search.rs`, `write.rs` | Listing, reading, searching and writing files |
+| `tools-pc/src/commands.rs`, `shell.rs` | Running commands and ending them, and the user's own shell command |
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
+| `system/src/clock.rs` | Until when something may still be done, by a clock that the caller reads too |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
 raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
-`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json` and `desktop.json`. The `tools-` libraries and
+`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json` and `desktop.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
@@ -168,10 +170,11 @@ uv run pytest tests/test_spotify_program.py
 uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
 uv run pytest -p rust_pc_plugin tests/test_pc_files.py tests/test_workspace.py
 uv run pytest tests/test_rustfiles_program.py
+uv run pytest -p rust_commands_plugin tests/test_pc_shell.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the media tools and the file tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+the media tools, the file tools and the shell command with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.

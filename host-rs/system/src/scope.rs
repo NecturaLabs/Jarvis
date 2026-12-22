@@ -6,7 +6,7 @@
 
 use std::{
     any::Any,
-    fs::File,
+    fs::{self, File},
     io::{self, Read},
     os::unix::process::ExitStatusExt as _,
     pin::Pin,
@@ -26,7 +26,10 @@ use rustix::{
 };
 use tokio::sync::oneshot;
 
+use crate::clock::Until;
+
 pub const SYSTEMD_RUN: &str = "/usr/bin/systemd-run";
+const SETPRIV: &str = "/usr/bin/setpriv";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const PATH: &str = "/usr/local/bin:/usr/bin";
 /// For the user manager to end a scope, and to answer each question about it.
@@ -50,11 +53,22 @@ impl Stop {
     }
 }
 
+/// Stops what a call started when the call is given up.
+pub struct Leash(pub Stop);
+
+impl Drop for Leash {
+    fn drop(&mut self) {
+        self.0.set();
+    }
+}
+
 /// One program to run. The command line starts with [`SYSTEMD_RUN`] and names `unit` as its scope.
 pub struct Job {
     pub command: Vec<String>,
     pub unit: String,
     pub limit: Duration,
+    /// When nobody waits for it any more, it is not started. Without it, that is no matter.
+    pub until: Option<Until>,
     /// How much of its output and errors is kept, from the start.
     pub keep: usize,
     /// Its standard input: nothing, or a file that it reads without knowing the path.
@@ -132,12 +146,22 @@ fn run(job: Job, stop: &Stop) -> Result<Ran, Trouble> {
         .ok_or(Trouble::NotStarted(io::ErrorKind::InvalidInput))?;
     // One pipe for both, so that what it says stays in its order.
     let (output, writer) = io::pipe().map_err(not_started)?;
-    let mut launcher = launcher(command);
+    fs::metadata(command).map_err(not_started)?;
+    // It dies with this thread. One that this program left behind would go on before it has a scope by
+    // which the caller can end it.
+    let mut launcher = launcher(SETPRIV);
     launcher
+        .args(["--pdeathsig", "KILL", "--", command])
         .args(args)
         .stdin(job.input.map_or_else(Stdio::null, Stdio::from))
         .stdout(writer.try_clone().map_err(not_started)?)
         .stderr(writer);
+    if stop.is_set() {
+        return Err(Trouble::Stopped { ended: true });
+    }
+    if job.until.is_some_and(Until::is_over) {
+        return Err(Trouble::NotStarted(io::ErrorKind::TimedOut));
+    }
     let mut child = launcher.spawn().map_err(not_started)?;
     drop(launcher); // and with it this side's ends of the pipe
     let kept = Arc::new(Mutex::new(Vec::new()));

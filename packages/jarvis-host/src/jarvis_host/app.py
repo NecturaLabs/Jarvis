@@ -74,8 +74,8 @@ from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import ProcessOps
 from jarvis_host.pc.rustdesktop import installed_programs, window_ops
 from jarvis_host.pc.rustfiles import file_ops
+from jarvis_host.pc.rustshell import shell_ops
 from jarvis_host.pc.screenshot import ScreenshotOps, save_folder
-from jarvis_host.pc.shell import ShellOps
 from jarvis_host.pc.stats import StatsOps
 from jarvis_host.pc.volume import VolumeOps
 from jarvis_host.pc.watch import ScreenWatch
@@ -745,7 +745,8 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         ).operations(),
         *([] if address is None else PageOps(address).operations()),
         *PowerOps().operations(),
-        *ShellOps(
+        *shell_ops(
+            config.tools,
             config.shell,
             home or Path.home(),
             max_chars=limits.tool_text_chars,

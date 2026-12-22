@@ -2,6 +2,7 @@
 
 pub mod apart;
 pub mod boundary;
+pub mod commands;
 mod facts;
 pub mod failed;
 pub mod files;
@@ -15,6 +16,7 @@ pub mod pattern;
 mod plaintext;
 pub mod search;
 pub mod serious;
+pub mod shell;
 mod words;
 mod workspace;
 pub mod write;

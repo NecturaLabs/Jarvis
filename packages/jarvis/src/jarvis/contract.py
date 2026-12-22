@@ -63,3 +63,5 @@ DESKTOP: Final[dict[str, Any]] = _read("desktop")
 FILES: Final[dict[str, Any]] = _read("files")
 # What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.
 SERVICES: Final[dict[str, Any]] = _read("services")
+# How a shell command is run and what is said of it, the same in Python and in Rust.
+SHELL: Final[dict[str, Any]] = _read("shell")

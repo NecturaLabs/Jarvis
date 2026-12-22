@@ -713,6 +713,13 @@ def test_a_user_manager_that_cannot_be_asked_is_reported_not_gone(
     assert not shell._end_scope("jarvis-shell-x")  # the wait for the scope, without systemd
 
 
+def test_a_command_with_a_zero_character_is_a_failure_not_a_crash() -> None:
+    ops = ShellOps(ON, HOME, max_chars=100)
+
+    with request_scope(foreign=False), pytest.raises(OperationError, match="could not be started"):
+        _op(ops).run({"command": "echo a\0b"})
+
+
 def test_the_description_says_a_command_runs_at_once() -> None:
     op = ShellOps(ON, HOME, max_chars=100).operations()[0]
 

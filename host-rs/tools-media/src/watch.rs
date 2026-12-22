@@ -16,13 +16,13 @@ use std::{
 use jarvis_system::{
     file,
     folder::{self, Private},
-    scope::{Job, Ran, Stop, Trouble},
+    scope::{Job, Leash, Ran, Stop, Trouble},
 };
 use jarvis_tools_web::{address, facts::seconds};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Caller, Failed, Leash, Media, Piece,
+    Caller, Failed, Media, Piece,
     download::{is_address, only_file},
     facts::{self, FACTS, say},
     log,
@@ -280,6 +280,7 @@ impl Media {
             command: in_sandbox(&command, video.folder(), shows, &unit, limit),
             unit,
             limit,
+            until: None,
             keep,
             input,
             holds: Box::new(video.place.clone()),

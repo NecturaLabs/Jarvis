@@ -1,4 +1,5 @@
-//! What Python and Rust must agree on about files, from `contracts/files.json`.
+//! What Python and Rust must agree on about files and commands, from `contracts/files.json` and
+//! `shell.json`.
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -8,6 +9,11 @@ use serde::Deserialize;
 pub static FILES: LazyLock<Files> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../contracts/files.json"))
         .expect("contracts/files.json holds every fact")
+});
+
+pub static SHELL: LazyLock<Shell> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../contracts/shell.json"))
+        .expect("contracts/shell.json holds every fact")
 });
 
 #[derive(Deserialize)]
@@ -92,4 +98,36 @@ pub fn say(about: &str, what: &str, with: &[(&str, &str)]) -> String {
 /// Why something about `path` is refused.
 pub fn refused(why: &str, path: &str) -> String {
     say("refused", why, &[("path", path)])
+}
+
+/// How the user's own shell commands are run.
+#[derive(Deserialize)]
+pub struct Shell {
+    pub programs: Programs,
+    /// Where a command finds its programs.
+    pub path: String,
+    /// What the journal calls a scope.
+    pub description: String,
+    /// Characters kept for what is said around the output.
+    pub headroom: usize,
+    said: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+pub struct Programs {
+    pub setpriv: String,
+    pub env: String,
+    pub sh: String,
+}
+
+/// One of the texts about a command.
+pub fn say_shell(what: &str, with: &[(&str, &str)]) -> String {
+    fill(&SHELL.said[what], with)
+}
+
+/// A reason as a sentence of its own.
+pub fn said(why: &str) -> String {
+    let mut chars = why.chars();
+    let first = chars.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(chars).chain(['.']).collect()
 }

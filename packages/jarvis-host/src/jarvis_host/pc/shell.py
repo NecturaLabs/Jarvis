@@ -47,15 +47,18 @@ log = logging.getLogger(__name__)
 MAX_COMMAND = 1000
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 SYSTEMCTL = "/usr/bin/systemctl"
-SETPRIV = "/usr/bin/setpriv"
-ENV = "/usr/bin/env"
-SH = "/bin/sh"
-PATH = "/usr/local/bin:/usr/bin"
+SETPRIV: str = contract.SHELL["programs"]["setpriv"]
+ENV: str = contract.SHELL["programs"]["env"]
+SH: str = contract.SHELL["programs"]["sh"]
+PATH: str = contract.SHELL["path"]
 STOP_WAIT_S = 10.0
 CHECK_S = 0.25  # how often a running command checks whether its request was stopped
 # The longest status line, the note that output was cut and the agent's wrapper around a result.
-HEADROOM = 250
-DESCRIPTION = "Jarvis shell command"  # never the command line, which the journal would keep
+HEADROOM: int = contract.SHELL["headroom"]
+# Never the command line, which the journal would keep.
+DESCRIPTION: str = contract.SHELL["description"]
+_SAID: dict[str, str] = contract.SHELL["said"]
+STOPPED: str = contract.MEDIA["said"]["watch"]["stopped"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +161,7 @@ def run_in_scope(
         if not reader.is_alive() and process.stdout is not None:
             process.stdout.close()
     if stopped:
-        raise OperationStoppedError(contract.MEDIA["said"]["watch"]["stopped"])
+        raise OperationStoppedError(STOPPED)
     return Ran(status, bytes(kept).decode(errors="replace"), ended)
 
 
@@ -260,6 +263,13 @@ def _end_scope(unit: str) -> bool:
         return False
     log.warning("the shell command's scope %s was still there after %s s", scope, STOP_WAIT_S)
     return False
+
+
+def _cut_short(prefix: str, why: str, output: str) -> Result:
+    """Return the result of a command that did not end by itself, for the owner in words too."""
+    text = f"{wording.line(prefix, why)}\n{output}"
+    said = f"{why[0].upper()}{why[1:]}."
+    return Result(text, Origin.SHELL, ok=False, spoken=said, acted=True)
 
 
 class ShellOps:
@@ -383,44 +393,30 @@ class ShellOps:
         command = str(args["command"])
         start = Path(str(args["start"])) if args.get("start") else self._where()
         if start != self._where():
-            msg = (
-                "the folder the command would start in changed after it was bound, so "
-                "nothing was run."
-            )
-            raise OperationError(msg)
+            raise OperationError(_SAID["moved"])
         unit = f"jarvis-shell-{secrets.token_hex(6)}"
         try:
             argv = self.command_line(command, unit, start)
             ran = self._runner(argv, unit, self._config.timeout_s, self._max_chars * 4)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # a zero character cannot be in a command line
             log.warning("the shell command could not be started: %s", exc)
-            msg = "the command could not be started."
-            raise OperationError(msg) from exc
+            raise OperationError(_SAID["not_started"]) from exc
         output = ran.output
         kept = cut_inert(output, max(self._max_chars // 2, self._max_chars - HEADROOM))
         if kept != output:
-            output = f"{kept}\n[output cut at {len(kept)} characters]"
+            output = f"{kept}\n{_SAID['cut'].format(count=len(kept))}"
         if not ran.ended:
             log.warning("the shell command's scope %s could not be seen ended", unit)
-            head = wording.line(
-                wording.UNCERTAIN,
-                "the command ran, but something it started may still be running",
-            )
-            said = "The command ran, but something it started may still be running."
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=said, acted=True)
+            return _cut_short(wording.UNCERTAIN, _SAID["left"], output)
         if ran.status is None:
-            seconds = f"{self._config.timeout_s:g} seconds"
-            head = wording.line(
-                wording.STOPPED, f"the command ran out of time after {seconds} and was ended"
-            )
-            said = f"The command ran out of time after {seconds} and was ended."
-            return Result(f"{head}\n{output}", Origin.SHELL, ok=False, spoken=said, acted=True)
+            late = _SAID["late"].format(seconds=f"{self._config.timeout_s:g}")
+            return _cut_short(wording.STOPPED, late, output)
         if ran.status == 0:
-            return Result(f"Exit status 0.\n{output}", Origin.SHELL)
+            return Result(f"{_SAID['done']}\n{output}", Origin.SHELL)
         if ran.status < 0:  # a memory limit ends a command with SIGKILL
-            why = f"the command was ended by signal {-ran.status}, perhaps by a limit"
+            why = _SAID["signal"].format(signal=-ran.status)
         else:
-            why = f"the command ended with exit status {ran.status}"
+            why = _SAID["status"].format(status=ran.status)
         head = wording.line(wording.FAILED, why)
         return Result(f"{head}\n{output}", Origin.SHELL, ok=False, acted=True)
 

@@ -39,6 +39,14 @@ could say what had changed.
   `jarvis-tools match` and kills that when the search's time is up. The engine, `fancy-regex`, counts its steps back, and a
   line that takes too many is passed over, which the answer says. That count alone is not enough: some expressions go on
   for minutes without a step back. Each is read as Python reads it and written anew for the engine.
+- **Shell commands have a setting of their own**, `[tools] commands`, `python` by default. It covers `pc_shell` now. The
+  words, the limits and the programs around a command are in `contracts/shell.json`. Python still decides whose request may
+  run one, binds the folder it starts in and names its scope.
+- **Nothing of a command goes on after Jarvis has given it up.** It must start within 10 seconds, by the same clock as a
+  write, or it does not start. It ends with the program that started it, by `setpriv --pdeathsig`, also before it has a
+  scope. Python then ends the scope by its name, says that what the command did is not known, and does not run it again.
+- One program serves every tool. A call that hangs past its limit ends that program, and so also a command that runs
+  for another request at that moment. With Python such a command would go on.
 - Python keeps the pictures that `read_file` shows the model, the operations' schemas and how a write is said aloud.
 
 ## Consequences
@@ -64,4 +72,4 @@ could say what had changed.
 
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
-- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/boundary.py`, `pc/serious.py`
+- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/boundary.py`, `pc/serious.py`

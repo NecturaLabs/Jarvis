@@ -28,6 +28,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `desktop.json` | What Python and Rust share about the desktop: the limits, how a game's window and a program's entry are told, and the words of the window list. |
 | `files.json` | What Python and Rust share about the user's files: the names that stay shut, the limits, and the words of each answer and refusal. |
 | `serious.json` | Which shell commands are serious, by the names of programs and their options, and why, in words. |
+| `shell.json` | How a shell command is run and what is said of it: the programs around it, where it finds its own, and the words of each end. |
 | `filters/` | What nobody but the owner may use web access for, one file each ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)): what the filter refuses, what stays allowed, what is said on a refusal, whether it has a switch, and its cases. `host-rs/filter` has every file of the folder built in, so a new filter is a new file. The model reads `refuses` and `allows`: measure a change with `tools/filter_bench.py`. |
 | `guides/` | `system.md`, the text the terminal client's prompt begins with, and the guides that both the client and the server give the model. |
 | `cases/` | Inputs with the answer each side that has the rule must give, for rules that more than one language has to run. `cases/agent/` holds whole requests: the replies of a scripted model and the results of its tools, then what must have run, what the user reads and what the chat keeps. Where Python still answers otherwise, `python` says how and which side wins. |
@@ -37,7 +38,7 @@ How each side reads them:
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
   Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json`, `tools-media` `media.json` and
-  `files.json`, `tools-pc` `files.json` and `serious.json`, `tools-desktop` `desktop.json`, `settings` `settings.json`,
+  `files.json`, `tools-pc` `files.json`, `serious.json` and `shell.json`, `tools-desktop` `desktop.json`, `settings` `settings.json`,
   `ctl` `jarvisctl.json`, `filter` the folder `filters/`, and `services` `services.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.

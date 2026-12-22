@@ -27,7 +27,7 @@ use jarvis_filter::{Filters, Verdict};
 use jarvis_program::log::{Event, Level, Outcome};
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
-use jarvis_tools_pc::apart;
+use jarvis_tools_pc::{apart, commands::Commands};
 use jarvis_tools_spotify::{Memory, Spotify, Step, world::World};
 use jarvis_tools_web::{
     Web,
@@ -235,6 +235,7 @@ async fn run(
     let program = Arc::new(Program {
         web: Web::new(wire.clone(), &place.networks),
         spotify: Spotify::new(wire.clone(), place.world),
+        commands: Commands::new(place.runner.clone()),
         media: Media::new(wire, place.networks, place.runner, &place.program),
         itself: place.program,
         say,
@@ -250,10 +251,15 @@ async fn run(
             Err(error) => break Err(error),
         }
     };
-    for (_, (work, _)) in lock(&program.running).drain() {
+    for (_, (work, stop)) in lock(&program.running).drain() {
+        stop.set();
         work.abort();
     }
-    tokio::join!(program.spotify.finish(), program.media.finish());
+    tokio::join!(
+        program.spotify.finish(),
+        program.media.finish(),
+        program.commands.finish(),
+    );
     ended
 }
 
@@ -290,6 +296,7 @@ struct Program {
     web: Web,
     spotify: Spotify,
     media: Media,
+    commands: Commands,
     /// Its own file.
     itself: PathBuf,
     say: mpsc::UnboundedSender<Line>,
@@ -437,6 +444,12 @@ impl Program {
             // An empty one: it failed inside, and what it did until then is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if Commands::knows(&call.name) {
+            let done = self
+                .commands
+                .call(&call.name, call.args, call.setting, call.stop);
+            return done.await.unwrap_or(Value::Null);
         }
         match &*call.name {
             "filter_question" => {
@@ -753,6 +766,7 @@ mod tests {
                 Arc::new(Systemd),
                 "/nonexistent",
             ),
+            commands: Commands::new(Arc::new(Systemd)),
             itself: "/nonexistent".into(),
             say,
             turns: Semaphore::new(AT_ONCE),

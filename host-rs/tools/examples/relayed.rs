@@ -125,6 +125,9 @@ impl Runner for Relay {
             if said["real"] == true {
                 return Systemd.run(job, stop).await;
             }
+            if said["missing"] == true {
+                return Err(Trouble::NotStarted(io::ErrorKind::NotFound));
+            }
             if said["stopped"] == true {
                 return Err(Trouble::Stopped { ended: true });
             }

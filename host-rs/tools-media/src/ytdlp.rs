@@ -188,6 +188,7 @@ async fn job(media: &Media, what: Fetch<'_>, stop: Stop) -> Result<Ran, Trouble>
             command: sandbox,
             unit,
             limit: what.limit,
+            until: None,
             keep: FACTS.limits.kept_output,
             input: Some(File::open(&*media.program).map_err(failed)?),
             holds: Box::new((proxy, Arc::new(bridged), what.holds)),

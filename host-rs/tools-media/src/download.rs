@@ -13,13 +13,13 @@ use std::{
 use jarvis_system::{
     file,
     folder::{self, Private},
-    scope::{Ran, Stop, Trouble},
+    scope::{Leash, Ran, Stop, Trouble},
 };
 use jarvis_tools_web::{address, facts::seconds};
 use serde::Deserialize;
 
 use crate::{
-    Caller, Failed, Leash, Media,
+    Caller, Failed, Media,
     facts::{FACTS, say},
     log,
     ytdlp::{self, DONE_FILE, Fetch, Kind, LEFT},
