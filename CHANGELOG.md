@@ -1933,6 +1933,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- A computer signed in to your Jarvis Web could name a file or a web address as a picture in its model call, and your
+  model server opened it on your PC. A call may now hold only text and the pictures themselves, and it can no longer
+  set anything of the model server (`strata_*`).
 - Jarvis Web follows no link inside a profile. A profile's worker that was taken over could have left one in place of
   a file or folder, so that the server, which works outside the sandbox, read, changed or deleted another account's
   chats, memories, settings, transcripts, recordings or Spotify login. The worker also no longer sees its profile's

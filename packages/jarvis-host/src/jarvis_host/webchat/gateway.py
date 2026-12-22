@@ -217,6 +217,29 @@ def error(message: str, kind: str, **more: object) -> dict[str, object]:
     return {"error": {"message": message, "type": kind, **more}}
 
 
+def _holds_all(message: object) -> bool:
+    """Whether a message holds all that it shows.
+
+    Strata opens a path or an address in a message by itself, on the owner's PC and network. So a
+    picture is here as its own bytes, and what is neither text nor a picture does not pass.
+    """
+    if not isinstance(message, dict):
+        return False
+    content = message.get("content")
+    if not isinstance(content, list):
+        return content is None or isinstance(content, str)
+    return all(isinstance(part, dict) and _holds_itself(part) for part in content)
+
+
+def _holds_itself(part: dict[str, Any]) -> bool:
+    kind = part.get("type", "text")
+    if "image_url" not in part:
+        return kind == "text"
+    picture = part["image_url"]
+    url = picture.get("url") if isinstance(picture, dict) else None
+    return kind == "image_url" and isinstance(url, str) and url.startswith("data:image/")
+
+
 def _counted_guess(body: dict[str, Any], pieces: int) -> Spent:
     """What a call cost when its computer left before Strata said: the body's size, the pieces."""
     size = len(json.dumps(body.get("messages", [])))
@@ -334,14 +357,18 @@ class Gateway:
         exchange.answer(HTTPStatus.OK, {"object": "list", "data": data})
 
     def prepared(self, body: dict[str, Any]) -> dict[str, Any] | None:
-        """The call as it goes to Strata: the owner's model, no pinned prefix, a capped reply.
+        """The call as it goes to Strata: the owner's model, nothing set of Strata, a capped reply.
 
-        None when it is no chat completion at all.
+        None when it is no chat completion at all, or names a file or an address to open.
         """
         messages = body.get("messages")
-        if not isinstance(messages, list) or not messages:
+        if not isinstance(messages, list) or not messages or not all(map(_holds_all, messages)):
             return None
-        sent = {key: value for key, value in body.items() if key not in {"strata_prefix", "n"}}
+        sent = {
+            key: value
+            for key, value in body.items()
+            if key != "n" and not key.startswith("strata_")
+        }
         model = self.chat.model
         sent["model"] = model.config.model
         if isinstance(effort := sent.get("reasoning_effort"), str):
