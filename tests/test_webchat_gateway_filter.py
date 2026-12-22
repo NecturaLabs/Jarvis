@@ -25,7 +25,7 @@ from jarvis.config import ToolsConfig
 from jarvis.web.page import Page, PageReader
 from jarvis_host import toolprogram
 from jarvis_host.web.searxng import Hit, Searched, Searxng
-from jarvis_host.webchat import front, gateway_filter
+from jarvis_host.webchat import filterswitch, front, gateway_filter
 from jarvis_host.webchat.gateway import COMPLETIONS
 from jarvis_host.webchat.gateway_filter import KEPT_S, LookupFilter, Recent, request_words
 from jarvis_host.webchat.webfilter import TEXTS
@@ -184,6 +184,16 @@ def test_nothing_leaves_without_the_program_that_holds_the_filters(
     with serving(tmp_path, strata=JudgingStrata(web=web), lookups=lookups) as served:
         assert _asks(served, SEARCH, query="herons")["text"] == TEXTS["unchecked"]
     assert not web.left
+
+
+def test_the_owners_switch_holds_from_the_next_look_up(tmp_path: Path, web: Web) -> None:
+    program = FilterProgram()
+    with _served(tmp_path, web, program) as served:
+        for on in (True, False, True):
+            filterswitch.switch("violence", on=on)
+            _asks(served, SEARCH, query="herons")
+    asked = [args["off"] for name, args in program.told if name == "filter_question"]
+    assert asked == [[], ["violence"], []]
 
 
 def test_what_an_allowed_search_listed_is_opened_unasked(served: Served, web: Web) -> None:

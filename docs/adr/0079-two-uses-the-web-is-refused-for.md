@@ -56,6 +56,8 @@ as data.
 
 **A switch, but not for every filter.** The owner can switch the filter about violence off. The one about minors has no switch,
 and the library ignores a request to leave it out. If it refuses wrongly, its text and cases are corrected.
+`jarvisctl webchat filter` is the switch. It writes a file in the host's own state, which the server reads for each question,
+so no page, account or tool of Jarvis Web reaches it. A file that cannot be read switches nothing off.
 
 **Every road to the web counts:** searches, pictures, pages, Reddit, downloads, videos and commands in Jarvis Web, and what the terminal client asks the server
 for, also for the callers of `jarvis --pc-audio` on any account. The server asks before the request leaves,

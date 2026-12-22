@@ -33,6 +33,13 @@ def jarvisctl() -> dict[str, Any]:
     return _read("jarvisctl")
 
 
+@functools.cache
+def filters() -> dict[str, dict[str, Any]]:
+    """What nobody but the owner may use web access for, by name (ADR 0079)."""
+    found = (_read(f"filters/{file.stem}") for file in sorted((_LINKS / "filters").iterdir()))
+    return {said["name"]: said for said in found}
+
+
 # How large and how long things may be, by what they are about.
 LIMITS: Final[dict[str, dict[str, Any]]] = _read("limits")
 # The values each option may have, in order, by the option's name; most with the label shown.

@@ -41,7 +41,8 @@ Paths are relative to either Python package.
 - `client/` has the document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists a gateway's web lookups.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
-  `gateway_voice.py` serve devices; `gateway_filter.py`: ADR 0079. `wake_listen.py` detects wake words (ADR 0062).
+  `gateway_voice.py` serve devices; `gateway_filter.py`, `filterswitch.py`: ADR 0079.
+  `wake_listen.py`: wake words (ADR 0062).
 
 ### Voice pipeline
 

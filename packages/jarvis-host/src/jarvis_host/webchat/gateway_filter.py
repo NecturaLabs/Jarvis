@@ -17,12 +17,13 @@ from uuid import uuid4
 from jarvis.jsonutil import objs
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host import toolprogram
+from jarvis_host.webchat import filterswitch
 from jarvis_host.webchat.chaterrors import ChatBusyError, ChatDrainingError, ChatStoppedError
 from jarvis_host.webchat.web_state import snapshot_web_state
 from jarvis_host.webchat.webfilter import Judge, known, leaving
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable, Mapping
+    from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 
     from jarvis.config import ToolsConfig
     from jarvis_host.web.found import Found
@@ -161,6 +162,7 @@ class LookupFilter:
 
     program: Asks
     recent: Recent = field(default_factory=Recent)
+    off: Callable[[], Sequence[str]] = filterswitch.off
 
     @classmethod
     def of(cls, tools: ToolsConfig) -> LookupFilter:
@@ -175,7 +177,7 @@ class LookupFilter:
         about = leaving(name, args, listed)
         if about is None:
             return ""
-        judge = Judge(self.program, asker.chat.model, asker.turn, lambda: words)
+        judge = Judge(self.program, asker.chat.model, asker.turn, lambda: words, self.off)
         refused = judge.one(about)
         return refused.text if refused is not None else ""
 

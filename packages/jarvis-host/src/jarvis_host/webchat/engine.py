@@ -28,7 +28,7 @@ from jarvis_host import enginelink, hostprogram, toolprogram
 from jarvis_host.childlog import ChildLog
 from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
-from jarvis_host.webchat import toolhost
+from jarvis_host.webchat import filterswitch, toolhost
 from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
@@ -207,7 +207,11 @@ class EngineSandbox:
         """Return what judges what a request of anybody but the owner sends to the web."""
         program = self.filters or toolprogram.shared(toolprogram.chosen(self.tools))
         judge = Judge(
-            program, own.model, own.turn, lambda: "\n".join((request.typed, *request.steered))
+            program,
+            own.model,
+            own.turn,
+            lambda: "\n".join((request.typed, *request.steered)),
+            filterswitch.off,
         )
         return Checks(judge, wake)
 

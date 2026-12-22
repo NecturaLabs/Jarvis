@@ -72,10 +72,14 @@ finished by the program that began it.
 
 Two uses of the web are refused to everyone but the owner: sexual content involving minors, and planning violence or terrorism
 ([ADR 0079](adr/0079-two-uses-the-web-is-refused-for.md)). The served model judges each search, address, download
-and site that a command contacts with the user's own words before anything leaves. A refusal is one plain sentence; nothing is listed or counted. Without a judgment nothing
-is sent, and the user is told that it can be tried again. This needs `jarvis-tools`. The
-same holds for the look-ups of the terminal client. While the Python worker answers, only the
+and site that a command contacts with the user's own words before anything leaves. The same holds for the look-ups of
+the terminal client. A refusal is one plain sentence; nothing is listed or counted. Without a judgment nothing is sent,
+and the user is told that it can be tried again. This needs `jarvis-tools`. While the Python worker answers, only the
 owner has the web.
+
+`jarvisctl webchat filter` lists the filters and says which are on. `jarvisctl webchat filter violence off` switches one
+off, and `on` switches it on again. The next look-up goes by it, without a restart. The filter about minors is always on.
+`jarvisctl doctor` says when one is off, and when `jarvis-tools` is missing.
 
 ### Discord sign-in
 

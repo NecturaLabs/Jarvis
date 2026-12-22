@@ -27,7 +27,7 @@ from jarvis.pictures import Picture
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import Transcript
 from jarvis_host.enginelink import MAX_TOKENS, PROTOCOL
-from jarvis_host.webchat import engine, engine_turn
+from jarvis_host.webchat import engine, engine_turn, filterswitch
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.engine_sandbox import Prepared
 from jarvis_host.webchat.engine_shut import UNMASKED
@@ -597,6 +597,14 @@ def test_a_link_is_judged_by_where_it_leads_and_once_a_call(line: Line) -> None:
     assert [asked["requests"] for asked in model.judged] == [
         [{"about_to": "open a web page", "sends": link}] for link in links
     ]
+
+
+def test_the_owners_switch_holds_from_the_next_look_up(line: Line) -> None:
+    for on in (False, True):
+        filterswitch.switch("violence", on=on)
+        line.ask(_asks("q1"), {"wait": "tool_result"}, DONE)
+    asked = [args["off"] for name, args in line.filters.told if name == "filter_question"]
+    assert asked == [["violence"], []]
 
 
 def test_the_owners_own_requests_are_not_judged(line: Line) -> None:
