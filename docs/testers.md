@@ -131,7 +131,7 @@ shell or direct check, `changes` counts observed paths and `incomplete` flags ga
 A verified `exit` in `checks` confirms only the direct process exit code. Check
 that the intended tests ran and covered the change.
 
-The Python terminal and `jarvis acp` send model steps over one authenticated WebSocket
+The terminal client and `jarvis acp` send model steps over one authenticated WebSocket
 per active session. Long idle periods, sign-in changes, and dropped connections can
 require a new socket. Older gateways without the WebSocket route still work over HTTP.
 Local tools and ACP messages between the editor and CLI are unchanged.

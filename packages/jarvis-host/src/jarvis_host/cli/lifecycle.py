@@ -1,4 +1,4 @@
-"""`jarvis start`, `stop`, `restart` and `logs`, and the bar shown while the model loads."""
+"""`jarvisctl start`, `stop`, `restart` and `logs`, and the bar shown while the model loads."""
 
 import contextlib
 import logging
@@ -106,7 +106,7 @@ def _not_started(cfg: config.Config, where: str) -> bool:
     if unit_state(STRATA_UNIT) in RUNNING:
         return False
     print(
-        "jarvis: the model server did not start; see jarvis doctor and "
+        "jarvis: the model server did not start; see jarvisctl doctor and "
         "journalctl --user -u jarvis-strata",
         file=sys.stderr,
     )
@@ -130,7 +130,7 @@ def cmd_start(_args: argparse.Namespace) -> int:
     return code or int(_not_started(cfg, "start"))
 
 
-START_WAIT_S = 600.0  # the longest `jarvis start` shows the model's load before it stops waiting
+START_WAIT_S = 600.0  # the longest `jarvisctl start` shows the model's load before it stops waiting
 START_POLL_S = 1.0
 
 
@@ -148,7 +148,7 @@ def _wait_for_model(cfg: config.Config) -> None:
         print("jarvis: stopped waiting; the model goes on loading in the background")
         return
     if not loaded:
-        print("jarvis: the model is still loading; jarvis status says when it is ready")
+        print("jarvis: the model is still loading; jarvisctl status says when it is ready")
 
 
 def _wait_until_loaded(server: StrataModel, deadline: float) -> bool:
@@ -191,7 +191,7 @@ def _split_lifecycle(action: str, cfg: config.Config) -> int:
                 return 1
         except config.ConfigError, OSError, ValueError:
             print(
-                f"jarvis: could not prepare {unit}. Check jarvis setup and jarvis doctor.",
+                f"jarvis: could not prepare {unit}. Check jarvisctl setup and jarvisctl doctor.",
                 file=sys.stderr,
             )
             return 1
@@ -219,7 +219,7 @@ def _prepare_split_unit(cfg: config.Config, action: str) -> int:
 def _started_at(unit: str) -> float | None:
     """Return when `unit` last became active (Unix time, to the microsecond), or None if stopped.
 
-    Whole seconds are not enough: `jarvis setup` writes Strata's files and starts it within the
+    Whole seconds are not enough: `jarvisctl setup` writes Strata's files and starts it within the
     same second, and those files must not count as newer than the server.
     """
     show = ["show", unit, "-p", "ActiveEnterTimestamp", "--timestamp=us+utc", "--value"]
@@ -242,7 +242,7 @@ def _refresh_strata() -> None:
     """Write Strata's profile and unit from the config, so a setting changed there reaches it.
 
     Files that already hold the same text keep their time, so an unchanged Strata is not
-    restarted. Only `jarvis setup` writes the voice unit, which names the profile Jarvis
+    restarted. Only `jarvisctl setup` writes the voice unit, which names the profile Jarvis
     runs from, and before setup has written Strata's unit nothing is written. A config that
     cannot be read or built, or a file that cannot be written, is said and Jarvis restarts anyway.
     """
@@ -331,7 +331,9 @@ def _read_log_files(args: argparse.Namespace) -> int:
 
 def cmd_logs(args: argparse.Namespace) -> int:
     """Follow the local services' journals, or with `--files` read the JSON log files."""
-    if getattr(args, "files", False):  # the bare `jarvis` overview follows the journal, no options
+    if getattr(
+        args, "files", False
+    ):  # the bare `jarvisctl` overview follows the journal, no options
         return _read_log_files(args)
     if (
         getattr(args, "since", None)

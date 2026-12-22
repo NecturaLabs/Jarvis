@@ -1,4 +1,4 @@
-//! Render clap's parsed arguments and diagnostics using the public Python CLI contract.
+//! Render clap's parsed arguments and diagnostics with the public help text.
 use crate::{Args, Reply, storage};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, ArgAction, CommandFactory, FromArgMatches};
@@ -6,7 +6,6 @@ use serde_json::Value;
 use std::ffi::{OsStr, OsString};
 use std::sync::LazyLock;
 
-// Regenerate with python cli-rs/contracts/export_help.py > cli-rs/contracts/help.json.
 pub(crate) static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../contracts/help.json")).expect("embedded CLI help")
 });
@@ -309,6 +308,24 @@ fn usage_error(command: &str, reason: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn the_help_lists_every_command_and_no_other() {
+        let parsed: BTreeSet<_> = Args::command()
+            .get_subcommands()
+            .flat_map(|command| command.get_name_and_visible_aliases())
+            .map(str::to_owned)
+            .collect();
+        let listed: BTreeSet<_> = CONTRACT["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(parsed, listed);
+        assert!(Args::command().get_subcommands().all(|c| !c.is_hide_set()));
+    }
 
     #[test]
     fn narrow_terminal_preserves_all_help_words() {

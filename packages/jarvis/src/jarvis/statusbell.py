@@ -1,4 +1,4 @@
-"""The status bell: rung whenever what `jarvis status` says may have changed.
+"""The status bell: rung whenever what `jarvisctl status` says may have changed.
 
 The voice loop rings it as it moves from one state to the next, the control commands after a pause
 or a resume, and the model client when a load starts or ends and after an unload. A client that

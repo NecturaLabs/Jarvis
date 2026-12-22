@@ -966,6 +966,19 @@ def _stamp() -> str:
     return time.strftime("%Y%m%d-%H%M%S", time.gmtime())
 
 
+def forget_unsent(profiles: Path) -> None:
+    """Delete every profile's recordings that waited longer than `PENDING_AGE_S` to be sent."""
+    for root in profiles.glob("*/"):
+        if not (speech_folder(root) / PENDING).is_dir():
+            continue  # opening it below would make it
+        with contextlib.suppress(OSError):
+            pending = _speech_dir(root, PENDING)
+            try:
+                _expire(pending)
+            finally:
+                os.close(pending)
+
+
 def _expire(pending: int) -> None:
     """Delete recordings that were transcribed but never sent, a day after.
 

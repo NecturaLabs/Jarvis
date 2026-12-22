@@ -1865,7 +1865,7 @@ def test_a_lock_query_that_cannot_run_counts_as_locked(failure: Exception) -> No
 
 
 def test_a_microphone_started_again_after_a_stop_delivers_frames() -> None:
-    # What `jarvis pause` and `resume` do: the stopped capture's end must not end the new one.
+    # What `jarvisctl pause` and `resume` do: the stopped capture's end must not end the new one.
     one_frame_then_wait = f"head -c {FRAME * 2} /dev/zero; exec sleep 30"
     mic = Microphone(command=["sh", "-c", one_frame_then_wait])
     mic.start()
@@ -1957,7 +1957,7 @@ def test_a_stop_between_the_two_halves_of_a_start_does_not_touch_the_new_capture
     monkeypatch: pytest.MonkeyPatch,
     started_processes: list[subprocess.Popen[bytes]],
 ) -> None:
-    # `jarvis pause` can stop the microphone while a start is under way. A stop that sees the new
+    # `jarvisctl pause` can stop the microphone while a start is under way. A stop that sees the new
     # process with the old (finished) reader thread would close the new pipe under the new reader.
     one_frame_then_wait = f"head -c {FRAME * 2} /dev/zero; exec sleep 30"
     mic = Microphone(command=["sh", "-c", one_frame_then_wait])

@@ -1,4 +1,4 @@
-"""`jarvis uninstall` and the install record, in a throw-away home with a fake `systemctl`."""
+"""`jarvisctl uninstall` and the install record, in a throw-away home with a fake `systemctl`."""
 
 import json
 import sys
@@ -43,7 +43,7 @@ class FakeSystemd:
         return 0
 
     def run_command(self, command: list[str], **_kwargs: object) -> SimpleNamespace:
-        """`subprocess.run` as `jarvis setup` calls it for its daemon-reload."""
+        """`subprocess.run` as `jarvisctl setup` calls it for its daemon-reload."""
         assert command[:2] == ["systemctl", "--user"]
         return SimpleNamespace(returncode=self.systemctl(*command[2:]), stdout="")
 
@@ -69,7 +69,7 @@ def _touch(path: Path, text: str = "x") -> Path:
 
 
 class Install:
-    """A home as install.sh and `jarvis setup` leave it, with things Jarvis did not make beside."""
+    """A home as install.sh and `jarvisctl setup` leave it, with things Jarvis did not make."""
 
     def __init__(self, *, record: bool = True) -> None:
         super().__init__()

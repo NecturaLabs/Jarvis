@@ -19,8 +19,15 @@ from jarvis.transcript import (
     session_of,
     sessions,
 )
+from jarvis_host.webchat import coldstore
 from jarvis_host.webchat.coldstore import COLD_AFTER_S, freeze_quiet_sessions, restore_recording
-from jarvis_host.webchat.speech import wav_bytes
+from jarvis_host.webchat.speech import (
+    PENDING_AGE_S,
+    Speech,
+    forget_unsent,
+    speech_folder,
+    wav_bytes,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -186,3 +193,38 @@ def test_append_while_thawing_waits_for_publication(
     thread.join(4)
     assert not thread.is_alive()
     assert "new record" in path.read_text()
+
+
+def test_the_sweeper_forgets_recordings_nobody_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person may never dictate again, so the next dictation is not what deletes them."""
+    samples = np.zeros(160, dtype=np.int16)
+    folders = {}
+    for name in ("quiet", "busy"):
+        root = tmp_path / "profiles" / name
+        Speech.keep_pending(root, samples, "Play some jazz.")
+        folders[name] = speech_folder(root) / "pending"
+    old = time.time() - PENDING_AGE_S - 1
+    for path in folders["quiet"].iterdir():
+        os.utime(path, (old, old))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "mine.wav").write_bytes(b"sound")
+    os.utime(elsewhere / "mine.wav", (old, old))
+    linked = speech_folder(tmp_path / "profiles" / "linked")
+    linked.mkdir(parents=True)
+    (linked / "pending").symlink_to(elsewhere)
+    (tmp_path / "profiles" / "never-spoke").mkdir()
+    monkeypatch.setattr(coldstore, "FIRST_SWEEP_S", 0)
+    stop = threading.Event()
+    thread = coldstore.start_sweeper(tmp_path / "profiles", stop, forget_unsent)
+    end = time.monotonic() + 5
+    while any(folders["quiet"].iterdir()) and time.monotonic() < end:
+        time.sleep(0.01)
+    stop.set()
+    thread.join(5)
+    assert not list(folders["quiet"].iterdir())
+    assert len(list(folders["busy"].iterdir())) == 2
+    assert (elsewhere / "mine.wav").exists()
+    assert not list((tmp_path / "profiles" / "never-spoke").iterdir())

@@ -201,6 +201,9 @@ class Listener:
     # One request said after the wake word: it ends by itself when the person stops talking, as
     # the voice service's do.
     request: bool = False
+    # The page names the kept recording when it sends the request. A computer sends only the
+    # words, so its recording is not kept.
+    keep_pending: bool = True
 
 
 def serve(
@@ -238,7 +241,11 @@ def _converse(link: Link, dictation: Dictation, listener: Listener) -> None:
         words = dictation.finish()
         if request and (not dictation.requested or is_phantom(words)):
             words = ""
-        clip = speech.keep_pending(listener.root, dictation.samples(), words) if words else ""
+        clip = (
+            speech.keep_pending(listener.root, dictation.samples(), words)
+            if words and listener.keep_pending
+            else ""
+        )
     except (SpeechError, OSError) as exc:
         log.warning("a dictation could not be finished: %s", type(exc).__name__)
         link.send("error", error="Jarvis couldn't make out that recording.")

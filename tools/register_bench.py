@@ -622,7 +622,7 @@ def read_audit(path: Path, last: int = BASELINE_LAST) -> tuple[dict[str, list[Lo
     """Return the newest `last` replies per channel in an audit log, and how many were of others.
 
     A line that is not JSON is skipped. Voice is what the voice service wrote (`via` "voice"), chat
-    what the chat window wrote; `jarvis ask` and the rest are counted, not read. The guard's
+    what the chat window wrote; `jarvisctl -p` and the rest are counted, not read. The guard's
     `reply_trimmed` event comes just before its reply's `reply` event, from the same source.
 
     """

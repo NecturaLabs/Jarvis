@@ -8,7 +8,7 @@ how to check each one. The code paths have fake-environment tests (`tests/test_v
 One opens the microphone for two seconds and one pauses and resumes the running Jarvis.
 The [test matrix](#test-matrix) shows the evidence for each command and transition.
 
-Read the outcome of each step in the voice log: `jarvis logs`, or
+Read the outcome of each step in the voice log: `jarvisctl logs`, or
 `journalctl --user -u jarvis.service -u jarvis-strata.service -f`.
 
 ## Desktop session start and stop
@@ -33,7 +33,7 @@ counts as locked.
 
 - Check: `uv run pytest -m local tests/test_transitions_local.py -k unlocked` at an unlocked screen
   (asks the shell; locks nothing). Seen passing on 2026-11-22.
-- Optional check on your own setup. Set the key to `false`, run `jarvis restart`, lock, say the wake word
+- Optional check on your own setup. Set the key to `false`, run `jarvisctl restart`, lock, say the wake word
   and look for the log line. Unlock and check that Jarvis answers again.
 
 ## PipeWire restart, microphone unplugged
@@ -41,12 +41,12 @@ counts as locked.
 `pw-record` ends when PipeWire restarts. Not verified on this PC: whether it ends or carries on silent
 when its microphone is unplugged (WirePlumber may move it to another source). Jarvis handles both.
 
-- Seen on 2026-11-21 at 15:13 and 15:15: PipeWire restarted, `pw-record` ended, and `jarvis run` exited
+- Seen on 2026-11-21 at 15:13 and 15:15: PipeWire restarted, `pw-record` ended, and `jarvisctl run` exited
   with `AudioError: the microphone stream ended`; systemd started it again 5 s later.
 
 Now the loop opens the microphone again: a capture that ended, or that sent nothing for 5 s
 (`MIC_STALL_S`), is restarted after 1 s, then twice as long after each try that brings no frame, up to 30 s.
-The log says `the microphone stopped (...); opening it again`. Meanwhile `jarvis status` says
+The log says `the microphone stopped (...); opening it again`. Meanwhile `jarvisctl status` says
 `unavailable`; a pause still wins and shows `paused`. A request the lost microphone cuts short ends without
 an apology. The stall time counts only while the loop waits for a frame, not while it answers.
 
@@ -60,7 +60,7 @@ an apology. The stall time counts only while the loop waits for a frame, not whi
 Linux's monotonic clock stands still while the PC sleeps and its boot clock does not. When the gap
 between them grows by 2 s or more between two frames, the loop takes it as a suspend: it drops the
 frames from before it, resets the wake word, and asks the model server for its state: a model whose load
-failed is loaded again (not while paused); an unloaded one stays unloaded, since `jarvis unload` before a
+failed is loaded again (not while paused); an unloaded one stays unloaded, since `jarvisctl unload` before a
 game or the idle unload put it there. The log says `back from sleep after N s: listening afresh`, then
 `back from sleep: the model is <state>`. A stall check cannot fire during the sleep itself, since it
 times with the monotonic clock. A sleep also ends the follow-up window and drops a request begun after
@@ -70,7 +70,7 @@ either.
 
 - Not seen yet: no kept boot of this PC has suspended (`journalctl -k | grep 'PM: suspend'`).
 - Optional check on your own setup. Suspend, wake, say the wake word and look for the log line. Check that
-  `jarvis status --json` shows the model `loaded`.
+  `jarvisctl status --json` shows the model `loaded`.
 
 ## Model drive missing
 
@@ -78,9 +78,9 @@ When the model's drive is mounted `nofail`, the desktop starts without it. `jarv
 `ConditionPathExists=` on the model file, so systemd skips Strata. Nothing is left to wait for.
 
 Jarvis then answers a request at once with "My model's file is missing, so I can't answer. Is its drive
-mounted?" instead of waiting 30 s for the server. `jarvis status` shows the model `missing`, and
-`jarvis doctor` fails the model line with "mount its drive, or run `strata launch` for it again". Once the drive is
-back, `jarvis start` starts Strata.
+mounted?" instead of waiting 30 s for the server. `jarvisctl status` shows the model `missing`, and
+`jarvisctl doctor` fails the model line with "mount its drive, or run `strata launch` for it again". Once the drive is
+back, `jarvisctl start` starts Strata.
 
 - Check: `uv run pytest -m local tests/test_transitions_local.py -k strata` (one status GET). Seen
   passing on 2026-11-22, with the drive mounted.
@@ -88,7 +88,7 @@ back, `jarvis start` starts Strata.
 
 ## Test matrix
 
-Each command in `jarvis --help` crossed with each transition. A cell says how far it is checked:
+Each command in `jarvisctl --help` crossed with each transition. A cell says how far it is checked:
 
 - **F**: a fake-environment test (runs in CI, no hardware).
 - **L**: a `local` test in `tests/test_transitions_local.py` that checks the real piece a fake stands in for; it may not exercise the transition itself. A note says when it has not been run.
@@ -139,7 +139,7 @@ all in `test_transitions_local.py`.
   `test_the_run_reopens_a_lost_microphone_and_notices_one_gone_silent`.
 - `run`, L: `test_the_microphone_sends_frames_without_stalling` opens a healthy microphone and leaves it
   connected. It has yet to run on the reference setup.
-- `run`, O\*: 2026-11-21 at 15:13 and 15:15, PipeWire restarted and `jarvis run` exited.
+- `run`, O\*: 2026-11-21 at 15:13 and 15:15, PipeWire restarted and `jarvisctl run` exited.
 - `status`, F: control `test_the_lost_microphone_state_is_the_voice_loops`, `test_the_public_state_is_one_of_the_bars_states`.
 - `pause`, F: control `test_a_pause_while_waiting_for_the_microphone_frees_the_model_at_once`,
   `test_a_pause_during_a_reopen_wait_leaves_the_microphone_closed_until_resume`,

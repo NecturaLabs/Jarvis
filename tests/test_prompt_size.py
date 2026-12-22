@@ -197,9 +197,12 @@ def test_web_measurement_uses_each_workers_actual_request(
     assert coding["first_call"] == normal["first_call"]
 
 
-def test_client_size_counts_only_loaded_groups(capsys: pytest.CaptureFixture[str]) -> None:
+def test_client_size_measures_what_the_native_client_embeds(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     assert main(["--client", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["ask"]["tools"] > data["untrusted"]["tools"]
-    assert data["ask"]["groups"]["guides"] > 0
-    assert data["ask"]["first_call"] == data["ask"]["system"] + data["ask"]["schemas"]
+    assert data["system"] > 500
+    assert data["tools"] > len(data["groups"])
+    assert {"core", "guides"} <= data["groups"].keys()
+    assert all(size > 0 for size in data["groups"].values())

@@ -160,7 +160,7 @@ def _value(value: object) -> str:
     return _plain(value)
 
 
-# A tool's class as `jarvis tools` and the chat's /config name it.
+# A tool's class as `jarvisctl tools` and the chat's /config name it.
 _TOOL_LABELS = {"safe": "on", "deny": "off"}
 
 
@@ -442,9 +442,9 @@ def _simple(entry: dict[str, object]) -> _Line | None:
 
 
 _CONTROL_LINES = {
-    "pause": "Paused: the microphone is let go (jarvis pause)",
-    "resume": "Listening again (jarvis resume)",
-    "hush": "Hushed (jarvis hush)",
+    "pause": "Paused: the microphone is let go (jarvisctl pause)",
+    "resume": "Listening again (jarvisctl resume)",
+    "hush": "Hushed (jarvisctl hush)",
 }
 
 

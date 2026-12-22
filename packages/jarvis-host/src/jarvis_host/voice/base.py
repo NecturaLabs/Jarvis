@@ -182,7 +182,7 @@ class VoiceBase:
         on this thread. `media_playing` says whether another program plays audio (None when not
         known); no follow-up is taken then either, as what it plays is not the owner speaking to
         Jarvis. `paused` says whether
-        `jarvis pause` let go of the microphone: a request in flight then ends without an
+        `jarvisctl pause` let go of the microphone: a request in flight then ends without an
         apology, and PC audio is not listened to; `until_resumed` returns once it is over.
         `mic_muted` says whether the owner muted the microphone (its frames are silence then): no
         wake word is looked for in them and no follow-up is listened for. While `pc_mute` is on,
@@ -204,7 +204,7 @@ class VoiceBase:
         `clips` keeps the audio of each microphone wake and how it ended (`audio.keep_wake_clips`);
         a wake PC audio heard too is never kept.
         `songs` holds the songs a chat window handed over (`control`'s `play_song`), played between
-        requests; whatever stops the voice (`jarvis hush`, a pause, speech over it) drops them.
+        requests; whatever stops the voice (`jarvisctl hush`, a pause, speech over it) drops them.
         `acknowledgements` are the spoken lines made ahead (`audio.acknowledge`); without them,
         or until they are made, the cues stand in.
         `library` keeps every request, microphone and PC audio alike, from its wake through what
@@ -277,7 +277,7 @@ class VoiceBase:
         self._asleep_s = asleep_s
         self._after_sleep = after_sleep
         self._asleep = asleep_s()  # the sleep seen so far
-        self._muted = False  # `jarvis hush` came during this request: say nothing more
+        self._muted = False  # `jarvisctl hush` came during this request: say nothing more
         self._answered = False  # the last request was the owner's and was answered by voice
         self._said_nothing = False  # the last reply had no words, or the owner asked for quiet
         self._should_stop: Callable[[], bool] = lambda: False
@@ -430,7 +430,7 @@ class VoiceBase:
 
     @property
     def paused(self) -> bool:
-        """Whether Jarvis is paused (`jarvis pause`): it holds no microphone and no model."""
+        """Whether Jarvis is paused (`jarvisctl pause`): it holds no microphone and no model."""
         return self._paused()
 
     @property

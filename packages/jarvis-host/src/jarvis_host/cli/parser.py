@@ -1,4 +1,4 @@
-"""The `jarvis` command line: the commands, their help and their arguments."""
+"""The `jarvisctl` command line: the commands, their help and their arguments."""
 
 import argparse
 import math
@@ -44,7 +44,7 @@ def _wake_names(value: str) -> list[str]:
     return names
 
 
-# What `jarvis help` lists, by group, with each command's one-line summary.
+# What `jarvisctl help` lists, by group, with each command's one-line summary.
 COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "Everyday",
@@ -164,7 +164,7 @@ _DETAILS = {
     ),
     "uninstall": (
         "Stops and disables Jarvis's user units and removes their files, the Python environment "
-        "the installer made and its jarvis command link, as the install record lists them (an "
+        "the installer made and its jarvisctl command link, as the install record lists them (an "
         "older install without one: the names Jarvis installs under). It prints all of it first "
         "and asks you to type yes. The source checkout, the workspace, Strata and Voxtype are "
         "never touched."
@@ -499,7 +499,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
     _settings_options(made)
     tool = made["tools"]
-    tool.add_argument("name", nargs="?", help="the tool, as `jarvis tools` lists it")
+    tool.add_argument("name", nargs="?", help="the tool, as `jarvisctl tools` lists it")
     tool.add_argument(
         "setting",
         nargs="?",
@@ -624,7 +624,7 @@ def _settings_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
         made["voice"].add_argument(
             "name",
             nargs="?",
-            help="voice name from `jarvis voice`; female or male for the default of each",
+            help="voice name from `jarvisctl voice`; female or male for the default of each",
         )
 
 
@@ -655,7 +655,7 @@ def _span(text: str) -> timedelta:
 def _logs_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     """Add the options of `logs`: reading the JSON log files instead of following the journal."""
     logs = made["logs"]
-    logs.usage = "jarvis logs [options]"  # the options would wrap the usage past its one line
+    logs.usage = "jarvisctl logs [options]"  # the options would wrap the usage past its one line
     logs.add_argument(
         "--files", action="store_true", help="read the JSON log files instead of the journal"
     )
@@ -689,7 +689,7 @@ def _setup_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
         setup.add_argument("--has-run-config", action="store_true", help=argparse.SUPPRESS)
         setup.add_argument("--from-installer", action="store_true", help=argparse.SUPPRESS)
         setup.add_argument(
-            "--update-branch", metavar="NAME", help="release branch for jarvis update"
+            "--update-branch", metavar="NAME", help="release branch for jarvisctl update"
         )
         setup.add_argument(
             "--strata-vram-reserve-mib",
@@ -704,7 +704,7 @@ def _setup_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
     made["doctor"].add_argument(
         "--essential", action="store_true", help="report Spotify login problems as notes"
     )
-    made["doctor"].usage = "jarvis doctor [options]"  # every option named, it takes two lines
+    made["doctor"].usage = "jarvisctl doctor [options]"  # every option named, it takes two lines
     made["doctor"].add_argument(
         "--quick",
         action="store_true",
@@ -724,7 +724,7 @@ def _setup_options(made: Mapping[str, argparse.ArgumentParser]) -> None:
 
 
 def cmd_help(_args: argparse.Namespace) -> int:
-    """Print the list of commands, as `jarvis --help` does."""
+    """Print the list of commands, as `jarvisctl --help` does."""
     build_parser().print_help()
     return 0
 

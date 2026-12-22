@@ -3,17 +3,17 @@
 T3 Code drops message chunks that arrive outside a prompt, so an announcement written into a
 session waits for the owner's next message. T3 Code's own command line can start a turn instead:
 `t3 thread send <thread> -` hands a message to a thread, and "a busy thread gets it as its next
-turn; nothing is interrupted". The turn reaches `jarvis acp` as a prompt, and `jarvis acp` answers
-it with the announcement itself, without the model or any tool (`acp.py`), so the owner sees the
-line with T3 Code's own turn-finished notification.
+turn; nothing is interrupted". The turn reaches `jarvisctl acp` as a prompt, and `jarvisctl acp`
+answers it with the announcement itself, without the model or any tool (`acp.py`), so the owner sees
+the line with T3 Code's own turn-finished notification.
 
-The message carries a tag only Jarvis can make: a keyed hash (the key is a private file in
-Jarvis's state folder) of the announcement's number, time and words. A prompt without a valid tag
-is the owner's ordinary input. Which threads: those of the project a session was opened in whose
-provider is a Jarvis ACP provider, found from T3 Code's settings (`providerInstances` whose
-command arguments are `acp` and whose program is named `jarvis`) unless `acp.t3_provider` names
-the provider; the newest that is not settled. Nothing happens, and nothing is raised, when `t3` is
-not there, the settings name no Jarvis provider or the thread cannot be found.
+The message carries a tag only Jarvis can make: a keyed hash (the key is a private file in Jarvis's
+state folder) of the announcement's number, time and words. A prompt without a valid tag is the
+owner's ordinary input. Which threads: those of the project a session was opened in whose provider
+is a Jarvis ACP provider, found from T3 Code's settings (`providerInstances` whose command arguments
+are `acp` and whose program's name starts with `jarvis`) unless `acp.t3_provider` names the
+provider; the newest that is not settled. Nothing happens, and nothing is raised, when `t3` is not
+there, the settings name no Jarvis provider or the thread cannot be found.
 
 The program is started with an argument list, never a shell; the words go to its standard input.
 """
@@ -219,7 +219,7 @@ def installed(command: str = "t3") -> bool:
 
 
 def jarvis_providers() -> frozenset[str]:
-    """Return the ids of T3 Code's providers that run `jarvis acp` (or `jarvis acp --coding`)."""
+    """Return the ids of T3 Code's providers that run `jarvisctl acp` (also with `--coding`)."""
     path = t3_home() / "userdata" / "settings.json"
     try:
         if path.stat().st_size > MAX_SETTINGS_BYTES:
@@ -298,7 +298,7 @@ class T3Push:
         )
 
     def _wanted(self) -> frozenset[str]:
-        """The providers to push into: those T3 Code runs as `jarvis acp`, or the one picked."""
+        """The providers to push into: those T3 Code runs as `jarvisctl acp`, or the one picked."""
         runs_jarvis = self._providers()
         return runs_jarvis & {self._provider} if self._provider else runs_jarvis
 
@@ -307,7 +307,7 @@ class T3Push:
         if self._provider and self._provider not in self._providers():
             return (
                 f"acp.t3_provider {self._provider!r} is not a T3 Code provider that runs "
-                "`jarvis acp` in its settings, so nothing is pushed"
+                "`jarvisctl acp` in its settings, so nothing is pushed"
             )
         return None
 

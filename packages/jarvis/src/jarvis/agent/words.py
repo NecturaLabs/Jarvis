@@ -1,14 +1,12 @@
 """The `Agent` layer that cuts a reply or call that is too long and words how a request ends."""
 
 import json
-import re
 from typing import TYPE_CHECKING, Any
 
 from jarvis.agent.claims import (
     asks_what_was_meant,
     claimed_deeds,
     claims_action,
-    claims_verification,
     guessed_reading,
     own_words,
     partial_reply,
@@ -61,9 +59,6 @@ if TYPE_CHECKING:
     from jarvis.operations import Result
 
 
-_UNCONFIRMED = "I could not confirm that claim. Only the recorded checks establish what passed."
-
-
 class AgentWords(AgentLongRun):
     """Cutting a reply or a call that is too long, and the words a request ends on."""
 
@@ -88,20 +83,11 @@ class AgentWords(AgentLongRun):
         """
         if not turn.open_tasks or turn.last or turn.carrying_on or turn.carried_on >= MAX_CARRY_ON:
             return False
-        if turn.client and turn.stuck:
-            return False
         turn.carried_on += 1
         turn.carrying_on = True
         self._audit.record("carried_on", open_tasks=turn.open_tasks)
         count = turn.open_tasks
         reminder = OPEN_TASKS_REMINDER.format(count=count, s="" if count == 1 else "s")
-        if turn.client:
-            turn.repeated = 0
-            reminder = (
-                f"Open tasks remaining: {count}. Continue authorized work with the next tool "
-                "call. Respect refusals. If blocked, report what remains and why. Ask only "
-                "for a decision or information you need."
-            )
         if not written:
             turn.messages.append({"role": "assistant", "content": text})
         turn.messages.append({"role": "user", "content": self._reminder(reminder)})
@@ -320,36 +306,12 @@ class AgentWords(AgentLongRun):
             and not (turn.uncertain or turn.stopped)
         ):
             self._audit.record("web_answer_complete")
-        if (
-            checked is not None
-            and self._registry.client
-            and turn.request
-            and turn.request.served_ports
-        ):
-            return self._site_report(checked, turn.request.served_ports[-1]())
         return checked
-
-    @staticmethod
-    def _site_report(reply: str, port: int | None) -> str:
-        """Keep the runner's checked URL when prose is missing, malformed or unverified."""
-        if port is None:
-            return "The local site stopped before I could share it."
-        url = f"http://127.0.0.1:{port}/"
-        links = re.findall(r"https?://(?:localhost|127[.]0[.]0[.]1):[^\s)>`]+", reply)
-        if links and all(link.rstrip(".,!") == url for link in links):
-            return reply
-        receipt = f"Bun served the page at {url}\nKeep this chat open to use it."
-        if links or reply == _UNCONFIRMED:
-            return receipt + "\nI could only confirm that the page loaded."
-        return f"{receipt}\n\n{reply}"
 
     def _claim_checked(
         self, turn: TurnState, reply: str, lines: Mapping[str, str] | None
     ) -> str | None:
         """Return the reply once its claims of deeds are checked, or None after challenging one."""
-        if self._registry.client and turn.actions and claims_verification(reply):
-            # Only scoped runner results confer verification. Model prose cannot expand them.
-            return self._scope_report(turn, reply)
         if turn.succeeded and not turn.uncertain:
             return self._partial(turn, reply) if lines is None else with_status(reply, turn, lines)
         if not claims_action(report_of(reply), worked=turn.worked):
@@ -369,25 +331,6 @@ class AgentWords(AgentLongRun):
             reminder = LOOKED_REMINDER
         else:
             reminder = NO_ACTION_REMINDER
-        turn.messages.extend(
-            (
-                {"role": "assistant", "content": reply},
-                {"role": "user", "content": self._reminder(reminder)},
-            )
-        )
-        return None
-
-    def _scope_report(self, turn: TurnState, reply: str) -> str | None:
-        if turn.nudged or turn.last:
-            return _UNCONFIRMED
-        turn.nudged = True
-        reminder = (
-            "Lead with the checked URL and say when the server stops. Briefly state any "
-            "real failure or unchecked behavior. Avoid a tool log or broad testing claims."
-            if turn.request and turn.request.served_ports
-            else "Report what the runner observed and what remains unchecked. "
-            "Use exact measurements and exit codes. Avoid general verification claims."
-        )
         turn.messages.extend(
             (
                 {"role": "assistant", "content": reply},
@@ -468,7 +411,7 @@ class AgentWords(AgentLongRun):
         deed in two clauses.
         """
         missed = missed_actions(turn)
-        deeds = claimed_deeds(reply, worked=self._registry.client and turn.worked and not turn.lost)
+        deeds = claimed_deeds(reply)
         if not deeds or (not missed and deeds <= turn.wins):
             return reply
         if turn.nudged:

@@ -19,8 +19,8 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
   network and access to your home folder for each test.
 - Single test: `uv run pytest tests/test_cli.py::test_version_prints_package_version -q`
 - Opt-in git hooks (lint and affected tests before a commit, the subject format): `tools/install-hooks.sh`
-- CLI work targets the Rust client in `cli-rs/` (see `cli-rs/README.md`). The Python CLI is retired.
-  Keep the local Python installation intact. Jarvis Web runs in a separate environment for each user.
+- CLI work targets the Rust client in `cli-rs/` (see `cli-rs/README.md`). Jarvis Web runs in a separate environment
+  for each user.
 - Tests marked `local` need this PC's hardware or services and never run in CI: `uv run pytest -m local`.
 
 ## Product rules (from the owner; they shape the code)
@@ -41,7 +41,7 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
 - Voxtype is driven only through these commands: `voxtype transcribe` (with `-q`, `-c <Jarvis's own
   file>`, `--model`, `--engine`, `--initial-prompt`), `voxtype status --format json` (also with
   `--follow --extended`, one long-lived reader instead of polling), and, in
-  `jarvis doctor`, `voxtype info models --json --engine …` (owner's decision, 2026-11-22, #34). The
+  `jarvisctl doctor`, `voxtype info models --json --engine …` (owner's decision, 2026-11-22, #34). The
   daemon's `record start --file …` and `record stop --wait --json` are its contract if that path is ever
   built. A new Voxtype command needs the owner's yes. Never edit `~/.config/voxtype/` and never stop a
   recording Jarvis did not start.
@@ -51,7 +51,7 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
   `providerInstances`.
 - Strata serves only Jarvis. Its model lives outside the repository, named by Strata's own run config
   (`strata.run_config`); nothing model-specific is hardcoded in Jarvis. Health
-  checks never generate tokens. The local model is loaded when `jarvis run` starts and stays loaded (the owner's
+  checks never generate tokens. The local model is loaded when `jarvisctl run` starts and stays loaded (the owner's
   choice): it may hold RAM and VRAM, but must use no GPU or CPU while idle, and Jarvis runs beside games.
 - Jarvis runs locally and is free to use and maintain. Strata may run on the owner's own machine on
   their network. No hosted model backend or paid API. Voice activation stays on this PC, and speech-to-text on the
@@ -62,7 +62,7 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
   speech (ADR 0062). By default it asks before running a shell command. CI checks that the client carries
   no host commands, host modules or private wake models.
 - Jarvis speaks its replies and announcements. Announcements (reminders, watch alerts) also go to open
-  text front ends: the chat window, and T3 Code through `jarvis acp`. No desktop notifications.
+  text front ends: the chat window, and T3 Code through `jarvisctl acp`. No desktop notifications.
 - Never hardcode spoken commands: the owner says whatever is on their mind, so the model decides what a
   request means. Add a typed tool with a clear description, never a new shortcut phrasing or keyword list.
 
@@ -89,25 +89,24 @@ These hold on the maintainer's machine; elsewhere, use your own folders and keep
   pull request text and changed docs get `jarvis-slop-check`.
 - Docs and `CHANGELOG.md` change in the same commit as the behaviour; `docs/README.md` says which docs are kept true.
 - Recipes: the `add-operation` skill for anything Jarvis can do, `add-dependency-or-voice` before adding a package,
-  model or voice, `run-silent` before any `jarvis` command other than `--help`, `doctor` or `status` (it lists
-  which ones act on the owner's setup), `jarvis-cli` to read a command's answer (`--agent`, one JSON line) or change
-  what one prints, `merge-to-dev` to land a reviewed branch, `audit-log-review` to read the audit log for
+  model or voice, `run-silent` before the `jarvis` client or any `jarvisctl` command other than `--help`,
+  `doctor` or `status` (it lists which ones act on the owner's setup), `jarvis-cli` to read a command's answer
+  (`--agent`, one JSON line) or change what one prints, `merge-to-dev` to land a reviewed branch,
+  `audit-log-review` to read the audit log for
   numbers, `release` when the owner asks for one, `add-adr` to record a decision, `split-module` to break up a
   large module, `run-benchmarks` before any benchmark run, `safe-model-bench` before any second Strata server.
   Skills live in `.claude/skills/` with a byte-identical copy in `.agents/skills/`, and agents in `.claude/agents/` with a Codex copy in `.codex/agents/`; change both together.
 
 ## Git
 
-- `feature/`, `bugfix/`, `docs/`, `chore/` … branches merge into `dev` (the working branch). `main` is the
-  release branch: merge and push to it only when the owner asks. A pull request only when the owner asks for one.
+- `feature/`, `bugfix/`, `docs/`, `chore/` … branches merge into `dev`, which also carries the releases.
+  `main` is not used: never merge or push to it. A pull request only when the owner asks for one.
 - Here “prod” means the live local checkout on `dev`. When asked to merge to dev and prod, land on
-  `dev` and fast-forward that checkout. Updating `main`, tagging or publishing a release each needs
-  an explicit request.
+  `dev` and fast-forward that checkout. Tagging or publishing a release needs an explicit request.
 - Conventional Commits; push every commit on a non-release branch at once. Commits are signed (the repository's
   local git config holds the SSH signing key).
-- `dev` and `main` take only a commit that already passed CI (rulesets "CI for dev" and "CI for main"). Make the
-  merge commit locally, push it to the topic branch first (`git push origin HEAD:<topic>`), wait for CI there,
-  then push the same commit to `dev`.
+- `dev` takes only a commit that already passed CI (ruleset "CI for dev"). Make the merge commit locally, push it
+  to the topic branch first (`git push origin HEAD:<topic>`), wait for CI there, then push the same commit to `dev`.
 
 ## Open source
 

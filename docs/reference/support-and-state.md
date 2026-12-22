@@ -46,11 +46,11 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `privacy.py`
 
-**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files with their set-aside copies, the typed history, the shown pictures, the output recordings and the wake clips, the sandbox's transcripts too when run in live (called by `build`, so by the voice service, the chat, `jarvis ask` and `jarvis acp`; never the voice library), `forget_voice_library` deletes the voice library for the chat's `/forget all`, and `kept`, `present` and `forget_everything` are `jarvis forget --everything`: the list of what Jarvis keeps about the owner, each file with its set-aside copies, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
+**Owns.** What Jarvis keeps about the owner: `open_to_others` and `narrow` find and narrow the config folder, its files, the state folder and the model log when group or others can use them (the voice service narrows at start), and `doctor_check` is the doctor's line for them: read-only, with the `chmod` fix. `expire_kept` applies `privacy.keep_days` to the audit log, the session transcripts and their pictures, the chat archive, T3 Code's sessions, the two conversation files with their set-aside copies, the typed history, the shown pictures, the output recordings and the wake clips, the sandbox's transcripts too when run in live (called by `build`, so by the voice service, the chat, `jarvisctl -p` and `jarvisctl acp`; never the voice library), `forget_voice_library` deletes the voice library for the chat's `/forget all`, and `kept`, `present` and `forget_everything` are `jarvisctl forget --everything`: the list of what Jarvis keeps about the owner, each file with its set-aside copies, with a link removed and never followed, refused while Jarvis, a chat window, a request or the model server runs.
 
 ### `logfiles.py`
 
-**Owns.** The diagnostic log files (#126): `LogFiles`, a `logging.Handler` that writes each record where it is logged, as one JSON line (`ts` local with its offset, `level`, `logger`, `msg`, `process`, `pid`, `thread`, the request labels, `exc`, `extra=` keys; masked by `redact.py`) to `<state>/logs/<local date>/<HH-MM-SS>-<process>.jsonl`, folders 0700, files 0600, created with `O_EXCL` (a second file begun in the same second is `<HH-MM-SS>.001-...`). A file rolls over at `logging.max_file_mb` and when the local date changes; `prune` deletes the date folders `logging.keep_days` or more days before today (never today's, never a link or a folder that is not a date) when a process starts writing and at each rollover. `request_labels` and `label` hold a request's id, channel (`voice`, `chat`, `acp`, `ask`), source (`mic`, `pc`, `typed`, `job`) and session in a context variable, set where `Agent.handle` starts one. `read` takes a `LogQuery` (time range, minimum level, request ID and result limit); `render` formats the records for `jarvis logs --files`. `cli.common.setup_logging(process)` installs it for `run`, `chat`, `acp` and `ask`; `privacy.forget_logs` deletes the folder and lets go of the open file. **Must not** start a thread, a timer or a queue (nothing may run while idle), raise from a failed write (it says so once on standard error), or keep the audit log's job: the audit log stays the security record.
+**Owns.** The diagnostic log files (#126): `LogFiles`, a `logging.Handler` that writes each record where it is logged, as one JSON line (`ts` local with its offset, `level`, `logger`, `msg`, `process`, `pid`, `thread`, the request labels, `exc`, `extra=` keys; masked by `redact.py`) to `<state>/logs/<local date>/<HH-MM-SS>-<process>.jsonl`, folders 0700, files 0600, created with `O_EXCL` (a second file begun in the same second is `<HH-MM-SS>.001-...`). A file rolls over at `logging.max_file_mb` and when the local date changes; `prune` deletes the date folders `logging.keep_days` or more days before today (never today's, never a link or a folder that is not a date) when a process starts writing and at each rollover. `request_labels` and `label` hold a request's id, channel (`voice`, `chat`, `acp`, `ask`), source (`mic`, `pc`, `typed`, `job`) and session in a context variable, set where `Agent.handle` starts one. `read` takes a `LogQuery` (time range, minimum level, request ID and result limit); `render` formats the records for `jarvisctl logs --files`. `cli.common.setup_logging(process)` installs it for `run`, `chat`, `acp` and `ask`; `privacy.forget_logs` deletes the folder and lets go of the open file. **Must not** start a thread, a timer or a queue (nothing may run while idle), raise from a failed write (it says so once on standard error), or keep the audit log's job: the audit log stays the security record.
 
 ### `jsonutil.py`
 
@@ -62,7 +62,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ## Threads and processes
 
-Threads in the `jarvis run` process:
+Threads in the `jarvisctl run` process:
 
 | Thread | Does |
 |---|---|
@@ -109,14 +109,8 @@ and on one that is neither a daemon nor listed there (`JOINED_THREADS`) as alway
 
 The look-up threads are not daemon threads either: the agent's thread waits for them within the step, each bounded by its own deadline, and Python joins any left at exit.
 
-The other exception is `jarvis chat`: Textual's `run_worker(..., thread=True)` workers (the agent request,
-status and stats reads, picture and paste handling) are not daemon threads, so the process waits for
-them when the window closes.
-
-`jarvis chat` runs the agent on a Textual worker thread. It also serves the hand-off socket
-(`jarvis-chat-handoff`, one `jarvis-chat-conn` per connection) and follows the voice service's
-announcements (`jarvis-chat-announcements`). `jarvis spotify-login` runs a loopback HTTP server on its
-own thread (`jarvis-spotify-login`) until the callback arrives. `jarvis acp` runs its prompts, requests,
+`jarvisctl spotify-login` runs a loopback HTTP server on its
+own thread (`jarvis-spotify-login`) until the callback arrives. `jarvisctl acp` runs its prompts, requests,
 announcements and pushes on `acp-*` threads. A command that shows the model loading draws on two
 `jarvis-loadbar` threads and reads the journal on `jarvis-strata-lines`. The Azure helper reads its
 audio on `azure-wake-input`.
@@ -187,7 +181,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `_Loads._lock` (`model.py`) | The count of load requests waiting. |
 | `_Probes._lock` | The last probe of a remote model server. |
 | `LoadBar._lock` (`loadbar.py`) | The load step last read from the journal. |
-| `_CodingFirst._lock` (`cli/frontends.py`) | `jarvis acp --coding`: one check and switch to the coding model at a time. |
+| `_CodingFirst._lock` (`cli/frontends.py`) | `jarvisctl acp --coding`: one check and switch to the coding model at a time. |
 | `_Notices._lock` | The voice service's own lines waiting to be said. |
 | `Hub._lock` (`announce.py`) | The recent announcements, their numbers and the subscribers. |
 | `Subscription._ready` (`Condition`) | One subscriber's queue, its dropped count and whether it closed. |
@@ -241,19 +235,20 @@ Where one lock is held while another is taken; take them in this order.
 | `WebOps._finding_home` | `OpenMeteo._lock` | `WebOps._home_point` |
 
 An audit watcher (`AuditLog.watching`) runs on the recording thread, under whatever locks that thread
-holds; in `jarvis acp` it takes `AcpServer._write_lock`. `AuditLog`, `Transcript`, `ActionRate`,
+holds; in `jarvisctl acp` it takes `AcpServer._write_lock`. `AuditLog`, `Transcript`, `ActionRate`,
 `TokenStore` and `Answering` take a file lock while holding their own lock.
 
 ## Voice and chat as two channels
 
-`jarvis run` (voice) and `jarvis chat` are two processes, each with its own agent, memory, registry and
-limits (`[agent]` and `[chat]`, `[coding.voice]` and `[coding.chat]`); the Spotify login, the boundaries
+`jarvisctl run` (voice) and a written session (`jarvisctl acp`, Jarvis Web) are separate processes, each
+with its own agent, memory, registry and limits (`[agent]` and `[chat]`, `[coding.voice]` and
+`[coding.chat]`); the Spotify login, the boundaries
 (`boundaries.classes`, the `max_actions` cap counted across processes), `[files]`, `[persona]`
 and the model are shared on purpose. They cooperate in three ways and never block each other unless the owner's words call for it.
 
 - **A spoken request is the voice agent's own.** It is done directly and spoken. The voice service tags every
   audit event it writes with `via` `voice` (`activity.VOICE_VIA`); with `[channels] shared` off the window
-  leaves those out, and on (the default, ADR 0030, ADR 0035) it shows them, except a request heard in PC audio. Typed requests, `jarvis ask` and the window's own work show as before.
+  leaves those out, and on (the default, ADR 0030, ADR 0035) it shows them, except a request heard in PC audio. Typed requests, `jarvisctl -p` and the window's own work show as before.
 - **`chat_hand_off`** ([ADR 0028](../adr/0028-voice-and-chat-as-two-channels.md)) is how a spoken instruction for the
   chat's own work gets there. The model decides from the tool's description when the owner means the chat; the
   code sends that request's own transcript, so the model cannot write the chat's input.
@@ -283,7 +278,7 @@ written atomically with mode 0600 and a `version`. A file without one is read as
 one a newer Jarvis wrote, is set aside as `<name>.bad-<UTC time>` (the newest three kept) and Jarvis starts
 from the default, except where the table says it is kept in place. One that cannot be read (not private, a link,
 not text) stays until Jarvis writes or removes it, and is set aside first; when it cannot be moved, the write
-fails. `jarvis forget --everything` deletes a file's copies with it, and `/forget all` and `privacy.keep_days`
+fails. `jarvisctl forget --everything` deletes a file's copies with it, and `/forget all` and `privacy.keep_days`
 those of the conversations.
 
 | File (state folder) | Module | Version | Newer or unreadable file |
@@ -309,7 +304,7 @@ Nor two small lists that processes share by locking the file itself and rewritin
 replace `StateFile` writes with would break: `actions.json` (when the latest actions ran, `ratelimit.py`) and
 `t3-pushed.json` (which announcements went to which T3 Code project folder, `t3push.py`). Neither holds words of
 yours or a version. A damaged one counts as empty and is written again, not set aside; each process also keeps
-its own action count, so the cap never lifts. `jarvis forget --everything` deletes both.
+its own action count, so the cap never lifts. `jarvisctl forget --everything` deletes both.
 
 ## Security-sensitive code
 
@@ -335,4 +330,4 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,
   `webchat/device_api.py`, `webchat/gateway.py`, `webchat/usage.py` and `webchat/accounts.py`;
 - each account's own workspace files and shared artifacts: `artifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;
-- tester CLI credentials, folder trust, shell confirmation gate and gateway client: `tester/`.
+- the terminal client, with its credentials, folder trust and approvals: `cli-rs/`.

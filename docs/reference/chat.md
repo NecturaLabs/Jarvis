@@ -218,7 +218,7 @@ those groups. Disabling preview opening also hides controls that require a previ
 
 ## Input and approvals
 
-`tui/app.py` asks whether to trust the folder before it builds the gateway runtime.
+Jarvis asks whether to trust the folder before it starts.
 Use relative paths in the project and absolute paths elsewhere on the PC.
 For a location outside the project, grant access once or add the displayed
 folder for the session. This does not load instructions from that folder.
@@ -244,13 +244,12 @@ An approval shortcut selects
 the action. Press Enter to confirm. Session-wide shell approval appears beside the
 mode and expires on a mode change, `/clear` or resume. Local file approvals show the proposed diff. Page through it before you decide.
 
-`tui/composer.py` completes slash commands and project paths after `@`. Enter sends the
+The prompt completes slash commands and project paths after `@`. Enter sends the
 message with the highlighted completion. Tab inserts it without sending.
-`tui/picker.py` handles
-arrow-key choices and numbered prompts on a plain stream. For a command that spans
+Choose with the arrow keys, or by number on a plain stream. For a command that spans
 several pages, use Page Up and Page Down. Read to the last page before approving.
-Esc cancels. `tui/live.py` coordinates the running turn and pauses for approvals. `tui/console.py` removes terminal controls
-from displayed results and `tui/diff.py` limits the number of lines shown for an edit.
+Esc cancels. Jarvis removes terminal controls from displayed results and limits the number of lines
+shown for an edit.
 
 ## Local edits and checks
 
@@ -449,9 +448,7 @@ a saved sign-in, the client checks that it can write to the file and its directo
 
 ## Tool output
 
-`tui/tool_output.py` formats a supplied tool call, its result and any before and after
-text. It never runs a tool or reads files. The local writer supplies the original and committed text.
-The turn runner in `tui/live.py` decides when to print each result. By default, writes
+By default, writes
 show line counts. Empty lists and searches show a count of zero.
 Related local reads, searches, directory listings and commands share a summary
 with their counts, time spent thinking and any failures. A progress message
@@ -494,9 +491,9 @@ snippets as unverified and keeps the page read marked as failed.
 
 ## Prompt status
 
-`tui/viewport.py` pins the draft and up to five suggestions. On exit, Jarvis writes the conversation to native scrollback.
+Jarvis pins the draft and up to five suggestions. On exit, Jarvis writes the conversation to native scrollback.
 Use the arrow keys to select a suggestion and Enter to run a slash command. Esc dismisses
-suggestions. `tui/activity.py` keeps the draft and cancel hint visible as replies stream.
+suggestions. The draft and cancel hint stay visible as replies stream.
 
 Open `/status`, `/config` or `/usage` to start in that section. `/options` also opens Config.
 The section heading starts selected. Left and Right change sections. Press Up from the first item to return to the headings.
@@ -513,10 +510,10 @@ Used amounts, percentages and filled bars turn yellow at 80% and red at 100%. Cl
 the conversation in place. Use `/effort` to change effort and `/wake on` or `/wake off`
 to change listening.
 
-`tui/footer.py` fits the project, permissions and activity indicators to the available space.
+The footer fits the project, permissions and activity indicators to the available space.
 It drops optional details as the window narrows. Open `/status` to see the most recent readings.
 
-- On Linux, `tui/monitor.py` samples CPU and RAM use every two seconds. GPU and VRAM
+- On Linux, Jarvis samples CPU and RAM use every two seconds. GPU and VRAM
   appear when the graphics driver exposes those counters. With several cards, Jarvis
   uses the one with the most dedicated memory.
 - In a trusted Git checkout, `~` before a test count means an estimate from test
@@ -533,7 +530,7 @@ To stop the background checks, see [configuration](../configuration.md#host-conv
 
 ## Conversations
 
-`tui/sessions.py` stores metadata and conversation snapshots in the client's state directory.
+Jarvis stores metadata and conversation snapshots in the client's state directory.
 After the first successful reply, Jarvis asks the selected model for a short title
 based on the conversation. It asks again after later replies, and when a longer task
 starts its task list, and changes the title if the topic changed. This counts toward usage.

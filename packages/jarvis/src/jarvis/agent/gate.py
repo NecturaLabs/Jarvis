@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import time
-import uuid
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -15,7 +14,6 @@ from jarvis.agent.constants import (
     BY_EFFECT,
     HEARD_NEVER_CHANGES,
     HEARD_READS_BARE,
-    INSPECTION_TOOLS,
     MAX_AUDIT_TEXT,
     NO_ACTION,
     PATH_ARG,
@@ -25,7 +23,7 @@ from jarvis.agent.constants import (
     SWITCH_MODEL,
 )
 from jarvis.agent.content import uncertain_note
-from jarvis.agent.hooks import CallShown, Hooks, audit_args, blocked_action
+from jarvis.agent.hooks import CallShown, Hooks, audit_args
 from jarvis.agent.turn import (
     FOUND_ABOVE,
     REMEMBERED,
@@ -186,7 +184,6 @@ def _came_from(origin: str, *, target: bool, web: bool = False) -> Result:
             ok=False,
             source=origin,
             category="target",
-            reason="outside_target" if target else "outside_effect",
         )
     what = "what this call acts on" if target else "this effect"
     return Result(
@@ -197,7 +194,6 @@ def _came_from(origin: str, *, target: bool, web: bool = False) -> Result:
         ),
         ok=False,
         source=origin,
-        reason="outside_target" if target else "outside_effect",
         spoken=f"That came from {source}, not from you; say it yourself if you want it.",
     )
 
@@ -261,8 +257,6 @@ class AgentGate(AgentWords):
         self, op: Operation, args: dict[str, Any], asked_for: str, turn: TurnState
     ) -> Result | None:
         """Return what to say of a call made before, in this request or a remembered one."""
-        if self._registry.unrestricted_local(op.name):
-            return None
         if (pointed := self._remembered_read(op, args, asked_for, turn)) is not None:
             return pointed
         if (pointed := self._found_above(op, args, asked_for, turn)) is not None:
@@ -277,10 +271,6 @@ class AgentGate(AgentWords):
             again = turn.request.inspections.get(path) != seen
             if again and self._registry.web_root:
                 del turn.stale[asked_for]
-        if asked_for in turn.denied:
-            target, previous = turn.denied[asked_for]
-            request = turn.request
-            again = bool(request and target and target in request.words and target not in previous)
         if asked_for in turn.seen and op.name != NO_ACTION and not again:
             self._audit.record("tool_repeated", op=op.name, args=audit_args(op, args))
             return REPEATED
@@ -371,7 +361,7 @@ class AgentGate(AgentWords):
 
     def _guarded(self, call: dict[str, Any], hooks: Hooks, turn: TurnState) -> Result:
         """Run one call unless the request is over its limits or Jarvis is stopping."""
-        item = self._admitted(call, hooks, turn)
+        item = self._admit(call, hooks, turn)
         if isinstance(item, Result):
             return item
         if hooks.cancelled():  # stopped after admission, before the action started
@@ -396,37 +386,7 @@ class AgentGate(AgentWords):
         ):
             path = str(item.args["path"])
             turn.stale[turn.asked[id(call)]] = (path, turn.request.inspections.get(path))
-        if self._registry.client and turn.request:
-            result = outcome.result if isinstance(outcome, _Failed) else outcome
-            self._retry_state(item, result, turn)
         return self._finished(item, outcome, hooks, seconds=seconds)
-
-    @staticmethod
-    def _retry_state(item: ApprovedCall, result: Result, turn: TurnState) -> None:
-        request = turn.request
-        if not request:
-            return
-        key = item.digest
-        if (
-            result.uncertain
-            or result.category == "denied"
-            or (item.op.name == "write_file" and result.category == "blocked")
-        ):
-            request.blocked.add(item.op.name)
-            turn.denied[key] = ("", "")
-        elif result.category == "stale" and item.op.name.startswith(("workspace_", "artifact_")):
-            turn.seen.difference_update(turn.reads | {key})
-            turn.reads.clear()
-        elif result.category == "stale" and item.op.name in {"read_file", "list_files"}:
-            path = Path(item.args.get("path", ".")).as_posix()
-            if item.op.name == "read_file":
-                request.inspections.pop(path, None)
-            turn.seen.difference_update(turn.pages.pop(path, set()))
-        elif result.category == "stale" and item.op.name == "write_file":
-            path = Path(item.args["path"]).as_posix()
-            turn.stale[key] = (path, request.inspections.get(path))
-            turn.seen.difference_update(turn.reads)
-            turn.reads.clear()
 
     @staticmethod
     def _tell_slow(hooks: Hooks, turn: TurnState, name: str) -> None:
@@ -463,101 +423,6 @@ class AgentGate(AgentWords):
             exit_code=result.exit_code,
         )
 
-    def _terminal(
-        self, name: str, result: Result, hooks: Hooks, began: float, *, admitted: bool = False
-    ) -> None:
-        """Log one bounded terminal receipt per client attempt, even before dispatch."""
-        op = name if self._registry.get(name) else "other"
-        category = "repeated" if result is REPEATED else result.category
-        if result.uncertain:
-            category = "uncertain"
-        if not category:
-            category = ("ok" if result.ok else "failed") if admitted else "denied"
-        launch_failed = result.reason == "launch_failed"
-        started = result.dispatched or (
-            admitted
-            and not launch_failed
-            and category
-            not in {
-                "denied",
-                "stale",
-                "ambiguous",
-                "invalid",
-                "cancelled",
-                "blocked",
-            }
-        )
-        elapsed = max(0.0, time.monotonic() - began)
-        place = (
-            "remote"
-            if op.startswith(("workspace_", "artifact_", "spotify_", "web_", "reddit_"))
-            else "local"
-        )
-        self._audit.record(
-            "tool_outcome",
-            version=1,
-            attempt=uuid.uuid4().hex,
-            op=op,
-            environment=place,
-            phase="run" if started else "gate",
-            source=result.source or result.origin.value,
-            reason=result.reason or result.category or category,
-            mode=result.command_mode,
-            changes=result.changes,
-            incomplete=result.incomplete,
-            authorization="allowed" if started or launch_failed else "withheld",
-            started=started,
-            outcome=category,
-            exit_code=result.exit_code,
-            certain=not result.uncertain,
-            elapsed_ms=round(elapsed * 1000),
-            truncated=result.truncated,
-        )
-        if not admitted and hooks.call_shown:
-            safe = {"mode": result.command_mode} if op == "run_command" else {}
-            hooks.call_shown(
-                CallShown(
-                    op,
-                    safe,
-                    "",
-                    result.text,
-                    ok=False,
-                    seconds=elapsed,
-                    reason=result.reason or category,
-                    source=result.source,
-                )
-            )
-
-    def _admitted(
-        self, call: dict[str, Any], hooks: Hooks, turn: TurnState
-    ) -> Result | ApprovedCall:
-        began = time.monotonic()
-        item = self._admit(call, hooks, turn)
-        if not self._registry.client:
-            return item
-        if isinstance(item, ApprovedCall):
-            if hooks.call_shown and not item.op.side_effect:
-                hooks.call_shown(CallShown(item.op.name, item.args, item.digest))
-            return replace(item, began=began)
-        name = str(obj(call.get("function")).get("name", ""))
-        if item.reason in {"outside_target", "outside_effect"}:
-            text = blocked_action(item.reason, item.source)
-            item = replace(
-                item,
-                text=text,
-                spoken=text,
-                note="Do not retry or redirect this action. Continue independent work.",
-            )
-        self._terminal(name, item, hooks, began)
-        if item is not REPEATED and (key := turn.asked.get(id(call))) and turn.request:
-            target = ""
-            if item.source:
-                args = obj(self._arguments(obj(call.get("function"))))
-                target = str(args.get("path") or args.get("command") or "")
-                turn.request.blocked.add(name)
-            turn.denied[key] = (target, turn.request.words)
-        return item
-
     def _admit(self, call: dict[str, Any], hooks: Hooks, turn: TurnState) -> Result | ApprovedCall:
         """Decide one call, unless the request is over its limits or Jarvis is stopping.
 
@@ -570,17 +435,13 @@ class AgentGate(AgentWords):
         name = str(obj(call.get("function")).get("name"))
         if name == NO_ACTION:
             return self._decided(call, hooks, turn)
-        local = self._registry.unrestricted_local(name)
-        if not local:
-            turn.calls += 1
-        if not self._registry.local_cli and not local and turn.calls > self._call_cap(turn):
-            turn.failed = turn.failed or turn.client
+        turn.calls += 1
+        if turn.calls > self._call_cap(turn):
             self._audit.record("tool_budget", limit=self._limits.max_tool_calls)
             return Result(
                 "Not run: this request already took as many actions as one may. "
                 "Report unfinished work.",
                 ok=False,
-                reason="tool_budget",
             )
         if self._clock() - turn.started > turn.limit_s:
             return Result(
@@ -588,17 +449,9 @@ class AgentGate(AgentWords):
                 ok=False,
                 category="timeout",
             )
-        if turn.inspection_only and name not in INSPECTION_TOOLS:
-            return Result(
-                "Only independent file inspection remains after the skipped check.",
-                ok=False,
-                category="blocked",
-            )
         return self._decided(call, hooks, turn)
 
-    def _unique(
-        self, calls: list[dict[str, Any]], hooks: Hooks, *, only_answer: bool
-    ) -> list[dict[str, Any]]:
+    def _unique(self, calls: list[dict[str, Any]], *, only_answer: bool) -> list[dict[str, Any]]:
         """Drop exact copies of a call within one reply (the model sometimes sends ten at once).
 
         Copies that differ only in the agent's own arguments (`Operation.agent_args`) are copies.
@@ -625,13 +478,11 @@ class AgentGate(AgentWords):
                 unique.append(call)
             elif self._registry.web_root:
                 self._web_outcome(str(function.get("name", "")), REPEATED)
-            elif self._registry.client:
-                self._terminal(str(function.get("name", "")), REPEATED, hooks, time.monotonic())
         if len(unique) < len(calls):
             self._audit.record("tool_duplicates_dropped", dropped=len(calls) - len(unique))
-        return self._answer_only(unique, hooks) if only_answer else unique
+        return self._answer_only(unique) if only_answer else unique
 
-    def _answer_only(self, unique: list[dict[str, Any]], hooks: Hooks) -> list[dict[str, Any]]:
+    def _answer_only(self, unique: list[dict[str, Any]]) -> list[dict[str, Any]]:
         reply = [c for c in unique if str(obj(c.get("function")).get("name")) == NO_ACTION][:1]
         for call in unique:
             if reply and call is reply[0]:
@@ -642,8 +493,6 @@ class AgentGate(AgentWords):
             )
             if self._registry.web_root:
                 self._web_outcome(name, refused)
-            elif self._registry.client:
-                self._terminal(name, refused, hooks, time.monotonic())
         return reply
 
     def _parse_call(
@@ -672,11 +521,7 @@ class AgentGate(AgentWords):
             asked = self._arguments(function)
             args = validate_args(op, asked)
         except ArgumentError as exc:
-            if (
-                not self._registry.client
-                and hooks.call_shown is not None
-                and isinstance(asked, dict)
-            ):
+            if hooks.call_shown is not None and isinstance(asked, dict):
                 hooks.call_shown(CallShown(name, cast("dict[str, Any]", asked), ""))
             self._audit.record("tool_rejected", op=name, reason=str(exc))
             return Result(
@@ -706,7 +551,7 @@ class AgentGate(AgentWords):
     ) -> None:
         if self._registry.web_root:
             turn.web_actions[id(call)] = digest
-        if turn.hooks and turn.hooks.call_shown is not None and not self._registry.client:
+        if turn.hooks and turn.hooks.call_shown is not None:
             turn.hooks.call_shown(CallShown(op.name, args, digest))
 
     def _unbind(
@@ -860,9 +705,6 @@ class AgentGate(AgentWords):
         if not op.side_effect:
             turn.reads.add(asked_for)
             turn.looking[id(call)] = asked_for
-            if turn.client and op.name in {"read_file", "list_files"}:
-                path = Path(args.get("path", ".")).as_posix()
-                turn.pages.setdefault(path, set()).add(asked_for)
         else:
             turn.acted_by[asked_for] = turn.acted  # one more once it ran (`_note_tried`)
             turn.asked[id(call)] = asked_for
@@ -890,12 +732,7 @@ class AgentGate(AgentWords):
         channel; a scheduled job and PC audio keep their own refusals too.
         """
         request = turn.request
-        if (
-            request is None
-            or not op.side_effect
-            or not request.read_outside
-            or self._registry.unrestricted_local(op.name)
-        ):
+        if request is None or not op.side_effect or not request.read_outside:
             return None
         job = _schedules_action(op, args)
         if job and args in request.before.get(op.name, ()):
@@ -908,25 +745,6 @@ class AgentGate(AgentWords):
             # A path a listing printed is not refused by the listing's own text, only by the rest.
             printed = key == PATH_ARG and listed(value, request.printed)
             heard = [(h.origin, h.text) for h in request.heard_text if not (printed and h.listing)]
-            if self._registry.client and op.name == "run_command" and key == "command":
-                # Local files and shell output go through normal command approval (ADR 0042).
-                heard = [
-                    (h.origin, h.text)
-                    for h in request.heard_text
-                    if h.origin != Origin.SHELL.value
-                    and not (self._registry.local_cli and h.local_file)
-                ]
-            if self._registry.client and key == PATH_ARG:
-                namespace = "remote" if op.name.startswith(("workspace_", "artifact_")) else "local"
-                heard = [
-                    (h.origin, h.target_evidence(namespace, value))
-                    for h in request.heard_text
-                    if not (
-                        self._registry.local_cli
-                        and op.name == "write_file"
-                        and (h.local_file or h.origin == Origin.SHELL.value)
-                    )
-                ]
             origin = (
                 workspace_source(value, self._registry.web_root, request)
                 if self._registry.web_root and key == PATH_ARG
@@ -1006,8 +824,6 @@ class AgentGate(AgentWords):
         `seconds` is how long it ran, for a front end that shows the work.
         """
         ran = outcome.result if isinstance(outcome, _Failed) else outcome
-        if self._registry.client:
-            self._terminal(item.op.name, ran, hooks, item.began, admitted=True)
         if hooks.call_shown is not None:
             hooks.call_shown(
                 CallShown(
@@ -1017,11 +833,6 @@ class AgentGate(AgentWords):
                     ran.text,
                     ran.ok,
                     seconds,
-                    change=ran.change,
-                    cancelled=ran.category == "cancelled",
-                    reason=ran.reason or ("" if ran.dispatched or ran.acted else ran.category),
-                    source=ran.source,
-                    check_exit=ran.exit_code if ran.command_mode == "check" else None,
                 )
             )
         if isinstance(outcome, _Failed):
@@ -1158,7 +969,7 @@ class AgentGate(AgentWords):
                     wording.line(
                         wording.FAILED,
                         "an internal error stopped it",
-                        "" if self._registry.client else wording.TELL_OWNER,
+                        wording.TELL_OWNER,
                     ),
                     ok=False,
                     category="failed",

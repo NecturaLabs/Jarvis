@@ -2534,11 +2534,11 @@ def test_quiet_asked_for_after_words_were_spoken_still_opens_no_follow_up_window
 
 
 def test_a_hushed_reply_opens_no_follow_up_window() -> None:
-    """`jarvis hush` ends the exchange: speech right after it needs the wake word again."""
+    """`jarvisctl hush` ends the exchange: speech right after it needs the wake word again."""
     agent = Agent()
 
     def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
-        loop.hush()  # `jarvis hush` from the control thread
+        loop.hush()  # `jarvisctl hush` from the control thread
         return "Done."
 
     agent.reply = reply
@@ -2646,7 +2646,7 @@ def test_no_window_opens_after_a_reply_that_ends_in_a_pause() -> None:
     states: list[State] = []
 
     def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
-        paused[0] = True  # `jarvis pause` while the reply streams
+        paused[0] = True  # `jarvisctl pause` while the reply streams
         return "Done."
 
     agent = Agent(reply)
@@ -2899,7 +2899,7 @@ def test_hush_silences_the_rest_of_a_streamed_reply_but_the_request_carries_on()
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
         assert hooks.speak is not None
         hooks.speak("One.")
-        loop.hush()  # `jarvis hush` from the control thread
+        loop.hush()  # `jarvisctl hush` from the control thread
         hooks.speak("Two.")
         return "Three."
 
@@ -2939,7 +2939,7 @@ def test_a_paused_loop_says_nothing_more() -> None:
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
         assert hooks.speak is not None
         hooks.speak("One.")
-        paused[0] = True  # `jarvis pause` while the reply streams
+        paused[0] = True  # `jarvisctl pause` while the reply streams
         hooks.speak("Two.")
         return "Three."
 
@@ -3002,9 +3002,9 @@ def test_a_song_is_not_played_after_a_hush_or_while_paused() -> None:
     def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
         assert hooks.play is not None
         if len(agent.calls) == 1:
-            loop.hush()  # `jarvis hush` while the song is being made
+            loop.hush()  # `jarvisctl hush` while the song is being made
         else:
-            paused[0] = True  # `jarvis pause`
+            paused[0] = True  # `jarvisctl pause`
         hooks.play(SONG)
         return ""
 
@@ -3103,7 +3103,7 @@ def test_a_hush_drops_the_songs_waiting_and_is_counted() -> None:
     loop = _loop(Agent(), Mic(*[SILENCE] * 3), speaker, songs=songs)
     songs.put(SONG)
 
-    loop.hush()  # `jarvis hush`, and a pause (which hushes first)
+    loop.hush()  # `jarvisctl hush`, and a pause (which hushes first)
     _run(loop)
 
     assert not speaker.sounds
@@ -3211,7 +3211,7 @@ def test_a_hush_while_a_song_is_made_stops_making_it_and_nothing_plays(
     def hush_once_it_runs() -> None:
         until(pid_file.exists)()
         hushed_at.append(time.monotonic())
-        loop.hush()  # `jarvis hush` while SoulX-Singer runs
+        loop.hush()  # `jarvisctl hush` while SoulX-Singer runs
 
     threading.Thread(target=hush_once_it_runs, daemon=True).start()
     try:
@@ -3280,7 +3280,7 @@ def _no_waits(_event: threading.Event, _seconds: float) -> bool:
 
 
 def test_a_microphone_that_ends_on_its_own_is_reopened_and_requests_are_heard_again() -> None:
-    # PipeWire restarting ends `pw-record`; on 2026-11-21 that ended `jarvis run` with an error.
+    # PipeWire restarting ends `pw-record`; on 2026-11-21 that ended `jarvisctl run` with an error.
     agent = Agent()
     reopened: list[State] = []
 
@@ -3309,7 +3309,7 @@ def test_a_reopen_refused_by_a_stopped_microphone_ends_the_loop() -> None:
     mic = PausableMic(script, wait=_no_waits)
     reopened: list[State] = []
     loop, _ = _reopening_loop(agent, mic, reopened)
-    mic.stop()  # `jarvis stop`: the reader ends and the reopen answers False
+    mic.stop()  # `jarvisctl stop`: the reader ends and the reopen answers False
 
     loop.run(lambda: False)  # returns instead of reopening for ever
 
@@ -4882,7 +4882,7 @@ def test_a_barge_in_watcher_that_died_is_started_again() -> None:
 
 
 def test_a_hush_mid_reply_remembers_and_shares_only_what_was_heard(tmp_path: Path) -> None:
-    # ADR 0008: only what the owner heard is kept. A `jarvis hush` cuts the reply as speaking
+    # ADR 0008: only what the owner heard is kept. A `jarvisctl hush` cuts the reply as speaking
     # over it does (VB-4).
     path = tmp_path / "conversation.json"
     model = ScriptedModel([say("First point. Second point. Third point."), say("Okay.")])
@@ -4899,7 +4899,7 @@ def test_a_hush_mid_reply_remembers_and_shares_only_what_was_heard(tmp_path: Pat
 
     def hush_key() -> None:
         speaker.heard.append("First point.")  # one sentence began to play
-        loops[0].hush()  # what `jarvis hush` does through the control socket
+        loops[0].hush()  # what `jarvisctl hush` does through the control socket
 
     mic = Mic(*REQUEST, until(lambda: speaker.busy), hush_key, *[REQUEST[-1]] * 3)
     loops.append(_loop(agent, mic, speaker))
@@ -4936,7 +4936,7 @@ class CountingPcAudio:
 
 
 def test_a_pause_closes_the_pc_audio_streams_until_resume() -> None:
-    # `jarvis pause` lets go of the microphone; PC audio must let go too, and look for no new
+    # `jarvisctl pause` lets go of the microphone; PC audio must let go too, and look for no new
     # streams, until resume (VB-2).
     pc = CountingPcAudio()
     paused = threading.Event()

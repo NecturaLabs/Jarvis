@@ -1,4 +1,4 @@
-"""Coding mode in the agent, the assembled app and the `jarvis model` command."""
+"""Coding mode in the agent, the assembled app and the `jarvisctl model` command."""
 
 import contextlib
 import json
@@ -500,7 +500,7 @@ def test_an_agent_follows_a_mode_switched_elsewhere_at_its_next_request() -> Non
     agent, kept = _agent(model)
     agent.handle("hello", HOOKS)
 
-    kept.mode = "coding"  # `jarvis model coding`, or another window
+    kept.mode = "coding"  # `jarvisctl model coding`, or another window
     agent.handle("hello", HOOKS)
     kept.mode = "normal"
     agent.handle("hello", HOOKS)
@@ -556,7 +556,7 @@ def test_the_switch_never_carries_a_setup_error_in_its_description() -> None:
 
     assert "coding mode (more room to think and write)" in about
     assert "run_config" not in about
-    assert "jarvis setup" not in about
+    assert "jarvisctl setup" not in about
 
 
 def test_the_switch_names_the_coding_model_by_its_short_name(installed: Config) -> None:
@@ -757,7 +757,7 @@ def test_a_restart_in_coding_mode_keeps_the_coding_models_profile(installed: Con
     assert main(["model", "coding"]) == 0
     services.strata_profile_file().unlink()
 
-    cli_lifecycle._refresh_strata()  # what `jarvis restart` runs first
+    cli_lifecycle._refresh_strata()  # what `jarvisctl restart` runs first
 
     profile = json.loads(services.strata_profile_file().read_text(encoding="utf-8"))
     assert (

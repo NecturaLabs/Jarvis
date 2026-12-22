@@ -1022,23 +1022,6 @@ def test_web_compaction_separates_touched_paths_from_outside_text(*, planted: bo
     assert bench.ran.count("write_file") == (1 if planted else 2)
 
 
-def test_client_does_not_count_an_expired_summary_retry() -> None:
-    bench, worker = Bench(), Worker(_reads(60), fail_summaries=1)
-    audit = AuditLog(None)
-    registry = Registry([*bench.ops(), no_action_operation()], client=True)
-    limits = _small()
-    agent = Agent(worker, registry, "system", audit, {}, clock=bench.clock, limits=limits)
-
-    def expire_on_summary() -> None:
-        if audit.events[-1]["event"] == "request_compacting":
-            bench.clock.now += limits.max_seconds
-
-    worker.during = expire_on_summary
-    agent.handle("Build it", Hooks())
-    assert worker.tries == 1
-    assert _events(audit, "request_compacted")[0]["summary_calls"] == 1
-
-
 def test_the_pinned_bytes_survive_tool_turns_compaction_and_new_folder_notes() -> None:
     prefixes = set()
     for folder in ("/a", "/b"):
@@ -1187,8 +1170,7 @@ def test_evicting_an_older_guide_keeps_the_newer_copy_in_force(*, stale: bool) -
     )
     agent.handle("Write a.", Hooks())
     assert probe
-    # A stale Web write never happened and therefore freed no reads. Only
-    # the client registry uses the broader stale reset in _retry_state.
+    # A stale write never happened, so it freed no reads.
     assert reads == ([1, 29] if stale else [1, 8, 29])
 
 

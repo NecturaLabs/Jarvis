@@ -20,7 +20,7 @@ from jarvis_host.webchat.profile import SpotifyLink
 from jarvis_host.webchat.sandbox import Limits, Sandbox
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.services import ServiceMonitor
-from jarvis_host.webchat.speech import Speech
+from jarvis_host.webchat.speech import Speech, forget_unsent
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.transport import TlsHttp3Server, ensure_self_signed_cert
 from jarvis_host.webchat.usage import TIERS, UsageStore
@@ -301,7 +301,7 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")
     sweep(args.state_dir)  # pictures left waiting while the service was down
-    start_sweeper(args.state_dir / "profiles", threading.Event())
+    start_sweeper(args.state_dir / "profiles", threading.Event(), forget_unsent)
     usage = _usage(args, cfg, store)
     site = Site(
         origin,

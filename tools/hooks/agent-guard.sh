@@ -8,10 +8,11 @@
 #   - anything else: exit 0 with no output, meaning no decision.
 # Input that cannot be read is refused with exit 2, so the guard never passes a command it could not check.
 #
-# Refused: `jarvis setup|start|stop|restart` (they act on the owner's user units), `jarvis run|ask|chat`
-# unless XDG_CONFIG_HOME and XDG_STATE_HOME are set in the same command to a folder under a scratch root
-# ($JARVIS_AGENT_SCRATCH, $TMPDIR, /tmp or /var/tmp), `pkill`, `killall`, `pgrep | xargs kill`, `git add -A`,
-# `git add .`, `git checkout .`, `git clean`, `git reset --hard` and `--no-verify`.
+# Refused: `setup|start|stop|restart` of `jarvisctl` or `jarvis` (they act on the owner's user units), their
+# `run|ask|chat|speech-test` and `jarvisctl -p` unless XDG_CONFIG_HOME and XDG_STATE_HOME are set in the
+# same command to a folder under a scratch root ($JARVIS_AGENT_SCRATCH, $TMPDIR, /tmp or /var/tmp),
+# `pkill`, `killall`, `pgrep | xargs kill`, `git add -A`, `git add .`, `git checkout .`, `git clean`,
+# `git reset --hard` and `--no-verify`.
 #
 # It is a guard against mistakes, not a sandbox: it reads the text of one command, with quoted strings and
 # here-document bodies left out, and a command built at run time can get past it.
@@ -85,9 +86,12 @@ word='[^[:space:];&|]+'
 start='(^|[;&|(`]|[$][(])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=([^[:space:]]*|[$][(][^)]*[)])[[:space:]]+)*'
 start+="((sudo|xargs|nohup|time|exec|command|setsid)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*"
 start+="|(timeout|nice|env|stdbuf|ionice)[[:space:]]+(${word}[[:space:]]+){0,3})*"
-# `jarvis`, run through uv or python, with any flags (a flag may take one value) before its command.
-jarvis="${start}((uv[[:space:]]+run|python3?[[:space:]]+-m)[[:space:]]+)?([^[:space:];&|]*/)?jarvis[[:space:]]+"
-jarvis+="(-[^[:space:]]+([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?[[:space:]]+)*"
+# The host's `jarvisctl`, or `jarvis`, run through uv or python, with any flags (a flag may take one value)
+# before its command.
+program="${start}((uv[[:space:]]+run|python3?[[:space:]]+-m)[[:space:]]+)?([^[:space:];&|]*/)?"
+flags="(-[^[:space:]]+([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?[[:space:]]+)*"
+jarvis="${program}jarvis(ctl)?[[:space:]]+${flags}"
+jarvisctl="${program}jarvisctl[[:space:]]+${flags}"
 git="${start}git([[:space:]]+(-C|-c)[[:space:]]+[^[:space:]]+)*[[:space:]]+"
 
 # The folder an XDG variable is set to in the command, with $TMPDIR written out; empty when it is not set.
@@ -143,7 +147,7 @@ scan() {
   fi
 
   # An audio command needs a scratch config and state folder, and the silent audio environment.
-  if matches "${jarvis}(run|ask|chat|speech-test)([[:space:]]|\$)"; then
+  if matches "${jarvis}(run|ask|chat|speech-test)([[:space:]]|\$)" || matches "${jarvisctl}(-p|--print)"; then
     audio=true
     for variable in XDG_CONFIG_HOME XDG_STATE_HOME; do
       if ! under_scratch "$(assigned "${variable}")"; then

@@ -1,4 +1,4 @@
-"""The languages Jarvis hears and speaks, for `jarvis language` and the chat's `/config`.
+"""The languages Jarvis hears and speaks, for `jarvisctl language` and the chat's `/config`.
 
 Heard: `audio.transcribe_languages`, each checked against what the configured speech-to-text
 engine and model know. Which languages that is comes from Jarvis's own table below, never from a
@@ -385,7 +385,7 @@ def removed(audio: config.AudioConfig, code: str) -> list[str]:
     if heard == [code]:
         msg = (
             f"{name_of(code)} is the only language Jarvis hears; add another first "
-            "(`jarvis language add CODE`)"
+            "(`jarvisctl language add CODE`)"
         )
         raise LanguageError(msg)
     return [each for each in heard if each != code]

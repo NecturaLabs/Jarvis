@@ -1,4 +1,4 @@
-"""What the `jarvis` commands share: the config, logging, the model server's client, model files."""
+"""What the `jarvisctl` commands share: the config, logging, the model server's client, models."""
 
 import logging
 import os
@@ -63,8 +63,8 @@ def setup_logging(
     and timings are DEBUG. With a `process` name (`run`, `chat`, `acp`, `ask`), every record at that
     level also goes to a JSON line in `<state>/logs/<local date>/` (`jarvis.logfiles`), labelled
     with the request it was made in. `stderr` says what reaches standard error: the records at the
-    level, only the warnings (`jarvis ask` keeps its terminal quiet) or none (the chat window draws
-    on the terminal).
+    level, only the warnings (`jarvisctl -p` keeps its terminal quiet) or none (the chat window
+    draws on the terminal).
     """
     settings = _log_settings()
     name = os.environ.get("JARVIS_LOG_LEVEL", "").strip().upper()

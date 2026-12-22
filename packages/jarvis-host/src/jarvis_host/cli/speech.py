@@ -1,4 +1,4 @@
-"""`jarvis speech-test`: record the owner's voice and score how well it is heard."""
+"""`jarvisctl speech-test`: record the owner's voice and score how well it is heard."""
 
 import json
 import random
@@ -100,7 +100,9 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
     if jarvis.ops is not None:
         jarvis.ops.refresh()  # your artists, for the cards and the hint
     if args.action == "record" and _listening():
-        print("jarvis: Jarvis is listening; `jarvis pause` it first, then record", file=sys.stderr)
+        print(
+            "jarvis: Jarvis is listening; `jarvisctl pause` it first, then record", file=sys.stderr
+        )
         return 1
     heard_with = f"{audio.transcribe_engine or 'default'} {audio.transcribe_model}".strip()
     if audio.speech_server:
@@ -157,5 +159,5 @@ def _record_set(
         )
     finally:
         stop()
-    print(f"Saved {saved} requests; `jarvis speech-test score` scores the set.")
+    print(f"Saved {saved} requests; `jarvisctl speech-test score` scores the set.")
     return 0

@@ -1508,24 +1508,6 @@ def test_saved_artifact_names_are_outside_text() -> None:
         )
 
 
-def test_client_variants_capture_only_synthetic_preferences(tmp_path: Path) -> None:
-    with router_bench.isolated(tmp_path):
-        ask = router_bench.client_sample(tmp_path / "ask", "ask")
-        assert "Synthetic project" in ask["prompt"]
-        assert "Synthetic user" in ask["prompt"]
-        assert "preview" in ask["groups"]
-        editor = router_bench.client_sample(tmp_path / "editor", "untrusted")
-        assert "Synthetic project" not in editor["prompt"]
-        assert "preview" not in editor["groups"]
-        assert len(ask["tools"]) > len(editor["tools"])
-        paired = list(router_bench.client_variants(editor, ask))
-        assert [(row["prompt"], row["tools"]) for row in paired] == [
-            (ask["prompt"], editor["tools"]),
-            (editor["prompt"], ask["tools"]),
-            (ask["prompt"], ask["tools"]),
-        ]
-
-
 def test_process_stub_ranks_programs_without_inventing_a_target_pid() -> None:
     find = router_bench.STUBS["find_processes"]
     cpu = find({"sort": "cpu", "count": 1})

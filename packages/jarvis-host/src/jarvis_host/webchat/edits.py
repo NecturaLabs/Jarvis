@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from jarvis.artifacts import MAX_ARTIFACT_BYTES, artifact_extension, slugify, validate_artifact_path
-from jarvis.client import document_tools, documents, gate, office, pdf, project
+from jarvis.client import document_tools, documents, office, pdf
 from jarvis.grounding import workspace_source
 from jarvis.operations import (
     OperationError,
@@ -267,7 +267,7 @@ class Edits:
             return []
         access = documents.Workspace(self._granted, self._save_document)
         ops = [*document_tools.operations(self.root, access), *office.operations(self.root, access)]
-        if gate.pdf_available() and classes.get("run_command") != "deny":
+        if pdf.available() and classes.get("run_command") != "deny":
             ops.append(pdf.operation(self.root, access))
         return [
             replace(op, offered=None, description=op.description.replace("local", "workspace"))
@@ -286,11 +286,11 @@ class Edits:
         def read() -> bytes:
             if not source:
                 return b""
-            return workspaces.download_file(self.root, str(source), max_bytes=project.SCAN)[1]
+            return workspaces.download_file(self.root, str(source), max_bytes=documents.SCAN)[1]
 
         data = read()
         output, report = convert(data)
-        if not self._granted() or read() != data or len(output) > project.SCAN:
+        if not self._granted() or read() != data or len(output) > documents.SCAN:
             raise OperationRefusedError(STALE)
         workspaces.create_file(self.root, str(dest), output, overwrite=False)
         return report

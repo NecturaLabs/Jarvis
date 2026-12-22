@@ -103,7 +103,7 @@ checks are hidden from the view and can still be read with `journalctl`.
 
 - Write check, note and closing lines with `jarvis.cliout` (`check`, `note`, `summary`), never with
   hand-made padding or escape codes, so both formats stay in step.
-- Client handlers set `args.<command>_answer` in `packages/jarvis/src/jarvis/cli/commands.py` or `client/cli.py`. Keep `command`, `ok` and `exit` for the envelope. Test both formats in `tests/test_tester_cli.py`.
+- The terminal client's answers are in `cli-rs/src/`; test both formats in `cli-rs/tests/cli.rs`.
 - A host command whose answer an agent acts on gets its own keys: add a function to `AGENT_FIELDS` in
   `packages/jarvis-host/src/jarvis_host/cli/entry.py` returning them, and keep existing keys stable (add, never rename). A new
   interactive command goes in `INTERACTIVE`.

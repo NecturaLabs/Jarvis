@@ -10,7 +10,7 @@ systemd-oomd more than once, and a run config written under a memory cap sized t
 (`docs/models.md`, "To set it up"; `docs/configuration.md`, "What the two units set"). The owner's own
 `jarvis-strata` unit and loaded model are never touched.
 
-1. **Is there room at all?** Read `MemAvailable` (`grep MemAvailable /proc/meminfo`) and `jarvis status`. The
+1. **Is there room at all?** Read `MemAvailable` (`grep MemAvailable /proc/meminfo`) and `jarvisctl status`. The
    second model's files plus `strata.min_free_ram_mib` (4096) must fit in what is free, with the owner's model still
    loaded, and the GPU must have its VRAM free. If not, stop and report: freeing the owner's model is their call.
 2. **One GPU job at a time.** Take the machine's lock for GPU work (the maintainer's PC has a `heavy-job`

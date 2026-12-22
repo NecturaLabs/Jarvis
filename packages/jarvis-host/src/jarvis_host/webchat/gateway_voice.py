@@ -125,7 +125,9 @@ class VoiceGateway:
             refused = wake_listen.serve(sock, headers, listener)
             return workspace_api.Answer.error(*refused) if refused else None
         if path == LISTEN_ROUTE:
-            stt_listener = listen.Listener(speech, root, alive, request=query == "request=1")
+            stt_listener = listen.Listener(
+                speech, root, alive, request=query == "request=1", keep_pending=False
+            )
             refused = listen.serve(sock, headers, stt_listener)
             return workspace_api.Answer.error(*refused) if refused else None
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")

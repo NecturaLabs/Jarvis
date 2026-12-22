@@ -1,4 +1,4 @@
-# Work lands in dev; main takes only dev, when a release is made. A pull request into main from
+# Work lands in dev and releases are cut from dev; main is not used. A pull request into main from
 # any other branch fails the required "Source branch" check, and one opened against main is moved
 # to dev. The pull_request_target job never checks out or runs the pull request's code: it only
 # changes the base through the API.
@@ -49,4 +49,4 @@ jobs:
         run: |
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f base=dev --silent
           gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --silent \
-            -f body="Pull requests go into \`dev\`, so this one now targets \`dev\`. \`main\` only takes \`dev\` when a build is released."
+            -f body="Pull requests go into \`dev\`, so this one now targets \`dev\`. Releases are cut from \`dev\`, and \`main\` is not used."

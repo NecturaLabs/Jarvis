@@ -27,7 +27,9 @@ from jarvis.transcript import PICTURES, forget_all
 log = logging.getLogger(__name__)
 
 GROUP_AND_OTHERS = 0o077
-FORGET_PHRASE = "forget everything"  # what the owner types to confirm `jarvis forget --everything`
+FORGET_PHRASE = (
+    "forget everything"  # what the owner types to confirm `jarvisctl forget --everything`
+)
 
 
 def _mode(path: Path) -> int | None:
@@ -201,7 +203,7 @@ def kept() -> list[Kept]:
     A file comes with the copies of it that were set aside because it could not be used. Left
     out are the owner's config, the model and voice files, Strata's key and the install, which
     Jarvis cannot work without, the workspace and files made for the owner, and any copy the
-    owner exported (`jarvis archive`, the chat's export).
+    owner exported (`jarvisctl archive`, the chat's export).
     """
     audit = paths.audit_file()
     items = [
@@ -283,7 +285,7 @@ def forget_everything() -> tuple[list[str], list[str]]:
     """Delete everything `kept` lists; return what was deleted and what could not be.
 
     A folder goes with what is in it, a link is removed and never followed. Every kind is tried
-    even when one fails. Nothing may be writing: `jarvis forget` refuses while Jarvis or the
+    even when one fails. Nothing may be writing: `jarvisctl forget` refuses while Jarvis or the
     model server runs, so the model's log has no writer to lose it to.
     """
     deleted: list[str] = []

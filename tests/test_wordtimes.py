@@ -1,4 +1,4 @@
-"""Speech with the time of every word (`jarvis_host.wordtimes`, `jarvis say`)."""
+"""Speech with the time of every word (`jarvis_host.wordtimes`, `jarvisctl say`)."""
 
 import json
 import wave
@@ -111,7 +111,7 @@ def test_the_alignment_changes_the_fewest_sounds() -> None:
 
 
 class _Kokoro(_Speech):
-    """`jarvis_host.kokoro.Kokoro` as `jarvis say` loads it."""
+    """`jarvis_host.kokoro.Kokoro` as `jarvisctl say` loads it."""
 
     made: ClassVar[list[str]] = []  # the voices loaded, read by the test
 

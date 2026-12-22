@@ -135,6 +135,12 @@ DENIED = {
         "uv run jarvis --agent=1 setup",
         'bash -c "jarvis start"',
         "timeout 5 jarvis stop",
+        "uv run jarvisctl setup --enable",
+        "jarvisctl start",
+        ".venv/bin/jarvisctl restart",
+        "jarvisctl stop",
+        "jarvisctl --agent restart",
+        'bash -c "jarvisctl stop"',
     ],
     "XDG_CONFIG_HOME": [
         "jarvis run",
@@ -142,6 +148,10 @@ DENIED = {
         "XDG_STATE_HOME=/scratch-root/s jarvis chat",
         "XDG_CONFIG_HOME=/home/me/.config XDG_STATE_HOME=/scratch-root/s jarvis chat",
         "XDG_CONFIG_HOME=/scratch-root/../elsewhere/c XDG_STATE_HOME=/scratch-root/s jarvis run",
+        "jarvisctl run",
+        "uv run jarvisctl -p 'what time is it'",
+        "jarvisctl --agent --print hi",
+        "XDG_STATE_HOME=/scratch-root/s jarvisctl speech-test record",
     ],
     "XDG_STATE_HOME": ["XDG_CONFIG_HOME=/scratch-root/c jarvis run"],
 }
@@ -187,6 +197,10 @@ def test_a_forbidden_command_is_denied_with_its_reason(command: str, reason: str
         'bash -c "echo pkill is refused"',
         "jarvis --agent doctor",
         "jarvis --config x status",
+        "jarvisctl --help",
+        "uv run jarvisctl doctor",
+        "jarvisctl --agent status",
+        "jarvisctl logs",
     ],
 )
 def test_an_ordinary_command_passes_unchanged(command: str) -> None:
@@ -203,6 +217,8 @@ def test_an_ordinary_command_passes_unchanged(command: str) -> None:
         "XDG_CONFIG_HOME=$TMPDIR/c XDG_STATE_HOME=${TMPDIR}/s jarvis ask hi",
         "XDG_CONFIG_HOME=/tmp/c XDG_STATE_HOME=/var/tmp/s jarvis ask hi",
         "XDG_CONFIG_HOME=$(mktemp -d) XDG_STATE_HOME=$(mktemp -d) jarvis ask hi",
+        f"{SANDBOX} uv run jarvisctl -p hello",
+        f"{SANDBOX} jarvisctl run",
     ],
 )
 def test_an_audio_command_in_a_scratch_sandbox_gets_the_silent_audio_environment(

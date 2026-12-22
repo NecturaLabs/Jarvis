@@ -123,10 +123,6 @@ jobs:
       - name: No private details (the general rules; the private list stays on the maintainer's PC)
         run: uv run --no-sync python tools/check_private.py
 
-      - name: Native test inventory
-        working-directory: cli-rs
-        run: uv run --no-sync python -B -m parity.coverage_map
-
       - name: Known vulnerabilities in the locked dependencies
         run: |
           set -euo pipefail

@@ -33,7 +33,7 @@ def _edit(data: bytes, ext: str, args: dict[str, Any]) -> tuple[bytes, str]:
     )
 
 
-def operations(root: Path, gate: documents.Access) -> list[Operation]:
+def operations(root: Path, gate: documents.Workspace) -> list[Operation]:
     """Expose creation and editing independently of automatic field detection."""
     value = {"type": "string", "maxLength": 512}
     number = {"type": "integer", "minimum": 0, "maximum": 14400}

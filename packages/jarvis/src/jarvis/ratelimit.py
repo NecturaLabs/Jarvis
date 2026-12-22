@@ -1,7 +1,7 @@
 """The cap on side-effecting actions: at most `limit` in any `window_s`, whatever asked for them.
 
-The voice service, the chat window and `jarvis ask` each run their own agent, so the count lives in
-one private file in the state folder (`actions.json`, mode 0600 in a 0700 folder, opened without
+The voice service, the chat window and `jarvisctl -p` each run their own agent, so the count lives
+in one private file in the state folder (`actions.json`, mode 0600 in a 0700 folder, opened without
 following a link and locked while it is read and written). The lock is waited for `lock_wait_s` at
 most, and the clock is read once it is held, so a place is dated when it was taken, not when the
 wait began. When that file cannot be used (it is locked too long, or cannot be opened or written),

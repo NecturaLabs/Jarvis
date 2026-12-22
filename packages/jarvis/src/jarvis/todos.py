@@ -2,8 +2,8 @@
 
 The list belongs to the conversation: `/compact` leaves it, `/clear` and a resumed conversation
 start it empty (the registry's resets). The operation changes nothing outside the chat, so it is
-`safe`; it is offered only where the list is shown: the chat window (`jarvis chat`) and an ACP
-client (`jarvis acp`, as the session's plan), never by voice.
+`safe`; it is offered only where the list is shown: Jarvis Web and an ACP client
+(`jarvisctl acp`, as the session's plan), never by voice.
 """
 
 import threading
@@ -106,7 +106,7 @@ def _status(value: object) -> Status:
         raise OperationError(msg) from None
 
 
-def operation(todos: TodoList | None) -> Operation:
+def operation(todos: TodoList) -> Operation:
     """Return `todo_write`: the model's way to keep the conversation's todo list.
 
     The call replaces the list; at most `MAX_ITEMS` tasks and at most one in progress. Its text is
@@ -127,21 +127,12 @@ def operation(todos: TodoList | None) -> Operation:
                 "it again with one."
             )
             raise OperationError(msg)
-        if todos is None:
-            # The CLI keeps the rows on the current turn, with no separate window.
-            completed = sum(item.status is Status.COMPLETED for item in items)
-            return Result(f"{completed}/{len(items)} complete" if items else "Plan cleared")
         todos.replace(items)
         return Result(progress(items))
 
     return Operation(
         "todo_write",
-        ABOUT
-        if todos is not None
-        else (
-            "Update the plan for this request. Send every task each time, with at most one "
-            "in progress. Mark tasks complete only after doing the work."
-        ),
+        ABOUT,
         {
             "type": "object",
             "properties": {

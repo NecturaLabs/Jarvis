@@ -1,4 +1,4 @@
-"""`jarvis language`: the languages Jarvis hears and speaks, checked against fake engines."""
+"""`jarvisctl language`: the languages Jarvis hears and speaks, checked against fake engines."""
 
 import json
 import struct

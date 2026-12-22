@@ -13,10 +13,9 @@ from typing import TYPE_CHECKING, override
 
 import httpx
 import pytest
+from gateway_client import Computer
 
 from jarvis import config_testers
-from jarvis.client.client import RemoteWorkspaceClient, TokenSession
-from jarvis.client.creds import Credentials
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import ModelStatus, StrataModel
@@ -91,11 +90,7 @@ class WorkspaceServer:
     tester_b_token: str
 
     def cli(self, token: str) -> httpx.Client:
-        return httpx.Client(
-            base_url=self.origin,
-            trust_env=False,
-            headers={"Authorization": f"Bearer {token}"},
-        )
+        return Computer(self.origin, token).http()
 
     def page(self, cookie: str) -> httpx.Client:
         return httpx.Client(
@@ -504,18 +499,28 @@ def test_bad_cli_workspace_json_returns_400(ws_server: WorkspaceServer) -> None:
         assert arr.status_code == 400
 
 
-def test_remote_client_uses_workspace_wire_format(tmp_path: Path) -> None:
-    with _running(tmp_path) as srv:
-        saved = Credentials(srv.origin, srv.tester_a_token, "unused", 9e9)
-        workspace = RemoteWorkspaceClient(TokenSession(saved))
-        ops = {op.name: op for op in workspace.workspace_operations()}
-        assert ops["workspace_write"].run({"path": "first.txt", "content": "first"}).acted
-        assert ops["workspace_read"].run({"path": "first.txt"}).text == "first"
-        assert "first.txt" in ops["workspace_list"].run({}).text
-        assert workspace.rename_file("first.txt", "next.txt")["path"] == "next.txt"
-        assert ops["workspace_read"].run({"path": "next.txt"}).text == "first"
-        assert ops["workspace_delete"].run({"path": "next.txt"}).acted
-        assert not ops["workspace_read"].run({"path": "next.txt"}).ok
+def test_a_computer_writes_reads_renames_and_deletes_a_file(ws_server: WorkspaceServer) -> None:
+    base = "/gateway/v1/workspace/"
+    with ws_server.cli(ws_server.tester_a_token) as cli:
+        asked = {"path": "first.txt", "content": "first", "overwrite": False}
+        written = cli.post(base + "create", json=asked)
+        assert written.status_code == 200
+        assert (written.json()["path"], written.json()["size"]) == ("first.txt", len("first"))
+        read = cli.get(base + "file", params={"path": "first.txt"}).json()
+        assert read["content"] == "first"
+        assert read["conditional_delete"] is True
+        (entry,) = cli.get(base + "files").json()["entries"]
+        assert (entry["path"], entry["kind"], entry["size"]) == ("first.txt", "file", 5)
+        renamed = cli.post(
+            base + "rename",
+            json={"path": "first.txt", "name": "next.txt", "revision": read["revision"]},
+        )
+        assert renamed.json()["path"] == "next.txt"
+        moved = cli.get(base + "file", params={"path": "next.txt"}).json()
+        assert moved["content"] == "first"
+        gone = {"path": "next.txt", "revision": moved["revision"]}
+        assert cli.post(base + "delete-if-current", json=gone).json() == {"deleted": "next.txt"}
+        assert cli.get(base + "file", params={"path": "next.txt"}).status_code == 404
 
 
 def test_internal_folders_cannot_be_requested_directly(ws_server: WorkspaceServer) -> None:

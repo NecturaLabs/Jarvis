@@ -6,7 +6,7 @@ on:
     branches: [dev]
     paths:
       - cli-rs/**
-      - packages/jarvis/**
+      - packages/jarvis/src/jarvis/prompts/skills/security-guidance.md # built into the client
       - .github/workflows/native-client.yml
 
 permissions: {}

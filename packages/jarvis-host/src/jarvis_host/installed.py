@@ -1,9 +1,9 @@
-"""The record of what Jarvis's installer, `jarvis setup` and `jarvis update --auto on` created.
+"""The record of what the installer, `jarvisctl setup` and `jarvisctl update --auto on` created.
 
-`jarvis uninstall` removes what this record lists and nothing else (ADR 0019): the user units by
-name, the environment the installer synced, the `jarvis` command link it made in `~/.local/bin`
+`jarvisctl uninstall` removes what this record lists and nothing else (ADR 0019): the user units by
+name, the environment the installer synced, the `jarvisctl` command link it made in `~/.local/bin`
 and the model folders Jarvis made. The record is a private file in the state folder; an install
-from before it has none, and `jarvis uninstall` then falls back on the known names.
+from before it has none, and `jarvisctl uninstall` then falls back on the known names.
 """
 
 import json
@@ -128,7 +128,7 @@ def record(
 
 
 def drop_units(*units: str) -> None:
-    """Take units Jarvis removed itself out of the record (`jarvis update --auto off`).
+    """Take units Jarvis removed itself out of the record (`jarvisctl update --auto off`).
 
     An `OSError` says the record cannot be written.
     """

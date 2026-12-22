@@ -3,7 +3,7 @@
 The song is the model's own score (`jarvis_host.sing.score`), never a stored tune or phrase. It is
 checked before any sound is made, rendered by the configured singer, and handed back as the
 result's `sound`, which the voice plays like a reply: after the words before it, spoken over by
-the wake word, ended by `jarvis hush` and silent while Jarvis is paused. The same signals stop a
+the wake word, ended by `jarvisctl hush` and silent while Jarvis is paused. The same signals stop a
 song while it is still being made, and the voice listens for the wake word meanwhile. In the chat
 window the same operation is offered while the voice service runs: the chat renders the song and
 hands it to the service (`jarvis_host.sing.handover`), which plays it, so the same signals stop it.

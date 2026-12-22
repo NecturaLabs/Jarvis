@@ -1,8 +1,30 @@
 """`[testers]` configuration: tier token limits and gateway caps (ADR 0061)."""
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
+
+_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def normalize_server_url(raw: str) -> str:
+    """Validate and normalize a gateway server origin (HTTPS, or loopback HTTP for testing).
+
+    Raises:
+        ValueError: the URL is malformed, uses non-HTTPS for a remote host, or carries userinfo.
+    """
+    cleaned = raw.strip().rstrip("/")
+    parts = urlsplit(cleaned)
+    host = (parts.hostname or "").lower()
+    if not host or "@" in parts.netloc or parts.query or parts.fragment:
+        msg = "Use the server's https:// address."
+        raise ValueError(msg)
+    if not (parts.scheme == "https" or (parts.scheme == "http" and host in _LOOPBACK)):
+        msg = "Use an https:// server address (plain http:// is allowed only for localhost)."
+        raise ValueError(msg)
+    path = parts.path.rstrip("/")
+    return f"{parts.scheme}://{parts.netloc.lower()}{path}"
 
 
 def check_client_temp_dir(value: str) -> str:

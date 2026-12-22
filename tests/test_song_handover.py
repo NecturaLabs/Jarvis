@@ -591,7 +591,7 @@ def test_a_stop_drops_the_waiting_songs_and_refuses_the_next_part_of_a_request()
     seen = queue.put(SONG)  # the first verse of a request: it learns the count
     queue.put(SONG, seen)  # the second, before any stop: taken
 
-    queue.stop()  # `jarvis hush`, a pause or speech over the song
+    queue.stop()  # `jarvisctl hush`, a pause or speech over the song
 
     assert queue.take() is None
     with pytest.raises(SongRefusedError) as stopped:

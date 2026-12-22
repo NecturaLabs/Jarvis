@@ -10,7 +10,7 @@ maintainer's PC").
 
 - Prefix any process that could reach audio with `PIPEWIRE_REMOTE=/nonexistent PULSE_SERVER=unix:/nonexistent`.
   The test suite does this for every test through `tests/conftest.py`; a script or a manual run must do it itself.
-- Safe anywhere: `uv run jarvis --help`, `uv run jarvisctl doctor`, `uv run jarvisctl status`, `wake` and `pc-audio`
+- Safe anywhere: `uv run jarvisctl --help`, `uv run jarvisctl doctor`, `uv run jarvisctl status`, `wake` and `pc-audio`
   with no argument (they only show the setting), the test suite, `tools/check.sh`. `jarvisctl logs` is safe
   but never ends; read the journal with `journalctl --user -u jarvis -n 100 --no-pager` instead.
 - These `jarvisctl` commands affect the owner’s setup.
@@ -34,8 +34,7 @@ maintainer's PC").
   `language add|remove` and `uninstall` still call `systemctl --user`, so do not run them even then.
 - For the inline client use `jarvis --no-voice` in a detached tmux session on a private socket.
   Isolate the config, state and cache. The client uses the configured gateway for prompts.
-  Use the pipe input and fake gateway in `tests/test_split_clients.py` and `tests/test_tester_cli.py`
-  to exercise the composer and approvals offline. Exit with `/exit`.
+  The tests in `cli-rs/tests/` run it against a fake gateway, offline. Exit with `/exit`.
 - `jarvis listen`, `jarvis --listen` and `/wake on` capture audio and send speech bursts for server-side
   wake detection. Push-to-talk sends the recorded clip. Use fake audio devices in tests.
 - Record the PID of anything you start in the background and stop only that PID. Never stop a process by name.

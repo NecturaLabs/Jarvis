@@ -23,7 +23,6 @@ dependencies = [
     "httpcore==1.0.9",
     "numpy==2.5.5",
     "onnxruntime==1.32.0",
-    "sounddevice==0.5.6",
     "trafilatura==2.4.0",
     "aioquic==1.9.3",
     "cryptography==51.0.1",

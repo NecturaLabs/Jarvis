@@ -1155,12 +1155,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- The Python version of the terminal client, with its wheel. The native client replaced it.
 - `/trust`, `/steps`, `/sources` and `/recovery` are gone from the interactive CLI. `jarvis trust` still
   manages trusted folders, and Ctrl+O shows each result.
 - `/time-format` and `/followups` are settings only. Change them in `/config`.
 
 ### Fixed
 
+- The host's messages and docs name its own command, `jarvisctl`, where they said `jarvis`, and installs and
+  updates follow `dev` unless `update.branch` names another branch.
+- The host no longer keeps recordings of what you dictate in the CLI. It kept up to 16 of them.
+- An unsent recording in Web was deleted after a day only if you dictated again. Now it always is.
 - In long CLI work, Jarvis's own earlier thinking filled the context window and the work was summarized every few
   steps. The thinking now goes first, and calls and results stay whole. Notes that run a little long are kept, too.
 - The CLI no longer tries to lint its change when you asked it not to run commands.

@@ -23,7 +23,7 @@ class Change:
     repeat: bool = False  # held: the same commit and time as the last run said
 
     def line(self) -> str:
-        """Return the line `jarvis plugins update` prints for it."""
+        """Return the line `jarvisctl plugins update` prints for it."""
         match self.action:
             case "downloaded":
                 return f"{self.name}: downloaded {self.after[:12]}"
@@ -36,7 +36,8 @@ class Change:
                 what = "new commit" if self.before else "first download of"
                 return (
                     f"{self.name}: {what} {self.after[:12]} is held until "
-                    f"{_when(self.until)}; `jarvis plugins review {self.name}` shows what changed"
+                    f"{_when(self.until)}; "
+                    f"`jarvisctl plugins review {self.name}` shows what changed"
                 )
             case "failed":
                 return f"{self.name}: failed ({self.error})"

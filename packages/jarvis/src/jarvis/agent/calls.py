@@ -40,8 +40,6 @@ from jarvis.grounding import printed_paths, read_path
 from jarvis.jsonutil import obj
 from jarvis.memory import PRIVATE_ORIGINS
 from jarvis.operations import (
-    CITATION_CHARS,
-    DATA_WRAP_CHARS,
     OperationError,
     OperationStoppedError,
     Result,
@@ -149,12 +147,6 @@ class _Caught:
         return self.outcome
 
 
-def _citation_hook(turn: TurnState, result: Result, cap: int) -> Callable[[str, str], str] | None:
-    if not turn.hooks or not result.ok or not result.reference or cap <= CITATION_CHARS:
-        return None
-    return turn.hooks.cite if result.origin in {Origin.FILE, Origin.WEB} else None
-
-
 def _replies(calls: list[dict[str, Any]]) -> bool:
     """Whether a message's calls are the reply call alone: the answer, not an action."""
     return len(calls) == 1 and call_name(calls[0]) == NO_ACTION
@@ -182,16 +174,6 @@ def _caught(
 class AgentCalls(AgentGate):
     """Running the calls of one model message and recording what each did."""
 
-    def _skipped_mode(self, call: dict[str, Any]) -> str:
-        try:
-            args = self._arguments(obj(call.get("function")))
-        except ValueError, RecursionError:
-            return ""
-        if not isinstance(args, dict):
-            return ""
-        mode = args.get("mode", "shell")
-        return mode if isinstance(mode, str) and mode in {"check", "shell"} else ""
-
     def _run_calls(
         self, calls: list[dict[str, Any]], hooks: Hooks, turn: TurnState, *, cut: bool = False
     ) -> list[Result]:
@@ -212,9 +194,7 @@ class AgentCalls(AgentGate):
                 for call, result in zip(calls, ran, strict=True)
             ]
         for group in self._side_by_side(calls, turn):
-            if turn.client and any(r.ends and not r.ok and r.spoken for r in results):
-                waits = Result("Request ended before this call.", ok=False, category="blocked")
-            elif hooks.steering() and (hooks.steer_cuts_answer or not _replies(calls)):
+            if hooks.steering() and (hooks.steer_cuts_answer or not _replies(calls)):
                 # Words were said while an earlier call ran: these wait for the model to read
                 # them (`Hooks.steering`). They never ran, so they are no actions tried. A typed
                 # steer leaves the reply call alone: its answer is already on the page, and the
@@ -229,18 +209,11 @@ class AgentCalls(AgentGate):
                     for call, result in zip(group, ran, strict=True)
                 )
                 continue
-            for call in group:
-                if self._registry.client:
-                    if call_name(call) == "run_command":
-                        waits = replace(waits, command_mode=self._skipped_mode(call))
-                    self._terminal(call_name(call), waits, hooks, time.monotonic())
-                results.append(self._record(call, waits, turn, tried=False))
+            results += (self._record(call, waits, turn, tried=False) for call in group)
         # A repeat is told to use the result it already has, and the request goes on; a model that
         # only repeats calls again after reading that is stuck, and may only answer.
         no_change = bool(results) and all(
-            r is REPEATED
-            or id(call) in turn.web_stagnant_calls
-            or (turn.client and r.reason in {"outside_target", "outside_effect"})
+            r is REPEATED or id(call) in turn.web_stagnant_calls
             for call, r in zip(calls, results, strict=False)
         )
         turn.repeated = turn.repeated + 1 if no_change else 0
@@ -344,17 +317,6 @@ class AgentCalls(AgentGate):
                 entries=result.entries if structural else (),
                 prose=result.prose if structural else "",
             )
-        elif self._registry.client:
-            complete = result.ok and inert_chars(result.text) + DATA_WRAP_CHARS <= cap
-            request.saw(
-                result.origin.value,
-                body,
-                entries=result.entries if complete else (),
-                prose=result.prose,
-                local_file=self._registry.local_cli
-                and result.origin is Origin.FILE
-                and name in {READ_FILE, "list_files", "search_files"},
-            )
         else:
             request.saw(result.origin.value, body, printed=self._printed(name, call, body))
 
@@ -394,9 +356,6 @@ class AgentCalls(AgentGate):
         """Make a reference only for outside text that the next model call receives."""
         text = self._with_look(result, turn)
         cap = max(0, self._limits.tool_text_chars - len(note))
-        cite = _citation_hook(turn, result, cap)
-        if cite:
-            cap -= CITATION_CHARS
         body = text[:cap]
         if result.origin not in TRUSTED_ORIGINS:
             body = self._outside_body(turn, call, result, text, cap)
@@ -405,11 +364,6 @@ class AgentCalls(AgentGate):
         if result.ok and turn.request is not None:  # a failure may echo the model's own arguments
             given = op.answer_of(body) if op is not None and op.answer_of is not None else body
             turn.request.sources.stage(given)  # read by the model's next message, not this one
-        if cite:
-            overhead = len(f'<data origin="{result.origin.value}"></data>')
-            page = cut_inert(text, max(0, cap - overhead))
-            if page and (key := cite(result.reference, page)):
-                body += f"\n[{key}]"
         return body
 
     def _record(
@@ -537,7 +491,7 @@ class AgentCalls(AgentGate):
         """
         if len(group) == 1:
             return [self._guarded(group[0], hooks, turn)]
-        admitted = [self._admitted(call, hooks, turn) for call in group]
+        admitted = [self._admit(call, hooks, turn) for call in group]
         ready = {n: item for n, item in enumerate(admitted) if isinstance(item, ApprovedCall)}
         caught: dict[int, _Caught] = {}
         if ready and hooks.cancelled():  # stopped before the group started

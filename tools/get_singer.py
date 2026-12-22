@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"get_singer: {exc}", file=sys.stderr)
         return 1
     print(done)
-    print("`jarvis doctor` checks them; `jarvis restart` makes Jarvis sing with them")
+    print("`jarvisctl doctor` checks them; `jarvisctl restart` makes Jarvis sing with them")
     return 0
 
 

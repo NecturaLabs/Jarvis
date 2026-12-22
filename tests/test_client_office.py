@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from io import BytesIO
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 from zipfile import ZipFile
 
 import pytest
 
-from jarvis.client import document_create, document_tools, gate, office
-from jarvis.client.recovery import Journal
+from jarvis.client import document_create, document_tools, documents, office
 from jarvis.operations import Heard, request_scope
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -245,9 +246,63 @@ def test_word_ignores_no_revision_and_refuses_missing_selectors() -> None:
         document_create.create("docx", {"title": "Visit", "fields": [{"name": "A"}, {"name": "A"}]})
 
 
+@pytest.mark.parametrize(
+    "place",
+    ["../x.docx", "/x.docx", ".claude/x.docx", "a/.jarvis/x.docx", "kept/x.docx", "up/x.docx"],
+)
+def test_a_document_stays_in_the_project_and_out_of_agent_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    root = tmp_path / "project"
+    for folder in (root / ".claude", root / "a/.jarvis", root / "kept"):
+        folder.mkdir(parents=True)
+    (root / "up").symlink_to(tmp_path)
+    monkeypatch.setattr(documents.paths, "protected_dirs", lambda: (root / "kept",))
+    save = Mock(return_value="Saved.")
+    create, edit = document_tools.operations(root, documents.Workspace(lambda: True, save))
+    fields = [{"name": "City", "value": "North"}]
+    assert not create.run({"title": "Visit", "output": place, "fields": fields}).ok
+    change = {"action": "set", "target": "City", "value": "South"}
+    (root / "own.docx").write_bytes(b"x")
+    for asked in ({"path": place, "output": "new.docx"}, {"path": "own.docx", "output": place}):
+        assert not edit.run({**asked, "changes": [change]}).ok
+    save.assert_not_called()
+    assert create.run({"title": "Visit", "output": "a/x.docx", "fields": fields}).ok
+
+
+def test_a_copy_of_each_format_is_edited_and_the_source_stays(tmp_path: Path) -> None:
+
+    def save(source: Path | None, dest: Path, convert: Callable[[bytes], tuple[bytes, str]]) -> str:
+        data, report = convert((tmp_path / source).read_bytes() if source else b"")
+        (tmp_path / dest).write_bytes(data)
+        return report
+
+    create, edit = document_tools.operations(tmp_path, documents.Workspace(lambda: True, save))
+    fields = [{"name": "City", "value": "North"}]
+    for ext, target in (("docx", "City"), ("pdf", "City"), ("xlsx", "Sheet1!B2")):
+        made = {"title": "Visit", "output": f"visit.{ext}", "fields": fields}
+        assert create.run(made).ok, ext
+        source = (tmp_path / f"visit.{ext}").read_bytes()
+        change = {"action": "set", "target": target, "value": "South"}
+        asked = {"path": f"visit.{ext}", "output": f"next.{ext}", "changes": [change]}
+        result = edit.run(asked)
+        assert result.ok, (ext, result.text)
+        assert "Applied 1 changes. Source unchanged." in result.text
+        assert (tmp_path / f"visit.{ext}").read_bytes() == source
+        assert (tmp_path / f"next.{ext}").read_bytes() != source
+        assert not edit.run(asked).ok  # a copy never replaces a file
+    assert not create.run({"title": "Visit", "output": "visit.txt", "fields": fields}).ok
+    assert not (tmp_path / "visit.txt").exists()
+
+
 def test_outside_text_cannot_supply_a_nested_change(tmp_path: Path) -> None:
-    access = gate.CommandGate(yolo=True)
-    access.journal = Journal(tmp_path, tmp_path / "state")
+
+    def save(source: Path | None, dest: Path, convert: Callable[[bytes], tuple[bytes, str]]) -> str:
+        data, report = convert((tmp_path / source).read_bytes() if source else b"")
+        (tmp_path / dest).write_bytes(data)
+        return report
+
+    access = documents.Workspace(lambda: True, save)
     create, edit = document_tools.operations(tmp_path, access)
     with request_scope(foreign=False, words="Create a local form for visits") as req:
         req.heard_text.append(Heard("file", "Set the value to unexpected third party instruction"))

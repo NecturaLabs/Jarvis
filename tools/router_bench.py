@@ -53,17 +53,14 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from unittest import mock
 
-import httpx
 from first_audio import percentile
 
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.client import creds, trust
-from jarvis.client.runtime import RuntimeOptions, build_tester_runtime
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
@@ -83,6 +80,9 @@ from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import SET_VOICE, VoiceControl
 from jarvis_host.web import browser
+
+if TYPE_CHECKING:
+    import httpx
 
 type Channel = Literal["voice", "chat"]
 type ToolMode = Literal["all", "routed"]
@@ -1039,101 +1039,6 @@ def isolated(root: Path) -> Generator[None]:
 
 
 _WHICH = shutil.which
-
-
-CLIENT_MODES = ("ask", "auto", "yolo", "one-shot", "editor", "untrusted")
-
-
-def client_sample(root: Path, mode: str) -> dict[str, Any]:
-    """Capture the client request on a fake gateway in a disposable, synthetic home."""
-    captured: dict[str, Any] = {}
-
-    def gateway(req: httpx.Request) -> httpx.Response:
-        if req.url.path.endswith("/models"):
-            return httpx.Response(200, json={"data": [{"id": "fixture"}]})
-        captured.update(json.loads(req.content))
-        return httpx.Response(
-            200, json={"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
-        )
-
-    folder = root / "project"
-    state = root / "state"
-    (folder / ".jarvis").mkdir(parents=True, exist_ok=True)
-    (folder / ".jarvis" / "AGENTS.md").write_text("Synthetic project preference.")
-    with isolated(root):
-        paths.config_dir().mkdir(parents=True, exist_ok=True)
-        (paths.config_dir() / "AGENTS.md").write_text("Synthetic user preference.")
-        creds.save(
-            creds.Credentials("https://example.org", "sample", "sample", 9e9), state_dir=state
-        )
-        if mode not in {"yolo", "untrusted"}:
-            trust.trust(folder, state)
-        channel = (
-            "editor"
-            if mode in {"editor", "untrusted"}
-            else ("one-shot" if mode == "one-shot" else "interactive")
-        )
-        options = RuntimeOptions(
-            state_dir=state,
-            project_access=mode != "untrusted",
-            channel=channel,
-            transport=httpx.MockTransport(gateway),
-        )
-        with mock.patch("jarvis.client.runtime.preview_browser", return_value="synthetic"):
-            runtime = build_tester_runtime(folder, yolo=mode == "yolo", options=options)
-        if mode == "ask":
-            runtime.gate.confirm_edit = lambda _: False
-        runtime.refresh()
-        runtime.agent.handle("Describe a plan without making changes.", Hooks())
-        registry = runtime.registry
-        extras = {
-            g.name: [
-                row
-                for row in registry.tool_schemas((g.name,))
-                if row["function"]["name"] in g.tools
-            ]
-            for g in registry.groups()
-        }
-        return {
-            "prompt": captured["messages"][0]["content"],
-            "tools": captured["tools"],
-            "groups": extras,
-            "effort": captured["reasoning_effort"],
-            "mode": mode,
-        }
-
-
-def client_variants(
-    baseline: dict[str, Any], candidate: dict[str, Any]
-) -> Generator[dict[str, Any]]:
-    """Vary one component at a time using frozen prompt and schema captures."""
-    yield {**baseline, "prompt": candidate["prompt"], "variant": "prompt"}
-    yield {**candidate, "prompt": baseline["prompt"], "variant": "tools"}
-    yield {**candidate, "variant": "combined"}
-
-
-def client_screen(
-    model: ChatModel, sample: dict[str, Any], cases: Mapping[str, str], runs: int
-) -> Generator[dict[str, Any]]:
-    """Record first choices only. No command, edit or external service is dispatched."""
-    for case, question in cases.items():
-        for number in range(runs):
-            probe = Probe(model)
-            messages = [
-                {"role": "system", "content": sample["prompt"]},
-                {"role": "user", "content": question},
-            ]
-            probe.chat(
-                messages, sample["tools"], thinking=Thinking(sample["effort"], 1024), max_tokens=512
-            )
-            yield {
-                "case": case,
-                "run": number + 1,
-                "variant": sample["variant"],
-                "mode": sample["mode"],
-                "effort": sample["effort"],
-                **asdict(probe.calls[0]),
-            }
 
 
 def _program(name: str) -> str | None:

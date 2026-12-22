@@ -1319,7 +1319,7 @@ def test_doctor_shows_commit_date_failures_and_skill_problems(git: FakeGit, data
     assert f"plugin marketplace market: {'a' * 12} of 2026-11-25" in text
     assert "plugin acme/market could not be updated at" in text
     assert "plugin: tidy:bad: SKILL.md does not open with a --- block" in text
-    assert "plugin updates: with jarvis update --apply" in text
+    assert "plugin updates: with jarvisctl update --apply" in text
     assert any("plugin skills: 1 read" in note for note in notes)
 
 
@@ -2448,12 +2448,12 @@ def test_the_review_command_prints_the_changes_and_accept_takes_them(
     assert "2 files changed, 1 of them skills; others (never read or run): README.md" in out
     assert "    +  New." in out
     assert "readme text" not in out
-    assert f"`jarvis plugins review acme/market --accept {B}`" in out
+    assert f"`jarvisctl plugins review acme/market --accept {B}`" in out
     assert cli.main(["plugins", "update"]) == 0
     assert "held until" in capsys.readouterr().out
 
     assert cli.main(["plugins", "review", "acme/market", "--accept", B[:32]]) == 0
-    assert "accepted: the next `jarvis plugins update` takes it" in capsys.readouterr().out
+    assert "accepted: the next `jarvisctl plugins update` takes it" in capsys.readouterr().out
     assert cli.main(["plugins", "update"]) == 0
     assert f"{A[:12]} → {B[:12]}" in capsys.readouterr().out
 
@@ -2481,7 +2481,7 @@ def test_accept_belongs_to_review_and_a_review_needs_an_enabled_plugin(
 ) -> None:
     config.save(Config(data_dir=data, plugins=settings()))
     assert cli.main(["plugins", "update", "--accept", B[:32]]) == 2
-    assert "--accept belongs to `jarvis plugins review`" in capsys.readouterr().err
+    assert "--accept belongs to `jarvisctl plugins review`" in capsys.readouterr().err
 
     config.save(Config(data_dir=data))
     assert cli.main(["plugins", "review"]) == 0
@@ -2513,7 +2513,7 @@ def test_doctor_says_a_commit_is_held_until_it_is_accepted_or_used(
 
     held = "\n".join(pluginsync.doctor_notes(cfg, git))
     assert f"plugin acme/market: commit {B[:12]} is held until 2027-01-22 08:00 UTC" in held
-    assert "jarvis plugins review" in held
+    assert "jarvisctl plugins review" in held
 
     accept(git, data, waiting, B)
     assert "is held" not in "\n".join(pluginsync.doctor_notes(cfg, git))
@@ -2848,7 +2848,7 @@ def test_install_does_not_download_a_source_the_installed_marketplace_newly_name
     out = capsys.readouterr().out
     assert "far@market is enabled" in out
     assert f"first download of {D[:12]} is held until" in out
-    assert "jarvis plugins review far@market" in out
+    assert "jarvisctl plugins review far@market" in out
     assert config.load().plugins.enabled == ["tidy@market", "far@market"]
     assert not own_folder(data).exists()
     assert cli.main(["plugins", "review", "far@market", "--accept", D[:32]]) == 0

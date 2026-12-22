@@ -1,4 +1,4 @@
-"""The systemd user units behind `jarvis`: their state, `systemctl --user` and a restart."""
+"""The systemd user units behind `jarvisctl`: their state, `systemctl --user` and a restart."""
 
 import subprocess
 import sys
@@ -66,7 +66,7 @@ RUNNING = {"active", "activating", "reloading"}
 
 
 RESTART_FAILED = (
-    "the voice service did not restart, so it still runs on the old settings; see `jarvis logs`"
+    "the voice service did not restart, so it still runs on the old settings; see `jarvisctl logs`"
 )
 
 

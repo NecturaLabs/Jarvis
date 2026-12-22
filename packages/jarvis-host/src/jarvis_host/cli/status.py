@@ -31,7 +31,7 @@ def _switcher(cfg: config.Config, source: str) -> modes.Switcher:
 
 
 def model_report(cfg: config.Config) -> list[str]:
-    """Return what `jarvis model` and the chat's /model show: the mode and each mode's model."""
+    """Return what `jarvisctl model` and the chat's /model show: the mode and each mode's model."""
     state = modes.read_state()
     if cfg.strata.mode == "remote":
         probe = probe_strata(cfg)
@@ -218,7 +218,7 @@ def _split_status(cfg: config.Config, *, as_json: bool) -> int:
 def _control(command: str, done: Callable[[dict[str, object]], str]) -> int:
     reply = control.send(command)
     if reply is None:
-        print("jarvis: not running (start it with `jarvis start`)")
+        print("jarvis: not running (start it with `jarvisctl start`)")
         return 1
     if not reply.get("ok"):
         print(f"jarvis: {reply.get('error', 'the command failed')}")
@@ -246,7 +246,7 @@ def cmd_unload(_args: argparse.Namespace) -> int:
     """Free the model now."""
     cfg = load_config()
     if cfg.strata.mode == "remote":
-        print("The remote model is managed on the backend. Run jarvis unload there.")
+        print("The remote model is managed on the backend. Run jarvisctl unload there.")
         return 1
     ok = strata_client(cfg).unload()
     print("model unloaded" if ok else "could not unload (busy or unreachable)")
@@ -270,9 +270,9 @@ def cmd_overview(args: argparse.Namespace) -> int:
     print(f"pc audio: {pc_audio_summary(cfg.audio)}")
     ok, login, fix = spotify_login(cfg)
     print(login if ok else f"{login}: run {fix}")
-    print("All commands: jarvis help")
+    print("All commands: jarvisctl help")
     if voice != "active":
-        print("Jarvis is not running; start it with: jarvis start")
+        print("Jarvis is not running; start it with: jarvisctl start")
         return 0
     if not sys.stdout.isatty():
         return 0

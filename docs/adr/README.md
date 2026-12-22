@@ -27,7 +27,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041; amended by 0053; amended 2026-12-08 and 2026-12-09: `web_read` reads a page with no text or a 403 in the browser, amended 2026-12-14 for Web preview verification |
 | [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted; amended by 0051 (the web chat switches per chat) and 0052 (long runs) |
 | [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | accepted; amended 2026-12-03: the chat sings through the voice service; amended 2026-12-08: SoulX-Singer is the singer |
-| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded |
+| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded; amended 2026-12-22: updates follow `dev` |
 | [0020](0020-model-on-another-machine.md) | Optionally serve Strata on another machine owned by the user, with the Jarvis client on the PC it controls | accepted; amended by 0061 |
 | [0021](0021-screen-watch.md) | Watch a window or the screen and say when something shows up, with one check by the same model that runs no call | accepted |
 | [0022](0022-tool-router.md) | Let the model route itself through tool groups, off by default until measured | accepted; follow-up (2026-12-01): any future routing keeps every schema in the prompt and restricts the choice at decode time |
@@ -73,6 +73,6 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0062](0062-cli-split-inline-tui-and-server-side-wake.md) | Split the user CLI (`jarvis`) from the owner host (`jarvisctl`), replace Textual chat with an inline TUI, and keep wake models on the server (supersedes 0028, 0030, 0035; amends 0058, 0061) | accepted; amended 2026-12-14. Amended 2026-12-15 for CLI access across local drives. |
 | [0063](0063-stage-cli-updates.md) | Stage CLI updates before switching launches | proposed |
 | [0064](0064-cli-model-websocket.md) | Reuse an authenticated WebSocket for Python CLI and ACP model steps | proposed |
-| [0065](0065-native-client.md) | Build a native terminal client alongside the Python client | proposed |
+| [0065](0065-native-client.md) | Ship the terminal client as a native application, in place of the Python client | accepted; amended 2026-12-22 |
 | [0066](0066-web-workspace.md) | One Web workspace and verified site releases (amends 0042 and 0051) | proposed · amended by 0067 |
 | [0067](0067-the-workspace-is-the-limit.md) | The workspace is the limit in Jarvis Web (amends 0042 and 0066) | accepted |

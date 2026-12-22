@@ -10,7 +10,7 @@ on the PC can be read this way.
 
 An owner's file counts only when the folder and the file are the owner's, writable by nobody
 else, opened without following a link, and within the size limits; a name a shipped skill has is
-kept for the shipped one. `jarvis doctor` says which files were left out and why.
+kept for the shipped one. `jarvisctl doctor` says which files were left out and why.
 
 Skills from plugin marketplaces (`plugins.py`) join them, named `plugin:skill`, so a name never
 clashes with the two kinds above.
@@ -50,7 +50,7 @@ MAX_OWNER_SKILLS = 20
 MAX_DESCRIPTION_CHARS = 200  # one owner skill's line in the prompt
 MAX_DESCRIPTIONS_CHARS = 1600  # all owner skills' lines together, so the prompt keeps its size
 MAX_BODY_BYTES = 16_000  # one owner skill, read whole as one tool result
-MAX_SKIPPED_NOTES = 20  # the most files `jarvis doctor` names as left out
+MAX_SKIPPED_NOTES = 20  # the most files `jarvisctl doctor` names as left out
 # Written by Jarvis around every plugin skill's text, so third-party text is read as what it is
 # and cannot pass its own end or the owner's words off as Jarvis's.
 GUIDANCE = (
@@ -364,7 +364,7 @@ def filtered(
 
 
 def doctor_notes(folder: Path | None = None) -> list[str]:
-    """Return `jarvis doctor`'s notes on the owner's skills: how many, and any left out."""
+    """Return `jarvisctl doctor`'s notes on the owner's skills: how many, and any left out."""
     mine, skipped = owner_skills(folder)
     where = owner_folder() if folder is None else folder
     notes = [f"note your skills: {len(mine)} read from {where}"] if mine else []

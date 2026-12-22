@@ -13,8 +13,7 @@ finishes. Check the draft, active selection, shortcuts, session title and footer
 Close each panel and check the banner divider still spans the window once, with
 no extra lines. Below six rows the prompt borders give way to the controls.
 
-Run `uv run pytest -q tests/test_tui_resize.py tests/test_tui_monitor.py tests/test_tui_interactions.py` with audio
-disabled. Check both the terminal writes and the live screen. A screen snapshot alone
+Run `cargo test --locked -p jarvis-terminal` in `cli-rs/` with audio disabled. Check both the terminal writes and the live screen. A screen snapshot alone
 can miss a second banner pushed into scrollback. In a private tmux session with
 isolated state, resize a tall terminal down by five rows and back, then type `/` at
 80 columns by 12 rows. Check the suggestions, draft and permission row together.
@@ -93,9 +92,9 @@ Keep the archives out of the public installer.
 
 ## Verify the editor client
 
-Run `uv run pytest -q -m "not local" tests/test_client_acp.py`. The pipe test
-uses the installed interpreter with an isolated home and an offline gateway.
-For the native client, start `jarvis acp` in a disposable profile. Keep stdin open
+Run `cargo test --locked --test runtime` in `cli-rs`. Its ACP tests start `jarvis acp`
+over real pipes with an isolated home and an offline gateway.
+For a manual check, start `jarvis acp` in a disposable profile. Keep stdin open
 until the prompt response arrives. EOF cancels work, including pending approvals.
 Compare effort names at the client boundary before the gateway maps them to
 the served template. To check the mapping, run
@@ -128,11 +127,8 @@ workflow artifacts with `--client-dir`. Never use the disposable distribution te
 ## Check a CLI repair
 
 1. Run `uv run python tools/prompt_size.py --client --json` in the checkout.
-   It captures synthetic preferences and the initial and optional schemas separately.
-   These are estimates. For server token counts, use `client_screen` in
-   `tools/router_bench.py` with a loaded model. Keep model, effort, permission mode
-   and context fixed. Use `client_variants` with a frozen capture for prompt-only,
-   tool-only and combined runs. The screen records choices without executing them.
+   It estimates the prompt and each tool group's schemas from `cli-rs/contracts/catalog.json`.
+   Keep model, effort, permission mode and context fixed between runs you compare.
 2. Exercise a new project, a blind review and a guided repair in separate disposable
    folders, then run the same sequence in one conversation. Include a non-UI repair,
    an interrupted append and a read-only request. Keep expected outputs outside the
@@ -149,16 +145,16 @@ workflow artifacts with `--client-dir`. Never use the disposable distribution te
 
 ### Check cancellation
 
-Run the following test on Python 3.14 with thread context inheritance enabled.
-Only the request thread should receive the cancellation callback.
+Run the cancellation tests of the client and the gateway.
 
 ```sh
-uv run python -X thread_inherit_context=1 -m pytest -q tests/test_client_reliability.py -k reader_cannot_inherit
+(cd cli-rs && cargo test --locked --workspace cancel)
+uv run pytest -q -m "not local" tests/test_webchat_gateway.py tests/test_webchat_listen.py -k cancel
 ```
 
 ### Compare CLI builds
 
-1. Pin the installed wheel, engine, weights, context, effort, deadlines and
+1. Pin the installed build, engine, weights, context, effort, deadlines and
    tool limits. Check the delivered task text against the enforced time limit.
    Stop before inference if they disagree. Disable unavailable operations in
    the isolated client configuration.

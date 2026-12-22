@@ -39,4 +39,5 @@ one file named `current`. The original launcher stays in place.
 ## Related
 
 - [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md) describes the CLI package.
-- `tools/build_user_wheel.py`, `jarvis/launch.py`, `tests/test_tester_build.py`
+- [ADR 0065](0065-native-client.md): the native client replaced the wheel this record is about, and the code
+  for it was removed on 2026-12-22. `cli-rs/distribution/` stages updates now.

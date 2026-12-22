@@ -83,21 +83,6 @@ class StreamStopped(Exception):  # ruff: ignore[exception-class-without-error-su
     """Jarvis is stopping, or words were said over it: the answer being written is not wanted."""
 
 
-def _preview_text(words: str) -> str:
-    """Keep comparisons visible while waiting for a possible split tool tag."""
-    if "<" not in words:
-        return words
-    if (markup := call_markup(words)) is not None:
-        return words[:markup].rstrip()
-    last = words.rfind("<")
-    tail = words[last:].lower()
-    if any(tag.startswith(tail) for tag in ("<tool_call>", "</tool_call>", "<function=")) or (
-        tail.startswith("<function=") and ">" not in tail
-    ):
-        return words[:last].rstrip()
-    return words
-
-
 class ReplyStream:
     """Speaks the finished sentences of an answer while the model is still writing it.
 
@@ -121,7 +106,6 @@ class ReplyStream:
         worked: bool = False,
         before_first: Callable[[], None],
         max_chars: int = MAX_STREAMED_CHARS,
-        full_text_preview: bool = False,
         carried: tuple[str, str] = ("", ""),
         unlooked: Callable[[str], bool] = lambda _piece: False,
     ) -> None:
@@ -136,7 +120,6 @@ class ReplyStream:
         super().__init__()
         self._before, spoken = carried
         self._max_chars = max_chars + len(self._before)  # the cap is this answer's
-        self._full_text_preview = full_text_preview
         self._speak = speak
         self._hooks = hooks
         self._claims_allowed = claims_allowed
@@ -290,13 +273,9 @@ class ReplyStream:
         if not words or (not self.spoken and may_open_with_lead(words)):
             return  # a stock interjection the final reply drops may still be on its way
         words = lead_trimmed(words)
-        # Plain CLI text is not a no_action argument or a spoken sentence.
-        full = self._full_text_preview and self._source == "text"
-        if full:
-            words = _preview_text(words)
-        elif (markup := words.find("<", len(self.spoken))) >= 0:
+        if (markup := words.find("<", len(self.spoken))) >= 0:
             words = words[:markup].rstrip()
-        if words and words != self._previewed and (full or len(words) <= self._max_chars):
+        if words and words != self._previewed and len(words) <= self._max_chars:
             self._previewed = words
             preview(words)
 

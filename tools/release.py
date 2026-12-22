@@ -14,8 +14,8 @@ no dated section in the changelog yet, may be the version already there). The sc
      Changelog lists them, and updates the link references at the foot of the file,
   3. prints the release notes (the new section without its heading) on stdout, and the git
      commands that finish the release on stderr.
-It never commits, tags or pushes: the commands it prints are the owner's to run, on `main`, when the
-owner asks for a release. With `--dry-run` it writes nothing. Exit 0 on success, 1 when it refuses
+It never commits, tags or pushes: the commands it prints are run on `dev`, when the owner asks for a
+release. With `--dry-run` it writes nothing. Exit 0 on success, 1 when it refuses
 (a version that is not above the current one, an empty Unreleased section, a section already there),
 2 on a usage error. Standard library only.
 """
@@ -198,10 +198,10 @@ def would_do(version: str, day: str) -> str:
 
 
 def commands(version: str) -> str:
-    """The commands that finish a release, for the owner to run on `main`."""
+    """The commands that finish a release, to run on `dev` when the owner asks."""
     return (
         f"Release {version} is prepared; nothing is committed, tagged or pushed. "
-        "Once it is on `main`:\n"
+        "Once it is on `dev`:\n"
         f'  git tag -s v{version} -m "Jarvis {version}"\n'
         f"  git push origin v{version}\n"
         f'  gh release create v{version} --title "Jarvis {version}" --notes-file <the notes above>'

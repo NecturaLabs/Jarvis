@@ -186,7 +186,7 @@ def connect(cfg: config.Config, transport: httpx.BaseTransport | None = None) ->
         msg = f"cannot use the Strata API key file: {exc}"
         raise UnavailableError(msg) from exc
     if not key:
-        msg = f"no Strata API key at {strata_key_file()}; run `jarvis setup`"
+        msg = f"no Strata API key at {strata_key_file()}; run `jarvisctl setup`"
         raise UnavailableError(msg)
     model = replace(app.strata_model(cfg, key), transport=transport)
     state = model.status()

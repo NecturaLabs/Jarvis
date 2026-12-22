@@ -112,7 +112,7 @@ class _Clock:
 
 
 def _installed(cfg: Config) -> None:
-    """Write the profile and the unit as `jarvis setup` leaves them, in the normal mode."""
+    """Write the profile and the unit as `jarvisctl setup` leaves them, in the normal mode."""
     services.write_strata_profile(cfg)
     services.write_strata_unit(cfg, paths.strata_key_file())
 
@@ -469,7 +469,7 @@ def test_no_switch_while_another_process_answers_a_request(tmp_path: Path) -> No
     units = _Units()
     switcher = _switcher(cfg, units, _Server(), _Audit())
 
-    with modes.Answering():  # as a chat window or `jarvis ask` holds it through a request
+    with modes.Answering():  # as a chat window or `jarvisctl -p` holds it through a request
         cut = switcher.switch("coding", "owner")
 
     assert cut.error == modes.BUSY

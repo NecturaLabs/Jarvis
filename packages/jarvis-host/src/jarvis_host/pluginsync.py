@@ -1,13 +1,13 @@
-"""Download and update plugin marketplaces with Git, and `jarvis plugins` (docs/adr/0027).
+"""Download and update plugin marketplaces with Git, and `jarvisctl plugins` (docs/adr/0027).
 
 Jarvis follows the latest of each repository, never a pinned version. A marketplace (and a plugin
 that lives in a repository of its own) is cloned once, shallow, and later fast-forwarded to the
 default branch's newest commit that has waited `plugins.cooldown_days` since Jarvis first saw it
-(`pluginheads.py`), or that the owner accepted with `jarvis plugins review`. Git never runs
+(`pluginheads.py`), or that the owner accepted with `jarvisctl plugins review`. Git never runs
 anything from the repository: hooks are off, only https is allowed, links are not written (so
 none can point outside the folder), submodules are not fetched, and Git reads none of the owner's
 own configuration. Jarvis starts Git only through the launcher the CLI gives it
-(`cli.launch_for_update`), as `jarvis update` does.
+(`cli.launch_for_update`), as `jarvisctl update` does.
 Each change is audited with the commit before and after and the files that changed.
 """
 
@@ -42,7 +42,9 @@ MAX_CLONE_BYTES = 50 * 2**20  # a repository bigger than this (`.git` included) 
 MAX_DEPTH = 1000  # the most commits of history fetched to show a commit is on the branch
 DEEPEN_STEP = 300  # commits added to a clone's history at a time, after the first FETCH_DEPTH
 MAX_AUDITED_FILES = pluginchange.MAX_AUDITED_FILES
-MAX_REVIEW_CHARS = 30_000  # of skill text changes `jarvis plugins review` shows for one repository
+MAX_REVIEW_CHARS = (
+    30_000  # of skill text changes `jarvisctl plugins review` shows for one repository
+)
 _OTHERS_WRITE = 0o022
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
@@ -762,7 +764,9 @@ def _bring(  # ruff: ignore[too-many-parameters] - one repository: where, from w
 class Wanted(NamedTuple):
     """A repository the settings call for."""
 
-    name: str  # what `jarvis plugins` calls it: the marketplace's setting, or `plugin@marketplace`
+    name: (
+        str  # what `jarvisctl plugins` calls it: the marketplace's setting, or `plugin@marketplace`
+    )
     folder: Path
     url: str
     market: bool  # a marketplace, else a plugin in a repository of its own
@@ -861,7 +865,7 @@ def _save_heads(root: Path, heads: pluginheads.Heads) -> None:
 
 
 def update_all(cfg: config.Config, launch: Launch, audit: AuditLog) -> None:
-    """Bring the plugins up to date for `jarvis update --apply`; a failure is said, never raised."""
+    """Bring the plugins up to date for `jarvisctl update --apply`; say a failure, never raise."""
     if not cfg.plugins.enabled or not cfg.plugins.auto_update:
         return
     try:
@@ -881,7 +885,7 @@ def update_all(cfg: config.Config, launch: Launch, audit: AuditLog) -> None:
 
 
 def _inventory(cfg: config.Config, git: Git) -> list[dict[str, Any]]:
-    """Return what is downloaded and enabled, for `jarvis plugins` and its agent format."""
+    """Return what is downloaded and enabled, for `jarvisctl plugins` and its agent format."""
     root = plugins.plugins_root(cfg.data_dir)
     loaded = plugins.load(cfg.plugins, cfg.data_dir)
     found: list[dict[str, Any]] = []
@@ -917,7 +921,7 @@ def _inventory(cfg: config.Config, git: Git) -> list[dict[str, Any]]:
 
 
 def inventory(cfg: config.Config, launch: Launch) -> list[dict[str, Any]]:
-    """Return the marketplaces and plugins as `jarvis plugins` shows them."""
+    """Return the marketplaces and plugins as `jarvisctl plugins` shows them."""
     return _inventory(cfg, Git(launch))
 
 
@@ -952,7 +956,8 @@ def _list(cfg: config.Config, launch: Launch) -> int:
 def _update(cfg: config.Config, launch: Launch) -> int:
     if not cfg.plugins.enabled:
         print(
-            "No plugin is enabled, so nothing is downloaded. `jarvis plugins install` enables one."
+            "No plugin is enabled, so nothing is downloaded. "
+            "`jarvisctl plugins install` enables one."
         )
         return 0
     audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
@@ -964,7 +969,7 @@ def _update(cfg: config.Config, launch: Launch) -> int:
     for change in changes:
         print(change.line(), file=sys.stderr if change.action == "failed" else sys.stdout)
     if any(change.action in {"downloaded", "updated"} for change in changes):
-        print("A new chat window or `jarvis restart` takes the new plugin text.")
+        print("A new chat window or `jarvisctl restart` takes the new plugin text.")
     return int(any(change.action == "failed" for change in changes))
 
 
@@ -1153,7 +1158,7 @@ def review(  # ruff: ignore[too-many-parameters] - the settings, how to run Git,
                         after=row["waiting"],
                     )
         if only is not None and only not in known:
-            msg = f"no repository named {only} (jarvis plugins lists them: {', '.join(known)})"
+            msg = f"no repository named {only} (jarvisctl plugins lists them: {', '.join(known)})"
             raise PluginError(msg)
         _save_heads(root, follow.heads)
     return rows
@@ -1194,12 +1199,12 @@ def _show(row: dict[str, Any]) -> None:
             if row["diff_cut"]:
                 print(f"    … cut after {MAX_REVIEW_CHARS} characters")
             if row["accepted"]:
-                print("  accepted: the next `jarvis plugins update` takes it")
+                print("  accepted: the next `jarvisctl plugins update` takes it")
             elif row.get("refused"):
                 print(f"  not accepted: {row['refused']}", file=sys.stderr)
             elif not row["diff_cut"]:
                 print(
-                    f"  `jarvis plugins review {row['name']} --accept {row['waiting']}` "
+                    f"  `jarvisctl plugins review {row['name']} --accept {row['waiting']}` "
                     "takes it at the next update"
                 )
 
@@ -1225,7 +1230,7 @@ def _review(args: Namespace, cfg: config.Config, launch: Launch) -> int:
         return 1
     args.plugin_reviews = rows
     if not rows:
-        print("No plugin repository is downloaded yet; `jarvis plugins update` downloads them.")
+        print("No plugin repository is downloaded yet; `jarvisctl plugins update` downloads them.")
     for row in rows:
         _show(row)
     return int(any(row["state"] == "failed" or row.get("refused") for row in rows))
@@ -1364,7 +1369,7 @@ def _install(ref: str, cfg: config.Config, launch: Launch) -> int:
     print(f"{ref} is enabled: {len(held)} skills ({', '.join(held) or 'none'}).")
     if waiting is not None:
         print(
-            f"{waiting.line()}. `jarvis plugins review {ref} --accept COMMIT` takes it at once, "
+            f"{waiting.line()}. `jarvisctl plugins review {ref} --accept COMMIT` takes it at once, "
             "or the next update does when the wait is over."
         )
     ignored = plugins.ignored_parts(
@@ -1375,7 +1380,7 @@ def _install(ref: str, cfg: config.Config, launch: Launch) -> int:
     print(
         "Its text reaches the model only when it reads a skill; to put one in every request add "
         f"it under [plugins.always_on] in config.toml. {market.name} is kept up to date by "
-        "`jarvis update --apply` and `jarvis plugins update`."
+        "`jarvisctl update --apply` and `jarvisctl plugins update`."
     )
     return 0
 
@@ -1421,12 +1426,14 @@ def _uninstall(ref: str, cfg: config.Config) -> int:
     AuditLog(paths.audit_file(), privacy=cfg.privacy).record(
         "plugin", name=ref, result="uninstalled"
     )
-    print(f"{ref} is disabled; its skills are gone from the next chat window or `jarvis restart`.")
+    print(
+        f"{ref} is disabled; its skills are gone from the next chat window or `jarvisctl restart`."
+    )
     return 0
 
 
 def _change_plugin(args: Namespace, cfg: config.Config, launch: Launch) -> int:
-    """Run `jarvis plugins install` or `uninstall`."""
+    """Run `jarvisctl plugins install` or `uninstall`."""
     if not args.target or not _REF.fullmatch(args.target):
         print(f"jarvis: {args.action} takes PLUGIN@MARKETPLACE", file=sys.stderr)
         return 2
@@ -1436,10 +1443,10 @@ def _change_plugin(args: Namespace, cfg: config.Config, launch: Launch) -> int:
 
 
 def command(args: Namespace, launch: Launch) -> int:
-    """Run `jarvis plugins`: list, install, uninstall, update or review."""
+    """Run `jarvisctl plugins`: list, install, uninstall, update or review."""
     cfg = config.load()
     if args.accept is not None and args.action != "review":
-        print("jarvis: --accept belongs to `jarvis plugins review`", file=sys.stderr)
+        print("jarvis: --accept belongs to `jarvisctl plugins review`", file=sys.stderr)
         return 2
     match args.action:
         case "review":
@@ -1453,7 +1460,7 @@ def command(args: Namespace, launch: Launch) -> int:
 
 
 def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
-    """Return `jarvis doctor`'s notes on plugins: commits, failed updates and skills left out."""
+    """Return `jarvisctl doctor`'s notes on plugins: commits, failed updates and skills left out."""
     if not cfg.plugins.enabled:
         return []
     git = Git(launch)
@@ -1476,14 +1483,14 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
         if last and last.get("result") == "held":
             notes.append(
                 f"note plugin {name}: commit {str(last.get('after'))[:12]} is held until "
-                f"{last.get('until')}; `jarvis plugins review` shows what changed"
+                f"{last.get('until')}; `jarvisctl plugins review` shows what changed"
             )
     notes.append(
         "note plugin updates: "
         + (
-            "with jarvis update --apply"
+            "with jarvisctl update --apply"
             if cfg.plugins.auto_update
-            else "only jarvis plugins update"
+            else "only jarvisctl plugins update"
         )
     )
     return [*notes, *plugins.doctor_notes(cfg.plugins, cfg.data_dir)]

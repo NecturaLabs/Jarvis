@@ -3,9 +3,9 @@
 A job is a reminder (words Jarvis says) or a request (words Jarvis acts on, as if the owner had
 said them then), once or again and again: every day, on weekdays, at weekends, every week, or
 every so many minutes. The jobs live in one private file in the state folder (mode 0600), so the
-chat window and `jarvis ask` can set them; only the voice service (`jarvis run`) says them, between
-requests, since Jarvis replies by voice only. A scheduled request goes through the agent like any
-other: policy, the refusal of a serious call (ADR 0033), the cap on actions and the audit.
+chat window and `jarvisctl -p` can set them; only the voice service (`jarvisctl run`) says them,
+between requests, since Jarvis replies by voice only. A scheduled request goes through the agent
+like any other: policy, the refusal of a serious call (ADR 0033), the cap on actions and the audit.
 
 A job whose time passed while the voice service was not running, the PC slept or Jarvis was
 paused is late: a one-off reminder is still said up to `LATE_REMINDER_S` late, and says when it

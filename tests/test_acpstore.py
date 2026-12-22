@@ -1,8 +1,6 @@
-"""The files `jarvis acp` keeps its sessions in, and the window that deletes them."""
+"""The files `jarvisctl acp` keeps its sessions in, and the window that deletes them."""
 
 import os
-import subprocess
-import sys
 import time
 from typing import TYPE_CHECKING
 
@@ -12,18 +10,6 @@ from jarvis_host import acpstore
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-
-def test_the_chat_window_does_not_load_the_acp_server_to_delete_kept_sessions() -> None:
-    program = (
-        "import sys, jarvis.tui.app\n"
-        "assert 'jarvis_host.acp' not in sys.modules\n"
-        "assert 'jarvis_host.acpstore' not in sys.modules\n"
-    )
-    done = subprocess.run(
-        [sys.executable, "-I", "-c", program], capture_output=True, text=True, check=False
-    )
-    assert done.returncode == 0, done.stderr
 
 
 def test_forget_kept_deletes_only_the_sessions_files(tmp_path: Path) -> None:

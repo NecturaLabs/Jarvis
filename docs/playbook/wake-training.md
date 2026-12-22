@@ -123,7 +123,7 @@ one and loses another is not a winner.
    ```
 
    Copy `clips/`, `tools/wake_bench.py` and `<data_dir>/wake/hey_jarvis.onnx` (into `stock/`; check its digest
-   with `jarvis doctor` first) to the training machine. There, with each model named once:
+   with `jarvisctl doctor` first) to the training machine. There, with each model named once:
 
    ```sh
    M="stock=stock/hey_jarvis.onnx hey=hey_jarvis_retrained.onnx yo=work/yo_jarvis.onnx jarvis=work/jarvis.onnx"
@@ -297,10 +297,10 @@ for the clips above, and keep the export as private as the clips.
 ## Deploy
 
 1. Keep the files you replace: copy `<data_dir>/wake/` and `config.toml` aside first.
-2. Put the model at `<data_dir>/wake/<name>.onnx` and name it in `audio.wake_words` (`jarvis wake --words`).
+2. Put the model at `<data_dir>/wake/<name>.onnx` and name it in `audio.wake_words` (`jarvisctl wake --words`).
 3. Give a model whose report threshold differs from 0.5 its own threshold under `[audio.wake_thresholds]`, as
    `jarvis = 0.85`.
-4. `jarvis wake` lists each model with its threshold. `jarvis doctor` checks each file loads and notes a
+4. `jarvisctl wake` lists each model with its threshold. `jarvisctl doctor` checks each file loads and notes a
    threshold for a name that is not on. Restart Jarvis, then say each phrase once and read the service log:
    each wake names the models that passed, with score and threshold.
 5. **Roll back** by putting the saved files and config back and restarting Jarvis.

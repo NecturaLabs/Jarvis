@@ -1,4 +1,4 @@
-"""`jarvis run`: the voice service, its parts wired together."""
+"""`jarvisctl run`: the voice service, its parts wired together."""
 
 import fcntl
 import functools
@@ -90,7 +90,7 @@ def wake_word(cfg: config.Config) -> WakeWord | FallbackWake:
     """Return the wake word detector `audio.wake_engine` names.
 
     An Azure model that cannot start (no model file, no helper Python) falls back to LiveKit's,
-    so a switch never leaves Jarvis deaf; `jarvis doctor` says why.
+    so a switch never leaves Jarvis deaf; `jarvisctl doctor` says why.
     """
     from jarvis_host.audio import (  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
         AudioError,
@@ -397,7 +397,7 @@ def switch_voice(speaker: Speaker, running: config.Config, chosen: voices.Voice)
     cancelled = request.cancelled if request is not None else _never
     interrupted = "The voice change was interrupted."
     try:
-        # At the speed saved last (`set_speech_speed`), not the one `jarvis run` started with.
+        # At the speed saved last (`set_speech_speed`), not the one `jarvisctl run` started with.
         saved = config.load().audio.speech_speed
         synthesize, converter = _load_voice(_at_speed(running, saved), chosen, cancelled)
     except RvcStoppedError as exc:
@@ -1070,7 +1070,7 @@ class _KeptUnit:
             return None
         values = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
         if done.returncode or "ActiveState" not in values or values.get("LoadState") != "loaded":
-            return None  # no unit (a remote client, or before `jarvis setup`): nothing to keep
+            return None  # no unit (a remote client, or before `jarvisctl setup`): nothing to keep
         return strataguard.UnitState(
             values["ActiveState"],
             values.get("Result", ""),

@@ -23,7 +23,7 @@ class VoiceLoop(VoiceScreens):
 
         A request that fails is apologised for and the loop carries on. A microphone whose
         capture ends on its own is reopened by `reopen` (the bar shows Jarvis unavailable
-        meanwhile). `jarvis pause` lets the microphone go until `resume`: the request in flight
+        meanwhile). `jarvisctl pause` lets the microphone go until `resume`: the request in flight
         ends, and listening starts afresh. A microphone that ends with no `reopen` raises
         AudioError (`_listen_until_stopped`).
         """

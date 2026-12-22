@@ -1,8 +1,8 @@
-"""`jarvis uninstall`: stop and remove what Jarvis installed; the owner's data stays unless asked.
+"""`jarvisctl uninstall`: stop and remove what Jarvis installed; your data stays unless asked.
 
 What goes is what the install record lists (`jarvis_host.installed`, ADR 0019): Jarvis's user
 units by
-name, the environment the installer synced and the `jarvis` command link it made. An install from
+name, the environment the installer synced and the `jarvisctl` command link it made. An install from
 before the record falls back on the names Jarvis installs under and the installer's default
 checkout, each printed before it goes. The config, the state (memory, transcripts, the audit log,
 keys) and the model files go only with their own flag. Never touched: the source checkout, the
@@ -122,7 +122,7 @@ def _points_into(link: Path, folder: Path) -> bool:
 
 
 def _link(record: installed.Installed | None, notes: list[str]) -> Path | None:
-    """Return the `jarvis` command link the installer made, if it still links into its venv."""
+    """Return the `jarvisctl` command link the installer made, if it still links into its venv."""
     if record is None or record.link is None or record.venv is None:
         found = installed.link_file()
         if found.is_symlink() and _points_into(found, default_checkout() / ".venv"):
@@ -238,7 +238,7 @@ def _read_record(notes: list[str]) -> installed.Installed | None:
 
 
 def build_plan(args: argparse.Namespace) -> Plan:
-    """Return what `jarvis uninstall` with these flags stops, removes and keeps."""
+    """Return what `jarvisctl uninstall` with these flags stops, removes and keeps."""
     notes: list[str] = []
     record = _read_record(notes)
     plan = Plan(recorded=record is not None, clear_state=args.remove_data, notes=notes)
@@ -250,7 +250,7 @@ def build_plan(args: argparse.Namespace) -> Plan:
     if Path(sys.prefix).name == ".venv" and venv != Path(sys.prefix):
         notes.append(f"this command runs from {sys.prefix}, which the installer did not make: kept")
     if (link := _link(record, notes)) is not None:
-        plan.remove.append((link, "the jarvis command link"))
+        plan.remove.append((link, "the jarvisctl command link"))
     _owner_data(plan, _folders(args, cfg), record, _protected(cfg, record))
     if cfg is not None and (workspace := workspace_path(cfg.files, Path.home())).is_dir():
         plan.keep.append((workspace, "the workspace, your files; Jarvis never removes it"))

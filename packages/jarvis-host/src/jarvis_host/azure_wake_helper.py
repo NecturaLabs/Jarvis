@@ -162,7 +162,7 @@ def listen(sdk: ModuleType, model_file: str, source: BinaryIO, out: TextIO, err:
 
 
 def check(sdk: ModuleType, model_file: str, out: TextIO, err: TextIO) -> int:
-    """Only try the model (`jarvis doctor`); return 0 when it can be used."""
+    """Only try the model (`jarvisctl doctor`); return 0 when it can be used."""
     why = probe(sdk, sdk.KeywordRecognitionModel(model_file))
     if why is not None:
         err.write(f"the keyword model cannot be used: {why}\n")

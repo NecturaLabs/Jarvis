@@ -41,7 +41,6 @@ _PROGRESS_ARG = {
 MAX_INTEGER = 2**31 - 1
 # The agent's `<data origin="…">` and `</data>` around outside text, at the longest origin's name.
 DATA_WRAP_CHARS = len('<data origin=""></data>') + max(len(origin.value) for origin in Origin)
-CITATION_CHARS = 14  # newline, brackets, S and up to ten digits
 
 
 def inert(text: str) -> str:
@@ -163,21 +162,6 @@ class Heard(NamedTuple):
     listing: bool = False
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
-    local_file: bool = False
-
-    def target_evidence(self, namespace: str, value: str) -> str:
-        """Keep file prose while excluding structural directory prefixes from local hits."""
-        if any(ref.path == value and ref.namespace == namespace for ref in self.entries):
-            return self.prose
-        if (
-            self.local_file
-            and namespace == "local"
-            and self.entries
-            and all(ref.source in {"list_files", "search_files"} for ref in self.entries)
-        ):
-            names = [ref.path.rsplit("/", 1)[-1] for ref in self.entries]
-            return "\n".join([self.prose, *names])
-        return self.text
 
     def mentions_path(self, root: str, target: str, relative: str) -> bool:
         """Keep both representations of outside data, excluding only the target's own label."""
@@ -212,7 +196,7 @@ class Request:
     before its time limit (`agent.max_seconds`), for an operation that waits as long as it is asked
     (`pc_audio_listen`). `cancelled` turns true when the request is cut short (the owner spoke over
     Jarvis, Jarvis was paused or is stopping), for an operation that runs long, and `hushed` when
-    nothing more of it can be heard (`jarvis hush` too), for one that makes a sound (`sing`). An
+    nothing more of it can be heard (`jarvisctl hush` too), for one that makes a sound (`sing`). An
     operation making a sound runs inside `making_sound()`, so the voice listens for the wake word
     meanwhile, as it does while it speaks. `scheduled` marks a request run when a job fell due: the
     owner did not ask for it just now. `message` counts the model's messages whose calls have run,
@@ -268,11 +252,6 @@ class Request:
     lost_sources: set[str] = field(default_factory=set, repr=False)
     heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
     inspections: dict[str, tuple[str, int, int]] = field(default_factory=dict, repr=False)
-    blocked: set[str] = field(default_factory=set, repr=False)
-    created_files: dict[str, str] = field(default_factory=dict, repr=False)
-    served_ports: list[Callable[[], int | None]] = field(default_factory=list, repr=False)
-    refused_files: set[str] = field(default_factory=set, repr=False)
-    remote_reads: dict[str, int] = field(default_factory=dict, repr=False)
     printed: set[str] = field(default_factory=set[str], repr=False)
     before: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])
     first_outside: list[str] = field(default_factory=list[str])
@@ -387,7 +366,7 @@ class Request:
         """Whether outside text came into this request itself, not only the conversation's."""
         return bool(self.first_outside)
 
-    def saw(  # ruff: ignore[too-many-parameters] - retain the source alongside file evidence
+    def saw(
         self,
         origin: str,
         text: str = "",
@@ -395,7 +374,6 @@ class Request:
         printed: Iterable[str] | None = None,
         entries: tuple[FileReference, ...] = (),
         prose: str = "",
-        local_file: bool = False,
     ) -> None:
         """Note that text of `origin` came into the request, and keep `text` to compare with.
 
@@ -408,14 +386,7 @@ class Request:
             self.first_outside.append(origin)
         if text:
             self.heard_text.append(
-                Heard(
-                    origin,
-                    text[:MAX_KEPT],
-                    printed is not None,
-                    entries,
-                    prose[:MAX_KEPT],
-                    local_file,
-                )
+                Heard(origin, text[:MAX_KEPT], printed is not None, entries, prose[:MAX_KEPT])
             )
             kept = sum(len(heard.text) for heard in self.heard_text)
             if len(text) > MAX_KEPT:
@@ -589,11 +560,8 @@ class Result:
     text whether it did. `looks` are several such pictures, in order (a video's frames).
     `delivered` is told the result as the model got it, cut to the agent's cap (and wrapped, for
     outside text), so an operation can hold to what was really read.
-    `ends` closes the request with `spoken` as its reply, without another model call, when
-    a client failure stops the remaining calls or the call ran alone
-    (`chat_hand_off`: the work went to the chat). `note` is
-    Jarvis's own word to the model about the result (how to read on, what to try next): it
-    follows the data wrapper when `text` is outside text, so it is never read as data.
+    `note` is Jarvis's own word to the model about the result (how to read on, what to try next):
+    it follows the data wrapper when `text` is outside text, so it is never read as data.
     `uncertain` marks a result for a call that may or may not have taken effect
     (`UncertainOutcomeError`): the agent remembers and shares it as "uncertain", counts it as an
     action tried, and never tells the model that nothing changed.
@@ -611,7 +579,6 @@ class Result:
     effort: str = ""
     sound: Sound | None = None
     mode: str = ""
-    ends: bool = False
     groups: tuple[str, ...] = ()
     look: Picture | None = None
     looks: tuple[Picture, ...] = ()
@@ -621,18 +588,11 @@ class Result:
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
     file_report: str = ""
-    change: tuple[str, str] | None = field(default=None, repr=False)
     category: str = ""
     dispatched: bool = False
     source: str = ""
     exit_code: int | None = None
     truncated: bool = False
-    elapsed: float | None = None
-    reason: str = ""  # Stable receipt code, never command text or a file path.
-    command_mode: str = ""
-    changes: int | None = None
-    incomplete: bool | None = None
-    reference: str = ""  # label from a successful page read, for interactive citations
 
     def __post_init__(self) -> None:
         """Keep no lone surrogate (a non-UTF-8 file name): the text is sent, saved and logged."""
@@ -954,17 +914,13 @@ class Registry:
         resets: Iterable[Callable[[], None]] = (),
         leaves: Iterable[Callable[[], None]] = (),
         groups: tuple[ToolGroup, ...] = (CORE, *GROUPS),
-        client: bool = False,
     ) -> None:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
         `leaves` end what they keep running once Jarvis leaves the mode they belong to.
         """
         super().__init__()
-        self.client = client
         self.web_root = ""
-        self.local_cli = False
-        self.yolofr = False
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
         self._index(ops, groups)
@@ -978,15 +934,6 @@ class Registry:
         for op in self._ops.values():
             if (group := self.group_for(op.name)) is not None:
                 self._by_group.setdefault(group, []).append(op)
-
-    def unrestricted_local(self, name: str) -> bool:
-        """Limit the local CLI override to tools running on this computer."""
-        return (
-            self.client
-            and self.local_cli
-            and self.yolofr
-            and name in {"read_file", "list_files", "search_files", "run_command", "write_file"}
-        )
 
     def reset(self) -> None:
         """Make the operations forget what they keep from the conversation (search results)."""
@@ -1013,9 +960,7 @@ class Registry:
         return self._copy(kept)
 
     def _copy(self, ops: Iterable[Operation], web_root: str = "") -> Registry:
-        copied = Registry(
-            ops, resets=self._resets, leaves=self._leaves, groups=self._groups, client=self.client
-        )
+        copied = Registry(ops, resets=self._resets, leaves=self._leaves, groups=self._groups)
         copied.web_root = web_root or self.web_root
         return copied
 

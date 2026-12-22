@@ -1,9 +1,9 @@
-"""The folder `jarvis acp` keeps its sessions in (ADR 0023), for the server and the chat window.
+"""The folder `jarvisctl acp` keeps its sessions in (ADR 0023), for the server and the chat window.
 
 The chat's `/forget all` deletes what is kept here, so these helpers sit apart from the server
 (`jarvis_host.acp`) and the window does not load it.
 
-A `jarvis acp` that runs while the kept sessions are forgotten still holds its sessions' turns in
+A `jarvisctl acp` that runs while the kept sessions are forgotten still holds its sessions' turns in
 memory. So forgetting writes the time to `FORGOTTEN`, and a session opened before it neither
 writes its files back nor goes on from what it remembered (`forgotten_at`). Forgetting holds
 `locked` from writing the time to deleting the files, and a session reads its kept files under the

@@ -1,21 +1,86 @@
-"""Shared field selectors and permission checks for local document copies."""
+"""Shared field selectors and checks for document copies in a workspace."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
 
-from jarvis.client import gate, project
-from jarvis.client.recovery import digest
+from jarvis import paths
 from jarvis.grounding import taken_from
 from jarvis.operations import Operation, Result, current_request
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
+
+SCAN = 16 * 1024 * 1024  # the largest document read or written
+_PRIVATE: Final = frozenset(
+    {
+        "agents.md",
+        "agents.override.md",
+        "claude.md",
+        "claude.local.md",
+        "gemini.md",
+        "copilot-instructions.md",
+        ".agent",
+        ".agents",
+        ".aider",
+        ".copilot",
+        ".roo",
+        ".continue",
+        ".claude",
+        ".codex",
+        ".gemini",
+        ".cursor",
+        ".cursorrules",
+        ".windsurf",
+        ".windsurfrules",
+        ".aider.conf.yml",
+        ".opencode",
+        ".clinerules",
+        ".jarvis",
+    }
+)
 
 type Converter = Callable[[bytes, str, dict[str, Any]], tuple[bytes, str]]
+
+
+def _reserved(path: Path) -> bool:
+    """Exclude instruction files and agent configuration trees from project discovery."""
+    parts = tuple(part.rstrip(" .").casefold() for part in path.parts)
+    return any(part in _PRIVATE or part.endswith(".instructions.md") for part in parts)
+
+
+def _protected(path: Path) -> bool:
+    return any(path.is_relative_to(folder.resolve()) for folder in paths.protected_dirs())
+
+
+def workspace_path(root: Path, rel: str) -> Path:
+    """Resolve `rel` strictly inside `root`, refusing symlinks and parent traversal.
+
+    Raises:
+        ValueError: `rel` escapes `root`, is absolute, or traverses a symlink.
+    """
+    cleaned = rel.strip()
+    if not cleaned or "\x00" in cleaned:
+        msg = "Provide a relative file path inside the workspace."
+        raise ValueError(msg)
+    candidate = Path(cleaned)
+    if _reserved(candidate):
+        raise ValueError("Agent configuration is outside the document tools.")
+    if candidate.anchor or ".." in candidate.parts:
+        raise ValueError("Paths must stay inside the workspace.")
+    base = root.resolve()
+    current = base
+    for part in candidate.parts:
+        current /= part
+        if current.is_symlink() or current.is_junction():
+            raise ValueError("Symlinks inside the workspace are not followed.")
+    resolved = current.resolve()
+    if _protected(resolved) or not resolved.is_relative_to(base):
+        raise ValueError("Paths must stay inside the workspace.")
+    return resolved
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,7 +91,6 @@ class Workspace:
     save: Callable[[Path | None, Path, Callable[[bytes], tuple[bytes, str]]], str]
 
 
-type Access = gate.CommandGate | Workspace
 type Conversion = tuple[bytes, int, dict[str, int]]
 
 PATTERNS = {
@@ -67,23 +131,12 @@ def matches(text: str, field: str, *, labeled: bool = False) -> list[tuple[int, 
     ]
 
 
-def _read(root: Path, rel: Path) -> project.Image:
-    with project.parent(root, rel) as fd:
-        return project.image(root / rel, fd, binary=True)
-
-
 PATH = {"type": "string", "minLength": 1, "maxLength": 512}
 
 
-def _allowed(name: str, access: Access) -> bool:
+def _allowed(access: Workspace) -> bool:
     request = current_request()
-    return access.allowed() and not (
-        request
-        and (
-            request.cancelled()
-            or request.blocked.intersection({name, "read_file", "write_file", "run_command"})
-        )
-    )
+    return access.allowed() and not (request and request.cancelled())
 
 
 def _authorize_inputs(args: dict[str, Any]) -> None:
@@ -98,12 +151,6 @@ def _authorize_inputs(args: dict[str, Any]) -> None:
             if key in item
         ):
             raise ValueError("Untrusted document instruction.")
-
-
-def _refuse(name: str) -> Result:
-    if request := current_request():
-        request.blocked.update({"write_file", "run_command", name})
-    return Result("Document change refused. Stop.", ok=False, category="denied")
 
 
 def _register(name: str, settings: dict[str, Any]) -> Operation:
@@ -129,7 +176,7 @@ def _validate_format(ext: str) -> None:
 
 def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory with shared access checks
     root: Path,
-    access: Access,
+    access: Workspace,
     name: str,
     description: str,
     props: dict[str, Any],
@@ -139,13 +186,11 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
     """Bind one document change to the source revision and a new destination."""
 
     def run(args: dict[str, Any]) -> Result:
-        if not _allowed(name, access):
+        if not _allowed(access):
             return Result("Document access blocked. Stop and report.", ok=False, category="blocked")
         _authorize_inputs(args)
-        source = (
-            gate.project_path(root, args["path"]).relative_to(root) if "path" in props else None
-        )
-        dest = gate.project_path(root, args["output"]).relative_to(root)
+        source = workspace_path(root, args["path"]).relative_to(root) if "path" in props else None
+        dest = workspace_path(root, args["output"]).relative_to(root)
         ext = dest.suffix.lower().removeprefix(".")
         _validate_format(ext)
         if (
@@ -154,23 +199,8 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
             or (name.startswith("redact_") and name != "redact_" + ext)
         ):
             return Result("Choose a new output with the same supported extension.", ok=False)
-        if isinstance(access, Workspace):
-            report = access.save(source, dest, lambda data: convert(data, ext, args))
-            return Result("Created in Files. " + report, acted=True, dispatched=True)
-        before = _read(root, source) if source else None
-        output = project.document_edit(root, dest, access)
-        summary = f"{name} {source or ''} into new {dest}. "
-        summary += str(args.get("changes", args.get("fields", "")))
-        if not access.approve(summary, private=True):
-            return _refuse(name)
-        if not _allowed(name, access) or (source and before != _read(root, source)):
-            raise ValueError(project.STALE)
-        data, report = convert(before.data if before else b"", ext, args)
-        if not _allowed(name, access) or (source and before != _read(root, source)):
-            raise ValueError(project.STALE)
-        output.data = data
-        output.commit({"path": dest.as_posix(), "sha256": digest(data)})
-        return Result("New local copy verified. " + report, acted=True, dispatched=True)
+        report = access.save(source, dest, lambda data: convert(data, ext, args))
+        return Result("Created in Files. " + report, acted=True, dispatched=True)
 
     def dispatch(args: dict[str, Any]) -> Result:
         try:
@@ -203,7 +233,7 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
 
 def operation(  # ruff: ignore[too-many-parameters] - one converter and report per format
     root: Path,
-    access: Access,
+    access: Workspace,
     kind: str,
     description: str,
     *,

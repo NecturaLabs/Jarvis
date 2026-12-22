@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation
 
 LABELS = {OpClass.SAFE: "on", OpClass.DENY: "off"}
-# The words `jarvis tools <name> <word>` takes; `default` goes back to the shipped class.
+# The words `jarvisctl tools <name> <word>` takes; `default` goes back to the shipped class.
 WORDS = {"on": OpClass.SAFE, "off": OpClass.DENY}
 _SUMMARY = 70  # characters of a tool's description shown beside it
 

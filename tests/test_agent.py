@@ -2550,6 +2550,15 @@ def test_clearing_old_results_leaves_room_so_the_next_steps_keep_the_prompt_cach
     assert len(changed) * 2 <= len(model.seen) - changed[0]
 
 
+@pytest.mark.parametrize("cap", [1, 3])
+def test_a_model_that_never_answers_is_stopped_at_the_step_cap(cap: int) -> None:
+    """The last of several steps offers only the answer; a single step has no such last one."""
+    model = ScriptedModel([_call("search", {"q": f"q{n}"}, f"c{n}") for n in range(9)])
+    agent, _ = _agent(model, [Counter().op("search")], limits=Limits(max_steps=cap))
+    assert agent.handle("find it", NO_HOOKS).endswith(TOO_MANY_STEPS)
+    assert len(model.seen) == cap
+
+
 def test_the_step_and_call_limits_come_from_the_limits() -> None:
     counter = Counter()
     replies = [_call("queue", {"q": str(i)}, f"c{i}") for i in range(4)]
@@ -5589,7 +5598,7 @@ def test_the_chat_and_the_voice_keep_full_detail_by_default(
     assert Limits.of(section, 24576).memory_detail == detail
 
 
-# --- speech, `jarvis ask` and scheduled runs: short-term memory for quick commands ---------------
+# --- speech, `jarvisctl -p` and scheduled runs: short-term memory for quick commands ------------
 
 
 def test_speech_remembers_a_quick_follow_up_and_forgets_after_fifteen_idle_minutes() -> None:

@@ -30,7 +30,7 @@ fails or is skipped.
 
 - Self-review every diff against `docs/plan.md` and the issue before committing; security-sensitive areas
   (`AGENTS.md`, Boundaries) also get the security-audit skill.
-- Work goes on a `feature/…` branch, merged into `dev`; `main` is released only when the owner asks.
+- Work goes on a `feature/…` branch, merged into `dev`. Releases are cut from `dev`, only when the owner asks.
 - Before ending a session: commit and push the branch, update the issue with evidence, and leave the next step
   in the issue.
 
@@ -105,7 +105,7 @@ writable paths nobody has listed.
 
 ## Traps
 
-- `dev` and `main` refuse a commit that has not passed CI. A merge commit made on `dev` is new, so push it to
+- `dev` refuses a commit that has not passed CI. A merge commit made on `dev` is new, so push it to
   the topic branch first, let CI pass on it there, then push it to `dev`: the check belongs to the commit.
 - CI runs only on the branch prefixes `.github/workflows/ci.yml` lists (`feature/`, `bugfix/`, `docs/`,
   `chore/` and the like). A branch named otherwise, such as `fix/`, gets no run, so its commit can never

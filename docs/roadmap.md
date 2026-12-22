@@ -10,7 +10,7 @@ says which parts are built.
 - **Verification**: tool use on the local model is measured in #17, and speech-to-text models in #28.
   For optional checks on your own hardware, see [Manual checks](playbook/owner-runs.md).
 - **Install and maintenance**: the one-line installer (#16), updater and failed-update rollback (#21),
-  and `jarvis uninstall` (#118) are built. Desktop session commands live in #22.
+  and `jarvisctl uninstall` (#118) are built. Desktop session commands live in #22.
 - **Operating the PC**: typed PC operations (#9; stats, files, stopping and opening programs, the PC's volume and
   other media players are built; switching the workspace a monitor shows is not), and an off-by-default shell
   operation that refuses serious commands and also runs Omarchy's commands (#19, built; nothing asks before an

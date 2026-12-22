@@ -396,7 +396,7 @@ Panel {
     onTriggered: root.hushed = false
   }
 
-  // Everything else is a `jarvis` command, run one at a time. Only fixed
+  // Everything else is a `jarvisctl` command, run one at a time. Only fixed
   // words and values Model.js checked reach its arguments; nothing goes
   // through a shell.
   property var actionQueue: []
@@ -517,7 +517,7 @@ Panel {
     if (bar) bar.run("omarchy-launch-or-focus-tui --app-id=jarvis-log jarvisctl logs")
   }
 
-  // The voice list and the speed come from `jarvis --agent`: each a Python start,
+  // The voice list and the speed come from `jarvisctl --agent`: each a Python start,
   // so they are read when the panel opens at most once a minute, and after the
   // panel changed them.
   property real settingsAt: 0
@@ -605,7 +605,7 @@ Panel {
     onTriggered: if (quietProc.running) quietProc.running = false
   }
 
-  // `jarvis doctor` checks every part without loading the model; in full, with
+  // `jarvisctl doctor` checks every part without loading the model; in full, with
   // the model files hashed, it takes seconds, so that runs only when asked.
   Process {
     id: doctorProc
@@ -1432,7 +1432,7 @@ Panel {
               }
             }
 
-            // What the last `jarvis doctor` found.
+            // What the last `jarvisctl doctor` found.
             Item {
               x: root.rowInset
               width: column.width - root.rowInset * 2

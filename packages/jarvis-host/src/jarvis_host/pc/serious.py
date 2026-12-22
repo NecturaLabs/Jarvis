@@ -5,18 +5,18 @@ refused for a caller heard in PC audio, a request PC audio played over, or a sch
 command that could do harm the owner would want to stop first is serious: it raises rights, powers
 off or restarts the PC, ends a login session, deletes or overwrites widely, publishes or pushes off
 the PC, ends other programs, changes git's own configuration or hooks, runs code it was handed, runs
-a download as a script, or runs Jarvis's own command for more than a report (`jarvis memory`,
-`jarvis forget`, `jarvis ask`, a setting: it would act as the owner with no request behind it, so a
-caller heard in PC audio could read or change what Jarvis keeps). This is read from the command's
-words as bash reads them (quotes, escapes, a backslash-newline, `#` only at the start of a word):
-every simple command in it is judged, in a pipeline or a list, in `$( )` and backticks, inside `if`,
-`for` and `{ }` blocks, after a wrapper (`env`, `timeout`, `xargs`…) and its options, in a wrapper's
-command string (`watch '…'`, `flock -c`, `env -S`, `ssh host '…'`), through `sh -c` and `eval`, and
-after every `find -exec`, and the command a package runner starts (`uv run`, `poetry run`, `npx`…).
-It fails closed: a command it cannot read for certain is serious. That is a quote left open, a
-here-document, a process substitution (`<( )`, `>( )`), a command word the shell would expand or
-glob (`$c`, `$(…)`, `r?`, `su{do,}`), and an expanded word among the arguments of a program whose
-arguments decide whether it is serious (`systemctl $verb`). It is a safety net, not
+a download as a script, or runs Jarvis's own command for more than a report (`jarvisctl memory`,
+`jarvisctl forget`, `jarvisctl -p`, a setting: it would act as the owner with no request behind it,
+so a caller heard in PC audio could read or change what Jarvis keeps). This is read from the
+command's words as bash reads them (quotes, escapes, a backslash-newline, `#` only at the start of a
+word): every simple command in it is judged, in a pipeline or a list, in `$( )` and backticks,
+inside `if`, `for` and `{ }` blocks, after a wrapper (`env`, `timeout`, `xargs`…) and its options,
+in a wrapper's command string (`watch '…'`, `flock -c`, `env -S`, `ssh host '…'`), through `sh -c`
+and `eval`, and after every `find -exec`, and the command a package runner starts (`uv run`, `poetry
+run`, `npx`…). It fails closed: a command it cannot read for certain is serious. That is a quote
+left open, a here-document, a process substitution (`<( )`, `>( )`), a command word the shell would
+expand or glob (`$c`, `$(…)`, `r?`, `su{do,}`), and an expanded word among the arguments of a
+program whose arguments decide whether it is serious (`systemctl $verb`). It is a safety net, not
 the boundary: `run_command` runs in a sandbox that can write only its project folder whatever the
 command says.
 """
@@ -107,14 +107,14 @@ _GIT_BY_ARGUMENTS = frozenset({
 # for the owner, starts a request of the owner's own, or changes a setting.
 _JARVIS = frozenset({"jarvis", "jarvisctl"})
 _JARVIS_REPORTS = frozenset({"status", "doctor", "help"})
-# Its commands (`jarvis --help` lists them; a test keeps this the same list).
+# Its commands (`jarvisctl --help` lists them; a test keeps this the same list).
 JARVIS_COMMANDS = frozenset({
     "acp", "archive", "migrate-paths", "webchat", "doctor", "forget", "help", "hush", "language",
     "logs", "memory", "model", "pause", "pc-audio", "plugins", "profile", "restart",
     "resume", "run", "say", "setup", "speech-test", "speed", "spotify-login", "start", "status",
     "stop", "tools", "uninstall", "unload", "update", "voice", "wake",
 })  # fmt: skip
-_JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvis …`
+_JARVIS_STARTERS = frozenset({"uv", "uvx", "pipx", "python"})  # `uv run jarvisctl …`
 # Package runners: the subcommands after which any command starts (`poetry run sudo reboot`), and
 # the programs whose first word is that command (`npx sudo reboot`). The Python ones also run as
 # `python -m poetry run …`. `uv` and `pipx` are read strictly: a word the shell changes anywhere
@@ -776,13 +776,13 @@ def _by_name(name: str, rest: list[_Word]) -> str:
 def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
     """Return why a run of Jarvis's own command is serious: it does more than report.
 
-    `jarvis memory` and `jarvis forget` read and delete what Jarvis keeps, `jarvis ask` starts a
-    request of the owner's own, and a setting (`tools`) decides what Jarvis may do.
-    Only the commands that report are let through, and `jarvis` with no command. The command is
-    the head word under that name, wherever its file is, or a word after a program that starts
-    it (`uv run jarvis`, `python .venv/bin/jarvis`). There, and where the head is only `guessed`
-    to start a command, the word may be an argument (`src/jarvis` is a folder), so a file counts
-    in a `bin` folder, or when one of Jarvis's own commands follows it (`_runs_jarvis`).
+    `jarvisctl memory` and `jarvisctl forget` read and delete what Jarvis keeps, `jarvisctl -p`
+    starts a request of the owner's own, and a setting (`tools`) decides what Jarvis may do. Only
+    the commands that report are let through, and `jarvisctl` with no command. The command is the
+    head word under that name, wherever its file is, or a word after a program that starts it (`uv
+    run jarvisctl`, `python .venv/bin/jarvisctl`). There, and where the head is only `guessed` to
+    start a command, the word may be an argument (`src/jarvis` is a folder), so a file counts in a
+    `bin` folder, or when one of Jarvis's own commands follows it (`_runs_jarvis`).
     """
     if _interpreter(_name(head)) in _JARVIS_STARTERS:
         at = next((i for i, word in enumerate(rest) if _runs_jarvis(word, rest[i + 1 :])), None)
