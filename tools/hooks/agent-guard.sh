@@ -79,17 +79,20 @@ parse() {
   ' <<<"$1"
 }
 
-# Where a command can start: the line, after ; & | ( ` or $(, then assignments and wrappers. A wrapper
+# Where a command can start: the line, after ; & | ( ` or $(, after a word of the shell that a command
+# follows (`then`, `do`, `{`), then assignments and wrappers. A wrapper
 # that takes only flags in front of the command: sudo, xargs and the like. One that also takes a duration,
 # a priority or a signal (timeout, nice, env, stdbuf, ionice) may have up to three words before it.
 word='[^[:space:];&|]+'
-start='(^|[;&|(`]|[$][(])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=([^[:space:]]*|[$][(][^)]*[)])[[:space:]]+)*'
+end='([[:space:];&|)`]|$)'
+start='(^|[;&|(`]|[$][(])[[:space:]]*(([{!]|then|do|else|elif|if|while|until)[[:space:]]+)*([A-Za-z_][A-Za-z0-9_]*=([^[:space:]]*|[$][(][^)]*[)])[[:space:]]+)*'
 start+="((sudo|xargs|nohup|time|exec|command|setsid)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*"
 start+="|(timeout|nice|env|stdbuf|ionice)[[:space:]]+(${word}[[:space:]]+){0,3})*"
 # The host's `jarvisctl`, or `jarvis`, run through uv or python, with any flags (a flag may take one value)
-# before its command.
-program="${start}((uv[[:space:]]+run|python3?[[:space:]]+-m)[[:space:]]+)?([^[:space:];&|]*/)?"
+# before it and before its command.
 flags="(-[^[:space:]]+([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?[[:space:]]+)*"
+runner="(uv[[:space:]]+run|([^[:space:];&|]*/)?python3?)[[:space:]]+${flags}"
+program="${start}(${runner})?([^[:space:];&|]*/)?"
 jarvis="${program}jarvis(ctl)?[[:space:]]+${flags}"
 jarvisctl="${program}jarvisctl[[:space:]]+${flags}"
 git="${start}git([[:space:]]+(-C|-c)[[:space:]]+[^[:space:]]+)*[[:space:]]+"
@@ -126,19 +129,19 @@ scan() {
   skeleton=$(grep -av "^${unit}" <<<"${parsed}" || true)
   matches() { grep -Eq -- "$1" <<<"${skeleton}"; }
 
-  if matches "${jarvis}(setup|start|stop|restart)([[:space:]]|\$)"; then
+  if matches "${jarvis}(setup|start|stop|restart)${end}"; then
     deny "These Jarvis commands act on the owner's user units and config, even with XDG folders changed: the owner runs them (run-silent skill)."
   fi
 
-  if matches "${start}(pkill|killall)([[:space:]]|\$)" || matches "pgrep[^|]*[|][[:space:]]*xargs[[:space:]]+(sudo[[:space:]]+)?kill" || matches "kill[[:space:]]+[^;&|]*[$][(][[:space:]]*(pgrep|pidof)"; then
+  if matches "${start}(pkill|killall)${end}" || matches "pgrep[^|]*[|][[:space:]]*xargs[[:space:]]+(sudo[[:space:]]+)?kill" || matches "kill[[:space:]]+[^;&|]*[$][(][[:space:]]*(pgrep|pidof)"; then
     deny "Never stop a process by name or pattern. Stop only a process you started, by the PID you recorded at launch: kill <pid>."
   fi
 
-  if matches "${git}add[[:space:]]+([^;&|]*[[:space:]])?(-[A-Za-z]*A[A-Za-z]*|--all|[.]|[*])([[:space:]]|\$)"; then
+  if matches "${git}add[[:space:]]+([^;&|]*[[:space:]])?(-[A-Za-z]*A[A-Za-z]*|--all|[.]|[*])${end}"; then
     deny "Another session may share the tree: stage explicit paths with git add <path>, never -A, --all, . or *."
   fi
 
-  if matches "${git}(clean|reset[[:space:]]+([^;&|]*[[:space:]])?--hard|checkout[[:space:]]+([^;&|]*[[:space:]])?[.])([[:space:]]|\$)"; then
+  if matches "${git}(clean|reset[[:space:]]+([^;&|]*[[:space:]])?--hard|checkout[[:space:]]+([^;&|]*[[:space:]])?[.])${end}"; then
     deny "These sweep up or destroy work that is not yours: undo your own changes by path (git restore <path>)."
   fi
 
@@ -147,7 +150,7 @@ scan() {
   fi
 
   # An audio command needs a scratch config and state folder, and the silent audio environment.
-  if matches "${jarvis}(run|ask|chat|speech-test)([[:space:]]|\$)" || matches "${jarvisctl}(-p|--print)"; then
+  if matches "${jarvis}(run|ask|chat|speech-test)${end}" || matches "${jarvisctl}(-p|--p(r(i(nt?)?)?)?([[:space:]=]|\$))"; then
     audio=true
     for variable in XDG_CONFIG_HOME XDG_STATE_HOME; do
       if ! under_scratch "$(assigned "${variable}")"; then

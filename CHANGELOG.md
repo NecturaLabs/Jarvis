@@ -1777,6 +1777,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- A request heard in PC audio, or a scheduled one, can no longer start a request of its own with
+  `jarvisctl --print`. Before, only the short form `-p` was refused.
 - Bash in the browser chat runs under a seccomp filter (#156): io_uring, the kernel key rings, BPF,
   userfaultfd, perf events, `AF_VSOCK` sockets and new user namespaces are refused, so a tester's
   command cannot reach those kernel interfaces. C, Node and npm, Python and .NET work as before.

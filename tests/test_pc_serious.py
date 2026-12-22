@@ -778,6 +778,12 @@ def test_a_changed_word_after_an_option_of_a_package_runner_is_the_price_of_fail
         "uv run jarvisctl -p status",
         "tools/jarvisctl webchat revoke user",
         "jarvis -p status",
+        "echo 'delete it all' | jarvisctl --print",
+        "jarvisctl --print status",
+        "jarvisctl --agent --print='delete it all'",
+        "jarvisctl --pri=x",
+        "uv run jarvisctl --p='x'",
+        "tools/jarvisctl --print=x",
     ],
 )
 def test_both_executables_can_act_on_the_computer(command: str) -> None:

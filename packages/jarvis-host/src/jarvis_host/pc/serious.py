@@ -792,7 +792,7 @@ def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
     elif _name(head) not in _JARVIS or (guessed and not _runs_jarvis(head, rest)):
         return ""
     verb = next((word for word in rest if not word.startswith("-")), "")
-    if any(word.startswith("-p") for word in rest):
+    if any(_is_request_flag(word) for word in rest):
         return "it sends Jarvis a request"
     if not verb or verb in _JARVIS_REPORTS:
         return ""
@@ -814,18 +814,28 @@ def _runs_jarvis(word: str, after: list[str]) -> bool:
     if len(path.parts) == 1 or path.parent.name in {"bin", ""}:
         return True
     verb = next((w for w in after if w != "--" and not _is_agent_flag(w)), "")
-    return verb in JARVIS_COMMANDS or verb in {
-        "ask",
-        "chat",
-        "login",
-        "logout",
-        "trust",
-        "usage",
-        "server",
-        "spotify",
-        "listen",
-        "-p",
-    }
+    return (
+        verb in JARVIS_COMMANDS
+        or _is_request_flag(verb)
+        or verb
+        in {
+            "ask",
+            "chat",
+            "login",
+            "logout",
+            "trust",
+            "usage",
+            "server",
+            "spotify",
+            "listen",
+        }
+    )
+
+
+def _is_request_flag(word: str) -> bool:
+    """Whether `word` is `-p` or `--print`, with its text in it or not, or an abbreviation of it."""
+    name = word.partition("=")[0]
+    return word.startswith("-p") or (len(name) >= len("--p") and "--print".startswith(name))
 
 
 def _is_agent_flag(word: str) -> bool:
