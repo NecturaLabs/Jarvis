@@ -283,7 +283,8 @@ The read-only viewer supports a smaller set of formats than the editor preview.
 An HTML artifact is shown in a frame, loaded from an address of its own (`/a/<id>/document`, in Files
 `/api/artifact/preview`). Only the script of Jarvis's own reports runs there, never one the document brings.
 Styles and pictures must be inside the document, and links to other sites open in a new tab when
-they have `target="_blank"`. A page that needs scripts of its own is a hosted site.
+they have `target="_blank"`. Frames, `<link>` and refreshes in the document are left out.
+A page that needs scripts of its own is a hosted site.
 
 ### Hosted sites
 
