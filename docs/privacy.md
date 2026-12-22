@@ -162,7 +162,8 @@ With the Azure wake word on, the audio Jarvis listens to goes to a helper proces
 Microsoft's Speech SDK in a namespace with no network, so neither the audio nor the SDK's telemetry can go
 out over the network. It still runs as you, so it can read your files and local sockets; it only cannot
 reach the network ([ADR 0010](adr/0010-azure-keyword-wake-word.md)).
-Jarvis sends no telemetry and checks for no updates.
+Jarvis sends no telemetry and checks for no updates. Microsoft's ONNX Runtime, which runs the voices and the
+wake words, has usage reporting of its own; Jarvis turns it off before the library loads (`ORT_DISABLE_TELEMETRY`).
 
 Browser chat ([ADR 0046](adr/0046-browser-chat-profiles.md), [setup](web-chat.md)) keeps each tester's
 records in their own profile, below the state directory the operator chooses. That covers a transcript

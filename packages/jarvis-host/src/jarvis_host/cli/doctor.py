@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -886,6 +887,7 @@ def finish_update() -> int:
         return 0
     if sys.argv[1] != "health":
         return 2
+    import_module("jarvis_host.cli.entry")  # every command's code loads, the voice service's too
     match cfg.strata.mode:
         case "remote":
             services.write_voice_unit()

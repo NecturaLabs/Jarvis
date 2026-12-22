@@ -100,7 +100,7 @@ REMEMBERED_STEP = (
 HEARD_STEP = "Say that only the owner can ask for this."
 NEAR_PC_AUDIO_STEP = (
     "Say the PC was playing audio just then, so it may not have been the owner, and that they "
-    "can ask again once it is quiet, or in the chat window."
+    "can ask again once it is quiet."
 )
 
 

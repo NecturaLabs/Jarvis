@@ -1,9 +1,11 @@
-"""What a short-lived process loads before it does any work, measured in a fresh interpreter."""
+"""What a process loads, and what loading it does, measured in a fresh interpreter."""
 
+import ast
 import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -52,8 +54,68 @@ def _loaded(code: str, names: tuple[str, ...]) -> list[str]:
     return json.loads(done.stderr.splitlines()[-1])
 
 
+# One whole web message, answered by a scripted model.
+WEB_MESSAGE = """
+import json
+import httpx
+from jarvis.config import ModelConfig
+from jarvis.model import StrataModel
+from jarvis_host.webchat import worker
+
+asked = []
+
+def respond(request):
+    if request.url.path.endswith("/models"):
+        return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
+    asked.append(json.loads(request.content))
+    choice = {"index": 0, "delta": {"content": "Hi."}, "finish_reason": "stop"}
+    chunk = json.dumps({"choices": [choice]})
+    return httpx.Response(200, content=f"data: {chunk}\\n\\ndata: [DONE]\\n\\n")
+
+model = StrataModel(
+    ModelConfig(base_url="http://127.0.0.1:9999/v1", model="m"),
+    "key",
+    transport=httpx.MockTransport(respond),
+)
+assert worker.answer(model, [], "Hello.", lambda _text: None) == "Hi."
+assert "web_read" in {tool["function"]["name"] for tool in asked[0]["tools"]}
+"""
+
+
 def test_a_web_message_loads_no_speech_or_number_libraries() -> None:
-    assert _loaded("import jarvis_host.webchat.worker", (*SPEECH, "jarvis_host.cli")) == []
+    assert _loaded(WEB_MESSAGE, (*SPEECH, "jarvis_host.cli")) == []
+
+
+def test_the_inference_library_sends_and_keeps_no_telemetry(tmp_path: Path) -> None:
+    # Microsoft's ONNX Runtime writes a device ID and a queue of events to upload as it loads.
+    code = (
+        "import os\n"
+        f"os.environ['HOME'] = os.environ['XDG_CACHE_HOME'] = {str(tmp_path)!r}\n"
+        "import jarvis_host.audio.vad"
+    )
+
+    assert _loaded(code, ("onnxruntime.capi",)) != []
+    assert [str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*")] == []
+
+
+def test_whatever_loads_the_inference_library_turns_its_telemetry_off_first() -> None:
+    # The host package does it for all its modules. A tool imports it before them.
+    root = Path(__file__).resolve().parent.parent
+    loads = [
+        path
+        for path in [*root.glob("tools/**/*.py"), *root.glob("packages/*/src/**/*.py")]
+        if any(
+            "onnxruntime" in {alias.name for alias in node.names}
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, ast.Import)
+        )
+    ]
+    outside = [path for path in loads if "jarvis_host" not in path.parts]
+    assert len(loads) > len(outside)
+    for path in outside:
+        before, found, _ = path.read_text(encoding="utf-8").partition("import onnxruntime")
+        assert found
+        assert 'os.environ["ORT_DISABLE_TELEMETRY"] = "1"' in before, path
 
 
 # What `jarvisctl` needs only once it runs a command: the commands, the services and tools they

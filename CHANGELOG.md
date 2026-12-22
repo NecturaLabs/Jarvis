@@ -1166,8 +1166,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis no longer sends you to the chat window, which is gone: PC audio is turned on in its panel in the bar,
+  and changed plugins are used after `jarvisctl restart`.
 - The host's messages and docs name its own command, `jarvisctl`, where they said `jarvis`, and installs and
-  updates follow `dev` unless `update.branch` names another branch.
+  updates follow `dev` unless `update.branch` names another branch. An install that chose `main` before has to
+  name it again (`jarvisctl setup --update-branch main`), because a value equal to the default was not saved.
 - The host no longer keeps recordings of what you dictate in the CLI. It kept up to 16 of them.
 - An unsent recording in Web was deleted after a day only if you dictated again. Now it always is.
 - In long CLI work, Jarvis's own earlier thinking filled the context window and the work was summarized every few
@@ -1781,6 +1784,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Security
 
+- ONNX Runtime's usage reporting is off in Jarvis. Microsoft's library, which runs the voices and the wake
+  words, came with it switched on: it kept a device ID and a queue of events in
+  `~/.cache/Microsoft/DeveloperTools/.onnxruntime` and could upload them. The events name the system, its
+  version and the program's path. You can delete that folder.
 - A request heard in PC audio, or a scheduled one, can no longer start a request of its own with
   `jarvisctl --print`. Before, only the short form `-p` was refused.
 - Bash in the browser chat runs under a seccomp filter (#156): io_uring, the kernel key rings, BPF,

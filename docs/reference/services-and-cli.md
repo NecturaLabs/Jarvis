@@ -10,15 +10,21 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Switch off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
 
+### `cli/start.py`
+
+**Owns.** `main`: it reads the command line, then loads `cli/entry.py`, so `--version`, `--help` and a mistyped line load no command.
+
+**Must not.** Import a command, the config or anything they need before the line is read (`tests/test_startup_imports.py`). `cli/__init__.py` re-exports the public names, each loaded on first use, so `jarvis_host.cli` stays their import path.
+
 ### `cli/entry.py`
 
-**Owns.** The `jarvisctl` command: `main`, `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`).
+**Owns.** `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`).
 
-**Must not.** Hold logic that tests need elsewhere; it only wires parts together. `cli/__init__.py` holds no code: it re-exports the public names, so `jarvis_host.cli` stays their import path.
+**Must not.** Hold logic that tests need elsewhere; it only wires parts together.
 
 ### `cli/common.py`
 
-**Owns.** What the commands share: reading the config, logging, the model server's client, where the wake, VAD and speech model files are.
+**Owns.** What the commands share: reading the config, the model server's client, where the wake, VAD and speech model files are.
 
 **Must not.** Know any one command.
 

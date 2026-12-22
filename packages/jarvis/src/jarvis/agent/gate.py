@@ -115,7 +115,7 @@ _SWITCHED_OFF = Result(
 _SERIOUS_OVERLAP = Result(
     "Refused: this can be done only on the owner's own request, and PC audio played just before "
     "this one, so it may have been a caller's voice from the speakers. Say so, and that the owner "
-    "can ask again once the PC is quiet, or in the chat window.",
+    "can ask again once the PC is quiet.",
     ok=False,
     spoken="Your PC was playing audio just then, so I can't be sure that was you. Ask again once "
     "it's quiet.",

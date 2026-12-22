@@ -37,6 +37,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit
@@ -839,6 +840,16 @@ def _sweep(work: Path) -> None:
 
 
 def transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], float], str]:
+    """Return what transcribes a video's sound; the audio stack loads with the first sound."""
+    made = cache(lambda: _transcriber(audio))
+
+    def heard(samples: NDArray[np.int16], timeout_s: float) -> str:
+        return made()(samples, timeout_s)
+
+    return heard
+
+
+def _transcriber(audio: AudioConfig) -> Callable[[NDArray[np.int16], float], str]:
     """Return what transcribes a video's sound: the owner's speech server, else Voxtype here.
 
     A video may be in any language, so Whisper detects it. Voxtype runs on Jarvis's own config for

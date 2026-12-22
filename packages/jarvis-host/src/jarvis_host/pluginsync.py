@@ -969,7 +969,7 @@ def _update(cfg: config.Config, launch: Launch) -> int:
     for change in changes:
         print(change.line(), file=sys.stderr if change.action == "failed" else sys.stdout)
     if any(change.action in {"downloaded", "updated"} for change in changes):
-        print("A new chat window or `jarvisctl restart` takes the new plugin text.")
+        print("The new plugin text is used after `jarvisctl restart`.")
     return int(any(change.action == "failed" for change in changes))
 
 
@@ -1426,9 +1426,7 @@ def _uninstall(ref: str, cfg: config.Config) -> int:
     AuditLog(paths.audit_file(), privacy=cfg.privacy).record(
         "plugin", name=ref, result="uninstalled"
     )
-    print(
-        f"{ref} is disabled; its skills are gone from the next chat window or `jarvisctl restart`."
-    )
+    print(f"{ref} is disabled; its skills are gone after `jarvisctl restart`.")
     return 0
 
 

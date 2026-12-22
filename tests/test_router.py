@@ -208,8 +208,10 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # Changed on purpose again (2026-12-13, PR #174): the chat prompt writes research and plans as
 # workspace artifacts (`artifact_create`) by default; voice prompt is unchanged.
 # Both prompts now route CPU and RAM rankings to find_processes.
+# Changed on purpose again (2026-12-22): the voice prompt says PC audio is turned on in Jarvis's
+# panel, since the chat window it named is gone.
 _PROMPT_SHA256 = {
-    "voice": "f22db87cd039fffe00c502f3a9997dc035e1de83216da33c8e008ad569756e6a",
+    "voice": "022d31fc98813090c8ce7d08fe05e0ae0df5cd1cbed329b3fde8e4bc0d6bd49b",
     "chat": "4dda1a25172dc4dc60e66310bcc2a10e44adda48ab69dbc76c3ab0698adb234e",
 }
 

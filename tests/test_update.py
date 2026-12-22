@@ -250,6 +250,18 @@ def test_failure_restores_checkout_and_locked_environment(
     assert _results() == ["rolled back"]
 
 
+def test_an_update_whose_commands_do_not_load_is_not_healthy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The voice service may be stopped, so nothing else in the update would load its code.
+    monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
+    monkeypatch.delitem(sys.modules, "jarvis_host.cli.entry", raising=False)
+    monkeypatch.setitem(sys.modules, "jarvis_host.cli.run", None)
+
+    with pytest.raises(ImportError, match=r"jarvis_host\.cli\.run"):
+        cli.finish_update()
+
+
 @pytest.mark.parametrize(("phase", "written"), [("health", False), ("ready", True)])
 def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
     monkeypatch: pytest.MonkeyPatch, phase: str, written: bool

@@ -46,12 +46,15 @@ import importlib
 import io
 import json
 import math
+import os
 import sys
 import zlib
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"  # read as ONNX Runtime loads (`jarvis_host`)
 
 import numpy as np
 import onnxruntime as ort
