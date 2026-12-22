@@ -11,11 +11,13 @@ from jarvis_host.webchat import front
 def _find() -> Path | None:
     if named := os.environ.get("JARVIS_WEB_PROGRAM"):  # the CI job that builds it, never skipped
         return Path(named)
-    return front.BUILT if front.BUILT.is_file() else None
+    return None if front.problem(front.BUILT) else front.BUILT
 
 
 PROGRAM = _find()
-needs_program = pytest.mark.skipif(PROGRAM is None, reason="jarvis-web is not built (host-rs/)")
+needs_program = pytest.mark.skipif(
+    PROGRAM is None, reason="jarvis-web is not built from these sources (host-rs/)"
+)
 
 
 def program() -> Path:

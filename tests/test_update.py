@@ -9,6 +9,7 @@ import pytest
 from strata_fixture import engine_run_config
 
 from jarvis import config, paths
+from jarvis.audit import AuditLog
 from jarvis_host import cli, hostprogram, installed, modes, ramguard, services, update
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import entry as cli_entry
@@ -103,7 +104,8 @@ def called(monkeypatch: pytest.MonkeyPatch, cargo: _Cargo) -> list[tuple[str, ..
             return original(args, cwd=cwd, timeout=timeout, show=show)
         if "programs" in args and not cargo.worker_fails:  # which runs in the updated Jarvis
             launch = cast("Any", None)  # `fake` stands before it
-            update.build_host_programs(cwd, launch, quiet="--quiet" in args)
+            audit = AuditLog(paths.audit_file())
+            update.build_host_programs(cwd, launch, audit, quiet="--quiet" in args)
             return subprocess.CompletedProcess(args, 0, "", "")
         if "programs" in args:
             return subprocess.CompletedProcess(args, 1, "", "")
@@ -942,10 +944,10 @@ def test_a_build_that_fails_fails_no_update(
 
     said = capsys.readouterr().err
     assert f"not built ({why})" in said
-    assert ("Python does their work" in said) == (way != "worker")
+    assert "Python does their work" in said
     assert ("it does not compile" in said) == (way == "exit")
     assert _git(local, "rev-parse", "HEAD") == _git(remote, "rev-parse", "HEAD")
-    assert _results() == (["applied"] if way == "worker" else ["applied", "not built"])
+    assert _results() == ["applied", "not built"]
 
 
 def test_the_updated_jarvis_builds_its_own_programs(
@@ -953,8 +955,9 @@ def test_the_updated_jarvis_builds_its_own_programs(
 ) -> None:
     asked: list[tuple[Path, bool]] = []
 
-    def build(root: Path, launch: update.Launch, *, quiet: bool) -> None:
+    def build(root: Path, launch: update.Launch, audit: AuditLog, *, quiet: bool) -> None:
         assert callable(launch)
+        audit.record("host-programs", result="built")
         asked.append((root, quiet))
 
     monkeypatch.setattr(update, "build_host_programs", build)

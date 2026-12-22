@@ -18,6 +18,7 @@ from jarvis import (
     efforts,
     paths,
 )
+from jarvis.audit import AuditLog
 from jarvis.paths import spotify_token_file, strata_key_file
 from jarvis.secretfile import read_api_key
 from jarvis_host import (
@@ -964,7 +965,11 @@ def finish_update() -> int:
         _write_migrated(cfg)
         return 0
     if sys.argv[1] == "programs":
-        update.build_host_programs(Path.cwd(), launch_for_update, quiet="--quiet" in sys.argv[2:])
+        # A Ctrl+C reaches the update that started this too, and that one says so.
+        with contextlib.suppress(KeyboardInterrupt):
+            quiet = "--quiet" in sys.argv[2:]
+            audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
+            update.build_host_programs(Path.cwd(), launch_for_update, audit, quiet=quiet)
         return 0
     if sys.argv[1] != "health":
         return 2

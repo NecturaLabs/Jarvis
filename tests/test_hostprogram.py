@@ -136,5 +136,8 @@ def test_a_link_hides_no_checkout_on_either_side(checkout: Path, tmp_path: Path)
     (checkout / "host-rs/target").symlink_to(moved)
     path = checkout / "host-rs/target/release" / NAME
     assert "other sources" in hostprogram.problem(path, NAME, 1)
+    assert "other sources" in hostprogram.problem(link, NAME, 1)  # over the checkout and out of it
     _built(checkout, hostprogram.digest(checkout))
     assert not hostprogram.problem(path, NAME, 1)
+    beside = checkout / ".." / "elsewhere" / "release" / NAME
+    assert not hostprogram.checkouts_of(beside)

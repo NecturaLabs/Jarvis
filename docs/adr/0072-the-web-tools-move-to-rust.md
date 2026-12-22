@@ -51,7 +51,8 @@ put two large changes in one step. The web server's program faces the internet a
   again or the program is built again.
 - A site whose encryption the program does not know is also read by Python, under Python's own guard.
 - The cookies of pages go when a new conversation starts, in both languages. Each
-  conversation has connections of its own, so none can tell from an answer's time which sites another has read.
+  conversation has connections of its own and no encryption is resumed, so none can tell from an answer's time
+  which sites another has read.
 - Jarvis Web's sandboxed worker stays on Python, because its sandbox does not hold the program.
 
 ## Consequences

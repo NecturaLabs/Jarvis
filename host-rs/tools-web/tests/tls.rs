@@ -23,7 +23,7 @@ use jarvis_tools_web::{
     wire::{Later, Opened, Secure, System, Wire},
 };
 use rcgen::{CertificateParams, CertifiedIssuer, IsCa, KeyPair};
-use rustls::{RootCertStore, ServerConfig, pki_types::PrivateKeyDer};
+use rustls::{HandshakeKind, RootCertStore, ServerConfig, pki_types::PrivateKeyDer};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, duplex};
 use tokio_rustls::TlsAcceptor;
@@ -49,7 +49,15 @@ struct Net {
     site: Site,
     /// The HTTP version of each request, and whether it kept its connection.
     asked: Arc<Mutex<Vec<String>>>,
-    opened: Arc<AtomicUsize>,
+    seen: Arc<Seen>,
+}
+
+/// What the site sees of the connections made to it.
+#[derive(Default)]
+struct Seen {
+    opened: AtomicUsize,
+    closed: AtomicUsize,
+    resumed: AtomicUsize,
 }
 
 impl Wire for Net {
@@ -63,15 +71,24 @@ impl Wire for Net {
         secure: Option<Secure<'a>>,
     ) -> Later<'a, io::Result<Opened>> {
         Box::pin(async move {
-            self.opened.fetch_add(1, Ordering::Relaxed);
+            self.seen.opened.fetch_add(1, Ordering::Relaxed);
             let (ours, theirs) = duplex(1 << 16);
-            tokio::spawn(serve(theirs, self.site.clone(), self.asked.clone()));
+            let (site, asked, seen) = (self.site.clone(), self.asked.clone(), self.seen.clone());
+            tokio::spawn(async move {
+                serve(theirs, site, asked, &seen).await;
+                seen.closed.fetch_add(1, Ordering::Relaxed);
+            });
             self.system.secure(Box::new(ours), secure.unwrap()).await
         })
     }
 }
 
-async fn serve(mut stream: tokio::io::DuplexStream, site: Site, asked: Arc<Mutex<Vec<String>>>) {
+async fn serve(
+    mut stream: tokio::io::DuplexStream,
+    site: Site,
+    asked: Arc<Mutex<Vec<String>>>,
+    seen: &Seen,
+) {
     let (config, challenge) = match site {
         Site::Speaks(config, challenge) => (config, challenge),
         Site::Says(bytes) => {
@@ -83,6 +100,9 @@ async fn serve(mut stream: tokio::io::DuplexStream, site: Site, asked: Arc<Mutex
     let Ok(stream) = TlsAcceptor::from(config).accept(stream).await else {
         return;
     };
+    if stream.get_ref().1.handshake_kind() == Some(HandshakeKind::Resumed) {
+        seen.resumed.fetch_add(1, Ordering::Relaxed);
+    }
     let http2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
     let answer = service_fn(move |request: Request<Incoming>| {
         let to = request.uri().to_string();
@@ -144,7 +164,15 @@ impl Gate for Any {
 struct Read {
     said: Value,
     asked: Vec<String>,
-    connections: usize,
+    seen: Arc<Seen>,
+    /// Keeps the client while a test waits.
+    _web: Web,
+}
+
+impl Read {
+    fn connections(&self) -> usize {
+        self.seen.opened.load(Ordering::Relaxed)
+    }
 }
 
 async fn read_twice(site: Site, roots: RootCertStore) -> Read {
@@ -155,12 +183,12 @@ async fn read_twice(site: Site, roots: RootCertStore) -> Read {
 /// Reads two pages of one site with `rest` between them, each in its conversation, and returns the
 /// second answer and all that was asked.
 async fn read_two(site: Site, roots: RootCertStore, rest: Duration, by: [&Session; 2]) -> Read {
-    let (asked, opened) = (Arc::default(), Arc::<AtomicUsize>::default());
+    let (asked, seen) = (Arc::default(), Arc::<Seen>::default());
     let net = Net {
         system: System::new(roots).unwrap(),
         site,
         asked: Arc::clone(&asked),
-        opened: Arc::clone(&opened),
+        seen: Arc::clone(&seen),
     };
     let networks = std::env::temp_dir().join(format!("jarvis-tls-{}", std::process::id()));
     std::fs::create_dir_all(&networks).unwrap();
@@ -183,7 +211,8 @@ async fn read_two(site: Site, roots: RootCertStore, rest: Duration, by: [&Sessio
     Read {
         said,
         asked,
-        connections: opened.load(Ordering::Relaxed),
+        seen,
+        _web: web,
     }
 }
 
@@ -225,7 +254,7 @@ async fn a_connection_that_rested_answers_the_next_request() {
             let rested = Duration::from_secs(rest);
             let read = read_two(site, roots, rested, [&session, &session]).await;
             assert_eq!(text(&read), "hello", "after {rest} s: {}", read.said);
-            assert_eq!(read.connections, 1, "after {rest} s");
+            assert_eq!(read.connections(), 1, "after {rest} s");
         }
     }
 }
@@ -259,7 +288,23 @@ async fn a_conversation_cannot_tell_which_sites_another_has_read() {
         "HTTP/1.1 /two",
     ];
     assert_eq!(read.asked, asked);
-    assert_eq!(read.connections, 4);
+    assert_eq!(read.connections(), 4);
+    let resumed = read.seen.resumed.load(Ordering::Relaxed);
+    assert_eq!(resumed, 0, "a shorter handshake tells it as well");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_nobody_uses_is_closed() {
+    for protocol in [&b"h2"[..], b"http/1.1"] {
+        let (mut server, roots) = certified("site.example", |_| {});
+        server.alpn_protocols = vec![protocol.to_vec()];
+        let site = Site::Speaks(server.into(), Challenge::No);
+        let session = Session::default();
+        let read = read_two(site, roots, Duration::ZERO, [&session, &session]).await;
+        assert_eq!(read.seen.closed.load(Ordering::Relaxed), 0);
+        tokio::time::sleep(Duration::from_secs(31)).await;
+        assert_eq!(read.seen.closed.load(Ordering::Relaxed), 1);
+    }
 }
 
 async fn assert_not_trusted(server: ServerConfig, roots: RootCertStore) {

@@ -20,7 +20,7 @@ use hyper::{
     client::conn::{http1, http2},
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::{
     address::Target,
@@ -94,6 +94,16 @@ struct Connection {
     sender: Sender,
     owed: Owed,
     since: Instant,
+}
+
+impl Connection {
+    fn is_fresh(&self) -> bool {
+        self.since.elapsed() < KEPT_FOR
+            && match &self.sender {
+                Sender::One(sender) => !sender.is_closed(),
+                Sender::Two(sender) => !sender.is_closed(),
+            }
+    }
 }
 
 #[derive(Clone)]
@@ -197,13 +207,7 @@ impl Client {
 
     fn kept(&self, place: &Place) -> Option<Connection> {
         let mut idle = lock(&self.kept.idle);
-        idle.retain(|kept| {
-            kept.since.elapsed() < KEPT_FOR
-                && match &kept.sender {
-                    Sender::One(sender) => !sender.is_closed(),
-                    Sender::Two(sender) => !sender.is_closed(),
-                }
-        });
+        idle.retain(Connection::is_fresh);
         let at = idle.iter().rposition(|kept| kept.place == *place)?;
         Some(idle.swap_remove(at))
     }
@@ -380,12 +384,20 @@ fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn keep(idle: &Mutex<Vec<Connection>>, connection: Connection) {
+/// Keeps a connection for the next request, and closes it when none comes in time.
+fn keep(idle: &Arc<Mutex<Vec<Connection>>>, connection: Connection) {
+    let later = Arc::downgrade(idle);
     let mut idle = lock(idle);
     if idle.len() >= KEPT {
         idle.remove(0);
     }
     idle.push(connection);
+    tokio::spawn(async move {
+        sleep(KEPT_FOR).await;
+        if let Some(idle) = later.upgrade() {
+            lock(&idle).retain(Connection::is_fresh);
+        }
+    });
 }
 
 async fn handshake(opened: Opened, place: Place, silence: Duration) -> Result<Connection, Trouble> {

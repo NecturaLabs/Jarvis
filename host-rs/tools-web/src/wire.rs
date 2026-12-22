@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
+use rustls::{ClientConfig, RootCertStore, client::Resumption, pki_types::ServerName};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
@@ -63,6 +63,8 @@ impl System {
             .with_safe_default_protocol_versions()?
             .with_root_certificates(roots)
             .with_no_client_auth();
+        // A site resumed in one conversation would answer sooner in another, and could link the two.
+        either.resumption = Resumption::disabled();
         let mut http1 = either.clone();
         either.alpn_protocols = vec![b"http/1.1".to_vec(), b"h2".to_vec()];
         http1.alpn_protocols = vec![b"http/1.1".to_vec()];

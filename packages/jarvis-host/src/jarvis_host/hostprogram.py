@@ -15,7 +15,10 @@ import os
 import socket
 import subprocess
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 type Process = subprocess.Popen[bytes]  # a program that was started
 
@@ -35,6 +38,7 @@ SOURCES: Final = (
     "cli-rs/contracts",
     "contracts",
 )
+MOST_LINKS: Final = 40  # on one path, as in Linux itself
 _LEFT_OUT: Final = frozenset({"README.md", "cases", "dist", "examples", "target", "tests"})
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
@@ -68,12 +72,23 @@ def checkouts_of(path: Path) -> list[Path]:
     one into another or out of all of them, and hides neither side.
     """
     found: list[Path] = []
-    for way in (path.absolute(), path.resolve()):
+    for way in (*_ways(path), path.resolve()):
         lies_in = (one for one in way.parents if (one / "host-rs" / "Cargo.toml").is_file())
         checkout = next(lies_in, None)
         if checkout is not None and checkout not in found:
             found.append(checkout)
     return found
+
+
+def _ways(path: Path) -> Iterator[Path]:
+    """Yield `path` as it is named, and again after each link on it."""
+    way = Path(os.path.normpath(path.absolute()))
+    for _ in range(MOST_LINKS):
+        yield way
+        link = next((one for one in (*reversed(way.parents), way) if one.is_symlink()), None)
+        if link is None:
+            return
+        way = Path(os.path.normpath(link.parent / link.readlink() / way.relative_to(link)))
 
 
 def digest(checkout: Path, roots: tuple[str, ...] = SOURCES) -> str:

@@ -606,7 +606,7 @@ def _apply(
     return 0
 
 
-def _programs_step(root: Path, *, quiet: bool) -> None:
+def _programs_step(root: Path, audit: AuditLog, *, quiet: bool) -> None:
     """Have the updated Jarvis build its Rust programs (`build_host_programs`).
 
     Only its own code knows what they are built from now. The services run again by this time, and
@@ -619,15 +619,21 @@ def _programs_step(root: Path, *, quiet: bool) -> None:
             (python, "-c", _WORKER, *phase), cwd=root, timeout=BUILD_S + HEALTH_S, show=True
         )
         why = "the updated Jarvis could not check them" if done.returncode else ""
-    except KeyboardInterrupt:  # which the step got as well, and says
-        return
-    except _ERROR as exc:
-        why = str(exc)
+    except (*_ERROR, KeyboardInterrupt) as exc:
+        why = str(exc) or "interrupted"
     if why:
-        print(f"jarvis: the Rust programs are not built ({why})", file=sys.stderr)
+        _not_built(why, audit)
 
 
-def build_host_programs(root: Path, launch: Launch, *, quiet: bool) -> None:
+def _not_built(why: str, audit: AuditLog) -> None:
+    print(
+        f"jarvis: the Rust programs are not built ({why}). Python does their work.",
+        file=sys.stderr,
+    )
+    audit.record("host-programs", result="not built", error=why[:200])
+
+
+def build_host_programs(root: Path, launch: Launch, audit: AuditLog, *, quiet: bool) -> None:
     """Build the Rust programs of `root` that are not built from the sources it has now.
 
     Without Cargo, or when the build fails, it says that Python goes on doing their work.
@@ -656,17 +662,12 @@ def build_host_programs(root: Path, launch: Launch, *, quiet: bool) -> None:
         )
         left = hostprogram.outdated(root)
         why = f"cargo built no current {' and '.join(left)}" if left else ""
-    except (*_ERROR, KeyboardInterrupt) as exc:
-        why = str(exc) or "interrupted"
+    except _ERROR as exc:
+        why = str(exc)
     finally:
         _LAUNCH.reset(token)
-    audit = AuditLog(paths.audit_file())
     if why:
-        print(
-            f"jarvis: the Rust programs are not built ({why}). Python does their work.",
-            file=sys.stderr,
-        )
-        audit.record("host-programs", result="not built", error=why[:200])
+        _not_built(why, audit)
         return
     print("jarvis: built the Rust programs. Jarvis Web takes its own when it starts again.")
     audit.record("host-programs", result="built")
@@ -907,7 +908,7 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
     _strata_step(cfg, audit, args)
     code = _jarvis_step(cfg, audit, args)
     if args.apply and not code:  # also with nothing to pull: after a pull by hand or a failed build
-        _programs_step(_root(), quiet=args.quiet)
+        _programs_step(_root(), audit, quiet=args.quiet)
     return code
 
 
