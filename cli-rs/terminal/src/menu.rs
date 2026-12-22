@@ -724,7 +724,7 @@ impl Config {
                 .collect();
         };
         let (_, key, command) = SETTINGS[i];
-        let now = jiff::Zoned::now();
+        let now = jiff::ZonedDateTime::now();
         let choices = match key {
             "effort" => jarvis_contracts::EFFORTS.to_vec(),
             "voice" if data["no_voice"] == true => vec![],
