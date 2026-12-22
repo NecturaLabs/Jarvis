@@ -179,7 +179,6 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
 | `artifacts.py` | `artifact_*` tools: saved workspace artifacts sorted under `artifacts/`. | Follow symlinks or write outside `artifacts/`. |
 | `posixutil.py` | Cross-OS wrappers for POSIX file flags, permissions and advisory locks. | Drop POSIX security checks on Linux/macOS. |
-| `askowner.py` | `ask_owner` and `Questions`: one open question (ADR 0026). | Stand as permission for an action. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py` | `ScheduleOps`: reminders and scheduled requests. | Say or run a job; write a unit or cron line. |
 | `about.py` | `about_jarvis`: how Jarvis is set up. | Take a path from the model; change config. |

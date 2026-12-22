@@ -212,7 +212,7 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # settings, since the chat window it named is gone.
 _PROMPT_SHA256 = {
     "voice": "9d516d6aa9c69b7ab209c71461bc2136f040bbf2e15a10937271c7151341b852",
-    "chat": "4dda1a25172dc4dc60e66310bcc2a10e44adda48ab69dbc76c3ab0698adb234e",
+    "chat": "49c147b3d7e962222d35a9de280472de45fbb290bd51b6f7a9844714223e0d81",
 }
 
 
@@ -714,7 +714,6 @@ def test_the_toolbox_group_names_are_the_use_tools_choices(
         "forget_conversation",
         "search_transcripts",
         "todo_write",
-        "ask_owner",
         "think_harder",
         "switch_model",
         "use_tools",
@@ -849,7 +848,7 @@ def test_a_group_switched_off_is_not_in_the_toolbox_or_the_choices(
             ),
         }
     )
-    registry = offered_registry(config, [], "chat", coding=False, via="chat", can_switch=True)
+    registry = offered_registry(config, [], "chat", coding=False, via="acp", can_switch=True)
 
     op = registry.get(USE_TOOLS)
 
@@ -872,7 +871,7 @@ def test_a_tool_coding_mode_switches_off_is_not_in_its_toolbox(
         }
     )
 
-    registry = offered_registry(config, [], "chat", coding=True, via="chat", can_switch=True)
+    registry = offered_registry(config, [], "chat", coding=True, via="acp", can_switch=True)
 
     assert "web_search" not in toolbox_section(registry)
     assert "web_search" not in registry.names()

@@ -96,7 +96,7 @@ def test_a_limit_that_names_a_look_up_cap_still_adds_only_as_many_steps_as_look_
     assert limits.deeper == 4
 
 
-@pytest.mark.parametrize("via", ["chat", "acp", "web"])
+@pytest.mark.parametrize("via", ["acp", "web"])
 def test_the_todo_list_is_offered_to_every_written_front_end(via: str, tmp_path: Path) -> None:
     del tmp_path
     config: Any = Config()

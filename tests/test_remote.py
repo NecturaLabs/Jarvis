@@ -563,7 +563,7 @@ def test_remote_metadata_sets_limits_picture_support_and_about(
         return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}}]})
 
     _fake_strata(monkeypatch, httpx.MockTransport(respond))
-    built = app.build(cfg, via="chat", units=cli.StrataUnits())
+    built = app.build(cfg, via="acp", units=cli.StrataUnits())
     assert built.modes is not None
     for mode in ("normal", "coding"):
         setup = built.modes.setup(mode)

@@ -149,7 +149,7 @@ def test_it_is_a_safe_operation_that_changes_nothing_outside_the_chat() -> None:
     assert op.shortcuts == ()
 
 
-def test_only_the_chat_window_and_an_acp_client_are_offered_it() -> None:
+def test_only_a_front_end_that_shows_the_list_is_offered_it() -> None:
     config = Config()
     voice = channel_registry(config, [], channel_limits(config, "voice"), "voice")
     chat = channel_registry(config, [], channel_limits(config, "chat"), "chat")
@@ -159,11 +159,9 @@ def test_only_the_chat_window_and_an_acp_client_are_offered_it() -> None:
     for via in (None, "ask", "speech-test"):
         other = offered_registry(config, [], "voice", coding=False, via=via, can_switch=False)
         assert other.get("todo_write") is None, via
-    for via in ("chat", "acp"):  # the window's panel, and the client's plan
+    for via in ("acp", "web"):  # the client's plan, and the list above the browser's reply
         shown = offered_registry(config, [], "chat", coding=False, via=via, can_switch=False)
         assert shown.get("todo_write") is not None, via
-    acp = offered_registry(config, [], "chat", coding=False, via="acp", can_switch=False)
-    assert acp.get("ask_owner") is None  # the picker still draws only in the chat window
 
 
 def test_a_call_is_audited_runs_without_a_question_and_the_list_survives_compacting() -> None:

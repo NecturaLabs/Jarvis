@@ -44,15 +44,14 @@ class ToolGroup:
 
 
 # What every request may need, so it is always offered: the ways to answer and to go on (answer
-# with no tool, stay silent, hand a spoken request to the open chat, keep the chat's todo list, ask
-# the owner to choose, think harder, move to coding mode, load a group). `switch_model` must
-# be the first and only call of its reply, so a detour through `use_tools` would only cost a call.
+# with no tool, stay silent, keep the chat's todo list, think harder, move to coding mode, load a
+# group). `switch_model` must be the first and only call of its reply, so a detour through
+# `use_tools` would only cost a call.
 CORE = ToolGroup(
     CORE_NAME,
     "How you answer and go on: answer without a tool, stay quiet, change how you talk, remember "
     "an instruction for good, keep and find facts in long-term memory, set the owner's details, "
-    "search earlier sessions, forget the "
-    "conversation, hand off to the chat, keep todos, ask the owner, think harder, switch modes, "
+    "search earlier sessions, forget the conversation, keep todos, think harder, switch modes, "
     "read a skill, grant authority to an audio source, load more tools.",
     (
         "no_action",
@@ -66,7 +65,6 @@ CORE = ToolGroup(
         "search_transcripts",
         "forget_conversation",
         "todo_write",
-        "ask_owner",
         "think_harder",
         "switch_model",
         "read_skill",

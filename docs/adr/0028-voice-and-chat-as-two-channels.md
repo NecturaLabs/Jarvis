@@ -86,3 +86,10 @@ the tool; no program the voice service started can reach the window either. What
 - Without a voice service nothing sends a hand-off; without a chat window the tool is not offered.
 - The shared settings (`boundaries`, `[spotify]`, `[files]`, `[persona]`, `[model]`, `[strata]`) are shared on
   purpose and stay so ([configuration.md](../configuration.md#voice-and-chat-which-settings-are-each-channels-own)).
+
+## Amendment (2026-12-22): the last of the hand-off is removed
+
+`chat_hand_off` and the chat window went with [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md). What the
+agent still kept for them (dropping the voice's turn that handed words over, the window's hold on the shared
+conversation, `chat.resume`) is removed too. The voice service keeps its conversation in the same file as before, and
+still takes over the one an earlier version's window left behind.

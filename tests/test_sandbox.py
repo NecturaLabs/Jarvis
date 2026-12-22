@@ -420,7 +420,7 @@ def test_sandbox_memory_persona_and_notes_are_empty_at_first_and_lives_are_untou
     sandbox: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del sandbox
-    jarvis = build(Config(), via="chat")
+    jarvis = build(Config(), via="acp")
     assert MemoryStore(paths.memory_file()).newest() == []
     assert not PersonaStore(paths.persona_file()).style()
     monkeypatch.setattr(

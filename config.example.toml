@@ -75,8 +75,7 @@ browser = false
 # the groups it needs (use_tools), so a call carries fewer tokens ([chat] takes it too).
 tools = "all"
 
-# The same for typed requests (Jarvis Web, ACP), with room for longer written work. resume opens the
-# chat on its last conversation (/clear starts a new one).
+# The same for typed requests (Jarvis Web, ACP), with room for longer written work.
 [chat]
 max_steps = 30
 max_lookups = 0
@@ -99,7 +98,6 @@ thinking_max = "high"
 thinking_raised_tokens = 4096
 browser = true
 tools = "all"
-resume = true
 verbosity = "steps"
 toolbar = true
 # Coding mode's footer: the repository the chat was opened in, its test count and its branch's CI
@@ -114,8 +112,8 @@ response_format = "concise"
 history_size = 1000
 # Chat conversations kept for /resume; 0 keeps none.
 archive_keep = 50
-# Seconds a question Jarvis puts to you (a picker) waits before it closes and Jarvis goes on with
-# what it judges best; 0 waits forever.
+# Seconds a question or an approval in a code editor (ACP) waits for your answer before it closes, an
+# approval as a no; 0 waits forever.
 ask_timeout_s = 300
 
 # How the jarvis-strata service runs the model; `jarvisctl setup` writes these into its profile.

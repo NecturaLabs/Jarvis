@@ -69,10 +69,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # Desktop integrations require the owner's display, audio server, accounts or service controller.
-# The browser also has no desktop picker, task list or reminder process.
+# The browser also has no desktop task list or reminder process.
 UNAVAILABLE = frozenset(
     {
-        "ask_owner",
         "forget_conversation",
         "media_download",
         "open_app",

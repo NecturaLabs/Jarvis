@@ -1,6 +1,6 @@
 # ADR: Let the model put a choice to the owner in the chat, with a timer; an answer is never consent
 
-**Status:** accepted (2026-11-26); amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-03 (below): a marked question's answer carries the mark
+**Status:** accepted (2026-11-26); amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-03 (below): a marked question's answer carries the mark; amended 2026-12-22 (below): `ask_owner` is gone
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -79,7 +79,7 @@ Chosen option 2.
 
 ## Related
 
-- `packages/jarvis-host/src/jarvis_host/askowner.py`, `packages/jarvis/src/jarvis/todos.py`, `packages/jarvis/src/jarvis/agent/` (`Hooks.notices`),
+- `packages/jarvis/src/jarvis/todos.py`, `packages/jarvis/src/jarvis/agent/` (`Hooks.notices`),
   `the retired chat application`
 - [ADR 0002](0002-typed-operation-policy.md), [ADR 0013](0013-free-speech-no-new-shortcuts.md),
   [ADR 0028](0028-voice-and-chat-as-two-channels.md)
@@ -102,3 +102,11 @@ origin `model` in place of `tool_status`. The request the note starts counts the
 shown in the `notice` audit event). Every check that reads `Request.outside` then sees them, so the owner-only
 tools refuse and a memory is saved marked. An unmarked question changes nothing. What the owner types under Other
 is still their own words (`Notice.words`), marked or not.
+
+## Amendment (2026-12-22): `ask_owner` is gone, `todo_write` stays
+
+The picker drew only in the Textual chat window, which [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md)
+retired, so no front end was offered `ask_owner` any more. The operation, `askowner.py` and its benchmark cases are
+removed. In every front end the model puts a choice to the user as a plain question in its reply. A config whose
+`boundaries.classes` names `ask_owner` still loads. The rule stands for whatever asks next: an answer is never consent.
+The note path (`Hooks.notices`) goes with the Python agent.
