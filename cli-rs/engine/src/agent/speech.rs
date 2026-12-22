@@ -17,8 +17,11 @@ const MOST: usize = 4000;
 pub(super) struct Speech {
     /// The start of this answer that was said.
     spoken: String,
-    /// What was said before it in this request, for as long as this answer may repeat it.
+    /// What was said before it since the user's last words. The next answer may begin with it.
     heard: Vec<String>,
+    /// What was said of this answer before its connection was lost.
+    #[serde(skip)]
+    lost: String,
     #[serde(skip)]
     answer: Answer,
 }
@@ -32,6 +35,10 @@ struct Answer {
     held: bool,
     /// The rest waits until the answer is whole.
     waits: bool,
+    /// Where it goes on from what was said before is known.
+    placed: bool,
+    /// What earlier messages said of it.
+    before: String,
     /// Something said in it tells of a deed.
     claimed: bool,
     begun: bool,
@@ -59,19 +66,30 @@ pub(super) struct Checks<'a> {
 
 impl Speech {
     /// Another message of the model begins. Where it goes on with a cut answer, so does speech.
-    pub(super) fn begin(&mut self, goes_on: bool) {
-        if !goes_on && !self.spoken.is_empty() {
-            self.heard = vec![std::mem::take(&mut self.spoken)];
+    /// With `again`, the connection was lost and the same message comes once more.
+    pub(super) fn begin(&mut self, goes_on: bool, again: bool) {
+        if !again {
+            self.lost.clear();
+        } else if !self.spoken.is_empty() {
+            self.lost.clone_from(&self.spoken);
+        }
+        if !goes_on {
+            self.set_aside();
         }
         self.answer = Answer {
             begun: !self.spoken.is_empty(),
+            before: self.spoken.clone(),
             ..Answer::default()
         };
     }
+    fn set_aside(&mut self) {
+        if !self.spoken.is_empty() {
+            self.heard.push(std::mem::take(&mut self.spoken));
+        }
+    }
     /// The user added words, so what was said before them may be said again.
     pub(super) fn steered(&mut self) {
-        self.spoken.clear();
-        self.heard.clear();
+        *self = Self::default();
     }
     /// What another process said since the checkpoint.
     pub(super) fn said(&mut self, words: Vec<String>) {
@@ -81,7 +99,11 @@ impl Speech {
     }
     /// What was said of the answer that was never finished.
     pub(super) fn so_far(&self) -> &str {
-        &self.spoken
+        if self.spoken.len() < self.lost.len() {
+            &self.lost
+        } else {
+            &self.spoken
+        }
     }
 
     /// Take in a part of the message and say what is ready.
@@ -124,26 +146,28 @@ impl Speech {
     /// their end, but not a reply that was none, or a deed that the call now starting may be.
     pub(super) fn stop(&mut self, ui: &mut dyn Interaction) {
         self.answer.held = true;
+        self.lost.clear();
         if self.answer.cut || self.spoken.is_empty() {
             return;
         }
         self.answer.cut = true;
         if self.answer.source == Source::Reply || self.answer.claimed {
-            self.spoken.clear();
-            self.heard.clear();
+            // Only what this message said goes unheard.
+            self.spoken = std::mem::take(&mut self.answer.before);
             ui.emit(json!({"type":"hush"}));
-        } else {
-            self.heard = vec![std::mem::take(&mut self.spoken)];
         }
+        self.set_aside();
     }
 
     /// Say what is left of the final answer.
     pub(super) fn finish(&mut self, reply: &str, ui: &mut dyn Interaction) {
+        // The labels of its sources are for the eye.
+        let reply = claims::unlabelled(reply);
         // Otherwise all of it was said.
-        if self.align(&format!("{reply}\n")) {
+        if self.place(&format!("{reply}\n")) {
             aloud(reply.get(self.spoken.len()..).unwrap_or_default(), ui);
         }
-        self.spoken = reply.to_owned();
+        self.spoken = reply;
     }
 
     /// The words of the answer so far. None if there will be none.
@@ -158,12 +182,12 @@ impl Speech {
         };
         let text = clean(&text);
         let mut words = claims::growing(&text);
-        // The space that ends a sentence.
+        // With the space that ends a sentence.
         let whole = text.trim_end();
         if !words.is_empty() && whole.ends_with(&words) {
             words.push_str(&text[whole.len()..]);
         }
-        Some(words)
+        Some(claims::unlabelled(&words))
     }
 
     fn say_ready(&mut self, checks: &Checks<'_>, ui: &mut dyn Interaction) {
@@ -179,23 +203,25 @@ impl Speech {
             return;
         }
         let words = without_lead(&words);
-        if !self.align(&words) {
+        let limit = MOST + checks.earlier.chars().count();
+        // Each look reads all of it, so there are no more of them past the limit.
+        self.answer.waits = words.chars().count() > limit;
+        if !self.place(&words) {
             return;
         }
         let mut written = self.spoken.len();
         while let Some(end) = sentences::sentence_end(&words, written) {
             written = end;
         }
-        let limit = MOST + checks.earlier.len();
         while let Some(end) = self.next_end(&words, checks.guard) {
             let (so_far, piece) = (&words[..end], &words[self.spoken.len()..end]);
             // Lines of a song can come back. A model that loops writes nothing else after them.
             if sentences::looped_at(so_far).is_some()
                 && sentences::looped_at(&words[..written]).is_some()
             {
-                return;
+                break;
             }
-            if so_far.len() > limit
+            if so_far.chars().count() > limit
                 || !checks.guard.speakable(so_far)
                 || is_offer(piece)
                 || checks.guesses.is_some_and(|asked| guessed(piece, asked))
@@ -213,39 +239,51 @@ impl Speech {
     /// unless that tells of a deed.
     fn next_end(&self, words: &str, guard: &claims::Guard) -> Option<usize> {
         sentences::sentence_end(words, self.spoken.len()).or_else(|| {
-            sentences::first_clause_end(words, 0)
-                .filter(|&end| self.spoken.is_empty() && !guard.claims(&words[..end]))
+            let first = self.spoken.is_empty().then_some(words)?;
+            sentences::first_clause_end(first, 0).filter(|&end| !guard.claims(&words[..end]))
         })
     }
 
     /// Find where the answer goes on from what was said already. False while it only repeats that.
-    fn align(&mut self, words: &str) -> bool {
+    fn place(&mut self, words: &str) -> bool {
         if !words.starts_with(&self.spoken) {
             if self.spoken.starts_with(words) {
                 return false;
             }
-            self.heard.insert(0, std::mem::take(&mut self.spoken));
+            self.set_aside();
+            self.answer.placed = false;
         }
-        while let Some(heard) = self.heard.first() {
+        while !self.answer.placed {
             let from = self.spoken.len();
-            let (shared, whole) = shared(&words[from..], heard);
-            let mut at = from + shared;
-            if !whole {
-                if at == words.len() {
-                    return false;
+            let mut furthest = from;
+            for heard in &self.heard {
+                let (shared, whole) = shared(&words[from..], heard);
+                let mut at = from + shared;
+                if !whole {
+                    if at == words.len() {
+                        return false;
+                    }
+                    // They part here. The whole sentences they share were said.
+                    let mut said = from;
+                    while let Some(end) =
+                        sentences::sentence_end(words, said).filter(|&end| end <= at)
+                    {
+                        said = end;
+                    }
+                    at = said;
                 }
-                // They part here. The whole sentences they share were said.
-                let mut said = from;
-                while let Some(end) = sentences::sentence_end(words, said).filter(|&end| end <= at)
-                {
-                    said = end;
-                }
-                at = said;
+                furthest = furthest.max(at);
             }
-            self.spoken = words[..at].to_owned();
-            self.heard.remove(0);
+            self.answer.placed = furthest == from;
+            self.spoken = words[..furthest].to_owned();
         }
         true
+    }
+}
+
+fn aloud(piece: &str, ui: &mut dyn Interaction) {
+    if !piece.trim().is_empty() {
+        ui.emit(json!({"type":"say","text":piece.trim()}));
     }
 }
 
@@ -261,14 +299,6 @@ fn shared(words: &str, heard: &str) -> (usize, bool) {
         }
     }
     (words.len(), heard.peek().is_none())
-}
-
-fn aloud(piece: &str, ui: &mut dyn Interaction) {
-    // The labels of its sources are for the eye.
-    let words = claims::unlabelled(piece);
-    if !words.trim().is_empty() {
-        ui.emit(json!({"type":"say","text":words.trim()}));
-    }
 }
 
 /// The `reply` in the arguments of a `no_action` call as far as they are written. Empty while it

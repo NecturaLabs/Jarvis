@@ -542,6 +542,114 @@
     "speaks": true
   },
   {
+    "name": "a reply call goes on with a cut answer",
+    "request": "Tell me",
+    "tools": [
+      "no_action"
+    ],
+    "model": [
+      {
+        "cut": "It turns at nine. The wind"
+      },
+      {
+        "call": "no_action",
+        "args": {
+          "reply": " drops at ten. Then it rains."
+        }
+      }
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "said": [
+        "It turns at nine.",
+        "The wind drops at ten.",
+        "Then it rains."
+      ],
+      "answer": "It turns at nine. The wind drops at ten. Then it rains."
+    },
+    "speaks": true
+  },
+  {
+    "name": "a deed that never happened in a reply call is not said",
+    "request": "Send it",
+    "tools": [
+      "no_action",
+      "send"
+    ],
+    "model": [
+      {
+        "call": "no_action",
+        "args": {
+          "reply": "It goes out now. I sent it."
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "It went out."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "said": [
+        "It goes out now.",
+        "It went out."
+      ],
+      "hushed": false
+    },
+    "speaks": true
+  },
+  {
+    "name": "a reply call that is refused was no answer",
+    "request": "Send it",
+    "tools": [
+      "no_action",
+      "send"
+    ],
+    "model": [
+      {
+        "call": "no_action",
+        "args": {
+          "reply": "It goes out now. One moment.",
+          "target": "a"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "It went out."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "said": [
+        "It goes out now.",
+        "It went out."
+      ],
+      "hushed": true
+    },
+    "speaks": true
+  },
+  {
     "name": "a stopped request keeps what was said of it",
     "request": "Tell me",
     "tools": [

@@ -123,9 +123,9 @@ came first, `finish` says so instead, and nothing may take the request up again.
 - **`speaks`** has the engine say the answer while the model writes it, so the first words come early. The event `answering` comes
   once the words of an answer begin. Then each `say` holds the next `text` to speak: a sentence, or the first clause of a long first
   sentence, each once it has passed the checks of the answer. What is left comes as a last `say` before `finish`. `hush` means that the words said
-  since the last model call were no answer after all: let the current one end and drop the others. Nothing is said twice in a request
-  until the user adds words. An answer said aloud has no stock opener ("Sure!") and no stock offer of more help at its end
-  ([`replies.json`](../../contracts/replies.json)), and none of the labels of its sources are said. A stopped request keeps
+  since the last model call were no answer after all: let the current one end and drop the others. An answer that begins with words the request already said goes
+  on after them, until the user adds words. An answer said aloud has no stock opener ("Sure!") and no stock offer of more help at its end
+  ([`replies.json`](../../contracts/replies.json)), and none of the labels of its sources are said. A request that is stopped or fails keeps
   what was said of its answer as its `reply`, and `spoken` in the `turn` says so.
 - **Words over an answer.** With `speaks`, a `steer` comes before everything that has not begun: the `model_call` under way gets a
   `cancel`, and calls of the model that did not start are not made. The model then reads what was `heard` of its answer, never what

@@ -241,7 +241,7 @@ impl<H: Host> Runtime<H> {
             });
             let speaks = self.abilities.speaks;
             let answer = if self.abilities.progress || self.abilities.drafts || speaks {
-                speech.begin(written);
+                speech.begin(written, tries > 0);
                 let checks = speech::Checks {
                     guard,
                     earlier: continuation,
@@ -373,9 +373,10 @@ impl<H: Host> Runtime<H> {
             let sentences = speaks.then(|| crate::sentences::looped_at(text));
             sentences.flatten().or_else(|| looped_at(text))
         };
+        let length = response["choices"][0]["finish_reason"] == "length";
         if speaks
-            && response["choices"][0]["finish_reason"] == "length"
-            && let Some(words) = cut_reply(&response["choices"][0]["message"])
+            && (length || written)
+            && let Some(words) = part_of_reply(&response["choices"][0]["message"], written)
         {
             // An answer in a call goes on like any other.
             let message = &mut response["choices"][0]["message"];
@@ -755,6 +756,9 @@ impl<H: Host> Runtime<H> {
                 ui.settling(false);
                 execution?
             };
+            if name == "no_action" && self.abilities.speaks {
+                speech.stop(ui); // It did not end the request.
+            }
             let kind = given.kind(name);
             let defined = given.defined(name);
             let shows = name.starts_with("preview_") || defined.is_some();

@@ -54,15 +54,6 @@ pub fn sentence_end(text: &str, start: usize) -> Option<usize> {
     None
 }
 
-/// Whether `text` ends inside brackets or quotes that are not closed yet.
-fn open(text: &str) -> bool {
-    let count = |c: char| text.matches(c).count();
-    count('(') > count(')')
-        || count('[') > count(']')
-        || count('“') > count('”')
-        || count('"') % 2 == 1
-}
-
 /// Whether a dash after `text` may be a minus: a figure, a bracket or a lone letter before it.
 fn term(text: &str) -> bool {
     let text = text.trim_end().trim_end_matches(['*', '_', '`']);
@@ -78,7 +69,31 @@ fn term(text: &str) -> bool {
 /// with space after it, or a dash that sets off a clause. Not after a digit, in brackets or in
 /// quotes. A long first sentence is spoken from here, so the first words come sooner.
 pub fn first_clause_end(text: &str, start: usize) -> Option<usize> {
+    // Counted on the way, since a model may write for long without a mark that ends a clause.
+    let (mut length, mut trimmed, mut figure) = (0, 0, false);
+    let (mut round, mut square, mut curly, mut straight) = (0i32, 0i32, 0i32, false);
     text[start..].char_indices().find_map(|(at, mark)| {
+        let long = trimmed + 1 >= LEAST_CLAUSE;
+        let ends = long && !figure && round <= 0 && square <= 0 && curly <= 0 && !straight;
+        if length > 0 || !mark.is_whitespace() {
+            length += 1;
+        }
+        if !mark.is_whitespace() {
+            (trimmed, figure) = (length, mark.is_numeric());
+        }
+        match mark {
+            '(' => round += 1,
+            ')' => round -= 1,
+            '[' => square += 1,
+            ']' => square -= 1,
+            '“' => curly += 1,
+            '”' => curly -= 1,
+            '"' => straight = !straight,
+            _ => {}
+        }
+        if !ends || !matches!(mark, ',' | ';' | ':' | '—' | '–') {
+            return None;
+        }
         let at = start + at;
         let end = at + mark.len_utf8();
         let before = &text[start..at];
@@ -91,9 +106,7 @@ pub fn first_clause_end(text: &str, start: usize) -> Option<usize> {
             '–' => spaced && word && text[..at].ends_with(char::is_whitespace) && !term(before),
             _ => false,
         };
-        let long = before.trim().chars().count() + 1 >= LEAST_CLAUSE;
-        let figure = before.trim_end().ends_with(char::is_numeric);
-        (sets_off && long && !figure && !open(before)).then_some(end)
+        sets_off.then_some(end)
     })
 }
 

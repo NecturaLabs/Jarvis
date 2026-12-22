@@ -54,9 +54,13 @@ impl<H: Host> Runtime<H> {
             asked,
             recorded,
             speech,
+            guard,
             ..
         } = progress;
-        let said = speech.so_far();
+        // It comes back from a checkpoint too, and only words that could be said belong here.
+        let said = Some(speech.so_far())
+            .filter(|said| self.abilities.speaks && guard.speakable(said))
+            .unwrap_or_default();
         let mut work = messages.get(WORK_BEGINS..).unwrap_or_default();
         if recorded || !self.active() {
             return Ok(());
@@ -66,7 +70,7 @@ impl<H: Host> Runtime<H> {
             return Ok(());
         }
         // Nothing came of a request that failed at once, and its words may be what was too long.
-        if work.is_empty() && !stopped {
+        if work.is_empty() && !stopped && said.is_empty() {
             return Ok(());
         }
         // A call whose result never came would make the saved work invalid.
@@ -101,9 +105,14 @@ impl<H: Host> Runtime<H> {
             };
             ("stopped", reply)
         } else {
-            ("failed", "Failed before it finished.")
+            let reply = if said.is_empty() {
+                "Failed before it finished."
+            } else {
+                said
+            };
+            ("failed", reply)
         };
-        let spoken = stopped && !said.is_empty();
+        let spoken = !said.is_empty();
         let state = Turn {
             actions,
             spoken,

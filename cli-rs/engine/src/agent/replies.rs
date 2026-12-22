@@ -124,14 +124,14 @@ pub(super) fn guessed(text: &str, messages: &Value) -> bool {
     text.chars().count() <= MAX_READING && FIGURE.find_iter(text).any(|m| !written(m.as_str()))
 }
 
-/// The words of a lone `no_action` call that the length limit cut.
-pub(super) fn cut_reply(message: &Value) -> Option<String> {
+/// The words of a lone `no_action` call that the length limit cut, or that goes on with an answer.
+pub(super) fn part_of_reply(message: &Value, goes_on: bool) -> Option<String> {
     let calls = message["tool_calls"].as_array()?;
     let function = &calls.first()?["function"];
     let arguments = function["arguments"].as_str()?;
     if calls.len() > 1
         || function["name"] != "no_action"
-        || serde_json::from_str::<Value>(arguments).is_ok()
+        || !goes_on && serde_json::from_str::<Value>(arguments).is_ok()
     {
         return None;
     }

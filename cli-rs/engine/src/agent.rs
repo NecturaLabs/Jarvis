@@ -42,8 +42,8 @@ use dispatch::page_address;
 pub use receipts::display_outcome;
 use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
 use replies::{
-    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, Writing, cut_reply, explicit_answer, guessed,
-    joined, looped_at, measured_completion, picture_message, second_try, typed_call,
+    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, Writing, explicit_answer, guessed, joined,
+    looped_at, measured_completion, part_of_reply, picture_message, second_try, typed_call,
 };
 use speech::Speech;
 use state::Turn;

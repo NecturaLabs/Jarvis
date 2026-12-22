@@ -202,7 +202,8 @@ class Played:
         turn = self.agent.memory.turns[-1] if self.agent.memory.turns else None
         texts = [str(m.get("content")) for m in self.read]
         # A stopped request ends without words, with what it had done or with what was said of it.
-        stopped = self.stopped or not self.answer or self.answer.startswith(STOPPED_REPLY)
+        said = self.stopped and bool(self.said) and self.answer == " ".join(self.said)
+        stopped = said or not self.answer or self.answer.startswith(STOPPED_REPLY)
         got = {
             "ran": self.ran,
             "answer": self.answer,
