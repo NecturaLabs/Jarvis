@@ -281,14 +281,61 @@ fn a_page_has_our_script_and_style_alone() {
     }
 }
 
-/// The servers let only the scripts in this list run. Add a changed one there and keep the old, for the pages
-/// that are saved already.
+/// The scripts of pages that are saved already, ours included. A changed script gets a line of its own here and in
+/// `contracts/pages.json`; no line goes, or the pages made with it stop working.
+const SAVED: [&str; 1] = ["sha256-zKX5OxnC72zdnlDIxm3x5ogNDp2lPoXRyVYUOfHYhI8="];
+
 #[test]
-fn the_servers_let_the_script_run() {
+fn the_servers_let_our_scripts_run() {
     let pages: Value = serde_json::from_str(jarvis_contracts::PAGES).unwrap();
-    let hash = format!("sha256-{}", STANDARD.encode(Sha256::digest(SCRIPT)));
     let known = pages["document"]["scripts"].as_array().unwrap();
-    assert!(known.contains(&json!(hash)), "{hash} is not known");
+    let ours = format!("sha256-{}", STANDARD.encode(Sha256::digest(SCRIPT)));
+    assert!(SAVED.contains(&&*ours), "{ours} is new");
+    for script in SAVED {
+        assert!(known.contains(&json!(script)), "{script} is not known");
+    }
+}
+
+#[test]
+fn a_page_loads_nothing_and_its_links_open_apart() {
+    for sample in SAMPLES {
+        let page = page(serde_json::from_str(sample).unwrap()).unwrap();
+        let shown = page.replace(SCRIPT, "").replace(STYLE, "");
+        let shown = &shown[..shown.find("<!-- jarvis-report").unwrap()];
+        for tag in [
+            "<link",
+            "<iframe",
+            "<object",
+            "<embed",
+            "<base",
+            "<form",
+            "<img",
+            "<video",
+            "<audio",
+            "<source",
+            " src=",
+            " integrity=",
+            "@import",
+        ] {
+            assert!(!shown.contains(tag), "{tag}");
+        }
+        for link in shown.split("<a ").skip(1) {
+            let link = &link[..link.find('>').unwrap()];
+            assert!(
+                link.contains("href=\"#")
+                    || link.contains("target=\"_blank\"")
+                        && link.contains("rel=\"noopener noreferrer\""),
+                "{link}"
+            );
+        }
+    }
+    let linked = "[a](https://example.com/a) <link rel=x href=y> ![b](https://example.com/b.png) [c](mailto:a@example.com)";
+    let page = page(json!({"kind": "report", "title": "x", "sections": [
+        {"name": "A", "icon": "summary", "content": linked}
+    ]}))
+    .unwrap();
+    assert_eq!(page.matches("target=\"_blank\"").count(), 3);
+    assert!(!page.contains("<link"));
 }
 
 #[test]
