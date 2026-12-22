@@ -1327,6 +1327,7 @@ dependencies = [
  "getrandom 0.4.4",
  "jarvis-contracts",
  "jarvis-secrets",
+ "jiff 1.1.1",
  "num-bigint",
  "num-rational",
  "num-traits",

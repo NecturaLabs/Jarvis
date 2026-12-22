@@ -362,7 +362,7 @@
         "type": "function",
         "function": {
           "name": "list_files",
-          "description": "List local files and folders.",
+          "description": "List local files and folders, hidden ones too.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -378,6 +378,16 @@
               "path": {
                 "type": "string",
                 "maxLength": 4096
+              },
+              "pattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Only names like this, such as *.md"
+              },
+              "changed": {
+                "type": "boolean",
+                "description": "Also tell when each file changed"
               }
             },
             "additionalProperties": false
@@ -440,7 +450,7 @@
         "type": "function",
         "function": {
           "name": "search_files",
-          "description": "Search for a substring. Optional path limits results to a file or folder.",
+          "description": "Search files for text, or find files by name with glob alone. Optional path limits results to a file or folder.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -461,12 +471,38 @@
               "query": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 200
+                "maxLength": 300,
+                "description": "Text to find, in any case"
+              },
+              "glob": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Only files named like this, such as *.py or src/*.py"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "content",
+                  "files",
+                  "count"
+                ],
+                "description": "Matching lines (default), just the files, or matching lines per file"
+              },
+              "regex": {
+                "type": "boolean",
+                "description": "Read query as a regular expression"
+              },
+              "match_case": {
+                "type": "boolean"
+              },
+              "context": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3,
+                "description": "Lines to show around each match"
               }
             },
-            "required": [
-              "query"
-            ],
             "additionalProperties": false
           }
         }

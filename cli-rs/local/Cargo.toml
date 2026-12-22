@@ -9,6 +9,7 @@ publish = false
 jarvis-contracts = { path = "../contracts" }
 jarvis-secrets = { path = "../secrets" }
 getrandom = "0.4"
+jiff = "1.1.1"
 num-bigint = "0.4"
 num-rational = "0.4"
 num-traits = "0.2"

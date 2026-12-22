@@ -7,6 +7,7 @@ mod checks;
 #[cfg(target_os = "linux")]
 pub mod confined;
 mod files;
+mod find;
 mod instructions;
 #[cfg(target_os = "linux")]
 pub mod isolated;
@@ -239,6 +240,8 @@ pub struct Local {
     pub reach: confined::Reach,
     /// Another program decides on each command, by what the user asked for and the hosts it reaches.
     pub commands_checked: bool,
+    /// Where the user is, for the times that a listing tells.
+    pub zone: jiff::tz::TimeZone,
     timeout: Duration,
     budget: usize,
 }
@@ -272,6 +275,7 @@ impl Local {
             #[cfg(target_os = "linux")]
             reach: confined::Reach::default(),
             commands_checked: false,
+            zone: jiff::tz::TimeZone::system(),
             root,
             project,
             identity,

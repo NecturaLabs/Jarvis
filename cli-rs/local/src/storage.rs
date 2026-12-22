@@ -34,6 +34,7 @@ pub struct Info {
     pub modified: f64,
     pub dir: bool,
     pub regular: bool,
+    pub link: bool,
     pub single: bool,
 }
 
@@ -56,6 +57,7 @@ fn info(s: at::Stat) -> Info {
         modified: mtime as f64 / 1e9,
         dir: kind == at::FileType::Directory,
         regular: kind == at::FileType::RegularFile,
+        link: kind == at::FileType::Symlink,
         single: s.st_nlink == 1,
     }
 }
@@ -99,6 +101,7 @@ pub fn inspect(file: &File) -> io::Result<Info> {
         size: meta.len(),
         modified: stamp.as_secs_f64(),
         dir: meta.is_dir(),
+        link: false,
         regular: meta.is_file(),
         single: s.nNumberOfLinks == 1,
     })

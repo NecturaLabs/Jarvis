@@ -140,7 +140,7 @@ class Program:
         """A call of a tool, by the name this program has for it."""
         if self.name == "rust":
             name = NAMES.get(name, name)
-            if name == "search_files":
+            if name == "search_files" and "pattern" in args:
                 args["query"] = args.pop("pattern")
         return called(name, key, **args)
 
@@ -510,6 +510,28 @@ class _Videos(VideoHost):
         look = {"name": "frame at 0m08s", "data": base64.b64encode(file.getvalue()).decode()}
         text = "Video: 2:10 long. The harbour is full at noon."
         return {"id": call["id"], "text": text, "note": "Answer from it.", "looks": [look]}
+
+
+def test_files_are_found_by_name_and_counted_without_a_command(web: Program) -> None:
+    files = web.files()
+    for name, text in {"a.py": "tide\ntide\n", "b.txt": "tide\n", ".rules": "tide\n"}.items():
+        (files / name).write_text(text)
+    model = ListModel(
+        [
+            web.called("search_files", "c1", path=".", glob="*.py"),
+            web.called("search_files", "c2", path=".", pattern="t.de$", regex=True, mode="count"),
+            web.called("search_files", "c3", path=".", pattern="tide", glob="b*", context=1),
+            said("Two files."),
+        ],
+        scope={"label": "READ"},
+    )
+    told = web.ask(model, "Count the tides. Run no commands.")
+    assert told.outcomes == ["done"] * 3, _results(model)
+    named, counted, found = _results(model)
+    assert "a.py" in named
+    assert "b.txt" not in named
+    assert [row in counted for row in ("a.py: 2", "b.txt: 1", ".rules: 1")] == [True] * 3
+    assert "b.txt:1: tide" in found
 
 
 def test_a_video_is_watched_by_the_server_and_its_pictures_are_seen(web: Program) -> None:
