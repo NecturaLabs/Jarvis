@@ -239,6 +239,15 @@ impl Guard {
         }
     }
 
+    /// Whether these first sentences of an answer can stand, whatever follows them.
+    pub(crate) fn speakable(&self, words: &str) -> bool {
+        self.port.is_none() && self.check(words).is_ok()
+    }
+    /// Whether words tell of something done.
+    pub(crate) fn claims(&self, words: &str) -> bool {
+        claimed_deeds(words, self.worked) > 0
+    }
+
     /// A preview is replaceable. Wait for final review when a checked URL must lead the reply.
     pub fn preview(&self, draft: &str) -> Option<String> {
         if self.port.is_some() {
@@ -340,6 +349,18 @@ impl Guard {
         }
         Ok(())
     }
+}
+
+/// The words for the user in an answer that is still being written.
+pub(crate) fn growing(raw: &str) -> String {
+    visible(raw, true)
+}
+
+/// An answer without the labels of its sources.
+pub(crate) fn unlabelled(words: &str) -> String {
+    pattern!(r"[ \t]*\[S\d+\](?:[ \t,]*\[S\d+\])*")
+        .replace_all(words, "")
+        .into_owned()
 }
 
 /// `[S1]` means nothing to a reader, so each label becomes a link to its page or the file's path.

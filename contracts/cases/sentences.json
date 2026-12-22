@@ -205,5 +205,47 @@
       "text": "Numbers in the long clause ending 45, then words, more",
       "first": "Numbers in the long clause ending 45, then words,"
     }
+  ],
+  "loops": [
+    {
+      "text": "Row the boat. Row the boat. Row the boat. Row the boat. ",
+      "kept": null
+    },
+    {
+      "text": "Row the boat. Row the boat. Row the boat. Row the boat. Row the boat. ",
+      "kept": "Row the boat. Row the boat. Row the boat. Row the boat."
+    },
+    {
+      "text": "Row the boat. Row the boat. Row the boat. Row the boat. Row the boat. Row the",
+      "kept": "Row the boat. Row the boat. Row the boat. Row the boat."
+    },
+    {
+      "text": "Row the boat. Row the boat. Row the boat. Row the boat. Row the boat. Then home.",
+      "kept": null
+    },
+    {
+      "text": "Ha. Ha. Ha. Ha. Ha. Ha. Ha. Ha. Ha. ",
+      "kept": null
+    },
+    {
+      "text": "One more time! Ha! One more time! Ha! One more time! Ha! One more time! Ha! One more time! Ha! ",
+      "kept": "One more time! Ha! One more time! Ha! One more time! Ha! One more time! Ha!"
+    },
+    {
+      "text": "Well. Up we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\n",
+      "kept": "Well. Up we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go.\nUp we go.\nDown we go."
+    },
+    {
+      "text": "Row the boat. ROW the  boat. Row the boat. ROW the  boat. Row the boat. ROW the  boat. ",
+      "kept": "Row the boat. ROW the  boat. Row the boat. ROW the  boat."
+    },
+    {
+      "text": "",
+      "kept": null
+    },
+    {
+      "text": "One. Two. Three. Four. Five.",
+      "kept": null
+    }
   ]
 }

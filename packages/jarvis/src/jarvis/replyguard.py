@@ -8,8 +8,8 @@ last sentence that only offers more help or hopes it helped. It never touches th
 reply or a sentence that carries a fact (a figure, a name in quotes), and a reply that would be
 left empty is kept as it was. What it drops is audited (`reply_trimmed`).
 
-Its lists are of what Jarvis says, never of what the owner says: the model still decides what
-every request means (AGENTS.md, product rules).
+Its lists, in `contracts/replies.json`, are of what Jarvis says, never of what the owner says:
+the model still decides what every request means (AGENTS.md, product rules).
 
 `lead_trimmed` is safe on a reply still being written: once it drops an interjection from the
 start of some text, it drops the same one from every longer text that starts the same way, so
@@ -21,7 +21,9 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
+
+from .contract import REPLIES
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,29 +38,7 @@ OPENER_BIAS = -10.0
 _SPACE = "\u0120"  # how a byte-level tokenizer writes the space before a word ("Ġ")
 
 # One word or two of eagerness, said before the answer: "Sure!", "Of course,", "Great question."
-_LEAD_WORDS = (
-    "sure thing",
-    "sure",
-    "certainly",
-    "absolutely",
-    "of course",
-    "definitely",
-    "great question",
-    "good question",
-    "excellent question",
-    "interesting question",
-    "great",
-    "perfect",
-    "excellent",
-    "awesome",
-    "alright",
-    "all right",
-    "okay",
-    "ok",
-    "got it",
-    "no problem",
-    "happy to help",
-)
+_LEAD_WORDS: Final[tuple[str, ...]] = tuple(REPLIES["openers"])
 _LEAD_BEFORE = r"\A\s*(?:(?:oh|ah|well),?\s+)?"  # what may come before one: "Oh, sure!"
 _LEAD = re.compile(
     _LEAD_BEFORE
@@ -69,42 +49,10 @@ _LEAD = re.compile(
     re.IGNORECASE,
 )
 # A last sentence that only offers more or hopes it helped: "Let me know if you need anything
-# else.", "Hope that helps!", "Is there anything else?". Judged on the whole sentence.
-# What an offer offers: more help in general, never a named thing ("anything else", "any other
-# questions", "more help").
-_MORE = (
-    r"(?:anything(?:\s+else)?|something\s+else|more(?:\s+help)?|"
-    r"(?:any\s+)?(?:more\s+|other\s+|further\s+)?(?:questions|help))"
-)
-# "you need anything else", "there's anything else I can help with".
-_NEED = (
-    rf"(?:you\s+(?:need|want|have|'d\s+like)\s+{_MORE}|"
-    r"there(?:'s|\s+is)\s+anything\s+else(?:\s+i\s+can\s+(?:do|help\s+with)(?:\s+for\s+you)?)?)"
-)
-# A last sentence that only offers more or hopes it helped: "Let me know if you need anything
-# else.", "Hope that helps!", "Is there anything else?". Judged on the whole sentence, and each
-# form ends in a closed set of words: a sentence that goes on to name something is an answer.
-_OFFER = re.compile(
-    r"\A(?:"
-    rf"(?:just\s+)?let\s+me\s+know\s+if\s+{_NEED}|"
-    r"(?:i\s+)?hope\s+(?:this|that|it)\s+helps(?:\s+(?:you|a\s+bit|a\s+little))?|"
-    r"feel\s+free\s+to\s+(?:ask|reach\s+out|let\s+me\s+know)"
-    rf"(?:\s+(?:if\s+{_NEED}|any\s*time|again|me\s+anything))?|"
-    r"(?:is\s+there\s+)?anything\s+else"
-    r"(?:\s+(?:i\s+can\s+(?:do|help\s+with)(?:\s+for\s+you)?|you\s+(?:need|want|'d\s+like)|"
-    r"for\s+you))?|"
-    r"(?:if\s+)?(?:you\s+)?need\s+anything\s+else,?(?:\s+(?:just\s+)?(?:let\s+me\s+know|ask))?|"
-    # an offer to try again: "If you meant something else, tell me and I'll look again."
-    r"if\s+(?:you\s+meant\s+something\s+else|that(?:'s|\s+is)\s+not\s+(?:it|the\s+one|what\s+you\s+"
-    r"meant)|that\s+isn't\s+(?:it|the\s+one|what\s+you\s+meant)),?\s+(?:just\s+)?"
-    r"(?:tell\s+me|let\s+me\s+know|say\s+so)(?:\s+and\s+i'?ll\s+(?:look|check|search|try)"
-    r"(?:\s+again)?)?|"
-    r"(?:i'?m\s+)?(?:always\s+)?happy\s+to\s+help"
-    r"(?:\s+(?:with\s+anything\s+else|any\s*time|further|more))?|"
-    r"enjoy\b[^.!?]{0,20}"
-    r")[.!?]*\Z",
-    re.IGNORECASE | re.DOTALL,
-)
+# else.", "Hope that helps!", "Is there anything else?". Judged on the whole sentence. It offers
+# help in general, never a named thing ("anything else", "any other questions", "more help"), and
+# each form ends in a closed set of words: a sentence that goes on to name something is an answer.
+_OFFER = re.compile(rf"\A(?:{REPLIES['offer']})[.!?]*\Z", re.IGNORECASE | re.DOTALL)
 # The start of a reply that may still become one of `_LEAD`'s interjections as it is written.
 _LEAD_OPEN = re.compile(_LEAD.pattern.removesuffix(r"\s+(?=\S)") + r"\s*\Z", re.IGNORECASE)
 # A sentence, clause or line ended: the stream may speak.

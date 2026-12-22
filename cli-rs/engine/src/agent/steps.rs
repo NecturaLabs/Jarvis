@@ -54,6 +54,16 @@ impl<H: Host> Runtime<H> {
         schemas
     }
 
+    /// The model's answer as it is checked. Said aloud, it goes without a stock opener or offer.
+    fn worded(&self, answer: &str) -> String {
+        let answer = clean(answer);
+        if self.abilities.speaks {
+            crate::openers::trimmed(&claims::spoken(&answer))
+        } else {
+            answer
+        }
+    }
+
     /// Take in what the user added since the request began.
     fn steer(&mut self, progress: &mut Progress, words: Vec<String>) {
         for steer in &words {
@@ -71,6 +81,7 @@ impl<H: Host> Runtime<H> {
             }
             progress.continuation.clear();
             progress.continuations = 0;
+            progress.speech.steered();
             self.host.user_words(&steer);
             progress.intent_words.push_str(&format!("\n{steer}"));
             progress.steers.push(steer.clone());
@@ -145,6 +156,7 @@ impl<H: Host> Runtime<H> {
             cuts,
             rejected,
             guard,
+            speech,
             ..
         } = &mut *progress;
         let schemas = self.offered(state);
@@ -178,8 +190,17 @@ impl<H: Host> Runtime<H> {
         state.visible_guides(&body["messages"]);
         let request_timeout = self.host.settings().request_timeout;
         *asked = true;
+        let offers = |names: &[&str]| {
+            let mut offered = schemas.iter().map(|s| s["function"]["name"].as_str());
+            offered.any(|name| name.is_some_and(|name| names.contains(&name)))
+        };
+        let may_guess = !state.guess_asked
+            && !last_step
+            && !written
+            && state.seen.is_empty()
+            && offers(&["time_now", "weather", "web_search"]);
         let mut tries = 0;
-        let response = loop {
+        let mut response = loop {
             if ended {
                 break replies::nothing_more();
             }
@@ -187,18 +208,29 @@ impl<H: Host> Runtime<H> {
                 end.saturating_duration_since(self.host.instant())
                     .min(request_timeout)
             });
-            let answer = if self.abilities.progress || self.abilities.drafts {
-                let mut draft = Draft::new(guard, continuation);
+            let speaks = self.abilities.speaks;
+            let answer = if self.abilities.progress || self.abilities.drafts || speaks {
+                speech.begin(written);
+                let checks = speech::Checks {
+                    guard,
+                    earlier: continuation,
+                    guesses: may_guess.then_some(&body["messages"]),
+                    replies: offers(&["no_action"]),
+                };
+                let mut writing = Writing {
+                    draft: Draft::new(guard, continuation),
+                    speech: speaks.then_some((&mut *speech, checks)),
+                };
                 let answer = measured_completion(
                     &self.host,
                     body.clone(),
                     cancel,
                     timeout,
                     &self.abilities,
-                    &mut draft,
+                    &mut writing,
                     ui,
                 );
-                self.drafted |= draft.shown();
+                self.drafted |= writing.draft.shown();
                 answer.map(|(response, rate)| {
                     self.estimated_tps = rate;
                     response
@@ -298,6 +330,20 @@ impl<H: Host> Runtime<H> {
                 ui.emit(json!({"type":"context","used":used,"window":self.context}));
             }
         }
+        let speaks = self.abilities.speaks;
+        let looped = |text: &str| {
+            let sentences = speaks.then(|| crate::sentences::looped_at(text));
+            sentences.flatten().or_else(|| looped_at(text))
+        };
+        if speaks
+            && response["choices"][0]["finish_reason"] == "length"
+            && let Some(words) = cut_reply(&response["choices"][0]["message"])
+        {
+            // An answer in a call goes on like any other.
+            let message = &mut response["choices"][0]["message"];
+            message["content"] = json!(words);
+            message["tool_calls"] = Value::Null;
+        }
         let choice = &response["choices"][0];
         let cut = choice["finish_reason"] == "length";
         let acted = has_calls(&choice["message"]);
@@ -309,7 +355,7 @@ impl<H: Host> Runtime<H> {
                 .filter(|s| !s.trim().is_empty())
         {
             let so_far = joined(continuation, part);
-            if looped_at(&so_far).is_none() {
+            if looped(&so_far).is_none() {
                 *continuation = so_far;
                 *continuations += 1;
                 // Going on takes no step that the work needs.
@@ -350,7 +396,7 @@ impl<H: Host> Runtime<H> {
         let mut text = joined(&std::mem::take(continuation), part);
         *continuations = 0;
         if cut && !text.trim().is_empty() {
-            if let Some(at) = looped_at(&text) {
+            if let Some(at) = looped(&text) {
                 text.truncate(at);
             }
             text.truncate(text.trim_end().len());
@@ -363,22 +409,20 @@ impl<H: Host> Runtime<H> {
         {
             ui.emit(json!({"type":"thinking","text":redacted(thought)}));
         }
-        let tools = msg["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
+        let mut tools = msg["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
+        if speaks
+            && let [first, copies @ ..] = tools
+            && first["function"]["name"] == "no_action"
+            && copies.iter().all(|c| c["function"] == first["function"])
+        {
+            tools = &tools[..1]; // The same answer again is no other one.
+        } else if speaks && !tools.is_empty() {
+            speech.stop(ui);
+        }
         if tools.is_empty() {
             // Told that it made a figure up, the model insists it looked. So the draft goes,
             // and the same step runs again with a tool call required.
-            if !state.guess_asked
-                && !last_step
-                && !written
-                && state.seen.is_empty()
-                && schemas.iter().any(|s| {
-                    matches!(
-                        s["function"]["name"].as_str(),
-                        Some("time_now" | "weather" | "web_search")
-                    )
-                })
-                && guessed(&text, &body["messages"])
-            {
+            if may_guess && guessed(&text, &body["messages"]) {
                 state.guess_asked = true;
                 state.must_look = true;
                 return Ok(None);
@@ -417,7 +461,7 @@ impl<H: Host> Runtime<H> {
             if self.abilities.progress {
                 ui.emit(json!({"type":"progress","phase":"checking"}));
             }
-            let draft = clean(&text);
+            let draft = self.worded(&text);
             if let Some(at) = rejected.take() {
                 messages.truncate(at);
             }
@@ -538,6 +582,7 @@ impl<H: Host> Runtime<H> {
                 rejected,
                 guard,
                 running,
+                speech,
                 ..
             } = &mut *progress;
             // A terminal stop cancels the rest of this batch. Each call still gets a receipt.
@@ -632,9 +677,13 @@ impl<H: Host> Runtime<H> {
                 if let Some(reply) = explicit_answer(&args, tools.len()) {
                     self.check_limits(state, intent_words, last_step, cancel, ui);
                     if state.carry_on(reply, Some(uid), last_step, messages) {
+                        if self.abilities.speaks {
+                            speech.stop(ui);
+                        }
                         return Ok(None);
                     }
-                    match guard.review(&clean(reply)) {
+                    let draft = self.worded(reply);
+                    match guard.review(&draft) {
                         Ok(answer) => {
                             return self
                                 .finish(
@@ -650,14 +699,14 @@ impl<H: Host> Runtime<H> {
                             *corrections += 1;
                             messages.pop();
                             *rejected = Some(messages.len());
-                            messages.extend(second_try(&clean(reply), &correction));
+                            messages.extend(second_try(&draft, &correction));
                             return Ok(None);
                         }
                         Err(_) => {
                             return self
                                 .finish(
                                     request,
-                                    &guard.caveat(&clean(reply)),
+                                    &guard.caveat(&draft),
                                     &messages[begin..messages.len() - 1],
                                     state,
                                     recorded,
@@ -974,7 +1023,7 @@ impl<H: Host> Runtime<H> {
                     let receipt = self.recorded(name, &args, &refused, Duration::ZERO)?;
                     self.receipts.push(public_receipt(&receipt));
                 } else if let Some(reply) = explicit_answer(&args, calls.len()) {
-                    let reply = clean(reply);
+                    let reply = self.worded(reply);
                     words = guard
                         .review(&reply)
                         .unwrap_or_else(|_| guard.caveat(&reply));

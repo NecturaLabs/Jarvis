@@ -264,7 +264,13 @@ impl Conversation {
             // Jarvis's own words on how it ended stay outside the data the turn may have read.
             match t["unfinished"].as_str() {
                 Some("stopped") => {
-                    reply = "(The user stopped this request before it finished.)".into()
+                    let stopped = "(The user stopped this request before it finished.)";
+                    // Of an answer said aloud, the start was heard.
+                    reply = if t["spoken"] == true {
+                        format!("{reply} {stopped}")
+                    } else {
+                        stopped.into()
+                    }
                 }
                 Some(_) => reply = "(This request failed before it finished.)".into(),
                 None => {}

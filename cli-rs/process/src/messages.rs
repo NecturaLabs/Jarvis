@@ -147,6 +147,9 @@ pub struct Resume {
     /// The text of every `steer` sent to this request, in order.
     #[serde(default)]
     pub steers: Vec<String>,
+    /// The text of every `say` since the checkpoint and the last `hush`, in order.
+    #[serde(default)]
+    pub said: Vec<String>,
 }
 
 #[derive(Deserialize)]

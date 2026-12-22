@@ -2,7 +2,7 @@
 use super::{Other, tools};
 use serde_json::{Value, json};
 
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 6] = [
     (
         "allowance",
         include_str!("../../../../contracts/cases/agent/allowance.json"),
@@ -22,6 +22,10 @@ const FILES: [(&str, &str); 5] = [
     (
         "steering",
         include_str!("../../../../contracts/cases/agent/steering.json"),
+    ),
+    (
+        "speech",
+        include_str!("../../../../contracts/cases/agent/speech.json"),
     ),
 ];
 
@@ -44,6 +48,7 @@ fn offer(name: &str) -> Value {
 /// One reply of the scripted model, as the model server would send it.
 fn response(reply: &Value) -> Value {
     let calls = match reply {
+        Value::Object(fields) if fields.contains_key("cut") => vec![],
         Value::Object(fields) if fields.contains_key("call") => vec![reply.clone()],
         Value::Object(fields) => fields
             .get("calls")
@@ -52,7 +57,7 @@ fn response(reply: &Value) -> Value {
             .unwrap_or_default(),
         _ => vec![],
     };
-    let calls: Vec<_> = calls
+    let mut calls: Vec<_> = calls
         .iter()
         .enumerate()
         .map(|(n, call)| {
@@ -60,7 +65,16 @@ fn response(reply: &Value) -> Value {
                 "name":call["call"],"arguments":call["args"].to_string()}})
         })
         .collect();
-    let text = reply.as_str().or(reply["cut"].as_str()).unwrap_or_default();
+    let text = reply.as_str().or(reply["cut"].as_str());
+    let mut text = text.or(reply["text"].as_str()).unwrap_or_default();
+    if let Some(name) = reply["call"].as_str().filter(|_| reply["cut"].is_string()) {
+        // The arguments end where the limit was.
+        let args = json!({"reply":text}).to_string();
+        let args = args.strip_suffix("\"}").unwrap();
+        calls =
+            vec![json!({"id":"c0","type":"function","function":{"name":name,"arguments":args}})];
+        text = "";
+    }
     let mut message = json!({"role":"assistant","content":text});
     let mut reason = if reply["cut"].is_string() {
         "length"
@@ -69,9 +83,43 @@ fn response(reply: &Value) -> Value {
     };
     if !calls.is_empty() {
         message["tool_calls"] = json!(calls);
-        reason = "tool_calls";
+        reason = if reason == "length" {
+            reason
+        } else {
+            "tool_calls"
+        };
     }
     json!({"choices":[{"finish_reason":reason,"message":message}]})
+}
+
+/// A text in the parts a model could write it in: words with the space before them.
+fn parts(text: &str) -> Vec<&str> {
+    let mut parts = vec![];
+    let mut from = 0;
+    for (at, c) in text.char_indices() {
+        if c.is_whitespace() && !text[from..at].trim().is_empty() {
+            parts.push(&text[from..at]);
+            from = at;
+        }
+    }
+    parts.push(&text[from..]);
+    parts
+}
+
+/// The parts of a reply before it is whole.
+fn deltas(message: &Value) -> Vec<Value> {
+    let words = parts(message["content"].as_str().unwrap());
+    let mut out: Vec<_> = words.iter().map(|part| json!({"content":part})).collect();
+    let calls = message["tool_calls"].as_array().into_iter().flatten();
+    for (index, call) in calls.enumerate() {
+        let function = &call["function"];
+        let begin = json!({"name":function["name"],"arguments":""});
+        out.push(json!({"tool_calls":[{"index":index,"id":call["id"],"function":begin}]}));
+        for part in parts(function["arguments"].as_str().unwrap()) {
+            out.push(json!({"tool_calls":[{"index":index,"function":{"arguments":part}}]}));
+        }
+    }
+    out
 }
 
 /// What came of a case, with the names its `expect` uses.
@@ -83,17 +131,43 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
     if case["limits"].is_object() {
         fields["limits"] = case["limits"].clone();
     }
+    let speaks = case["speaks"] == true;
+    if speaks {
+        fields["abilities"] = json!({"channel":"voice","outside":"web","speaks":true});
+    }
     other.start(request, words, fields);
     let mut replies = case["model"].as_array().unwrap().iter();
     let mut results = case["results"].as_array().unwrap().iter();
     let (mut ran, mut read) = (vec![], json!([]));
+    let (mut said, mut hushed) = (vec![], false);
     loop {
-        let line = other.read();
+        let line = other.find(|line| !matches!(line["type"].as_str(), Some("alive" | "audit")));
         match line["type"].as_str().unwrap() {
+            "event" => match line["event"]["type"].as_str().unwrap() {
+                "say" => said.push(line["event"]["text"].clone()),
+                "hush" => hushed = true,
+                _ => {}
+            },
             "model_call" => {
                 read = line["body"]["messages"].clone();
                 let end = json!("Out of replies.");
-                let reply = response(replies.next().unwrap_or(&end));
+                let next = replies.next().unwrap_or(&end);
+                if let Some(words) = next["stopped"].as_str() {
+                    for part in parts(words) {
+                        let part = json!({"delta":{"content":part}});
+                        other.answer(&line, "model_delta", part);
+                    }
+                    let say = other.find(|line| line["event"]["type"] == "say");
+                    said.push(say["event"]["text"].clone());
+                    other.say(json!({"type":"stop","request":request}));
+                    continue;
+                }
+                let reply = response(next);
+                if speaks {
+                    for part in deltas(&reply["choices"][0]["message"]) {
+                        other.answer(&line, "model_delta", json!({"delta":part}));
+                    }
+                }
                 other.answer(&line, "model_result", json!({"response":reply}));
             }
             "approve" => {
@@ -128,7 +202,8 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
                 let refused: Vec<_> = refused.map(|row| row["reason"].clone()).collect();
                 return json!({"ran":ran,"refused":refused,"answer":line["reply"],
                     "outcome":line["outcome"],"outside":line["turn"]["outside"] == "web",
-                    "kept":line["turn"]["request"],"read":read});
+                    "kept":line["turn"]["request"],"reply":line["turn"]["reply"],
+                    "said":said,"hushed":hushed,"read":read});
             }
             "steered" | "cancel" => {}
             other => panic!("{other} was not expected"),

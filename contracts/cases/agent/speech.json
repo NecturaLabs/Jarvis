@@ -1,0 +1,626 @@
+[
+  {
+    "name": "an answer is said sentence by sentence",
+    "request": "What time is it there?",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "It is five. The tide turns at nine. Take a coat."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "It is five.",
+        "The tide turns at nine.",
+        "Take a coat."
+      ],
+      "answer": "It is five. The tide turns at nine. Take a coat.",
+      "hushed": false
+    },
+    "speaks": true
+  },
+  {
+    "name": "a long first sentence is said from its first clause",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "Down by the old stone harbour, the boats lie on their sides until the water comes back. Then they float."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "Down by the old stone harbour,",
+        "the boats lie on their sides until the water comes back.",
+        "Then they float."
+      ],
+      "hushed": false
+    },
+    "speaks": true
+  },
+  {
+    "name": "a stock opener and a stock offer are neither said nor kept",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "Sure! The tide turns at nine. Let me know if you need anything else."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "The tide turns at nine."
+      ],
+      "answer": "The tide turns at nine.",
+      "reply": "The tide turns at nine."
+    },
+    "speaks": true
+  },
+  {
+    "name": "an offer that is not the end is said with the rest",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "It turns at nine. Hope that helps! The next one is at ten."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "It turns at nine.",
+        "Hope that helps! The next one is at ten."
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "a deed that never happened is not said, and what was said is not said again",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "The note is ready. I sent it to the harbour.",
+      "The note is ready. Nothing was sent."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "said": [
+        "The note is ready.",
+        "Nothing was sent."
+      ],
+      "answer": "The note is ready. Nothing was sent.",
+      "reply": "The note is ready. Nothing was sent.",
+      "hushed": false
+    },
+    "speaks": true,
+    "python": {
+      "expect": {
+        "said": [
+          "The note is ready.",
+          "The note is ready.",
+          "Nothing was sent."
+        ]
+      },
+      "why": "The engine wins: what the user heard is not said again."
+    }
+  },
+  {
+    "name": "an answer that changes after a check is said from where it changes",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "The note is ready. I sent it to the harbour.",
+      "The note is not sent yet. Shall it go?"
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "said": [
+        "The note is ready.",
+        "The note is not sent yet.",
+        "Shall it go?"
+      ],
+      "reply": "The note is not sent yet. Shall it go?"
+    },
+    "speaks": true
+  },
+  {
+    "name": "a deed that was done is said at once",
+    "request": "Send it",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      "I sent it. It went to the harbour."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "said": [
+        "I sent it.",
+        "It went to the harbour."
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "after an action failed, no deed is said before the whole answer is checked",
+    "request": "Send both",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "b"
+        }
+      },
+      "The line is bad. I sent both.",
+      "The line is bad. Only the first one went out."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      },
+      {
+        "text": "No line.",
+        "ok": false,
+        "started": true
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send",
+        "send"
+      ],
+      "said": [
+        "The line is bad.",
+        "Only the first one went out."
+      ]
+    },
+    "speaks": true,
+    "python": {
+      "expect": {
+        "said": [
+          "The line is bad.",
+          "I sent both."
+        ]
+      },
+      "why": "The engine wins: an action that began and failed is not done."
+    }
+  },
+  {
+    "name": "words before a call are heard to their end",
+    "request": "When is high tide?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "text": "Let me look that up. The guide",
+        "calls": [
+          {
+            "call": "look_up",
+            "args": {
+              "target": "tide"
+            }
+          }
+        ]
+      },
+      "High at nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "said": [
+        "Let me look that up.",
+        "High at nine."
+      ],
+      "hushed": false,
+      "answer": "High at nine."
+    },
+    "speaks": true
+  },
+  {
+    "name": "an answer that repeats what was said before the call goes on after it",
+    "request": "When is high tide?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "text": "Let me look that up. The guide",
+        "calls": [
+          {
+            "call": "look_up",
+            "args": {
+              "target": "tide"
+            }
+          }
+        ]
+      },
+      "Let me look that up. High at nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "said": [
+        "Let me look that up.",
+        "High at nine."
+      ],
+      "answer": "Let me look that up. High at nine."
+    },
+    "speaks": true,
+    "python": {
+      "expect": {
+        "said": [
+          "Let me look that up.",
+          "Let me look that up.",
+          "High at nine."
+        ]
+      },
+      "why": "The engine wins: what the user heard is not said again."
+    }
+  },
+  {
+    "name": "a deed told before its own call is hushed",
+    "request": "Send both",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "text": "I sent it to the harbour. Now",
+        "calls": [
+          {
+            "call": "send",
+            "args": {
+              "target": "b"
+            }
+          }
+        ]
+      },
+      "I sent both."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      },
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send",
+        "send"
+      ],
+      "said": [
+        "I sent it to the harbour.",
+        "I sent both."
+      ],
+      "hushed": true
+    },
+    "speaks": true
+  },
+  {
+    "name": "a reply call is said while it is written",
+    "request": "How are you?",
+    "tools": [
+      "no_action"
+    ],
+    "model": [
+      {
+        "call": "no_action",
+        "args": {
+          "reply": "Fine, thanks. \"Quiet\" today, 5° and calm… And you?"
+        }
+      }
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "said": [
+        "Fine, thanks.",
+        "\"Quiet\" today, 5° and calm… And you?"
+      ],
+      "hushed": false
+    },
+    "speaks": true
+  },
+  {
+    "name": "a reply call with another call beside it was no answer",
+    "request": "Send it",
+    "tools": [
+      "no_action",
+      "send"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "no_action",
+            "args": {
+              "reply": "It goes out now. One moment."
+            }
+          },
+          {
+            "call": "send",
+            "args": {
+              "target": "a"
+            }
+          }
+        ]
+      },
+      "I sent it."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "said": [
+        "It goes out now.",
+        "I sent it."
+      ],
+      "hushed": true
+    },
+    "speaks": true
+  },
+  {
+    "name": "a reply call after another call is not said before the answer is whole",
+    "request": "Send it",
+    "tools": [
+      "no_action",
+      "send"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "send",
+            "args": {
+              "target": "a"
+            }
+          },
+          {
+            "call": "no_action",
+            "args": {
+              "reply": "It goes out now. One moment."
+            }
+          }
+        ]
+      },
+      "I sent it."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "said": [
+        "I sent it."
+      ],
+      "hushed": false
+    },
+    "speaks": true
+  },
+  {
+    "name": "the same reply call twice is one answer",
+    "request": "How are you?",
+    "tools": [
+      "no_action"
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "call": "no_action",
+            "args": {
+              "reply": "Fine, thanks. And you?"
+            }
+          },
+          {
+            "call": "no_action",
+            "args": {
+              "reply": "Fine, thanks. And you?"
+            }
+          }
+        ]
+      }
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "said": [
+        "Fine, thanks.",
+        "And you?"
+      ],
+      "answer": "Fine, thanks. And you?",
+      "hushed": false
+    },
+    "speaks": true
+  },
+  {
+    "name": "speech goes on where a cut answer ended",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "cut": "It turns at nine. The wind"
+      },
+      " drops at ten. Then it rains."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "It turns at nine.",
+        "The wind drops at ten.",
+        "Then it rains."
+      ],
+      "answer": "It turns at nine. The wind drops at ten. Then it rains."
+    },
+    "speaks": true
+  },
+  {
+    "name": "a cut reply call goes on as well",
+    "request": "Tell me",
+    "tools": [
+      "no_action"
+    ],
+    "model": [
+      {
+        "cut": "It turns at nine. The wind",
+        "call": "no_action"
+      },
+      " drops at ten. Then it rains."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "It turns at nine.",
+        "The wind drops at ten.",
+        "Then it rains."
+      ],
+      "answer": "It turns at nine. The wind drops at ten. Then it rains."
+    },
+    "speaks": true
+  },
+  {
+    "name": "a stopped request keeps what was said of it",
+    "request": "Tell me",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "stopped": "It turns at nine. The wind drops at"
+      }
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "It turns at nine."
+      ],
+      "outcome": "stopped",
+      "reply": "It turns at nine.",
+      "hushed": false
+    },
+    "speaks": true
+  },
+  {
+    "name": "a refrain waits until new words follow it",
+    "request": "Sing",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "Row the boat. Row the boat. Row the boat. Row the boat. Row the boat. Row the boat. Then home. Good night."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "Row the boat.",
+        "Row the boat.",
+        "Row the boat.",
+        "Row the boat.",
+        "Row the boat.",
+        "Row the boat.",
+        "Then home.",
+        "Good night."
+      ]
+    },
+    "speaks": true
+  },
+  {
+    "name": "a call written as text is never said",
+    "request": "When is high tide?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      "High at nine. <tool_call>{\"name\": \"look_up\"}</tool_call>"
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "High at nine."
+      ],
+      "answer": "High at nine."
+    },
+    "speaks": true
+  },
+  {
+    "name": "a copied mark of the history is never said",
+    "request": "When is high tide?",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "[actions taken: send] High at nine. Low at three."
+    ],
+    "results": [],
+    "expect": {
+      "said": [
+        "High at nine.",
+        "Low at three."
+      ]
+    },
+    "speaks": true
+  }
+]

@@ -93,6 +93,9 @@
           "waiting": "call_1",
           "steers": [
             "In blue"
+          ],
+          "said": [
+            "It is five."
           ]
         }
       }

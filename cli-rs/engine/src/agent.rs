@@ -11,6 +11,7 @@ mod record;
 mod reminders;
 mod replies;
 mod shown;
+mod speech;
 mod state;
 mod steps;
 mod summary;
@@ -41,9 +42,10 @@ use dispatch::page_address;
 pub use receipts::display_outcome;
 use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
 use replies::{
-    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, explicit_answer, guessed, joined, looped_at,
-    measured_completion, picture_message, second_try, typed_call,
+    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, Writing, cut_reply, explicit_answer, guessed,
+    joined, looped_at, measured_completion, picture_message, second_try, typed_call,
 };
+use speech::Speech;
 use state::Turn;
 use steps::Limits;
 use summary::{cut, has_calls};
@@ -99,6 +101,8 @@ struct Progress {
     /// Where a rejected answer and its correction begin, until a call or an answer follows.
     rejected: Option<usize>,
     guard: claims::Guard,
+    #[serde(default)]
+    speech: Speech,
     /// The action in progress. Its result is unknown if the process ends now.
     running: Option<String>,
 }
@@ -131,6 +135,8 @@ pub struct Runtime<H> {
     started: Instant,
     /// Part of an answer is on the screen.
     drafted: bool,
+    /// The final answer before its sources were named.
+    answered: String,
     /// Words that the last process was sent and its checkpoint does not hold.
     late: Vec<String>,
     /// How long the request ran before a restart.
@@ -159,6 +165,7 @@ impl<H: Host> Runtime<H> {
             started: Instant::now(),
             before: Duration::ZERO,
             drafted: false,
+            answered: String::new(),
             late: vec![],
         }
     }
@@ -393,6 +400,9 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         let result = self.generate(&mut progress, begin, cancel, ui);
+        if self.abilities.speaks && result.is_ok() && !cancel.load(Ordering::Acquire) {
+            progress.speech.finish(&self.answered, ui);
+        }
         self.proof = progress.proof();
         if result.is_err()
             && let Err(error) = self.keep_unfinished(progress, cancel.load(Ordering::Acquire), ui)
@@ -544,3 +554,5 @@ mod plan_tests;
 mod refusal_tests;
 #[cfg(test)]
 mod replies_tests;
+#[cfg(test)]
+mod speech_tests;

@@ -89,6 +89,10 @@ tools run here, where the local tools ask. A no to a command there ends commands
 The engine checks what it receives as well. For example, it drops `tool_outcome`, `model_text` and `own_words`
 from results, as only its own tools may set them.
 
+**Speech.** With `speaks` on, the engine decides which words of an answer are said and when, since it checks their
+claims. The other side has the speakers. It only plays the sentences in order and drops what waits on a `hush`. The voice's own
+lines, such as those while the model loads, stay there.
+
 **Restarts.** With `checkpoints` on, the engine sends its state at each step and around each action, and an action
 waits until the other side has stored it. After a restart another process goes on from there, in the same mode and
 with everything that was refused. An action that was running is reported to the model as unknown and is not

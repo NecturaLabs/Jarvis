@@ -97,6 +97,55 @@ pub fn first_clause_end(text: &str, start: usize) -> Option<usize> {
     })
 }
 
+/// Copies kept of a sentence or group that an answer ended in, the sentences in the longest group
+/// that counts, and its least characters: "Ha." and "No." may come back on purpose.
+const COPIES: usize = 4;
+const GROUP: usize = 12;
+const LEAST_GROUP: usize = 8;
+
+/// Where an answer that ends in more than four copies in a row of a sentence, or of a group of
+/// them, begins the first copy too many. The last copy may be cut in the middle. A song's refrain
+/// counts only while nothing new follows it, so ask this of an answer that the length limit cut,
+/// or before saying one that is still being written.
+pub fn looped_at(text: &str) -> Option<usize> {
+    let whole = format!("{text} ");
+    let key = |words: &str| {
+        let words: Vec<_> = words.split_whitespace().collect();
+        words.join(" ").to_lowercase()
+    };
+    let (mut keys, mut starts, mut from) = (vec![], vec![], 0);
+    while let Some(end) = sentence_end(&whole, from) {
+        keys.push(key(&whole[from..end]));
+        starts.push(from);
+        from = end;
+    }
+    let rest = key(&whole[from..]);
+    if !rest.is_empty() {
+        keys.push(rest);
+        starts.push(from);
+    }
+    let (size, begin) = tail_run(&keys)?;
+    Some(whole[..starts[begin + COPIES * size]].trim_end().len())
+}
+
+/// The size and the first index of the run of copies at the end, the smallest group first.
+fn tail_run(keys: &[String]) -> Option<(usize, usize)> {
+    let last = keys.len().checked_sub(1)?;
+    (1..=GROUP.min(keys.len() / (COPIES + 1))).find_map(|size| {
+        let same = |back: &usize| {
+            let (one, earlier) = (&keys[last - back], &keys[last - back - size]);
+            one == earlier || *back == 0 && !one.is_empty() && earlier.starts_with(one.as_str())
+        };
+        let copied = (0..=last - size).take_while(same).count();
+        let begin = last + 1 - copied - size;
+        let group: usize = keys[begin..begin + size]
+            .iter()
+            .map(|key| key.chars().count())
+            .sum();
+        (copied > (COPIES - 1) * size && group >= LEAST_GROUP).then_some((size, begin))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +168,11 @@ mod tests {
             let text = case["text"].as_str().unwrap();
             let clause = first_clause_end(text, 0).map(|end| &text[..end]);
             assert_eq!(Value::from(clause), case["first"], "{text:?}");
+        }
+        for case in cases["loops"].as_array().unwrap() {
+            let text = case["text"].as_str().unwrap();
+            let kept = looped_at(text).map(|at| &text[..at]);
+            assert_eq!(Value::from(kept), case["kept"], "{text:?}");
         }
     }
 }

@@ -50,6 +50,8 @@ pub struct Since {
     pub waiting: Option<String>,
     /// Everything the user added while the request ran, in order.
     pub steers: Vec<String>,
+    /// What was said aloud since the checkpoint.
+    pub said: Vec<String>,
 }
 
 /// The request cannot go on from this checkpoint. The chat keeps its words.
@@ -292,6 +294,7 @@ impl<H: Host> Runtime<H> {
         let mut progress = saved.progress;
         progress.state.given = self.given.clone();
         progress.guard.given = self.given.clone();
+        progress.speech.said(since.said);
         if since.waiting.is_some() && progress.running == since.waiting {
             progress.running = None;
         }

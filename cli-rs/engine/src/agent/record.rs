@@ -15,6 +15,7 @@ impl<H: Host> Runtime<H> {
     ) -> Result<String> {
         ensure!(self.active(), "Session changed before the reply finished");
         *recorded = true;
+        self.answered = reply.to_owned();
         let reply = &claims::cited(reply, &self.places);
         self.record(input, reply, work, state, None)?;
         ensure!(state.stop.is_none() && !state.inspection_only, "{reply}");
@@ -53,8 +54,10 @@ impl<H: Host> Runtime<H> {
             request,
             asked,
             recorded,
+            speech,
             ..
         } = progress;
+        let said = speech.so_far();
         let mut work = messages.get(WORK_BEGINS..).unwrap_or_default();
         if recorded || !self.active() {
             return Ok(());
@@ -87,16 +90,26 @@ impl<H: Host> Runtime<H> {
                 actions.push(format!("{name} (unconfirmed)"));
             }
         }
-        if stopped && work.is_empty() && actions.is_empty() && ui.takes_back() {
+        if stopped && work.is_empty() && actions.is_empty() && said.is_empty() && ui.takes_back() {
             self.given_back = true;
             return Ok(());
         }
         let (kind, reply) = if stopped {
-            ("stopped", "Stopped before it finished.")
+            let reply = if said.is_empty() {
+                "Stopped before it finished."
+            } else {
+                said
+            };
+            ("stopped", reply)
         } else {
             ("failed", "Failed before it finished.")
         };
-        let state = Turn { actions, ..state };
+        let spoken = stopped && !said.is_empty();
+        let state = Turn {
+            actions,
+            spoken,
+            ..state
+        };
         self.record(&request, reply, work, &state, Some(kind))
     }
     pub(super) fn record(
@@ -162,6 +175,9 @@ impl<H: Host> Runtime<H> {
                 .and_then(|v| v.last_mut())
         {
             last["unfinished"] = json!(kind);
+            if state.spoken {
+                last["spoken"] = json!(true);
+            }
         }
         if let Some(metrics) = &state.window.metrics
             && let Some(last) = self.host.conversation_mut().data["turns"]
