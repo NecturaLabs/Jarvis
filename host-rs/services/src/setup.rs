@@ -347,8 +347,8 @@ impl Setup<'_> {
         if has_run_config {
             self.check(plan)?;
         }
-        place.save(&plan.changes)?;
         keys::ensure(&plan.strata(Mode::Normal), place)?;
+        place.save(&plan.changes)?;
         self.make_workspace(plan);
         let config = place.settings_file();
         if !has_run_config {

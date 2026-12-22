@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 # Stopped in this order: the timer before the update it starts, the voice before its model server.
 UNITS = (update.TIMER, update.JOB, JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT)
 CONFIRM = "yes"
+# The folders `uv` and packages make at the top of an environment. Another one is somebody's own.
+VENV_FOLDERS = frozenset({"bin", "lib", "lib64", "include", "share", "etc"})
 # Options of earlier releases that deleted these (`contracts/jarvisctl.json` has them hidden).
 OLD_OPTIONS = ("config", "data", "models")
 
@@ -160,23 +162,28 @@ def build_plan() -> Plan:
             plan.keep.append(
                 (checkout, "the source checkout; delete it yourself when done with it")
             )
+    if venv is not None and (why := _may_hold_own_files(venv, cfg)):
+        notes.append(f"{venv} stays: {why}")
+        return plan  # the record stays too, for a second run
     if venv is not None:
         plan.remove.append((venv, "Jarvis's Python environment"))
     if _exists(installed.record_file()):
         plan.remove.append((installed.record_file(), "the install record"))
-    for path, what in list(plan.remove):
-        if _holds(path, plan.left):
-            plan.remove.remove((path, what))
-            notes.append(f"{path} holds your files: left alone")
     return plan
 
 
-def _holds(path: Path, left: list[tuple[str, Path]]) -> bool:
-    """Whether what is always kept is at `path` or in it: then that stays too."""
-    if path.is_symlink():
-        return False
-    place = path.resolve()
-    return any(place in {kept.resolve(), *kept.resolve().parents} for _, kept in left)
+def _may_hold_own_files(venv: Path, cfg: config.Config | None) -> str:
+    """Return why the owner's files may be in the environment, or "" when nothing says so."""
+    if cfg is None:
+        return "the config cannot be read, and it may name files in there"
+    place = venv.resolve()
+    kept = (cfg.data_dir, paths.config_dir(), paths.state_dir())
+    if any(path.resolve().is_relative_to(place) for path in kept):
+        return "your files are in it"
+    for path in sorted(venv.iterdir()):
+        if path.is_dir() and not path.is_symlink() and path.name not in VENV_FOLDERS:
+            return f"{path.name} in it is not of a Python environment"
+    return ""
 
 
 def _answer(plan: Plan) -> dict[str, object]:
@@ -218,7 +225,7 @@ def _print_plan(plan: Plan) -> None:
 def _print_left(plan: Plan) -> None:
     """Say where the settings, the data and the models are, which only a person deletes."""
     if plan.left:
-        print("Jarvis never deletes these. Delete them by hand when you no longer want them:")
+        print("Uninstalling never deletes these. Delete them by hand when you no longer want them:")
     for what, path in plan.left:
         print(f"  {path}  ({what})")
 
@@ -288,8 +295,8 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         f"--remove-{what}" for what in OLD_OPTIONS if getattr(args, f"remove_{what}", False)
     ]:
         print(
-            f"jarvis: there is no {' or '.join(old)} any more: Jarvis never deletes your settings, "
-            "data or models, so delete them by hand. Nothing was removed.",
+            f"jarvis: there is no {' or '.join(old)} any more: uninstalling never deletes your "
+            "settings, data or models, so delete them by hand. Nothing was removed.",
             file=sys.stderr,
         )
         return 2

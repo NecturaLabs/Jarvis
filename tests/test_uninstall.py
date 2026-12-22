@@ -178,7 +178,7 @@ def test_an_option_that_deleted_the_owners_files_stops_the_whole_command(
     assert _content(home.home.parent) == before
     assert systemd.changes() == []
     said = capsys.readouterr()
-    words = " or ".join(old) + " any more: Jarvis never deletes your settings, data or models"
+    words = " or ".join(old) + " any more: uninstalling never deletes your settings, data or models"
     assert words in (said.out if "--agent" in more else said.err)
     assert "Nothing was removed." in said.out + said.err
 
@@ -252,23 +252,60 @@ def test_the_last_lines_say_where_settings_data_and_models_are(
     home = Install()
     for _ in range(2):  # the second time there is nothing left to uninstall
         assert _uninstall("--yes") == 0
-        last = capsys.readouterr().out.partition("Jarvis never deletes these.")[2]
+        last = capsys.readouterr().out.partition("Uninstalling never deletes these.")[2]
         for folder in (paths.config_dir(), paths.state_dir(), home.models):
             assert f"  {folder}  (" in last
 
 
+@pytest.mark.parametrize("named", ["lib/models", "lib/gone/../models"])
 def test_an_environment_with_the_models_in_it_stays(
-    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
+    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str], named: str
 ) -> None:
     del systemd
     home = Install()
-    model = _touch(home.venv / "models" / "wake" / "hey_jarvis.onnx")
-    config.save(config.load().model_copy(update={"data_dir": home.venv / "models"}))
+    model = _touch(home.venv / "lib" / "models" / "wake" / "hey_jarvis.onnx")
+    config.save(config.load().model_copy(update={"data_dir": home.venv / named}))
 
     assert _uninstall("--yes") == 0
 
     assert model.exists()
-    assert f"{home.venv} holds your files: left alone" in capsys.readouterr().out
+    assert f"{home.venv} stays: your files are in it" in capsys.readouterr().out
+    assert installed.record_file().exists()  # for a second run
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_model_in_the_environment_that_the_settings_do_not_tell_of_stays(
+    systemd: FakeSystemd, *, broken: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    del systemd
+    home = Install()
+    folder = home.venv / ("lib" if broken else "llm")
+    model = _touch(folder / "m.gguf")
+    if broken:
+        _touch(paths.config_file(), "[strata\n")
+
+    assert _uninstall("--yes") == 0
+
+    assert model.exists()
+    assert not home.link.is_symlink()
+    assert f"{home.venv} stays: " in capsys.readouterr().out
+
+
+def test_without_systemd_it_says_so_and_removes_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = Install()
+    before = _content(home.home.parent)
+
+    def missing(command: list[str], **_kwargs: object) -> object:
+        raise FileNotFoundError(2, "No such file or directory", command[0])
+
+    monkeypatch.setattr(cli_units.subprocess, "run", missing)
+
+    assert _uninstall("--yes") == 1
+
+    assert _content(home.home.parent) == before
+    assert "could not reach the systemd user manager" in capsys.readouterr().err
 
 
 def test_without_a_yes_it_refuses_and_changes_nothing(

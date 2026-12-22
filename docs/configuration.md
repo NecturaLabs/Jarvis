@@ -253,7 +253,8 @@ Your settings and skills (`~/.config/jarvis-host`), your data (`~/.local/state/j
 transcripts, recordings, the audit log, keys and tokens) and the model and voice files (`data_dir`)
 always stay. The end of the command says where they are, so that you can delete them by hand. The options
 `--remove-config`, `--remove-data` and `--remove-models` of earlier releases are gone: with one of them the
-command says so, exits 2 and removes nothing.
+command says so, exits 2 and removes nothing. An environment that may hold files of yours stays, too: one with
+a folder that no Python environment has, or any while the config cannot be read.
 
 Never touched either: the source checkout (the default one lies in the state folder), the workspace,
 Strata and its model, Voxtype's own settings and anything else Jarvis did not make. `--agent` answers with `units`,

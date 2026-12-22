@@ -200,8 +200,12 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
         except config.ConfigError as exc:
             print(f"jarvis: {exc}", file=sys.stderr)
             return 2
+    try:
+        ensure_api_key(strata_key_file())
+    except OSError:  # a link, say, or a file that others can read
+        print(f"jarvis: {said('setup_files')}", file=sys.stderr)
+        return 2
     config.save(updated, base=current)
-    ensure_api_key(strata_key_file())
     _setup_workspace(updated)
     if updated.strata.run_config == Path():
         _record_setup(updated, args)
