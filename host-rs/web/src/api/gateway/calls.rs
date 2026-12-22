@@ -27,6 +27,7 @@ use super::{
     NO_CALL, TEXTS, failure,
     messages::put_messages,
     model::{Model, Reply, Trouble},
+    words::request_words,
 };
 use crate::{
     api::{
@@ -104,6 +105,8 @@ pub struct Call {
     streams: bool,
     /// Where its messages are in `sent`.
     messages: Range<usize>,
+    /// What the user said in its request.
+    words: String,
 }
 
 type Fields<'a> = BTreeMap<String, &'a RawValue>;
@@ -183,9 +186,10 @@ impl Call {
         sent.push_str("{\"messages\":[");
         let start = sent.len() - 1;
         let messages = fields.take("messages");
-        if !messages.is_some_and(|messages| put_messages(&mut sent, messages)) {
+        let Some(messages) = messages.filter(|messages| put_messages(&mut sent, messages)) else {
             return Ok(None);
-        }
+        };
+        let words = request_words(messages);
         sent.push(']');
         let messages = start..sent.len();
         let mut others = fields.fields.iter();
@@ -221,6 +225,7 @@ impl Call {
         Ok(Some(Self {
             sent,
             messages,
+            words,
             effort,
             streams,
         }))
@@ -421,6 +426,8 @@ impl Api {
         let question = Question::ModelTurn {
             profile: &caller.computer.profile,
             effort: call.effort.as_deref(),
+            computer: &caller.computer.id,
+            words: &call.words,
         };
         let turn = tokio::select! {
             turn = self.link.turn(question) => turn,

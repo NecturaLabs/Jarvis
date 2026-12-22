@@ -567,6 +567,13 @@
                   {"name": "switch", "takes": "optional", "choices": ["on", "off"]}
                 ]
               },
+              "filter": {
+                "summary": "show the web filters for everyone else, or switch one",
+                "arguments": [
+                  {"name": "name", "takes": "optional", "help": "the filter to switch"},
+                  {"name": "switch", "takes": "optional", "choices": ["on", "off"]}
+                ]
+              },
               "reset-usage": {
                 "summary": "clear usage for one account or --all",
                 "arguments": [

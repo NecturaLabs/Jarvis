@@ -886,19 +886,29 @@ class PageReader:
         return Body(str(resp.url), raw, kind, resp.charset_encoding or ""), "", resp.status_code
 
 
-def public_download(url: str, limit: int, *, cancelled: Callable[[], bool]) -> bytes:
+def public_download(
+    url: str,
+    limit: int,
+    *,
+    cancelled: Callable[[], bool],
+    refuse: Callable[[str], bool] = lambda _url: False,
+) -> bytes:
     """Download a public resource with checked redirects and no cookies.
+
+    A redirect to an address `refuse` is true for is not followed. What it raises comes through.
 
     Raises:
         PageError: interrupted, too large or unavailable.
     """
     try:
-        return _public_file(url, limit, cancelled)
+        return _public_file(url, limit, cancelled, refuse)
     except httpx.HTTPError, ValueError:
         raise PageError("Download unavailable.") from None
 
 
-def _public_file(url: str, limit: int, cancelled: Callable[[], bool]) -> bytes:
+def _public_file(
+    url: str, limit: int, cancelled: Callable[[], bool], refuse: Callable[[str], bool]
+) -> bytes:
     with guard.public_client() as client:
         for _ in range(MAX_REDIRECTS + 1):
             if cancelled():
@@ -906,7 +916,9 @@ def _public_file(url: str, limit: int, cancelled: Callable[[], bool]) -> bytes:
             client.cookies.clear()
             with client.stream("GET", check_url(url)) as response:
                 if response.is_redirect and "location" in response.headers:
-                    url = urljoin(url, response.headers["location"])
+                    url = check_url(urljoin(url, response.headers["location"]))
+                    if refuse(url):
+                        raise PageError(REFUSED_EARLIER)
                     continue
                 response.raise_for_status()
                 return guard.read_capped(response, limit)

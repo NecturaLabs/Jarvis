@@ -19,6 +19,7 @@ import httpx
 import pytest
 from gateway_client import CHAT, DROPPED, Computer, finish_turn, generate, run_turn, said
 from waiting import wait_until
+from webchat_engine import FilterProgram
 from wsproto import WSConnection
 from wsproto.connection import ConnectionType
 from wsproto.events import CloseConnection, Request, TextMessage
@@ -44,6 +45,7 @@ from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.chaterrors import ChatBusyError
 from jarvis_host.webchat.devices import DeviceStore, Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY, MODELS, USAGE, Gateway
+from jarvis_host.webchat.gateway_filter import LookupFilter
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.profile import SpotifyLink, spotify_path
 from jarvis_host.webchat.server import Handler, Server, Site
@@ -70,6 +72,17 @@ SSE = (
 )
 
 
+def judges(body: dict[str, Any]) -> bool:
+    """Whether a call is the filters' question about a look-up."""
+    return [tool["function"]["name"] for tool in body.get("tools") or ()] == ["judge"]
+
+
+def allowed(word: str = "allow") -> httpx.Response:
+    """The answer to it."""
+    message = {"role": "assistant", "content": word}
+    return httpx.Response(200, json={"choices": [{"message": message, "finish_reason": "stop"}]})
+
+
 @dataclass
 class Strata:
     """A model server that keeps what it was sent and answers as Strata does."""
@@ -88,6 +101,9 @@ class Strata:
                 listed["architecture"] = {"input_modalities": self.modalities}
             return httpx.Response(200, json={"data": [{**listed, "context_length": 65536}]})
         body = json.loads(request.content)
+        if judges(body):
+            self.sent.pop()
+            return allowed()
         if body.get("stream"):
             return httpx.Response(200, content=SSE, headers={"Content-Type": "text/event-stream"})
         said = {"message": {"role": "assistant", "content": "Hello"}}
@@ -120,7 +136,7 @@ class Served:
         return self.site.usage_store()
 
 
-def _signed_in(devices: DeviceStore, profile: str) -> Tokens:
+def signed_in(devices: DeviceStore, profile: str) -> Tokens:
     device, code = devices.start("laptop", "Linux", "0.1.0")
     assert devices.decide(code, "session", profile, allow=True)
     tokens = devices.poll(device)
@@ -130,18 +146,25 @@ def _signed_in(devices: DeviceStore, profile: str) -> Tokens:
 
 @pytest.fixture
 def served(tmp_path: Path) -> Generator[Served]:
-    with _served(tmp_path) as running:
+    with serving(tmp_path) as running:
         yield running
 
 
 @contextmanager
-def _served(tmp_path: Path, *, denied: frozenset[str] = frozenset()) -> Generator[Served]:
+def serving(
+    tmp_path: Path,
+    *,
+    denied: frozenset[str] = frozenset(),
+    strata: Strata | None = None,
+    lookups: LookupFilter | None = None,
+) -> Generator[Served]:
+    """Serve one tester's computer, with a model that calls every look-up harmless."""
     store = AuthStore(tmp_path / "access.sqlite3")
     store.allow_discord(ACCOUNT, permitted=True)
     token = store.grant(TESTER)
     user = store.session(token or "")
     assert user is not None
-    strata = Strata()
+    strata = strata or Strata()
     model = StrataModel(
         ModelConfig(base_url="http://127.0.0.1:9/v1", model="owner-model"),
         OWNER_KEY,
@@ -154,11 +177,11 @@ def _served(tmp_path: Path, *, denied: frozenset[str] = frozenset()) -> Generato
         ChatService(model),
         devices=devices,
         testers=LIMITS,
-        research=ResearchGateway(denied=denied),
+        research=ResearchGateway(denied=denied, filter=lookups or LookupFilter(FilterProgram())),
         usage=UsageStore(tmp_path / "usage.sqlite3", LIMITS, store.is_owner),
     )
     site.terms().accept(user.profile, TERMS_VERSION)
-    tokens = _signed_in(devices, user.profile)
+    tokens = signed_in(devices, user.profile)
     with Server(0, site) as srv:
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
@@ -183,7 +206,7 @@ def test_testers_research_goes_the_way_the_owners_settings_say(
     class _AskedError(Exception):
         """Ends the request once the settings were seen."""
 
-    def web_ops(config: Config) -> None:
+    def web_ops(config: Config, **_more: object) -> None:
         asked.append(config.tools)
         raise _AskedError
 
@@ -192,7 +215,7 @@ def test_testers_research_goes_the_way_the_owners_settings_say(
     exchange = SimpleNamespace(path=next(iter(ROUTES)))
 
     with pytest.raises(_AskedError):
-        ResearchGateway.of(Config(tools=tools)).serve(cast("Any", exchange))
+        ResearchGateway.of(Config(tools=tools)).serve(cast("Any", exchange), cast("Any", None))
 
     assert asked == [tools]
 
@@ -675,7 +698,7 @@ def test_gateway_reddit_search_and_read(served: Served, monkeypatch: pytest.Monk
 def test_gateway_can_disable_reddit_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ArcticShift, "posts", lambda *_: pytest.fail("Disabled archive read"))
     with (
-        _served(tmp_path, denied=frozenset({"reddit_search", "reddit_read"})) as server,
+        serving(tmp_path, denied=frozenset({"reddit_search", "reddit_read"})) as server,
         server.cli() as client,
     ):
         assert client.post("/gateway/v1/reddit/search", json={"query": "coffee"}).status_code == 403
@@ -1043,7 +1066,7 @@ def test_chat_socket_cancels_upstream_immediately_during_prefill(tmp_path: Path)
             )
         return httpx.Response(200, content=SSE, headers={"Content-Type": "text/event-stream"})
 
-    with _served(tmp_path) as s:
+    with serving(tmp_path) as s:
         s.site.chat.model = StrataModel(
             ModelConfig(base_url="http://127.0.0.1:9/v1", model="owner-model"),
             OWNER_KEY,

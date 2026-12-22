@@ -49,6 +49,8 @@ from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
 from jarvis_host.webchat.turn_memory import clean_turn_memory
 from jarvis_host.webchat.usage import Spent
+from jarvis_host.webchat.webfilter import STOPPED as WITHDRAWN
+from jarvis_host.webchat.webfilter import known, leaving
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -66,6 +68,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.turns import TurnRelay
     from jarvis_host.webchat.videos import TurnVideos
+    from jarvis_host.webchat.webfilter import Checks, Leaving, Refusal
 
 log = logging.getLogger(__name__)
 
@@ -208,6 +211,9 @@ class EngineLines:
     asked: set[str] = field(default_factory=set[str])  # the names of the tools that ran there
     lookups: Lookups = field(default_factory=Lookups)
     commands: bool = True  # whether one can be kept from what the user shut
+    runs: Callable[[str], None] = lambda _command: None  # hears each command that may run
+    reworded: Callable[[], None] = lambda: None  # hears that the user said more
+    checks: Checks | None = None  # judge what goes to the web; none for the owner's own requests
     steps: OperationSteps = field(default_factory=OperationSteps)
     receipts: Receipts = field(default_factory=Receipts)
     _sent: list[str] = field(default_factory=list[str])  # steers sent, by their place
@@ -218,6 +224,9 @@ class EngineLines:
         default_factory=lambda: threading.BoundedSemaphore(CHECKS_AT_ONCE)
     )
     _open: dict[str, str] = field(default_factory=dict[str, str])  # tools under way, by question
+    # By a number of this server's own: the engine could give two calls one name.
+    _judged: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
+    _questions: int = 0
     _held: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # not begun yet
     _calls: dict[str, tuple[str, dict[str, Any]]] = field(
         default_factory=dict[str, tuple[str, dict[str, Any]]]
@@ -300,6 +309,8 @@ class EngineLines:
             self._tell({"spent": Spent.from_usage(answer.get("usage")).entry()})
         for ended in _taken(self.tools.results):
             self._tool_ended(*ended)
+        for answer in _taken(self.checks.done) if self.checks is not None else ():
+            self._may_leave(*answer)
         for line in _taken(self.tools.relayed):
             said = {k: v for k, v in obj(json.loads(line)).items() if k in RELAYED}
             if said:
@@ -340,8 +351,12 @@ class EngineLines:
         key = _key(message)
         self.model.cancel(key)
         self.tools.cancel(key)
-        for asked in [held for held in self._held if held["id"] == key]:
+        waiting = [held for held in self._held if held["id"] == key]
+        for asked in waiting:
             self._held.remove(asked)
+        judged = [number for number, held in self._judged.items() if held["id"] == key]
+        waiting.extend(self._judged.pop(number) for number in judged)
+        for asked in waiting:
             withdrawn = failed(STOPPED, started=False, reason="cancelled")
             self._tool_ended(key, str(asked.get("call") or ""), withdrawn)
 
@@ -415,7 +430,32 @@ class EngineLines:
             key, name = _key(message), str(message.get("name", ""))
             self._open[key] = name
             self.asked.add(name)
+            sends = self._leaves(name, obj(message.get("args")))
+            if sends is None or self.checks is None:
+                self.tools.start(key, message, self._heard, self.request, self._barred)
+                continue
+            self._questions += 1
+            self._judged[str(self._questions)] = message
+            self.tools.warm()  # what sends nothing need not wait for the answer
+            self.checks.ask(str(self._questions), sends)
+
+    def _leaves(self, name: str, args: dict[str, Any]) -> Leaving | None:
+        """Return what a tool is about to send to the web and somebody must judge first."""
+        if self.checks is None or name not in self.tools.names or self.lookups.spent():
+            return None  # `HostTools.start` refuses the last two
+        return leaving(name, args, known(self.events.web_state))
+
+    def _may_leave(self, number: str, refused: Refusal | None) -> None:
+        """Start a tool once it was judged, unless it was refused or withdrawn meanwhile."""
+        if (message := self._judged.pop(number, None)) is None or self.stopping:
+            return
+        key = _key(message)
+        if refused is None and not self.cancelled():
             self.tools.start(key, message, self._heard, self.request, self._barred)
+            return
+        told = refused or WITHDRAWN
+        over = failed(told.text, started=False, reason=told.reason)
+        self._tool_ended(key, str(message.get("call") or ""), over)
 
     def _barred(self, name: str, acting: bool) -> tuple[str, str]:  # ruff: ignore[boolean-annotated-positional-parameter] - `HostTools.start` calls it
         """Return why a tool may not run now, and the reason in one word; "" when it may."""
@@ -460,7 +500,11 @@ class EngineLines:
         if allowed.get("ok") is not True:
             return allowed
         text, reason = self._barred(name, acting=True)
-        return {"ok": False, "text": text, "reason": reason} if text else allowed
+        if text:
+            return {"ok": False, "text": text, "reason": reason}
+        if name == "run_command":
+            self.runs(str(args.get("command", "")))
+        return allowed
 
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
         self._tell({"web_state": result.pop("web_state", None)})
@@ -598,6 +642,7 @@ class EngineLines:
         self._taken += len(fresh)
         if fresh:  # new words may be looked up anew, as the Python agent has it
             self.lookups.done = 0
+            self.reworded()
         for words in fresh:
             self.steers.append(words)
             self.request.added(words)

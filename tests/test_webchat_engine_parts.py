@@ -1,15 +1,17 @@
 """The parts of the server's side of the Rust engine, each by itself."""
 
 import base64
+import contextlib
 import json
 import socket
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from webchat_engine import ListModel, said, with_model
+from webchat_engine import REFUSED, FilterProgram, ListModel, said, with_model
 
 from jarvis.agent.longrun import heard_again, heard_row, take_in
 from jarvis.config import Config, ToolsConfig
@@ -19,7 +21,8 @@ from jarvis.model import Delta, ModelCancelledError, ModelContextError
 from jarvis.operations import Heard, Request
 from jarvis_host import enginelink, toolprogram
 from jarvis_host.cli import doctor
-from jarvis_host.webchat import engine, engine_sandbox, engine_shut, toolhost
+from jarvis_host.web.proxy import EgressProxy
+from jarvis_host.webchat import engine, engine_network, engine_sandbox, engine_shut, toolhost
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import NAME, CommandNetwork
@@ -30,6 +33,7 @@ from jarvis_host.webchat.engine_turn import read_by_engine
 from jarvis_host.webchat.sandbox import TOOL_PROGRAM, worker_command
 from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.turns import TurnRelay
+from jarvis_host.webchat.webfilter import Judge, Leaving
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -185,6 +189,132 @@ def test_each_command_gets_a_door_of_its_own_that_ends_with_it(tmp_path: Path) -
         two.shutdown(socket.SHUT_WR)
         assert json.loads(two.recv(4096)) == {"note": ""}
         two.close()
+
+
+def _contact(folder: Path, said: dict[str, str], host: str) -> bytes:
+    """Ask for a tunnel to `host` through a command's door, and return the first line back."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as way:
+        way.settimeout(10)
+        way.connect(str(folder / said["socket"]))
+        key = base64.b64encode((folder / said["key"]).read_text().strip().encode())
+        lines = (f"CONNECT {host}:443 HTTP/1.1", f"Proxy-Authorization: Basic {key.decode()}")
+        way.sendall("\r\n".join([*lines, "", ""]).encode())
+        return way.recv(4096).split(b"\r\n")[0]
+
+
+@pytest.fixture(name="looked")
+def _looked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every host whose address was looked up: what got past the judge."""
+    looked: list[str] = []
+
+    def nowhere(_self: object, host: str, _port: int) -> list[str]:
+        looked.append(host)
+        return []
+
+    monkeypatch.setattr(EgressProxy, "_allowed", nowhere)
+    return looked
+
+
+def test_a_host_is_judged_with_the_command_before_it_is_looked_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, looked: list[str]
+) -> None:
+    monkeypatch.setattr(engine_network, "OPEN_AT_ONCE", 8)  # these end faster than any command
+    answers = ["maybe", "allow", "refuse", "refuse"]
+    model = ListModel([], refuses=lambda _sent: answers.pop(0))
+    judge = Judge(FilterProgram(), with_model(monkeypatch, model), nullcontext, lambda: "Fetch it.")
+    notes: list[str] = []
+    fetch, more = "curl https://tides.invalid", "curl https://tides.invalid/bad"
+    with CommandNetwork(tmp_path, Request(foreign=False, typed="Fetch it."), judge) as network:
+        for command in (fetch, fetch, more, fetch, more):
+            network.runs(command)
+            line, said = _door(tmp_path)
+            network.runs("the next one")  # a door keeps the command it was opened for
+            assert b"200" not in _contact(tmp_path, said, "tides.invalid")
+            assert b"200" not in _contact(tmp_path, said, "tides.invalid")  # not asked again
+            line.shutdown(socket.SHUT_WR)
+            notes.append(json.loads(line.recv(4096))["note"])
+            line.close()
+    assert "can be tried again" in notes[0]  # and it was
+    assert len(model.looked_again) == 1  # a refusal holds for the command, and is not asked again
+    assert notes[1:] == ["", REFUSED, "", REFUSED]
+    assert looked == ["tides.invalid"] * 4  # by the second and the last command only
+    about = "run a command that contacts tides.invalid"
+    assert [asked["requests"] for asked in model.judged] == [
+        [{"about_to": about, "sends": command}] for command in (fetch, fetch, more)
+    ]
+
+
+def test_a_yes_is_for_one_host_of_one_command_and_the_words_it_was_given_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, looked: list[str]
+) -> None:
+    words = ["Fetch the tables."]
+    model = ListModel([], refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow")
+    monkeypatch.setattr(
+        Judge,
+        "contact",
+        lambda self, host, command: self.several([Leaving("contact", f"{host} {command}")])[0],
+    )
+    judge = Judge(FilterProgram(), with_model(monkeypatch, model), nullcontext, lambda: words[-1])
+    with CommandNetwork(tmp_path, Request(foreign=False, typed=words[0]), judge) as network:
+        network.runs("./get.sh")
+        line, said = _door(tmp_path)
+        for host in ("tides.invalid", "bad.invalid", "www.tides.invalid", "bad.invalid"):
+            _contact(tmp_path, said, host)
+        assert looked == ["tides.invalid", "www.tides.invalid"]  # one site
+        assert len(model.judged) == 2
+        words.append("Now for something else.")
+        network.reworded()
+        _contact(tmp_path, said, "tides.invalid")
+        line.close()
+    assert [asked["user"] for asked in model.judged] == [words[0], words[0], words[1]]
+
+
+def test_a_judge_that_breaks_opens_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, looked: list[str]
+) -> None:
+    def breaks(*_: object) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(Judge, "contact", breaks)
+    judge = Judge(FilterProgram(), with_model(monkeypatch, ListModel([])), nullcontext, str)
+    with CommandNetwork(tmp_path, Request(foreign=False, typed="Go."), judge) as network:
+        network.runs("./get.sh")
+        line, said = _door(tmp_path)
+        for _ in range(2):  # nor for whoever comes next
+            with contextlib.suppress(OSError):
+                assert b"200" not in _contact(tmp_path, said, "tides.invalid")
+        line.close()
+    assert not looked
+
+
+def test_a_slow_question_holds_up_no_other_host_and_no_other_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, looked: list[str]
+) -> None:
+    asked, answer = threading.Event(), threading.Event()
+
+    def refuses(sent: list[str]) -> str:
+        if "slow" in sent[0]:
+            asked.set()
+            assert answer.wait(20)
+        return "allow"
+
+    model = ListModel([], refuses=refuses)
+    judge = Judge(FilterProgram(), with_model(monkeypatch, model), nullcontext, str)
+    with CommandNetwork(tmp_path, Request(foreign=False, typed="Go."), judge) as network:
+        network.runs("./slow.sh")
+        line, said = _door(tmp_path)
+        slow = threading.Thread(target=_contact, args=(tmp_path, said, "slow.invalid"))
+        slow.start()
+        assert asked.wait(10)
+        network.runs("./next.sh")
+        other, more = _door(tmp_path)  # and the next command gets its way out
+        _contact(tmp_path, more, "tides.invalid")
+        assert looked == ["tides.invalid"]
+        answer.set()
+        slow.join(10)
+        line.close()
+        other.close()
+    assert sorted(looked) == ["slow.invalid", "tides.invalid"]
 
 
 def test_a_request_has_only_so_many_doors_and_none_after_it(tmp_path: Path) -> None:
