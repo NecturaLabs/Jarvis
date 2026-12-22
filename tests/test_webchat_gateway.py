@@ -1075,7 +1075,7 @@ def test_the_next_call_may_come_as_soon_as_one_is_done(
 
     def slowly(link: listen.Link, kind: str, **values: object) -> None:
         send(link, kind, **values)
-        if kind == "done":  # the computer is faster than what the server still has to do
+        if kind in {"done", "result"}:  # the computer is faster than what is left to do here
             assert not threading.Event().wait(0.1)
 
     monkeypatch.setattr(listen.Link, "send", slowly)
@@ -1084,6 +1084,10 @@ def test_the_next_call_may_come_as_soon_as_one_is_done(
         for key in (1, 2, 3):
             ws.send_bytes(zlib.compress(json.dumps(generate(key, stream=True)).encode()))
             assert said(finish_turn(ws, key)) == "Hi there"
+        served.strata.fail = 500
+        for key in (4, 5):
+            ws.send_json(generate(key, stream=True))
+            assert finish_turn(ws, key)[0]["status"] == 502
 
 
 @dataclass

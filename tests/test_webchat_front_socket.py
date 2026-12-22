@@ -224,20 +224,19 @@ WRONG: dict[str, tuple[str, bytes]] = {
 }
 
 
-@pytest.mark.parametrize("name", WRONG)
-def test_a_wrong_message_ends_the_socket_the_same_way(pairs: tuple[Pair, Pair], name: str) -> None:
-    caps, sent = WRONG[name]
-    ends: list[tuple[object, ...]] = []
-    for pair in pairs:
-        with opened(pair, caps) as ws:
-            ws.raw(sent)
-            end = ws.next()
-            assert isinstance(end, CloseConnection), end
-            ends.append((end.code, end.reason or ""))
-        assert not pair.strata.heard
-    if ends[0][0] in {CloseReason.PROTOCOL_ERROR, CloseReason.INVALID_FRAME_PAYLOAD_DATA}:
-        ends = [end[:1] for end in ends]  # the words are those of the Python library
-    assert ends[1] == ends[0]
+def test_a_wrong_message_ends_the_socket_the_same_way(pairs: tuple[Pair, Pair]) -> None:
+    for name, (caps, sent) in WRONG.items():
+        ends: list[tuple[object, ...]] = []
+        for pair in pairs:
+            with opened(pair, caps) as ws:
+                ws.raw(sent)
+                end = ws.next()
+                assert isinstance(end, CloseConnection), (name, end)
+                ends.append((end.code, end.reason or ""))
+            assert not pair.strata.heard, name
+        if ends[0][0] in {CloseReason.PROTOCOL_ERROR, CloseReason.INVALID_FRAME_PAYLOAD_DATA}:
+            ends = [end[:1] for end in ends]  # the words are those of the Python library
+        assert ends[1] == ends[0], name
 
 
 def test_messages_come_in_parts_and_pings_are_answered(pairs: tuple[Pair, Pair]) -> None:

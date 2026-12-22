@@ -291,7 +291,7 @@ class SocketTurn:
         """Allow the model queue or stream to stop on disconnect or in-band cancel."""
         if self.cancelled or self.disconnected:
             return True
-        if self._watching:
+        if self._watching or self.finished:  # what comes after the last word is the next call
             return False
         try:
             ready, _, _ = select.select([self.sock], [], [], 0)
