@@ -116,6 +116,8 @@ def _seed(folder: Path) -> None:
     odd.mkdir()
     (odd / "plain.txt").write_text("plain")
     (Path(os.fsdecode(os.fsencode(odd) + b"/\xff.txt"))).write_bytes(b"odd")
+    for file in odd.iterdir():
+        os.utime(file, (STAMP, STAMP))
     for path, _, _ in os.walk(folder, topdown=False):
         os.utime(path, (STAMP, STAMP))
 

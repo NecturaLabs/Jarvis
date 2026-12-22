@@ -466,7 +466,7 @@ def alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on:
     """Take one step on both servers, and return the reply they both gave."""
     before = len(sides[1].handed_on)
     python, rust = (words_of(side, step) for side in sides)
-    assert rust == python, name
+    assert (name, rust) == (name, python)  # so that a failure shows where they differ
     assert python.startswith("HTTP/1.1 "), name
     assert (len(sides[1].handed_on) > before) == handed_on, name
     return python
