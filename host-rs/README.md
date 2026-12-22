@@ -97,8 +97,8 @@ The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the
-  journal and the log files, and `status` while the voice service runs. For every other line, for a log line or setting that Python may read otherwise, and
-  when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+  journal and the log files, and `status` with a model server on this computer. For every other line, for a log line, setting or answer
+  that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
   ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
@@ -107,7 +107,8 @@ The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that
 |---|---|
 | `ctl/src/door.rs` | Which commands it answers, and the way to Python |
 | `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
-| `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` of a running service |
+| `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
+| `ctl/src/strata.rs`, `performance.rs` | What the model server says of its model and of its last request |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |

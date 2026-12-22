@@ -17,6 +17,10 @@
     "options": ["--agent", "--agent-format"],
     "help": "answer in one line of JSON for an agent (or set JARVIS_AGENT_FORMAT=1)"
   },
+  "no_model": {
+    "unreachable": "server unreachable",
+    "missing": "file missing (is its drive mounted?)"
+  },
   "groups": [
     {
       "title": "Everyday",

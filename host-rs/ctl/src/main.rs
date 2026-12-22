@@ -6,7 +6,9 @@ mod help;
 mod journal;
 mod line;
 mod logs;
+mod performance;
 mod status;
+mod strata;
 mod wrap;
 
 use std::{

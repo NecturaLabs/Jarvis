@@ -797,9 +797,15 @@ name = "jarvis-ctl"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "jarvis-contracts",
  "jarvis-program",
+ "jarvis-services",
  "jarvis-settings",
+ "jarvis-system",
  "jiff",
  "regex",
  "rustix",
@@ -807,6 +813,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
