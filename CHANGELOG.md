@@ -1118,6 +1118,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Hands-free listening on Web and in the CLI checked the last bit of a finished spoken request for the wake word. That
+  audio is now dropped.
 - In the CLI, Up recalls earlier input while Jarvis works. Messages sent during the work are saved to that
   history, and the same input twice in a row counts once.
 - In the CLI, Up takes waiting messages out of the queue and into the message box, where you can edit, resend

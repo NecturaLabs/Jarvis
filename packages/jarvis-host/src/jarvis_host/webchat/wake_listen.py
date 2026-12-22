@@ -119,17 +119,25 @@ class _WakeLink(Link):
 
 
 class _Burst:
-    """Buffer incomplete frames and cap each speech burst without resetting the detector."""
+    """Buffer incomplete frames and cap each speech burst without resetting the detector.
+
+    Audio outside a burst is dropped: it is what the client still sent of the last request when
+    that ended.
+    """
 
     def __init__(self) -> None:
         self.buf = bytearray()
         self.size = 0
+        self.speaking = False
 
-    def clear(self) -> None:
+    def clear(self, *, speaking: bool = False) -> None:
         self.buf.clear()
         self.size = 0
+        self.speaking = speaking
 
     def feed(self, piece: bytes, detector: WakeWord) -> bytes | None:
+        if not self.speaking:
+            return None
         self.size += len(piece)
         if self.size > BURST_CAP_BYTES:
             self.buf.clear()
@@ -153,7 +161,7 @@ def _control(link: Link, burst: _Burst, message: str) -> bool:
     if cmd == "ping":
         link.send("pong")
     if cmd in {"burst_start", "burst_end"}:
-        burst.clear()
+        burst.clear(speaking=cmd == "burst_start")
     return False
 
 

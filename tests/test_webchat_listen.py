@@ -784,6 +784,9 @@ def test_wake_socket_discards_unmatched_bursts(
             page.text(type="burst_end")
             page.text(type="ping")
             assert page.message()["type"] == "pong"
+            page.say(0.08)  # late audio of a finished request comes after its burst
+        page.text(type="ping")
+        assert page.message()["type"] == "pong"
         assert len(frames) == 2
         page.text(type="stop")
     finally:
