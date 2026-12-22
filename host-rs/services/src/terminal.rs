@@ -4,7 +4,10 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, IsTerminal as _, Read as _, Write as _},
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 
 use rustix::{
@@ -12,7 +15,13 @@ use rustix::{
     termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr},
 };
 
-use crate::{contract::said, keys::MOST_GIVEN, loading::interrupted};
+use signal_hook::{
+    consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP},
+    flag,
+    low_level::emulate_default_handler,
+};
+
+use crate::{contract::said, keys::MOST_GIVEN};
 
 /// The longest line that is read: a key, and what shows that it is too long.
 const LONGEST: usize = 4098;
@@ -35,7 +44,8 @@ pub enum NoKey {
 pub fn given_key() -> Result<String, NoKey> {
     let input = io::stdin();
     if input.is_terminal() {
-        return typed(Path::new("/dev/tty"), &interrupted());
+        let signals = Signals::caught().map_err(NoKey::File)?;
+        return typed(Path::new("/dev/tty"), &signals);
     }
     // A letter has four bytes at most.
     let most = 4 * (MOST_GIVEN as u64 + 1);
@@ -43,6 +53,45 @@ pub fn given_key() -> Result<String, NoKey> {
     let read = input.lock().take(most).read_to_string(&mut text);
     read.map_err(NoKey::File)?;
     Ok(text)
+}
+
+/// The signals that end or stop this program, held back while a key is typed.
+#[derive(Default)]
+struct Signals {
+    /// The last one that came, or none.
+    came: Arc<AtomicUsize>,
+    /// From then on each does what it does by itself.
+    over: Arc<AtomicBool>,
+}
+
+impl Signals {
+    fn caught() -> io::Result<Self> {
+        let signals = Self::default();
+        for signal in [SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP] {
+            flag::register_conditional_default(signal, Arc::clone(&signals.over))?;
+            flag::register_usize(
+                signal,
+                Arc::clone(&signals.came),
+                signal.unsigned_abs() as usize,
+            )?;
+        }
+        Ok(signals)
+    }
+
+    fn came(&self) -> Option<i32> {
+        let came = self.came.swap(0, Ordering::SeqCst);
+        i32::try_from(came).ok().filter(|&signal| signal != 0)
+    }
+}
+
+impl Drop for Signals {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::SeqCst);
+        // One that came after the last look.
+        if let Some(signal) = self.came() {
+            let _ = emulate_default_handler(signal);
+        }
+    }
 }
 
 /// Shows what is typed again when it goes, whatever happened.
@@ -59,10 +108,23 @@ impl Drop for Hidden<'_> {
     }
 }
 
-/// Reads one line from `terminal` while it does not show what is typed.
-fn typed(terminal: &Path, stop: &AtomicBool) -> Result<String, NoKey> {
+/// Reads one line from `terminal`, which does not show what is typed meanwhile. A signal that ends
+/// or stops this program does so once typing is shown again; after a stop it is asked anew.
+fn typed(terminal: &Path, signals: &Signals) -> Result<String, NoKey> {
     let opened = OpenOptions::new().read(true).write(true).open(terminal);
-    let mut terminal = &opened.map_err(NoKey::File)?;
+    let terminal = &opened.map_err(NoKey::File)?;
+    loop {
+        let signal = match typed_unless(terminal, signals)? {
+            Ok(line) => return Ok(line),
+            Err(SIGINT) => return Err(NoKey::Interrupted),
+            Err(signal) => signal,
+        };
+        emulate_default_handler(signal).map_err(NoKey::File)?;
+    }
+}
+
+/// Asks once: the line, or the signal that came instead.
+fn typed_unless(mut terminal: &File, signals: &Signals) -> Result<Result<String, i32>, NoKey> {
     let before = tcgetattr(terminal).map_err(|_| NoKey::Shown)?;
     let mut hidden = before.clone();
     hidden.local_modes.remove(LocalModes::ECHO);
@@ -73,8 +135,8 @@ fn typed(terminal: &Path, stop: &AtomicBool) -> Result<String, NoKey> {
 
     let mut line = Vec::new();
     while line.len() < LONGEST && line.last() != Some(&b'\n') {
-        if stop.load(Ordering::Relaxed) {
-            return Err(NoKey::Interrupted);
+        if let Some(signal) = signals.came() {
+            return Ok(Err(signal));
         }
         let mut waits = [PollFd::new(terminal, PollFlags::IN)];
         let pause = Timespec {
@@ -92,12 +154,14 @@ fn typed(terminal: &Path, stop: &AtomicBool) -> Result<String, NoKey> {
             read => line.extend_from_slice(&some[..read]),
         }
     }
-    String::from_utf8(line).map_err(|error| NoKey::File(io::Error::other(error)))
+    let line = String::from_utf8(line);
+    line.map(Ok)
+        .map_err(|error| NoKey::File(io::Error::other(error)))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{os::fd::OwnedFd, path::PathBuf, sync::mpsc, thread, time::Duration};
+    use std::{os::fd::OwnedFd, path::PathBuf, thread};
 
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 
@@ -141,7 +205,7 @@ mod tests {
             .unwrap();
         let screen = File::from(keys);
         let reads = name.clone();
-        let reader = thread::spawn(move || typed(&reads, &AtomicBool::new(false)));
+        let reader = thread::spawn(move || typed(&reads, &Signals::default()));
         let before = seen(&screen, "key: ");
         assert!(!shows_typing(&name));
         (&screen).write_all(b"secret\n").unwrap();
@@ -160,27 +224,19 @@ mod tests {
             .open(&name)
             .unwrap();
         let screen = File::from(keys);
-        let (tell, told) = mpsc::channel();
+        let signals = Signals::default();
+        let came = Arc::clone(&signals.came);
         let reads = name.clone();
-        let reader = thread::spawn(move || {
-            let stop = std::sync::Arc::new(AtomicBool::new(false));
-            tell.send(std::sync::Arc::clone(&stop)).unwrap();
-            typed(&reads, &stop)
-        });
+        let reader = thread::spawn(move || typed(&reads, &signals));
         seen(&screen, "key: ");
-        told.recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .store(true, Ordering::Relaxed);
+        came.store(SIGINT as usize, Ordering::SeqCst);
         assert!(matches!(reader.join().unwrap(), Err(NoKey::Interrupted)));
         assert!(shows_typing(&name));
     }
 
     #[test]
     fn what_is_no_terminal_is_not_typed_at() {
-        let stop = AtomicBool::new(false);
-        assert!(matches!(
-            typed(Path::new("/dev/null"), &stop),
-            Err(NoKey::Shown)
-        ));
+        let typed = typed(Path::new("/dev/null"), &Signals::default());
+        assert!(matches!(typed, Err(NoKey::Shown)));
     }
 }

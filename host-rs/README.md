@@ -162,6 +162,7 @@ leave behind.
 | `services/src/keys.rs`, `terminal.rs` | The model server's key, and how one is typed without being shown |
 | `services/src/workspace.rs` | Makes Jarvis's folder among the user's files, or says why it cannot be used |
 | `services/src/uninstall.rs` | What an uninstall stops, removes and keeps |
+| `services/src/environment.rs` | Whether everything in the Python environment came with Jarvis, and its removal |
 | `services/src/record.rs` | The record of what an install made, for `uninstall` |
 | `services/src/python.rs` | Numbers and errors as Python writes them |
 | `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |

@@ -8,6 +8,7 @@ use std::{
 };
 
 use jiff::{civil::DateTime, tz::TimeZone};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use crate::{contract::said, lifecycle::Talk, place::Place};
 
@@ -15,6 +16,10 @@ use crate::{contract::said, lifecycle::Talk, place::Place};
 const CHANGE: Duration = Duration::from_secs(120);
 /// For a question.
 const ASK: Duration = Duration::from_secs(10);
+const NO_TIME: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 0,
+};
 
 pub struct Systemd<'a> {
     pub place: &'a Place,
@@ -57,15 +62,7 @@ impl Systemd<'_> {
 
     /// What `systemctl` prints. `None` when it takes too long or cannot be started.
     fn asked(&self, args: &[&str]) -> Option<String> {
-        let mut command = self.command(args);
-        command.stdin(Stdio::null()).stderr(Stdio::null());
-        let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
-        // A few words, which the pipe holds until they are read.
-        let mut out = child.stdout.take()?;
-        within(child, ASK).ok()??;
-        let mut text = String::new();
-        out.read_to_string(&mut text).ok()?;
-        Some(text)
+        printed(&mut self.command(args), ASK).map(|(_, text)| text)
     }
 
     /// The state of a unit, such as `active`. `unknown` when it cannot be told.
@@ -137,6 +134,26 @@ fn within(mut child: Child, most: Duration) -> io::Result<Option<ExitStatus>> {
     }
 }
 
+/// Runs a program that prints a few words, and returns how it ended with them. `None` when it takes
+/// longer than `most` or cannot be started.
+pub(crate) fn printed(command: &mut Command, most: Duration) -> Option<(ExitStatus, String)> {
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+    // The pipe holds a few words until they are read.
+    let mut out = child.stdout.take()?;
+    let status = within(child, most).ok()??;
+    // All it printed is there now. What it started may hold the pipe open and is not waited for.
+    let mut text = Vec::new();
+    let mut some = [0; 4096];
+    while poll(&mut [PollFd::new(&out, PollFlags::IN)], Some(&NO_TIME)).ok()? > 0 {
+        match out.read(&mut some).ok()? {
+            0 => break,
+            read => text.extend_from_slice(&some[..read]),
+        }
+    }
+    Some((status, String::from_utf8(text).ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +167,17 @@ mod tests {
         for text in ["", "n/a", "Tue 2026-12-22 20:19:31.123456 CET"] {
             assert_eq!(moment(text), None);
         }
+    }
+
+    #[test]
+    fn what_a_program_leaves_running_is_not_waited_for() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 30 & echo active"]);
+        let began = Instant::now();
+        let (status, text) = printed(&mut command, ASK).unwrap();
+        assert!(status.success());
+        assert_eq!(text, "active\n");
+        assert!(began.elapsed() < Duration::from_secs(20));
     }
 
     #[test]

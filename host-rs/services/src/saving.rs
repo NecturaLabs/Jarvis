@@ -12,9 +12,6 @@ use rustix::fs::{FlockOperation, flock};
 
 use crate::{Refused, files, place::Place};
 
-/// How long to wait for another program that saves.
-const LONGEST: Duration = Duration::from_secs(5);
-
 /// Why settings were not saved.
 #[derive(Debug)]
 pub enum NotSaved {
@@ -36,7 +33,7 @@ impl Place {
         files::private_folder(Path::new(&self.config)).map_err(NotSaved::File)?;
         let lock = files::lock_file(&format!("{}/.config.toml.lock", self.config));
         let lock = lock.map_err(NotSaved::File)?;
-        wait_for(&lock, LONGEST).map_err(NotSaved::File)?;
+        wait_for(&lock, self.save_wait).map_err(NotSaved::File)?;
         let text = self.settings_text().map_err(NotSaved::File)?;
         if let Ok(old) = parse(&text, &self.folders)
             && old.migration.found < newest()
@@ -61,7 +58,7 @@ impl Place {
 }
 
 /// Takes a lock, unless another program holds it for longer than `most`.
-fn wait_for(file: &fs::File, most: Duration) -> io::Result<()> {
+pub(crate) fn wait_for(file: &fs::File, most: Duration) -> io::Result<()> {
     let until = Instant::now() + most;
     loop {
         match flock(file, FlockOperation::NonBlockingLockExclusive) {

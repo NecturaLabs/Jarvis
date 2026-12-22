@@ -1,6 +1,7 @@
 //! The cases in `contracts/cases/lifecycle.json`, recorded from Python's `cli/lifecycle.py`: every
 //! call of `systemctl`, every line, the exit code and the files that are there afterwards.
 
+mod held;
 mod laid_out;
 
 use std::{
@@ -114,6 +115,7 @@ fn answer(home: &str, case: &Value, runs: &Value) -> Value {
         audited.borrow_mut().push(Value::Object(line));
     };
     let mut lifecycle = Lifecycle::new(&place, &mut said, &audit);
+    let _held = held::by_others(home, case);
     let code = match case["command"].as_str().unwrap() {
         "start" => lifecycle.start(),
         "stop" => lifecycle.stop(),

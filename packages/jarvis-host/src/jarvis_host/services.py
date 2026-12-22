@@ -55,6 +55,7 @@ _TITLE_CHARS: Final = _PROFILE["title_characters"]
 # wrapper lets only the check's own refusal (`RAM_SHORT_EXIT`) through: a check that is missing,
 # will not run or crashes (a moved venv exits 203) must not keep the model server from starting.
 RAM_SHORT_EXIT: Final[int] = contract.SERVICES["memory_check"]["exit"]
+DEEPEST: Final = 127  # lists in lists that a run config may have, as other readers of JSON allow
 _FAIL_OPEN: Final[str] = contract.SERVICES["memory_check"]["only_if_short"]
 
 
@@ -463,6 +464,23 @@ class RunConfig:
         return Path(value) if value else None
 
 
+def _check_plain(data: object) -> None:
+    """Refuse what Python reads as JSON and other programs do not: Jarvis writes it out again.
+
+    Raises:
+        ValueError: it holds `NaN`, a number beyond all others or half a letter, or is nested
+            deeper than `DEEPEST`.
+    """
+    level = [data] if isinstance(data, dict | list) else []
+    for _ in range(DEEPEST):
+        inner = (list(one.values()) if isinstance(one, dict) else one for one in level)
+        level = [one for ones in inner for one in ones if isinstance(one, dict | list)]
+    if level:
+        msg = f"it is nested deeper than {DEEPEST}"
+        raise ValueError(msg)
+    json.dumps(data, allow_nan=False, ensure_ascii=False).encode()
+
+
 def read_run_config(config: Config) -> RunConfig:
     """Read `strata.run_config`, without checking that the files it names are there.
 
@@ -480,6 +498,7 @@ def read_run_config(config: Config) -> RunConfig:
         raise StrataSetupError(said("no_run_config"))
     try:
         loaded: object = json.loads(path.read_text(encoding="utf-8"))
+        _check_plain(loaded)
     except (OSError, ValueError, RecursionError) as exc:  # the last: nested too deeply
         raise StrataSetupError(said("unread", path=path, why=exc)) from exc
     written = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}

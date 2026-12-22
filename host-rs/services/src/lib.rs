@@ -6,6 +6,7 @@
 
 mod contract;
 mod engine;
+mod environment;
 pub mod files;
 pub mod keys;
 pub mod lifecycle;
@@ -45,3 +46,26 @@ impl fmt::Display for Refused {
 }
 
 impl std::error::Error for Refused {}
+
+/// Why a unit or the profile was not written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotWritten {
+    /// It would not be right.
+    Refused(Refused),
+    /// The file cannot be written.
+    File(Refused),
+}
+
+impl From<Refused> for NotWritten {
+    fn from(why: Refused) -> Self {
+        Self::Refused(why)
+    }
+}
+
+impl From<NotWritten> for Refused {
+    fn from(why: NotWritten) -> Self {
+        match why {
+            NotWritten::Refused(why) | NotWritten::File(why) => why,
+        }
+    }
+}

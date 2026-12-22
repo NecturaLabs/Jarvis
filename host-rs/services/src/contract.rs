@@ -30,12 +30,17 @@ pub struct Contract {
     pub blocks: HashMap<String, Vec<String>>,
     pub units: HashMap<String, Vec<String>>,
     pub memory_check: MemoryCheck,
+    /// How long a command waits for the lock that a switch of modes holds.
+    pub mode_lock_s: u64,
     /// The voice service's memory, without a speech model held in it.
     pub voice_memory_gib: u64,
     /// How much of `MemoryHigh` `MemoryMax` is.
     pub memory_max_percent: u128,
     pub profile: Profile,
     pub loading: Loading,
+    /// The files `uv` makes in an environment beside those of the packages, as a regular
+    /// expression for the whole of a name in there.
+    pub uv_files: String,
     said: HashMap<String, String>,
 }
 

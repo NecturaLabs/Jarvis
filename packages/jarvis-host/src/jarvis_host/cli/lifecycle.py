@@ -189,6 +189,9 @@ def _split_lifecycle(action: str, cfg: config.Config) -> int:
         try:
             if _prepare_split_unit(cfg, action):
                 return 1
+        except modes.ModeLockedError as exc:
+            print(f"jarvis: {exc}", file=sys.stderr)
+            return 1
         except config.ConfigError, OSError, ValueError:
             print(f"jarvis: {said('unit_not_prepared', unit=unit)}", file=sys.stderr)
             return 1
@@ -276,7 +279,7 @@ def cmd_restart(_args: argparse.Namespace) -> int:
     request is being answered none begins until Strata is back. The restart is the owner's own,
     so it is made even when a request is being answered (in a chat window, say): it says that
     it cut one, and requests are not held off then. It is also made when the modes' lock cannot
-    be opened, which is said.
+    be opened, which is said, but not while another process holds that lock.
     """
     if paths.profile() == paths.SANDBOX:  # the sandbox's settings never reach the shared server
         return _restart_voice()
@@ -288,10 +291,30 @@ def cmd_restart(_args: argparse.Namespace) -> int:
     if cfg.strata.mode != "local":
         return _split_lifecycle("restart", cfg)
     reset_failed(STRATA_UNIT, JARVIS_UNIT)
+    server = _restart_server(cfg)
+    if server is None:
+        return 1
+    code, changed, cut = server
+    code = code or _restart_voice()
+    print(f"jarvis: {unit_state(JARVIS_UNIT)}" + (", model server restarted" if changed else ""))
+    if cut:
+        print(f"jarvis: {said('request_cut')}")
+    return code
+
+
+def _restart_server(cfg: config.Config) -> tuple[int, bool, bool] | None:
+    """Restart Strata if its files are newer than it, else make sure that it runs.
+
+    Return the exit code, whether it was restarted and whether that cut off a request, or None when
+    the voice service is not to be restarted either.
+    """
     with contextlib.ExitStack() as held:
         try:
             held.enter_context(modes.locked())
             free = held.enter_context(modes.nobody_answering())
+        except modes.ModeLockedError as exc:
+            print(f"jarvis: {exc}", file=sys.stderr)
+            return None
         except OSError as exc:
             print(f"jarvis: {said('without_lock', why=exc.strerror or exc)}")
             free = True
@@ -300,17 +323,12 @@ def cmd_restart(_args: argparse.Namespace) -> int:
         changed = started is not None and services.strata_changed_since(started)
         if (started is None or changed) and _no_room(cfg, "restart"):
             print("jarvis: nothing was restarted", file=sys.stderr)
-            return 1
-        cut = changed and not free
+            return None
         code = systemctl("restart" if changed else "start", STRATA_UNIT)
         if not code and _not_started(cfg, "restart"):
             print(f"jarvis: {said('voice_not_restarted')}", file=sys.stderr)
-            return 1
-    code = code or _restart_voice()
-    print(f"jarvis: {unit_state(JARVIS_UNIT)}" + (", model server restarted" if changed else ""))
-    if cut:
-        print(f"jarvis: {said('request_cut')}")
-    return code
+            return None
+    return code, changed, changed and not free
 
 
 def reads_log_files(args: argparse.Namespace) -> bool:

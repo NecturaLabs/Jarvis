@@ -1,8 +1,9 @@
 """How a case of `contracts/cases/setup.json` is put to `cli/setup.py`.
 
 A case is laid out as in `lifecycle_cases.py`. `asked` holds the options of the command, `stdin`
-what is typed, and `names` what host names resolve to. The answer has each file and folder the
-command leaves behind, with its rights and with what is in it (one of `texts`).
+what is typed, and `names` what host names resolve to. `own_words` marks a run config of which each
+language says in its own words why it cannot be read; those are left out. The answer has each file
+and folder the command leaves behind, with its rights and with what is in it (one of `texts`).
 `host-rs/services/tests/setup.rs` puts the same cases to the Rust version.
 """
 
@@ -131,7 +132,8 @@ def answer(
     patch.setattr(sys, "stdin", io.StringIO(case.get("stdin", "")))
     output.readouterr()
     try:
-        code: Any = setup.cmd_setup(_args(home, case))
+        with services_cases.others_hold(home, patch, case):
+            code: Any = setup.cmd_setup(_args(home, case))
     except SystemExit as exc:
         code = exc.code
     said = output.readouterr()
@@ -143,6 +145,8 @@ def answer(
         "calls": calls.read_text(encoding="utf-8").splitlines() if calls.exists() else [],
         "left": _left(home, given["texts"]),
     }
+    if case.get("own_words"):
+        found["err"] = found["err"].partition("run.json: ")[0]
     # A file that cannot be put in its place is named by its name before that, too, by chance.
     answer = re.sub(r"'[^']*\.tmp' -> ", "", json.dumps(found))
     return cast("Case", json.loads(answer.replace(str(home), services_cases.HOME)))

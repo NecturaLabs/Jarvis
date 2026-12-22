@@ -30,7 +30,7 @@ use std::{collections::HashMap, env, fs, os::unix::fs::PermissionsExt as _, path
 use jarvis_settings::words::{has_control, quoted};
 
 use crate::{
-    Refused,
+    NotWritten, Refused,
     contract::{CONTRACT, filled, refused},
     files,
     place::Place,
@@ -328,12 +328,12 @@ pub fn speech_unit(place: &Place) -> Result<String, Refused> {
 /// # Errors
 ///
 /// A file cannot be written.
-pub fn write(place: &Place, units: &[(&str, String)]) -> Result<Vec<String>, Refused> {
+pub fn write(place: &Place, units: &[(&str, String)]) -> Result<Vec<String>, NotWritten> {
     let folder = place.unit_folder();
     let written = units.iter().map(|(name, text)| {
         let path = format!("{folder}/{name}");
         let written = files::write_if_changed(&path, text, files::OPEN);
-        written.map_err(|error| Refused(trouble(&error, &path)))?;
+        written.map_err(|error| NotWritten::File(Refused(trouble(&error, &path))))?;
         Ok(path)
     });
     written.collect()

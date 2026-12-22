@@ -4,6 +4,9 @@
 //! Jarvis installs under. Nothing here deletes the settings, a model, a voice or the user's data,
 //! whatever is asked: the last lines say where they are. The checkout, the workspace and Strata are
 //! not touched either.
+//!
+//! The environment goes only when all that is in it came with Jarvis (`environment.rs`). That is
+//! looked at before anything is stopped and once more right before it goes.
 
 use std::{
     fs, io,
@@ -16,12 +19,12 @@ use serde_json::{Map, Value, json};
 use crate::{
     Refused,
     contract::said,
+    environment,
     lifecycle::Talk,
     place::Place,
     python::trouble,
     record::{self, Record},
     setup::{TIMER, UPDATE},
-    strata::{Mode, Strata, set},
     systemd::Systemd,
     units::{JARVIS, SPEECH, STRATA},
     workspace,
@@ -29,17 +32,6 @@ use crate::{
 
 /// In the order they stop: the timer before the update it starts, the voice before its model.
 const UNITS: [&str; 5] = [TIMER, UPDATE, JARVIS, SPEECH, STRATA];
-/// The folders and files `uv` and packages make at the top of an environment. Others are somebody's
-/// own.
-const VENV_FOLDERS: [&str; 6] = ["bin", "lib", "lib64", "include", "share", "etc"];
-const VENV_FILES: [&str; 6] = [
-    "pyvenv.cfg",
-    ".gitignore",
-    ".lock",
-    "CACHEDIR.TAG",
-    "CMakeLists.txt",
-    "COPYING",
-];
 /// What the user types to go on.
 const CONFIRM: &str = "yes";
 
@@ -64,6 +56,10 @@ struct Plan {
     notes: Vec<String>,
     /// What only the user deletes, for the last lines.
     left: Vec<(String, PathBuf)>,
+    /// The environment, when it goes.
+    venv: Option<PathBuf>,
+    /// The link to `jarvisctl`, when it goes, with the environment it must lead into.
+    link: Option<(PathBuf, PathBuf)>,
 }
 
 /// Something that could not be stopped or removed.
@@ -183,9 +179,10 @@ impl Uninstall<'_> {
             let about = [("path", own.display().to_string())];
             plan.notes.push(said("gone_runs_from", &about));
         }
-        if let Some(link) = self.link(record, &mut plan.notes) {
+        plan.link = self.link(record, &mut plan.notes);
+        if let Some((link, _)) = &plan.link {
             plan.remove
-                .push((link, "the jarvisctl command link".into()));
+                .push((link.clone(), "the jarvisctl command link".into()));
         }
         plan.left = self.of_the_user(settings);
         let kept = plan.left.iter();
@@ -211,11 +208,12 @@ impl Uninstall<'_> {
             }
         }
         if let Some(venv) = venv {
-            if let Some(why) = self.may_hold_own_files(&venv, settings) {
+            if let Some(why) = environment::why_it_stays(&venv) {
                 let about = [("path", venv.display().to_string()), ("why", why)];
                 plan.notes.push(said("gone_venv_stays", &about));
                 return plan; // the record stays too, for a second run
             }
+            plan.venv = Some(venv.clone());
             plan.remove
                 .push((venv, "Jarvis's Python environment".into()));
         }
@@ -276,7 +274,7 @@ impl Uninstall<'_> {
     }
 
     /// The link to `jarvisctl` that the installer made, if it still leads into its environment.
-    fn link(&self, record: Option<&Record>, notes: &mut Vec<String>) -> Option<PathBuf> {
+    fn link(&self, record: Option<&Record>, notes: &mut Vec<String>) -> Option<(PathBuf, PathBuf)> {
         let made = record.and_then(|record| Some((record.link.as_ref()?, record.venv.as_ref()?)));
         let Some((link, venv)) = made else {
             let found = record::link_file(self.place);
@@ -293,7 +291,7 @@ impl Uninstall<'_> {
             notes.push(said("gone_link_elsewhere", &[("path", link.clone())]));
             return None;
         }
-        Some(path.to_owned())
+        Some((path.to_owned(), venv.into()))
     }
 
     /// What is always kept and where it is: the settings, the data and the models.
@@ -308,64 +306,6 @@ impl Uninstall<'_> {
         kept.into_iter()
             .filter(|(_, path)| is_there(path))
             .collect()
-    }
-
-    /// Why files of the user may be in the environment `venv`, if anything says so. Without settings
-    /// that can be read nobody knows what they name in there.
-    fn may_hold_own_files(
-        &self,
-        venv: &Path,
-        settings: Option<&Map<String, Value>>,
-    ) -> Option<String> {
-        let Some(settings) = settings else {
-            return Some(said("venv_unknown", &[]));
-        };
-        let place = real(venv);
-        let kept = [
-            self.models(Some(settings)),
-            workspace::folder(settings, &self.place.folders.home),
-            self.place.config.clone(),
-            self.place.state.clone(),
-        ];
-        if kept
-            .iter()
-            .any(|kept| real(Path::new(kept)).starts_with(&place))
-        {
-            return Some(said("venv_holds_own", &[]));
-        }
-        let strata = Strata::of(settings, Mode::Normal);
-        let mut named = vec![Value::Object(settings.clone())];
-        for run in [&strata.run_config, &strata.coding_run_config] {
-            let Some(path) = set(run) else { continue };
-            let read = fs::read_to_string(path).ok();
-            match read.and_then(|text| serde_json::from_str(&text).ok()) {
-                Some(run) => named.push(run),
-                None => return Some(said("venv_run_unknown", &[("path", path.to_owned())])),
-            }
-        }
-        if named.iter().any(|value| names_a_part_of(&place, value)) {
-            return Some(said("venv_holds_own", &[]));
-        }
-        let listed = fs::read_dir(venv).and_then(|parts| {
-            parts
-                .map(|part| Ok(part?.path()))
-                .collect::<io::Result<_>>()
-        });
-        let mut parts: Vec<PathBuf> = match listed {
-            Ok(parts) => parts,
-            Err(error) => return Some(trouble(&error, &venv.display().to_string())),
-        };
-        parts.sort();
-        let other = parts.iter().find_map(|part| {
-            let name = part.file_name()?.to_string_lossy();
-            let usual = if part.is_dir() {
-                VENV_FOLDERS
-            } else {
-                VENV_FILES
-            };
-            (!part.is_symlink() && !usual.contains(&&*name)).then(|| name.into_owned())
-        });
-        other.map(|part| said("venv_other_part", &[("part", part)]))
     }
 
     /// The folder with the models: the one of the settings, else the usual one.
@@ -449,15 +389,12 @@ impl Uninstall<'_> {
                 continue; // a second run needs it to know what is left
             }
             let name = path.display().to_string();
-            match delete(path) {
+            match delete(path, plan) {
                 Ok(()) => {
                     self.talk.check(&format!("removed {what}: {name}"), None);
                     removed.push(name);
                 }
-                Err(error) => {
-                    let why = trouble(&error, &name);
-                    failed.push(Failure { what: name, why });
-                }
+                Err(why) => failed.push(Failure { what: name, why }),
             }
         }
         answer["removed"] = removed.into();
@@ -465,24 +402,6 @@ impl Uninstall<'_> {
             systemd.run(&["daemon-reload"], self.talk);
         }
         failed
-    }
-}
-
-/// Whether a text in `value`, settings or a run config, has the path of something in `place`.
-fn names_a_part_of(place: &Path, value: &Value) -> bool {
-    match value {
-        Value::Object(parts) => parts.values().any(|part| names_a_part_of(place, part)),
-        Value::Array(parts) => parts.iter().any(|part| names_a_part_of(place, part)),
-        // `--mmproj=/a` and `/a:0.5,/b:1` hold a path, too.
-        Value::String(text) => [&**text]
-            .into_iter()
-            .chain(text.split([',', '=']))
-            .any(|part| {
-                part.starts_with('/')
-                    && !part.contains('\0')
-                    && real(Path::new(part)).starts_with(place)
-            }),
-        _ => false,
     }
 }
 
@@ -497,15 +416,22 @@ fn leads_into(link: &Path, folder: &Path) -> bool {
     record::target(link).is_some_and(|target| target != folder && target.starts_with(folder))
 }
 
-/// Removes a file, a link, or a folder with all that is in it. It follows no link.
-fn delete(path: &Path) -> io::Result<()> {
-    let removed = match fs::symlink_metadata(path) {
-        Ok(found) if found.is_dir() => fs::remove_dir_all(path),
-        Ok(_) => fs::remove_file(path),
-        Err(error) => Err(error),
-    };
-    match removed {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        removed => removed,
+/// Removes one thing of the plan. What was put in its place since the plan was made stays.
+fn delete(path: &Path, plan: &Plan) -> Result<(), String> {
+    if plan.venv.as_deref() == Some(path) {
+        return environment::delete(path);
+    }
+    if let Some((link, venv)) = &plan.link
+        && link == path
+        && is_there(link)
+        && !leads_into(link, venv)
+    {
+        return Err(said("link_changed", &[]));
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Err(trouble(&error, &path.to_string_lossy()))
+        }
+        _ => Ok(()),
     }
 }

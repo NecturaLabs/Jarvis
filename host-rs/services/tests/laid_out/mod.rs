@@ -4,6 +4,7 @@ use std::{
     fs::{self, Permissions},
     os::unix::fs::{PermissionsExt as _, symlink},
     path::Path,
+    time::Duration,
 };
 
 use jarvis_services::Place;
@@ -71,5 +72,7 @@ pub fn place(home: &str, sandbox: bool, case: &Value) -> Place {
     let mut place = Place::new(&folders, sandbox, Path::new(&python)).unwrap();
     place.search = format!("{home}/bin").into();
     place.processors = PROCESSORS;
+    place.mode_wait = Duration::from_millis(50);
+    place.save_wait = Duration::from_millis(50);
     place
 }
