@@ -41,6 +41,7 @@ from jarvis_host.webchat.engine_receipts import Receipts
 from jarvis_host.webchat.engine_scope import WORKSPACE
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
+from jarvis_host.webchat.turn_memory import clean_turn_memory
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 from jarvis_host.webchat.workspaces import WorkspaceError
@@ -438,6 +439,7 @@ class EngineLines:
         text = str(event.get("text", ""))
         if (origin := READS.get(name)) is not None:
             self._private = True
+            self._origins.add(origin.value)
             heard = Heard(origin.value, text)
             self._saw(read_by_engine(name, heard) if ok else heard)
         code = _category(event, outcome)
@@ -476,7 +478,7 @@ class EngineLines:
         told = {
             key[:40]: value[:MAX_AUDIT_TEXT] if isinstance(value, str) else value
             for key, value in list(event.items())[:MAX_AUDIT_FIELDS]
-            if isinstance(value, str | int | float) and key not in {"ts", "event", "by"}
+            if isinstance(value, str | int | float) and key not in {"ts", "event", "by", "self"}
         }
         self.kept.audit.record(name, by="engine", **told)
 
@@ -523,7 +525,7 @@ class EngineLines:
 
     def _save(self) -> None:
         if self._checkpoint is not None:
-            origins = sorted(self._origins)
+            origins = sorted(self._origins | self.request.outside)
             self._checkpoint["steers"] = list(self.steers)
             private = self._private or "private" in self._strict
             lost = sorted(self.request.lost_sources)
@@ -549,14 +551,7 @@ class EngineLines:
         self.outcome, code = str(message.get("outcome", "")), str(message.get("code", ""))
         self.seen = obj(message.get("proof"))
         self.receipts.wrote |= bool(self.seen.get("changed"))  # before a restart too
-        memory = kept_turn(message.get("turn"))
-        marks = self._marks(memory or {})
-        if memory is not None:
-            memory.update(marks)
-            if marks["outside"]:
-                memory.pop("thought", None)  # it may repeat outside text as Jarvis's own
-        elif marks["outside"]:
-            memory = marks
+        memory = self._remembered(message.get("turn"))
         if self.outcome == "stopped" or code == "revoked":
             if self.events.web_turn is not None and memory is not None:
                 self.events.web_turn.memory = _stopped(memory, objs(message.get("receipts")))
@@ -581,6 +576,20 @@ class EngineLines:
             done["summary"] = summary
         return reply
 
+    def _remembered(self, told: object) -> dict[str, Any] | None:
+        """Return what the chat keeps of the turn, never without where its text came from."""
+        memory = kept_turn(told)
+        marks = self._marks(memory or {})
+        if memory is not None:
+            memory.update(marks)
+        if not marks["outside"]:
+            return memory
+        if memory is not None:
+            memory.pop("thought", None)  # it may repeat outside text as Jarvis's own
+            if clean_turn_memory(memory) is not None:
+                return memory
+        return marks  # what cannot be kept must not take them along
+
     def _marks(self, told: Mapping[str, object]) -> dict[str, object]:
         """Return where the turn's text came from, never less than this server knows itself."""
         seen = self.request.outside | self._origins
@@ -589,7 +598,7 @@ class EngineLines:
         outside = origin_name(told.get("outside", ""))
         if there and (not outside or outside in ON_THE_PC_VALUES):
             outside = there[0]
-        elif not outside and here:
+        elif here and outside in {"", Origin.PROCESS.value}:
             outside = here[0]
         elif not outside and seen:
             outside = Origin.PROCESS.value if seen == {REMEMBERED_LISTING} else REMEMBERED

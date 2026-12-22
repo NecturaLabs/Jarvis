@@ -24,14 +24,14 @@ from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Request
 from jarvis.policy import Origin
-from jarvis.transcript import Transcript, index_note
+from jarvis.transcript import PICTURES, Transcript, index_note
 from jarvis_host import hostprogram
 from jarvis_host.webchat import toolhost
 from jarvis_host.webchat.chat import state_folder, transcript_folder
 from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
-from jarvis_host.webchat.engine_sandbox import prepared, unlinked
+from jarvis_host.webchat.engine_sandbox import held, prepared
 from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
 from jarvis_host.webchat.engine_turn import LONGEST_LINE, EngineLines, Kept
@@ -64,7 +64,7 @@ from jarvis_host.webchat.worker import (
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
 
     from jarvis.config_webchat import WebchatConfig
     from jarvis.model import StrataModel
@@ -415,24 +415,14 @@ class _Run:
         Raises:
             WorkspaceError: the sandbox could not be made.
         """
-        for folder in (state_folder(self.profile), transcript_folder(self.profile)):
-            unlinked(self.profile, folder)
         workspace = self.sandbox.python.workspaces.mount(self.profile.name)
         request = Request(
             foreign=False, typed=self.words, steered=self.steers, cancelled=self.cancelled
         )
-        kept = Kept(
-            Transcript(transcript_folder(self.profile), "web"),
-            AuditLog(
-                state_folder(self.profile) / "audit.jsonl",
-                tags={"via": "web"},
-                privacy=settings_of(self.profile).privacy,
-            ),
-            self.session,
-        )
         wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
         with (
             contextlib.closing(_Wake(wake)) as bell,
+            self._records() as kept,
             prepared(self.sandbox.program, self.profile, workspace) as ready,
             CommandNetwork(ready.shared, request),
             open_sandbox(ready.command, ready.keep) as process,
@@ -508,6 +498,17 @@ class _Run:
             kept.audit.record("reply", text=reply, seconds=round(took, 2))
             kept.transcript.reply(self.session, reply, seconds=took)
             return reply
+
+    @contextlib.contextmanager
+    def _records(self) -> Generator[Kept]:
+        privacy, profile = settings_of(self.profile).privacy, self.profile
+        with (
+            held(profile, state_folder(profile)) as state,
+            held(profile, transcript_folder(profile)) as transcripts,
+            held(profile, transcript_folder(profile) / PICTURES),
+        ):
+            audit = AuditLog(state / "audit.jsonl", tags={"via": "web"}, privacy=privacy)
+            yield Kept(Transcript(transcripts, "web"), audit, self.session)
 
     def _tools(
         self,

@@ -57,8 +57,8 @@ raise `PROTOCOL` in both when a message changes. Words, limits and tables come f
 ## `engine`: `jarvis-engine`
 
 Answers requests in Jarvis Web's sandboxes ([ADR 0073](../docs/adr/0073-jarvis-web-on-the-rust-engine.md)). The
-program itself is [`cli-rs/process`](../cli-rs/process/README.md). It is built here to carry the digest of its
-sources, as nothing in `cli-rs/` may need a file outside it.
+program itself is [`cli-rs/process`](../cli-rs/process/README.md). It is built from `host-rs/` so that it
+carries a digest of its sources. `cli-rs/` cannot do that, because nothing there may depend on a file outside it.
 
 ## Checks
 

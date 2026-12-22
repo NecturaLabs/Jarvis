@@ -1,9 +1,9 @@
 # Checks around the Rust engine in Jarvis Web
 
-The engine works in a sandbox beside the user's own commands, so the server takes every line of it as text the
-user's sandbox wrote ([ADR 0071](../adr/0071-the-engine-is-a-process.md), "The other side"). This table says where
-each check stood with the Python worker, where it stands now ([ADR 0073](../adr/0073-jarvis-web-on-the-rust-engine.md))
-and which test breaks when it goes. Files are under `packages/jarvis-host/src/jarvis_host/webchat/`, tests under `tests/`.
+The engine works in a sandbox beside the user's own commands, so the server trusts its lines no more than other
+text written in the user's sandbox ([ADR 0071](../adr/0071-the-engine-is-a-process.md), "The other side"). This table says where
+each check is with the Python worker, where it is with the engine ([ADR 0073](../adr/0073-jarvis-web-on-the-rust-engine.md))
+and which test fails if it is removed. Files are under `packages/jarvis-host/src/jarvis_host/webchat/`, tests under `tests/`.
 
 | Check | With the Python worker | With the Rust engine | Test |
 |---|---|---|---|
@@ -20,9 +20,9 @@ and which test breaks when it goes. Files are under `packages/jarvis-host/src/ja
 | An instruction is kept only in the user's own words | `Proof._apply_instruction` | the same, in `toolhost.py` | `test_an_instruction_is_kept_only_in_the_users_words` (both) |
 | A site goes out only as built, checked and asked for in the user's newest words | `SiteTools.deliver` | the same, in `toolhost.py`, and only if the engine saw nothing fail or stay open | `test_a_site_nobody_built_is_told_as_unfinished`, `test_a_site_and_the_notes_come_from_the_tools` |
 | A tool the profile's settings shut stays shut | the agent's registry | `toolhost.py` names it (`without`), the server leaves it out. A profile with `files.deny` stays with the Python worker | `test_a_tool_the_profile_shuts_is_named_for_the_engine_too`, `test_a_profile_that_keeps_files_shut_stays_with_the_worker` |
-| The server's records stay in the profile | the worker wrote them in its sandbox | `engine_sandbox.unlinked` refuses a link on the way | `test_no_record_is_written_through_a_link` |
+| The server's records stay in the profile | the worker wrote them in its sandbox | `engine_sandbox.held` opens each folder without following a link and writes through what it opened | `test_no_record_is_written_through_a_link`, `test_a_link_put_there_meanwhile_gets_no_record` |
 | What the page and the chat get is text from the sandbox | `WorkerEvents`, `clean_*` | the same. A call is shown only when the model's own answer, which passes the server, made it | `test_only_calls_the_model_made_are_shown` |
-| Marks (`outside`, `private`) never fall | the worker's turn | the server adds what it knows itself, to the turn and to the summary (`EngineLines._marks`, `kept_summary`) | `test_a_reply_never_loses_the_marks_this_server_knows`, `test_a_chat_goes_to_the_engine_and_back_as_the_store_keeps_it` |
+| Marks (`outside`, `private`) are never removed | the worker's turn | the server adds what it knows itself, to the turn and to the summary (`EngineLines._marks`, `kept_summary`) | `test_a_reply_never_loses_the_marks_this_server_knows`, `test_a_request_that_read_files_is_never_remembered_as_clean`, `test_a_chat_goes_to_the_engine_and_back_as_the_store_keeps_it` |
 | An audit event for each decision | the agent's audit log | the tools' sandbox and the server write their own. The engine's events are kept beside them, marked `by: engine` | `test_what_was_decided_is_in_the_audit_log` (both), `test_the_engines_own_events_are_not_taken_for_this_servers` |
 | Sign-in and stop are checked before each action | between the worker's steps | before each model call, tool, yes, check and saved step (`_stop_check`) | `test_nothing_begins_once_the_request_was_stopped` |
 | Everything ends with the request | the worker's sandbox | the engine's sandbox, the tools' sandbox and the network's sockets | `test_a_stop_ends_the_command_and_keeps_what_was_done` (both) |

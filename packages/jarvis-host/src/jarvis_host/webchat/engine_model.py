@@ -243,7 +243,7 @@ def messages(raw: object) -> list[dict[str, Any]]:
     """Return the messages of a call. Of a picture only its own bytes pass, never an address."""
     asked = objs(raw)
     for message in asked:
-        if isinstance(parts := message.get("content"), list):
+        if not isinstance(parts := message.get("content"), str | None):
             message["content"] = [part for part in objs(parts) if _shown(part)]
     return asked
 

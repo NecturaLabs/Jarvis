@@ -27,6 +27,7 @@ from jarvis_host.webchat.engine_sandbox import Prepared
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.sandbox import Limits, Sandbox
 from jarvis_host.webchat.steering import Steering
+from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import clean_checkpoint
 from jarvis_host.webchat.workspaces import WorkspaceError
@@ -406,6 +407,24 @@ def test_a_reply_never_loses_the_marks_this_server_knows(line: Line) -> None:
     assert line.turn.memory["outside"] == "memory"
     line.ask(ask, {"wait": "tool_result"}, DONE)  # it says nothing at all of its turn
     assert line.turn.memory == {"outside": "web", "private": False}
+    line.ask(ask, {"wait": "tool_result"}, {**DONE, "turn": {**turn, "at": "x"}})  # no such turn
+    assert line.turn.memory == {"outside": "web", "private": False}
+
+
+def test_a_request_that_read_files_is_never_remembered_as_clean(line: Line) -> None:
+    line.ask(
+        {"type": "model_call", "id": "m1", "body": {"messages": [], "stream": True}},
+        {"wait": "model_result"},
+        {"type": "event", "event": {"type": "call", "id": "c1"}},
+        {"type": "event", "event": {"type": "result", "id": "c1", "outcome": "ok", "text": "x"}},
+        {"type": "checkpoint", "state": {"at": 1}},
+        DONE,
+        model=ListModel([called("read_file", "c1", path="a.txt")]),
+    )
+    line.turn.memory, line.turn.checkpoint = None, line.saved[-1]  # stopped before it was kept
+    kept = stopped_turn(line.turn, "When?", "")
+    assert kept is not None
+    assert (kept["outside"], kept["private"]) == ("file", True)
 
 
 def test_the_engines_own_events_are_not_taken_for_this_servers(line: Line) -> None:
@@ -620,14 +639,36 @@ def test_the_model_is_asked_with_the_servers_settings_only(line: Line) -> None:
     assert given["max_tokens"] <= MAX_TOKENS
 
 
-def test_no_record_is_written_through_a_link(line: Line) -> None:
-    profile, away = line.root / "profiles" / "p1", line.root / "away"
-    (profile / "state").mkdir(parents=True)
+@pytest.mark.parametrize("name", ["", "transcripts", "transcripts/pictures"])
+def test_no_record_is_written_through_a_link(line: Line, name: str) -> None:
+    away = line.root / "away"
     away.mkdir()
-    (profile / "state" / "jarvis").symlink_to(away)
+    link = line.root / "profiles" / "p1" / "state" / "jarvis" / name
+    link.parent.mkdir(parents=True)
+    link.symlink_to(away)
     with pytest.raises(WorkspaceError):
         line.ask(DONE)
     assert not list(away.iterdir())
+
+
+def test_a_link_put_there_meanwhile_gets_no_record(line: Line) -> None:
+    state, away = line.root / "profiles" / "p1" / "state" / "jarvis", line.root / "away"
+    away.mkdir()
+
+    def swap(_messages: object) -> dict[str, Any]:
+        state.rename(state.with_name("moved"))
+        state.symlink_to(away)
+        return said("Noon.")
+
+    line.ask(
+        {"type": "model_call", "id": "m1", "body": {"messages": [], "stream": True}},
+        {"wait": "model_result"},
+        DONE,
+        model=ListModel([swap]),
+    )
+    assert not list(away.iterdir())
+    kept = (state.with_name("moved") / "audit.jsonl").read_text()
+    assert [json.loads(entry)["event"] for entry in kept.splitlines()][-1] == "reply"
 
 
 def test_a_profile_that_keeps_files_shut_stays_with_the_worker(

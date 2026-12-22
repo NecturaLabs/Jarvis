@@ -93,20 +93,32 @@ def commands_file(shared: str = SHARED) -> dict[str, object]:
     }
 
 
-def unlinked(profile: Path, folder: Path) -> None:
-    """Refuse a folder of a profile that a link leads away from it.
+@contextlib.contextmanager
+def held(profile: Path, folder: Path) -> Generator[Path]:
+    """Hold a folder of a profile open, made when missing, and give a path that stays that folder.
 
-    The tools' sandbox can write the profile, and this server keeps its records there.
+    The tools' sandbox can write the profile, and this server keeps its records there. Neither a
+    link on the way nor one put there later can lead a record somewhere else.
 
     Raises:
-        WorkspaceError: a part of the path is a link.
+        WorkspaceError: a part of the path is a link, or no folder.
     """
-    for part in (folder, *folder.parents):
-        if part == profile:
-            return
-        if part.is_symlink():
-            raise WorkspaceError
-    raise WorkspaceError
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    at = -1
+    try:
+        try:
+            at = os.open(profile, flags)
+            for part in folder.relative_to(profile).parts:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, 0o700, dir_fd=at)
+                above, at = at, os.open(part, flags, dir_fd=at)
+                os.close(above)
+        except OSError as exc:
+            raise WorkspaceError from exc
+        yield Path(f"/proc/self/fd/{at}")
+    finally:
+        if at >= 0:
+            os.close(at)
 
 
 def state_folder(profile: Path) -> Path:
