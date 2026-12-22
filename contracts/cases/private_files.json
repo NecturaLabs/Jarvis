@@ -1,0 +1,78 @@
+{
+  "cases": [
+    {
+      "what": "a new file in folders that are missing",
+      "before": {},
+      "path": "a/b/file",
+      "after": {
+        "a": "0700",
+        "a/b": "0700",
+        "a/b/file": "0600"
+      }
+    },
+    {
+      "what": "a file others could read becomes private",
+      "before": {
+        "file": "0644"
+      },
+      "path": "file",
+      "after": {
+        "file": "0600"
+      }
+    },
+    {
+      "what": "a file that is read-only is replaced",
+      "before": {
+        "file": "0400"
+      },
+      "path": "file",
+      "after": {
+        "file": "0600"
+      }
+    },
+    {
+      "what": "a folder that is there keeps its mode",
+      "before": {
+        "a/": "0755"
+      },
+      "path": "a/file",
+      "after": {
+        "a": "0755",
+        "a/file": "0600"
+      }
+    },
+    {
+      "what": "a link in its place is replaced, and what it leads to stays",
+      "before": {
+        "other": "0644",
+        "file": "-> other"
+      },
+      "path": "file",
+      "after": {
+        "other": "0644",
+        "file": "0600"
+      }
+    },
+    {
+      "what": "a link to nothing is replaced",
+      "before": {
+        "file": "-> missing"
+      },
+      "path": "file",
+      "after": {
+        "file": "0600"
+      }
+    },
+    {
+      "what": "a folder in its place is refused, and nothing is left behind",
+      "before": {
+        "file/": "0700"
+      },
+      "path": "file",
+      "refused": true,
+      "after": {
+        "file": "0700"
+      }
+    }
+  ]
+}

@@ -9,6 +9,7 @@ mod checks;
 pub mod confined;
 mod files;
 mod find;
+mod folders;
 mod instructions;
 #[cfg(target_os = "linux")]
 pub mod isolated;
@@ -22,6 +23,7 @@ mod trust;
 
 pub use args::TOOLS;
 pub use calc::Sources as Numbers;
+pub use folders::Folders;
 pub use jarvis_secrets::credential_input;
 pub use notes::{note_block, outside_note};
 pub use provenance::{from_outside, owned, owns_effect, repeats};
