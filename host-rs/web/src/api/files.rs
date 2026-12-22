@@ -4,6 +4,7 @@
 use std::{
     path::Path,
     sync::{Arc, LazyLock, atomic::Ordering},
+    time::Duration,
 };
 
 use base64::{
@@ -34,10 +35,14 @@ use crate::{
 
 const EDITED: &str = "Edited workspace";
 const MOST_FIELDS: usize = 4;
-/// A download of more files or bytes than this waits for its turn: whoever reads slowly keeps its
+/// A download of more files, bytes or names than this waits for its turn: whoever reads slowly keeps its
 /// connection for as long.
 const LARGE_FILES: usize = 1000;
 const LARGE_BYTES: i64 = 50 * 1024 * 1024;
+/// The names of its files are held in memory until it is sent.
+const LARGE_NAMES: usize = 1024 * 1024;
+/// How long a folder to send waits until others are listed.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What the page is told, from `contracts/texts.json`.
 const fn text(name: &str) -> &'static str {
@@ -475,7 +480,11 @@ impl Api {
             Access::Refused(why) => return Ok(shown(asked, no(why))),
         };
         let is_zip = format == "zip";
+        let busy = || shown(asked, no((429, text("download_busy"))));
         let found = if is_zip {
+            let Some(_walking) = self.walks.begin(&user.profile, PATIENCE) else {
+                return Ok(busy());
+            };
             download::folder(root, path)
         } else {
             download::file(root, path)
@@ -485,13 +494,12 @@ impl Api {
             Err(wrong) => return Ok(shown(asked, DOWNLOADING.of(&wrong)?)),
         };
         let mut place = None;
-        if found.size > LARGE_BYTES || found.files > LARGE_FILES {
+        if found.size > LARGE_BYTES || found.files > LARGE_FILES || found.names > LARGE_NAMES {
             // The Python server counts them all: computers download through it.
             let profile = &user.profile;
             let (told, held) = self.link.hold(Question::LargeDownload { profile })?;
             if told["why"] == json!("busy") {
-                let words = text("download_busy");
-                return Ok(shown(asked, no((429, words))));
+                return Ok(busy());
             }
             place = Some(held);
         }

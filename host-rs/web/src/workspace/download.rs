@@ -2,8 +2,11 @@
 //! they are sent, so that no large file is ever held whole.
 
 use std::{
+    collections::HashSet,
     fs::File,
     io::{self, Read as _, Write},
+    sync::{Condvar, Mutex, PoisonError},
+    time::Duration,
 };
 
 use rustix::fs::{FileType, OFlags, Stat, fstat};
@@ -17,6 +20,9 @@ pub const WORKSPACE: i64 = 10_000_000_000;
 const MOST_FILES: usize = 100_000;
 /// The bytes of names in one zip, which are held until its end.
 const LONGEST_NAMES: usize = 16 * 1024 * 1024;
+/// The bytes held of the folders that a walk is in, with what each name takes beside its letters.
+const LARGEST_LISTS: usize = 2 * LONGEST_NAMES;
+const NAME: usize = 48;
 /// What a file adds to a zip beside its content and its name, twice.
 const ENTRY: i64 = 150;
 /// A file from this size on may not fit a plain entry.
@@ -28,6 +34,8 @@ pub struct Download {
     pub name: String,
     pub size: i64,
     pub files: usize,
+    /// The bytes of names that are held until it is sent.
+    pub names: usize,
     root: Inside,
     what: What,
 }
@@ -44,8 +52,47 @@ enum What {
 }
 
 struct Found {
-    parts: Vec<String>,
+    /// From the folder that is sent.
+    path: String,
     size: i64,
+}
+
+/// The accounts whose folder is walked now. A walk may look at every file of a workspace, so there
+/// are only a few at once, and one of an account.
+#[derive(Default)]
+pub struct Walks {
+    accounts: Mutex<HashSet<String>>,
+    ended: Condvar,
+}
+
+/// A walk that has its place until this is dropped.
+pub struct Walking<'a>(&'a Walks, &'a str);
+
+impl Walks {
+    const MOST: usize = 4;
+
+    /// Waits for a place, `None` when there is none after `longest`.
+    pub fn begin<'a>(&'a self, account: &'a str, longest: Duration) -> Option<Walking<'a>> {
+        let accounts = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_full =
+            |accounts: &mut HashSet<_>| accounts.len() >= Self::MOST || accounts.contains(account);
+        let waited = self.ended.wait_timeout_while(accounts, longest, is_full);
+        let (mut accounts, waited) = waited.unwrap_or_else(PoisonError::into_inner);
+        if waited.timed_out() {
+            return None;
+        }
+        accounts.insert(account.to_owned());
+        Some(Walking(self, account))
+    }
+}
+
+impl Drop for Walking<'_> {
+    fn drop(&mut self) {
+        let accounts = self.0.accounts.lock();
+        let mut accounts = accounts.unwrap_or_else(PoisonError::into_inner);
+        accounts.remove(self.1);
+        self.0.ended.notify_all();
+    }
 }
 
 fn regular(root: &Inside, parts: &[String]) -> Done<(File, Stat)> {
@@ -74,6 +121,7 @@ pub fn file(root: Inside, path: &str) -> Done<Download> {
         name,
         size: info.st_size,
         files: 1,
+        names: 0,
         root,
         what: What::File {
             parts,
@@ -83,19 +131,14 @@ pub fn file(root: Inside, path: &str) -> Done<Download> {
 }
 
 /// Offers a folder, or the whole workspace. Its files are listed first, so that what the zip holds
-/// is known before a byte is sent.
+/// is known before a byte is sent. That may take a while and some memory: see `Walks`.
 pub fn folder(root: Inside, path: &str) -> Done<Download> {
     let above = owned(&parts(path)?);
-    let mut found = Vec::new();
-    collect(
-        &open(&root, &above)?,
-        &mut Vec::new(),
-        &mut found,
-        above.is_empty(),
-    )?;
+    let mut walk = Walk::default();
+    walk.collect(&open(&root, &above)?, "", 0, above.is_empty())?;
+    let Walk { found, names, .. } = walk;
     let content: i64 = found.iter().map(|file| file.size).sum();
-    let names: usize = found.iter().map(|file| file.parts.join("/").len()).sum();
-    if content > WORKSPACE || names > LONGEST_NAMES {
+    if content > WORKSPACE {
         return Err(Wrong::TooLarge);
     }
     let around = 2 * i64::try_from(names).unwrap_or(WORKSPACE)
@@ -104,73 +147,90 @@ pub fn folder(root: Inside, path: &str) -> Done<Download> {
         name: format!("{}.zip", above.last().map_or("workspace", String::as_str)),
         size: content + around,
         files: found.len(),
+        names,
         root,
         what: What::Folder { above, found },
     })
 }
 
-/// Lists the files below a folder. Links are left out, and names that another system would take for
-/// a path.
-fn collect(
-    folder: &Inside,
-    parts: &mut Vec<String>,
-    found: &mut Vec<Found>,
-    is_root: bool,
-) -> Done<()> {
-    if parts.len() > DEEPEST {
-        return Ok(());
-    }
-    let mut names = Vec::new();
-    for name in folder.names()? {
-        // One that is no Unicode is in no zip.
-        if let Ok(name) = String::from_utf8(name?) {
-            names.push(name);
+/// The files below a folder. It ends as soon as it would hold too much of them.
+#[derive(Default)]
+struct Walk {
+    found: Vec<Found>,
+    /// The bytes of the paths in `found`.
+    names: usize,
+    /// The bytes held of the folders it is in now.
+    lists: usize,
+}
+
+impl Walk {
+    /// Lists the files below `folder`, whose path is `above`. Links are left out, and names that
+    /// another system would take for a path.
+    fn collect(&mut self, folder: &Inside, above: &str, depth: usize, is_root: bool) -> Done<()> {
+        if depth > DEEPEST {
+            return Ok(());
         }
-    }
-    names.sort_unstable();
-    for name in names {
-        if (is_root && OF_THE_SYSTEM.contains(&name.as_str())) || name.contains(['\\', ':']) {
-            continue;
-        }
-        let Ok(info) = folder.info(&name) else {
-            continue;
-        };
-        match kind(&info) {
-            FileType::Directory => {
-                if let Ok(below) = folder.step(&name) {
-                    parts.push(name);
-                    collect(&below, parts, found, false)?;
-                    parts.pop();
-                }
-            }
-            FileType::RegularFile => {
-                if found.len() >= MOST_FILES {
+        let before = self.lists;
+        let mut names = Vec::new();
+        for name in folder.names()? {
+            // One that is no Unicode is in no zip.
+            if let Ok(name) = String::from_utf8(name?) {
+                self.lists += name.len() + NAME;
+                if self.lists > LARGEST_LISTS {
                     return Err(Wrong::TooLarge);
                 }
-                let mut parts = parts.clone();
-                parts.push(name);
-                found.push(Found {
-                    parts,
-                    size: info.st_size,
-                });
+                names.push(name);
             }
-            _ => {}
         }
+        names.sort_unstable();
+        for name in names {
+            if (is_root && OF_THE_SYSTEM.contains(&name.as_str())) || name.contains(['\\', ':']) {
+                continue;
+            }
+            let Ok(info) = folder.info(&name) else {
+                continue;
+            };
+            let path = || match above {
+                "" => name.clone(),
+                above => format!("{above}/{name}"),
+            };
+            match kind(&info) {
+                FileType::Directory => {
+                    if let Ok(below) = folder.step(&name) {
+                        self.collect(&below, &path(), depth + 1, false)?;
+                    }
+                }
+                FileType::RegularFile => {
+                    let path = path();
+                    let names = self.names + path.len();
+                    if self.found.len() >= MOST_FILES || names > LONGEST_NAMES {
+                        return Err(Wrong::TooLarge);
+                    }
+                    self.names = names;
+                    self.found.push(Found {
+                        path,
+                        size: info.st_size,
+                    });
+                }
+                _ => {}
+            }
+        }
+        self.lists = before;
+        Ok(())
     }
-    Ok(())
 }
 
 impl Download {
     /// Writes all of it. An error leaves a reply that is cut short, never one that looks whole.
     pub fn send(self, mut out: impl Write) -> io::Result<()> {
-        match &self.what {
+        match self.what {
             What::File {
                 parts,
                 revision: was,
             } => {
                 let changed = || io::Error::other("the file changed");
-                let (file, info) = regular(&self.root, parts).map_err(|_| changed())?;
-                if revision(&info) != *was {
+                let (file, info) = regular(&self.root, &parts).map_err(|_| changed())?;
+                if revision(&info) != was {
                     return Err(changed());
                 }
                 if copy(&file, info.st_size, &mut out)? < info.st_size {
@@ -182,7 +242,7 @@ impl Download {
                 let mut zip = ZipWriter::new_stream(UntilItBreaks { out, broke: false });
                 for file in found {
                     let mut parts = above.clone();
-                    parts.extend_from_slice(&file.parts);
+                    parts.extend(file.path.split('/').map(str::to_owned));
                     let Ok((content, info)) = regular(&self.root, &parts) else {
                         continue; // deleted or replaced since it was listed
                     };
@@ -191,7 +251,7 @@ impl Download {
                         .last_modified_time(time(info.st_mtime))
                         .unix_permissions(0o644)
                         .large_file(file.size >= LARGE);
-                    zip.start_file(file.parts.join("/"), options)?;
+                    zip.start_file(file.path, options)?;
                     copy(&content, file.size, &mut zip)?;
                 }
                 zip.finish()?.into_inner().flush()
@@ -307,6 +367,50 @@ mod tests {
         found.send(Leaves(&mut writes)).unwrap_err();
         assert_eq!(writes, [false, true]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_folder_with_too_many_letters_in_its_names_is_refused_on_the_way() {
+        let name = format!("jarvis-web-{}", crate::store::token().unwrap());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        // Deeper than a path may be long, so it is made a step at a time.
+        let long = "x".repeat(255);
+        let mut below = Inside::root(&folder).unwrap();
+        for _ in 0..16 {
+            below = below.folder(&long).unwrap();
+        }
+        let (each, all) = (16 * 256 + 255, 5000);
+        for at in 0..all {
+            let flags = OFlags::WRONLY | OFlags::CREATE;
+            let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+            below.file_with(&format!("{at:0255}"), flags, mode).unwrap();
+        }
+        let mut walk = Walk::default();
+        let ended = walk.collect(&Inside::root(&folder).unwrap(), "", 0, true);
+        std::fs::remove_dir_all(folder).unwrap();
+        assert_eq!(ended.err(), Some(Wrong::TooLarge));
+        assert_eq!(walk.found.len(), LONGEST_NAMES / each);
+        assert!(walk.found.len() < all);
+    }
+
+    #[test]
+    fn few_folders_are_walked_at_once_and_one_of_an_account() {
+        let walks = Walks::default();
+        let soon = Duration::from_millis(20);
+        let first = walks.begin("one", soon).unwrap();
+        assert!(walks.begin("one", soon).is_none());
+        let more: Vec<_> = ["two", "three", "four"]
+            .map(|who| walks.begin(who, soon))
+            .into();
+        assert!(more.iter().all(Option::is_some));
+        assert!(walks.begin("five", soon).is_none());
+        std::thread::scope(|threads| {
+            let next = threads.spawn(|| walks.begin("one", Duration::from_secs(60)).is_some());
+            drop(first);
+            assert!(next.join().unwrap());
+        });
+        assert!(walks.begin("five", soon).is_some());
     }
 
     #[test]

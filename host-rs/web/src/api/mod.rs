@@ -42,7 +42,7 @@ use crate::{
         usage::Usage,
     },
     told::SignIn,
-    workspace::LARGEST_PREVIEW,
+    workspace::{LARGEST_PREVIEW, download::Walks},
 };
 use oauth::{Exchange, Google};
 
@@ -330,6 +330,7 @@ pub struct Api {
     under_way: Semaphore,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
+    walks: Walks,
     /// Whether accounts have workspaces, once that was asked.
     has_workspaces: AtomicBool,
 }
@@ -375,26 +376,26 @@ impl Api {
             link,
             under_way: Semaphore::new(most),
             downloads: Arc::new(Semaphore::new(most)),
+            walks: Walks::default(),
             has_workspaces: AtomicBool::new(false),
         })
     }
 
-    /// Whether to read a body this large: only for someone who is signed in. The Python server says
-    /// what is wrong otherwise, and does not read it either.
+    /// Whether to read a body this large: only for someone who may use the site now. The Python
+    /// server says what is wrong otherwise, and does not read it either.
     pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> bool {
         if length <= LARGEST_BODY {
             return true;
         }
         let (api, wanted) = (Arc::clone(self), wanted.clone());
-        let known = spawn_blocking(move || {
-            let session = wanted.call.as_ref().map(|call| {
-                let cookies = call.cookies.as_deref().unwrap_or_default();
-                hashed(self::cookie(cookies, SESSION_COOKIE, wanted.secure))
-            });
-            let user = session.map(|session| api.access.session(&session));
-            matches!(user, Some(Ok(Some(_))))
+        let admitted = spawn_blocking(move || {
+            let cookies = wanted.call.as_ref()?.cookies.as_deref()?;
+            let session = cookie(cookies, SESSION_COOKIE, wanted.secure);
+            let user = api.access.session(&hashed(session)).ok()?;
+            let user = api.with_provider(user)?;
+            api.refusal(&user).ok()?.is_none().then_some(())
         });
-        known.await.unwrap_or(false)
+        matches!(admitted.await, Ok(Some(())))
     }
 
     /// Answers a request, `request` in the log, on a thread that may wait for a file. It goes on when
@@ -451,14 +452,10 @@ impl Api {
                 let Some(user) = self.identity(&asked)? else {
                     return Ok(Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST));
                 };
-                if !self.consent.accepted(&user.profile)? {
-                    let terms = json!({"error": TERMS_FIRST, "terms": true});
-                    return Ok(Said::json(StatusCode::FORBIDDEN, &terms));
+                match self.refusal(&user)? {
+                    Some(refused) => Ok(refused),
+                    None => answer(self, &asked, &user),
                 }
-                if self.turns_away(&user.profile)? {
-                    return Ok(closed());
-                }
-                answer(self, &asked, &user)
             }
         }
     }
@@ -473,7 +470,20 @@ impl Api {
         if let Some(user) = &user {
             asked.account.get_or_init(|| user.profile.clone());
         }
-        Ok(user.filter(|user| self.provider(user.provider()).is_some()))
+        Ok(self.with_provider(user))
+    }
+
+    fn with_provider(&self, user: Option<Identity>) -> Option<Identity> {
+        user.filter(|user| self.provider(user.provider()).is_some())
+    }
+
+    /// Why someone who is signed in may not use the site now.
+    fn refusal(&self, user: &Identity) -> anyhow::Result<Option<Said>> {
+        if !self.consent.accepted(&user.profile)? {
+            let terms = json!({"error": TERMS_FIRST, "terms": true});
+            return Ok(Some(Said::json(StatusCode::FORBIDDEN, &terms)));
+        }
+        Ok(self.turns_away(&user.profile)?.then(closed))
     }
 
     /// Whether an account is refused because the site is closed for maintenance.
