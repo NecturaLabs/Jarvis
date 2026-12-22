@@ -884,7 +884,9 @@ class Handler(HttpHandler):
     def _gateway_socket(self, query: str) -> None:
         self.close_connection = True
         site = self._site
-        model = gateway.Gateway(site.computers(), site.usage_store(), site.chat, site.testers)
+        model = gateway.Gateway(
+            site.computers(), site.usage_store(), site.chat, site.testers, research=site.research
+        )
         if refused := gateway_socket.serve(
             self.connection, self.headers, query, model, self.standing
         ):

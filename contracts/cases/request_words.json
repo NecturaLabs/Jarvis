@@ -1,0 +1,15 @@
+{
+  "about": "What the user said in the request that a model call is part of (ADR 0079). `repeat` makes a text long.",
+  "cases": [
+    {"name": "one question", "messages": [{"role": "system", "content": "You are Jarvis."}, {"role": "user", "content": "When is high water?"}], "words": "When is high water?"},
+    {"name": "an earlier request is over", "messages": [{"role": "user", "content": "Hello."}, {"role": "assistant", "content": "Hi."}, {"role": "user", "content": "When is high water?"}], "words": "When is high water?"},
+    {"name": "its look-ups and what was added", "messages": [{"role": "user", "content": "Hello."}, {"role": "assistant", "content": "Hi."}, {"role": "user", "content": "When is high water?"}, {"role": "assistant", "content": "I look.", "tool_calls": [{"id": "a"}]}, {"role": "tool", "content": "At noon."}, {"role": "user", "content": "And low water?"}], "words": "When is high water?\nAnd low water?"},
+    {"name": "text beside a picture", "messages": [{"role": "user", "content": [{"type": "text", "text": "Which bird?"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,eA=="}}, {"text": "It is grey."}]}], "words": "Which bird?\nIt is grey."},
+    {"name": "no tool calls is an answer", "messages": [{"role": "user", "content": "Hello."}, {"role": "assistant", "content": "Hi.", "tool_calls": []}, {"role": "user", "content": "Go on."}], "words": "Go on."},
+    {"name": "an answer after the words does not end the search for them", "messages": [{"role": "user", "content": "Tell me."}, {"role": "assistant", "content": "Once"}], "words": "Tell me."},
+    {"name": "nobody said anything", "messages": [{"role": "system", "content": "You are Jarvis."}, {"role": "tool", "content": "At noon."}], "words": ""},
+    {"name": "empty and odd parts", "messages": [{"role": "user", "content": null}, {"role": "user", "content": ""}, {"role": "user", "content": [{"type": "text", "text": 5}]}, {"role": "user", "content": "Go."}], "words": "Go."},
+    {"name": "as long as may be", "repeat": 4000, "messages": [{"role": "user", "content": "é"}], "words": "é"},
+    {"name": "too long keeps both ends", "repeat": 4001, "messages": [{"role": "user", "content": "é"}], "shortened": true}
+  ]
+}

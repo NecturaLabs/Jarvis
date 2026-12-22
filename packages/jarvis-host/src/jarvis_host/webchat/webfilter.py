@@ -161,14 +161,15 @@ class Judge:
 
     def link(self, address: str) -> str:
         """Return why a link may not be followed to `address`, or ""."""
-        refused = self._one(Leaving("open a web page", address))
+        refused = self.one(Leaving("open a web page", address))
         return refused.text if refused is not None else ""
 
     def contact(self, host: str, command: str) -> Refusal | None:
         """Return why `command` may not reach `host`. What it sends there is not known."""
-        return self._one(Leaving(f"run a command that contacts {host}", command))
+        return self.one(Leaving(f"run a command that contacts {host}", command))
 
-    def _one(self, asked: Leaving) -> Refusal | None:
+    def one(self, asked: Leaving) -> Refusal | None:
+        """Return why one thing may not leave. Whatever goes wrong is no yes."""
         try:
             return self.refusal([asked])[0]
         except Exception:  # nothing leaves

@@ -270,6 +270,8 @@ def _model_turn(site: Site, question: dict[str, object], held: socket.socket) ->
     def gone(_place: int = 0) -> bool:  # it says nothing on `held`, so whatever is there is its end
         return bool(select.select([held], [], [], 0)[0])
 
+    if computer := question.get("computer"):  # its look-ups are judged by these words (ADR 0079)
+        site.research.filter.recent.said(str(computer), str(question.get("words") or ""))
     line_key = f"{question['profile']}:cli"
     with held, contextlib.suppress(OSError, ChatStoppedError):  # the computer or program is gone
         if site.chat.holds(line_key):

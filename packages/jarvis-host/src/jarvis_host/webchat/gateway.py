@@ -30,6 +30,7 @@ from jarvis.jsonutil import obj
 from jarvis.model import ModelError, RelayConnectError, RelayError
 from jarvis_host.webchat import maintenance, weblog
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
+from jarvis_host.webchat.gateway_filter import Asker, request_words
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
 
@@ -314,7 +315,9 @@ class Gateway:
 
     def _dispatch(self, exchange: Exchange, computer: Computer, used: Usage) -> None:
         if exchange.path in WEB_ROUTES:
-            self.research.serve(exchange)
+            owner = self.usage.owner(computer.profile)
+            asker = Asker(computer.id, computer.profile, owner, self.chat, exchange.gone)
+            self.research.serve(exchange, asker)
         else:
             self._complete(exchange, computer, used)
 
@@ -394,6 +397,7 @@ class Gateway:
         if body is None:
             exchange.answer(HTTPStatus.BAD_REQUEST, error(TEXTS["no_call"], "invalid_request"))
             return
+        self.research.filter.recent.said(computer.id, request_words(body["messages"]))
         line_key = f"{computer.profile}:cli"
         if self.chat.holds(line_key):
             exchange.answer(
