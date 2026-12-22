@@ -1,10 +1,6 @@
 {
-  "roots": [
-    "host-rs",
-    "cli-rs/Cargo.toml",
-    "contracts"
-  ],
   "files": {
+    "contracts/programs.json": "{\"programs\": [\"jarvis-web\"], \"sources\": [\"host-rs\", \"cli-rs/Cargo.toml\", \"contracts\"], \"left_out\": [\"README.md\", \"cases\", \"dist\", \"examples\", \"target\", \"tests\"]}",
     "host-rs/Cargo.toml": "[workspace]\n",
     "host-rs/Cargo.lock": "",
     "host-rs/web/src/main.rs": "fn main() {}\n",
@@ -24,5 +20,5 @@
     "host-rs/.gitignore": "left out",
     "host-rs/web/src/.main.rs.swp": "left out"
   },
-  "digest": "20cb74b0479b15d8ee05e00e3324e1d91a066847662db4a48b5d985f29098226"
+  "digest": "e384653b8914d198a9a79f133b88d5038ec177cca8802a2281be072053498e38"
 }
