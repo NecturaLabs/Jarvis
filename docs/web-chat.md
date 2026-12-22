@@ -1262,6 +1262,7 @@ terms of use say so.
 The public root should return 200 and anonymous /api/chats requests should return 401.
 /auth/start and /auth/google/start should redirect to their configured providers with the public
 callback. After linking, both sign-in methods open the same conversations and workspace.
+If the linked sign-in had an account of its own, what that account shared goes offline.
 To stop the site, stop its user service and
 remove its proxy route and DNS record. Keep the private state and workspace images for a
 later restart.

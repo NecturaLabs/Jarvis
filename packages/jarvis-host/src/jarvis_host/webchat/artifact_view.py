@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 _PAGES: Final = {name: "\n".join(lines) for name, lines in contract.PAGES["artifact"].items()}
 # Both parts end early: a search that ran on to the text's end from each `[` would take minutes.
-_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((https?://[^)\s]{1,4096})\)")
+_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((https?://[^)\s]{1,2048}+)\)")
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 _BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
 _NUMBER_STARS_RE = re.compile(r"(?<=[0-9])\*{1,2}(?=[0-9])")  # `2*3` and `2**3`, not emphasis

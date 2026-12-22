@@ -106,7 +106,7 @@ fn with_emphasis(words: &str) -> String {
 
 /// The address of a link at the start of `words`, up to its `)`.
 fn address(words: &str) -> Option<&str> {
-    const LONGEST: usize = 4096;
+    const LONGEST: usize = 2048;
     let after = ["https://", "http://"].map(|begin| words.strip_prefix(begin));
     let after = after.into_iter().flatten().next()?;
     let is_end = |(_, letter): &(usize, char)| *letter == ')' || is_space(*letter);
