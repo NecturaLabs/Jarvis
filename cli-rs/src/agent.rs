@@ -72,20 +72,27 @@ const TYPED_COMMAND: &str = "(The user ran this command themselves and has alrea
 /// Longest section one `write_file` call may carry. The model is asked for shorter ones.
 const MAX_WRITE: u64 = 64 * 1024;
 
-pub struct Runtime {
+/// What the agent works with on this side: the settings, the sign-in, the project and the chat.
+pub struct Host {
     pub p: Profile,
     pub folder: PathBuf,
-    pub mode: String,
-    pub channel: &'static str,
-    pub model: String,
-    pub model_label: Option<String>,
-    pub effort: String,
     pub conv: Conversation,
     pub gateway: Gateway,
     pub local: Local,
-    pub vision: bool,
+    pub model: String,
+    pub model_label: Option<String>,
     media: jarvis_media::Media,
     approved_site: bool,
+    identity: String,
+    access: bool,
+}
+
+pub struct Runtime {
+    pub host: Host,
+    pub mode: String,
+    pub channel: &'static str,
+    pub effort: String,
+    pub vision: bool,
     pub sources: Vec<String>,
     /// How an answer names each of `sources`.
     places: Vec<String>,
@@ -97,8 +104,6 @@ pub struct Runtime {
     pub checks: Vec<Value>,
     pub context: usize,
     pub selected: Option<String>,
-    identity: String,
-    access: bool,
 }
 pub fn inert(text: &str) -> String {
     text.replace('<', "&lt;").replace('>', "&gt;")
@@ -181,19 +186,23 @@ impl Runtime {
         gateway.configure_tools(budget, disabled);
         let helpers = jarvis_media::Media::new(folder.clone());
         Ok(Self {
-            p,
-            folder,
+            host: Host {
+                p,
+                folder,
+                conv,
+                gateway,
+                local,
+                model: String::new(),
+                model_label: None,
+                media: helpers,
+                approved_site: false,
+                identity,
+                access,
+            },
             mode: mode.into(),
             channel,
-            model: String::new(),
-            model_label: None,
             effort: effort.into(),
-            conv,
-            gateway,
-            local,
-            media: helpers,
             vision: false,
-            approved_site: false,
             sources: vec![],
             places: vec![],
             receipts: vec![],
@@ -203,20 +212,19 @@ impl Runtime {
             given_back: false,
             context: 49152,
             selected: None,
-            identity,
-            access,
         })
     }
     pub fn active(&self) -> bool {
-        self.conv.retained()
-            && self.conv.current_owner(&self.p)
-            && folder_id(&self.folder).is_ok_and(|v| v == self.identity)
-            && (!self.access || self.local.allowed())
-            && self.gateway.active()
+        self.host.conv.retained()
+            && self.host.conv.current_owner(&self.host.p)
+            && folder_id(&self.host.folder).is_ok_and(|v| v == self.host.identity)
+            && (!self.host.access || self.host.local.allowed())
+            && self.host.gateway.active()
     }
     pub fn report_tests(&self, result: &Value, ui: &mut dyn Interaction) {
         if self.channel == "interactive"
             && self
+                .host
                 .p
                 .setting("chat", "project_line")
                 .and_then(|v| v.as_bool())
@@ -229,7 +237,7 @@ impl Runtime {
         }
     }
     pub(crate) fn compact_at(&self) -> usize {
-        let percent = self.p.number("chat", "auto_compact_percent", 80);
+        let percent = self.host.p.number("chat", "auto_compact_percent", 80);
         self.context
             * if (1..=100).contains(&percent) {
                 percent
@@ -239,7 +247,8 @@ impl Runtime {
             / 100
     }
     pub fn memory_budget(&self) -> usize {
-        self.p
+        self.host
+            .p
             .number(
                 "chat",
                 "memory_tokens",
@@ -249,15 +258,15 @@ impl Runtime {
     }
     pub fn context_estimate(&self) -> ContextEstimate {
         let schemas = tools::schemas(
-            &self.p,
+            &self.host.p,
             &self.mode,
-            self.access,
+            self.host.access,
             self.channel,
-            &self.media,
+            &self.host.media,
             &[],
         );
         // The model server's own count, once known, so the figure does not jump when a task ends.
-        let ratio = self.conv.meta["token_ratio"].as_f64().unwrap_or(1.);
+        let ratio = self.host.conv.meta["token_ratio"].as_f64().unwrap_or(1.);
         let counted = |estimate: usize| (estimate as f64 * ratio).ceil() as usize;
         let fixed = counted(
             (self.system().chars().count() + json!(schemas).to_string().chars().count())
@@ -266,6 +275,7 @@ impl Runtime {
         );
         let budget = self.memory_budget();
         let memory = self
+            .host
             .conv
             .messages(budget * 3)
             .iter()
@@ -280,9 +290,9 @@ impl Runtime {
         let memory = counted(memory);
         let used = fixed + memory;
         let percent = ((used as f64 * 100. / self.context.max(1) as f64).round() as usize).min(100);
-        let turns = self.conv.turns().len();
+        let turns = self.host.conv.turns().len();
         let suffix = if turns == 1 { "" } else { "s" };
-        let summary = if self.conv.data["summary"]
+        let summary = if self.host.conv.data["summary"]
             .as_str()
             .is_some_and(|s| !s.is_empty())
         {
@@ -302,6 +312,7 @@ impl Runtime {
         );
         let mut report = report;
         if let Some(metrics) = self
+            .host
             .conv
             .active_turns()
             .iter()
@@ -328,7 +339,7 @@ impl Runtime {
             }
         }
         let report =
-            jarvis_terminal::figures(&report, self.p.text("chat", "number_format", "comma"));
+            jarvis_terminal::figures(&report, self.host.p.text("chat", "number_format", "comma"));
         ContextEstimate {
             percent,
             report,
@@ -342,10 +353,10 @@ impl Runtime {
                 && matches!(mode, "ask" | "auto_edit" | "plan" | "yolo" | "yolofr"),
             "Permission mode is fixed"
         );
-        self.gateway.clear_revisions();
-        self.media.clear();
-        self.approved_site = false;
-        self.local.set_mode(mode);
+        self.host.gateway.clear_revisions();
+        self.host.media.clear();
+        self.host.approved_site = false;
+        self.host.local.set_mode(mode);
         self.mode = mode.into();
         Ok(())
     }
@@ -353,10 +364,10 @@ impl Runtime {
         if self.channel != "editor" {
             return;
         }
-        self.gateway.clear_revisions();
-        self.media.clear();
-        self.approved_site = false;
-        self.local.set_mode(mode);
+        self.host.gateway.clear_revisions();
+        self.host.media.clear();
+        self.host.approved_site = false;
+        self.host.local.set_mode(mode);
         self.mode = mode.into();
     }
     #[cfg(test)]
@@ -385,7 +396,7 @@ impl Runtime {
             "\n\nChannel: {}. Permissions: {}.\nLocal project access: {}. OS: {}.",
             self.channel,
             self.mode,
-            if self.access {
+            if self.host.access {
                 "available"
             } else {
                 "unavailable"
@@ -407,10 +418,10 @@ impl Runtime {
         if self.mode == "plan" {
             out.push_str(" Give the proposed plan and stop before implementation.");
         }
-        if self.mode != "plan" && !tools::denied(&self.p, "todo_write") {
+        if self.mode != "plan" && !tools::denied(&self.host.p, "todo_write") {
             out.push_str("\nUse todo_write for multi-step implementation; skip it for short read-only answers. Keep the list true as you go: as soon as a task is done, mark it completed and the next one in_progress, in the same response as your next call.");
         }
-        if self.access {
+        if self.host.access {
             out.push_str("\nFile tools and commands already start in the open project folder on this PC. Use relative paths such as src/main.ts, with . for the folder itself. Never guess an absolute path. If one is needed, run pwd. Start a server or watcher with & so the command returns. It keeps running until this chat closes.");
             if !matches!(self.mode.as_str(), "plan" | "read_only") {
                 out.push_str("\nWhere a new project goes: list the open folder first. If it is empty, hidden files aside, build the project directly in it. If it holds anything else, make one new folder named after the project and keep every file of it in there, unless the user names a place or is extending what is already there. Say in the answer which folder it is in.");
@@ -425,13 +436,13 @@ impl Runtime {
                 out.push_str("\nCode is done only when the project's formatter, linter and type check pass after your last change, with every finding fixed at its cause, and you have reviewed your work against the request. A new project gets its linter before its features.");
                 out.push_str("\nBefore you call anything interactive done, use it the way its user would: check that each main action does the right thing, also a few seconds later, and test its rules with a short script. A clean build and a page that loads show neither.");
             }
-            if self.local.scratch_dir().is_some() {
+            if self.host.local.scratch_dir().is_some() {
                 out.push_str(" Use TMPDIR for scratch files and read_file for <persisted-output>.");
             }
         }
-        if self.access
-            && !tools::denied(&self.p, "use_tools")
-            && !tools::denied(&self.p, "read_guide")
+        if self.host.access
+            && !tools::denied(&self.host.p, "use_tools")
+            && !tools::denied(&self.host.p, "read_guide")
         {
             out.push_str(
                 "\nBefore any other tool or answer on a matching project task, call read_guide ALONE (never alongside list_files or read_file) for ALL matching guides at once, even for a short review, one-line sketch or simple fix, and wait for their text:\n\
@@ -463,8 +474,10 @@ impl Runtime {
              Disclose failed verification when requested or material; omit irrelevant lookup failures. \
              Distinguish snippets, secondary reports, abstracts and full papers. Keep namesakes separate without connecting evidence.",
         );
-        if self.access {
-            if !tools::denied(&self.p, "use_tools") && !tools::denied(&self.p, "artifact_create") {
+        if self.host.access {
+            if !tools::denied(&self.host.p, "use_tools")
+                && !tools::denied(&self.host.p, "artifact_create")
+            {
                 out.push_str(
                     "\nFor detailed research reports or plans, write a local .md file on this PC with write_file; if the user explicitly asks for an artifact, load artifacts via use_tools and save a frontend-designed one-page sidebar-navigation HTML report on Jarvis Web with artifact_create (private by default unless visibility is specified). Answer quick single-fact lookups directly in chat.",
                 );
@@ -474,13 +487,13 @@ impl Runtime {
                 );
             }
         }
-        let clock_rule = if self.p.text("chat", "time_format", "12h") == "24h" {
+        let clock_rule = if self.host.p.text("chat", "time_format", "12h") == "24h" {
             "\nFormat clock times in 24-hour syntax (for example, 14:30) unless the user asks otherwise."
         } else {
             "\nFormat clock times in 12-hour syntax with AM/PM (for example, 2:30 PM) unless the user asks otherwise."
         };
         out.push_str(clock_rule);
-        let numbers = match self.p.text("chat", "number_format", "comma") {
+        let numbers = match self.host.p.text("chat", "number_format", "comma") {
             "dot" => "a dot between thousands and a comma for decimals (for example, 1.234,5)",
             "none" => "no separator between thousands (for example, 1234.5)",
             _ => "",
@@ -491,13 +504,13 @@ impl Runtime {
         if matches!(self.channel, "interactive" | "editor") {
             out.push_str("\nCite file and page reads with the [S-number] label from this turn, and only where that result itself states the fact.");
         }
-        let recovery = self.local.recovery();
+        let recovery = self.host.local.recovery();
         if recovery["unresolved"].as_u64().unwrap_or(0) > 0 {
             out.push_str("\nAn interrupted action may have partially succeeded. Inspect its effects before retrying. Retry only what still needs doing.");
         }
         if recovery["recovering"] == true {
-            if self.access {
-                out.push_str(&format!("\n{}", self.local.interrupted_changes()));
+            if self.host.access {
+                out.push_str(&format!("\n{}", self.host.local.interrupted_changes()));
             }
             out.push_str("\nFollow the newest request. Inspect the interrupted work first. Keep completed work. Clean up only your own partial changes as needed, then follow the new direction. Never resume cancelled work on your own.");
         }
@@ -505,17 +518,17 @@ impl Runtime {
         if self.channel == "interactive" {
             out.push_str("\nIf the subject, source or goal is missing or materially different outcomes remain possible, clarify BEFORE acting. If a decision only the user can make, such as the look, the scope or a trade-off, comes up later, finish what does not depend on it, then ask the same way instead of guessing. Settle small details yourself. To ask, end the reply with a question ending in ? and 3-8 short choices on separate lines, ending choice 1 with ` (Recommended)`:\n1. Best option (Recommended)\n2. Alternative\n3. Another alternative\nSay in a few words inside choice 1 why you recommend it. Put any report before the question and nothing after the choices. Separate related questions by a blank line. The interface adds free text. Skip when clear.");
         }
-        let prefs = self.local.preferences();
+        let prefs = self.host.local.preferences();
         if let Some(text) = prefs["user"].as_str().filter(|s| !s.is_empty()) {
             out.push_str(&format!("\n\n<jarvis-user>\n{text}\n</jarvis-user>"));
         }
-        if self.access
+        if self.host.access
             && let Some(text) = prefs["project"].as_str().filter(|s| !s.is_empty())
         {
             out.push_str(&format!("\n\n<jarvis-project>\n{text}\n</jarvis-project>"));
         }
         if self.channel != "editor" {
-            out.push_str(&self.local.saved_notes());
+            out.push_str(&self.host.local.saved_notes());
         }
         out
     }
@@ -523,12 +536,12 @@ impl Runtime {
     fn remembers(&self) -> bool {
         self.channel == "interactive"
             && !matches!(self.mode.as_str(), "plan" | "read_only")
-            && !tools::denied(&self.p, "remember")
+            && !tools::denied(&self.host.p, "remember")
     }
     /// Text the user did not write: what tools returned in this chat, and answers drawn from it.
     fn seen_text(&self, t: &Turn) -> Vec<String> {
         let mut seen = t.results.clone();
-        for turn in self.conv.turns() {
+        for turn in self.host.conv.turns() {
             let work = turn["work"].as_array().into_iter().flatten();
             seen.extend(
                 work.filter(|m| m["role"] == "tool")
@@ -538,15 +551,15 @@ impl Runtime {
                 seen.extend(turn["reply"].as_str().map(str::to_owned));
             }
         }
-        for summary in [&self.conv.data["summary"], &json!(t.window.summary)] {
-            if self.conv.data["summary_outside"] == true || !t.outside.is_empty() {
+        for summary in [&self.host.conv.data["summary"], &json!(t.window.summary)] {
+            if self.host.conv.data["summary_outside"] == true || !t.outside.is_empty() {
                 seen.extend(summary.as_str().map(str::to_owned));
             }
         }
         seen
     }
     pub fn request(&self, messages: &[Value], schemas: &[Value], stream: bool) -> Value {
-        let (reply, think) = budget(&self.p, &self.effort);
+        let (reply, think) = budget(&self.host.p, &self.effort);
         let mut req =
             json!({"messages":messages,"max_tokens":reply+think,"reasoning_effort":self.effort});
         if think == 0 {
@@ -562,6 +575,7 @@ impl Runtime {
             req["model"] = json!(selected);
         }
         if let Some(n) = self
+            .host
             .p
             .setting("coding", "temperature")
             .and_then(|v| v.as_float())
@@ -618,12 +632,13 @@ impl Runtime {
         {
             ui.emit(json!({"type":"notice","text":format!("Could not save the unfinished request. {error}")}));
         }
-        if self.conv.retained() && !self.receipts.is_empty() {
-            self.local
+        if self.host.conv.retained() && !self.receipts.is_empty() {
+            self.host
+                .local
                 .finish_turn(result.is_err())
                 .map_err(anyhow::Error::msg)?;
             if !self.checks.is_empty() {
-                self.checks = self.local.recovery()["checks"]
+                self.checks = self.host.local.recovery()["checks"]
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
@@ -640,8 +655,8 @@ impl Runtime {
         self.checks.clear();
         self.outcome = "failed".into();
         self.given_back = false;
-        self.local.begin_turn();
-        self.local.user_words(typed);
+        self.host.local.begin_turn();
+        self.host.local.user_words(typed);
     }
 
     /// Run a command the user typed, show its output and let the model say what matters in it.
@@ -656,21 +671,23 @@ impl Runtime {
         self.begin_turn(text);
         let args =
             json!({"command":text.strip_prefix('!').context("Missing command prefix")?.trim()});
-        let result = if tools::denied(&self.p, "run_command") {
+        let result = if tools::denied(&self.host.p, "run_command") {
             let result = json!({"ok":false,"reason":"tool_disabled","text":"Commands are disabled","started":false});
             let receipt = tool_receipt("run_command", &args, &result, Duration::ZERO);
-            storage::audit(&self.p, &receipt)?;
+            storage::audit(&self.host.p, &receipt)?;
             self.receipts.push(public_receipt(&receipt));
             result
         } else {
             ui.settling(true);
             let result = self
+                .host
                 .local
                 .execute("run_command", &args, &[], cancel, &mut |q| ui.approve(q));
             ui.settling(false);
             self.receipts
                 .push(public_receipt(local_receipt(&result, ui)));
-            self.local
+            self.host
+                .local
                 .finish_turn(cancel.load(Ordering::Acquire))
                 .map_err(anyhow::Error::msg)?;
             result
@@ -681,10 +698,10 @@ impl Runtime {
         if !cancelled || display_outcome(receipt) != "cancelled" {
             let mut event = tool_event(
                 receipt["attempt"].as_str().unwrap_or_default(),
-                &self.local.shown_args(&args),
+                &self.host.local.shown_args(&args),
                 &result,
                 receipt,
-                self.p.text("chat", "number_format", "comma"),
+                self.host.p.text("chat", "number_format", "comma"),
             );
             // The answer that follows shows the whole output.
             event["direct"] = json!(true);
@@ -714,14 +731,14 @@ impl Runtime {
                     self.active() && !cancel.load(Ordering::Acquire),
                     Cancelled("Cancelled")
                 );
-                self.conv.verify_revision()?;
+                self.host.conv.verify_revision()?;
                 "Could not summarize earlier turns. History unchanged."
             }
         };
         let quiet = text == "Conversation compacted";
         let mut notice = json!({"type":"notice","text":text,"quiet":quiet});
         if quiet {
-            notice["summary"] = self.conv.data["summary"].clone();
+            notice["summary"] = self.host.conv.data["summary"].clone();
         }
         ui.emit(notice);
         Ok(())
@@ -739,8 +756,8 @@ impl Runtime {
     ) -> Result<String> {
         let unlimited = self.channel != "editor";
         let started = Instant::now();
-        let deadline =
-            (!unlimited).then(|| started + self.p.seconds("chat", "max_seconds", 600., 10., 3600.));
+        let deadline = (!unlimited)
+            .then(|| started + self.host.p.seconds("chat", "max_seconds", 600., 10., 3600.));
         let Progress {
             state,
             messages,
@@ -757,8 +774,9 @@ impl Runtime {
         };
         messages.push(json!({"role":"system","content":self.system()}));
         *request = input.to_owned();
-        self.conv.verify_revision()?;
-        if !self.conv.active_turns().is_empty() && self.context_estimate().used >= self.compact_at()
+        self.host.conv.verify_revision()?;
+        if !self.host.conv.active_turns().is_empty()
+            && self.context_estimate().used >= self.compact_at()
         {
             state.window.history_tried = true;
             self.compact_earlier(cancel, ui)?;
@@ -775,7 +793,8 @@ impl Runtime {
                 .media
                 .iter()
                 .map(|source| {
-                    self.local
+                    self.host
+                        .local
                         .stage_attachment(source.extension(), source.bytes())
                         .map_or_else(
                             || "unavailable".to_owned(),
@@ -793,10 +812,14 @@ impl Runtime {
         let begin = WORK_BEGINS;
         let mut continuation = String::new();
         let mut continuations = 0;
-        let count = self.p.number("chat", "max_steps", 30).clamp(1, 100);
-        let max_calls = self.p.number("chat", "max_tool_calls", 40).clamp(1, 200);
+        let count = self.host.p.number("chat", "max_steps", 30).clamp(1, 100);
+        let max_calls = self
+            .host
+            .p
+            .number("chat", "max_tool_calls", 40)
+            .clamp(1, 200);
         let mut calls = 0;
-        let mut guard = crate::claims::Guard::after(self.conv.turns());
+        let mut guard = crate::claims::Guard::after(self.host.conv.turns());
         if let Some((args, result)) = ran.take() {
             messages[begin - 1]["content"] = json!(format!("{input}\n\n{TYPED_COMMAND}"));
             messages.extend(typed_call(&args, &result));
@@ -834,20 +857,20 @@ impl Runtime {
             for steer in ui.steer() {
                 continuation.clear();
                 continuations = 0;
-                self.local.user_words(&steer);
+                self.host.local.user_words(&steer);
                 intent_words.push_str(&format!("\n{steer}"));
                 state.steered();
-                self.local.revisit_inspections();
+                self.host.local.revisit_inspections();
                 request.push_str(&format!("\n{steer}"));
                 state.window.steers.push(messages.len() - begin);
                 messages.push(json!({"role":"user","content":format!("{steer}\n\n{STEERED}")}));
             }
             let mut schemas = tools::schemas(
-                &self.p,
+                &self.host.p,
                 &self.mode,
-                self.access,
+                self.host.access,
                 self.channel,
-                &self.media,
+                &self.host.media,
                 &state.loaded,
             );
             schemas.retain(|schema| {
@@ -862,7 +885,7 @@ impl Runtime {
                 state.window.history_tried = true;
                 self.compact_earlier(cancel, ui)?;
             }
-            let rehydration = state.rehydration(&self.conv);
+            let rehydration = state.rehydration(&self.host.conv);
             let through = state.window.through;
             let mut body = state.window.request(
                 self,
@@ -876,15 +899,16 @@ impl Runtime {
             )?;
             if state.window.through != through {
                 state.condensed();
-                self.local.revisit_inspections();
+                self.host.local.revisit_inspections();
             }
             if std::mem::take(&mut state.must_look) {
                 body["tool_choice"] = json!("required");
             }
             state.visible_guides(&body["messages"]);
-            let request_timeout = self
-                .p
-                .seconds("coding", "request_timeout_s", 600., 1., 86400.);
+            let request_timeout =
+                self.host
+                    .p
+                    .seconds("coding", "request_timeout_s", 600., 1., 86400.);
             *asked = true;
             let mut tries = 0;
             let response = loop {
@@ -893,14 +917,15 @@ impl Runtime {
                         .min(request_timeout)
                 });
                 let answer = if self.channel == "interactive" {
-                    measured_completion(&self.gateway, body.clone(), cancel, timeout, ui).map(
+                    measured_completion(&self.host.gateway, body.clone(), cancel, timeout, ui).map(
                         |(response, rate)| {
                             self.estimated_tps = rate;
                             response
                         },
                     )
                 } else {
-                    self.gateway
+                    self.host
+                        .gateway
                         .complete(body.clone(), cancel, &mut |_| {}, timeout)
                         .map_err(Into::into)
                 };
@@ -956,7 +981,7 @@ impl Runtime {
                 && continuation.is_empty()
                 && state.edit_requested.is_none()
                 && !state.denied
-                && !self.local.edit_denied()
+                && !self.host.local.edit_denied()
                 && self.automatic_write(&response, &schemas)
             {
                 state.edit_requested = Some(self.edit_requested(&intent_words, cancel, ui));
@@ -971,10 +996,10 @@ impl Runtime {
                 continuation.clear();
                 continuations = 0;
                 for steer in steers {
-                    self.local.user_words(&steer);
+                    self.host.local.user_words(&steer);
                     intent_words.push_str(&format!("\n{steer}"));
                     state.steered();
-                    self.local.revisit_inspections();
+                    self.host.local.revisit_inspections();
                     request.push_str(&format!("\n{steer}"));
                     state.window.steers.push(messages.len() - begin);
                     messages.push(json!({"role":"user","content":format!("{steer}\n\n{STEERED}")}));
@@ -984,7 +1009,7 @@ impl Runtime {
             if let Some(count) = response["usage"]["prompt_tokens"].as_u64() {
                 state.window.calibrate(count);
                 if let Some(ratio) = state.window.ratio {
-                    self.conv.meta["token_ratio"] = json!(ratio);
+                    self.host.conv.meta["token_ratio"] = json!(ratio);
                 }
             }
             if let Some(metrics) = &mut state.window.metrics
@@ -1145,7 +1170,7 @@ impl Runtime {
                     ui.emit(json!({"type":"message","text":words}));
                 }
             }
-            self.local.begin_message();
+            self.host.local.begin_message();
             let mut screenshots = Vec::new();
             if state.report_only() {
                 return self.finish(
@@ -1174,7 +1199,7 @@ impl Runtime {
                     .context("Missing tool call identifier")?;
                 // A terminal stop cancels the rest of this batch. Each call still gets a receipt.
                 let stopped = state.stop.is_some() || inspecting != state.inspection_only;
-                if !stopped && Turn::counts_call(name, self.local.unrestricted_local(name)) {
+                if !stopped && Turn::counts_call(name, self.host.local.unrestricted_local(name)) {
                     calls += 1;
                 }
                 if !unlimited && calls > max_calls {
@@ -1188,6 +1213,7 @@ impl Runtime {
                 let vetoed = state.vetoed(name);
                 let fresh = allowed && !vetoed && state.new_call(name, &args);
                 let timeout = self
+                    .host
                     .p
                     .setting("coding", "shell")
                     .and_then(|s| s.get("timeout_s"))
@@ -1195,7 +1221,8 @@ impl Runtime {
                     .unwrap_or(180)
                     .clamp(1, 3600);
                 let shell_timeout = Duration::from_secs(timeout as u64);
-                self.local
+                self.host
+                    .local
                     .set_timeout(deadline.map_or(shell_timeout, |end| {
                         shell_timeout.min(end.saturating_duration_since(Instant::now()))
                     }));
@@ -1204,7 +1231,7 @@ impl Runtime {
                     ui.emit(json!({"type":"progress","phase":"tool","name":name}));
                 }
                 if self.channel == "editor" && name != "no_action" {
-                    ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.access && self.local.allowed()}));
+                    ui.emit(json!({"type":"tool_start","name":name,"path":args["path"],"mode":args["mode"],"trusted":self.host.access && self.host.local.allowed()}));
                 }
                 let mut new_project = false;
                 let result = if stopped {
@@ -1242,7 +1269,7 @@ impl Runtime {
                 } else if !fresh && name == "todo_write" {
                     // After a compaction the model often sends the list it already has.
                     json!({"ok":true,"text":"The list already says this. Go on with the work."})
-                } else if !fresh && !self.local.unrestricted_local(name) {
+                } else if !fresh && !self.host.local.unrestricted_local(name) {
                     denial("duplicate")
                 } else if name == "no_action" {
                     if let Some(reply) = explicit_answer(&args, tools.len()) {
@@ -1295,8 +1322,9 @@ impl Runtime {
                     new_project = !state.setup_known
                         && matches!(name, "list_files" | "write_file")
                         && !matches!(self.mode.as_str(), "plan" | "read_only")
-                        && !tools::denied(&self.p, "read_guide")
+                        && !tools::denied(&self.host.p, "read_guide")
                         && self
+                            .host
                             .local
                             .starts_project(args["path"].as_str().unwrap_or_default());
                     ui.settling(true);
@@ -1319,7 +1347,7 @@ impl Runtime {
                     self.report_tests(&result, ui);
                 }
                 if fresh {
-                    state.file_revision(&self.local, name, &args, &result);
+                    state.file_revision(&self.host.local, name, &args, &result);
                 }
                 let call_stagnant = state.stagnant(name, &args, &result);
                 rejected_batch &= call_stagnant;
@@ -1349,7 +1377,7 @@ impl Runtime {
                 let length = raw_text.chars().count();
                 let long = name == "run_command" && length > COMMAND_CHARS;
                 let persisted_path = if long || result["model_text"].is_null() && length > 20000 {
-                    self.local.persist_tool_output(uid, raw_text)
+                    self.host.local.persist_tool_output(uid, raw_text)
                 } else {
                     None
                 };
@@ -1409,7 +1437,7 @@ impl Runtime {
                     local_receipt(&result, ui).clone()
                 } else {
                     let receipt = tool_receipt(name, &args, &result, tool_started.elapsed());
-                    storage::audit(&self.p, &receipt)?;
+                    storage::audit(&self.host.p, &receipt)?;
                     receipt
                 };
                 if self.channel == "editor" && name != "no_action" {
@@ -1427,10 +1455,10 @@ impl Runtime {
                 {
                     ui.emit(tool_event(
                         uid,
-                        &self.local.shown_args(&args),
+                        &self.host.local.shown_args(&args),
                         &result,
                         &receipt,
-                        self.p.text("chat", "number_format", "comma"),
+                        self.host.p.text("chat", "number_format", "comma"),
                     ));
                 }
                 ensure!(!interrupted, Cancelled("Cancelled"));
@@ -1448,7 +1476,9 @@ impl Runtime {
                     content.push('\n');
                     content.push_str(hint);
                 }
-                if ok && let Some(list) = state.stale_list(name, at + 1 == tools.len(), &self.conv)
+                if ok
+                    && let Some(list) =
+                        state.stale_list(name, at + 1 == tools.len(), &self.host.conv)
                 {
                     reminder = Some(list);
                 }
@@ -1591,8 +1621,8 @@ impl Runtime {
         state: &Turn,
         unfinished: Option<&str>,
     ) -> Result<()> {
-        let keep = self.p.text("chat", "memory_detail", "full") == "full";
-        self.conv.append(
+        let keep = self.host.p.text("chat", "memory_detail", "full") == "full";
+        self.host.conv.append(
             input,
             reply,
             if keep {
@@ -1624,7 +1654,7 @@ impl Runtime {
             && unfinished.is_none()
             && state.outside.is_empty()
             && !state.thought.trim().is_empty()
-            && let Some(last) = self.conv.data["turns"]
+            && let Some(last) = self.host.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
@@ -1632,14 +1662,14 @@ impl Runtime {
             last["thought"] = json!(storage::redacted(&thought));
         }
         if let Some(kind) = unfinished
-            && let Some(last) = self.conv.data["turns"]
+            && let Some(last) = self.host.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
             last["unfinished"] = json!(kind);
         }
         if let Some(metrics) = &state.window.metrics
-            && let Some(last) = self.conv.data["turns"]
+            && let Some(last) = self.host.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
@@ -1647,7 +1677,7 @@ impl Runtime {
         }
         if keep
             && state.window.through > 0
-            && let Some(last) = self.conv.data["turns"]
+            && let Some(last) = self.host.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
@@ -1664,18 +1694,18 @@ impl Runtime {
         if self.channel == "editor"
             && keep
             && !state.activity.is_empty()
-            && let Some(last) = self.conv.data["turns"]
+            && let Some(last) = self.host.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
             last["activity"] = json!(state.activity);
         }
         if let Some(entries) = &state.plan_entries {
-            self.conv.set_plan(entries.clone());
+            self.host.conv.set_plan(entries.clone());
         }
-        self.conv.record_touched(&state.touched);
-        self.conv.meta["effort"] = json!(self.effort);
-        self.conv.save_turn(&self.p, &state.media)
+        self.host.conv.record_touched(&state.touched);
+        self.host.conv.meta["effort"] = json!(self.effort);
+        self.host.conv.save_turn(&self.host.p, &state.media)
     }
     fn execute(
         &mut self,
@@ -1685,7 +1715,7 @@ impl Runtime {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<Value> {
-        if (t.denied || self.local.edit_denied()) && Turn::blocked_after_denial(name) {
+        if (t.denied || self.host.local.edit_denied()) && Turn::blocked_after_denial(name) {
             return Ok(denial("edit_denied"));
         }
         // A batch can still contain calls from before the last failed search.
@@ -1720,39 +1750,42 @@ impl Runtime {
                 );
             }
             let seen = self.seen_text(t);
-            return Ok(self.local.remember_note(args, &seen));
+            return Ok(self.host.local.remember_note(args, &seen));
         }
         if tools::media(name) {
-            if !self.active() || !self.local.allowed() || self.local.commands_blocked() || t.denied
+            if !self.active()
+                || !self.host.local.allowed()
+                || self.host.local.commands_blocked()
+                || t.denied
             {
                 return Ok(denial("blocked"));
             }
             if args["path"]
                 .as_str()
-                .is_some_and(|v| self.local.from_outside(v, &t.outside))
+                .is_some_and(|v| self.host.local.from_outside(v, &t.outside))
             {
                 return Ok(
                     json!({"ok":false,"reason":"blocked","text":"Not opened: this path appears in text from outside, such as a web page. Ask the user which folder to open."}),
                 );
             }
-            let automatic = self.approved_site
-                || self.local.commands_approved()
+            let automatic = self.host.approved_site
+                || self.host.local.commands_approved()
                 || matches!(self.mode.as_str(), "yolo" | "yolofr");
-            let result = self.media.execute(name, args, cancel, &mut |action| {
+            let result = self.host.media.execute(name, args, cancel, &mut |action| {
                 let choice = if automatic {
                     "once".to_string()
                 } else {
                     ui.approve(action)
                 };
-                if !self.gateway.active()
-                    || !self.local.allowed()
-                    || !self.conv.retained()
+                if !self.host.gateway.active()
+                    || !self.host.local.allowed()
+                    || !self.host.conv.retained()
                     || cancel.load(Ordering::Acquire)
                 {
                     return "deny".into();
                 }
                 if choice == "session" {
-                    self.approved_site = true;
+                    self.host.approved_site = true;
                 }
                 choice
             });
@@ -1781,10 +1814,10 @@ impl Runtime {
                 );
                 return Ok(wrong);
             }
-            if !self.local.document_allowed(args, &t.outside) || !self.active() {
+            if !self.host.local.document_allowed(args, &t.outside) || !self.active() {
                 return Ok(denial("document_blocked"));
             }
-            let root = self.folder.clone();
+            let root = self.host.folder.clone();
             let mut started = false;
             let automatic = matches!(self.mode.as_str(), "yolo" | "yolofr");
             let result = jarvis_documents::execute_checked(
@@ -1800,15 +1833,19 @@ impl Runtime {
                     }
                 },
                 &mut || {
-                    if started || !self.active() || !self.local.document_allowed(args, &t.outside) {
+                    if started
+                        || !self.active()
+                        || !self.host.local.document_allowed(args, &t.outside)
+                    {
                         return false;
                     }
-                    started = self.local.start_document(name, args).is_ok();
+                    started = self.host.local.start_document(name, args).is_ok();
                     started
                 },
             );
             if started {
-                self.local
+                self.host
+                    .local
                     .finish_document(
                         args["output"].as_str().unwrap_or_default(),
                         result["ok"] == true,
@@ -1826,12 +1863,15 @@ impl Runtime {
                 && t.edit_requested != Some(intent::Vote::Edit)
                 && (name == "write_file"
                     || name == "run_command"
-                        && (t.edit_requested.is_some() || self.local.automatic_file_command(args)))
+                        && (t.edit_requested.is_some()
+                            || self.host.local.automatic_file_command(args)))
             {
-                self.local
+                self.host
+                    .local
                     .execute_reviewed(name, args, &t.outside, cancel, &mut approve)
             } else {
-                self.local
+                self.host
+                    .local
                     .execute(name, args, &t.outside, cancel, &mut approve)
             };
             if name == "run_command" && result["ok"] == true && self.active() {
@@ -1841,10 +1881,10 @@ impl Runtime {
                     .flatten()
                     .filter_map(Value::as_str)
                 {
-                    self.media.bind_build(output);
+                    self.host.media.bind_build(output);
                 }
             }
-            if self.local.edit_denied()
+            if self.host.local.edit_denied()
                 || name == "write_file"
                     && result["ok"] != true
                     && matches!(
@@ -1877,7 +1917,7 @@ impl Runtime {
                 .filter_map(Value::as_str)
             {
                 if let Some(path) = args[target].as_str()
-                    && self.local.from_outside(path, &t.outside)
+                    && self.host.local.from_outside(path, &t.outside)
                 {
                     return Ok(denial("outside_target"));
                 }
@@ -1902,6 +1942,7 @@ impl Runtime {
                     "text":"This page required browser verification. Use a different source."}));
             }
             let result = self
+                .host
                 .gateway
                 .read_with_search_limits(args, cancel, &mut t.searches);
             if result["reason"] == "challenge" {
@@ -1912,7 +1953,7 @@ impl Runtime {
         if name == "web_search" && args["read"].is_u64() {
             return Ok(self.search_and_read(args, t, cancel));
         }
-        Ok(self.gateway.execute(name, args, cancel))
+        Ok(self.host.gateway.execute(name, args, cancel))
     }
     /// A search that also opens its first results, which saves the model a step for each page.
     fn search_and_read(&mut self, args: &Value, t: &mut Turn, cancel: &AtomicBool) -> Value {
@@ -1922,14 +1963,14 @@ impl Runtime {
             .and_then(|fields| fields.remove("read"))
             .and_then(|n| n.as_u64())
             .unwrap_or(0) as usize;
-        let mut result = self.gateway.execute("web_search", &query, cancel);
-        if result["ok"] != true || tools::denied(&self.p, "web_read") {
+        let mut result = self.host.gateway.execute("web_search", &query, cancel);
+        if result["ok"] != true || tools::denied(&self.host.p, "web_read") {
             return result;
         }
         let mut text = result["text"].as_str().unwrap_or_default().to_owned();
         result["listed"] = json!(shown::listed(&text));
         let words = args["query"].as_str().unwrap_or_default();
-        let pages = self.gateway.read_results(&text, words, count, cancel);
+        let pages = self.host.gateway.read_results(&text, words, count, cancel);
         result["read"] = json!(pages.len());
         for (url, page) in &pages {
             let page: String = page.chars().take(PAGE_CHARS).collect();

@@ -373,6 +373,7 @@ fn one_shot(
         }
     };
     if let Some(window) = runtime
+        .host
         .gateway
         .editor_model(cancel)
         .and_then(|model| model["context_length"].as_u64())
@@ -394,7 +395,7 @@ fn one_shot(
     };
     let code = u8::from(result.is_err());
     let reply = result.unwrap_or_else(|e| e.to_string());
-    let mut payload = json!({"reply":reply,"server":runtime.gateway.server(),"outcome":runtime.outcome,"tool_outcomes":runtime.receipts,"checks":runtime.checks});
+    let mut payload = json!({"reply":reply,"server":runtime.host.gateway.server(),"outcome":runtime.outcome,"tool_outcomes":runtime.receipts,"checks":runtime.checks});
     if code != 0 {
         payload["error"] = json!(reply);
     } else if let Some(message) = warning {

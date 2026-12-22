@@ -265,6 +265,7 @@ impl Supervisor for Runner {
 
 pub(super) fn install(ui: &Terminal, rt: &mut Runtime) {
     if rt
+        .host
         .p
         .setting("client", "background_checks")
         .and_then(|v| v.as_bool())
@@ -273,10 +274,10 @@ pub(super) fn install(ui: &Terminal, rt: &mut Runtime) {
         return;
     }
     let jobs = ui.live.lock().unwrap().jobs.clone();
-    rt.local.supervisor = Some(Arc::new(Runner {
+    rt.host.local.supervisor = Some(Arc::new(Runner {
         jobs,
-        session: rt.conv.sid.clone(),
-        active: rt.conv.job_guard(rt.p.clone()),
+        session: rt.host.conv.sid.clone(),
+        active: rt.host.conv.job_guard(rt.host.p.clone()),
         tx: ui.tx.clone(),
     }));
 }

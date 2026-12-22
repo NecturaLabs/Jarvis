@@ -71,7 +71,7 @@ impl Runtime {
                             .is_some_and(|mut args| {
                                 validate(schemas, name, &mut args)
                                     && (name == "write_file"
-                                        || self.local.automatic_file_command(&args))
+                                        || self.host.local.automatic_file_command(&args))
                             })
                     })
                 })
@@ -152,10 +152,12 @@ impl Runtime {
             body["model"] = json!(model);
         }
         let timeout = self
+            .host
             .p
             .seconds("coding", "request_timeout_s", 600., 1., 86400.)
             .min(Duration::from_secs(12));
         let reply = self
+            .host
             .gateway
             .complete(body, cancel, &mut |_| {}, timeout)
             .ok()?;

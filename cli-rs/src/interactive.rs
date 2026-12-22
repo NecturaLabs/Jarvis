@@ -46,19 +46,19 @@ struct LiveSnapshot {
 
 impl LiveSnapshot {
     fn sync(&mut self, rt: &Runtime, wake_listening: bool, context: ContextEstimate) {
-        self.profile = Some(rt.p.clone());
-        if self.session_id != rt.conv.sid {
+        self.profile = Some(rt.host.p.clone());
+        if self.session_id != rt.host.conv.sid {
             #[cfg(target_os = "linux")]
             self.jobs.shutdown();
             self.followups = followups::Followups::default();
-            self.session_id = rt.conv.sid.clone();
+            self.session_id = rt.host.conv.sid.clone();
         }
-        self.title = field(&rt.conv.meta, "title").to_owned();
+        self.title = field(&rt.host.conv.meta, "title").to_owned();
         self.selected = rt.selected.clone();
-        self.gateway_server = rt.gateway.server().to_owned();
-        self.media_dir = rt.conv.media_dir();
-        self.config_file = rt.p.config.join("config.toml");
-        self.audit_file = rt.p.state.join("audit.jsonl");
+        self.gateway_server = rt.host.gateway.server().to_owned();
+        self.media_dir = rt.host.conv.media_dir();
+        self.config_file = rt.host.p.config.join("config.toml");
+        self.audit_file = rt.host.p.state.join("audit.jsonl");
         self.context_report = context.report;
         self.context_pct = context.percent;
         self.effort = rt.effort.clone();
@@ -108,7 +108,7 @@ impl Terminal {
             else {
                 return;
             };
-            if !rt.active() || next["session_id"] != rt.conv.sid {
+            if !rt.active() || next["session_id"] != rt.host.conv.sid {
                 self.notice("Session changed. The pending request was not sent.");
                 return;
             }
@@ -182,19 +182,19 @@ impl Terminal {
         if let Ok(mut live) = self.live.lock() {
             live.sync(rt, wake_listening, context);
         }
-        let mut data = json!({"type":"status","model":rt.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.conv.sid,
-            "title":rt.conv.meta["title"],"context_pct":percent,
-            "time_format":rt.p.text("chat","time_format","12h"),"number_format":rt.p.text("chat","number_format","comma"),"while_working":rt.p.text("chat","while_working","steer"),
-            "media_dir":rt.conv.media_dir(),"trusted":rt.local.allowed(),"shell_allowed":rt.local.commands_approved(),"vision":rt.vision});
+        let mut data = json!({"type":"status","model":rt.host.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.host.conv.sid,
+            "title":rt.host.conv.meta["title"],"context_pct":percent,
+            "time_format":rt.host.p.text("chat","time_format","12h"),"number_format":rt.host.p.text("chat","number_format","comma"),"while_working":rt.host.p.text("chat","while_working","steer"),
+            "media_dir":rt.host.conv.media_dir(),"trusted":rt.host.local.allowed(),"shell_allowed":rt.host.local.commands_approved(),"vision":rt.vision});
         match update {
             StatusUpdate::Refresh => {}
             StatusUpdate::Background => data["background"] = json!(true),
             StatusUpdate::Saved(label) => data["setting_saved"] = json!(label),
-            StatusUpdate::ModelSelected => data["model_selected"] = json!(rt.model),
+            StatusUpdate::ModelSelected => data["model_selected"] = json!(rt.host.model),
         }
         if load {
-            data["history"] = json!(rt.conv.history());
-            data["plan"] = rt.conv.data["plan"].clone();
+            data["history"] = json!(rt.host.conv.history());
+            data["plan"] = rt.host.conv.data["plan"].clone();
         }
         self.emit(data)
     }
@@ -259,8 +259,9 @@ struct ProjectMonitor {
 }
 impl ProjectMonitor {
     fn start(rt: &Runtime, tx: Sender<Value>) -> Option<Self> {
-        if !rt.local.trusted()
+        if !rt.host.local.trusted()
             || rt
+                .host
                 .p
                 .setting("chat", "project_line")
                 .and_then(|v| v.as_bool())
@@ -268,10 +269,10 @@ impl ProjectMonitor {
         {
             return None;
         }
-        let folder = rt.folder.clone();
-        let state = rt.p.state.clone();
+        let folder = rt.host.folder.clone();
+        let state = rt.host.p.state.clone();
         let identity = sessions::folder_id(&folder).ok()?;
-        let account = rt.gateway.account();
+        let account = rt.host.gateway.account();
         let stop = Arc::new(AtomicBool::new(false));
         let signal = stop.clone();
         let worker = thread::Builder::new()
@@ -328,7 +329,7 @@ fn service_status(
 fn apply_model(rt: &mut Runtime, model: &Value) {
     // Servers before 2026-12-22 never said, and a model taken for blind checks its pages unseen.
     rt.vision = model["pictures"] != false;
-    rt.model = model["name"].as_str().unwrap_or("Jarvis").to_owned();
+    rt.host.model = model["name"].as_str().unwrap_or("Jarvis").to_owned();
     rt.context = model["context"]
         .as_u64()
         .unwrap_or(49152)
@@ -480,7 +481,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
                 }
                 jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
                 let mut rt = Runtime::open(p, folder, "interactive", mode, &effort, *conv)?;
-                let (model, spotify) = service_status(&rt.gateway, None, &ui.cancel);
+                let (model, spotify) = service_status(&rt.host.gateway, None, &ui.cancel);
                 apply_model(&mut rt, &model);
                 ui.emit(json!({"type":"status","spotify_linked":spotify["linked"].as_bool()}));
                 ui.status(&rt, false);
@@ -489,7 +490,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         };
         let _monitor = ProjectMonitor::start(&rt, ui.tx.clone());
         if model["reachable"] == true {
-            rt.gateway.warm_chat(&ui.cancel);
+            rt.host.gateway.warm_chat(&ui.cancel);
         }
         if resume.as_deref() == Some("") {
             slash(&mut rt, &mut ui, "/resume")?;
@@ -723,15 +724,15 @@ fn handle_busy_slash(
     }
 }
 fn rename(rt: &mut Runtime, title: &str) -> Result<()> {
-    let previous = rt.conv.meta["title"].take();
-    rt.conv.meta["title"] = json!(
+    let previous = rt.host.conv.meta["title"].take();
+    rt.host.conv.meta["title"] = json!(
         storage::redacted(title)
             .chars()
             .take(40)
             .collect::<String>()
     );
-    if let Err(error) = rt.conv.save(&rt.p) {
-        rt.conv.meta["title"] = previous;
+    if let Err(error) = rt.host.conv.save(&rt.host.p) {
+        rt.host.conv.meta["title"] = previous;
         return Err(error);
     }
     Ok(())
@@ -766,7 +767,7 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         }
         "input_history" => {
             if rt.active()
-                && let Err(err) = sessions::save_input(&rt.p, field(&event, "text"))
+                && let Err(err) = sessions::save_input(&rt.host.p, field(&event, "text"))
             {
                 ui.notice(format!("Input history unavailable: {err}"));
             }
@@ -806,11 +807,11 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             // would overwrite changes made in another session during the turn.
             match key {
                 "effort" => {
-                    rt.p.settings["client"][key] = toml_edit::value(value);
+                    rt.host.p.settings["client"][key] = toml_edit::value(value);
                     rt.effort = value.to_owned();
                 }
                 "time_format" | "number_format" | "while_working" => {
-                    rt.p.settings["chat"][key] = toml_edit::value(value);
+                    rt.host.p.settings["chat"][key] = toml_edit::value(value);
                 }
                 "title" => {
                     if let Err(error) = rename(rt, value) {
@@ -899,14 +900,15 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     if !literal
         && rt.active()
         && let Some(uid) = rt
+            .host
             .conv
             .turns()
             .last()
             .and_then(|t| t["uid"].as_str())
             .map(String::from)
     {
-        rt.conv.meta["timings"][uid] = json!(timing);
-        if let Err(error) = rt.conv.save(&rt.p) {
+        rt.host.conv.meta["timings"][uid] = json!(timing);
+        if let Err(error) = rt.host.conv.save(&rt.host.p) {
             ui.notice(format!(
                 "Reply saved, but timing could not be updated. {error}"
             ));
@@ -914,7 +916,12 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     }
     ui.emit(event);
     if !files.is_empty()
-        && let Some(note) = rt.conv.turns().last().and_then(|t| t["media"].as_str())
+        && let Some(note) = rt
+            .host
+            .conv
+            .turns()
+            .last()
+            .and_then(|t| t["media"].as_str())
     {
         ui.notice(note);
     }
@@ -940,12 +947,13 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             ui.emit(json!({"type":"exit"}));
         }
         "/status" => {
-            let (model, spotify) = service_status(&rt.gateway, rt.selected.as_deref(), &cancel);
-            ui.emit(json!({"type":"status","session_id":rt.conv.sid,"title":rt.conv.meta["title"],"model":model["name"].as_str().unwrap_or("unreachable"),
-                "context_pct":rt.context_estimate().percent,"time_format":rt.p.text("chat","time_format","12h"),"spotify_linked":spotify["linked"].as_bool(),
-                "gateway":rt.gateway.server(),"media_dir":rt.conv.media_dir(),"config_file":rt.p.config.join("config.toml"),"audit_file":rt.p.state.join("audit.jsonl")}));
+            let (model, spotify) =
+                service_status(&rt.host.gateway, rt.selected.as_deref(), &cancel);
+            ui.emit(json!({"type":"status","session_id":rt.host.conv.sid,"title":rt.host.conv.meta["title"],"model":model["name"].as_str().unwrap_or("unreachable"),
+                "context_pct":rt.context_estimate().percent,"time_format":rt.host.p.text("chat","time_format","12h"),"spotify_linked":spotify["linked"].as_bool(),
+                "gateway":rt.host.gateway.server(),"media_dir":rt.host.conv.media_dir(),"config_file":rt.host.p.config.join("config.toml"),"audit_file":rt.host.p.state.join("audit.jsonl")}));
         }
-        "/usage" => match rt.gateway.usage(&cancel) {
+        "/usage" => match rt.host.gateway.usage(&cancel) {
             Ok(v) => ui.emit(json!({"type":"status","usage":v})),
             Err(e) => ui.emit(json!({"type":"status","usage_text":e})),
         },
@@ -956,7 +964,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         "/compact" => {
             ui.emit(json!({"type":"progress","phase":"compacting"}));
             if rt.compact_on_request(arg, &cancel)? {
-                ui.emit(json!({"type":"compacted","summary":rt.conv.data["summary"]}));
+                ui.emit(json!({"type":"compacted","summary":rt.host.conv.data["summary"]}));
                 ui.status(rt, false);
             } else {
                 ui.notice("There is too little conversation to save space by compacting.");
@@ -972,7 +980,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.notice("Usage: /spotify [status | login | logout]");
                 return Ok(());
             }
-            let response = account::query(&rt.p, "spotify", &action, &cancel)?;
+            let response = account::query(&rt.host.p, "spotify", &action, &cancel)?;
             ui.notice(response.human);
             if response.code == 0
                 && let Some(linked) = response.data["linked"].as_bool()
@@ -1020,7 +1028,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         #[cfg(not(feature = "voice"))]
         "/wake" => ui.notice("Wake listening: off (voice component unavailable)"),
         "/model" => {
-            let models = account::models(&rt.gateway, &cancel)?;
+            let models = account::models(&rt.host.gateway, &cancel)?;
             let names: Vec<_> = models.iter().map(|m| field(m, "id").to_owned()).collect();
             if let Some(name) = ui.choose(false, "Model", &names) {
                 rt.vision = models
@@ -1034,7 +1042,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                     .unwrap_or(49152)
                     .clamp(1024, 1048576) as usize;
                 rt.selected = Some(name.clone());
-                rt.model = name;
+                rt.host.model = name;
                 ui.send_status(rt, false, StatusUpdate::ModelSelected);
             }
         }
@@ -1064,7 +1072,9 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 "set:number_format" => ("chat", "number_format"),
                 _ => ("chat", "while_working"),
             };
-            rt.p.set_text(section, key, &choice)
+            rt.host
+                .p
+                .set_text(section, key, &choice)
                 .map_err(anyhow::Error::msg)?;
             let label = setting_label(key, &choice);
             if key == "effort" {
@@ -1080,15 +1090,15 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         "/resume" | "/clear" => {
             let mut prefix = arg.to_owned();
             if cmd == "/resume" && arg.is_empty() {
-                let rows = sessions::list(&rt.p, &rt.folder)?;
+                let rows = sessions::list(&rt.host.p, &rt.host.folder)?;
                 if rows.is_empty() {
                     ui.notice("No saved sessions here.");
                     return Ok(());
                 }
                 let choices = sessions::resume_labels(
                     &rows,
-                    rt.p.text("chat", "time_format", "12h"),
-                    rt.p.text("chat", "number_format", "comma"),
+                    rt.host.p.text("chat", "time_format", "12h"),
+                    rt.host.p.text("chat", "number_format", "comma"),
                 );
                 let Some(choice) = ui.choose(false, "Resume", &choices) else {
                     return Ok(());
@@ -1100,12 +1110,12 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 prefix = field(&rows[index], "session_id").to_owned();
             }
             let next = Conversation::terminal(
-                &rt.p,
-                &rt.folder,
+                &rt.host.p,
+                &rt.host.folder,
                 &rt.effort,
                 (cmd == "/resume").then_some(prefix.as_str()),
             )?;
-            let model = rt.model.clone();
+            let model = rt.host.model.clone();
             let vision = rt.vision;
             let selected = rt.selected.clone();
             let context = rt.context;
@@ -1115,14 +1125,14 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.emit(ui.voice.status());
             }
             *rt = Runtime::open(
-                rt.p.clone(),
-                rt.folder.clone(),
+                rt.host.p.clone(),
+                rt.host.folder.clone(),
                 "interactive",
                 &rt.mode,
                 &rt.effort,
                 next,
             )?;
-            rt.model = model;
+            rt.host.model = model;
             rt.vision = vision;
             rt.selected = selected;
             rt.context = context;

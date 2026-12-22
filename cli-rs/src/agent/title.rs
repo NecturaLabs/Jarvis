@@ -8,11 +8,11 @@ const WAIT: Duration = Duration::from_secs(5);
 impl Runtime {
     /// A new title, once saved. `request` is the one under way, if it is not saved yet.
     pub(crate) fn retitle(&mut self, request: Option<&str>, cancel: &AtomicBool) -> Option<String> {
-        let title = self.conv.meta["title"]
+        let title = self.host.conv.meta["title"]
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        if !title.is_empty() && self.conv.meta["auto_title"] != title.as_str() {
+        if !title.is_empty() && self.host.conv.meta["auto_title"] != title.as_str() {
             return None;
         }
         let short = |text: &str| {
@@ -22,7 +22,7 @@ impl Runtime {
                 .collect::<String>()
         };
         let text = |turn: &Value, key: &str| short(turn[key].as_str().unwrap_or_default());
-        let turns = self.conv.turns();
+        let turns = self.host.conv.turns();
         let material = if title.is_empty() {
             let mut rows: Vec<_> = turns
                 .iter()
@@ -44,11 +44,12 @@ impl Runtime {
         let rule = if title.is_empty() { NAME } else { RENAME };
         let body = json!({"messages":[{"role":"system","content":rule},{"role":"user","content":material.to_string()}],"max_tokens":40,"reasoning_effort":"none","stream":false,"chat_template_kwargs":{"enable_thinking":false}});
         let answer = self
+            .host
             .gateway
             .chat_with_timeout(body, cancel, &mut |_| {}, WAIT)
             .ok()?;
         let name = answer["choices"][0]["message"]["content"].as_str()?.trim();
-        let latest = request.or_else(|| self.conv.turns().last()?["request"].as_str());
+        let latest = request.or_else(|| self.host.conv.turns().last()?["request"].as_str());
         if name.is_empty()
             || name == title
             || name.chars().count() > 40
@@ -59,11 +60,11 @@ impl Runtime {
         {
             return None;
         }
-        self.conv.meta["title"] = json!(name);
-        self.conv.meta["auto_title"] = json!(name);
-        if self.conv.save(&self.p).is_err() {
-            self.conv.meta["title"] = json!(title);
-            self.conv.meta["auto_title"] = json!(title);
+        self.host.conv.meta["title"] = json!(name);
+        self.host.conv.meta["auto_title"] = json!(name);
+        if self.host.conv.save(&self.host.p).is_err() {
+            self.host.conv.meta["title"] = json!(title);
+            self.host.conv.meta["auto_title"] = json!(title);
             return None;
         }
         Some(name.to_owned())
