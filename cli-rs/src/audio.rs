@@ -8,6 +8,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use jarvis_gateway::Gateway;
+use jarvis_voice::Sound;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -107,7 +108,10 @@ impl Voice {
                     }
                 };
                 if wake {
-                    let _ = jarvis_voice::listen(&g, &vad, &cancel, &mut |event| send(event));
+                    let _ =
+                        jarvis_voice::listen(&g, &vad, Sound::Microphone, &cancel, &mut |event| {
+                            send(event)
+                        });
                 } else {
                     match jarvis_voice::dictate(&g, &stop, &cancel) {
                         Ok(words) if !words.trim().is_empty() => {
@@ -163,7 +167,7 @@ pub fn listen(p: Profile, args: &Args, no_speak: bool, cancel: &AtomicBool) -> R
     let result = thread::scope(|scope| {
         let (tx, rx) = std::sync::mpsc::sync_channel(8);
         let receiver = scope.spawn(move || {
-            jarvis_voice::listen(&g, &vad, cancel, &mut |event| {
+            jarvis_voice::listen(&g, &vad, Sound::Microphone, cancel, &mut |event| {
                 if tx.try_send(event).is_err() {
                     cancel.store(true, Ordering::Release);
                 }

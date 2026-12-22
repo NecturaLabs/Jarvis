@@ -11,7 +11,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 |---|---|---|
 | [0001](0001-own-agent-loop-on-strata.md) | Run Jarvis on its own single-agent loop over Strata's API | accepted |
 | [0002](0002-typed-operation-policy.md) | Bound every action with typed operations and default deny | accepted; amended by 0041 |
-| [0003](0003-pc-audio-is-not-the-owner.md) | Treat speech heard in PC audio as someone else's | accepted; amended 2026-12-02: a microphone request the speakers played is PC audio; amended by 0041; amended by 0044: the voice library keeps PC-audio requests on disk when on |
+| [0003](0003-pc-audio-is-not-the-owner.md) | Treat speech heard in PC audio as someone else's | accepted; amended 2026-12-02: a microphone request the speakers played is PC audio; amended by 0041; amended by 0044: the voice library keeps PC-audio requests on disk when on; amended by 0078 |
 | [0004](0004-model-free-path-for-plain-commands.md) | Answer plain commands without the model | accepted; no new shortcuts since 0013 |
 | [0005](0005-local-only.md) | Run entirely on this PC, with no hosted backend | accepted; amended by 0061 |
 | [0006](0006-gpl-licence.md) | Publish Jarvis under GPL-3.0-or-later | accepted |
@@ -39,7 +39,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0028](0028-voice-and-chat-as-two-channels.md) | Voice and chat as two cooperating channels: a spoken request is its own, and a typed tool hands the owner's words to the open chat | superseded by 0062 |
 | [0029](0029-refuse-a-load-that-does-not-fit.md) | Refuse to start or load the model when the memory available would be left below a margin | accepted |
 | [0030](0030-one-conversation-across-voice-and-chat.md) | One conversation across voice and chat, each answered the way it was asked (amends 0028) | superseded by 0062 |
-| [0031](0031-pc-audio-authority.md) | Grant the monitored PC-audio sources tool access until revoked by microphone (amends 0003) | accepted, amended by 0033; amended by 0041; amended 2026-12-03: playlist changes have their own switch; amended by 0043: in the sandbox, a contained operation needs no grant |
+| [0031](0031-pc-audio-authority.md) | Grant the monitored PC-audio sources tool access until revoked by microphone (amends 0003) | accepted, amended by 0033; amended by 0041; amended 2026-12-03: playlist changes have their own switch; amended by 0043: in the sandbox, a contained operation needs no grant; amended by 0078 |
 | [0032](0032-jarvis-keeps-strata-current.md) | Jarvis keeps the local Strata current and removes its old versions (amends 0019) | accepted |
 | [0033](0033-serious-actions-and-coding-commands.md) | Serious actions always need the owner's yes; bypass skips every other question; a sandboxed shell for coding work and power changes (amends 0002, 0016, 0031) | accepted; amended 2026-12-02: Jarvis's own command is serious unless it only reports; amended 2026-12-03: a `jarvis` file outside a `bin` folder counts after a wrapper; amended 2026-12-03: a brace expansion is unreadable and more package runners start a command; amended by 0041; amended 2026-12-03: a serious call over other audio, with PC audio not listened to, is refused; amended by 0056 |
 | [0034](0034-configurable-persona.md) | A configurable AI-assistant persona: name, personality, traits and form of address in `[persona]` | accepted |
@@ -70,7 +70,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0059](0059-clean-speech-and-clone-voices.md) | Turn noise down before transcribing, and make voices only with a maintainer's tool | accepted; amended 2026-12-11 (web chat); amended 2026-12-13 (owner-configured local BlueTTS voices) |
 | [0060](0060-pockettts-local-voices.md) | Add Pocket TTS as a local CPU voice engine for smooth English clones | proposed |
 | [0061](0061-testers-run-jarvis-on-their-own-computer.md) | Testers run Jarvis on their own computer and borrow only the owner's model, through a signed-in gateway with usage limits (amends 0005, 0020, 0041) | accepted; amended by 0062 |
-| [0062](0062-cli-split-inline-tui-and-server-side-wake.md) | Split the user CLI (`jarvis`) from the owner host (`jarvisctl`), replace Textual chat with an inline TUI, and keep wake models on the server (supersedes 0028, 0030, 0035; amends 0058, 0061) | accepted; amended 2026-12-14. Amended 2026-12-15 for CLI access across local drives. |
+| [0062](0062-cli-split-inline-tui-and-server-side-wake.md) | Split the user CLI (`jarvis`) from the owner host (`jarvisctl`), replace Textual chat with an inline TUI, and keep wake models on the server (supersedes 0028, 0030, 0035; amends 0058, 0061) | accepted; amended 2026-12-14. Amended 2026-12-15 for CLI access across local drives. Amended by 0078. |
 | [0063](0063-stage-cli-updates.md) | Stage CLI updates before switching launches | proposed |
 | [0064](0064-cli-model-websocket.md) | Reuse an authenticated WebSocket for Python CLI and ACP model steps | proposed |
 | [0065](0065-native-client.md) | Ship the terminal client as a native application, in place of the Python client | accepted; amended 2026-12-22 |
@@ -88,3 +88,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0077](0077-builds-of-the-rust-programs.md) | Bring built Rust programs with an update, found by their sources and checked (amends 0070 and 0019) | accepted |
 | [0079](0079-two-uses-the-web-is-refused-for.md) | Refuse the web for two uses, judged by the model before a request leaves the server | proposed |
 | [0081](0081-one-definition-of-the-settings.md) | Write what each setting may be once, and read it in Rust | proposed |
+| [0078](0078-callers-talk-to-the-terminal-client.md) | Let the people in a call talk to Jarvis through a fixed mode of the terminal client (amends 0003, 0031, 0062) | accepted |
