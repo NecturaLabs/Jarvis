@@ -168,11 +168,6 @@ pub(super) fn pending(messages: &[Value]) -> Option<(usize, usize)> {
     (done < calls).then_some((at, done))
 }
 
-/// Whether a tool changes something, so it must never run twice by accident.
-pub(super) fn acts(name: &str) -> bool {
-    tools::lookup(name).is_some_and(|spec| spec["effect"] == true)
-}
-
 /// Stands for the result of an action that was cut off with the process that ran it.
 pub(super) fn interrupted() -> Value {
     json!({"ok":false,"started":true,"uncertain":true,"reason":"interrupted",
@@ -271,6 +266,8 @@ impl<H: Host> Runtime<H> {
             }
         };
         let mut progress = saved.progress;
+        progress.state.given = self.given.clone();
+        progress.guard.given = self.given.clone();
         if since.waiting.is_some() && progress.running == since.waiting {
             progress.running = None;
         }

@@ -153,6 +153,16 @@ pub fn received(mut result: Map<String, Value>) -> Value {
         let text = format!("Action refused: {}", reason.unwrap_or("failed"));
         result.insert("text".into(), json!(text));
     }
+    // The model sees them as it sees what a preview shows.
+    if let Some(pictures) = result.remove("pictures") {
+        let shown = pictures.as_array().into_iter().flatten().filter(|picture| {
+            let picture = picture.as_str().unwrap_or_default();
+            ["png", "jpeg", "webp", "gif"]
+                .iter()
+                .any(|kind| picture.starts_with(&format!("data:image/{kind};base64,")))
+        });
+        result.insert("images".into(), shown.take(6).cloned().collect());
+    }
     if let Some(Value::String(text)) = result.get_mut("text")
         && let Some((end, _)) = text.char_indices().nth(MAX_TEXT)
     {

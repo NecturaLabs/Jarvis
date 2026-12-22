@@ -6,6 +6,8 @@ pub(super) struct Turn {
     pub(super) window: Window,
     #[serde(skip)]
     pub(super) media: Vec<Original>,
+    #[serde(skip)]
+    pub(super) given: Given,
     pub(super) actions: Vec<String>,
     pub(super) loaded: Vec<String>,
     pub(super) outside: Vec<String>,
@@ -85,7 +87,10 @@ impl Turn {
                 if name == "run_command" {
                     self.command_keys.insert(key.clone());
                 }
-                if name.starts_with("preview_") || name == "serve_site" {
+                if name.starts_with("preview_")
+                    || name == "serve_site"
+                    || self.given.defined(name).is_some()
+                {
                     self.view_keys.insert(key.clone());
                 }
                 self.seen.insert(key)
@@ -140,15 +145,21 @@ impl Turn {
         args: &Value,
         result: &Value,
     ) {
+        // What a defined tool shows can change with any action.
+        let acted = result["ok"] == true && self.given.acts(name);
+        let own = digest(&format!("{name}:{args}"));
         let changed = name == "run_command" && result["started"] == true
             || name == "write_file" && result["ok"] == true;
         if changed || name.starts_with("preview_") && result["ok"] != true {
             for key in self.view_keys.drain() {
                 self.seen.remove(&key);
             }
+        } else if acted && self.given.defined(name).is_some() {
+            for key in self.view_keys.extract_if(|key| *key != own) {
+                self.seen.remove(&key);
+            }
         }
         if changed {
-            let own = digest(&format!("{name}:{args}"));
             for key in self.command_keys.extract_if(|key| *key != own) {
                 self.seen.remove(&key);
             }
@@ -395,18 +406,18 @@ impl Turn {
             Some(intent::Vote::Answer | intent::Vote::Incomplete)
         ) && !(self.interactive_auto && matches!(name, "write_file" | "run_command"))
             && (matches!(name, "write_file" | "run_command" | "serve_site")
-                || tools::lookup(name).is_some_and(|s| s["effect"] == true))
+                || self.given.acts(name))
     }
-    pub(super) fn blocked_after_denial(name: &str) -> bool {
+    pub(super) fn blocked_after_denial(&self, name: &str) -> bool {
         matches!(name, "run_command" | "write_file" | "serve_site")
-            || tools::lookup(name).is_some_and(|s| s["effect"] == true)
+            || self.given.acts(name)
             || name.starts_with("web_")
             || name.starts_with("reddit_")
     }
     pub(super) fn offered(&self, name: &str) -> bool {
         if self.searches.exhausted(name)
             || self.vetoed(name)
-            || self.denied && Self::blocked_after_denial(name)
+            || self.denied && self.blocked_after_denial(name)
         {
             return false;
         }

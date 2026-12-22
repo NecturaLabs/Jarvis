@@ -65,7 +65,11 @@ impl<H: Host> Runtime<H> {
             return self.host.document_allowed(args, &[])
                 && !self.host.document_allowed(args, &all);
         }
-        let Some(spec) = tools::lookup(name).filter(|spec| spec["effect"] == true) else {
+        let Some(spec) = self
+            .given
+            .lookup(name)
+            .filter(|spec| spec["effect"] == true)
+        else {
             return false;
         };
         let mut targets = tools::targets(spec).into_iter();
@@ -87,7 +91,7 @@ impl<H: Host> Runtime<H> {
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
     ) -> Result<Value> {
-        if (t.denied || self.host.edit_denied()) && Turn::blocked_after_denial(name) {
+        if (t.denied || self.host.edit_denied()) && t.blocked_after_denial(name) {
             return Ok(denial("edit_denied"));
         }
         // A batch can still contain calls from before the last failed search.
@@ -244,7 +248,12 @@ impl<H: Host> Runtime<H> {
             }
             return Ok(result);
         }
-        let spec = tools::lookup(name).context("Unknown operation")?;
+        let spec = self
+            .given
+            .lookup(name)
+            .context("Unknown operation")?
+            .clone();
+        let spec = &spec;
         // A page could ask to put files where anyone can read them.
         if name == "site_change"
             && !t.outside.is_empty()

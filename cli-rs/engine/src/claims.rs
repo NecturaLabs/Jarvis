@@ -37,6 +37,8 @@ pub struct Guard {
     built: bool,
     /// The page was opened in a browser and answered.
     watched: bool,
+    #[serde(skip)]
+    pub given: crate::Given,
 }
 
 const SCOPE: &str = "Report what the runner observed and what remains unchecked. Use exact measurements and exit codes. Avoid general verification claims.";
@@ -65,7 +67,7 @@ impl Guard {
 
     /// Read only the runner's status fields. The text may come from a file, command or website.
     pub fn observe(&mut self, name: &str, args: &Value, result: &Value) {
-        let Some(spec) = crate::tools::lookup(name) else {
+        let Some(spec) = self.given.lookup(name).cloned() else {
             return;
         };
         self.called.insert(name.to_owned());
@@ -240,10 +242,7 @@ impl Guard {
             .filter(|clause| past.is_match(clause) && !unsure.is_match(clause))
             .flat_map(|clause| named.captures_iter(clause))
             .map(|cap| cap[1].to_owned())
-            .find(|name| {
-                !self.called.contains(name)
-                    && crate::tools::lookup(name).is_some_and(|spec| spec["effect"] == true)
-            })
+            .find(|name| !self.called.contains(name) && self.given.acts(name))
     }
 
     fn check(&self, words: &str) -> Result<(), String> {

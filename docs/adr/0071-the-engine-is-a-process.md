@@ -32,7 +32,8 @@ and each tool that needs a key, an account, the PC or another user's data. `star
 request and says for each whether it runs `here`, in this process, or `there`. Only the file, search, shell,
 calculation and guide tools can run here, and only in a process started with a folder. For the web that is
 inside the user's sandbox. For the voice and `jarvisctl` every tool runs there. A tool that is not
-listed does not exist.
+listed does not exist. The other side can define a tool of its own in `start`, with its text for the model, its targets and
+where its results come from. The engine then holds it to the same rules, so no list of the web's tools is copied.
 
 **The protocol.** One JSON message per line, with a version agreed first. One request at a time. Every question
 has its own ID, and every line has a size limit in both directions. An unknown message, field, request or question ends the

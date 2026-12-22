@@ -413,6 +413,7 @@ impl<H: Host> Runtime<H> {
         let tools = batch.as_array().map_or(&[][..], Vec::as_slice);
         self.host.begin_message();
         let mut screenshots = Vec::new();
+        let mut observed = "Current browser observation.";
         if progress.state.report_only() {
             return self.give_up(progress).map(Some);
         }
@@ -443,7 +444,7 @@ impl<H: Host> Runtime<H> {
                 );
                 result
             });
-            if kept.is_none() && self.abilities.checkpoints && acts(name) {
+            if kept.is_none() && self.abilities.checkpoints && self.given.acts(name) {
                 progress.running = Some(uid.to_owned());
                 self.checkpoint(progress);
             }
@@ -599,7 +600,11 @@ impl<H: Host> Runtime<H> {
                 ui.settling(false);
                 execution?
             };
-            if self.abilities.pictures && self.vision && name.starts_with("preview_") {
+            let given = self.given.clone();
+            let defined = given.defined(name);
+            let shows = name.starts_with("preview_") || defined.is_some();
+            if self.abilities.pictures && self.vision && shows {
+                let before = screenshots.len();
                 screenshots.extend(
                     result["images"]
                         .as_array()
@@ -609,6 +614,11 @@ impl<H: Host> Runtime<H> {
                         .take(6 - screenshots.len())
                         .map(str::to_owned),
                 );
+                if defined.is_some() && screenshots.len() > before {
+                    // Whatever its text is, nobody can say what the picture holds.
+                    observed = "Pictures from the last tool calls.";
+                    state.outside.push(String::new());
+                }
             }
             if name == "run_command" {
                 self.report_tests(&result, ui);
@@ -622,7 +632,7 @@ impl<H: Host> Runtime<H> {
             guard.observe(name, &args, &result);
             state.note_lint(name, &args, &result);
             let ok = result["ok"] == true;
-            if ok && tools::lookup(name).is_some_and(|s| s["effect"] == true) {
+            if ok && self.given.acts(name) {
                 state.actions.push(name.to_owned());
                 if let Some(path) = args["path"]
                     .as_str()
@@ -660,9 +670,10 @@ impl<H: Host> Runtime<H> {
                 source = Some(self.sources.len());
                 content = format!("[S{}] {content}", self.sources.len());
             }
-            if !matches!(
-                name,
-                "use_tools"
+            if defined.is_none_or(|tool| tool["origin"] != "own")
+                && !matches!(
+                    name,
+                    "use_tools"
                         | "todo_write"
                         | "no_action"
                         | "calculate"
@@ -670,9 +681,12 @@ impl<H: Host> Runtime<H> {
                         // Built from numbers and checked names, never from someone's text.
                         | "time_now"
                         | "weather"
-            ) {
+                )
+            {
                 state.results.push(raw_text.to_owned());
-                let origin = if name.starts_with("web_") || name.starts_with("reddit_") {
+                let origin = if let Some(tool) = defined {
+                    tool["origin"].as_str().unwrap_or_default()
+                } else if name.starts_with("web_") || name.starts_with("reddit_") {
                     "web"
                 } else if name == "run_command" {
                     "shell"
@@ -681,7 +695,8 @@ impl<H: Host> Runtime<H> {
                 } else {
                     "file"
                 };
-                if origin == "web"
+                if defined.is_some() && !matches!(origin, "file" | "shell")
+                    || origin == "web"
                     || origin == "spotify"
                     || name.starts_with("preview_") && result["own_words"] != true
                     || name.starts_with("workspace_")
@@ -703,12 +718,16 @@ impl<H: Host> Runtime<H> {
             let receipt = if result["tool_outcome"].is_object() {
                 local_receipt(&result, ui).clone()
             } else {
-                let receipt = tool_receipt(
+                let mut receipt = tool_receipt(
                     name,
                     &args,
                     &result,
                     self.host.instant().duration_since(tool_started),
                 );
+                if defined.is_some() {
+                    receipt["op"] = json!(name);
+                    receipt["environment"] = json!("remote");
+                }
                 self.host.audit(&receipt)?;
                 receipt
             };
@@ -796,10 +815,7 @@ impl<H: Host> Runtime<H> {
         }
         if !screenshots.is_empty() {
             state.pictures = true;
-            messages.push(picture_message(
-                "Current browser observation.",
-                &screenshots,
-            ));
+            messages.push(picture_message(observed, &screenshots));
         }
         Ok(None)
     }

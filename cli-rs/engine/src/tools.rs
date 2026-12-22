@@ -1,5 +1,5 @@
 //! One catalog for discovery, model schema selection and dispatch checks.
-use crate::{Abilities, Settings};
+use crate::{Abilities, Given, Settings};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
@@ -58,17 +58,19 @@ pub fn documents_allowed(settings: &Settings) -> bool {
 }
 /// A tool that the user did not switch off and that no mode would ever show, with what it lacks.
 pub fn unusable(
+    given: &Given,
     settings: &Settings,
     access: bool,
     abilities: &Abilities,
     available: &dyn Fn(&str) -> bool,
-) -> Option<(&'static str, String)> {
-    let tools = || CATALOG["tools"].as_array().into_iter().flatten();
+) -> Option<(String, String)> {
+    let tools = || given.all();
     let groups: Vec<_> = tools()
         .filter_map(|tool| tool["group"].as_str().map(str::to_owned))
         .collect();
-    let shown = schemas(settings, "ask", access, abilities, available, &groups);
-    let name = |schema: &'static Value| schema["function"]["name"].as_str();
+    let shown = schemas(
+        given, settings, "ask", access, abilities, available, &groups,
+    );
     let hidden = |tool: &&Value| {
         let name = tool["schema"]["function"]["name"].as_str();
         name != Some("use_tools")
@@ -78,7 +80,7 @@ pub fn unusable(
                 .any(|schema| schema["function"]["name"].as_str() == name)
     };
     let tool = tools().find(hidden)?;
-    let name = name(&tool["schema"])?;
+    let name = tool["schema"]["function"]["name"].as_str()?;
     let needs = match name {
         _ if document(name) => {
             "read_file, write_file, run_command and the ability documents".to_owned()
@@ -90,7 +92,35 @@ pub fn unusable(
         "remember" => "the ability saves_notes".to_owned(),
         _ => "use_tools or a tool for files".to_owned(),
     };
-    Some((name, needs))
+    Some((name.to_owned(), needs))
+}
+/// Whether `valid` can check every rule of this schema.
+pub fn checkable(spec: &Value) -> bool {
+    let known = |key: &str, value: &Value| match key {
+        "type" => ["object", "array", "string", "integer", "number", "boolean"]
+            .iter()
+            .any(|kind| value == kind),
+        "description" => value.is_string(),
+        "enum" => value.is_array(),
+        "required" => value
+            .as_array()
+            .is_some_and(|names| names.iter().all(Value::is_string)),
+        "properties" => value
+            .as_object()
+            .is_some_and(|fields| fields.values().all(checkable)),
+        "additionalProperties" => value == false,
+        "items" => checkable(value),
+        "minItems" | "maxItems" | "minLength" | "maxLength" => value.is_u64(),
+        "minimum" | "maximum" => value.is_number(),
+        "pattern" => value
+            .as_str()
+            .is_some_and(|text| regex::Regex::new(text).is_ok()),
+        _ => false,
+    };
+    spec["type"].is_string()
+        && spec
+            .as_object()
+            .is_some_and(|rules| rules.iter().all(|(key, value)| known(key, value)))
 }
 /// Validate the advertised subset of JSON Schema before a call can reach a handler.
 pub fn valid(spec: &Value, value: &Value) -> bool {
@@ -131,6 +161,10 @@ pub fn valid(spec: &Value, value: &Value) -> bool {
             n >= spec["minimum"].as_i64().unwrap_or(i64::MIN)
                 && n <= spec["maximum"].as_i64().unwrap_or(i64::MAX)
         }),
+        Some("number") => value.as_f64().is_some_and(|n| {
+            n >= spec["minimum"].as_f64().unwrap_or(f64::MIN)
+                && n <= spec["maximum"].as_f64().unwrap_or(f64::MAX)
+        }),
         Some("boolean") => value.is_boolean(),
         _ => false,
     }
@@ -138,6 +172,7 @@ pub fn valid(spec: &Value, value: &Value) -> bool {
 /// The tools a request may use. `available` says whether this computer can run one that needs a
 /// helper program.
 pub fn schemas(
+    given: &Given,
     settings: &Settings,
     mode: &str,
     access: bool,
@@ -150,7 +185,7 @@ pub fn schemas(
     let mut active = Vec::new();
     let mut groups = Vec::new();
     let mut deferred = Vec::new();
-    for tool in CATALOG["tools"].as_array().unwrap() {
+    for tool in given.all() {
         let name = tool["schema"]["function"]["name"].as_str().unwrap();
         let group = tool["group"].as_str().unwrap();
         if name == "use_tools" || settings.denies(name) {

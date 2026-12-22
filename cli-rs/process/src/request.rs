@@ -10,7 +10,7 @@ use jarvis_engine::{
     Conversation, Submission,
     agent::{Asked, Runtime, Since, Unreadable, shorten},
     conversation::chat_field,
-    tools,
+    given::{Given, OWN},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -22,8 +22,6 @@ use std::{
     },
 };
 
-/// The engine answers these itself.
-const OWN: [&str; 3] = ["no_action", "todo_write", "use_tools"];
 /// Boundaries of this process never fall away, so the mode that lifts them does not exist here.
 const MODES: [&str; 5] = ["ask", "auto_edit", "plan", "read_only", "yolo"];
 
@@ -74,7 +72,8 @@ fn prepare(
                 .all(|b| b.is_ascii_lowercase()),
         "Name what text from outside is called"
     );
-    let here = offered(&start.tools, place)?;
+    let given = defined(&mut start.tools)?;
+    let here = offered(&start.tools, &given, place)?;
     let conv = conversation(&mut start)?;
     let (input, typed, outside) = words(&start.parts)?;
     let ask = Ask {
@@ -89,6 +88,7 @@ fn prepare(
     let (window, vision, model) = (start.window, start.vision, start.model.clone());
     let host = Program::new(start, here, conv, place, &abilities, link.clone())?;
     let mut rt = Runtime::new(host, abilities, &mode, &effort);
+    rt.given = given;
     if let Some((name, needs)) = rt.unusable() {
         bail!("Tool {name:?} is offered but needs {needs}");
     }
@@ -110,13 +110,29 @@ fn taken_up(resume: Resume) -> (Value, Since) {
     (resume.checkpoint, since)
 }
 
+/// The tools that the other side defines. They run nowhere else.
+fn defined(offers: &mut [Offer]) -> Result<Given> {
+    let mut all = vec![];
+    for offer in offers {
+        if let Some(definition) = offer.definition.take() {
+            ensure!(
+                offer.runs == Side::There,
+                "Tool {:?} is defined by the side that does not run it",
+                offer.name
+            );
+            all.push((offer.name.clone(), definition));
+        }
+    }
+    Given::new(all).map_err(anyhow::Error::msg)
+}
+
 /// The tools that run in this process. Everything not offered stays off.
-fn offered(offers: &[Offer], place: Option<&Place>) -> Result<BTreeSet<String>> {
+fn offered(offers: &[Offer], given: &Given, place: Option<&Place>) -> Result<BTreeSet<String>> {
     let mut here = BTreeSet::new();
     let mut seen = BTreeSet::new();
     for offer in offers {
         let name = offer.name.as_str();
-        ensure!(tools::lookup(name).is_some(), "Unknown tool {name:?}");
+        ensure!(given.lookup(name).is_some(), "Unknown tool {name:?}");
         ensure!(seen.insert(name), "Tool {name:?} is offered twice");
         if offer.runs == Side::There || OWN.contains(&name) {
             continue;
