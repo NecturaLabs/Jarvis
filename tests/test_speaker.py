@@ -395,6 +395,28 @@ def test_a_failing_own_voice_check_counts_as_wake_like_and_the_sentence_still_pl
         _end(pid_file)
 
 
+def test_a_sentence_hushed_while_it_is_made_keeps_nobody_waiting(tmp_path: Path) -> None:
+    begun, finish = threading.Event(), threading.Event()
+
+    def slow(text: str) -> tuple[bytes, int]:
+        begun.set()
+        finish.wait(10)
+        return _voice(text)
+
+    speaker = Speaker(slow, player=_endless(tmp_path / "pid"))
+    try:
+        speaker.queue("hello")
+        assert begun.wait(10)
+        assert speaker.busy
+        speaker.hush()
+        assert not speaker.busy
+        speaker.queue("next")
+        assert speaker.busy
+    finally:
+        speaker.hush()
+        finish.set()
+
+
 def test_a_hushed_speaker_is_not_busy_at_once(tmp_path: Path) -> None:
     pid_file = tmp_path / "pid"
     speaker = Speaker(_voice, player=_endless(pid_file), linger_s=5.0)

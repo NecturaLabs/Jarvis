@@ -1095,6 +1095,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   written as it downloads, and only your hourly download limit holds it back.
 - Reloading a page in Web shows that page's outline while it loads. Every page used to start as a chat and then change.
 - Menus and the context panel in Web open in place, without a jump on the first frame.
+- After you interrupt Jarvis, your next request no longer waits for the voice to finish a sentence that was dropped.
 - Web's file editor keeps Ctrl+Z after Enter and stays quick in long files. Delete and forget
   confirmations keep keyboard focus. Account-linking errors show in full at the top of **Account**.
 - Web's buttons are finger-sized on touch screens, and a page that fails to load offers **Try again**.
