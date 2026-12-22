@@ -21,6 +21,7 @@ from jarvis.operations import OperationRefusedError, handling
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.webchat import worker
 from jarvis_host.webchat.proof import UNFINISHED, Proof
+from jarvis_host.webchat.verification import KNOWN
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -37,7 +38,7 @@ WORKSPACE: Final = "/workspace"  # the user's folder, as the engine names it
 STOPPED: Final = "Stopped before it began."
 # Not "denied", which would tell the engine to try no other change in this request.
 ACTION_LIMIT: Final = "action_limit"
-READ_ONLY: Final = "The workspace was read-only for this command."
+READ_ONLY: Final = KNOWN["read_only"]
 ONE_FOLDER: Final = "Only {} was writable, as the user asked."
 
 
