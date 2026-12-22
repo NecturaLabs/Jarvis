@@ -55,18 +55,18 @@ serves the address alone. The log names each of these. To have it serve alone al
 
 ### The Rust engine
 
-A request is answered by a Python worker or by the Rust engine, the agent of the terminal client
-([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). The engine reads, writes, searches and runs commands itself, and the profile's
-other tools run beside it in the worker's sandbox. Its replies are not measured on the served model yet, so keep
-it to a test account. `jarvisctl update --apply` brings it, or you build it as below. Name the
-account in `engine_accounts` under `[webchat]` and restart the server:
+The Rust engine, the agent of the terminal client, answers the requests
+([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). It reads, writes, searches and runs commands itself, and the profile's
+other tools run beside it in a sandbox of their own. `jarvisctl update --apply` brings it, or you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
 ~~~
 
-`jarvisctl doctor` checks the program and says whom it answers. To go back, empty the list and restart. Chats
-go on with either, and a request that the restart cut is finished by the program that began it.
+`jarvisctl doctor` checks the program and says whom it answers. Without a usable one a Python worker answers, and the
+log says why. To have the worker answer always, set `engine = "python"` under `[webchat]` and restart the server. For
+single accounts, name them in `engine_accounts`. Chats go on with either, and a request that the restart cut is
+finished by the program that began it.
 
 ### Discord sign-in
 
