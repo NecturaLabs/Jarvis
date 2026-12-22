@@ -25,10 +25,10 @@ from jarvis import logfiles
 from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
+from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
-from jarvis_host.webchat.worker import UNREAD_PICTURES
 
 if TYPE_CHECKING:
     from collections.abc import Generator

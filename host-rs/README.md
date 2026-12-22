@@ -82,6 +82,12 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
 | `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
 | `tools-desktop/src/hyprland.rs`, `windows.rs` | Hyprland's socket, and the list of open windows |
+| `tools-desktop/src/screenshot.rs`, `picture.rs` | What is taken, saved and copied, and pixels scaled as Pillow does |
+| `tools-desktop/src/run.rs` | `grim` and `wl-copy`: their environment, time and output |
+| `tools-desktop/src/open.rs`, `page.rs`, `names.rs` | A program started where the user wants it, a web page given to their browser, and which program a name means |
+| `tools-desktop/src/change.rs` | A window shown, moved, made fullscreen or not, floated or closed, and read back |
+| `tools-desktop/src/caller.rs`, `failed.rs` | Whose request may act, and why a call did not do it |
+| `tools-desktop/src/going.rs` | Whether a call may still begin something |
 | `tools-desktop/src/entries.rs`, `steam.rs`, `game.rs` | Installed programs, Steam's games, and which window may be a game's |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
 | `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |
@@ -101,6 +107,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
+| `system/src/until.rs` | Until when a call may still change something |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:

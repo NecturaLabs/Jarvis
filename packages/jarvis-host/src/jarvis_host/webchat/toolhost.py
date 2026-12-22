@@ -41,7 +41,7 @@ from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
-from jarvis_host.webchat import download, shell, worker
+from jarvis_host.webchat import childio, download, shell, webconfig
 from jarvis_host.webchat.engine_scope import STOPPED
 from jarvis_host.webchat.engine_tools import failed
 from jarvis_host.webchat.proof import UNFINISHED, WRITERS, Proof
@@ -308,7 +308,7 @@ class Inbox:
         Raises:
             ModelCancelledError: the request ended first.
         """
-        worker.emit(question)
+        childio.emit(question)
         answer = self.answers.get()
         if answer is None:
             raise ModelCancelledError
@@ -368,13 +368,13 @@ def program() -> config.ToolsConfig | None:
 
 def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     """Build the profile's operations for one request, as the Python worker does."""
-    cfg = worker.web_config(
+    cfg = webconfig.web_config(
         spotify=str(first.get("spotify", "")),
         search_url=str(first.get("search_url", "")),
         vision=first.get("vision") is True,
         videos=first.get("videos") is True,
         limits=first.get("limits"),
-        window=worker.served_window(first.get("window")),
+        window=webconfig.served_window(first.get("window")),
         effort=str(first.get("effort", "")),
         tools=program(),
     )
@@ -510,10 +510,10 @@ def _marked(request: Request, marks: Mapping[str, object]) -> None:
     request.lost_sources.update(lost)
 
 
-def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
+def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
     """Take the set-up and then calls, until the server's input ends."""
     first = json.loads(sys.stdin.readline())
-    worker.log_at(first.get("log_level"))
+    childio.log_at(first.get("log_level"))
     clock = Clock()
     videos = VideoRelay()
     watch.RELAY = videos.watch
@@ -549,8 +549,8 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
 
 def main() -> None:
     """Serve one request's tools, with a heartbeat, and log as the worker does."""
-    worker.log_to_server("web-tools")
-    beating = worker.start_heartbeat()
+    childio.log_to_server("web-tools")
+    beating = childio.start_heartbeat()
     with contextlib.suppress(BrokenPipeError):
         try:
             serve()

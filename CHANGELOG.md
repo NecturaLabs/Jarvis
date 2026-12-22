@@ -29,8 +29,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
-- `jarvis-tools` can also list the open windows, and find the installed programs and Steam games that Jarvis can open. It
-  is off by default: set `desktop = "rust"` under `[tools]`.
+- `jarvis-tools` can also list, change and close the open windows, take screenshots, and find and open your programs,
+  Steam games and web pages. It is off by default: set `desktop = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts and the owner's pages. It passes the
@@ -47,7 +47,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `jarvis-tools` makes the web look-ups for it. A Python worker answers without a usable engine, and always with
   `engine = "python"` under `[webchat]`. `engine_accounts` names accounts that get the other of the two.
 - The Rust engine also works out your own requests, spoken and typed. Python still decides whether a tool may run,
-  runs it and keeps the conversation. It answers what it hears in PC audio, and always with `engine = "python"` under
+  runs it and keeps the conversation. Python answers with `engine = "python"` under
   `[agent]`. Without a usable engine Jarvis says so and `jarvisctl doctor` fails. An update that would leave it without
   one goes back.
 - Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,
@@ -1303,6 +1303,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Words you say over the notice that Jarvis can't work on requests, or that it lost track of one, are now a request of
   their own. While no engine started, the voice began the old request again without end; after a crash it could do
   twice what it had done already.
+- A request that was heard in PC audio and that you took over stays yours when it changes to coding mode. Jarvis
+  refused what you asked for in it, and the Rust engine lost what the other person had added before.
+- What the Rust engine sums up of a long request heard in PC audio no longer enters your own conversation.
 - Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
   engine had them, but its instructions no longer named them.
 - A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
@@ -1348,6 +1351,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   were asked to sign in again.
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
+- Jarvis no longer says that a window was not moved, changed or closed when the desktop was only slow to answer. It
+  looks at the window and says what it sees.
+- Jarvis no longer says that a program or page was not opened when the desktop was only slow to answer, which could
+  open it twice. It waits longer for that answer now, and then says that it does not know.
+- Jarvis no longer opens a program or page, or changes or closes a window, for a request that was stopped just before.
+- A fullscreen window that is told to leave fullscreen and does not show it yet is no longer said to have stayed as it
+  was: Jarvis says that it is uncertain.
+- Jarvis no longer says that a page was opened when it could not tell which workspace is on screen and opened nothing.
 - Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a
   window could be opened or moved beside it. The window list no longer takes a workspace that you named `background` for
   Jarvis's own background.

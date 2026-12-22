@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import PIL
 
+from jarvis import contract
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -494,7 +495,7 @@ def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result
     output = bytearray()
     total = 0
     category = "timeout"
-    stop = "Command timed out."
+    stop = contract.TEXTS["receipt"]["timed_out"]
     eof = False
     end = time.monotonic() + _limit
     try:

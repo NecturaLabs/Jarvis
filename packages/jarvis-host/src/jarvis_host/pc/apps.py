@@ -26,13 +26,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Protocol
 from urllib.parse import urlsplit
 
-from jarvis import contract, wording
+from jarvis import contract
 from jarvis.operations import (
     Operation,
     OperationError,
     OperationNudgeError,
     OperationRefusedError,
+    OperationStoppedError,
     Result,
+    UncertainOutcomeError,
     current_request,
 )
 from jarvis.policy import Origin
@@ -48,30 +50,32 @@ if TYPE_CHECKING:
     from jarvis.config import AppConfig
     from jarvis.operations import Request
 
-WORKSPACES = tuple(str(number) for number in range(1, 11))
+WORKSPACES = tuple(str(number) for number in range(1, contract.DESKTOP["workspaces"] + 1))
 BACKGROUND = "background"
 SPECIAL: Final[str] = contract.DESKTOP["background"]  # a special workspace, shown only when toggled
-DEFAULT_WORKSPACE = "1"  # where a program opens when the owner named no place
-OPEN_WAIT_S = 15.0
-SETTLE_S = 1.0
-POLL_S = 0.25
-SURE_MATCH = 0.85  # a lone close name this alike is the one meant ("firefx" is Firefox)
-UNREADABLE = f"the window list could not be read, so nothing was opened. {wording.TELL_OWNER}"
-MAX_CLASS = 40
-SOUNDS_LIKE = 0.8  # how alike a stretch of the owner's words and a game's name must be
-MAX_SAID = 400  # characters of the owner's words compared, the newest: each costs time per game
-MIN_NAME = 5  # letters: a shorter name is in too many words to be told by its sound
-STEAM_ONLY = (
-    "This is the Steam client, and no game is running from it. If the owner asked for a game, "
-    "here or just before, open it by its name now."
-)
-ALL_REFUSED = (
-    "No workspace or background avoids this while that window is fullscreen on a screen, so don't "
-    "try another, and leave that window as it is: tell the owner why."
-)
+# Where a program opens when the owner named no place.
+DEFAULT_WORKSPACE: Final[str] = contract.DESKTOP["default_workspace"]
+_LIMITS: Final = contract.DESKTOP["limits"]
+_SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["open"]
+_PAGE: Final[dict[str, str]] = contract.DESKTOP["said"]["page"]
+OPEN_WAIT_S: Final[float] = _LIMITS["open_s"]
+SETTLE_S: Final[float] = _LIMITS["settle_s"]
+POLL_S: Final[float] = _LIMITS["poll_s"]
+ALIKE: Final[float] = _LIMITS["alike"]  # a name less like it than this is not offered
+SURE_MATCH: Final[float] = _LIMITS["sure"]  # a lone close name this alike is the one meant
+UNREADABLE: Final = _SAID["unreadable"]
+MAX_CLASS: Final[int] = _LIMITS["app"]
+SOUNDS_LIKE: Final[float] = _LIMITS["sounds_like"]  # a stretch of the owner's words and a game
+# Characters of the owner's words compared, the newest: each costs time per game.
+MAX_SAID: Final[int] = _LIMITS["heard"]
+MIN_NAME: Final[int] = _LIMITS["letters"]  # a shorter name is in too many words to be heard
+STEAM_ONLY: Final = _SAID["steam_only"]
+STEAM_ONCE: Final = "open_app:steam"  # the refusal that a request gets once
+ALL_REFUSED: Final = _SAID["in_sight"]
 MAX_URL = 2000
-MAX_HOST = 80  # characters of a site's name, which the question to the owner says
-PAGE_LAUNCHER = ("uwsm-app", "--", "xdg-open")
+MAX_HOST: Final[int] = _LIMITS["site"]  # of a site's name, which the question to the owner says
+PAGE_LAUNCHER: Final = tuple(contract.DESKTOP["page_launcher"])
+_STEAM: Final = frozenset(contract.DESKTOP["steam"])
 _SITE = re.compile(r"[a-z0-9.-]+")  # a site's name as the question can say it, letter for letter
 
 
@@ -107,6 +111,10 @@ class Compositor(Protocol):
 
     def run(self, lua: str) -> bool:
         """Run one Lua statement; True when the compositor took it."""
+        ...
+
+    def start(self, command: str) -> bool:
+        """Start a command line; True when it was taken. Raise `NoAnswerError` if unknown."""
         ...
 
 
@@ -167,6 +175,27 @@ class HyprlandCompositor:
         """Run `lua` through `hyprctl eval`'s socket request."""
         return hyprland.run_lua(lua)
 
+    @staticmethod
+    def start(command: str) -> bool:
+        """Start `command`, and wait longer for the answer than for a list."""
+        return hyprland.start(command)
+
+
+def _start(compositor: Compositor, command: str, said: Mapping[str, str]) -> bool:
+    """Have `command` started; True when the desktop took it, False when nothing was opened.
+
+    Raises:
+        OperationStoppedError: the request ended before this, so nothing was opened.
+        UncertainOutcomeError: it was told to, and did not answer, so nobody tries again.
+    """
+    request = current_request()
+    if request is not None and request.cancelled():
+        raise OperationStoppedError(said["stopped"])
+    try:
+        return compositor.start(command)
+    except hyprland.NoAnswerError as exc:
+        raise UncertainOutcomeError(said["unanswered"]) from exc
+
 
 def _game_on(windows: list[Placed], workspace: str) -> Placed | None:
     """Return the fullscreen window on `workspace` that may be a game's, if any."""
@@ -188,13 +217,11 @@ def _spare_fullscreen(
     """
     game = _game_on(windows, workspace)
     if game is not None:
-        klass = " ".join(game.klass.split())[:MAX_CLASS] or "program"
-        msg = (
-            f"The fullscreen {klass} {_where(_place_named(workspace))} can crash when a window "
-            f"opens beside it, so {outcome}."
-        )
+        klass = " ".join(game.klass.split())[:MAX_CLASS] or _SAID["program"]
+        where = _where(_place_named(workspace))
+        msg = _SAID["beside"].format(app=klass, place=where, outcome=outcome)
         # The program's class is its own word: it comes as process data, the step beside it.
-        note = ALL_REFUSED if in_sight else "Ask the owner for another workspace."
+        note = ALL_REFUSED if in_sight else _SAID["elsewhere"]
         raise OperationRefusedError(msg, origin=Origin.PROCESS, note=note)
 
 
@@ -208,23 +235,18 @@ def _already_open(  # ruff: ignore[too-many-parameters] - the program, where, an
     that named no place (`named`): the program is open, which is all the owner asked.
     """
     workspace = SPECIAL if place == BACKGROUND else place
-    text = f"{name} is already open {_where(_place_named(already[0].workspace))}."
+    where = _where(_place_named(already[0].workspace))
     note = ""
     if named and not foreign and all(w.workspace != workspace for w in already):
-        note = f"If the owner wants it {_where(place)}, move it there with pc_window."
-    return Result(f"{text[:-1]}; nothing was opened.", origin, spoken=text, note=note)
+        note = _SAID["move"].format(place=_where(place))
+    text = _SAID["already_open"].format(name=name, place=where)
+    return Result(text, origin, spoken=_SAID["already"].format(name=name, place=where), note=note)
 
 
 def _not_shown(name: str, origin: Origin, *, cut_short: bool) -> Result:
     """Say the program was started but its window was not seen, nor how it went."""
-    how = (
-        "the wait for its window was cut short"
-        if cut_short
-        else f"no window of it showed within {OPEN_WAIT_S:g} seconds"
-    )
-    text = wording.line(
-        wording.UNCERTAIN, f"{name} was started, but {how}; it may still be starting"
-    )
+    how = "cut_short" if cut_short else "not_shown"
+    text = _SAID[how].format(name=name, seconds=f"{OPEN_WAIT_S:g}")
     return Result(text, origin, ok=False, acted=True)
 
 
@@ -239,7 +261,7 @@ def _place_named(workspace: str) -> str:
 
 def _is_steam(app: AppConfig) -> bool:
     """Whether `app` is the Steam client itself."""
-    return app.command[-1].removesuffix(".desktop") in {"steam", "com.valvesoftware.Steam"}
+    return app.command[-1].removesuffix(".desktop") in _STEAM
 
 
 def _is_game(app: AppConfig) -> bool:
@@ -299,8 +321,8 @@ class AppOps:
         close it later and nothing else.
         """
         super().__init__()
-        self._spawns = spawns
-        self._apps = dict(apps)
+        self.spawns = spawns
+        self.apps = dict(apps)
         self._installed = installed
         self._found: dict[str, AppConfig] | None = None
         self._compositor = compositor or HyprlandCompositor()
@@ -323,24 +345,24 @@ class AppOps:
                 are given so the model can ask which one was meant.
         """
         key = " ".join(said.split()).lower()
-        if key in self._apps:
-            return key, self._apps[key], False
+        if key in self.apps:
+            return key, self.apps[key], False
         installed = self._installed_apps()
         if key in installed:
             return key, installed[key], False
-        names = sorted({*self._apps, *installed})
-        close = difflib.get_close_matches(key, names, n=4, cutoff=0.6)
+        names = sorted({*self.apps, *installed})
+        close = difflib.get_close_matches(key, names, n=_LIMITS["closest"], cutoff=ALIKE)
         if len(close) == 1 and difflib.SequenceMatcher(None, key, close[0]).ratio() >= SURE_MATCH:
             name = close[0]
-            return name, self._apps.get(name) or installed[name], name not in self._apps
-        msg = f'no installed program is called "{key}", so nothing was opened.'
+            return name, self.apps.get(name) or installed[name], name not in self.apps
+        msg = _SAID["unknown"].format(name=key)
         if not close:
-            raise OperationError(f"{msg} {wording.TELL_OWNER}")
+            raise OperationError(f"{msg} {_SAID['tell']}")
         # The close names are installed programs' own words: process data, the step beside it.
         raise OperationError(
-            f"{msg} The closest are: {', '.join(close)}.",
+            f"{msg} {_SAID['closest'].format(names=', '.join(close))}",
             origin=Origin.PROCESS,
-            note=wording.ASK_WHICH,
+            note=_SAID["ask_which"],
         )
 
     def _spare_steam(self, app: AppConfig, request: Request) -> None:
@@ -360,16 +382,11 @@ class AppOps:
             if _is_game(found) and _plain(name)
         ]
         named = said_name(request.words, games)
-        if named is None or not request.refuse_once("open_app:steam"):
+        if named is None or not request.refuse_once(STEAM_ONCE):
             return
-        msg = f"Steam was not opened: the owner's words sound like the installed game {named}."
         # Not outside text: the name is given only as it sounds like what the owner said, and as a
         # program's own words it would have the very call asked for here refused (ADR 0042).
-        raise OperationNudgeError(
-            msg,
-            note="Call open_app again now with that game's name; do not offer it or ask first. If "
-            "they meant the Steam client itself, make the same call again.",
-        )
+        raise OperationNudgeError(_SAID["game_meant"].format(name=named), note=_SAID["game_step"])
 
     def _installed_apps(self) -> dict[str, AppConfig]:
         if self._found is None:
@@ -381,15 +398,16 @@ class AppOps:
 
         Before the run, so that a nudge (`_spare_steam`) leaves the same call free to be made again.
         """
-        request = self._allowed()
+        request = self.allowed()
         _, app, _ = self._resolve(str(args["app"]))
         self._spare_steam(app, request)
         return args
 
     @staticmethod
-    def _allowed() -> Request:
+    def allowed() -> Request:
+        """Return the request, unless it may not open a program."""
         return refuse_unless_owner(
-            current_request(), "open a program", allow_delegated=True, allow_scheduled=True
+            current_request(), _SAID["action"], allow_delegated=True, allow_scheduled=True
         )
 
     def open_app(self, args: dict[str, Any]) -> Result:
@@ -399,7 +417,7 @@ class AppOps:
             OperationError: the program is unknown, a workspace has a fullscreen game, or the
                 desktop did not take the command.
         """
-        request = self._allowed()
+        request = self.allowed()
         name, app, outside = self._resolve(str(args["app"]))
         origin = Origin.PROCESS if outside else Origin.TOOL_STATUS
         place = str(args.get("where", DEFAULT_WORKSPACE))
@@ -412,11 +430,12 @@ class AppOps:
                 name, place, already, origin, foreign=request.foreign, named="where" in args
             )
         self._spare_games(windows, workspace, name)
-        launch = hyprland.lua_string(f"[workspace {workspace} silent] {shlex.join(app.command)}")
-        since = self._spawns.moment()  # a program running before this is not the call's
-        if not self._compositor.run(f"hl.exec_cmd({launch})"):
-            msg = f"the desktop did not take the command, so {name} was not opened."
-            raise OperationError(msg, origin=origin, note=wording.TELL_OWNER)
+        launch = f"[workspace {workspace} silent] {shlex.join(app.command)}"
+        since = self.spawns.moment()  # a program running before this is not the call's
+        if not _start(self._compositor, launch, _SAID):
+            raise OperationError(
+                _SAID["not_taken"].format(name=name), origin=origin, note=_SAID["tell"]
+            )
         # None of its windows was open, so each one that shows is the new program.
         if self._wait(mine, request.cancelled) is None:
             return _not_shown(name, origin, cut_short=request.cancelled())
@@ -424,29 +443,22 @@ class AppOps:
         self._sleep(SETTLE_S)
         strays = self._gather(mine, workspace)
         if strays is None:
-            text = wording.line(
-                wording.UNCERTAIN, f"{name} was started, but where its window is now is not known"
-            )
-            return Result(text, origin, ok=False, acted=True)
+            return Result(_SAID["lost"].format(name=name), origin, ok=False, acted=True)
         if strays:
-            text = wording.line(
-                wording.FAILED,
-                f"{name} was opened, but a window of it stayed "
-                f"{', '.join(sorted({_where(_place_named(w.workspace)) for w in strays}))}, "
-                f"not {_where(place)}",
-            )
+            places = ", ".join(sorted({_where(_place_named(w.workspace)) for w in strays}))
+            text = _SAID["stayed"].format(name=name, places=places, place=_where(place))
             return Result(text, origin, ok=False, acted=True)
         if request.foreign:
             self._note_spawned(mine, since)
-        text = f"Opened {name} {_where(place)}."
+        text = _SAID["opened"].format(name=name, place=_where(place))
         return Result(text, origin, spoken=text, note=STEAM_ONLY if _is_steam(app) else "")
 
     def _spare_games(self, windows: list[Placed], workspace: str, name: str) -> None:
         """Refuse to open `name` where, or in sight of where, a fullscreen game could crash."""
-        _spare_fullscreen(windows, workspace, f"{name} was not opened")
+        _spare_fullscreen(windows, workspace, _SAID["not_opened"].format(name=name))
         # A program can ignore where it was sent and open where the owner is looking.
         for shown in sorted(self._compositor.showing()):
-            outcome = f"{name} was not opened, as it could open there"
+            outcome = _SAID["not_opened_there"].format(name=name)
             _spare_fullscreen(windows, shown, outcome, in_sight=True)
 
     def _note_spawned(self, mine: Callable[[Placed], bool], since: int) -> None:
@@ -456,7 +468,7 @@ class AppOps:
         """
         for window in self._read():
             if mine(window):
-                self._spawns.add(window.identity, since=since)
+                self.spawns.add(window.identity, since=since)
 
     def _wait(self, mine: Callable[[Placed], bool], cancelled: Callable[[], bool]) -> Placed | None:
         """Return the program's first window once it shows.
@@ -504,7 +516,7 @@ class AppOps:
 
     def operations(self) -> list[Operation]:
         """Return `open_app` over the listed programs; none when the list is empty."""
-        if not self._apps and self._installed is None:
+        if not self.apps and self._installed is None:
             return []
         return [
             Operation(
@@ -520,7 +532,7 @@ class AppOps:
                             "type": "string",
                             "maxLength": 80,
                             "description": (
-                                f"The program's name: {', '.join(sorted(self._apps))}"
+                                f"The program's name: {', '.join(sorted(self.apps))}"
                                 + (
                                     ", or any installed program or Steam game by its name"
                                     if self._installed is not None
@@ -562,23 +574,15 @@ def _web_address(url: str) -> str:
         host, signed_in, parts = "", False, None
     plain = url.isprintable() and not any(ch.isspace() for ch in url)
     if parts is None or parts.scheme not in {"http", "https"} or not host or not plain:
-        msg = "only an http or https web address can be opened in the browser."
-        raise OperationRefusedError(msg)
+        raise OperationRefusedError(_PAGE["not_web"])
     if "$" in url:
-        msg = "an address with a $ in it is not opened in the browser."
-        raise OperationRefusedError(msg)
+        raise OperationRefusedError(_PAGE["dollar"])
     if not _SITE.fullmatch(host):
-        msg = (
-            "the address's site has characters the question to the owner could not name "
-            "exactly, so it is not opened in the browser."
-        )
-        raise OperationRefusedError(msg)
+        raise OperationRefusedError(_PAGE["unnameable"])
     if signed_in:
-        msg = "an address that carries a sign-in is not opened in the browser."
-        raise OperationRefusedError(msg)
+        raise OperationRefusedError(_PAGE["sign_in"])
     if len(host) > MAX_HOST:
-        msg = "the address's site is too long to name in the question to the owner."
-        raise OperationRefusedError(msg)
+        raise OperationRefusedError(_PAGE["long_site"])
     return host
 
 
@@ -604,7 +608,7 @@ class PageOps:
         no search listed are refused here (`refuse_unless_owner`, `WebOps.address`), so no
         question is asked about them.
         """
-        refuse_unless_owner(current_request(), "open a page in your browser")
+        refuse_unless_owner(current_request(), _PAGE["action"])
         url = self._address(args)
         _web_address(url)
         return {"url": url}
@@ -615,27 +619,29 @@ class PageOps:
         A request that is not the owner's own, an address that may not be opened and a
         workspace in sight with a fullscreen game refuse it; so does a window list Hyprland
         does not give.
-
-        Raises:
-            OperationError: the desktop did not take the command.
         """
-        refuse_unless_owner(current_request(), "open a page in your browser")
+        refuse_unless_owner(current_request(), _PAGE["action"])
         url = self._address(args)
         _web_address(url)
+        text = self.hand_over(url)
+        return Result(text, Origin.TOOL_STATUS, spoken=text)
+
+    def hand_over(self, url: str) -> str:
+        """Give an address that may be opened to the browser, and return what to say.
+
+        Raises:
+            OperationError: Hyprland did not answer, or did not take the command.
+        """
         windows = self._compositor.windows()
         showing = self._compositor.showing()
         if not showing:
-            raise OperationError(UNREADABLE.replace("nothing", "the page"))
+            raise OperationError(_PAGE["unreadable"])
         # The browser picks where its window opens: often where the owner is looking.
         for shown in sorted(showing):
-            outcome = "the page was not opened, as it could open there"
-            _spare_fullscreen(windows, shown, outcome, in_sight=True)
-        launch = hyprland.lua_string(shlex.join([*PAGE_LAUNCHER, url]))
-        if not self._compositor.run(f"hl.exec_cmd({launch})"):
-            msg = "the desktop did not take the command, so the page was not opened."
-            raise OperationError(msg, note=wording.TELL_OWNER)
-        text = "The page was handed to your browser."
-        return Result(text, Origin.TOOL_STATUS, spoken=text)
+            _spare_fullscreen(windows, shown, _PAGE["not_opened_there"], in_sight=True)
+        if not _start(self._compositor, shlex.join([*PAGE_LAUNCHER, url]), _PAGE):
+            raise OperationError(_PAGE["not_taken"], note=_SAID["tell"])
+        return _PAGE["opened"]
 
     def operations(self) -> list[Operation]:
         """Return `open_url`."""

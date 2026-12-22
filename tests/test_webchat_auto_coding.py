@@ -37,7 +37,7 @@ from jarvis_host.web.browser import Browser
 from jarvis_host.web.browserops import BrowserOps
 from jarvis_host.web.found import Found
 from jarvis_host.web.inspection import Observation
-from jarvis_host.webchat import download, sandbox, shell, worker
+from jarvis_host.webchat import download, sandbox, shell, taskcheck, webconfig, worker
 from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.steps import OperationSteps
@@ -237,7 +237,7 @@ def test_no_switch_when_the_owner_turned_the_automatic_switch_off(
 
 
 def test_spotify_stays_offered_in_coding_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(worker.TokenStore, "has_login", lambda _self: True)
+    monkeypatch.setattr(webconfig.TokenStore, "has_login", lambda _self: True)
     payloads: list[dict[str, Any]] = []
     worker.answer(
         _model(payloads), [], "Play something.", lambda _t: None, spotify="client", mode="coding"
@@ -332,7 +332,7 @@ def test_cloud_review_uses_only_available_tools(
     )
     root = tmp_path / "workspace"
     monkeypatch.setattr(
-        worker,
+        webconfig,
         "web_files",
         lambda _: config.FilesConfig(
             workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
@@ -371,7 +371,7 @@ def test_cloud_review_uses_only_available_tools(
 def _workspace(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     root.mkdir(mode=0o700, exist_ok=True)
     monkeypatch.setattr(
-        worker,
+        webconfig,
         "web_files",
         lambda _: config.FilesConfig(
             workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
@@ -385,9 +385,9 @@ def test_worker_opens_files_whose_names_look_private(
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "password-reset.tsx").write_text("export const marker = 1")
-    real = worker.web_files
+    real = webconfig.web_files
     place = {"workspace": str(root), "read_roots": [str(root)], "write_roots": [str(root)]}
-    monkeypatch.setattr(worker, "web_files", lambda owner: real(owner).model_copy(update=place))
+    monkeypatch.setattr(webconfig, "web_files", lambda owner: real(owner).model_copy(update=place))
     payloads: list[dict[str, Any]] = []
     model = _model(
         payloads,
@@ -475,7 +475,7 @@ def test_verification_only_credits_the_observed_predicate_and_not_the_build(
 ) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
-    boundary = files_boundary(config.Config(files=worker.web_files(config.FilesConfig())))
+    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
     proof = Proof(
         boundary,
         root=root,
@@ -581,7 +581,7 @@ def test_capture_and_scrolling_do_not_prove_the_control_changed(
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
     proof = Proof(
-        files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=root,
         session="",
         run="a" * 32,
@@ -759,7 +759,7 @@ def test_receipts_and_the_current_snapshot_must_agree(
 
     def recover(resume: dict[str, object] | None = None) -> Proof:
         return Proof(
-            files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+            files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
             root=root,
             session="20260101-000000-abcdef",
             run="d" * 32,
@@ -788,7 +788,7 @@ def test_failed_preview_cannot_verify_a_previous_page(
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
     proof = Proof(
-        files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=root,
         session="",
         run="a" * 32,
@@ -887,7 +887,7 @@ def test_unresolved_checks_survive_activity_and_are_replaced_only_on_retest(
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
     proof = Proof(
-        files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=root,
         session="",
         run="f" * 32,
@@ -959,7 +959,7 @@ def test_a_corrupt_receipt_blocks_resume_but_not_a_new_review(
 
     def start(*, recovering: bool) -> Proof:
         return Proof(
-            files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+            files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
             root=root,
             session="20260101-000000-abcdef",
             run="d" * 32,
@@ -1056,7 +1056,7 @@ def test_broad_edit_is_reviewed_and_reversible_only_while_current(
     target = root / "page.txt"
     original = "<button onClick={handler}>Hello</button>\r\n".encode(encoding)
     target.write_bytes(original)
-    boundary = files_boundary(config.Config(files=worker.web_files(config.FilesConfig())))
+    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
     proof = Proof(
         boundary,
         root=root,
@@ -1109,7 +1109,7 @@ def test_command_changes_are_counted_without_git_and_restore_cannot_erase_new_wo
     _workspace(monkeypatch, root)
     target = root / "page.txt"
     target.write_bytes(b"before")
-    boundary = files_boundary(config.Config(files=worker.web_files(config.FilesConfig())))
+    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
     proof = Proof(
         boundary, root=root, session="", run="d" * 32, words="Build", resume=None, recovering=False
     )
@@ -1273,7 +1273,7 @@ def test_a_web_scope_retry_that_arrives_late_counts_as_unfinished(
     _workspace(monkeypatch, root)
     now = 0.0
     budgets: list[float] = []
-    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(taskcheck, "time", SimpleNamespace(monotonic=lambda: now))
     original = StrataModel.chat
 
     def classify(
@@ -1793,9 +1793,9 @@ def test_web_rejects_path_changes_during_creation(
 ) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
-    file_options = worker.web_files(config.FilesConfig())
+    file_options = webconfig.web_files(config.FilesConfig())
     file_options.deny.extend(["café", "café.txt"])
-    monkeypatch.setattr(worker, "web_files", lambda _: file_options)
+    monkeypatch.setattr(webconfig, "web_files", lambda _: file_options)
     worker.answer(
         _model([], ("write_file", {"path": name, "content": "data"})),
         [],
@@ -1972,7 +1972,7 @@ def test_workspace_intent_deadline_is_shorter_than_the_request(
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
     now = [0.0]
-    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(taskcheck, "time", SimpleNamespace(monotonic=lambda: now[0]))
     original = StrataModel.chat
 
     def delayed(
@@ -2138,7 +2138,7 @@ def test_web_model_can_request_a_new_workbook_and_reopen_it(
     root = tmp_path / "workspace"
     root.mkdir()
     monkeypatch.setattr(
-        worker,
+        webconfig,
         "web_files",
         lambda _: config.FilesConfig(
             workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
@@ -3776,7 +3776,7 @@ def test_failed_web_search_budget_is_per_request_and_tool(
 ) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
-    boundary = files_boundary(config.Config(files=worker.web_files(config.FilesConfig())))
+    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
     called = []
 
     def search(args: dict[str, Any]) -> Result:
@@ -3835,7 +3835,7 @@ def test_late_web_search_success_cannot_reopen_an_exhausted_tool(
 ) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
-    boundary = files_boundary(config.Config(files=worker.web_files(config.FilesConfig())))
+    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
     proof = Proof(
         boundary, root=root, session="", run="a" * 32, words="Search", resume=None, recovering=False
     )
@@ -3872,7 +3872,7 @@ def test_search_limit_survives_only_a_matching_checkpoint(
 ) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
-    boundary = files_boundary(config.Config(files=worker.web_files(config.FilesConfig())))
+    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
 
     def resume(mark: dict[str, object] | None, run: str) -> Proof:
         return Proof(
@@ -4037,7 +4037,7 @@ def test_web_resumes_inspection_receipt_without_granting_an_edit(
 
     def restore(run: str, resume: dict[str, object] | None = None) -> Proof:
         return Proof(
-            files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+            files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
             root=tmp_path,
             session="20260101-000000-abcdef",
             run=run * 32,
@@ -4064,7 +4064,7 @@ def test_web_tracks_document_corrections_by_output(
 ) -> None:
     _workspace(monkeypatch, tmp_path)
     proof = Proof(
-        files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=tmp_path,
         session="",
         run="b" * 32,
@@ -4091,7 +4091,7 @@ def test_web_unstarted_read_cannot_create_an_inspection_receipt(
 ) -> None:
     _workspace(monkeypatch, tmp_path)
     proof = Proof(
-        files_boundary(config.Config(files=worker.web_files(config.FilesConfig()))),
+        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
         root=tmp_path,
         session="",
         run="c" * 32,
