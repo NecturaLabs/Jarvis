@@ -92,7 +92,7 @@ import { MicrophoneError } from "@/lib/handsFree";
 import { openMic } from "@/lib/micStream";
 import { writeWav } from "@/lib/sound";
 import { useHandsFree } from "@/lib/useHandsFree";
-import { useReloadOnReturn } from "@/lib/refreshable";
+import { forgetPages, useReloadOnReturn } from "@/lib/refreshable";
 import type { Voice } from "@/components/VoiceLine";
 import { markSteersTaken, pendingSteers, settleSteers } from "@/lib/followUps";
 import {
@@ -460,6 +460,14 @@ export function App() {
   const [artifactPath, setArtifactPath] = React.useState("");
   const [filesPath, setFilesPath] = React.useState("");
   const [dirData, setDirData] = React.useState<WorkspaceDirData | null>(null);
+  // The folders opened in this tab, so going back to one shows it at once while it loads afresh.
+  const folders = React.useRef(new Map<string, WorkspaceDirData>());
+  React.useEffect(() => {
+    if (!dirData) return;
+    folders.current.delete(dirData.path);
+    if (folders.current.size >= 24) folders.current.delete(folders.current.keys().next().value!);
+    folders.current.set(dirData.path, dirData);
+  }, [dirData]);
   const [loadingDir, setLoadingDir] = React.useState(false);
   const [selectedFile, setSelectedFile] = React.useState<WorkspaceFileData | null>(null);
   const [openingFilePath, setOpeningFilePath] = React.useState<string>("");
@@ -481,7 +489,6 @@ export function App() {
   const [loadedQuery, setLoadedQuery] = React.useState<string | null>(null);
   const [memoryQuery, setMemoryQuery] = React.useState("");
   const [memoryLoading, setMemoryLoading] = React.useState(false);
-  const [memoryResetLoading, setMemoryResetLoading] = React.useState(false);
   const [memoryError, setMemoryError] = React.useState("");
   const [selectedMemories, setSelectedMemories] = React.useState<Set<string>>(() => new Set());
 
@@ -1311,6 +1318,8 @@ export function App() {
         setManageSite("");
         drafts.clear();
         previews.clear();
+        folders.current.clear();
+        forgetPages();
         countingFolders.current?.abort();
         readingFile.current?.abort();
         switchDraft();
@@ -1555,7 +1564,7 @@ export function App() {
         fileReadReqRef.current++;
         setOpeningFilePath("");
         setLoadingFile(false);
-        setDirData(null);
+        setDirData(folders.current.get(path) ?? null);
         setSelectedFile(null);
         setMobileFileDetail(false);
         setFileError("");
@@ -1598,6 +1607,11 @@ export function App() {
           req !== filesDirReqRef.current
         ) {
           return;
+        }
+        // The folder is gone: what it held before must not look like it is still there.
+        if (err instanceof NotFoundError) {
+          folders.current.delete(path);
+          setDirData(null);
         }
         setFilesError(failureText(err, "Could not load files."));
       } finally {
@@ -1702,7 +1716,6 @@ export function App() {
       const offset = reset ? 0 : memoryOffsetRef.current;
       if (!keepError) setMemoryError("");
       setMemoryLoading(true);
-      if (reset) setMemoryResetLoading(true);
       try {
         const params = new URLSearchParams({ offset: String(offset) });
         if (q) params.set("q", q);
@@ -1734,7 +1747,6 @@ export function App() {
       } finally {
         if (current()) {
           setMemoryLoading(false);
-          setMemoryResetLoading(false);
         }
       }
     },
@@ -3798,7 +3810,7 @@ export function App() {
           heading={headerHeading}
           pageActionsRef={setPageActions}
           inChat={activeView === "chat"}
-          wide={activeView === "artifacts" || (activeView === "files" && (mobileFileDetail || fileDirty))}
+          wide={activeView === "artifacts" ? Boolean(artifactPath) : activeView === "files" && (mobileFileDetail || fileDirty)}
           drawerOpen={drawerOpen}
           sidebarHidden={sidebarHidden}
           onToggleDrawer={() => {
@@ -3897,7 +3909,7 @@ export function App() {
           <WhitelistView
             actionHost={pageActions}
             data={whitelistData}
-            loading={whitelistLoading || (!whitelistData && !whitelistStatus.text)}
+            loading={!whitelistData && (whitelistLoading || !whitelistStatus.text)}
             refreshing={whitelistRefreshing}
             recentLabels={whitelistRecentLabels}
             statusText={whitelistStatus.text}
@@ -4028,14 +4040,15 @@ export function App() {
         {activeView === "memory" ? (
           <MemoryView
             actionHost={pageActions}
-            items={loadedQuery === memoryQuery.trim() ? memories : []}
+            items={loadedQuery === memoryQuery.trim() || !memoryError ? memories : []}
             stale={loadedQuery === memoryQuery.trim() && Boolean(memoryError)}
+            loaded={loadedQuery !== null}
             notes={notes}
-            count={loadedQuery === memoryQuery.trim() ? memoryCount : 0}
+            count={memoryCount}
             more={loadedQuery === memoryQuery.trim() && memoryMore}
             query={memoryQuery}
             loading={memoryLoading || (loadedQuery === null && !memoryError)}
-            refreshing={memoryResetLoading}
+            searching={loadedQuery !== null && loadedQuery !== memoryQuery.trim() && !memoryError}
             errorText={memoryError}
             selectedIds={selectedMemories}
             onSearchChange={(raw) => {
@@ -4044,7 +4057,6 @@ export function App() {
               memoryRequest.current++;
               setMemoryQuery(raw);
               setMemoryLoading(true);
-              setMemoryResetLoading(true);
               setMemoryError("");
               setSelectedMemories(new Set());
               memorySearchTimerRef.current = window.setTimeout(() => {

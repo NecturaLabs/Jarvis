@@ -3,15 +3,17 @@ import * as React from "react";
 import { ChevronDown, Copy, ExternalLink, Plus } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState, SiteArt } from "@/components/ui/empty-state";
-import { SitesSkeleton } from "@/components/ui/skeleton";
+import { PageLoading } from "@/components/ui/page-loading";
 import { LoadError } from "@/components/ui/load-error";
 import { PageActions } from "@/components/ui/page-actions";
 import { copyLabel, useCopy } from "@/lib/useCopy";
-import { useReloadOnReturn } from "@/lib/refreshable";
+import { useLastShown, useReloadOnReturn } from "@/lib/refreshable";
 import { cn, keepUnits } from "@/lib/utils";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { API, call } from "@/lib/api";
 import type { SiteItem, SiteReceipt, SiteVisibility, WorkspaceDirData } from "@/types";
+
+interface Transfer { remaining: number | null; resets: number | null }
 
 interface SitesViewProps {
   actionHost?: HTMLElement | null;
@@ -238,8 +240,10 @@ export function SiteRow({ item, open, busy, error, notice, onToggle, onSave, onR
 
 export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: SitesViewProps) {
   const dateFmt = useWorkspaceTime();
-  const [transfer, setTransfer] = React.useState<{remaining: number | null; resets: number | null}>();
-  const [items, setItems] = React.useState<SiteItem[]>([]);
+  const { last, keep } = useLastShown<{ items: SiteItem[]; transfer?: Transfer }>("sites");
+  const [transfer, setTransfer] = React.useState(last?.transfer);
+  const [items, setItems] = React.useState(last?.items ?? []);
+  const [loaded, setLoaded] = React.useState(Boolean(last));
   const [loading, setLoading] = React.useState(true);
   const [creating, setCreating] = React.useState(false);
   const [path, setPath] = React.useState("");
@@ -267,13 +271,14 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
       const response = await api("/api/sites");
       const data = await response.json();
       if (!response.ok || !Array.isArray(data.sites)) throw new Error(data.error || "Could not load sites.");
-      if (sequence.current === id) { setItems(data.sites); setTransfer(data.download); setErrors({}); }
+      if (sequence.current === id) { setItems(data.sites); setTransfer(data.download); setLoaded(true); setErrors({}); }
     } catch (e) {
       if (sequence.current === id) setErrors(prev => ({...prev, list: reason(e)}));
     } finally { if (sequence.current === id) setLoading(false); }
   }, [api]);
   useReloadOnReturn(() => { if (!busy && !creating) void load(); });
   React.useEffect(() => { void load(); return () => { sequence.current++; }; }, [load]);
+  React.useEffect(() => { if (loaded) keep({ items, transfer }); }, [loaded, items, transfer, keep]);
   React.useEffect(() => { if (creating) form.current?.querySelector("select")?.focus(); }, [creating]);
 
   React.useEffect(() => {
@@ -314,6 +319,8 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
       setNotice(route === "delete" ? { id: "", text: "Hosting stopped. Your files are unchanged." }
         : { id: data.site.id, text: route === "create" ? "Your site is online." : savedText(body) });
       if (route === "create") close();
+      // The change dropped a first load that was still on its way.
+      if (!loaded) void load();
       if (route === "delete") requestAnimationFrame(() => opener.current?.focus());
       // The button that was pressed can be gone once the site changed; its row keeps the focus.
       if (route === "update") requestAnimationFrame(() => {
@@ -324,7 +331,7 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
     } finally { locked.current = false; setBusy(""); }
   }
 
-  const none = !items.length && !loading && !errors.list && !creating;
+  const none = loaded && !items.length && !errors.list && !creating;
   const newSite = <Button ref={opener} size="sm" className="main-action min-h-9 px-3" aria-label="New site"
     onClick={() => { setNotice(null); setCreating(true); }}>
     <Plus className="size-4" aria-hidden="true"/><span>New site</span>
@@ -370,7 +377,7 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
         </div>
       </form>}
       <p role="status" className="pb-2 text-sm text-muted-foreground empty:hidden">{notice?.id ? "" : notice?.text}</p>
-      {loading && !items.length && !creating ? <SitesSkeleton /> : null}
+      {loading && !loaded && !creating ? <PageLoading page label="Loading your sites…" /> : null}
       {errors.list && <LoadError text={errors.list} retrying={loading} onRetry={() => void load()} />}
       {none && <EmptyState art={<SiteArt/>} title="No sites yet" actions={newSite}>
         Put a page or a small app online from a folder in Files. Keep it to yourself, or share it with a link.
