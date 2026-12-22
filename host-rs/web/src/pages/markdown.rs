@@ -32,12 +32,27 @@ fn lines(words: &str) -> Vec<&str> {
     lines
 }
 
-/// Replaces what a pattern without look-around finds, in time that grows with the text alone.
-fn replaced(pattern: Option<&Regex>, words: String, with: &str) -> String {
-    match pattern {
-        Some(pattern) => pattern.replace_all(&words, with).into_owned(),
-        None => words,
+/// Words between two marks as an element of their own: no mark, and no letter of one, is in them.
+fn with_marked(words: &str, mark: &str, tag: &str) -> String {
+    let mut kept = String::with_capacity(words.len());
+    let (mut done, mut at) = (0, 0);
+    while let Some(begin) = words[at..].find(mark).map(|found| at + found) {
+        let inner = begin + mark.len();
+        let Some(end) = words[inner..].find(&mark[..1]).map(|found| inner + found) else {
+            break;
+        };
+        at = end;
+        if end == inner {
+            at = begin + 1;
+        } else if words[end..].starts_with(mark) {
+            kept.push_str(&words[done..begin]);
+            kept.push_str(&format!("<{tag}>{}</{tag}>", &words[inner..end]));
+            done = end + mark.len();
+            at = done;
+        }
     }
+    kept.push_str(&words[done..]);
+    kept
 }
 
 /// Stars between two digits, as in `2*3` and `2**3`: they are a sum, and stay as they are.
@@ -131,11 +146,8 @@ fn with_links(words: &str) -> String {
 
 /// What may be in a line, once the line is escaped.
 fn inline(raw: &str) -> String {
-    static CODE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new("`([^`]+)`").ok());
-    static BOLD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\*\*([^*]+)\*\*").ok());
-    let words = escaped(raw).into_owned();
-    let words = replaced(CODE.as_ref(), words, "<code>${1}</code>");
-    let words = replaced(BOLD.as_ref(), with_sums(&words), "<strong>${1}</strong>");
+    let words = with_marked(&escaped(raw), "`", "code");
+    let words = with_marked(&with_sums(&words), "**", "strong");
     with_links(&with_emphasis(&words))
 }
 
@@ -432,5 +444,19 @@ mod tests {
             html(&part.repeat(262_144 / part.len()));
         }
         assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+    }
+
+    /// Eight times the largest text: it takes 64 times as long where time grows with the square.
+    #[test]
+    fn time_grows_with_the_text_alone() {
+        for part in ["**a", "`a", "*a", "[a", "[a](b)*c*`d`"] {
+            let began = Instant::now();
+            html(&part.repeat(8 * 262_144 / part.len()));
+            assert!(
+                began.elapsed().as_secs() < 8,
+                "{part} {:?}",
+                began.elapsed()
+            );
+        }
     }
 }
