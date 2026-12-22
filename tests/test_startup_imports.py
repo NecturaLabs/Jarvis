@@ -169,3 +169,11 @@ def test_jarvisctl_version_and_help_load_no_command(option: str) -> None:
 
 def test_the_parser_names_every_command_that_runs() -> None:
     assert set(cli.COMMANDS) == parser.COMMAND_NAMES
+
+
+def test_the_tests_themselves_send_no_telemetry() -> None:
+    root = Path(__file__).resolve().parent
+    code = f"import sys; sys.path.insert(0, {str(root)!r}); import conftest, os; "
+    code += "assert os.environ['ORT_DISABLE_TELEMETRY'] == '1'"
+
+    assert _loaded(code, ("onnxruntime", "jarvis_host")) == []

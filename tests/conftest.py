@@ -44,6 +44,9 @@ FORBIDDEN_PROGRAMS = frozenset(
     }
 )
 # The search path the process started with, before a test replaced it: `host_program` links from it.
+# `jarvis_host` sets this too, but some tests load ONNX Runtime before any of its modules. The
+# library uploads usage events by itself, past the network guard below.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 _HOST_PATH = os.environ.get("PATH", "")
 # The utilities tests run as stand-in children (a player that ends at once, a microphone that
 # prints frames, a command that waits). Every host has them (`setsid` is util-linux, the rest
