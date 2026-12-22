@@ -1,6 +1,6 @@
 # ADR: How Jarvis installs and updates from a release branch
 
-**Status:** accepted (2026-11-26); amended 2026-12-03 (below): uninstall removes what install and setup recorded
+**Status:** accepted (2026-11-26); amended 2026-12-03 (below): uninstall removes what install and setup recorded; amended 2026-12-22 (below): updates follow `dev`
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -93,3 +93,9 @@ stop leaves everything in place, and a second run changes nothing.
 
 Alternatives: removing by the known names only would also remove a unit or link someone else made under
 the same name; a package manager would need the separate release process this record rejected.
+
+## Amendment (2026-12-22): updates follow `dev`
+
+Releases are cut from `dev`, and `main` is not used (the owner's decision), so `update.branch` and the
+installer default to `dev`. A config file that sets `update.branch` keeps its value. A checkout on another
+branch is refused as before: `jarvisctl update` says which branch is configured and leaves the switch to you.

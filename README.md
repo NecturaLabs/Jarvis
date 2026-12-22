@@ -198,7 +198,7 @@ curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/dev/install.sh |
 ```
 
 The installer checks the required commands and prints how to install any that are missing. It clones
-the `main` branch by default, syncs the locked Python environment, and runs `jarvisctl setup`,
+the `dev` branch by default, syncs the locked Python environment, and runs `jarvisctl setup`,
 `uv run tools/get_models.py`, has agent-browser download its Chrome when it has none (`agent-browser
 install`, into your home folder), and checks the installation with `jarvisctl doctor`. The tool downloads and
 checks the SHA-256 of the default wake word, Silero VAD and Kokoro files (about 347 MiB combined). It puts the

@@ -197,7 +197,7 @@ change, the setting stays saved and the command reports the failure.
 
 | Key in `[update]` | Default | What it does |
 |---|---|---|
-| `branch` | `main` | Release branch. The installed checkout must have this branch checked out, tracking the same branch on a named Git remote. |
+| `branch` | `dev` | Release branch. The installed checkout must have this branch checked out, tracking the same branch on a named Git remote. |
 | `auto` | `false` | Allows the automatic update timer to apply updates. Use `jarvisctl update --auto on` to create and enable it, or `jarvisctl update --auto off` to disable and remove it. |
 
 Run `jarvisctl update` to fetch and preview the release commits and file changes, and the version Jarvis would go from

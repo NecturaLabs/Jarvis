@@ -47,7 +47,7 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git: Path) -> tupl
     del git
     remote = tmp_path / "remote"
     remote.mkdir()
-    _git(remote, "init", "--initial-branch=main")
+    _git(remote, "init", "--initial-branch=dev")
     previous = _commit(remote, "before")
     local = tmp_path / "checkout"
     _git(tmp_path, "clone", str(remote), str(local))

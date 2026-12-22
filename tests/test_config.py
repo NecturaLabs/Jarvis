@@ -416,6 +416,19 @@ def test_the_example_config_names_no_machine_or_person() -> None:
     assert raw["weather"]["coordinates"] == []
 
 
+def test_updates_follow_dev_where_releases_come_from() -> None:
+    assert config.Config().update.branch == "dev"
+
+
+def test_a_config_that_names_its_release_branch_keeps_it(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('[update]\nbranch = "main"\n', encoding="utf-8")
+
+    config.save(config.load(path), path)
+
+    assert config.load(path).update.branch == "main"
+
+
 def test_at_most_30_actions_run_in_a_minute_unless_the_owner_says_otherwise() -> None:
     boundaries = config.Config().boundaries
     assert (boundaries.max_actions, boundaries.actions_window_s) == (30, 60.0)

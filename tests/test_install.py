@@ -26,9 +26,9 @@ case $name:$1 in
     case $3 in
       rev-parse) printf '%s\\n' "$2" ;;
       remote) echo https://github.com/NecturaLabs/Jarvis.git ;;
-      symbolic-ref) echo main ;;
+      symbolic-ref) echo dev ;;
       status) ;;
-      config) printf '%s\\n' refs/heads/main ;;
+      config) printf '%s\\n' refs/heads/dev ;;
       *) exit 90 ;;
     esac
     ;;
@@ -224,7 +224,7 @@ def test_setup_records_what_the_installer_made_and_the_end_names_the_command(
     done = install("--non-interactive", "--run-config", str(run))
     assert done.returncode == 0, done.stderr
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
-    assert f"jarvisctl setup --update-branch main --from-installer --run-config {run}" in calls
+    assert f"jarvisctl setup --update-branch dev --from-installer --run-config {run}" in calls
     assert f"run {checkout}/.venv/bin/jarvisctl setup --enable" in done.stdout  # no link made
     assert "uninstall (your config, data and models stay)" in done.stdout
 

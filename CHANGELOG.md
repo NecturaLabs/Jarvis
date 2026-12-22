@@ -1147,7 +1147,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- The host's messages and docs name its own command, `jarvisctl`, where they said `jarvis`.
+- The host's messages and docs name its own command, `jarvisctl`, where they said `jarvis`, and installs and
+  updates follow `dev` unless `update.branch` names another branch.
 - The host kept up to 16 recordings of what you dictated in the CLI for up to a day. It no longer keeps any.
 - An unsent recording in Web was deleted after a day only if you dictated again. Now it always is.
 - In long CLI work, Jarvis's own earlier thinking filled the context window and the work was summarized every few

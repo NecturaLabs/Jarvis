@@ -3,10 +3,10 @@
 usage() {
   cat <<'HELP'
 Usage: install.sh [options]
-With curl: curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/main/install.sh | bash -s -- [options]
+With curl: curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/dev/install.sh | bash -s -- [options]
 
   --install-dir PATH               JARVIS_INSTALL_DIR; checkout location
-  --branch NAME                    JARVIS_BRANCH; release branch (main by default)
+  --branch NAME                    JARVIS_BRANCH; release branch (dev by default)
   --run-config PATH                JARVIS_RUN_CONFIG; JSON written by strata launch
   --coding-run-config PATH         JARVIS_CODING_RUN_CONFIG; optional second model
   --strata-home PATH               JARVIS_STRATA_HOME; defaults to STRATA_DATA_DIR if set
@@ -80,7 +80,7 @@ main() {
   [[ ${data} == /* ]] || data="${HOME}/.local/share"
   local original_dir=${PWD} missing=0
   local repo=https://github.com/NecturaLabs/Jarvis.git
-  local checkout=${JARVIS_INSTALL_DIR:-"${state}/jarvis-host/checkout"} branch=${JARVIS_BRANCH:-main}
+  local checkout=${JARVIS_INSTALL_DIR:-"${state}/jarvis-host/checkout"} branch=${JARVIS_BRANCH:-dev}
   local run_config=${JARVIS_RUN_CONFIG:-} coding=${JARVIS_CODING_RUN_CONFIG:-}
   local strata_home=${JARVIS_STRATA_HOME:-${STRATA_DATA_DIR:-}}
   local components=${JARVIS_STRATA_COMPONENTS_PARENT:-} reserve=${JARVIS_STRATA_VRAM_RESERVE_MIB:-}

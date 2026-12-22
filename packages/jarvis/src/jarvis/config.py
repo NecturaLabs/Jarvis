@@ -1144,7 +1144,7 @@ class PrivacyConfig(_Section):
 class UpdateConfig(_Section):
     """Which release branch Jarvis follows, and whether its timer may apply updates."""
 
-    branch: str = Field(default="main", pattern=r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+    branch: str = Field(default="dev", pattern=r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
     auto: bool = False
 
 
