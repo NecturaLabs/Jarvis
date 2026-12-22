@@ -6,7 +6,7 @@ use jarvis_contracts::artifacts::{LARGEST, kind};
 use serde_json::{Value, json};
 
 use super::{
-    AfterChange as _, Answer, Api, Asked, Content, Halt, Said,
+    AfterChange as _, Answer, Api, Asked, Content, Halt, POLICY, Said,
     artifacts::text,
     files::{Access, UNAVAILABLE, no, shown},
     sign_in::redirect,
@@ -80,8 +80,14 @@ impl Api {
         Ok(shows.then_some(share))
     }
 
-    /// The text of an artifact that `visitor` may see. Its bytes count as its owner's download.
-    fn seen(&self, asked: &Asked<'_>, share: &Share) -> Result<Result<String, Said>, Halt> {
+    /// The text of an artifact that the visitor may see. Its bytes count as its owner's download,
+    /// where they are sent.
+    fn seen(
+        &self,
+        asked: &Asked<'_>,
+        share: &Share,
+        counts: bool,
+    ) -> Result<Result<String, Said>, Halt> {
         if !self.has_workspaces()? {
             return Ok(Err(no(UNAVAILABLE)));
         }
@@ -96,7 +102,9 @@ impl Api {
             return Ok(Err(no(NOT_FOUND)));
         }
         let bytes = i64::try_from(content.len()).unwrap_or(i64::MAX);
-        if let Some(refused) = self.meter(asked, &share.profile, Way::Down, bytes, true)? {
+        if counts
+            && let Some(refused) = self.meter(asked, &share.profile, Way::Down, bytes, true)?
+        {
             return Ok(Err(refused));
         }
         Ok(String::from_utf8(content).map_err(|_| no((415, text("no_text")))))
@@ -135,13 +143,23 @@ impl Api {
             let gate = pages::gate(&share, google, discord, visitor.1.as_ref());
             return Ok(page(StatusCode::FORBIDDEN, gate));
         }
-        let content = match self.seen(asked, &share)? {
+        let kind = kind(&share.path);
+        let is_framed = kind == "html"; // its document counts where that is sent
+        let content = match self.seen(asked, &share, !is_framed)? {
             Ok(content) => content,
             Err(refused) => return Ok(plainly(refused)),
         };
         let viewer = visitor.1.filter(|_| visitor.0.is_none());
-        let whole = pages::artifact(&share, kind(&share.path), &content, viewer.as_ref());
-        Ok(page(StatusCode::OK, whole))
+        let mut said = page(
+            StatusCode::OK,
+            pages::artifact(&share, kind, &content, viewer.as_ref()),
+        );
+        if is_framed {
+            let (origin, address) = (&asked.call.origin, pages::document(&share));
+            let policy = format!("{}; frame-src {origin}{address}", self.policy);
+            said.extra.push((POLICY, policy));
+        }
+        Ok(said)
     }
 
     /// `/api/shared/artifact?id=<id>`
@@ -165,7 +183,7 @@ impl Api {
             });
             return Ok(shown(asked, Said::json(StatusCode::FORBIDDEN, &sign_in)));
         }
-        let content = match self.seen(asked, &share)? {
+        let content = match self.seen(asked, &share, true)? {
             Ok(content) => content,
             Err(refused) => return Ok(shown(asked, refused)),
         };

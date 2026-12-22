@@ -13,6 +13,7 @@ from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis_host.webchat.artifact_document import RIGHTS
 from jarvis_host.webchat.artifact_store import (
     VIEWER_COOKIE,
     ArtifactStore,
@@ -319,10 +320,12 @@ def test_public_html_sandbox_and_code_viewer(tmp_path: Path) -> None:
 
         page = anon.get(share_url)
         assert page.status_code == 200
-        assert 'sandbox=""' in page.text
-        assert 'class="artifact-frame"' in page.text
-        assert "&lt;script&gt;window.pwn=1&lt;/script&gt;" in page.text
-        assert "<script>window.pwn=1</script>" not in page.text
+        assert f'class="artifact-frame" sandbox="{RIGHTS}" src="{share_url}/document"' in page.text
+        assert "window.pwn=1" not in page.text
+        document = anon.get(f"{share_url}/document", headers={"Sec-Fetch-Dest": "iframe"})
+        assert document.text == "<h1>Hello</h1><script>window.pwn=1</script>"
+        rules = document.headers["Content-Security-Policy"].split("; ")
+        assert [rule for rule in rules if "unsafe" in rule] == ["style-src 'unsafe-inline'"]
 
         data = anon.get(f"/api/shared/artifact?id={artifact_id}")
         assert data.status_code == 200

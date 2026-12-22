@@ -73,6 +73,8 @@ const LARGEST_FILE: usize = 4 * jarvis_contracts::LIMITS
     .div_ceil(3)
     + 4096;
 const SESSION_COOKIE: &str = "jarvis-chat";
+/// The header of what a page may load. An answer without its own gets the site's.
+pub const POLICY: &str = "Content-Security-Policy";
 const SIGN_IN_FIRST: &str = "Sign in to Jarvis first.";
 const TERMS_FIRST: &str = jarvis_contracts::TEXTS
     .at("service")
@@ -396,6 +398,8 @@ pub struct Api {
     exchange: Exchange,
     /// The origin of the page when it is hosted apart, else "".
     page: String,
+    /// What the site's own pages may load.
+    policy: String,
     link: Arc<Link>,
     /// Where model calls go. Without it the Python server answers them.
     model: Option<gateway::model::Model>,
@@ -412,6 +416,7 @@ impl Api {
     pub fn new(
         accounts: Accounts,
         page: String,
+        policy: String,
         most: usize,
         link: Arc<Link>,
     ) -> anyhow::Result<Self> {
@@ -447,6 +452,7 @@ impl Api {
             discord: accounts.discord,
             google: accounts.google,
             page,
+            policy,
             link,
             model: accounts.model.map(TryInto::try_into).transpose()?,
             under_way: Semaphore::new(most),

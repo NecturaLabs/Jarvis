@@ -110,7 +110,8 @@ impl Door {
         let api = accounts
             .map(|accounts| {
                 let (page, most) = (hello.page.clone(), hello.connections);
-                Api::new(accounts, page, most, Arc::clone(&link)).map(Arc::new)
+                let policy = hello.content_security_policy.clone();
+                Api::new(accounts, page, policy, most, Arc::clone(&link)).map(Arc::new)
             })
             .transpose()?;
         Ok(Self {
@@ -256,12 +257,11 @@ impl Door {
             headers.push(("Transfer-Encoding", "chunked".to_owned()));
             headers.push(("X-Accel-Buffering", "no".to_owned()));
         }
+        headers.push(("X-Content-Type-Options", "nosniff".to_owned()));
+        if !said.extra.iter().any(|(name, _)| *name == api::POLICY) {
+            headers.push((api::POLICY, hello.content_security_policy.clone()));
+        }
         headers.extend([
-            ("X-Content-Type-Options", "nosniff".to_owned()),
-            (
-                "Content-Security-Policy",
-                hello.content_security_policy.clone(),
-            ),
             ("Referrer-Policy", "no-referrer".to_owned()),
             ("Permissions-Policy", hello.permissions_policy.clone()),
             ("Connection", "close".to_owned()),

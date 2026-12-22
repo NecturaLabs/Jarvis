@@ -142,7 +142,7 @@ def test_everyone_sees_the_same_on_both(sides: tuple[Side, Side]) -> None:
         assert status[f"words of others for {who}"] == "403"
     assert "View only<" in said["page of listed for guest"]
     assert "for few" not in said["page of listed for a stranger"]
-    assert 'sandbox=""' in said["page of page for a stranger"]
+    assert '/document"></iframe>' in said["page of page for a stranger"]
     assert "<script>alert" not in said["page of page for a stranger"]
 
 
