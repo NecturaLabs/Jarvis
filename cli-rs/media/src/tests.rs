@@ -41,6 +41,19 @@ fn snapshot_is_private_immutable_and_matches_the_mount() {
     let temp = project();
     let root = temp.path().canonicalize().unwrap();
     let snapshot = Snapshot::new(&root, "./dist/index.html", true, &ACTIVE).unwrap();
+    let full = root.join("dist/index.html");
+    let same = Snapshot::new(&root, full.to_str().unwrap(), true, &ACTIVE).unwrap();
+    assert_eq!(
+        (&same.output, &same.digest),
+        (&snapshot.output, &snapshot.digest)
+    );
+    let elsewhere = root.parent().unwrap().join("elsewhere/index.html");
+    fs::create_dir_all(root.join("site/.cache")).unwrap();
+    fs::write(root.join("site/index.html"), "page").unwrap();
+    let refused = Snapshot::new(&root, "site", false, &ACTIVE).err();
+    assert!(refused.unwrap().contains("such as dist"));
+    let refused = Snapshot::new(&root, elsewhere.to_str().unwrap(), true, &ACTIVE).err();
+    assert!(refused.unwrap().contains("in the project"));
     let copy = snapshot.dir.path().join("build");
     #[cfg(unix)]
     {

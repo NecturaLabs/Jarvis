@@ -2223,7 +2223,7 @@ fn monochrome_markdown_distinguishes_emphasis_and_code() {
     }
     let s = String::from_utf8(bytes).unwrap();
     for tag in [
-        "\x1b[1;4m# Title",
+        "\x1b[1;4mTitle",
         "\x1b[3mem",
         "\x1b[1mstrong",
         "\x1b[7mcode",
@@ -2962,7 +2962,7 @@ fn stale_queue_envelopes_cannot_clear_the_current_session() {
 }
 
 #[test]
-fn estimated_progress_counts_once_and_resets_on_a_new_generation() {
+fn estimated_progress_counts_once_and_adds_up_over_the_whole_request() {
     let (mut app, _rx) = start();
     enter(&mut app, "review");
     for n in [13, 37, 37] {
@@ -2978,7 +2978,9 @@ fn estimated_progress_counts_once_and_resets_on_a_new_generation() {
     assert_eq!(body.matches("tokens").count(), 1);
     assert!(body.contains("~37 tokens"));
     app.receive(json!({"type":"progress","phase":"generating"}));
-    assert!(!screen(&mut app, 60, 16).join("\n").contains("tokens"));
+    assert!(screen(&mut app, 60, 16).join("\n").contains("~37 tokens"));
+    app.receive(json!({"type":"progress","phase":"generating","estimated_tokens":5}));
+    assert!(screen(&mut app, 60, 16).join("\n").contains("~42 tokens"));
 }
 
 #[test]
@@ -3112,13 +3114,69 @@ fn the_task_list_stays_with_the_progress_line() {
     app.receive(json!({"type":"answer","text":"Stopped early."}));
     let body = text(&screen(&mut app, 80, 30));
     assert!(
-        body.contains("□ Third job") && !body.contains("job… ("),
+        body.contains("  3 tasks (1 done, 1 in progress, 1 open)\n  ⎿  ✓ First job")
+            && !body.contains("job… ("),
         "{body}"
     );
+    // The next request works on with the same list until it is replaced or finished.
     enter(&mut app, "again");
+    let body = text(&screen(&mut app, 80, 30));
+    assert!(
+        body.contains("Second job… (") && body.matches("Third job").count() == 1,
+        "{body}"
+    );
     app.receive(json!({"type":"plan","entries":[{"content":"Only job","status":"completed"}]}));
     app.receive(json!({"type":"answer","text":"Finished."}));
     assert!(!text(&screen(&mut app, 80, 40)).contains("Only job"));
+}
+
+#[test]
+fn headings_have_no_marks_and_lists_end_with_a_blank_line() {
+    let rows = markdown("## Done\n\nAll of it:\n- one\n- two\n\nNext:\n1. three\n\nBye").wrap(
+        40,
+        "",
+        Ink::Plain,
+    );
+    let lines: Vec<_> = rows.iter().map(Row::text).collect();
+    assert_eq!(
+        lines,
+        [
+            "Done",
+            "",
+            "All of it:",
+            "• one",
+            "• two",
+            "",
+            "Next:",
+            "1. three",
+            "",
+            "Bye"
+        ]
+    );
+}
+
+#[test]
+fn a_long_command_is_folded_until_opened() {
+    let (mut app, _rx) = start();
+    let script = "cd app && bun -e '\nconst one = 1;\nconst two = 2;\nserve(one, two);'";
+    app.receive(json!({"type":"tool","name":"run_command","outcome":"ok","label":"Bash","input":script,"summary":"(No output)","detail":"exit 0"}));
+    let body = text(&screen(&mut app, 80, 30));
+    assert!(
+        body.contains("const one = 1;…)") && !body.contains("two"),
+        "{body}"
+    );
+    ctrl(&mut app, 'o');
+    assert!(text(&screen(&mut app, 80, 30)).contains("serve(one, two);')"));
+}
+
+#[test]
+fn an_unfinished_task_list_comes_and_goes_with_its_conversation() {
+    let (mut app, _rx) = start();
+    let saved = json!([{"content":"Saved job","status":"in_progress"}]);
+    app.receive(json!({"type":"status","session_id":"old","history":[],"plan":saved}));
+    assert!(text(&screen(&mut app, 80, 30)).contains("■ Saved job"));
+    app.receive(json!({"type":"status","session_id":"new","history":[],"plan":[]}));
+    assert!(!text(&screen(&mut app, 80, 30)).contains("Saved job"));
 }
 
 #[test]

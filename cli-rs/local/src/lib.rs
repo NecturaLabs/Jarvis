@@ -8,6 +8,7 @@ mod files;
 mod instructions;
 #[cfg(target_os = "linux")]
 pub mod isolated;
+mod notes;
 mod process;
 mod provenance;
 mod recovery;
@@ -133,13 +134,14 @@ impl Error {
     }
 }
 
+const MISSING: &str = "File or folder not found in this project.";
+const NO_ACCESS: &str = "Permission denied for this file or folder.";
+
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
         match e.kind() {
-            io::ErrorKind::NotFound => Self::invalid("File or folder not found in this project."),
-            io::ErrorKind::PermissionDenied => {
-                Self::invalid("Permission denied for this file or folder.")
-            }
+            io::ErrorKind::NotFound => Self::invalid(MISSING),
+            io::ErrorKind::PermissionDenied => Self::invalid(NO_ACCESS),
             io::ErrorKind::Interrupted => Self::cancelled(),
             io::ErrorKind::AlreadyExists => Self::stale(),
             _ => Self::invalid(
@@ -204,6 +206,8 @@ struct Turn {
 /// One live local session. Session permissions are deliberately kept out of storage.
 pub struct Local {
     root: PathBuf,
+    /// Names this project's own saved notes.
+    project: String,
     identity: Identity,
     state: PathBuf,
     protected: Vec<PathBuf>,
@@ -215,6 +219,8 @@ pub struct Local {
     journal: recovery::Journal,
     scratch: Option<(PathBuf, Identity)>,
     turn: Turn,
+    #[cfg(unix)]
+    background: Vec<process::Background>,
     #[cfg(target_os = "linux")]
     pub supervisor: Option<std::sync::Arc<dyn isolated::Supervisor>>,
     timeout: Duration,
@@ -241,11 +247,12 @@ impl Local {
         let state = trust::absolute(&state).map_err(|_| "Invalid state directory.")?;
         let protected = trust::protected_dirs(&state, &root);
         let project = digest(format!("{}:{}:{}", root.display(), identity.0, identity.1));
-        let journal = recovery::Journal::load(&state, session, project)?;
+        let journal = recovery::Journal::load(&state, session, project.clone())?;
         let mut local = Self {
             #[cfg(target_os = "linux")]
             supervisor: None,
             root,
+            project,
             identity,
             state,
             protected,
@@ -257,6 +264,8 @@ impl Local {
             journal,
             scratch: None,
             turn: Turn::default(),
+            #[cfg(unix)]
+            background: vec![],
             timeout: Duration::from_secs(180),
             budget: 20000,
         };
@@ -288,6 +297,20 @@ impl Local {
                 name,
                 "list_files" | "search_files" | "read_file" | "write_file" | "run_command"
             )
+    }
+    /// The arguments as the person sees them: a path in the project without the project's own folder.
+    pub fn shown_args(&self, args: &Value) -> Value {
+        let mut shown = args.clone();
+        for key in ["path", "output"] {
+            if let Some(raw) = args[key].as_str()
+                && std::path::Path::new(raw.trim()).is_absolute()
+                && let Ok(path) = self.resolve(raw)
+                && path.starts_with(&self.root)
+            {
+                shown[key] = json!(self.label(&path));
+            }
+        }
+        shown
     }
     /// Opaque key for associating successful reads with the same local target.
     /// Resolving a key does not authorize reading or changing the file.
@@ -563,9 +586,7 @@ impl Local {
                     | "recovery_full"
                     | "recovery_unavailable"
                     | "audit_unavailable"
-                    | "timeout"
                     | "cancelled"
-                    | "output_failed"
             );
         if terminal || name == "run_command" && outcome == "denied" {
             self.turn.command_stop = true;

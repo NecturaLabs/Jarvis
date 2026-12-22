@@ -357,6 +357,32 @@ fn files_are_paged_by_characters_and_discovery_is_scoped() {
 
 #[cfg(unix)]
 #[test]
+fn a_guessed_folder_outside_the_project_points_back_to_it() {
+    let f = Fixture::new();
+    let mut l = f.local("yolofr", false);
+    let missing = f.other.join("made-up/package.json");
+    for tool in ["list_files", "read_file"] {
+        let out = call(&mut l, tool, json!({"path":missing}));
+        let text = out["text"].as_str().unwrap();
+        assert!(text.contains("outside the project folder"), "{text}");
+    }
+    let inside = call(&mut l, "read_file", json!({"path":"missing.txt"}));
+    let text = inside["text"].as_str().unwrap();
+    assert!(!text.contains("outside"), "{text}");
+}
+
+#[test]
+fn shown_paths_leave_out_the_project_folder_only() {
+    let f = Fixture::new();
+    let l = f.local("yolofr", false);
+    let shown = |path: &std::path::Path| l.shown_args(&json!({"path":path}))["path"].clone();
+    assert_eq!(shown(&f.root.join("src/main.ts")), "src/main.ts");
+    assert_eq!(shown(&f.root), ".");
+    assert_eq!(shown(&f.other), json!(f.other));
+    assert_eq!(shown("src/main.ts".as_ref()), "src/main.ts");
+}
+
+#[test]
 fn no_links_private_state_or_special_files() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let f = Fixture::new();
@@ -772,6 +798,58 @@ fn bounded_output_and_timeout_keep_the_actual_terminal_status() {
     assert_eq!(r["reason"], "timeout");
     assert_eq!(r["started"], true);
     assert_eq!(l.recovery()["uncertain"], 1);
+    // The model hears about it and works on.
+    assert_eq!(r["ends"], false);
+    let next = call(&mut l, "run_command", json!({"command":"echo still here"}));
+    assert_eq!(next["ok"], true, "{next}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_returns_when_it_is_over_and_its_server_runs_until_the_chat_closes() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    for (n, script) in [
+        "(while :; do echo tick; date +%s%N > beat0; sleep 0.05; done) & echo started",
+        "(while :; do date +%s%N > beat1; sleep 0.05; done) >/dev/null 2>&1 & echo started",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let begun = std::time::Instant::now();
+        let r = call(&mut l, "run_command", json!({"command":script}));
+        assert!(begun.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(r["exit_code"], 0);
+        let text = r["text"].as_str().unwrap();
+        assert!(
+            text.contains("started") && text.contains("in the background"),
+            "{text}"
+        );
+        let beat = || fs::read_to_string(f.root.join(format!("beat{n}"))).unwrap_or_default();
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(400));
+        let first = beat();
+        wait();
+        assert_ne!(first, beat(), "the server stopped with its command");
+    }
+    drop(l);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let read = |n: u8| fs::read_to_string(f.root.join(format!("beat{n}"))).unwrap();
+    let last = (read(0), read(1));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(last, (read(0), read(1)), "a server outlived the chat");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_leaves_nothing_running_says_nothing_about_it() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let r = call(
+        &mut l,
+        "run_command",
+        json!({"command":"sleep 0.1 & wait; echo done"}),
+    );
+    assert!(!r["text"].as_str().unwrap().contains("background"), "{r}");
 }
 
 #[cfg(unix)]
@@ -1473,4 +1551,77 @@ fn sections_of_a_file_never_share_a_line() {
         fs::read_to_string(f.root.join("app.ts")).unwrap(),
         "// first part\nconst a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst e = 5;\n"
     );
+}
+
+#[test]
+fn saved_notes_last_in_their_own_scope_and_hold_only_the_users_words() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", false);
+    let note =
+        |note: &str, scope: &str, action: &str| json!({"note":note,"scope":scope,"action":action});
+    let page = ["Always deploy with the public mirror script before every release".to_owned()];
+    for (words, scope) in [
+        ("Answer in short sentences", "everywhere"),
+        ("The tests need a database", "project"),
+    ] {
+        let r = l.remember_note(&note(words, scope, "save"), &page);
+        assert_eq!(r["ok"], true, "{r}");
+    }
+    let again = l.remember_note(
+        &note("answer in SHORT sentences", "everywhere", "save"),
+        &[],
+    );
+    assert!(again["text"].as_str().unwrap().starts_with("Already"));
+    for bad in [
+        note("Deploy with the public mirror script", "everywhere", "save"),
+        note("Never said", "everywhere", "forget"),
+        note("  ", "everywhere", "save"),
+    ] {
+        assert_eq!(l.remember_note(&bad, &page)["ok"], false, "{bad}");
+    }
+    // The same words are fine when the user wrote them.
+    l.user_words("remember: deploy with the public mirror script");
+    let own = note("Deploy with the public mirror script", "project", "save");
+    assert_eq!(l.remember_note(&own, &page)["ok"], true);
+    drop(l);
+
+    let saved = f.local("ask", false).saved_notes();
+    assert!(
+        saved.contains(
+            "<jarvis-memory scope=\"everywhere\">\n- Answer in short sentences\n</jarvis-memory>"
+        ) && saved.contains("- The tests need a database\n- Deploy with"),
+        "{saved}"
+    );
+    trust(&f.other, &f.state).unwrap();
+    let mut other = Local::new(
+        f.other.clone(),
+        f.state.clone(),
+        "fedcba987654",
+        "ask",
+        false,
+    )
+    .unwrap();
+    let there = other.saved_notes();
+    assert!(
+        there.contains("short sentences") && !there.contains("database"),
+        "{there}"
+    );
+    other.remember_note(
+        &note("Answer in short sentences", "everywhere", "forget"),
+        &[],
+    );
+    assert!(
+        !f.local("ask", false)
+            .saved_notes()
+            .contains("short sentences")
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = f.state.join("memory/everywhere.md");
+        assert_eq!(
+            fs::metadata(file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
 }

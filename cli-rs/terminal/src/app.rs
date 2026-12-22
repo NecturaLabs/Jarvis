@@ -88,7 +88,7 @@ pub(crate) fn initial(data: &Value) -> Value {
 
 fn merge(data: &mut Value, event: &Value) {
     for (k, v) in event.as_object().into_iter().flatten() {
-        if matches!(k.as_str(), "type" | "history" | "input_history") {
+        if matches!(k.as_str(), "type" | "history" | "plan" | "input_history") {
             continue;
         }
         data[k] = match (k.as_str(), v) {
@@ -258,8 +258,16 @@ pub(crate) struct Task {
     pub text: String,
 }
 impl Task {
-    fn all(event: &Value) -> Vec<Self> {
-        let entries = event["entries"].as_array().into_iter().flatten();
+    /// The list a saved conversation left unfinished.
+    fn open(entries: &Value) -> Vec<Self> {
+        let mut plan = Self::all(entries);
+        if plan.iter().all(|t| t.status == Status::Done) {
+            plan.clear();
+        }
+        plan
+    }
+    fn all(entries: &Value) -> Vec<Self> {
+        let entries = entries.as_array().into_iter().flatten();
         entries
             .map(|entry| Self {
                 status: match field(entry, "status") {
@@ -290,6 +298,8 @@ pub(crate) struct Busy {
     pub cancelled: bool,
     pub chars: usize,
     estimated_tokens: Option<u64>,
+    /// Tokens of this request's finished replies. The estimate covers the current one.
+    earlier_tokens: u64,
     pub steps: usize,
     pub phase: &'static str,
     first: Option<Instant>,
@@ -302,6 +312,7 @@ impl Busy {
             cancelled: false,
             chars: 0,
             estimated_tokens: None,
+            earlier_tokens: 0,
             steps: 0,
             phase: "Thinking",
             first: None,
@@ -310,6 +321,12 @@ impl Busy {
     pub fn rate(&self) -> Option<f64> {
         let seconds = self.first?.elapsed().as_secs_f64();
         (seconds >= 0.2 && self.chars >= 4).then(|| self.chars as f64 / 4. / seconds)
+    }
+    fn tokens(&self) -> u64 {
+        self.earlier_tokens
+            + self
+                .estimated_tokens
+                .unwrap_or(self.chars.div_ceil(4) as u64)
     }
     pub fn details(&self) -> String {
         let seconds = self.start.elapsed().as_secs();
@@ -325,9 +342,7 @@ impl Busy {
                 if self.steps == 1 { "" } else { "s" }
             ));
         }
-        let tokens = self
-            .estimated_tokens
-            .unwrap_or(self.chars.div_ceil(4) as u64);
+        let tokens = self.tokens();
         if tokens > 0 {
             parts.push(format!("~{tokens} tokens"));
         }
@@ -377,7 +392,7 @@ impl App {
         let mut history = History::default();
         history.load(&initial_data["history"]);
         Self {
-            plan: vec![],
+            plan: Task::open(&initial_data["plan"]),
             commands: commands(&data),
             awaiting_trust: data["trusted"] == false,
             data,
@@ -449,11 +464,9 @@ impl App {
         self.busy.get_or_insert_with(Busy::new)
     }
     fn finish(&mut self) {
-        // A finished list has done its job. An unfinished one stays readable.
-        let plan = std::mem::take(&mut self.plan);
-        if plan.iter().any(|t| t.status != Status::Done) {
-            let lines: Vec<_> = plan.iter().map(Task::line).collect();
-            self.history.push(Role::Aside, &lines.join("\n"));
+        // A finished list has done its job. An unfinished one stays for the next request.
+        if self.plan.iter().all(|t| t.status == Status::Done) {
+            self.plan.clear();
         }
         self.dismissed |= self.busy.as_ref().is_some_and(|b| b.cancelled);
         self.busy = None;
@@ -491,6 +504,7 @@ impl App {
                     && event["session_id"] != self.data["session_id"];
                 if replace || new_id {
                     self.history.load(&event["history"]);
+                    self.plan = Task::open(&event["plan"]);
                     if new_id {
                         self.clear_pending();
                     }
@@ -589,7 +603,7 @@ impl App {
                 }
             }
             "plan" => {
-                self.plan = Task::all(&event);
+                self.plan = Task::all(&event["entries"]);
             }
             "progress" | "tool_start" => {
                 let b = self.begin();
@@ -597,6 +611,7 @@ impl App {
                 if let Some(tokens) = event["estimated_tokens"].as_u64() {
                     b.estimated_tokens = Some(tokens);
                 } else if event["phase"] == "generating" {
+                    b.earlier_tokens = b.tokens();
                     b.estimated_tokens = None;
                     b.first = None;
                     b.chars = 0;

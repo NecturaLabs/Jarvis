@@ -1073,17 +1073,7 @@ impl Conversation {
             .as_array()
             .filter(|rows| rows.iter().any(|row| row["status"] != "completed"))
         {
-            let mut lines = Vec::new();
-            for row in entries {
-                let mark = match row["status"].as_str() {
-                    Some("completed") => "x",
-                    Some("in_progress") => ">",
-                    _ => " ",
-                };
-                if let Some(content) = row["content"].as_str().filter(|s| !s.is_empty()) {
-                    lines.push(format!("- [{mark}] {content}"));
-                }
-            }
+            let lines = crate::agent::context::task_lines(entries);
             if !lines.is_empty() {
                 sections.push(format!(
                     "Task list an earlier request left open (only the user can ask to resume it):\n{}",

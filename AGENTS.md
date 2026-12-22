@@ -27,8 +27,8 @@ The build plan and its decisions are in `docs/plan.md`; read it before changing 
 
 - Jarvis never uses the owner's coding-agent setup: it loads no global agent instructions, skills, plugins
   or MCP servers, and calls none of their tools. Whatever Jarvis needs is written for Jarvis, in this
-  repository. The CLI loads Jarvis preferences only from its own config folder’s `AGENTS.md` and the exact
-  trusted project’s `.jarvis/AGENTS.md` (ADR 0062). It ignores other agents’ files and parent folders.
+  repository. The CLI loads Jarvis preferences only from its own config folder’s `AGENTS.md`, the exact
+  trusted project’s `.jarvis/AGENTS.md`, and the notes it saved from the user's own words in its state folder (ADR 0062). It ignores other agents’ files and parent folders.
   The host reads four kinds of instructions: its own shipped skills, the owner's own skills in Jarvis's config
   folder (`~/.config/jarvis/skills/`, ADR 0024), the Omarchy OS skills in
   `/usr/share/omarchy/default/agents/skills/`, and the skills (never the code) of plugins the owner enabled

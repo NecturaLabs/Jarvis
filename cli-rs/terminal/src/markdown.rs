@@ -46,7 +46,8 @@ impl Document {
         self.row
     }
 
-    fn line(&mut self, body: Row, code: bool, grid: Option<Grid>) {
+    /// The blank line owed after a finished block, at the current indent.
+    fn blank(&mut self) {
         if mem::take(&mut self.gap) && !self.layout.lines.is_empty() {
             self.append(
                 Row::default(),
@@ -57,6 +58,10 @@ impl Document {
                 },
             );
         }
+    }
+
+    fn line(&mut self, body: Row, code: bool, grid: Option<Grid>) {
+        self.blank();
         let first = self.first.take().unwrap_or_else(|| self.indent.clone());
         let line = Line {
             first,
@@ -196,20 +201,20 @@ pub(crate) fn markdown(s: &str) -> Row {
         match event {
             Event::Start(Tag::Strong) => style.push(Ink::Bold),
             Event::Start(Tag::Emphasis) => style.push(Ink::Pink),
-            Event::Start(Tag::Heading { level, .. }) => {
+            Event::Start(Tag::Heading { .. }) => {
                 doc.flush();
-                doc.current
-                    .push(&format!("{} ", "#".repeat(level as usize)), Ink::Active);
                 style.push(Ink::Active);
             }
             Event::End(TagEnd::Strong | TagEnd::Emphasis | TagEnd::Heading(_)) => {
                 style.pop();
                 if matches!(event, Event::End(TagEnd::Heading(_))) {
                     doc.flush();
+                    doc.gap = lists.is_empty();
                 }
             }
             Event::Start(Tag::BlockQuote(_)) => {
                 doc.flush();
+                doc.blank();
                 parents.push(doc.indent.len());
                 doc.indent.push_str("│ ");
                 if let Some(first) = &mut doc.first {
@@ -258,6 +263,7 @@ pub(crate) fn markdown(s: &str) -> Row {
             Event::End(TagEnd::List(_)) => {
                 doc.flush();
                 lists.pop();
+                doc.gap = lists.is_empty();
             }
             Event::Start(Tag::Item) => {
                 doc.flush();

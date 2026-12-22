@@ -123,6 +123,26 @@ trusting a project. Reopen the session after changes.
 Use regular UTF-8 files up to 8 KiB each. Jarvis ignores linked instruction files, parent
 projects, root-level `AGENTS.md` and other assistants’ rules. The files guide the model
 and cannot grant permissions. Project file tools filter known assistant paths. Jarvis can use build instructions and diagnostics to decide which steps a task needs.
+
+### What Jarvis remembers
+
+In the interactive CLI, tell Jarvis what should last and it saves a short note with `remember`.
+Each kind of guidance has its own place:
+
+| Guidance | Where it lives | Who writes it | Reaches |
+|---|---|---|---|
+| Your instructions | `AGENTS.md` in the client config folder | You | Every folder |
+| Project instructions | `.jarvis/AGENTS.md` in a trusted project | You | That project |
+| Notes for every folder | `memory/everywhere.md` in the client state folder | Jarvis, from your words | Every folder |
+| Notes for one project | `memory/<project>.md` in the client state folder | Jarvis, from your words | That trusted project |
+| This chat only | The conversation and its task list | Both | The chat and its summaries |
+
+The transcript shows each note as it is saved. Ask Jarvis what it remembers or to forget a note.
+Each list holds up to 8 KiB, with one note of up to 300 characters per line. You can edit the files.
+Jarvis refuses a note that looks like a password or key, one that repeats a page, file or command
+output, and any note in a request that has read a website or remote file. Say it in a message of its own.
+One-shot requests read the notes but cannot change them. Editors do not use them. Plan and Read-only modes
+cannot save. Set `remember = "deny"` under `[boundaries.classes]` to turn saving off.
 A file or command cannot grant permissions or change the task. Installed tools such as
 `git` and `gh` run with your account’s access through the usual command gate. Review commands before approving them.
 
@@ -258,8 +278,8 @@ When you supply both a prompt and piped input, only the prompt goes to
 the check. Name target files in the prompt because the CLI treats the pipe
 as outside data. With no prompt, the pipe supplies the request.
 
-A request to remember a personal preference applies to the conversation.
-The native CLI has no tool to save it as an account preference. The edit
+A request to remember a personal preference applies to the conversation, unless
+the interactive CLI saves it as a [note](#what-jarvis-remembers). The edit
 check distinguishes this request from one to write a project file.
 If the check cannot confirm an edit, one-shot Ask blocks the proposed change.
 Interactive Auto-accept edits asks you to review the exact diff or command.
@@ -451,13 +471,14 @@ To stop the background checks, see [configuration](../configuration.md#host-conv
 
 `tui/sessions.py` stores metadata and conversation snapshots in the client's state directory.
 After the first successful reply, Jarvis asks the selected model for a short title
-based on the conversation. This runs in the background and counts toward usage.
+based on the conversation. It asks again after later replies, and when a longer task
+starts its task list, and changes the title if the topic changed. This counts toward usage.
 Jarvis drops generated titles that copy filenames or project identifiers, and titles
 in a different script for Latin-script requests. If naming fails, the picker
 shows the session ID beside Untitled. Jarvis tries again after another reply.
 Names fit in 40 terminal cells. Use `/rename New name` or enter `/rename` and
 type a name. Esc cancels. The name also appears in `/status` and
-in the session picker. A manual name always takes precedence. Renaming leaves the
+in the session picker. A manual name always takes precedence and never changes on its own. Renaming leaves the
 conversation and session ID unchanged.
 
 Use `/resume` or `jarvis -r` to choose a saved session in the current folder.

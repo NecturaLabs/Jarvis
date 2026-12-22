@@ -112,7 +112,10 @@ working with content you don’t trust. Commands run with your OS permissions.
 YOLOFR gives no additional rights on the gateway, in an editor or in remote storage.
 
 A command stops after 180 seconds
-unless `[coding.shell]` says otherwise. Esc stops waiting for a gateway tool and asks Windows to
+unless `[coding.shell]` says otherwise. Jarvis hears that it ran out of time and carries on.
+On Linux and macOS a command returns when it is over, even if it started a server with `&`.
+The server keeps running until the chat closes. On Windows, a command waits for what it started.
+Esc stops waiting for a gateway tool and asks Windows to
 stop the running command and its children. Check for changes before retrying. A remote action
 may already have run, and a process that detached from its shell may still be running.
 
@@ -153,10 +156,15 @@ without new progress the line shows how long it has been quiet. Jarvis checks th
 directory entries. If it stops early, it marks the inventory incomplete.
 
 Each call shows what it was given and a short result: the command and the start of
-its output, the lines a write added, or the changed lines of an edit. Press Ctrl+O
+its output, the lines a write added, or the changed lines of an edit. A long command shows
+its first two lines, and paths in the project start from its folder. Press Ctrl+O
 or click a call to see all of it. What Jarvis writes between calls appears
 too. While it works, its task list sits under the progress line. An unfinished list
-stays in the conversation when the turn ends.
+stays above the message box until it is finished, replaced or you leave the chat, and returns
+when you resume it. The token count covers the whole request.
+
+Jarvis names a chat by its topic and renames it when you start something different.
+A name you set with `/rename` stays.
 
 You can write to Jarvis while it works. It answers a question in a sentence or two
 and carries on.
@@ -199,7 +207,8 @@ the CLI prompts it to continue once. If Jarvis answers again without using a too
 the CLI shows that answer. After another tool call, the CLI can prompt Jarvis
 again. A new successful tool call, apart from a plan update, resets the
 five-reminder limit. Reminders grant no extra access and do not retry
-blocked commands.
+blocked commands. When Jarvis changes files or runs commands three times without
+updating its list, the CLI shows it the list again.
 
 Before a final answer appears, the CLI compares its claims with what ran. A
 passing test run, build or browser check supports saying so until a file changes.

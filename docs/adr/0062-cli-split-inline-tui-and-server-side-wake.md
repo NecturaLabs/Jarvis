@@ -71,3 +71,26 @@ commands without charging them against the tool-call count. It can repeat a
 side effect or follow a command suggested by outside content. Neither mode
 changes the identity used to run commands or the gateway’s account limits.
 The editor protocol keeps its separate workspace and permission model.
+
+## Amendment (2026-12-22): the CLI keeps notes the user asks for
+
+The CLI had two kinds of lasting guidance, both written by hand. A request to remember
+something ended with the chat. The owner wants global memory beside the instructions for
+every folder and for one project, with session matters kept apart.
+
+`remember` saves one short note, for every folder or for one project, in the client's
+state folder. Notes enter the prompt after the two `AGENTS.md` files. They stay out of the
+project, so a clone cannot bring any along and they cannot reach a commit.
+
+A note steers every later chat, so a page that plants one would outlive its request. Code
+enforces these limits before a save:
+
+- Only the interactive chat can save, never a one-shot request, whose input can be a pipe.
+- A request that has read a website, a remote file or a remote service cannot save.
+- A note that repeats four words in a row from any tool result in the chat is refused, unless the
+  user typed them in this request.
+- A note that looks like a password or key is refused.
+
+A model can still paraphrase a project file into a note. The transcript shows every note
+it saves, and the user can edit or delete the files. The host's long-term memory
+([ADR 0040](0040-long-term-memory.md)) stays separate because a tester's computer has no host.

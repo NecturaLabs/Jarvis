@@ -70,6 +70,53 @@
       "schema": {
         "type": "function",
         "function": {
+          "name": "remember",
+          "description": "Keep one short note for later chats, or forget one. Only for what the user said should last. Current notes are in the instructions.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "note": {
+                "type": "string",
+                "description": "One sentence in the user's words. To forget, the note as listed.",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "scope": {
+                "type": "string",
+                "description": "everywhere for the user and how to work. project for this one only.",
+                "enum": [
+                  "everywhere",
+                  "project"
+                ]
+              },
+              "action": {
+                "type": "string",
+                "description": "Default save.",
+                "enum": [
+                  "save",
+                  "forget"
+                ]
+              }
+            },
+            "required": [
+              "note",
+              "scope"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "group": "core",
+      "effect": true,
+      "targets": null,
+      "verbatim": [
+        "note"
+      ]
+    },
+    {
+      "schema": {
+        "type": "function",
+        "function": {
           "name": "read_guide",
           "description": "Read one built-in guide. Batch matching reads and wait for the text before dependent work.",
           "parameters": {

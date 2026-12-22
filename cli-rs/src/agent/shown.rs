@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 const CONTEXT: usize = 3;
 /// Most rows one call sends to the terminal, folded or not.
 const MAX_ROWS: usize = 400;
-const MAX_INPUT: usize = 300;
+/// The terminal folds a long command. Ctrl+O shows this much of it.
+const MAX_INPUT: usize = 4000;
 
 fn safe(text: &str) -> String {
     storage::redacted(&clean(text))
@@ -87,6 +88,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         "read_guide" => "id",
         "reddit_read" => "post_id",
         "calculate" => "expression",
+        "remember" => "note",
         "create_document" => "output",
         _ => "path",
     };
@@ -105,6 +107,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         "search_files" => "Search".into(),
         "web_read" => "Fetch".into(),
         "read_guide" => "Guide".into(),
+        "remember" if args["action"] == "forget" => "Forget".into(),
         "other" => "Unknown action".into(),
         _ => title(name),
     };

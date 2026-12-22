@@ -11,6 +11,8 @@ use tempfile::TempDir;
 pub const MIB: usize = 1024 * 1024;
 pub const MAX_IMAGE: usize = 20 * MIB;
 const INVALID: &str = "Select regular files without hidden files, links or agent configuration.";
+const MIXED: &str = "This folder also holds hidden files, links or agent configuration. Choose the folder with only the built page, such as dist.";
+const OUTSIDE: &str = "Choose a folder in the project, by its path from the project folder.";
 const LIMIT: &str = "Build exceeds limits or changed while copying.";
 const INDEX: &str = "Choose a build directory containing index.html. Use . for the project root.";
 const ASSETS: &[&str] = &[
@@ -297,9 +299,9 @@ pub fn assets(root: &Path, public: bool, cancel: &AtomicBool) -> Result<Assets> 
             if count > 4096 {
                 return Err(LIMIT);
             }
-            let (name, directory) = item.map_err(|_| INVALID)?;
+            let (name, directory) = item.map_err(|_| MIXED)?;
             if !safe_name(&name) {
-                return Err(INVALID);
+                return Err(MIXED);
             }
             let path = folder.join(name);
             if directory {
@@ -367,12 +369,19 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn new(root: &Path, path: &str, public: bool, cancel: &AtomicBool) -> Result<Self> {
-        let path = path.trim();
-        if path.is_empty() || path.chars().count() > 200 || !root.is_absolute() {
+        let path = Path::new(path.trim());
+        // A full path to something in the project is the same choice as a relative one.
+        let path = match path.strip_prefix(root) {
+            Ok(inside) => inside,
+            Err(_) if path.is_absolute() => return Err(OUTSIDE),
+            Err(_) if path.as_os_str().is_empty() => return Err(INDEX),
+            Err(_) => path,
+        };
+        if path.as_os_str().len() > 200 || !root.is_absolute() {
             return Err(INDEX);
         }
         let mut output = PathBuf::new();
-        for component in Path::new(path).components() {
+        for component in path.components() {
             match component {
                 Component::CurDir => {}
                 Component::Normal(name) if name.to_str().is_some_and(safe_name) => {

@@ -9,6 +9,50 @@ from unittest.mock import patch
 from jarvis import config
 from jarvis.client import creds, runtime, trust
 
+REMEMBER: dict[str, object] = {
+    "schema": {
+        "type": "function",
+        "function": {
+            "name": "remember",
+            "description": (
+                "Keep one short note for later chats, or forget one. Only for what the user said "
+                "should last. Current notes are in the instructions."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "note": {
+                        "type": "string",
+                        "description": (
+                            "One sentence in the user's words. To forget, the note as listed."
+                        ),
+                        "minLength": 1,
+                        "maxLength": 300,
+                    },
+                    "scope": {
+                        "type": "string",
+                        "description": (
+                            "everywhere for the user and how to work. project for this one only."
+                        ),
+                        "enum": ["everywhere", "project"],
+                    },
+                    "action": {
+                        "type": "string",
+                        "description": "Default save.",
+                        "enum": ["save", "forget"],
+                    },
+                },
+                "required": ["note", "scope"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "group": "core",
+    "effect": True,
+    "targets": None,
+    "verbatim": ["note"],
+}
+
 
 def capture(root: Path) -> str:
     """Collect all platform capabilities without launching optional services.
@@ -75,6 +119,9 @@ def capture(root: Path) -> str:
                     "verbatim": sorted(op.verbatim),
                 }
             )
+        # Only the native client keeps notes between chats on the user's own computer.
+        place = next(i for i, tool in enumerate(exported) if tool["group"] == "core")
+        exported.insert(place + 2, REMEMBER)
         client.agent.release_operations()
         guide = Path(__file__).resolve().parents[1] / "local/guides/system.md"
         system = guide.read_text(encoding="utf-8").rstrip()

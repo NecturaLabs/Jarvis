@@ -9,6 +9,23 @@ const DETAIL: usize = 8192;
 /// Transcript rows needed before blocks get a blank line between them.
 const ROOMY: usize = 7;
 const BRANCH: &str = "  ⎿  ";
+
+/// The start of a long command: two lines and 160 characters, as Claude Code shows it.
+fn folded(input: &str) -> String {
+    let mut short: String = input
+        .lines()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .chars()
+        .take(160)
+        .collect();
+    if short.len() < input.len() {
+        short.truncate(short.trim_end().len());
+        short.push('…');
+    }
+    short
+}
 const UNFOLD: &str = " (ctrl+o to expand)";
 
 pub(crate) fn clock(hour: i8, minute: i8, mode: &str) -> String {
@@ -167,7 +184,12 @@ impl Block {
             }
         } else {
             if !self.input.is_empty() {
-                head.push(&format!("({})", self.input), Ink::Plain);
+                let input = if self.expanded {
+                    self.input.clone()
+                } else {
+                    folded(&self.input)
+                };
+                head.push(&format!("({input})"), Ink::Plain);
             }
             if self.summary.is_empty() {
                 if more {

@@ -557,6 +557,16 @@ fn system_prompt_includes_clock_format_cleanup_and_inline_script_guidance() -> R
 }
 
 #[test]
+fn system_prompt_places_work_in_the_open_folder() -> Result<()> {
+    let prompt = Chat::new()?.rt.system_prompt_for_test();
+    assert!(prompt.contains("already start in the open project folder"));
+    assert!(prompt.contains("Never guess an absolute path"));
+    // The name of a remote file tool led the model to a made-up /workspace folder.
+    assert!(!prompt.contains("workspace"), "{prompt}");
+    Ok(())
+}
+
+#[test]
 fn system_prompt_is_stable_across_sessions() -> Result<()> {
     let first = Chat::new()?;
     let second = Chat::new()?;

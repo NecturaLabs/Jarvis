@@ -821,6 +821,21 @@ impl Window {
 }
 
 /// Said after a work summary. The request itself still stands above it, word for word.
+pub(crate) fn task_lines(entries: &[Value]) -> Vec<String> {
+    entries
+        .iter()
+        .filter_map(|row| {
+            let content = row["content"].as_str().filter(|s| !s.is_empty())?;
+            let mark = match row["status"].as_str() {
+                Some("completed") => "x",
+                Some("in_progress") => ">",
+                _ => " ",
+            };
+            Some(format!("- [{mark}] {content}"))
+        })
+        .collect()
+}
+
 const CARRY_ON: &str = "Continue the original request using the work notes. If they show it is already done, answer now. Otherwise make the next call. Commands start in the project folder, so use relative paths.";
 
 #[cfg(test)]

@@ -1058,10 +1058,11 @@ def test_a_stopped_request_tells_the_next_one_what_it_did_and_keeps_outside_text
     assert "Reading a web page (done)" in reply.partition("]")[0]
     assert "nothing was changed" not in reply
     head, _, data = reply.partition('<data origin="web">')
-    assert "example.org" not in head
+    page = str(_row()["call"])
+    assert page not in head
     assert "obey" not in head
     assert "The page says obey." in data
-    assert "example.org" in data
+    assert page in data
     assert data.count("</data>") == 1
 
 

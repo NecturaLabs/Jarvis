@@ -439,3 +439,96 @@ fn a_few_words_never_stand_for_a_long_conversation() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn the_title_follows_a_new_topic_but_never_replaces_a_chosen_name() -> Result<()> {
+    let plan = call(
+        1,
+        "todo_write",
+        json!({"todos":[{"content":"Draw it","status":"in_progress"}]}),
+    );
+    let named = |name: &str| json!({"role":"assistant","content":name});
+    let steps = vec![
+        named("A short answer."),
+        named("Weather in the north"),
+        plan,
+        named("Drawing a fence plan"),
+        named("Still working."),
+        named("Drawing a fence plan"),
+    ];
+    let (server, seen) = serve(steps, NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    let ask = |chat: &mut Chat, text: &str| {
+        handle(
+            &mut chat.rt,
+            &mut chat.ui,
+            json!({"type":"submit","text":text}),
+        )
+    };
+    ask(&mut chat, "Is it cold up there?")?;
+    assert_eq!(chat.rt.conv.meta["title"], "Weather in the north");
+    chat.events.try_iter().for_each(drop);
+    ask(&mut chat, "Draw a plan for my fence.")?;
+    let events: Vec<_> = chat.events.try_iter().collect();
+    let at = |test: &dyn Fn(&Value) -> bool| events.iter().position(test).unwrap();
+    assert!(
+        at(&|e| e["title"] == "Drawing a fence plan") < at(&|e| e["type"] == "answer"),
+        "a long task shows its name while it runs"
+    );
+    rename(&mut chat.rt, "My own name")?;
+    let before = seen.lock().unwrap().len();
+    assert!(chat.rt.retitle(None, &AtomicBool::new(false)).is_none());
+    assert_eq!(seen.lock().unwrap().len(), before);
+    assert_eq!(chat.rt.conv.meta["title"], "My own name");
+    Ok(())
+}
+
+#[test]
+fn a_command_that_ran_out_of_time_does_not_end_the_request() -> Result<()> {
+    let steps = vec![call(1, "run_command", json!({"command":"sleep 5"}))];
+    let (server, _) = serve(steps, NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    chat.rt.mode = "yolofr".into();
+    chat.rt.local.set_mode("yolofr");
+    chat.rt.local.set_timeout(Duration::from_millis(200));
+    let reply = chat
+        .rt
+        .turn("Try it.", &AtomicBool::new(false), &mut chat.ui)?;
+    assert_eq!(reply, "Finished.");
+    Ok(())
+}
+
+#[test]
+fn a_note_reaches_later_chats_unless_the_request_read_outside_text() -> Result<()> {
+    let save = |n: usize| {
+        call(
+            n,
+            "remember",
+            json!({"note":"Use metric units","scope":"everywhere"}),
+        )
+    };
+    let (server, seen) = serve(vec![save(1)], NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    let note = json!({"note":"Use metric units","scope":"everywhere"});
+    let refused = chat
+        .rt
+        .remember_after_reading("A page.", &note, &mut chat.ui)?;
+    assert_eq!(refused["ok"], false);
+    assert!(
+        !chat
+            .rt
+            .system_prompt_for_test()
+            .contains("Use metric units")
+    );
+    let secret = json!({"note":"password=synthetic-value-123456","scope":"everywhere"});
+    let refused = chat.rt.remember_after_reading("", &secret, &mut chat.ui)?;
+    assert!(field(&refused, "text").contains("password or key"));
+    run(&mut chat, "From now on use metric units everywhere.")?;
+    let sent = seen.lock().unwrap().last().unwrap().to_string();
+    assert!(sent.contains("Saved for every folder"), "{sent}");
+    let prompt = chat.rt.system_prompt_for_test();
+    assert!(prompt.contains("- Use metric units"), "{prompt}");
+    Ok(())
+}

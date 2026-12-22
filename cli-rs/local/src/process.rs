@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 
 const STREAM: usize = 16000;
 const OUTPUT: usize = 32000;
+/// How long to keep collecting output once the command is over but something it started is not.
+#[cfg(unix)]
+const LINGER: Duration = Duration::from_millis(300);
 
 pub enum Stage {
     Direct(Vec<String>),
@@ -184,6 +187,65 @@ use AsFd as PipeHandle;
 #[cfg(windows)]
 use AsRawHandle as PipeHandle;
 
+/// Processes a finished command left running, such as a development server.
+#[cfg(unix)]
+pub(crate) struct Background {
+    group: rustix::process::Pid,
+    gone: std::sync::Arc<AtomicBool>,
+}
+
+#[cfg(unix)]
+impl Background {
+    /// Keep reading what they print, so a full or closed pipe never stops them.
+    fn watch(
+        group: rustix::process::Pid,
+        mut out: Pipe<std::process::ChildStdout>,
+        mut err: Pipe<std::process::ChildStderr>,
+    ) -> Self {
+        let gone = std::sync::Arc::new(AtomicBool::new(false));
+        let ended = gone.clone();
+        std::thread::spawn(move || {
+            loop {
+                // The group's number cannot be reused while a member is alive.
+                if !ended.load(Ordering::Acquire) && !alive(group) {
+                    ended.store(true, Ordering::Release);
+                }
+                while out.drain().is_ok_and(|more| more) | err.drain().is_ok_and(|more| more) {}
+                if ended.load(Ordering::Acquire) && out.eof && err.eof {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        Self { group, gone }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Background {
+    fn drop(&mut self) {
+        if !self.gone.load(Ordering::Acquire) {
+            let _ = rustix::process::kill_process_group(self.group, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn alive(group: rustix::process::Pid) -> bool {
+    rustix::process::test_kill_process_group(group).is_ok()
+}
+
+/// The shell's exit status without reaping it, so its process group keeps its number.
+#[cfg(unix)]
+fn ended(child: &Child) -> bool {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    matches!(
+        waitid(WaitId::Pid(Pid::from_child(child)), options),
+        Ok(Some(_))
+    )
+}
+
 struct Exit {
     test_tail: String,
     code: Option<i32>,
@@ -251,7 +313,10 @@ impl Local {
         child: &mut Child,
         deadline: Instant,
         cancel: &AtomicBool,
+        #[cfg(unix)] mut background: Option<&mut Vec<Background>>,
     ) -> io::Result<Exit> {
+        #[cfg(unix)]
+        let mut over: Option<Instant> = None;
         let mut out = Pipe::new(child.stdout.take().unwrap())?;
         let mut err = Pipe::new(child.stderr.take().unwrap())?;
         let mut next_trust = Instant::now();
@@ -270,17 +335,32 @@ impl Local {
                 next_trust = now + Duration::from_millis(50);
             }
             let progress = out.drain()? | err.drain()?;
-            // Do not reap the group leader while a descendant still owns a pipe.
-            if out.eof
-                && err.eof
-                && let Some(status) = child.try_wait()?
-            {
+            let closed = out.eof && err.eof;
+            // A server started with & keeps the pipes open after the command itself is over.
+            #[cfg(unix)]
+            let closed = closed
+                || background.is_some()
+                    && ended(child)
+                    && over.get_or_insert(now).elapsed() >= LINGER;
+            // Do not reap the group leader while its process group is still needed.
+            if closed && let Some(status) = child.try_wait()? {
                 let mut result = Exit::done(status, &out.bytes, &err.bytes);
                 result.test_tail = format!(
                     "{}\n{}",
                     String::from_utf8_lossy(&out.tail),
                     String::from_utf8_lossy(&err.tail)
                 );
+                #[cfg(unix)]
+                if let Some(running) = background.take() {
+                    let group = rustix::process::Pid::from_child(child);
+                    if alive(group) {
+                        result.text.push_str(&format!(
+                            "\nStill running in the background. It stops when this chat closes. To stop it now: kill -- -{}",
+                            group.as_raw_nonzero()
+                        ));
+                        running.push(Background::watch(group, out, err));
+                    }
+                }
                 return Ok(result);
             }
             if !progress {
@@ -289,7 +369,7 @@ impl Local {
         }
     }
 
-    fn run_one(&self, stage: &Stage, deadline: Instant, cancel: &AtomicBool) -> Exit {
+    fn run_one(&mut self, stage: &Stage, deadline: Instant, cancel: &AtomicBool) -> Exit {
         if !self.allowed() || cancel.load(Ordering::Relaxed) {
             return Exit::stopped("cancelled", false);
         }
@@ -326,8 +406,19 @@ impl Local {
         let Ok(mut child) = cmd.spawn() else {
             return Exit::stopped("launch_failed", false);
         };
-        let result = Self::collect(|| self.allowed(), &mut child, deadline, cancel)
-            .unwrap_or_else(|_| Exit::stopped("output_failed", true));
+        #[cfg(unix)]
+        let mut background = vec![];
+        let result = Self::collect(
+            || self.allowed(),
+            &mut child,
+            deadline,
+            cancel,
+            #[cfg(unix)]
+            Some(&mut background),
+        )
+        .unwrap_or_else(|_| Exit::stopped("output_failed", true));
+        #[cfg(unix)]
+        self.background.append(&mut background);
         if result.uncertain {
             stop(&mut child);
             let _ = child.kill();
@@ -336,7 +427,7 @@ impl Local {
         result
     }
 
-    pub(crate) fn run_stages(&self, stages: &[Stage], cancel: &AtomicBool) -> Value {
+    pub(crate) fn run_stages(&mut self, stages: &[Stage], cancel: &AtomicBool) -> Value {
         let start = Instant::now();
         let deadline = start + self.timeout;
         let mut output = String::new();
@@ -382,7 +473,7 @@ pub(crate) fn isolated_exit(
     cancel: &AtomicBool,
     active: impl Fn() -> bool,
 ) -> io::Result<Value> {
-    let exit = Local::collect(active, child, deadline, cancel)?;
+    let exit = Local::collect(active, child, deadline, cancel, None)?;
     if exit.uncertain {
         let _ = child.kill();
         let _ = child.wait();

@@ -11,7 +11,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
-  progress line.
+  progress line. Long commands fold to two lines and project paths are relative.
+- The CLI keeps an unfinished task list on screen between requests and when you
+  resume a chat, and reminds Jarvis to update a list it has left unchanged.
+- The CLI renames a chat when its topic changes. A name you chose stays.
+- Tell the CLI to remember something and it keeps a note for every folder or for this project. It saves
+  only your own words, shows each note as it saves it, and forgets one when you ask.
 - A message sent while the CLI works gets a short answer before the work continues.
 - Web and the interactive CLI offer choices for clarifying questions. A typed answer
   takes precedence over the recommended choice.
@@ -1064,6 +1069,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A CLI command that started a server in the background kept Jarvis waiting until it ran out of time.
+  On Linux and macOS the command now returns when it is over, and the server runs until the chat closes.
+- A command that ran out of time ended the whole request. Jarvis now hears about it and carries on.
+- The CLI did not tell Jarvis which folder it works in, so it could invent one such as `/workspace`. It
+  now starts in the open folder, uses relative paths, and a wrong guess is explained.
+- `serve_site` and the browser preview refused the full path of a folder in the project with an unrelated
+  message. A refused folder now says what to choose instead.
+- CLI answers showed the `#` marks of headings and lost the blank line after a list.
 - The CLI shows Jarvis's own answer when it cannot confirm every claim, with a short note. Before, a
   finished job could end with only “I could only confirm that the page loaded.” Passing tests, builds
   and browser checks now count as support for saying so.

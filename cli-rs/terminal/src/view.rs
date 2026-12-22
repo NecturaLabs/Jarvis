@@ -133,7 +133,8 @@ impl App {
             }
         };
         let room = capacity.saturating_sub(menu_rows.len());
-        let thinking = !trust && self.busy.is_some() && !panel && room > 0;
+        let listed = self.busy.is_some() || !self.plan.is_empty();
+        let thinking = !trust && listed && !panel && room > 0;
         // Blank lines keep the transcript, the progress line and the menu apart.
         let roomy = room >= 10;
         let progress = if thinking {
@@ -294,7 +295,15 @@ impl App {
     /// What is happening now, with the task list below it when there is room.
     fn progress(&self, w: usize, most: usize) -> Vec<Row> {
         let Some(b) = &self.busy else {
-            return vec![];
+            let count = |status| self.plan.iter().filter(|t| t.status == status).count();
+            let head = format!(
+                "  {} tasks ({} done, {} in progress, {} open)",
+                self.plan.len(),
+                count(Status::Done),
+                count(Status::Active),
+                count(Status::Waiting),
+            );
+            return self.tasks(vec![Row::new(&fit(&head, w), Ink::Muted)], w, most);
         };
         const FRAMES: [&str; 10] = ["·", "✢", "*", "✶", "✻", "✽", "✻", "✶", "*", "✢"];
         let still = self.data["reduce_motion"] == true || std::env::var_os("NO_COLOR").is_some();
@@ -315,7 +324,11 @@ impl App {
         let room = w.saturating_sub(cells(&details)).max(w.min(12));
         let mut line = Row::new(&fit(&label, room), Ink::Cyan);
         line.push(&fit(&details, w - line.width), Ink::Muted);
-        let mut rows = vec![line];
+        self.tasks(vec![line], w, most)
+    }
+
+    fn tasks(&self, mut rows: Vec<Row>, w: usize, most: usize) -> Vec<Row> {
+        let active = self.plan.iter().position(|t| t.status == Status::Active);
         let most = most.min(8);
         if most < 2 || self.plan.is_empty() {
             return rows;

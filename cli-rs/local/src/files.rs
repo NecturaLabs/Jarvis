@@ -1,5 +1,5 @@
 use crate::{
-    Error, LIMIT, Local, Result, SCAN, action_hash, digest, inert,
+    Error, LIMIT, Local, MISSING, NO_ACCESS, Result, SCAN, action_hash, digest, inert,
     storage::{self, Dir, Info, absent, split},
     trust,
 };
@@ -141,6 +141,31 @@ impl Rows {
 
 impl Local {
     pub(crate) fn files(
+        &mut self,
+        name: &str,
+        args: &Value,
+        cancel: &AtomicBool,
+        approve: &mut dyn FnMut(Value) -> String,
+    ) -> Result<Value> {
+        let result = self.files_at(name, args, cancel, approve);
+        let raw = args["path"].as_str().unwrap_or_default();
+        result.map_err(|mut e| {
+            // A guessed root such as /workspace otherwise looks like a refusal.
+            if [MISSING, NO_ACCESS].contains(&e.text.as_str())
+                && Path::new(raw.trim()).is_absolute()
+                && self
+                    .resolve(raw)
+                    .is_ok_and(|path| !path.starts_with(&self.root))
+            {
+                e.text.push_str(
+                    " This path is outside the project folder. Use a path relative to it, such as src/main.ts.",
+                );
+            }
+            e
+        })
+    }
+
+    fn files_at(
         &mut self,
         name: &str,
         args: &Value,
