@@ -27,7 +27,10 @@ const LONG_PIECE: usize = 6000;
 const MAX_SUMMARY_TOKENS: usize = 2000;
 /// The longest one summary call may take.
 const SUMMARY_WAIT: Duration = Duration::from_secs(600);
-const MAX_FOCUS_CHARS: usize = 500;
+const MAX_FOCUS_CHARS: usize = jarvis_contracts::LIMITS
+    .at("compaction")
+    .at("focus_characters")
+    .whole();
 const SUMMARY_ARG_CHARS: usize = 300;
 const SUMMARY_RESULT_CHARS: usize = 700;
 const SUMMARY_NOTE_CHARS: usize = 600;

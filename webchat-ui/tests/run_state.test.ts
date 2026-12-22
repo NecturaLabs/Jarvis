@@ -14,7 +14,6 @@ describe("waiting for a first model turn", () => {
       { type: "started", id: "c1" },
       { type: "waiting" },
       { type: "step", kind: "progress", label: "Thinking" },
-      { type: "draft", text: "Hi" },
       { type: "text", text: "Hi" },
       { type: "context", used: 5, window: 10 },
     ] as StreamEvent[]) {
@@ -23,7 +22,7 @@ describe("waiting for a first model turn", () => {
   });
 
   test("a piece of speech leaves the run's own count alone", () => {
-    const state = play([{ type: "draft", seq: 3, text: "Hi" }, { type: "audio", seq: 9, data: "a" }]);
+    const state = play([{ type: "text", accepted: true, seq: 3, text: "Hi" }, { type: "audio", seq: 9, data: "a" }]);
     expect(state.seq).toBe(3);
   });
 
@@ -171,7 +170,6 @@ describe("a compaction while it runs", () => {
       { type: "compacted", before: 900, after: 300 },
       { type: "step", kind: "progress", label: "Thinking", step: 4 },
       { type: "step", kind: "tool", label: "Searching the web" },
-      { type: "draft", text: "Here" },
       { type: "done", text: "Here" },
     ] as StreamEvent[]) {
       expect(reduceRun(started, event, 0).compacting).toBeNull();

@@ -286,3 +286,44 @@ pub(crate) fn parse_object(bytes: &[u8]) -> Result<Value> {
         .filter(Value::is_object)
         .ok_or_else(Failure::invalid)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jarvis_contracts::CHOICES;
+    use reqwest::header::HeaderName;
+
+    #[test]
+    fn every_refusal_the_server_gives_is_understood() {
+        const GATEWAY: [&str; 8] = CHOICES.at("gateway_error").list();
+        const SIGN_IN: [&str; 6] = CHOICES.at("sign_in_error").list();
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../contracts/cases/gateway_errors.json"))
+                .unwrap();
+        let mut seen = vec![];
+        for case in cases.as_array().unwrap() {
+            let headers = case["headers"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(name, value)| {
+                    let name = HeaderName::from_bytes(name.as_bytes()).unwrap();
+                    (name, value.as_str().unwrap().parse().unwrap())
+                })
+                .collect();
+            let status = case["status"].as_u64().unwrap() as u16;
+            let failure = Failure::refusal(status, &headers, &case["body"]);
+            assert_eq!(failure.code, case["code"], "{case}");
+            assert_eq!(failure.message, case["message"], "{case}");
+            assert_eq!(
+                failure.retry.map(|wait| wait.as_secs()),
+                case["retry_s"].as_u64(),
+                "{case}"
+            );
+            seen.push(failure.code);
+        }
+        for code in GATEWAY.into_iter().chain(SIGN_IN) {
+            assert!(seen.iter().any(|s| s == code), "no case for {code}");
+        }
+    }
+}

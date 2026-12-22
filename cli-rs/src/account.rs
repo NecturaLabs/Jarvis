@@ -289,8 +289,9 @@ fn wake_error(message: &str) -> Reply {
 }
 
 fn verify_vad(p: &Profile, g: &Gateway, cancel: &AtomicBool) -> Result<()> {
+    use jarvis_contracts::LIMITS;
     use sha2::{Digest, Sha256};
-    const HASH: &str = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3";
+    const HASH: &str = LIMITS.at("speech_detector").at("sha256").words();
     let verified = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == HASH;
     let path = p.vad_path();
     if path

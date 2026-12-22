@@ -12,6 +12,7 @@ import time
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, cast
 
+from jarvis import contract
 from jarvis.agent.constants import STOPPED
 from jarvis.jsonutil import obj
 from jarvis.memory import STEERED, Conversation, Turn, origin_name, saved_turn
@@ -291,20 +292,26 @@ def snapshot_summary(
     }
 
 
+def clean_todos(rows: object) -> list[dict[str, str]]:
+    """Return the tasks of a saved list that are whole, within the limits every list has."""
+    if not isinstance(rows, list):
+        return []
+    limit = contract.LIMITS["todo"]
+    return [
+        {"status": str(row["status"]), "content": row["content"][: limit["characters"]]}
+        for row in rows[: limit["items"]]
+        if isinstance(row, dict)
+        and row.get("status") in contract.CHOICES["todo_status"]
+        and isinstance(row.get("content"), str)
+        and row["content"].strip()
+    ]
+
+
 def _clean_rehydration(raw: dict[str, Any]) -> dict[str, Any]:
     """Validate optional rehydrated task rows and touched file paths kept alongside a summary."""
     extra: dict[str, Any] = {}
-    if isinstance(todos := raw.get("todos"), list):
-        kept_todos = [
-            {"status": str(row["status"]), "content": str(row["content"])[:200]}
-            for row in todos[:40]
-            if isinstance(row, dict)
-            and row.get("status") in {"pending", "in_progress", "completed"}
-            and isinstance(row.get("content"), str)
-            and row["content"].strip()
-        ]
-        if kept_todos:
-            extra["todos"] = kept_todos
+    if kept_todos := clean_todos(raw.get("todos")):
+        extra["todos"] = kept_todos
     if isinstance(touched := raw.get("touched"), list):
         kept_touched = [
             item.strip()[:256] for item in touched[:50] if isinstance(item, str) and item.strip()

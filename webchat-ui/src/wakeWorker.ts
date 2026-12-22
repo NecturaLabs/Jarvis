@@ -7,16 +7,10 @@ import {
   VadBurstGate,
   type Session,
   type Tensor,
+  type VadConfig,
 } from "@/lib/wakeModel";
 
 /** Runs public MIT Silero VAD off the main thread and emits ONLY speech bursts. */
-
-export interface VadConfig {
-  thresh: number;
-  neg_thresh: number;
-  pre_roll_s: number;
-  hangover_s: number;
-}
 
 export interface WakeSetup {
   engine: ArrayBuffer; // ONNX Runtime's WebAssembly, gzipped
@@ -52,12 +46,7 @@ async function setUp(setup: WakeSetup): Promise<void> {
   const makeState = (zeros: Float32Array): Tensor => new ort.Tensor("float32", zeros, [2, 1, 128]);
   const sr: Tensor = new ort.Tensor("int64", BigInt64Array.from([BigInt(RATE)]), []);
   vad = new SileroVadStream(session as Session, makeInput, makeState, sr);
-  gate = new VadBurstGate({
-    thresh: setup.vad.thresh,
-    negThresh: setup.vad.neg_thresh,
-    preRollS: setup.vad.pre_roll_s,
-    hangoverS: setup.vad.hangover_s,
-  });
+  gate = new VadBurstGate(setup.vad);
   pending = new Int16Array(0);
   tell({ type: "ready" });
 }

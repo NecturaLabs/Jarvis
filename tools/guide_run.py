@@ -218,7 +218,7 @@ def freeze(args: argparse.Namespace) -> None:
         BENCH.with_name("guide_sessions.py"),
         BENCH.with_name("guide_coding.py"),
         BENCH.with_name("guide_sources.py"),
-        BENCH.parent.parent / "packages/jarvis/src/jarvis/prompts/skills/security-guidance.md",
+        BENCH.parent.parent / "contracts/guides/security-guidance.md",
         EXTRA.get(args.suite, CASES),
     ]
     files.extend(sorted((BENCH.parent.parent / "cli-rs/local/guides").rglob("*.md")))

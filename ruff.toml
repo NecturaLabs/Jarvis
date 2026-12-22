@@ -24,6 +24,7 @@ known-first-party = ["jarvis", "jarvis_host"]
 "fuzz/*.py" = ["INP001"]
 # Fixtures several test modules import by name (pytest's pythonpath), like the tests themselves.
 "tests/gateway_client.py" = ["INP001"]
+"tests/messages.py" = ["INP001"]
 "tests/strata_fixture.py" = ["INP001"]
 "tests/scripted_model.py" = ["INP001"]
 "tests/speech_paths.py" = ["INP001"]

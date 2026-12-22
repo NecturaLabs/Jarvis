@@ -4,8 +4,7 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 pub static CATALOG: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../contracts/catalog.json"))
-        .expect("checked tool catalog")
+    serde_json::from_str(jarvis_contracts::CATALOG).expect("checked tool catalog")
 });
 pub fn lookup(name: &str) -> Option<&'static Value> {
     CATALOG["tools"]

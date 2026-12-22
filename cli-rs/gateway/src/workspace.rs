@@ -1,9 +1,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use jarvis_contracts::{CHOICES, Json, LIMITS};
 use reqwest::Url;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use unicode_normalization::{UnicodeNormalization, is_nfc};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::{
     Gateway,
@@ -11,8 +12,15 @@ use crate::{
     tools::{answer, invalid_args, required},
 };
 
-const CATEGORIES: [&str; 5] = ["research", "plans", "code", "html", "notes"];
-const MAX_CONTENT: usize = 256 * 1024;
+const CATEGORIES: [&str; 5] = CHOICES.at("artifact_category").names();
+const KINDS: Json = CHOICES.at("kind_extension");
+const CODE: [(&str, &str); 33] = CHOICES.at("code_extension").pairs();
+const ARTIFACT: Json = LIMITS.at("artifact");
+const MAX_CONTENT: usize = ARTIFACT.at("bytes").whole();
+const MAX_NAME: usize = ARTIFACT.at("name_characters").whole();
+const MAX_SLUG: usize = ARTIFACT.at("slug_characters").whole();
+const MAX_PATH: usize = LIMITS.at("file_path").at("characters").whole();
+const MAX_DEPTH: usize = LIMITS.at("file_path").at("depth").whole();
 
 pub(crate) struct Revision {
     hash: String,
@@ -23,13 +31,18 @@ pub(crate) struct Revision {
 }
 
 fn valid_path(path: &str) -> bool {
-    path.chars().count() <= 200
+    path.chars().count() <= MAX_PATH
+        && path.split('/').count() <= MAX_DEPTH
         && !path.contains('\\')
         && !path
             .chars()
             .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
-        && is_nfc(path)
         && path.split('/').all(|s| !matches!(s, "" | "." | ".."))
+}
+
+/// A path as the server writes it: accents joined to their letters (NFC).
+fn composed(path: &str) -> String {
+    path.nfc().collect()
 }
 
 fn valid_artifact(path: &str) -> bool {
@@ -41,7 +54,7 @@ fn valid_artifact(path: &str) -> bool {
     };
     CATEGORIES.contains(&category)
         && !file.contains("..")
-        && file.len() <= 100
+        && file.len() <= MAX_NAME
         && file
             .as_bytes()
             .first()
@@ -52,42 +65,17 @@ fn valid_artifact(path: &str) -> bool {
 }
 
 fn extension(kind: &str, language: &str) -> Result<&'static str> {
-    if kind == "html" {
-        return Ok("html");
-    }
-    if kind == "markdown" {
-        return Ok("md");
-    }
-    if kind != "code" {
-        return Err(invalid_args());
-    }
-    let ext = match language.trim().to_ascii_lowercase().as_str() {
-        "bash" | "sh" | "shell" => "sh",
-        "cpp" | "c++" => "cpp",
-        "javascript" | "js" => "js",
-        "markdown" | "md" => "md",
-        "py" | "python" => "py",
-        "rb" | "ruby" => "rb",
-        "rust" | "rs" => "rs",
-        "ts" | "typescript" => "ts",
-        "yaml" | "yml" => "yaml",
-        "c" => "c",
-        "css" => "css",
-        "diff" => "diff",
-        "go" => "go",
-        "html" => "html",
-        "java" => "java",
-        "json" => "json",
-        "jsx" => "jsx",
-        "php" => "php",
-        "sql" => "sql",
-        "svg" => "svg",
-        "toml" => "toml",
-        "tsx" => "tsx",
-        "xml" => "xml",
-        _ => "txt",
-    };
-    Ok(ext)
+    Ok(match kind {
+        "markdown" => KINDS.at("markdown").list::<2>()[0],
+        "html" => KINDS.at("html").list::<2>()[0],
+        "code" => {
+            let language = language.trim().to_ascii_lowercase();
+            CODE.iter()
+                .find(|(name, _)| *name == language)
+                .map_or("txt", |(_, extension)| extension)
+        }
+        _ => return Err(invalid_args()),
+    })
 }
 
 /// Resolve the exact path for an artifact_create approval before dispatch.
@@ -99,7 +87,7 @@ pub fn artifact_path(args: &Value) -> std::result::Result<String, String> {
     }
     let mut slug = String::new();
     for c in title.nfkd().filter(char::is_ascii) {
-        if slug.len() == 80 {
+        if slug.len() == MAX_SLUG {
             break;
         }
         if c.is_ascii_alphanumeric() {
@@ -121,16 +109,16 @@ pub fn artifact_path(args: &Value) -> std::result::Result<String, String> {
 }
 
 fn kind(path: &str) -> &'static str {
-    match path
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "md" | "markdown" => "markdown",
-        "html" | "htm" => "html",
-        _ => "code",
+    const MARKDOWN: [&str; 2] = KINDS.at("markdown").list();
+    const HTML: [&str; 2] = KINDS.at("html").list();
+    let (_, end) = path.rsplit_once('.').unwrap_or_default();
+    let end = end.to_ascii_lowercase();
+    if MARKDOWN.contains(&end.as_str()) {
+        "markdown"
+    } else if HTML.contains(&end.as_str()) {
+        "html"
+    } else {
+        "code"
     }
 }
 
@@ -159,7 +147,7 @@ impl Gateway {
     }
 
     fn read(&mut self, path: &str, cancel: &AtomicBool) -> Result<Value> {
-        self.observed.remove(path);
+        self.observed.remove(&composed(path));
         let data = self.fetch_file("file", path, cancel)?;
         if data["binary"] == true {
             return Err(Failure::new(
@@ -187,7 +175,7 @@ impl Gateway {
             || data.get("complete").is_some_and(|v| v != true);
         if !partial && let Some(hash) = revision {
             self.observed.insert(
-                path.to_owned(),
+                composed(path),
                 Revision {
                     hash: hash.into(),
                     conditional_delete: data["conditional_delete"] == true,
@@ -324,7 +312,7 @@ impl Gateway {
                 let Some(path) = args["path"].as_str() else {
                     continue;
                 };
-                Some(path.to_owned())
+                Some(composed(path))
             } else {
                 None
             };
@@ -496,9 +484,10 @@ impl Gateway {
             return Err(invalid_args());
         }
         if name == "workspace_read" {
+            // As given: a file whose stored name is decomposed opens under that name only.
             self.read(path, cancel)
         } else {
-            self.mutate(name, path, args, cancel)
+            self.mutate(name, &composed(path), args, cancel)
         }
     }
 }

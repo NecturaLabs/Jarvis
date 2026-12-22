@@ -21,7 +21,7 @@ from pydantic import (
     model_validator,
 )
 
-from jarvis import config_migrate, logfiles, paths, voiceconfig
+from jarvis import config_migrate, contract, logfiles, paths, voiceconfig
 from jarvis.addresses import (
     CONTROL,
     DNS_HOST,
@@ -68,7 +68,7 @@ type Effort = Literal["none", "low", "medium", "high"]
 # What later requests keep of one: its request, reply, actions and look-ups, or also its work.
 type MemoryDetail = Literal["condensed", "full"]
 type ToolMode = Literal["all", "routed"]
-EFFORTS: tuple[Effort, ...] = ("none", "low", "medium", "high")  # least to most thinking
+EFFORTS: tuple[Effort, ...] = tuple(contract.CHOICES["effort"])  # least to most thinking
 
 
 def _no_control_path(path: Path) -> Path:
@@ -624,7 +624,7 @@ PERSONA_TRAITS = (
     "loyal to the owner's interests and boundaries",
 )
 MAX_PERSONA_NAME = 40
-MAX_PERSONALITY = 4000
+MAX_PERSONALITY: int = contract.LIMITS["personality"]["characters"]
 MAX_TRAITS = 8
 MAX_TRAIT = 100
 MAX_ADDRESS = 30

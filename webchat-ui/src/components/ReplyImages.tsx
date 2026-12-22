@@ -1,3 +1,5 @@
+import { reply_picture_type } from "@contracts/choices.json";
+import { reply_picture } from "@contracts/limits.json";
 import * as React from "react";
 import { Maximize2 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -5,8 +7,8 @@ import { call } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { LightboxItem, LightboxState, ReplyImageRef } from "@/types";
 
-const RASTER_TYPES = new Set(["image/png", "image/jpeg"]);
-const MAX_IMAGE_BYTES = 512 * 1024;
+const RASTER_TYPES = new Set(reply_picture_type);
+const MAX_IMAGE_BYTES = reply_picture.bytes;
 
 function ReplyImageCard({
   image,

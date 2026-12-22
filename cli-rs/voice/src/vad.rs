@@ -1,5 +1,6 @@
 //! The same public Silero VAD v6 model and 32 ms framing as the Python client.
 use crate::{Frame, RATE, SAMPLES, set};
+use jarvis_contracts::{Json, LIMITS};
 use rten::{Model, RunOptions, ThreadPool};
 use rten_tensor::{NdTensor, prelude::*};
 use serde_json::Value;
@@ -12,8 +13,14 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-pub(crate) const SHA256: &str = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3";
-const CONTEXT: usize = 64;
+pub(crate) const SHA256: &str = DETECTOR.at("sha256").words();
+const DETECTOR: Json = LIMITS.at("speech_detector");
+const CONTEXT: usize = DETECTOR.at("context_samples").whole();
+const BURST: Json = LIMITS.at("speech_burst");
+const THRESHOLD: f64 = BURST.at("thresh").number();
+const NEGATIVE: f64 = BURST.at("neg_thresh").number();
+const PRE_ROLL: f64 = BURST.at("pre_roll_s").number();
+const HANGOVER: f64 = BURST.at("hangover_s").number();
 const MODEL_LIMIT: u64 = 16 * 1024 * 1024;
 
 fn sha256(data: &[u8]) -> String {
@@ -172,16 +179,16 @@ impl Gate {
                 Some(v) => v.as_f64().ok_or_else(|| "Invalid VAD settings.".into()),
             }
         };
-        let threshold = read("thresh", 0.25)?;
-        let negative = read("neg_thresh", 0.125)?;
-        let pre_roll = read("pre_roll_s", 0.8)?;
-        let hangover = read("hangover_s", 1.)?;
+        let threshold = read("thresh", THRESHOLD)?;
+        let negative = read("neg_thresh", NEGATIVE)?;
+        let pre_roll = read("pre_roll_s", PRE_ROLL)?;
+        let hangover = read("hangover_s", HANGOVER)?;
         // Server tuning may narrow the local privacy boundary, never turn
         // silence into a continuous upload or enlarge the idle audio buffer.
-        if !(0.25..=1.).contains(&threshold)
-            || !(0.125..=threshold).contains(&negative)
-            || !(0.0..=0.8).contains(&pre_roll)
-            || !(0.0..=1.).contains(&hangover)
+        if !(THRESHOLD..=1.).contains(&threshold)
+            || !(NEGATIVE..=threshold).contains(&negative)
+            || !(0.0..=PRE_ROLL).contains(&pre_roll)
+            || !(0.0..=HANGOVER).contains(&hangover)
         {
             return Err("Unsafe VAD settings from the gateway.".into());
         }
@@ -321,6 +328,36 @@ mod tests {
         }
         assert!(matches!(gate.feed(&[0; 1024], 0.), Ok(Burst::End)));
         assert!(matches!(gate.feed(&[0; 1024], 0.), Ok(Burst::Silence)));
+    }
+
+    #[test]
+    fn shared_cases_end_and_start_bursts_as_the_page_does() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../contracts/cases/speech_burst.json"))
+                .unwrap();
+        for case in cases["tuning"].as_array().unwrap() {
+            assert_eq!(Gate::new(&case["vad"]).is_ok(), case["safe"], "{case}");
+        }
+        for case in cases["bursts"].as_array().unwrap() {
+            let mut gate = Gate::new(&case["vad"]).unwrap();
+            let chunks: Vec<_> = case["scores"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|score| {
+                    match gate
+                        .feed(&[0; 1024], score.as_f64().unwrap() as f32)
+                        .unwrap()
+                    {
+                        Burst::Silence => "quiet".to_owned(),
+                        Burst::Start(recent) => format!("start with {}", recent.len()),
+                        Burst::Continue => "speech".into(),
+                        Burst::End => "end".into(),
+                    }
+                })
+                .collect();
+            assert_eq!(json!(chunks), case["chunks"]);
+        }
     }
 
     #[test]

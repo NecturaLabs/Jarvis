@@ -18,6 +18,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Final, cast
 
+from jarvis import contract
 from jarvis.paths import runtime_dir
 
 if TYPE_CHECKING:
@@ -28,14 +29,14 @@ NAME: Final = "jarvis-speech"
 VERSION: Final = 1
 MAX_LINE: Final = 128 * 1024  # bytes of one message's line
 MAX_BYTES: Final = 1024 * 1024  # raw bytes after one line; longer sound comes in several
-MAX_SOUND: Final = 10 * 1024 * 1024  # raw bytes one request may send: 5 minutes at 16 kHz
+MAX_SOUND: Final = 10 * 1024 * 1024  # raw bytes of one request, over the longest recording
 MAX_REPLY: Final = 256 * 1024 * 1024  # raw bytes one request may answer with
 MAX_TEXT: Final = 20_000  # characters one request may have spoken
 HELLO_S: Final = 2.0  # how long a new connection has to say hello
 WRITE_S: Final = 10.0  # how long the other side may leave a message unread
 BEAT_S: Final = 5.0  # while it works on a request, the speech process says so this often
 SILENT_S: Final = 20.0  # who owes the next message of a request and is silent this long is stuck
-SECOND: Final = 16_000 * 2  # bytes of a second of sound to listen to
+SECOND: Final[int] = contract.LIMITS["audio"]["rate_hz"] * 2  # bytes of a second heard
 _READ = 256 * 1024
 
 type Message = dict[str, object]

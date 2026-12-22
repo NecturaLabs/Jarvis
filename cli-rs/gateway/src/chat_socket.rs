@@ -28,6 +28,8 @@ use tokio_tungstenite::{
     },
 };
 
+use jarvis_contracts::LIMITS;
+
 use crate::{
     auth::Session,
     chat::{Draft, whole_value},
@@ -44,8 +46,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const CANCEL_DRAIN: Duration = Duration::from_millis(400);
 const ZLIB_THRESHOLD: usize = 1024;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
-const MAX_CALL: usize = 24 * 1024 * 1024;
-const MAX_ID: u32 = i32::MAX as u32;
+const MAX_CALL: usize = LIMITS.at("model_call").at("bytes").whole();
+const MAX_ID: u32 = LIMITS.at("model_call").at("last_id").whole() as u32;
 static NEVER: AtomicBool = AtomicBool::new(false);
 
 struct ChatLink {

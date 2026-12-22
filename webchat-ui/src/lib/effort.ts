@@ -1,17 +1,14 @@
+import { effort } from "@contracts/choices.json";
+import { valuesOf } from "@/lib/choices";
 import type { EffortLevel } from "@/types";
 
 /** Least to most thinking, as the server's `chat.thinking` takes them. */
-export const EFFORT_LEVELS: readonly EffortLevel[] = ["none", "low", "medium", "high"];
+export const EFFORT_LEVELS: readonly EffortLevel[] = valuesOf(effort);
 
 /** Existing chats keep their saved choice. */
 export const DEFAULT_EFFORT: EffortLevel = "high";
 
-export const EFFORT_LABELS: Record<EffortLevel, string> = {
-  none: "Off",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-};
+export const EFFORT_LABELS: Record<EffortLevel, string> = effort;
 
 /** One line each in the effort panel, so its height stays put as the level changes. */
 export const EFFORT_ABOUT: Record<EffortLevel, string> = {

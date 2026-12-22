@@ -1,3 +1,4 @@
+import type { run_end } from "@contracts/choices.json";
 import type { BusySendMode, ComposerSendMode, QueueItem, QueueView, StreamEvent } from "@/types";
 
 /** The queue of a chat with nothing waiting. */
@@ -51,7 +52,7 @@ export function heldAfterError(queue: QueueView): QueueView {
   return queue.items.length ? { items: queue.items, held: true } : queue;
 }
 
-export type RunEnd = "done" | "stopped" | "error" | "";
+export type RunEnd = keyof typeof run_end | "";
 
 /**
  * Whether the page follows the run the server starts next in the chat: after a reply that is done

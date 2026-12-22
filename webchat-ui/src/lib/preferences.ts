@@ -1,3 +1,4 @@
+import { web_switch } from "@contracts/choices.json";
 import type { AccessibilityPrefs, BusySendMode, ResponseMode, TextSizeMode, ThemeMode } from "@/types";
 
 export const DEFAULT_PREFS: AccessibilityPrefs = {
@@ -5,13 +6,8 @@ export const DEFAULT_PREFS: AccessibilityPrefs = {
   textSize: "default",
   responseMode: "streamed",
   busySendMode: "steer",
-  highContrast: false,
-  reduceMotion: false,
-  relaxedSpacing: false,
-  underlineLinks: false,
-  notifications: false,
   timeFormat: "12h",
-  handsFree: false,
+  ...web_switch,
 };
 
 export function readPrefs(): AccessibilityPrefs {

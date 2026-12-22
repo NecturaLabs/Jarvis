@@ -13,7 +13,7 @@ agent before merging.
 
 ## Client operations
 
-For the terminal client, describe the operation in `cli-rs/contracts/catalog.json`, name it in
+For the terminal client, describe the operation in `contracts/catalog.json`, name it in
 `ORDER` in `cli-rs/src/tools.rs` and write it in the crate that runs it: `cli-rs/local/`,
 `cli-rs/media/`, `cli-rs/documents/` or `cli-rs/gateway/`. `cli-rs/src/host.rs` picks the crate with
 `media`, `document` and `local` in `cli-rs/engine/src/tools.rs`, and sends any other name to the

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import jarvis
-from jarvis import config
+from jarvis import config, contract
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host.modes import MODES
 from jarvis_host.services import SPEECH_UNIT
@@ -388,7 +388,15 @@ def speech_wanted(cfg: config.Config) -> Generator[None]:
 def worker_command(
     profile: Path, workspace: Path, *, agent_browser: Path | None = None
 ) -> list[str]:
-    """Return the command that starts one turn's worker in its own scope and sandbox."""
+    """Return the command that starts one turn's worker in its own scope and sandbox.
+
+    Raises:
+        WorkspaceError: the shared files lead to a folder that is not `contracts`.
+    """
+    # The worker sees this whole folder. A link that leads elsewhere must not show it another one.
+    if contract.FOLDER.name != "contracts":
+        msg = f"{contract.FOLDER} is not the contracts folder"
+        raise WorkspaceError(msg)
     resolver = Path("/etc/resolv.conf").resolve()
     browser_binds = (
         ("--ro-bind", str(agent_browser), "/jarvis/bin/agent-browser")
@@ -425,7 +433,11 @@ def worker_command(
         "/jarvis/src",
         "--ro-bind",
         str(Path(jarvis.__file__).resolve().parents[1]),
-        "/jarvis/shared",
+        "/jarvis/packages/jarvis/src",
+        # The package's links into `contracts/` hold where both keep their places in the checkout.
+        "--ro-bind",
+        str(contract.FOLDER),
+        "/jarvis/contracts",
         "--ro-bind",
         sys.prefix,
         "/jarvis/venv",
@@ -484,7 +496,7 @@ def worker_command(
         "/run/profile",
         "--setenv",
         "PYTHONPATH",
-        "/jarvis/src:/jarvis/shared",
+        "/jarvis/src:/jarvis/packages/jarvis/src",
         "--setenv",
         "PATH",
         worker_path,

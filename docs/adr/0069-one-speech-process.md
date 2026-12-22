@@ -61,7 +61,7 @@ RVC converter, which already runs apart and has one user; Praat; and driving Vox
   connections) and `refused` (what came is no request) have no `id`. After these two, `version` and `too_big` the
   connection is closed.
 - Limits: 20,000 characters of text, 10 MiB of sound to a `hear`, `clean` or `listen` (a `wake` has no limit), 256 MiB
-  of an answer, a `speed` from 0.1 to 10, a `video_s` up to 900, 2 s for a hello and 10 s for a message to be read.
+  of an answer, a `speed` from 0.5 to 3, a `video_s` up to 900, 2 s for a hello and 10 s for a message to be read.
   There are 64 connections, of which 8 are kept for the voice service, and beside them 16 that have not said hello yet;
   one more of those ends the oldest.
 - The client gives up a process that is silent for 20 s during a request, and one that takes 15 minutes for the next

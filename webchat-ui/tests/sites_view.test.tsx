@@ -1,3 +1,5 @@
+import { site_hours, site_visibility } from "@contracts/choices.json";
+import { site as limits } from "@contracts/limits.json";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -32,8 +34,12 @@ describe("the hosted sites view", () => {
     const form = source.slice(source.indexOf("{creating && <form"));
     expect(form).toContain("<FolderPicker");
     for (const words of ["Title (optional)", "Who can open it", "Keep it online for"]) expect(form).toContain(words);
-    expect(form).toContain('value="public"');
-    for (const time of ["12 hours", "3 days"]) expect(source).toContain(`label: "${time}"`);
+    expect(form).toContain("optionsOf(site_visibility)");
+    expect(Object.keys(site_visibility)).toEqual(["private", "public"]);
+    expect(form).toContain("TTL_OPTIONS.map");
+    const hours = Object.keys(site_hours).map(Number);
+    expect([Math.min(...hours), Math.max(...hours)]).toEqual([limits.hours_min, limits.hours_max]);
+    expect(hours).toContain(limits.hours_default);
   });
 
   test("with no sites it says how to get one, and every change has its own request", () => {

@@ -1222,6 +1222,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jarvis-contracts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-distribution"
 version = "0.1.0"
 dependencies = [
@@ -1229,6 +1236,7 @@ dependencies = [
  "ctrlc",
  "flate2",
  "hex",
+ "jarvis-contracts",
  "ring",
  "serde",
  "serde_json",
@@ -1243,6 +1251,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "getrandom 0.4.4",
+ "jarvis-contracts",
  "lopdf",
  "png",
  "regex",
@@ -1260,6 +1269,7 @@ name = "jarvis-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jarvis-contracts",
  "jarvis-local",
  "jiff 1.1.1",
  "regex",
@@ -1276,6 +1286,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "futures-util",
+ "jarvis-contracts",
  "jarvis-engine",
  "jiff 1.1.1",
  "regex",
@@ -1296,6 +1307,7 @@ name = "jarvis-local"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
+ "jarvis-contracts",
  "num-bigint",
  "num-rational",
  "num-traits",
@@ -1316,6 +1328,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.4",
  "image",
+ "jarvis-contracts",
  "mime_guess",
  "percent-encoding",
  "rustix",
@@ -1333,6 +1346,7 @@ dependencies = [
  "anyhow",
  "clap",
  "ctrlc",
+ "jarvis-contracts",
  "jarvis-distribution",
  "jarvis-documents",
  "jarvis-engine",
@@ -1362,6 +1376,7 @@ dependencies = [
  "clipboard-win",
  "crossterm",
  "ignore",
+ "jarvis-contracts",
  "jarvis-engine",
  "jarvis-windows-counters",
  "jiff 0.2.46",
@@ -1379,6 +1394,7 @@ name = "jarvis-voice"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "jarvis-contracts",
  "jarvis-gateway",
  "rten",
  "rten-tensor",

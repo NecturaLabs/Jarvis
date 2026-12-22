@@ -7,11 +7,13 @@ from typing import TYPE_CHECKING
 import numpy as np
 import onnxruntime as ort
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
-RATE = 16000
+RATE: int = contract.LIMITS["audio"]["rate_hz"]
 FRAME = 1280  # 80 ms, the wake model's step
 STOP_WAIT_S = 5.0  # how long a capture process gets to exit before it is killed
 

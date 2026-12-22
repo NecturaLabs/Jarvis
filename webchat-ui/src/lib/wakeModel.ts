@@ -1,3 +1,5 @@
+import { audio, speech_burst, speech_detector, wake_listen } from "@contracts/limits.json";
+
 /** Minimal ONNX Runtime session interface used by Silero VAD. */
 export interface Tensor {
   data: ArrayLike<number | bigint>;
@@ -7,23 +9,27 @@ export interface Session {
   run(feeds: Record<string, Tensor>): Promise<Record<string, Tensor>>;
 }
 
-export const RATE = 16_000;
-export const VAD_CHUNK = 512; // 32 ms at 16 kHz
-export const VAD_CONTEXT = 64;
+export const RATE = audio.rate_hz;
+export const VAD_CHUNK = speech_detector.chunk_samples; // 32 ms at 16 kHz
+export const VAD_CONTEXT = speech_detector.context_samples;
 
-export interface VadParams {
-  thresh: number;
-  negThresh: number;
-  preRollS: number;
-  hangoverS: number;
+/** When a burst of speech starts and ends, as the server tunes it. */
+export type VadConfig = typeof speech_burst;
+
+/**
+ * The server's tuning, within what is safe: it may make the microphone hear less, never stream
+ * silence or keep more of what came before a burst.
+ */
+export function vadConfig(tuned: Partial<VadConfig> = {}): VadConfig {
+  const vad = { ...speech_burst, ...tuned };
+  const safe =
+    vad.thresh >= speech_burst.thresh && vad.thresh <= 1 &&
+    vad.neg_thresh >= speech_burst.neg_thresh && vad.neg_thresh <= vad.thresh &&
+    vad.pre_roll_s >= 0 && vad.pre_roll_s <= speech_burst.pre_roll_s &&
+    vad.hangover_s >= 0 && vad.hangover_s <= speech_burst.hangover_s;
+  if (!safe) throw new Error("unsafe wake tuning");
+  return vad;
 }
-
-export const DEFAULT_VAD_PARAMS: VadParams = {
-  thresh: 0.25,
-  negThresh: 0.125,
-  preRollS: 0.8,
-  hangoverS: 1.0,
-};
 
 /**
  * Silero VAD v6 runner over 512-sample chunks at 16 kHz with its 64-sample context prefix.
@@ -62,6 +68,17 @@ export class SileroVadStream {
   }
 }
 
+/**
+ * How many chunks one burst may hold: the server drops what is longer. A multiple of five, where a
+ * chunk of this detector and a frame of the server's wake word end together (2,560 samples).
+ */
+export const BURST_CHUNKS = Math.floor((wake_listen.burst_s * RATE) / VAD_CHUNK / 5) * 5;
+
+/** Whether the server can have heard the wake word: speech went to it a moment ago (`at`, in ms). */
+export function wakeExpected(at: number | null, now: number): boolean {
+  return at !== null && now - at < wake_listen.after_burst_s * 1000;
+}
+
 export type GateEvent =
   | { type: "burst_start" }
   | { type: "audio"; samples: Int16Array<ArrayBuffer> }
@@ -69,7 +86,8 @@ export type GateEvent =
 
 /**
  * Local VAD-gated burst emitter: buffers `preRollS` before speech onset and holds open for
- * `hangoverS` after speech falls below `negThresh`. Silence never leaves the device.
+ * `hangoverS` after speech falls below `negThresh`. Speech longer than the server takes in one
+ * burst goes on in the next. Silence never leaves the device.
  */
 export class VadBurstGate {
   private readonly preRollChunks: number;
@@ -77,10 +95,11 @@ export class VadBurstGate {
   private preRoll: Int16Array<ArrayBuffer>[] = [];
   private active = false;
   private silentChunks = 0;
+  private sent = 0; // chunks of this burst
 
-  constructor(private readonly params: VadParams = DEFAULT_VAD_PARAMS) {
-    this.preRollChunks = Math.max(1, Math.ceil((params.preRollS * RATE) / VAD_CHUNK));
-    this.hangoverChunks = Math.max(1, Math.ceil((params.hangoverS * RATE) / VAD_CHUNK));
+  constructor(private readonly params: VadConfig = speech_burst) {
+    this.preRollChunks = Math.max(1, Math.ceil((params.pre_roll_s * RATE) / VAD_CHUNK));
+    this.hangoverChunks = Math.max(1, Math.ceil((params.hangover_s * RATE) / VAD_CHUNK));
   }
 
   reset(): void {
@@ -98,6 +117,7 @@ export class VadBurstGate {
         this.active = true;
         this.silentChunks = 0;
         events.push({ type: "burst_start" });
+        this.sent = this.preRoll.length;
         for (const buffered of this.preRoll) {
           events.push({ type: "audio", samples: buffered });
         }
@@ -106,8 +126,13 @@ export class VadBurstGate {
       return events;
     }
 
+    if (this.sent === BURST_CHUNKS) {
+      events.push({ type: "burst_end" }, { type: "burst_start" });
+      this.sent = 0;
+    }
     events.push({ type: "audio", samples: chunk });
-    if (prob >= this.params.negThresh) {
+    this.sent += 1;
+    if (prob >= this.params.neg_thresh) {
       this.silentChunks = 0;
     } else {
       this.silentChunks += 1;

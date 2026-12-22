@@ -16,6 +16,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 from urllib.parse import quote, unquote
 
+from jarvis import contract
 from jarvis_host.webchat import workspace_api
 from jarvis_host.webchat.artifact_api import ViewReply
 from jarvis_host.webchat.site_build import collect, fingerprint
@@ -45,7 +46,7 @@ PUBLIC_PREFIX: Final = "/sites/"
 OWNER_READS: Final = frozenset({"/api/sites"})
 OWNER_WRITES: Final = frozenset({"/api/sites/create", "/api/sites/update", "/api/sites/delete"})
 _SITE_ID: Final = re.compile(SITE_ID)
-_TITLE_MAX: Final = 200
+_TITLE_MAX: Final[int] = contract.LIMITS["site"]["title_characters"]
 _TEXT: Final = "text/plain; charset=utf-8"
 _HTML: Final = "text/html; charset=utf-8"
 _CONTENT_TYPES: Final[dict[str, str]] = {
@@ -563,7 +564,7 @@ def _chat_action(
         target["title"] = plan.get("title")
     elif action == "rollback":
         target["action"] = "rollback"
-    elif isinstance(action, str) and action in {"private", "public"}:
+    elif isinstance(action, str) and action in contract.CHOICES["site_visibility"]:
         target["visibility"] = action
     else:
         return _error(HTTPStatus.BAD_REQUEST, "Invalid Sites action.")

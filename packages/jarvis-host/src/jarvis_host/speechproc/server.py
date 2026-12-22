@@ -17,6 +17,7 @@ import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from jarvis.bounds import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.config import AudioConfig, Config
 from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc import wire
@@ -38,7 +39,6 @@ VOICE_CONNECTIONS = 8  # of those, how many only the voice service gets
 MAX_WAITING = 16  # connections beside them that have not said hello yet
 RETRY_S = 1.0  # after a connection could not be taken
 MAX_ENGINES = 8  # kinds of client and their settings kept
-MIN_SPEED, MAX_SPEED = 0.1, 10.0  # beyond what any setting allows
 MAX_VIDEO_S = 900.0  # the longest a piece of a video may be listened to
 LANES: tuple[Lane, ...] = ("voice", "web", "tool")
 
@@ -363,7 +363,7 @@ def _text(message: Mapping[str, object]) -> str:
 
 
 def _pace(message: Mapping[str, object]) -> float:
-    return wire.number_of(message, "speed", 1.0, least=MIN_SPEED, most=MAX_SPEED)
+    return wire.number_of(message, "speed", 1.0, least=MIN_SPEECH_SPEED, most=MAX_SPEECH_SPEED)
 
 
 def _speed(message: Mapping[str, object]) -> float | None:

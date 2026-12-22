@@ -1,0 +1,53 @@
+[
+  {
+    "about": "A call shows its result and ends as it did",
+    "events": [
+      { "kind": "tool", "step_id": 1, "op": "web_search", "label": "Searching the web", "action": "search", "name": "Search", "call": "rain" },
+      { "kind": "tool_detail", "step_id": 1, "summary": "2 results", "output": "1. Rain" },
+      { "kind": "tool_detail", "step_id": 1, "summary": "9 results", "output": "Later words are not kept" },
+      { "kind": "tool_done", "step_id": 1, "outcome": "done", "seconds": 1.5 },
+      { "kind": "tool_done", "step_id": 1, "outcome": "failed" }
+    ],
+    "rows": [
+      { "step_id": 1, "action": "search", "label": "Searching the web", "name": "Search", "call": "rain", "status": "done", "seconds": 1.5, "summary": "2 results", "output": "1. Rain" }
+    ]
+  },
+  {
+    "about": "Calls that end out of order keep their own outcome",
+    "events": [
+      { "kind": "tool", "step_id": 1, "op": "web_read", "label": "Reading a web page", "action": "page" },
+      { "kind": "tool", "step_id": 2, "op": "web_read", "label": "Reading a web page", "action": "page" },
+      { "kind": "tool_done", "step_id": 2, "outcome": "failed" },
+      { "kind": "tool_done", "step_id": 7, "outcome": "done" },
+      { "kind": "tool_done", "step_id": 1, "outcome": "done" }
+    ],
+    "rows": [
+      { "step_id": 1, "action": "page", "label": "Reading a web page", "status": "done" },
+      { "step_id": 2, "action": "page", "label": "Reading a web page", "status": "failed" }
+    ]
+  },
+  {
+    "about": "A thought has no outcome, and a refused call says why",
+    "events": [
+      { "kind": "thought", "step_id": 1, "text": "Look first.", "seconds": 2 },
+      { "kind": "tool_done", "step_id": 1, "outcome": "failed" },
+      { "kind": "tool", "step_id": 2, "op": "web_read", "label": "Reading a web page", "action": "page", "outcome": "blocked", "summary": "Not allowed" }
+    ],
+    "rows": [
+      { "step_id": 1, "action": "thought", "label": "Thinking", "status": "done", "text": "Look first.", "seconds": 2 },
+      { "step_id": 2, "action": "page", "label": "Reading a web page", "status": "blocked", "summary": "Not allowed" }
+    ]
+  },
+  {
+    "about": "A call still running when the person stops the request was stopped",
+    "end": "stopped",
+    "events": [{ "kind": "tool", "step_id": 1, "op": "web_read", "label": "Reading a web page", "action": "page" }],
+    "rows": [{ "step_id": 1, "action": "page", "label": "Reading a web page", "status": "stopped" }]
+  },
+  {
+    "about": "A call with no outcome when the reply ends is not confirmed",
+    "end": "done",
+    "events": [{ "kind": "tool", "step_id": 1, "op": "web_read", "label": "Reading a web page", "action": "page" }],
+    "rows": [{ "step_id": 1, "action": "page", "label": "Reading a web page", "status": "unconfirmed" }]
+  }
+]

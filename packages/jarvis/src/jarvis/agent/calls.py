@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit, urlunsplit
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.agent.claims import asked_args, call_outcome
 from jarvis.agent.constants import (
     CANT_SEE,
@@ -84,10 +84,7 @@ def _web_failed_stagnant(turn: TurnState, name: str, args: dict[str, Any]) -> tu
         target = _normalized_url(url_raw)
         turn.opened_urls.add(target)
         if target not in turn.search_urls and (turn.search_urls - turn.opened_urls):
-            hint = (
-                "Note: that URL was not in the search results. "
-                "Open a returned URL from web_search with web_read instead of guessing links."
-            )
+            hint = contract.TEXTS["web_note"]["unknown_url"]
     err_key = hashlib.sha256(
         f"{name}\0err\0{json.dumps(args, sort_keys=True, ensure_ascii=False)}".encode()
     ).hexdigest()
@@ -116,14 +113,7 @@ def web_stagnant_and_hint(
         stagnant = key in turn.web_evidence
         turn.web_evidence.add(key)
         if stagnant and name == "web_search" and (turn.search_urls - turn.opened_urls):
-            return (
-                True,
-                (
-                    "Note: this search returned the same results as before. "
-                    "Open an unread URL from the search results with web_read "
-                    "instead of repeating web_search."
-                ),
-            )
+            return True, contract.TEXTS["web_note"]["same_results"]
         return stagnant, ""
     if name == "web_read" and isinstance(url_raw := args.get("url"), str) and url_raw.strip():
         turn.opened_urls.add(_normalized_url(url_raw))

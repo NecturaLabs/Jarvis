@@ -5,6 +5,7 @@ use crate::{
     matches::{self, Counts},
     require,
 };
+use jarvis_contracts::TEXTS;
 use lopdf::{Document, Stream, dictionary};
 use rustix::fs::{Access, MemfdFlags, access, memfd_create};
 use std::{
@@ -370,7 +371,7 @@ pub(super) fn redact(
     Ok((
         out,
         pages.len(),
-        "pages. Flattened, no text layer, original metadata or links.",
+        const { TEXTS.at("document").at("pdf").words() },
     ))
 }
 

@@ -205,6 +205,39 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   once the command line is read.
 - Jarvis Web starts on each message sooner: the process that answers it no longer loads the
   speech or number libraries.
+- The thinking effort that turns thinking off reads **None** everywhere. The web page called it **Off**. The CLI's
+  settings show each effort with a capital, as the page does.
+- Editors that use `jarvisctl acp` can send prompts of up to 131,072 characters, as with the CLI. The limit
+  was 100,000.
+- `jarvisctl acp` reports a busy session with error -32003, as the CLI does. It used -32000, which editors read as
+  "sign in".
+- A chat stopped while a step was running shows that step as **Stopped** after a reload, too. It changed to **Not
+  confirmed** before.
+- Jarvis Web writes amounts and times as the CLI does: `320.0k` tokens, file sizes such as `1.5 MB` for
+  1,500,000 bytes, in file lists too, `Done in 2m 10s · 91 TPS`, and the date of a limit that starts again in a week
+  or more. A compaction line keeps its full figures, such as `12,345 to 3,400 tokens`, before and after a reload.
+- A refused file transfer says how long the wait is, without the server's own clock time.
+- A chat title typed in Jarvis Web is refused at once when it has more than 72 characters.
+- Jarvis Web finds questions at the end of a longer reply, too, and shows their choices below it, as the CLI does. The
+  CLI also accepts questions whose separating line holds spaces.
+- Shared pages show `2*3*4` and `2**3` as written. They were italic or bold before.
+- Jarvis Web says at once when an address you share with or allow is not one the server takes.
+- `[client] server_url` in the settings refuses a path with spaces or with `.` or `..` steps, as `jarvis server` does.
+- Slash commands that the CLI and Jarvis Web share have the same descriptions.
+- The Omarchy panel names each voice as Jarvis says it. It worked a name out of the voice's id before.
+- The voice chat dates requests as Jarvis Web does: `4:16 PM` today, then `Yesterday 9:56 PM` and `Nov 28, 9:56 PM`.
+  On a 24-hour clock it writes `09:37`, not `9:37`.
+- In hands-free mode, the web page sends speech of over 30 seconds in parts, as the CLI does. The server ignored
+  the rest, so a wake word late in a long speech was missed. The page also ends the connection when the server
+  reports a wake word without speech having been sent.
+- The web page refuses microphone settings from a server that would stream silence, as the CLI does.
+- The CLI opens Jarvis Web files whose names use decomposed letters, and files in paths of up to 512 characters and 16
+  folders, as Jarvis Web does. It listed them as unavailable before. A file it saves under such a name is reported as
+  saved, under the name Jarvis Web gives it.
+- The preview of a long file in Jarvis Web says that it shows only the start. It named a size before.
+- In hands-free mode, the web page uses only the speech detector it was built for, also when it kept another one.
+- Jarvis Web keeps up to 500 characters of each open task when it compacts a chat. It kept 200.
+- The CLI's `/usage` page marks a limit as nearly used where the server says so. It always did so at 80%.
 - In Jarvis Web, commands keep network access after Jarvis reads files, command output or web
   pages. Only a connection to a host that a web page or other outside text named, and you did not, is
   refused. Jarvis names that host, and you can ask for it in your next message.

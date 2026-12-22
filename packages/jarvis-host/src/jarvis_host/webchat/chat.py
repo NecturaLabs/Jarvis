@@ -1193,7 +1193,7 @@ class ChatService:
             time.time_ns(),
             session=kept.session,
             web_state=web_turn.current,
-            activity=web_turn.steps.saved(),
+            activity=web_turn.steps.saved(stopped=True),
             todos=web_turn.todos,
             effort=kept.effort,
             sent=kept.sent,

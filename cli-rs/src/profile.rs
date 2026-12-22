@@ -1,4 +1,5 @@
 //! Use the client profile only. Never look in the host or coding agents' folders.
+use jarvis_contracts::{LIMITS, TEXTS};
 use jarvis_local::ProfileDir;
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::{Reply, help::CONTRACT, storage::redacted};
 
-const SCHEMA: i64 = 4;
+const SCHEMA: i64 = LIMITS.at("settings").at("schema_version").whole() as i64;
 const CONFIG: &str = "config.toml";
 /// Settings only this client has. The host on the same PC refuses a `config.toml` with keys it
 /// does not know, so an older one would stop starting.
@@ -302,11 +303,12 @@ fn read_own(dir: &ProfileDir) -> Option<DocumentMut> {
 
 /// Add this client's own setting in memory, beside the ones from `config.toml`.
 fn with_numbers(mut settings: DocumentMut, dir: &ProfileDir) -> DocumentMut {
+    const FORMATS: [&str; 3] = jarvis_contracts::CHOICES.at("number_format").names();
     let own = read_own(dir);
     if let Some(format) = own
         .as_ref()
         .and_then(|own| own.get("number_format")?.as_str())
-        .filter(|s| matches!(*s, "comma" | "dot" | "none"))
+        .filter(|s| FORMATS.contains(s))
     {
         if !settings.contains_key("chat") {
             settings["chat"] = Item::Table(Table::new());
@@ -444,9 +446,10 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
         match item.as_integer() {
             Some(1..=SCHEMA) => {}
             Some(n) if n > SCHEMA => {
-                return Err(format!(
-                    "schema_version {n} was written by a newer Jarvis (this one reads up to {SCHEMA}); update Jarvis or restore the backup kept beside the file"
-                ));
+                const NEWER: &str = TEXTS.at("settings").at("newer").words();
+                return Err(NEWER
+                    .replace("{version}", &n.to_string())
+                    .replace("{newest}", &SCHEMA.to_string()));
             }
             Some(n) => return Err(format!("schema_version {n} is not a version number")),
             None => return Err("schema_version is not a version number".into()),
@@ -493,7 +496,7 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
     let client = client.as_table_like().ok_or("Invalid client table")?;
     validate_keys(client, "client.", "client_fields")?;
     if let Some(effort) = client.get("effort")
-        && !matches!(effort.as_str(), Some("none" | "low" | "medium" | "high"))
+        && !effort.as_str().is_some_and(jarvis_contracts::is_effort)
     {
         return Err(validation(
             "client.effort",

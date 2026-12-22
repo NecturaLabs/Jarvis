@@ -945,7 +945,7 @@ A long run's step log keeps its newest 30 steps in view and folds older ones int
 (`40 earlier steps`) that open on a click, so hundreds of steps stay fast.
 
 For a single-line draft, the desktop effort button below the message box shows the level as three bars and its name (Med for
-Medium). It opens a small panel with a slider for the chat's **thinking effort**: **Off**, **Low**,
+Medium). It opens a small panel with a slider for the chat's **thinking effort**: **None**, **Low**,
 **Medium** or **High**, its track lit in segments up to the level like the button's bars, and under
 it one line on what the current level does. Drag the slider or click a level's name; from the
 keyboard, open the panel with Enter, Space, Up or Down, set the level with the arrow keys, Home or

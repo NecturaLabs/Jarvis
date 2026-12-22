@@ -1,13 +1,15 @@
+import { run_end } from "@contracts/choices.json";
+import { run as words } from "@contracts/texts.json";
+import { valuesOf } from "@/lib/choices";
 import { runSeq } from "@/lib/runState";
 import { isTransient } from "@/lib/connection";
 import { readReplyStream } from "@/lib/replyStream";
 import type { StreamEvent } from "@/types";
 
-const ENDS = new Set<StreamEvent["type"]>(["done", "stopped", "error"]);
+const ENDS = new Set<StreamEvent["type"]>(valuesOf(run_end));
 /** How long to wait before each new try, in ms; the last one repeats. */
 const DELAYS = [1000, 2000, 4000, 8000, 15000];
 /** Looks for a run the server does not list yet, as it picks up the work after a restart. */
-const NOT_THERE = /^No run is going on/u;
 const NOT_THERE_TRIES = 4;
 const NOT_THERE_WAIT = 3000;
 
@@ -79,7 +81,7 @@ export async function streamRun(first: Response | null, options: StreamRunOption
       if (seq <= last) return;
       last = seq;
     }
-    if (following && event.type === "error" && NOT_THERE.test(event.error ?? "") && notThere < NOT_THERE_TRIES && last > 0) {
+    if (following && event.type === "error" && event.error === words.none && notThere < NOT_THERE_TRIES && last > 0) {
       notThere += 1;
       throw new NotThereYet();
     }

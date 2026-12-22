@@ -21,12 +21,15 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-LEVELS = ("low", "medium", "high")  # Jarvis's thinking efforts, least first (`config.EFFORTS`)
+# Jarvis's thinking efforts, least first: `config.EFFORTS` without none.
+LEVELS: tuple[str, ...] = tuple(contract.CHOICES["effort"])[1:]
 # The words a template may use for thinking efforts, least to most; others are not known.
 KNOWN = ("minimal", "low", "medium", "high", "xhigh", "max")
 # `reasoning_effort in (...)` or `not in [...]`: the template checks the effort against its words.
@@ -34,12 +37,6 @@ _CHECKED = re.compile(r"reasoning_effort\s+(?:not\s+)?in\s+[(\[]([^)\]]*)[)\]]")
 _WORD = re.compile(r"""['"]([A-Za-z_]+)['"]""")
 TEMPLATE_FILE = "chat_template.jinja"
 TOKENIZER_CONFIG = "tokenizer_config.json"
-
-
-def effort_label(level: str) -> str:
-    """Format the editor label independently of the gateway value."""
-    words = level.replace("_", " ").replace("-", " ")
-    return "Extra High" if words == "xhigh" else words.title()
 
 
 @dataclass(frozen=True, slots=True)

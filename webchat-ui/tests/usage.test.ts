@@ -16,12 +16,12 @@ describe("usage bars", () => {
 
   test("amounts read in tokens or bytes", () => {
     expect(amountWords({ used: 320_000, limit: 1_000_000, resets: null }, "tokens")).toBe(
-      "320K of 1M tokens",
+      "320.0k of 1.00M tokens",
     );
     expect(amountWords({ used: 320_000, limit: null, resets: null }, "tokens")).toBe(
-      "320K tokens, no limit",
+      "320.0k tokens, no limit",
     );
-    expect(byteWords(2_000_000_000)).toBe("2.0 GB");
+    expect(byteWords(2_000_000_000)).toBe("2.00 GB");
     expect(byteWords(512)).toBe("512 B");
   });
 
@@ -30,7 +30,7 @@ describe("usage bars", () => {
     expect(resetWords(50, 100)).toBe("");
     expect(resetWords(100 + 3600, 100)).toContain("in 1 h");
     const at = new Date(2026, 0, 5, 3, 5).getTime() / 1000;
-    expect(resetWords(at, at - 60, "en-US")).toContain("at 3:05");
-    expect(resetWords(at, at - 60, "en-US", "24h")).toContain("at 03:05");
+    expect(resetWords(at, at - 60)).toBe("Resets 3:05 AM, in 1 min");
+    expect(resetWords(at, at - 60, "24h")).toBe("Resets 03:05, in 1 min");
   });
 });

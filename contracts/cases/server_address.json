@@ -1,0 +1,90 @@
+[
+  {
+    "address": " https://Jarvis.Example.org/ ",
+    "is": "https://jarvis.example.org"
+  },
+  {
+    "address": "https://example.org:8443/Base/",
+    "is": "https://example.org:8443/Base"
+  },
+  {
+    "address": "HTTPS://example.org",
+    "is": "https://example.org"
+  },
+  {
+    "address": "http://127.0.0.1:8080",
+    "is": "http://127.0.0.1:8080"
+  },
+  {
+    "address": "http://[::1]:8080/x",
+    "is": "http://[::1]:8080/x"
+  },
+  {
+    "address": "http://localhost",
+    "is": "http://localhost"
+  },
+  {
+    "address": "http://example.org",
+    "refused": "insecure"
+  },
+  {
+    "address": "http://localhost.example.org",
+    "refused": "insecure"
+  },
+  {
+    "address": "ftp://example.org",
+    "refused": "insecure"
+  },
+  {
+    "address": "",
+    "refused": "bad"
+  },
+  {
+    "address": "example.org",
+    "refused": "bad"
+  },
+  {
+    "address": "https://",
+    "refused": "bad"
+  },
+  {
+    "address": "https://user@example.org",
+    "refused": "bad"
+  },
+  {
+    "address": "https://example.org?x=1",
+    "refused": "bad"
+  },
+  {
+    "address": "https://example.org/#top",
+    "refused": "bad"
+  },
+  {
+    "address": "https://example.org/a b",
+    "refused": "bad"
+  },
+  {
+    "address": "https://example.org/a/../b",
+    "refused": "bad"
+  },
+  {
+    "address": "https://example.org/a/%2E%2e/b",
+    "refused": "bad"
+  },
+  {
+    "address": "https://example.org/./b",
+    "refused": "bad"
+  },
+  {
+    "address": "https://exa%6dple.org",
+    "refused": "bad"
+  },
+  {
+    "address": "https://example.org\\b",
+    "refused": "bad"
+  },
+  {
+    "address": "https://example.org:port",
+    "refused": "bad"
+  }
+]

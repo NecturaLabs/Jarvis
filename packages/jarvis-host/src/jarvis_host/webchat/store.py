@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
+from jarvis import contract
 from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, session_of
 from jarvis_host.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
 from jarvis_host.webchat.steps import StepRow, read_trace
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
 
     from jarvis.pictures import Picture
 
-MAX_CHATS = 100
+MAX_CHATS: int = contract.LIMITS["chat"]["listed"]
 MAX_TURNS = 100
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int, int]] = set()

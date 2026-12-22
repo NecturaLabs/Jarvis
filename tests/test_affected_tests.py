@@ -366,3 +366,27 @@ def test_a_changed_workflow_selects_the_workflow_checks(tmp_path: Path) -> None:
     selected, _ = _select(tmp_path, files, ".github/workflows/weekly.yml")
 
     assert selected == ["tests/test_workflows.py"]
+
+
+def test_a_changed_contract_selects_what_reads_it_or_links_to_it(tmp_path: Path) -> None:
+    files = {
+        "contracts/limits.json": "{}",
+        "contracts/texts.json": "{}",
+        "contracts/guides/safe.md": "Be careful.\n",
+        "packages/jarvis/src/jarvis/sizes.py": "from jarvis import contract\nA = contract.LIMITS\n",
+        "packages/jarvis/src/jarvis/words.py": "from jarvis import contract\nB = contract.TEXTS\n",
+        "packages/jarvis/src/jarvis/skills.py": 'folder = files("jarvis") / "prompts/skills"\n',
+        "tests/test_sizes.py": "from jarvis import sizes\n",
+        "tests/test_words.py": "from jarvis import words\n",
+        "tests/test_skills.py": "from jarvis import skills\n",
+        "tests/test_page.py": 'FILE = "contracts/limits.json"\n',
+    }
+    link = tmp_path / "packages/jarvis/src/jarvis/prompts/skills/safe.md"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(tmp_path / "contracts/guides/safe.md")
+
+    selected, _ = _select(tmp_path, files, "contracts/limits.json")
+    assert selected == ["tests/test_page.py", "tests/test_sizes.py"]
+
+    selected, _ = _select(tmp_path, files, "contracts/guides/safe.md")
+    assert selected == ["tests/test_skills.py"]

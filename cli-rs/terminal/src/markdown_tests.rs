@@ -227,3 +227,14 @@ fn table_links_survive_wrapping_and_cannot_hide_destinations_or_controls() {
         assert_eq!(links, "https://example.net/path");
     }
 }
+
+#[test]
+fn stars_between_digits_are_never_emphasis() {
+    let shared: serde_json::Value =
+        serde_json::from_str(include_str!("../../../contracts/cases/words.json")).unwrap();
+    for case in shared["stars"].as_array().unwrap() {
+        let row = markdown(case[0].as_str().unwrap());
+        assert_eq!(row.text().trim(), case[1]);
+        assert!(row.spans.iter().all(|span| span.ink == Ink::Plain));
+    }
+}

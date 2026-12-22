@@ -21,6 +21,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from jarvis import contract
 from jarvis.web import guard, structured
 from jarvis.web.guard import WITHIN, UnknownCompressionError, inflater
 
@@ -60,11 +61,11 @@ _JSON_TYPES = frozenset({"application/json"})  # read as plain text, as an API a
 _TEXT_TYPES = frozenset(
     {"text/html", "application/xhtml+xml", "text/plain", *_MARKDOWN_TYPES, *_JSON_TYPES}
 )
-_PICTURE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"})
+_PICTURE_TYPES = frozenset(contract.CHOICES["picture_type"])
 # Markdown first: a site that offers a page as Markdown (Cloudflare's "Markdown for Agents") then
 # answers with its clean text, and every other site answers with the HTML it always did.
 _ACCEPT_PAGE = "text/markdown, text/html;q=0.9, text/plain;q=0.8, application/json;q=0.5"
-_ACCEPT_PICTURE = "image/png,image/jpeg,image/webp,image/gif,image/bmp"
+_ACCEPT_PICTURE = ",".join(contract.CHOICES["picture_type"])
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 

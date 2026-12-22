@@ -1,5 +1,6 @@
 //! Keep follow-up searches scoped to public identifiers. Never re-send URL queries,
 //! fragments, article slugs, or the user's find phrase to the search engine.
+use jarvis_contracts::{Json, TEXTS};
 use jiff::{Span, Timestamp, tz::TimeZone};
 use regex::Regex;
 use reqwest::Url;
@@ -15,6 +16,8 @@ use crate::{
     tools::{answer, disabled, required},
 };
 
+/// What the server says when a look-up failed. It decides what to try next.
+const FAILURE: Json = TEXTS.at("web_failure");
 const SEARCH: &str = "/gateway/v1/web/search";
 static REDDIT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -189,15 +192,9 @@ impl Gateway {
         ) && !searches.exhausted("reddit_search")
             && !self.disabled.contains("reddit_search")
             && let Some(parts) = REDDIT.captures(path)
-            && [
-                "Could not complete the web lookup.",
-                "Reddit thread is not archived",
-                "Reddit archive is unavailable",
-                "The site refused this page",
-                "This page has no readable text",
-            ]
-            .iter()
-            .any(|p| text.starts_with(p))
+            && ["lookup", "reddit_thread", "reddit", "refused", "no_text"]
+                .iter()
+                .any(|failure| text == FAILURE.at(failure).words())
         {
             let mut query = format!("site:reddit.com/r/{}", &parts[1]);
             if let Some(post) = parts.get(2) {
@@ -215,7 +212,7 @@ impl Gateway {
             };
             return Ok(answer(false, text, "web"));
         }
-        if !text.starts_with("This page has no readable text")
+        if text != FAILURE.at("no_text").words()
             || reddit(&host)
             || [
                 ".local",
@@ -259,7 +256,7 @@ impl Gateway {
             && article.is_none()
             && found["text"]
                 .as_str()
-                .is_some_and(|s| s.starts_with("Search is unavailable right now."))
+                .is_some_and(|s| s == FAILURE.at("search").words())
         {
             let mut terms = section.replace('/', " ");
             if section.ends_with("/news/update") || section.ends_with("/news/updates") {

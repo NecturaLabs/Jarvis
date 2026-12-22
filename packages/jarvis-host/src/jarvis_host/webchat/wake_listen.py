@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final, override
 
+from jarvis import contract
 from jarvis_host.audioerror import HearingError
 from jarvis_host.webchat.listen import (
     CHECK_S,
@@ -44,8 +45,8 @@ log = logging.getLogger(__name__)
 
 FRAME_BYTES: Final = 1280 * 2  # `audio.base.FRAME` int16 samples = 80 ms @ 16 kHz
 KEEPALIVE_S: Final = 30.0
-BURST_CAP_S: Final = 30.0
-BURST_CAP_BYTES: Final = int(BURST_CAP_S * RATE * 2)
+BURST_CAP_S: Final[int] = contract.LIMITS["wake_listen"]["burst_s"]
+BURST_CAP_BYTES: Final = BURST_CAP_S * RATE * 2
 DICTATE_IDLE_S: Final = 10.0
 DICTATE_LATE_S: Final = 60.0
 WAKE_IDLE_S: Final = 180.0  # client sends ping or audio within 3 min, else disconnect

@@ -11,6 +11,7 @@ use crate::{
     text::{clean, credential, masked},
 };
 use crossterm::event::{KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M};
+use jarvis_contracts::words;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -19,23 +20,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-const COMMANDS: [(&str, &str); 15] = [
-    ("/help", "Commands and keyboard shortcuts"),
-    ("/config", "Open settings"),
-    ("/options", "Open settings"),
-    ("/clear", "Start a fresh conversation"),
-    ("/resume", "Resume a saved session"),
-    ("/rename", "Name this session"),
-    ("/effort", "Set thinking effort (none, low, medium, high)"),
-    ("/model", "Choose a model"),
-    ("/usage", "Account limits and reset times"),
-    ("/spotify", "Check, connect or disconnect Spotify"),
-    ("/wake", "Toggle wake listening (on/off)"),
-    ("/status", "Session and connection details"),
-    ("/compact", "Summarize earlier turns (optional focus)"),
-    ("/context", "Show context usage"),
-    ("/exit", "Exit Jarvis"),
-];
+/// The commands in the order the menu offers them, with what each does.
+const COMMANDS: [(&str, &str); 15] = {
+    let names: [&str; 15] = jarvis_contracts::COMMANDS.at("cli").list();
+    let mut commands = [("", ""); 15];
+    let mut at = 0;
+    while at < commands.len() {
+        let about = jarvis_contracts::COMMANDS.at("about").at(names[at]);
+        commands[at] = (names[at], about.words());
+        at += 1;
+    }
+    commands
+};
 
 fn commands(data: &Value) -> Vec<(String, String)> {
     let mut commands = vec![];
@@ -100,9 +96,10 @@ fn merge(data: &mut Value, event: &Value) {
     if event["monitor_resources"] == false {
         data["resources"] = Value::Null;
     }
+    const FOLLOWUPS: [&str; 2] = jarvis_contracts::CHOICES.at("while_working").names();
     if let Some(setting) = event["followups"]
         .as_str()
-        .filter(|s| matches!(*s, "steer" | "queue"))
+        .filter(|s| FOLLOWUPS.contains(s))
     {
         data["while_working"] = json!(setting);
     }
@@ -215,21 +212,6 @@ pub(crate) enum Panel {
     Settings(Config),
 }
 
-pub(crate) fn format_elapsed(seconds: u64) -> String {
-    if seconds >= 3600 {
-        format!(
-            "{}h {}m {}s",
-            seconds / 3600,
-            (seconds % 3600) / 60,
-            seconds % 60
-        )
-    } else if seconds >= 60 {
-        format!("{}m {}s", seconds / 60, seconds % 60)
-    } else {
-        format!("{seconds}s")
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BusySlash {
     ImmediateUi,
@@ -337,11 +319,11 @@ impl Busy {
     }
     pub fn details(&self) -> String {
         let seconds = self.start.elapsed().as_secs();
-        let mut parts = vec![format_elapsed(seconds)];
+        let mut parts = vec![words::duration(seconds)];
         let quiet = self.changed.elapsed().as_secs();
         // A summary arrives in one piece, so a quiet spell there is no sign of trouble.
         if quiet >= if self.phase == "Compacting" { 60 } else { 10 } {
-            parts.push(format!("no update for {}", format_elapsed(quiet)));
+            parts.push(format!("no update for {}", words::duration(quiet)));
         }
         if self.steps > 0 {
             parts.push(format!(
@@ -357,7 +339,7 @@ impl Busy {
         if quiet < 10
             && let Some(rate) = self.rate()
         {
-            parts.push(format!("{} TPS", rate.round().max(1.)));
+            parts.push(words::speed(rate));
         }
         parts.join(" · ")
     }

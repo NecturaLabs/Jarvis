@@ -28,7 +28,7 @@ from jarvis_host.audioerror import AudioError, HearingError
 from jarvis_host.speechproc.dictation import STEP_S, WINDOW_S, Dictation
 from jarvis_host.speechproc.engine import SpeechEngine
 from jarvis_host.voice.parts import VadModel
-from jarvis_host.webchat import listen
+from jarvis_host.webchat import listen, wake_listen
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import Tokens
@@ -865,6 +865,11 @@ def test_wake_match_then_cancel_then_dictate_on_same_connection(
         ws.send_json({"type": "stop"})
         assert ws.closed().reason == "stopped"
     assert not list(tmp_path.rglob("*.wav"))
+
+
+def test_the_wake_socket_cuts_sound_as_the_detector_takes_it() -> None:
+    # Written apart, as the web server loads no detector; a copy that drifts would hear nothing.
+    assert LOUD.nbytes == wake_listen.FRAME_BYTES
 
 
 def test_wake_listening_that_breaks_off_says_so(computer: Computer, ears: Models) -> None:

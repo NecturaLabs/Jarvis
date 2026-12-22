@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from PIL import Image, ImageDraw
 
+from jarvis import contract
 from jarvis.client import documents
 
 if TYPE_CHECKING:
@@ -250,5 +251,5 @@ def operation(root: Path, access: documents.Workspace) -> Operation:
         "Remove selected fields locally from a text PDF without embedded images. "
         "Create a new flattened PDF. No original links, metadata or selectable text.",
         convert=redact,
-        report="pages. Flattened, no text layer, original metadata or links.",
+        report=contract.TEXTS["document"]["pdf"],
     )
