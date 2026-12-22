@@ -239,6 +239,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
+  10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
   gains the keys of `[chat]` and `[channels]`, `audio.fallback_voice` and `apps.installed`, and the right limit of
   `persona.personality`, 4,000 characters. `config.example.toml` now has every setting.
