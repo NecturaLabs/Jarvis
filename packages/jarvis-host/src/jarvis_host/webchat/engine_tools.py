@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Final
 from jarvis.agent.longrun import heard_row
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError
+from jarvis_host.webchat.engine_scope import ACTION_LIMIT
 from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_within
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -176,7 +177,7 @@ class HostTools:
             self._over(question, _failed("Not run: there is no such tool.", started=False))
             return
         if name in self.acting and (full := refused(name)):
-            self._over(question, _failed(full, started=False))
+            self._over(question, _failed(full, started=False) | {"reason": ACTION_LIMIT})
             return
         self._started()
         with self._lock:

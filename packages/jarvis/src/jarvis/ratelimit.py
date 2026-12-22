@@ -41,6 +41,7 @@ WINDOW_S = 60.0
 LOCK_WAIT_S = 2.0
 _LOCK_POLL_S = 0.01
 _PRIVATE = 0o600
+_MAX_BYTES = 1 << 20
 
 
 class ActionRate:
@@ -165,10 +166,12 @@ class ActionRate:
     @staticmethod
     def _read(fd: int, path: Path) -> list[float] | None:
         """Return the times in the shared file, [] for none; None when it is damaged."""
-        chunks: list[bytes] = []
-        while chunk := os.read(fd, 65536):
-            chunks.append(chunk)
-        raw = b"".join(chunks)
+        if os.fstat(fd).st_size > _MAX_BYTES:  # no count is that long, and it may not fit in memory
+            log.warning("the action count in %s was too large; it starts again", path)
+            return None
+        raw = b""
+        while len(raw) <= _MAX_BYTES and (chunk := os.read(fd, 65536)):
+            raw += chunk
         if not raw:
             return []
         try:

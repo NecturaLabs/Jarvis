@@ -515,7 +515,11 @@ class _Run:
                 limit=settings.boundaries.max_actions,
                 window_s=settings.boundaries.actions_window_s,
             )
-            yield Kept(Transcript(transcripts, "web"), audit, self.session, actions)
+            kept = Kept(Transcript(transcripts, "web"), audit, self.session, actions)
+            try:
+                yield kept
+            finally:
+                kept.end()
 
     def _tools(
         self,
