@@ -19,7 +19,7 @@ import pytest
 from jarvis.config import Config, ToolsConfig, WeatherConfig
 from jarvis.operations import OperationError
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
-from jarvis_host import toolprogram
+from jarvis_host import hostprogram, toolprogram
 from jarvis_host.cli import doctor
 from jarvis_host.toolprogram import CRASHES, NAME, PROTOCOL, ToolProgram, problem
 from jarvis_host.web.arctic import (
@@ -40,6 +40,7 @@ from jarvis_host.web.rustclients import (
 from jarvis_host.web.searxng import SearchUnavailableError, Searxng
 
 if TYPE_CHECKING:
+    import socket
     from collections.abc import Callable, Iterator
 
 U = "http://public.example/"
@@ -184,6 +185,27 @@ def test_the_program_gets_nothing_of_this_process(
     assert said["cwd"] == "/"
     # The socket, its errors, nowhere for output, and the listing itself; Python opens the script.
     assert len(said["files"]) <= 5
+
+
+def test_a_conversation_that_ends_while_the_program_starts_does_not_block_it(
+    program: _Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Its last object may be collected at any moment, in the thread that is starting the program.
+    script = program(_CRASH)
+    assert _ask(script.link) is None
+    start = hostprogram.start
+
+    def start_and_forget(path: Path, theirs: socket.socket) -> hostprogram.Process:
+        script.link.forget("s")
+        return start(path, theirs)
+
+    monkeypatch.setattr(hostprogram, "start", start_and_forget)
+    again = threading.Thread(target=_ask, args=(script.link,), daemon=True)
+    again.start()
+    again.join(5)
+
+    assert not again.is_alive()
+    assert script.starts == 2
 
 
 def test_calls_side_by_side_each_get_their_own_answer(program: _Make) -> None:

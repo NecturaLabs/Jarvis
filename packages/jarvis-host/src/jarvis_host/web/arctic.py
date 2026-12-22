@@ -36,9 +36,8 @@ COMMENT_FETCH: int = _LIMITS["reddit_comments"]
 # The archive answers 429 when it is read too often (by anyone: it is shared), with the seconds
 # until it frees up in `x-ratelimit-reset`. One that frees up this soon is waited for, once.
 SHORT_BUSY_S: float = _LIMITS["reddit_short_busy_s"]
-BUSY_UNSAID_S: float = _LIMITS[
-    "reddit_busy_s"
-]  # how long one that does not say, or one that failed, is left alone
+# How long one that does not say, or one that failed, is left alone.
+BUSY_UNSAID_S: float = _LIMITS["reddit_busy_s"]
 MAX_BUSY_S: float = _LIMITS["reddit_busy_max_s"]
 # The archive is shared and sets its limits by its own load; its README says a couple of requests
 # a second is nothing to worry about. Requests, whichever threads they come from, start at least

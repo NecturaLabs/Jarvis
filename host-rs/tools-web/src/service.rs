@@ -14,8 +14,7 @@ use crate::{
 };
 
 pub enum Problem {
-    /// No answer, or not in time.
-    /// Or an answer that breaks off or cannot be inflated.
+    /// No answer, one not in time, or one that breaks off or cannot be inflated.
     Down,
     TooLarge,
 }

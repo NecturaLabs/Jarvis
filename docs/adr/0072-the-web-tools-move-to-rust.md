@@ -40,7 +40,8 @@ put two large changes in one step. The web server's program faces the internet a
   It connects to an address it checked, never to the name. It asks Python before it follows a redirect.
 - A refusal is an answer. Python tries nothing again that the program refused. When the program is missing, has
   another protocol or crashes, Python goes on with the call: from the last redirect, with the redirects and time that
-  are left, and with the archive's pauses. A call that runs out of time has failed and is not made again.
+  are left, and with the archive's pauses. Only the address that was being asked when it crashed is asked again.
+  A call that runs out of time has failed and is not made again.
 - After five crashes in a minute, or a program that cannot start, Python answers until Jarvis starts again.
 - One exception: a site whose encryption the program does not know is read by Python, under Python's own guard.
 - Cookies belong to one conversation and go with it. Connections are shared, as they carry nothing of it.

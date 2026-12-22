@@ -200,7 +200,7 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `OpenMeteo._lock`, `Searxng._lock`, `PageReader._lock` (`web/`) | Making the one HTTP client. |
 | `ArcticShift._lock` | The HTTP client and the time until which each address is busy. |
 | `_IMPORTING` (`web/page.py`) | The first import of trafilatura. |
-| `ToolProgram._lock` (`toolprogram.py`) | The running `jarvis-tools`, its crashes, the calls it answers and what is written to it. |
+| `ToolProgram._lock` (`toolprogram.py`, re-entrant) | The running `jarvis-tools`, its crashes, the calls it answers and what is written to it. |
 | `Browser._lock` (`web/browser.py`, re-entrant) | The browser session: one command, expiry or close at a time. |
 | `_IN_USE_LOCK` | The session folders in use in this process. |
 | `FolderServer._lock` (`web/preview.py`) | The preview server and its folder's descriptor. |

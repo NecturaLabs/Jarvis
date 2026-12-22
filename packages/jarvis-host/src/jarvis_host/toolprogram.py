@@ -79,7 +79,9 @@ class ToolProgram:
         """Use the program at `path`, not started yet."""
         super().__init__()
         self._path = path
-        self._lock = threading.Lock()  # over all below, and what is written to the socket
+        # Over all below, and what is written to the socket. Re-entrant: `forget` runs when a
+        # conversation is collected, which can be in the thread that holds this already.
+        self._lock = threading.RLock()
         self._running: _Running | None = None
         self._crashes: list[float] = []
         self._given_up = False
