@@ -79,6 +79,18 @@ def test_the_desktop_workspace_keeps_refusing_private_names(tmp_path: Path, name
             refused(name)
 
 
+def test_only_the_desktop_is_told_that_private_names_never_open(tmp_path: Path) -> None:
+    web = _boundary(tmp_path)
+    desktop = Boundary.of(FilesConfig(workspace=str(tmp_path / "workspace")), tmp_path / "home")
+    notes = []
+    for boundary in (web, desktop):
+        read = _registry(boundary).get("read_file")
+        assert read is not None
+        notes.append(read.first_note)
+    assert "never read" not in notes[0]
+    assert "never read" in notes[1]
+
+
 def test_no_config_file_can_open_private_names() -> None:
     with pytest.raises(ValidationError):
         config.Config.model_validate({"files": {"opens_every_name": True}})
@@ -101,8 +113,9 @@ def test_a_command_that_changes_env_can_be_undone(tmp_path: Path) -> None:
 def test_a_preview_serves_ordinary_names_and_never_a_credential_file(tmp_path: Path) -> None:
     boundary = _boundary(tmp_path)
     site = tmp_path / "workspace" / "site"
-    served = ["password-reset.html", "secrets.js", "cookies/index.html"]
+    served = ["password-reset.html", "secrets.js", "cookies/index.html", "credentials.html"]
     kept = [*CREDENTIALS, ".git/config", "client_secret_1.json", "credentials.json", "tls.key"]
+    kept += ["secrets.yaml", "Passwords.csv", "google-credentials.json", "my-service-account.json"]
     for name in ["index.html", *served, *kept]:
         (site / name).parent.mkdir(parents=True, exist_ok=True)
         (site / name).write_text(name)
@@ -124,9 +137,9 @@ def test_a_site_publishes_ordinary_names_and_never_a_credential_file(tmp_path: P
 
     (site / "id_rsa.pdf").write_text("key")
     (site / "index.html").write_text('<a href="id_rsa.pdf">Key</a>')
-    with pytest.raises(SiteError, match="private"):
+    with pytest.raises(SiteError, match="credential"):
         collect(tmp_path, "site")
     (tmp_path / ".ssh").mkdir()
     (tmp_path / ".ssh" / "index.html").write_text("ok")
-    with pytest.raises(SiteError, match="private"):
+    with pytest.raises(SiteError, match="credential"):
         collect(tmp_path, ".ssh")

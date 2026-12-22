@@ -127,7 +127,8 @@ def collect(root: Path, folder: str) -> dict[str, bytes]:
         if len(files) >= MAX_ASSETS or path.rpartition(".")[2].lower() not in _ALLOWED:
             raise SiteError("Use a static build of at most 1,000 supported assets.")
         if credential_file(f"{folder}/{path}".split("/")):
-            raise SiteError(f"Leave {path} out of the site. Its name marks a private key or login.")
+            msg = f"Leave {path} out. Its name marks a credential file or version-control data."
+            raise SiteError(msg)
         try:
             _, data = download_file(
                 root, f"{folder}/{path}", max_bytes=min(remaining, MAX_SITE_BYTES), single_link=True

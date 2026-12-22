@@ -1216,6 +1216,15 @@ def test_a_named_project_never_shuts_out_what_else_the_user_named(
     assert not turn.in_project("sharedness/ui.js")
 
 
+def test_a_file_named_to_keep_it_out_stays_shut(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.task.update(
+        words="Change only shop, nothing in shared/config.json.", project="shop", only_project="yes"
+    )
+    assert turn.in_project("shop/ui.js")
+    assert not turn.in_project("shared/config.json")
+
+
 @pytest.mark.parametrize("confined", ["no", "yes"])
 def test_a_command_is_confined_to_a_project_only_when_the_user_says_so(
     tmp_path: Path, confined: str

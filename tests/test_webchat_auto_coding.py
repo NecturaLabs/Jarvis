@@ -3467,6 +3467,92 @@ def test_words_added_during_the_check_are_checked_before_anything_runs(
     assert asked == ["Write the result.", "Write the result.\nWait, only review it."]
 
 
+def _scope_steps(
+    monkeypatch: pytest.MonkeyPatch, steps: list[tuple[str, dict[str, object] | None]]
+) -> list[str]:
+    """Answer each check in turn: words the user adds meanwhile, then its fields or no answer."""
+    asked: list[str] = []
+    original = StrataModel.chat
+
+    def chat(
+        self: StrataModel,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **options: object,
+    ) -> dict[str, Any]:
+        if options.get("require_tool") != "workspace_intent":
+            return cast("Callable[..., dict[str, Any]]", original)(self, messages, tools, **options)
+        added, fields = steps[len(asked)]
+        asked.append(json.loads(messages[-1]["content"])["request"])
+        if added:
+            request = operations.current_request()
+            assert request
+            request.added(added)
+        if fields is None:
+            raise ModelError("The check did not answer.")
+        return {"tool_calls": _project_vote(fields), "finish_reason": "tool_calls"}
+
+    monkeypatch.setattr(StrataModel, "chat", chat)
+    return asked
+
+
+def test_words_added_during_every_check_are_all_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    asked = _scope_steps(
+        monkeypatch,
+        [
+            ("Keep it short.", {"label": "CHANGE"}),
+            ("Use English.", {"label": "CHANGE"}),
+            ("", {"label": "CHANGE"}),
+        ],
+    )
+    model = _model([], ("write_file", {"path": "result", "content": "ok"}))
+    worker.answer(model, [], "Write the result.", lambda _: None)
+    assert (tmp_path / "result").exists()
+    assert asked[-1] == "Write the result.\nKeep it short.\nUse English."
+
+
+@pytest.mark.parametrize("limit", ["no_commands", "no_changes"])
+def test_a_limit_stays_when_the_check_of_added_words_does_not_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    _workspace(monkeypatch, tmp_path)
+    runs: list[dict[str, object]] = []
+
+    def run(args: dict[str, object]) -> Result:
+        runs.append(args)
+        request = operations.current_request()
+        assert request
+        request.added("Also check the title.")
+        return Result("Exit status 0.", Origin.SHELL)
+
+    schema = {"type": "object", "properties": {"command": {"type": "string"}}}
+    op = Operation("run_command", "test", schema, run)
+    monkeypatch.setattr(worker, "operation", lambda: op)
+    # With no command to add words, they arrive during the first check instead.
+    added = "Also check the title." if limit == "no_commands" else ""
+    steps: list[tuple[str, dict[str, object] | None]] = [
+        (added, {"label": "CHANGE", limit: True}),
+        ("", None),
+    ]
+    asked = _scope_steps(monkeypatch, steps)
+    model = _model(
+        [],
+        ("run_command", {"command": "python first.py"}),
+        ("run_command", {"command": "python second.py"}),
+        ("write_file", {"path": "result", "content": "bad"}),
+    )
+    worker.answer(model, [], "Look at the title.", lambda _: None, workspace_shell=True)
+    assert len(asked) == 2
+    if limit == "no_commands":
+        assert not runs
+    else:
+        assert [args.get("read_only") for args in runs] == [True, True]
+        assert not (tmp_path / "result").exists()
+
+
 def test_an_unfinished_check_never_shares_a_site(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

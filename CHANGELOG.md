@@ -170,17 +170,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - In Jarvis Web, commands keep network access after Jarvis reads files, command output or web
-  pages. Only a command whose wording came from outside text and not from you runs offline, and
-  its result says how to run it with the network.
+  pages. A command runs offline only if it contacts an address that a web page or other outside text
+  gave and you did not. Its result names the address. Ask for it in your next message to allow it.
 - In Jarvis Web, file tools open every file in the workspace, including names such as
   `password-reset.tsx`, `secrets.py`, `.env` and `.npmrc`. Previews and sites still leave out
   credential files.
 - Jarvis Web's workspace has Git and the SQLite command line. Git clones over HTTPS, without SSH.
   Commits use a neutral author until you set your own with `git config`.
-- Jarvis Web's check of what you asked for no longer blocks commands or hides Bash. Without a request
-  for changes, a command runs with a read-only workspace. A check that cannot finish holds nothing back,
-  but never releases or shares a site. Naming a project no longer keeps commands from writing outside it,
-  unless you say nothing else may change.
+- Jarvis Web's check of what you asked for no longer blocks commands or hides Bash. If you asked for no
+  changes, a command runs with a read-only workspace. If the check cannot finish, commands and file
+  changes go ahead, but no site changes. Naming a project no longer keeps commands from writing outside
+  it, unless you say nothing else may change.
 - Jarvis Web understands "run no commands" and "change no files" in any wording or language. Fixed
   phrases such as "just answer" no longer switch anything off.
 - In Web, **Artifacts** is laid out like the rest of **Files**: one list with columns, search, sorting and
@@ -331,7 +331,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web no longer adds a verification banner for routine command success or resurfaces
   old command failures in new replies. Steps keeps the command results.
-- Short diagnostic follow-ups can run without writes.
 - Browser replies change lasting instructions only when the user asks for a standing preference
   for future chats. Directions for one conversation stay in that conversation. A removal or
   replacement must be explicitly requested by instruction number.

@@ -70,6 +70,15 @@ CREDENTIAL_NAMES = (
     "cookies.sqlite*",
     "login data*",
 )
+# Data files that hold logins by their usual names. A page or a script may well be called that, so
+# only what is served to others is measured against these.
+_DATA = ("cfg", "conf", "csv", "db", "ini", "json", "sqlite", "toml", "txt", "yaml", "yml")
+_LOGINS = ("secret", "secrets", "password", "passwords", "credentials", "*[-_]credentials")
+_CREDENTIAL_DATA = (
+    *(f"{name}.{ending}" for name in _LOGINS for ending in _DATA),
+    "*service[-_]account*.json",
+    "*serviceaccount*.json",
+)
 # Names never read, listed or written, wherever they are. The patterns below also match ordinary
 # project files (`password-reset.tsx`), which open where `Boundary.opens_every_name` is set.
 SECRET_NAMES = (
@@ -164,7 +173,7 @@ def _named(names: Iterable[str], patterns: Iterable[str]) -> bool:
 
 def credential_file(parts: Iterable[str]) -> bool:
     """Return whether a path, given by its parts, is a credential file or version-control data."""
-    return _named(parts, (*CREDENTIAL_NAMES, *VERSION_CONTROL))
+    return _named(parts, (*CREDENTIAL_NAMES, *_CREDENTIAL_DATA, *VERSION_CONTROL))
 
 
 @dataclass(frozen=True, slots=True)

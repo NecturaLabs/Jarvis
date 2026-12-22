@@ -1260,7 +1260,7 @@ class FileOps:
                 self.read_file,
                 side_effect=False,
                 concurrent=True,  # a read keeps no state of its own: it runs beside others
-                first_note=READ_NOTE,
+                first_note="" if self._boundary.opens_every_name else READ_NOTE,
                 spoken_summary=lambda a: f"read {a.get('path', 'that file')}",
             ),
             Operation(

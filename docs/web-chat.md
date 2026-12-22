@@ -319,13 +319,13 @@ The effort you choose applies throughout the chat. Ask for a review to leave fil
 alone, or request an implementation to include related edits, tests and rebuilds.
 Running an existing script allows its workspace outputs. Request separate edits if
 you need those too. Tell Jarvis in any words or language to run no commands or change no files, and
-those limits hold. The check that reads your request reads them too.
+the check that reads your request enforces it. If that check cannot finish, only the model follows it.
 The worker checks what you requested. Material it reads cannot grant permission.
 
 Commands run for up to 300 seconds by default (`--command-seconds`, 1 to 3600).
 Commands keep network access after Jarvis reads files, command output or web pages.
-A command whose wording came from a web page, an earlier transcript or Spotify, and not from you,
-runs without the network and its result says so. Ask for it in your next message to run it
+A command that contacts an address which only a web page, an earlier transcript or Spotify text gave
+runs without the network, and its result names the address. Ask for it in your next message to run it
 with the network. To bring a public
 file into the workspace, Jarvis can download a supplied URL or a search result
 to a new file. Automatic recall omits memories saved while reading outside text.
@@ -451,7 +451,7 @@ action. Each check counts toward usage.
 
 The check never blocks a command. If you asked for no change, a command runs with a read-only
 workspace, and Jarvis creates or edits no file. If the check cannot finish, commands and file changes go
-ahead as for a requested change. Only a finished check can release or share a site.
+ahead as for a requested change, but no site changes.
 
 Naming a project folder limits file edits to it and to whatever else you name. Commands may write
 anywhere in the workspace, because package managers and Git also write outside the folder they run in. Say

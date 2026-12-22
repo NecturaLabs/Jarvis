@@ -201,7 +201,7 @@ def capabilities() -> str:
         "Git works over HTTPS, not SSH. Check programs with command -v. "
         "The /tmp folder persists across writable commands. "
         "Public HTTP/HTTPS through the preset proxy. "
-        "Only a command copied from outside text runs offline. "
+        "A command to an address that only outside text gave runs offline. "
         "Respect read-only limits. No background servers."
     )
 

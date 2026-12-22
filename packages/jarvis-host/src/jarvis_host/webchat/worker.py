@@ -640,7 +640,18 @@ _SCOPE_TOOL = "workspace_intent"
 _SCOPE_LABELS = ("READ", "CHANGE", "COMMAND", "FILES", "SHELL", "PREFERENCE")
 _SCOPE_TOKENS = 160
 _SCOPE_ARGUMENT_LIMIT = 512
+_SCOPE_ROUNDS = 5  # checks of words that keep growing before nothing more may change
 _SCOPE_LIMITS = ("no_commands", "no_changes")
+# What an earlier check of this request found that still holds when the next one does not finish.
+_SCOPE_KEPT = (
+    *_SCOPE_LIMITS,
+    "only_project",
+    "project",
+    "referenced_project",
+    "named_file",
+    "constraints",
+    "goal",
+)
 _SCOPE_FLAGS = ("also_artifact", "preference", "continuation", "only_project", *_SCOPE_LIMITS)
 _SITE_ACTIONS = ("none", "build", "resume", "public", "private", "rename", "rollback", "stop")
 
@@ -831,14 +842,14 @@ def _on_current_words(decide: Callable[[Request], str]) -> Callable[[Request], s
     """Return `decide` for the user's words as they are when it ends, however they grew."""
 
     def requested(request: Request) -> str:
-        words = request.words
-        label = decide(request)
-        if request.words != words:
+        for _ in range(_SCOPE_ROUNDS):
             words = request.words
             label = decide(request)
-        # Nothing starts on a request that ended, or on words the check has not seen.
-        ended = bool(_scope_interrupted(request)) or request.words != words
-        return "READ" if ended else label
+            if _scope_interrupted(request):
+                break
+            if request.words == words:
+                return label
+        return "READ"  # the request ended, or its words changed during every check
 
     return requested
 
@@ -920,7 +931,9 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
             return "READ"
         if decision and decision[0] == words:
             return decision[1]
+        kept = {key: details[key] for key in _SCOPE_KEPT if key in details}
         details.clear()
+        details.update(kept, words=words, scope=UNFINISHED)
         candidate: dict[str, str] = {}
         decision = (words, UNFINISHED)
         began = time.monotonic()
@@ -947,7 +960,6 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
         except ModelError:
             expired = deadline is not None and time.monotonic() >= deadline
             metrics["status"] = "timeout" if expired or request.time_left() <= 0 else "failed"
-            details.update(words=words, scope=UNFINISHED)
             return UNFINISHED
         finally:
             elapsed = round(1000 * (time.monotonic() - began))
@@ -955,10 +967,12 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
         if metrics["status"] == label.lower():
             label = _bind_task(candidate, words, unfinished, label, previous)
             metrics["status"] = label.lower()
+            details.clear()
             details.update(candidate, words=words, scope=label)
             proof.bind_target()
         else:
-            details.update(words=words, scope=label)
+            # Words added meanwhile void the label, not a limit already set.
+            details.update((key, "yes") for key in _SCOPE_LIMITS if candidate.get(key) == "yes")
         decision = (words, label)
         return decision[1]
 
