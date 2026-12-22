@@ -220,6 +220,32 @@ def test_everything_the_program_takes_reaches_it(use: Use) -> None:
     assert [len(source["text"]) for source in shown["sources"]] == [len(long)] * most["sources"]
 
 
+def test_the_largest_report_in_hebrew_is_changed_whole(use: Use) -> None:
+    # Each letter is two bytes, and six characters on the line to the program.
+    share = contract.LIMITS["report"]["all_bytes"] // 2 // 4 - 200
+    parts = [
+        {"name": f"חלק {n}", "icon": "findings", "content": "שלום " * (share // 5)}
+        for n in range(4)
+    ]
+    use("artifact_create", **{**REPORT, "sections": parts})
+    changed = [{**part, "content": part["content"].replace("שלום", "עולם")} for part in parts]
+    use("artifact_update", path=PATH, sections=changed)
+    sections = _shown(use)["sections"]
+    assert [section["content"].split()[0] for section in sections] == ["עולם"] * 4
+
+
+def test_a_report_that_is_too_long_is_told_so(use: Use) -> None:
+    use("artifact_create", **REPORT)
+    parts = [{"name": f"Part {n}", "icon": "findings", "content": "ש" * 40_000} for n in range(24)]
+    for name, given in (
+        ("artifact_create", {**REPORT, "title": "Long", "sections": parts}),
+        ("artifact_update", {"path": PATH, "sections": parts}),
+    ):
+        with pytest.raises(OperationError, match="longer than"):
+            use(name, **given)
+    assert [section["name"] for section in _shown(use)["sections"]] == ["Answer", "Limits"]
+
+
 def test_a_report_comes_whole(tmp_path: Path) -> None:
     use = _bound(_turn(tmp_path).registry(Registry(artifact_ops(tmp_path))))
     with pytest.raises(OperationError, match="whole"):

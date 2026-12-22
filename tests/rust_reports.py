@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from jarvis import contract
 from jarvis.artifacts import ArtifactOps, NotBuiltError
+from jarvis.operations import OperationError
 from jarvis_host.reports import BuiltReports
 from jarvis_host.toolprogram import ToolProgram
 
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation
 
 PROGRAM = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
+MOST: int = contract.LIMITS["report"]["all_bytes"]
 _START = "<!doctype html>"
 
 
@@ -26,9 +29,17 @@ class MadeReports:
 
     @staticmethod
     def create(fields: dict[str, Any]) -> str:
-        """Return the page of these fields."""
+        """Return the page of these fields.
+
+        Raises:
+            OperationError: they are too long.
+        """
         empty: dict[str, Any] = {"status": "", "facts": [], "sources": []}
-        return _START + json.dumps({**empty, **fields}, ensure_ascii=False)
+        page = _START + json.dumps({**empty, **fields}, ensure_ascii=False)
+        if len(page.encode()) > MOST:
+            msg = f"The report is longer than {MOST} bytes."
+            raise OperationError(msg)
+        return page
 
     @staticmethod
     def read(page: str) -> dict[str, Any]:
