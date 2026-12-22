@@ -24,7 +24,7 @@ secrets are masked. These details are gone when the terminal closes.
 Large pastes stay out of the input history file. Submitted text can still appear in the
 saved conversation.
 
-Before a look-up leaves, the served model judges it with your own words from that request
+Before a look-up leaves, the served model judges it with your own words from that request, unless the server is yours
 ([ADR 0079](adr/0079-two-uses-the-web-is-refused-for.md)). The server keeps those words in memory for five minutes
 and writes neither them nor the result to a log. Look-ups in Jarvis Web are judged in the same way.
 
