@@ -913,3 +913,50 @@ fn a_password_is_masked_by_its_name_as_well() {
     let plain = json!({"key":"Enter","keyboard":"us","max_tokens":5,"secretary":"Ann"});
     assert_eq!(super::receipts::masked(&plain), plain);
 }
+
+/// Reads files, with a model whose summaries never have the headings they need.
+fn reads_without_a_summary(paths: impl Iterator<Item = usize>) -> (Rc<World>, Vec<Value>) {
+    let read = |n: usize| calls(&[("read_file", json!({"path":format!("{n}.md")}))]);
+    let (mut rt, world) = chat(
+        paths
+            .map(read)
+            .chain([say("High water is at noon.")])
+            .collect(),
+    );
+    rt.context = 16_384;
+    rt.host.notes = Some(say("It went well."));
+    let ran = Rc::new(std::cell::RefCell::new(vec![]));
+    let runs = ran.clone();
+    rt.host.runs = Box::new(move |_, _, args| {
+        runs.borrow_mut().push(args.clone());
+        json!({"ok":true,"text":format!("{args} high water ").repeat(40)})
+    });
+    let go = AtomicBool::new(false);
+    let reply = rt.turn("Read the tides", &go, &mut person(|_| "once"));
+    assert_eq!(reply.unwrap(), "High water is at noon.");
+    let ran = ran.take();
+    (world, ran)
+}
+
+#[test]
+fn work_that_cannot_be_summarized_leaves_its_oldest_steps_out_and_goes_on() {
+    let (world, ran) = reads_without_a_summary(0..200);
+    assert_eq!(ran.len(), 200);
+    let asked = world.asked.borrow();
+    let last = asked.last().unwrap()["messages"].to_string();
+    assert!(last.contains("Read the tides") && last.contains(notes::LEFT_OUT));
+    assert!(last.contains("199.md") && !last.contains("\\\"0.md"));
+    // Room for some more steps too, or every call would send another beginning.
+    let begins = |body: &Value| body["messages"].get(2).cloned();
+    let changes = asked.windows(2).filter(|v| begins(&v[0]) != begins(&v[1]));
+    let changes = changes.count();
+    assert!((2..30).contains(&changes), "{changes}");
+}
+
+#[test]
+fn a_look_up_whose_result_was_cut_may_be_made_once_more() {
+    let again = |n: usize| if n % 30 == 29 { 0 } else { n };
+    let (_, ran) = reads_without_a_summary((0..90).map(again));
+    let first = ran.iter().filter(|args| args["path"] == "0.md");
+    assert_eq!(first.count(), 2);
+}

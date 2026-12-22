@@ -134,8 +134,9 @@ as much of every result as fits. A new result always reaches the model whole
 unless it alone exceeds the window. Older results are shortened first, and only
 when the window is full. If older conversation leaves a request too little room,
 Jarvis summarizes it once, or sends less of it, and says so. A failed summary is
-reported and tried again, at most three times in a request. After a summary, a
-look-up may be made once more. An action never is.
+reported and tried again, at most three times in a request. If shorter results
+are not enough without one, the oldest steps are left out and the model is told
+so. A look-up whose result is gone may be made once more. An action never is.
 The saved turn keeps the original work separately. On resume the model reads
 the summary and subsequent exchanges. `/context` reports the last work summary's
 size and timing without showing its contents. At the 32 MiB save limit the oldest tool details
