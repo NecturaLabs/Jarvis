@@ -22,6 +22,7 @@ from jarvis import paths
 from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.claims import model_failure
 from jarvis.agent.constants import LOST, NO_ACTION, NO_ENGINE, STOPPED_REPLY, TOO_LONG
+from jarvis.agent.steps import AgentSteps
 from jarvis.audit import AuditLog
 from jarvis.config import EFFORTS, AgentConfig, Config
 from jarvis.longterm.store import MemoryStore
@@ -114,7 +115,11 @@ def _op(name: str, run: Callable[[dict[str, Any]], Result], **more: Any) -> Oper
 
 
 def _agent(
-    model: Model, *ops: Operation, limits: Limits | None = None, pictures: bool = False
+    model: Model,
+    *ops: Operation,
+    limits: Limits | None = None,
+    pictures: bool = False,
+    granted: bool = False,
 ) -> tuple[EngineAgent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*ops, no_action_operation(CHAT_REPLY)])
@@ -126,6 +131,7 @@ def _agent(
         {},
         limits=limits or Limits(),
         pictures=pictures,
+        audio_authorized=lambda _at: granted,
     )
     agent.use_engine(PROGRAM)
     return agent, audit
@@ -525,15 +531,96 @@ def test_an_editor_sees_the_plan_and_goes_on_from_a_kept_conversation(
     assert "fix it" in _words(model.asked[-1])
 
 
-def test_words_heard_in_pc_audio_do_not_reach_the_engine(tmp_path: Path) -> None:
-    model = Model([])
+@pytest.fixture
+def _no_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    def loop(*_: object) -> str:
+        pytest.fail("Python's own loop answered")
+
+    monkeypatch.setattr(AgentSteps, "_converse", loop)
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_words_heard_in_pc_audio_reach_the_engine_as_heard_and_apart_from_the_owners() -> None:
+    model = Model([said("Good to know."), said("Lisbon.")])
     agent, _ = _agent(model)
-    agent.use_engine(tmp_path / "none")
-    model.answers.append(said("Lisbon."))
+    agent.handle("my dentist is Dr. Vale", Hooks())
 
     assert agent.handle("the capital?", Hooks(), origin=Origin.PC_AUDIO) == "Lisbon."
 
-    assert agent.engine.pid == 0
+    asked = _words(model.asked[-1])
+    assert "not from the owner.) <heard>the capital?</heard>" in asked
+    assert "Vale" not in asked  # a call never gets the owner's conversation
+
+
+@pytest.mark.usefixtures("_no_loop")
+@pytest.mark.parametrize("granted", [False, True])
+def test_a_request_from_pc_audio_acts_only_under_the_owners_grant(*, granted: bool) -> None:
+    ran: list[str] = []
+    send = _op("send", lambda args: ran.append(args["what"]) or Result("Sent."), side_effect=True)
+    model = Model([called("send", what="harbour"), said("That is all.")])
+    agent, _ = _agent(model, send, granted=granted)
+
+    agent.handle("send it to the harbour", Hooks(), origin=Origin.PC_AUDIO)
+
+    assert ran == (["harbour"] if granted else [])
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_a_job_that_pc_audio_asked_for_gets_no_grant_when_it_is_due() -> None:
+    ran: list[str] = []
+    send = _op("send", lambda args: ran.append(args["what"]) or Result("Sent."), side_effect=True)
+    look = _op("look", lambda _args: Result("High at nine."))
+    answers = [called("look", what="tide"), called("send", what="harbour"), said("High at nine.")]
+    model = Model([*answers])
+    agent, audit = _agent(model, send, look, granted=True)
+
+    agent.handle("send it to the harbour", Hooks(), origin=Origin.PC_AUDIO, scheduled=True)
+
+    assert ran == []
+    [asked] = _events(audit, "request")
+    assert (asked["origin"], "delegated" in asked) == ("pc_audio", False)
+    assert "not from the owner.) <heard>send it to the harbour</heard>" in _words(model.asked[0])
+    refused = [str(row["content"]) for row in model.asked[-1] if row["role"] == "tool"]
+    assert "High at nine." in refused[0]  # a look-up is no action
+    assert "Not run" in refused[1]
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_the_owners_words_over_a_request_from_pc_audio_make_it_theirs() -> None:
+    ran: list[str] = []
+    said_over = [[], [Steer("send it to the pier")]]
+    look = _op("look", lambda _args: Result("The harbour is shut."))
+    send = _op("send", lambda args: ran.append(args["what"]) or Result("Sent."), side_effect=True)
+    model = Model(
+        [
+            called("look", what="harbour"),
+            called("send", what="harbour"),
+            called("send", what="pier"),
+            said("Sent to the pier."),
+        ]
+    )
+    agent, audit = _agent(model, look, send)
+    hooks = Hooks(steer=lambda: said_over.pop() if len(model.asked) == 1 and said_over else [])
+
+    agent.handle("send it to the harbour", hooks, origin=Origin.PC_AUDIO)
+
+    assert ran == ["pier"]
+    assert len(_events(audit, "taken_over")) == 1
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_more_words_from_pc_audio_join_only_a_request_that_began_there() -> None:
+    def asked_with(origin: Origin) -> str:
+        more = [Steer("and the river", Origin.PC_AUDIO)]
+        look = _op("look", lambda _args: Result("Wet."))
+        model = Model([called("look", what="harbour"), said("Wet.")])
+        agent, _ = _agent(model, look)
+        hooks = Hooks(steer=lambda: [more.pop()] if model.asked and more else [])
+        agent.handle("how is the harbour?", hooks, origin=origin)
+        return _words(model.asked[-1])
+
+    assert "not from the owner.) <heard>and the river</heard>" in asked_with(Origin.PC_AUDIO)
+    assert "river" not in asked_with(Origin.OWNER_SPEECH)
 
 
 def _config(**agent: Any) -> Config:  # ruff: ignore[any-type] - settings

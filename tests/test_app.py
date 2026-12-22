@@ -1218,6 +1218,7 @@ def test_the_built_voice_agent_names_its_pc_audio_source(
         spotify=SpotifyConfig(client_id="id"),
         audio=AudioConfig(listen_to_pc=True, pc_audio_apps=apps),
         boundaries=BoundariesConfig(),
+        agent=PYTHON,
     )
     agent = build(cfg).agent
 

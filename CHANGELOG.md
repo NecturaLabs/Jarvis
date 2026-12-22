@@ -46,7 +46,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `jarvis-tools` makes the web look-ups for it. A Python worker answers without a usable engine, and always with
   `engine = "python"` under `[webchat]`. `engine_accounts` names accounts that get the other of the two.
 - The Rust engine also works out your own requests, spoken and typed. Python still decides whether a tool may run,
-  runs it and keeps the conversation. It answers what it hears in PC audio, and always with `engine = "python"` under
+  runs it and keeps the conversation. Python answers with `engine = "python"` under
   `[agent]`. Without a usable engine Jarvis says so and `jarvisctl doctor` fails. An update that would leave it without
   one goes back.
 - Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,

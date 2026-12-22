@@ -161,6 +161,14 @@ An update gets the programs before it changes anything ([ADR 0077](0077-builds-o
 the new version now also asks the engine that `engine_program` names for its protocol, and goes back when that is
 another one. Requests heard in PC audio, `engine = "python"` and Jarvis Web's worker are as before.
 
+## Amendment (2026-12-23): the engine answers what PC audio asks, too
+
+Python answered these requests, as the engine knew no words but the owner's. It has since learned them for the terminal
+client ([ADR 0078](0078-callers-talk-to-the-terminal-client.md)). So the voice service and a job that a caller had set
+now give it their words as heard, with a note of whose they are. They still get only the caller's own conversation, and
+`CallGate` still refuses every action without the owner's grant. A job that is due has none, whoever is granted at that
+time. When a long request of this kind is summarized, its words are data, not the user's request.
+
 ## Related
 
 - [ADR 0002](0002-typed-operation-policy.md): the checks that stay on the other side for the voice

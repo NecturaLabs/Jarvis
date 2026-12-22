@@ -3,7 +3,7 @@
 The engine asks the model, decides the next step and checks what an answer claims. All that touches
 the PC or the owner stays here: each tool runs in this process, let through by `CallGate` as ever,
 with its audit events, and the conversation, the transcripts and long-term memory are kept as the
-Python agent keeps them. A request heard in PC audio is still answered by the Python agent.
+Python agent keeps them.
 """
 
 from __future__ import annotations
@@ -79,8 +79,6 @@ class EngineAgent(EngineTold):
 
     @override
     def _converse(self, hooks: Hooks, turn: TurnState) -> str:
-        if turn.foreign or turn.pc_words:  # the engine knows no words of another than the owner
-            return super()._converse(hooks, turn)
         if hooks.cancelled():
             turn.stopped = True
             return stopped_words(turn, hooks)
@@ -91,7 +89,7 @@ class EngineAgent(EngineTold):
             turn.cues.start()
         if not self._free(hooks, turn):
             return stopped_words(turn, hooks) if turn.stopped else out_of_time(turn)
-        work = Work(turn, hooks, self._conversation())
+        work = Work(turn, hooks, self._conversation(call=bool(turn.pc_words)))
         request = EngineRequest(self.engine.line, self._side(work), hooks, cold=turn.cold)
         try:
             finish = request.run(self._start(work))

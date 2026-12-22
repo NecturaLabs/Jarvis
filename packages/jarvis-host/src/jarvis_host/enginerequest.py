@@ -81,6 +81,10 @@ class ToolCall:
     read: str = ""  # its result as the model reads it
 
 
+def _no_words(_steer: Steer) -> dict[str, object]:
+    return {}
+
+
 def _nothing(*_said: object) -> None:
     """Stand for what a request that only has the model read ahead never asks."""
 
@@ -95,9 +99,9 @@ class Side:
     `ran` returns the result of a decided call for the engine, or None when the request is to stop.
     `cut_args` reads the arguments of the whole part of a call that was cut. `event` shows or says
     what the engine tells, and `audit` keeps a decision of its own. `steered` notes words that join
-    the request and returns them, or "" when they may not, and `noticed` says whether a note of
-    Jarvis's own joins it. `heard_out` is told how long the answer
-    was waited for, and whether the request goes on for words said over it. `overdue` says that the
+    the request and returns them as the engine takes them, or {} when they may not, and `noticed`
+    says whether a note of Jarvis's own joins it. `heard_out` is told how long the answer was
+    waited for, and whether the request goes on for words said over it. `overdue` says that the
     request's time is over for good, which the engine should have seen by itself.
     """
 
@@ -109,7 +113,7 @@ class Side:
     cut_args: Callable[[str, str], dict[str, Any] | None] = _nothing
     event: Callable[[Mapping[str, Any]], None] = _nothing
     audit: Callable[[Mapping[str, Any]], None] = _nothing
-    steered: Callable[[Steer], str] = lambda _steer: ""
+    steered: Callable[[Steer], dict[str, object]] = _no_words
     noticed: Callable[[Notice], bool] = lambda _notice: False
     heard_out: Callable[..., None] = _nothing
     overdue: Callable[[], bool] = lambda: False
@@ -275,7 +279,7 @@ class EngineRequest:
             key = secrets.token_hex(4)
             self._unread.add(key)
             heard = {"heard": steer.heard.strip()} if steer.heard.strip() else {}
-            self._send("steer", id=key, text=words, **heard)
+            self._send("steer", id=key, **words, **heard)
 
     def _notices(self) -> None:
         """Pass on Jarvis's own notes, before the model is asked again. They cut nothing."""
