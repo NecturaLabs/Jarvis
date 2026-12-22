@@ -154,8 +154,7 @@ def test_coding_mode_lays_its_limits_over_the_chat_and_keeps_the_rest(tmp_path: 
     assert coding.chat.max_steps == 20000  # time is the ceiling of a long run
     assert coding.chat.thinking == "medium"
     assert coding.chat.thinking_max == cfg.chat.thinking_max  # unset there: the chat's own
-    assert coding.chat.resume == cfg.chat.resume
-    assert coding.chat.verbosity == cfg.chat.verbosity
+    assert coding.chat.response_format == cfg.chat.response_format
     assert coding.strata.run_config == cfg.strata.coding_run_config
     assert coding.strata.context == 65536
     assert coding.strata.vram_reserve_mib == 12000  # unset in [coding]: [strata]'s

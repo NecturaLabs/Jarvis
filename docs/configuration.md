@@ -47,6 +47,8 @@ Use `"queue"` to send the message on the next turn. Change this in `/config` und
 
 Under `[chat]`, `time_format = "12h"` shows local times like `2:15 AM`.
 Use `"24h"` for `02:15`. Change it in `/config` under **Time format**.
+`ask_timeout_s` (300) is how many seconds an approval in a code editor waits for your answer before it counts as
+a no; 0 waits for ever.
 **Number format** in `/config` shows numbers as `1,234.5` (`comma`, the default), `1.234,5` (`dot`)
 or `1234.5` (`none`).
 The CLI keeps this one in `cli.toml`, next to `config.toml`, because an older Jarvis on the
@@ -424,16 +426,7 @@ says more about each, with room for longer, written work:
 | `browser` | `true` | true or false | Offer the headless browser tools, when agent-browser is installed. |
 | `tools` | `all` | `all`, `routed` | Offer every tool on every call, or the core ones first and the rest when asked for. |
 | `auto_compact_percent` | `80` | 1 to 100 | Percentage of the model window that triggers a summary in Web and the Rust CLI. Reply headroom can trigger it sooner. |
-| `resume` | `true` | true or false | Not read any more: the terminal client has settings of its own. |
-| `verbosity` | `steps` | `replies`, `steps`, `everything` | Not read any more: the terminal client has settings of its own. |
-| `toolbar` | `true` | true or false | Not read any more: the terminal client has settings of its own. |
-| `project_line` | `true` | true or false | Not read any more: the terminal client has settings of its own. |
-| `time_format` | `12h` | `12h`, `24h` | Not read any more: the terminal client has settings of its own. |
-| `while_working` | `steer` | `steer`, `queue` | Not read any more: the terminal client has settings of its own. |
 | `response_format` | `concise` | `concise`, `normal`, `verbose` | How long replies are written. |
-| `reply_text` | `animated` | `animated`, `instant` | Not read any more: the terminal client has settings of its own. |
-| `ask_timeout_s` | `300.0` | 0 to 86400 | How long the terminal client waits for your answer in a code editor; 0 for ever. Read from its own file. |
-| `history_size` | `1000` | 0 to 100000 | Not read any more: the terminal client has settings of its own. |
 | `archive_keep` | `50` | 0 to 1000 | Conversations kept for /resume; 0 none. |
 
 | `[channels]` key | Default | Allowed | What it does |
@@ -846,7 +839,7 @@ let `back_after_s` do it).
 holds only what coding changes. A key you take out of the file takes coding mode's own value in the table
 below, not the channel's; only a key the table lists as unset (`thinking_max`, and `memory_tokens` and `tool_text_chars` in
 `[coding.voice]`) keeps the channel's own. To have the channel's value, write it. Everything else
-(`chat.verbosity`, the voice's `memory_idle_s` and so on) is never touched.
+(`chat.response_format`, the voice's `memory_idle_s` and so on) is never touched.
 
 | Key | `[coding.chat]` | `[coding.voice]` |
 |---|---|---|
@@ -951,7 +944,6 @@ account's app settings, then run `jarvisctl spotify-login` again.
 | `listen_to_pc` | `false` | true or false | Also take requests heard in PC audio. `jarvisctl pc-audio on` or `off` applies the switch during a run. The voice prompt tells the model either way whether it hears PC audio, whose (`pc_audio_apps`) and how such a request is treated; the chat never hears it and its prompt leaves it out. On, the voice service also has `pc_audio_listen` (`safe`): asked what is said or played there, it listens (see `pc_audio_recall_s`) and gets the words as PC-audio data, as private as a file's text; a stopped program or a shell command after them is refused. Only your own request can use it, never a scheduled one, and only the voice service hears: in `jarvisctl -p` every listen is refused. A stop or speaking over Jarvis ends a listen at once. While PC audio is muted (the plugin's switch), nothing in it is heard and every listen is refused. |
 | `pc_audio_apps` | `["discord"]` | list of app or process names | Whose playback to listen to. Jarvis mixes the verified streams of those apps and waits if none is available. An empty list selects all PC output. Use `jarvisctl pc-audio on --apps discord` for Discord only. |
 | `pc_audio_name` | `""` | up to 40 characters | What the spoken acknowledgements and greetings call someone heard in PC audio, in some of their lines ("Yeah, Friend?"). Empty: "Friend". Your own name (`[owner] name`) is said in some lines after your own wake word. |
-| `pc_audio_cooldown_s` | `5.0` | 0 to 600 | Legacy setting accepted for older config files. Requests now use a queue without a cooldown. |
 | `pc_audio_recall_s` | `10.0` | 0, or 3 to 60 | With `listen_to_pc` on, how many of the last seconds of PC audio Jarvis keeps in memory, so that `pc_audio_listen` can tell you what was just said. 0 keeps none: it then listens only from when you ask, for 3 to 60 seconds. Nothing is kept while Jarvis is paused, PC audio is muted or Jarvis speaks, and a pause, a mute or the end of the stream drops it; it reaches the disk only while Voxtype transcribes it ([privacy](privacy.md)). |
 
 ### Which engine hears which language

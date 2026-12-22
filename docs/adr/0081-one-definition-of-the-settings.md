@@ -52,7 +52,8 @@ fails when they differ. The same test file fails when the page or the example mi
 - **Bad:** a new setting needs four edits for one release: the definition, the model, the page and the example file.
 - **Bad:** the two readers differ in places:
   - The TOML libraries differ. The words for a broken file are others, though both name the place. Rust takes TOML 1.1, such as a table in
-    braces over several lines, and a byte order mark. It refuses numbers that 64 bits cannot hold.
+    braces over several lines, and a byte order mark. It refuses numbers that 64 bits cannot hold. A `schema_version` that is a list or a table
+    is refused by both, each quoting it in its own way.
   - Rust refuses a coordinate that is no number (`nan`) and an address of a kind of IP that does not exist yet (`[v1.a]`).
   - Rust refuses a speech server whose IPv6 zone has capitals (`[::1%LO]`).
   - Which letters can be printed follows each side's own Unicode version, so a new letter may be taken by one alone.
