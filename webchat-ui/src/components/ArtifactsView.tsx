@@ -160,7 +160,7 @@ export function ArtifactsView({
       }
     } catch (err) {
       if (request === listRequest.current) {
-        setListError(failureText(err, "Could not load artifacts.", "Couldn’t connect to Jarvis. Try again."));
+        setListError(failureText(err, "Could not load artifacts."));
       }
     } finally {
       if (request === listRequest.current) setLoadingList(false);
@@ -215,7 +215,7 @@ export function ArtifactsView({
       setShareMode(data.share.mode);
     } catch (err) {
       if (request === detailRequest.current) {
-        setDetailError(failureText(err, "Could not open artifact.", "Couldn’t connect to Jarvis. Try again."));
+        setDetailError(failureText(err, "Could not open artifact."));
       }
     } finally {
       if (request === detailRequest.current) setLoadingDetail(false);
@@ -278,7 +278,7 @@ export function ArtifactsView({
         : "Saved.");
       void loadList();
     } catch (err) {
-      setSaveError(failureText(err, "Could not save artifact.", "Couldn’t connect to Jarvis. Try again."));
+      setSaveError(failureText(err, "Could not save artifact."));
     } finally {
       mutation.current = false;
       setSaving(false);
@@ -305,7 +305,7 @@ export function ArtifactsView({
       void openArtifact(created.path);
       void loadList();
     } catch (err) {
-      setCreateError(failureText(err, "Could not create artifact.", "Couldn’t connect to Jarvis. Try again."));
+      setCreateError(failureText(err, "Could not create artifact."));
     } finally {
       mutation.current = false;
       setSaving(false);
@@ -325,7 +325,7 @@ export function ArtifactsView({
       onPathChange?.("");
       void loadList();
     } catch (err) {
-      setDeleteError(failureText(err, "Could not delete artifact.", "Couldn’t connect to Jarvis. Try again."));
+      setDeleteError(failureText(err, "Could not delete artifact."));
     } finally {
       mutation.current = false;
       setDeleting(false);
@@ -364,7 +364,7 @@ export function ArtifactsView({
       void loadList();
       return true;
     } catch (err) {
-      setShareError(failureText(err, "Could not update sharing.", "Couldn’t connect to Jarvis. Try again."));
+      setShareError(failureText(err, "Could not update sharing."));
       return false;
     } finally {
       mutation.current = false;

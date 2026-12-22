@@ -42,7 +42,7 @@ Paths are relative to either Python package.
   ([0070](adr/0070-the-web-server-moves-to-rust.md)) and `jarvis-tools` for the web tools
   ([0072](adr/0072-the-web-tools-move-to-rust.md)).
 - `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
-  `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
+  `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists a gateway's web lookups.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
   `gateway_voice.py` serve devices. `wake_listen.py` detects wake words ([ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md)).
 
@@ -235,7 +235,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
-| `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Sign-in, gateway, limits, sites | [Testers](testers.md) |
+| `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Gateway, limits, sites | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |

@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   CONNECTION_LOST,
-  NO_CONNECTION_QUEUE,
-  NO_CONNECTION_WORDS,
   STEER_QUEUED,
   STOP_FAILED,
   composerSend,
@@ -89,11 +87,6 @@ describe("which run a stop handed over to", () => {
 describe("what a failed action says when the browser could not reach the server", () => {
   test("a stop that did not arrive says the reply still runs and what to press", () => {
     expect(STOP_FAILED).toBe("Could not stop the reply. It is still running: press Stop again.");
-  });
-
-  test("words that did not leave the page say they are still there", () => {
-    expect(NO_CONNECTION_WORDS).toBe("No connection. Your message is still in the box.");
-    expect(NO_CONNECTION_QUEUE).toBe("No connection. Your waiting messages are unchanged.");
   });
 
   test("a reply the connection cut off says so, not that Jarvis is in maintenance", () => {

@@ -28,7 +28,7 @@ from jarvis_host.audioerror import AudioError, HearingError
 from jarvis_host.speechproc.dictation import STEP_S, WINDOW_S, Dictation
 from jarvis_host.speechproc.engine import SpeechEngine
 from jarvis_host.voice.parts import VadModel
-from jarvis_host.webchat import listen, wake_listen
+from jarvis_host.webchat import listen, maintenance, wake_listen
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import Tokens
@@ -482,6 +482,19 @@ def test_a_person_whose_access_is_withdrawn_is_cut_off(
     page = _Page(server.server_address[1], {"Origin": origin, "Cookie": cookie})
     assert page.receive() == {"type": "ready"}
     store.allow_discord(_PERSON.principal, permitted=False)
+    page.say(0.1)
+    assert isinstance(page.next(), CloseConnection)
+    page.close()
+
+
+def test_a_person_who_is_not_the_owner_is_cut_off_when_maintenance_begins(
+    signed_in: tuple[Server, str, AuthStore, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, origin, _, cookie = signed_in
+    monkeypatch.setattr(listen, "CHECK_S", 0.0)
+    page = _Page(server.server_address[1], {"Origin": origin, "Cookie": cookie})
+    assert page.receive() == {"type": "ready"}
+    maintenance.switch(server.site.root, closed=True)
     page.say(0.1)
     assert isinstance(page.next(), CloseConnection)
     page.close()

@@ -8,6 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- `jarvisctl webchat maintenance --state-dir DIR on` closes Jarvis Web to everyone but its owners while you work on it.
+  The page and the terminal client say that Jarvis is under maintenance; `off` opens it again.
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
   listening models. It is off by default.
@@ -1215,6 +1217,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web no longer tells you to check your connection when the service is down. It says that Jarvis is under
+  maintenance, and that you are offline only when your device is.
 - A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
 - A new conversation starts without the cookies that sites set in the one before.
 - A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a

@@ -28,6 +28,7 @@ from jarvis import contract
 from jarvis.client.research import ROUTES as WEB_ROUTES
 from jarvis.jsonutil import obj
 from jarvis.model import ModelError, RelayConnectError, RelayError
+from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.usage import PAUSED, Spent, Usage, UsageStore
@@ -68,6 +69,7 @@ STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
         "Accept the terms of use in the web chat first, then try again.",
     ),
     "paused": (HTTPStatus.FORBIDDEN, "paused", PAUSED),
+    "maintenance": (HTTPStatus.SERVICE_UNAVAILABLE, "maintenance", maintenance.WORDS),
 }
 _MODEL_KEYS = ("status", "context_length")
 # What a computer is told the model is called: Diagnostics names no model either.

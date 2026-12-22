@@ -312,11 +312,14 @@ def test_a_body_past_the_limit_is_refused_and_one_within_it_is_passed_on(
         serve(Site("", tmp_path, ChatService(_model())), cert, key) as srv,
         httpx.Client(http2=True, verify=context, trust_env=False) as client,
     ):
-        for size, status in ((1000, 403), (1001, 413)):  # 403: it names no origin of the site
-            reply = client.post(f"{srv.site.origin}/api/image", content=b"x" * size)
+        # The server reads this body to its end before it answers, so only the size decides.
+        for size, status in ((1000, 400), (1001, 413)):  # 400: these bytes are no JSON
+            sent = {"Origin": srv.site.origin, "Content-Type": "application/json"}
+            reply = client.post(f"{srv.site.origin}/api/consent", headers=sent, content=b"x" * size)
             assert reply.status_code == status
+            raw = [(name.lower().encode(), value.encode()) for name, value in sent.items()]
             headers, _ = asyncio.run(
-                _h3_call(srv.port, cert, "POST", "/api/image", body=b"x" * size)
+                _h3_call(srv.port, cert, "POST", "/api/consent", headers=raw, body=b"x" * size)
             )
             assert headers[":status"] == str(status)
 

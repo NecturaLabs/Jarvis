@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { failureText, loadInitialProfile, MAINTENANCE, OFFLINE, ServiceUnavailableError } from "../src/lib/connection";
+import { failureText, loadInitialProfile, MAINTENANCE, OFFLINE, ServiceUnavailableError, unreachableWords } from "../src/lib/connection";
 
 describe("initial chat connection", () => {
   test("a rejected fetch reports maintenance without the browser's error text", async () => {
@@ -89,5 +89,19 @@ test("a device with no network is told so, and a server that answered is not cal
   } finally {
     if (was) Object.defineProperty(globalThis, "navigator", was);
     else Reflect.deleteProperty(globalThis, "navigator");
+  }
+});
+
+test("only a device without a network is told so: otherwise the service is under maintenance", () => {
+  const kept = "Your message is still in the box.";
+  const failed = () => failureText(new TypeError("Load failed"), "x");
+  expect(unreachableWords(kept)).toBe("Jarvis is under maintenance. " + kept);
+  expect(failed()).toBe(MAINTENANCE);
+  Object.defineProperty(globalThis.navigator, "onLine", { value: false, configurable: true });
+  try {
+    expect(unreachableWords(kept)).toBe("You’re offline. " + kept);
+    expect(failed()).toBe(OFFLINE);
+  } finally {
+    Reflect.deleteProperty(globalThis.navigator, "onLine");
   }
 });

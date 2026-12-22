@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field, replace
+from functools import partial
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from typing import TYPE_CHECKING, override
@@ -27,6 +28,7 @@ from jarvis_host.webchat import (
     gateway_voice,
     gateway_workspace,
     listen,
+    maintenance,
     run_control,
     runs,
     site_api,
@@ -362,7 +364,7 @@ class Handler(HttpHandler):
 
     def _dispatch_other_get(self, path: str, query: str) -> bool:
         if path == "/api/status":
-            self._json(public_status(self._site.chat))
+            self._json(self._status())
             return True
         if path == "/api/listen":
             self._listen(request=query == "request=1")
@@ -384,7 +386,17 @@ class Handler(HttpHandler):
                 HTTPStatus.FORBIDDEN,
             )
             return None
-        return user
+        return None if self._turned_away(user) else user
+
+    def _turned_away(self, user: Identity) -> bool:
+        """Answer a user the site is closed to, and return whether it is."""
+        closed = maintenance.turns_away(self._site, self._profile(user))
+        if closed:
+            self._error(HTTPStatus.SERVICE_UNAVAILABLE, maintenance.WORDS)
+        return closed
+
+    def _status(self) -> dict[str, object]:
+        return public_status(self._site.chat, closed=maintenance.on(self._site.root))
 
     def _read_api(self, path: str, query: str) -> None:
         if path != "/api/me":
@@ -392,6 +404,11 @@ class Handler(HttpHandler):
                 self._read_for(user, path, query)
             return
         user = self._identity()
+        if user is None or not self._turned_away(user):
+            self._me(user, query)
+
+    def _me(self, user: Identity | None, query: str) -> None:
+        """Tell the page who is here and what it may show them."""
         consented = bool(user and self._consented(user))
         payload: dict[str, object] = {
             "subject": self._subject(user),
@@ -428,7 +445,7 @@ class Handler(HttpHandler):
         except ValueError:
             params = {}
         if params.get("init") == ["1"]:
-            payload["status"] = public_status(self._site.chat)
+            payload["status"] = self._status()
             if user is not None and consented:
                 payload.update(
                     self._initial_workspace(
@@ -456,7 +473,7 @@ class Handler(HttpHandler):
         account = self._profile(user)
         if path == "/api/usage" and query == "status=1":
             extra: dict[str, object] = {
-                "status": public_status(self._site.chat),
+                "status": self._status(),
                 "subject": self._subject(user),
                 "preferences": webprefs.read(self._history(account).file.parent),
             }
@@ -1318,15 +1335,19 @@ class Handler(HttpHandler):
         elif user and speech is not None:
             profile = self._profile(user)
             root = self._history(profile).file.parent
-
-            def alive() -> bool:
-                now = self._identity()
-                return now is not None and self._profile(now) == profile
-
             self.close_connection = True
-            listener = listen.Listener(speech, root, alive, request=request)
+            listener = listen.Listener(speech, root, partial(self._here, profile), request=request)
             if refused := listen.serve(self.connection, self.headers, listener):
                 self._error(*refused)
+
+    def _here(self, profile: str) -> bool:
+        """Whether the account a socket was opened for is still signed in and served."""
+        now = self._identity()
+        return (
+            now is not None
+            and self._profile(now) == profile
+            and not maintenance.turns_away(self._site, profile)
+        )
 
     def _wake_listen(self) -> None:
         """Server-side VAD-gated wake-listen and STT over one WebSocket (Jarvis Web)."""
@@ -1338,13 +1359,10 @@ class Handler(HttpHandler):
         elif user and speech is not None:
             profile = self._profile(user)
             root = self._history(profile).file.parent
-
-            def alive() -> bool:
-                now = self._identity()
-                return now is not None and self._profile(now) == profile
-
             self.close_connection = True
-            listener = wake_listen.WakeListener(speech, root, alive, keep_pending=True)
+            listener = wake_listen.WakeListener(
+                speech, root, partial(self._here, profile), keep_pending=True
+            )
             if refused := wake_listen.serve(self.connection, self.headers, listener):
                 self._error(*refused)
 
