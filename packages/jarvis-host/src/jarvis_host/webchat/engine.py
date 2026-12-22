@@ -24,6 +24,7 @@ from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Request
 from jarvis.policy import Origin
+from jarvis.ratelimit import ActionRate
 from jarvis.transcript import PICTURES, Transcript, index_note
 from jarvis_host import hostprogram
 from jarvis_host.webchat import toolhost
@@ -214,6 +215,7 @@ class EngineSandbox:
             said = tools.describe()
             self.known.keep(key, said)
         tools.names = named(said.get("tools"))
+        tools.acting = named(said.get("tools"), acting=True)
         return said
 
     def takes(
@@ -501,14 +503,19 @@ class _Run:
 
     @contextlib.contextmanager
     def _records(self) -> Generator[Kept]:
-        privacy, profile = settings_of(self.profile).privacy, self.profile
+        settings, profile = settings_of(self.profile), self.profile
         with (
             held(profile, state_folder(profile)) as state,
             held(profile, transcript_folder(profile)) as transcripts,
             held(profile, transcript_folder(profile) / PICTURES),
         ):
-            audit = AuditLog(state / "audit.jsonl", tags={"via": "web"}, privacy=privacy)
-            yield Kept(Transcript(transcripts, "web"), audit, self.session)
+            audit = AuditLog(state / "audit.jsonl", tags={"via": "web"}, privacy=settings.privacy)
+            actions = ActionRate(
+                state / "actions.json",
+                limit=settings.boundaries.max_actions,
+                window_s=settings.boundaries.actions_window_s,
+            )
+            yield Kept(Transcript(transcripts, "web"), audit, self.session, actions)
 
     def _tools(
         self,

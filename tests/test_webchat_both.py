@@ -335,6 +335,26 @@ def test_a_memory_is_marked_when_the_chat_holds_text_from_outside(web: Program) 
     assert _remembered(web) == [(text, marked) for text, _, marked in cases]
 
 
+def test_only_so_many_actions_run_in_a_while(web: Program) -> None:
+    settings = web.profile() / "config" / "jarvis" / "config.toml"
+    settings.parent.mkdir()
+    settings.write_text("[boundaries]\nmax_actions = 2\n")
+    model = ListModel(
+        [
+            web.called("run_command", "c1", command="echo one >> log"),
+            web.called("memory_save", "c2", text="The user keeps a log.", topics=["log"]),
+            web.called("run_command", "c3", command="echo two >> log"),
+            web.called("memory_save", "c4", text="The user likes logs.", topics=["log"]),
+            said("One line."),
+        ]
+    )
+    web.ask(model, "Write to the log, and remember it.")
+    _, _, *late = _results(model)
+    assert ["Refused: 2 actions in 1 minute is the most" in text for text in late] == [True, True]
+    assert (web.files() / "log").read_text() == "one\n"
+    assert _remembered(web) == [("The user keeps a log.", False)]  # the command said nothing
+
+
 def test_the_model_may_think_harder(web: Program) -> None:
     model = ListModel([web.called("think_harder", effort="medium"), said("Noon.")])
     told = web.ask(model, "When is high water?", effort="low")

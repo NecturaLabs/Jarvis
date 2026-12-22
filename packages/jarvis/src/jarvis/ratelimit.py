@@ -73,6 +73,20 @@ class ActionRate:
         """Count one more action now if the window has room; return whether it had."""
         return self._count(take=True)
 
+    def span(self) -> str:
+        """Return the window as it is said: "10 minutes", "45 seconds"."""
+        minute = 60
+        whole = self.window_s >= minute
+        count = round(self.window_s / minute) if whole else round(self.window_s)
+        return f"{count} {'minute' if whole else 'second'}{'' if count == 1 else 's'}"
+
+    def refusal(self) -> str:
+        """Return what the model reads of an action that had no place in the window."""
+        return (
+            f"Refused: {self.limit} actions in {self.span()} is the most the owner allows, so "
+            "this was not run. Do not retry it now."
+        )
+
     def _count(self, *, take: bool) -> bool:
         """Return whether the window has room, and with `take` count one action in it."""
         with self._lock:
