@@ -161,7 +161,7 @@ pub fn received(mut result: Map<String, Value>) -> Value {
                 .iter()
                 .any(|kind| picture.starts_with(&format!("data:image/{kind};base64,")))
         });
-        result.insert("images".into(), shown.take(6).cloned().collect());
+        result.insert("images".into(), shown.cloned().collect());
     }
     if let Some(Value::String(text)) = result.get_mut("text")
         && let Some((end, _)) = text.char_indices().nth(MAX_TEXT)
@@ -479,6 +479,10 @@ impl Workspace for Program {
         self.local
             .as_ref()
             .map_or_else(String::new, Local::interrupted_changes)
+    }
+    fn opening(&self) -> Option<String> {
+        let text = &self.instructions.system;
+        (!text.is_empty()).then(|| text.clone())
     }
     /// Only what the other side sent. Nothing in the folder counts as an instruction.
     fn preferences(&self) -> Value {

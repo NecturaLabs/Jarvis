@@ -111,6 +111,8 @@ pub struct Part {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Texts {
+    /// In place of the instructions the engine writes itself, handed on unchanged.
+    pub system: String,
     pub user: String,
     pub project: String,
 }

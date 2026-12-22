@@ -33,6 +33,9 @@ pub(super) struct Turn {
     pub(super) results: Vec<String>,
     /// A checkpoint left out some of it. No note can be compared with it any more.
     pub(super) results_cut: bool,
+    /// It read the user's own files, commands or conversations.
+    #[serde(default)]
+    pub(super) private: bool,
     /// The model saw a picture. No note can be compared with the words in it.
     #[serde(default)]
     pub(super) pictures: bool,
@@ -86,6 +89,9 @@ impl Turn {
                 let key = digest(&format!("{name}:{args}"));
                 if name == "run_command" {
                     self.command_keys.insert(key.clone());
+                }
+                if self.given.defined(name).is_some() && !self.given.acts(name) {
+                    self.inspection_keys.insert(key.clone());
                 }
                 if name.starts_with("preview_")
                     || name == "serve_site"

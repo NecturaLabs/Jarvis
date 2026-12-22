@@ -102,11 +102,14 @@ came first, `finish` says so instead, and nothing may take the request up again.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
 - **Modes** are `ask`, `auto_edit`, `plan`, `read_only` and `yolo`. **Efforts** are `none`, `low`, `medium` and `high`.
 - **Instructions, notes and the chat** come from the other side only. The process reads none from the folder.
+  `instructions.system` replaces the text the engine opens with, and is handed on unchanged. The engine adds only
+  what it alone knows, such as work that was cut off, and then `user`, `project` and `notes` where given. The guides
+  of the other side are a defined tool with the origin `own`.
 
 `finish` has an `outcome`: `completed` with `reply`, `stopped`, or `failed` with `code` and `error`. The code is
 `invalid_start`, `invalid_checkpoint`, `revoked`, `ended` (the process was told to end, so another can go on), `no_answer`,
 `invalid_response`, `too_large`, one from `model_error`, or empty. Except after `invalid_start` and `ended`, `finish` also has the `turn` to append to
-the chat (null when there is none), the `chat` fields that may have changed, `receipts` and `checks`.
+the chat (null when there is none; `outside`, `private` and `pictures` in it say what the request read), the `chat` fields that may have changed, `receipts` and `checks`.
 
 To go on after a restart, send the same `start` with `resume`. The mode and the effort must be those of the checkpoint.
 The user's words come from here, not from the checkpoint.

@@ -73,6 +73,7 @@
           "meta": {}
         },
         "instructions": {
+          "system": "You are Jarvis.",
           "user": "",
           "project": ""
         },

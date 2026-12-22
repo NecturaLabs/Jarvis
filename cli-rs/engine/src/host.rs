@@ -126,6 +126,10 @@ pub trait Workspace {
 
     fn recovery(&self) -> Value;
     fn interrupted_changes(&self) -> String;
+    /// The program's own words to open the instructions with, in place of the engine's.
+    fn opening(&self) -> Option<String> {
+        None
+    }
     /// The user's own instruction files.
     fn preferences(&self) -> Value;
     fn saved_notes(&self) -> String;

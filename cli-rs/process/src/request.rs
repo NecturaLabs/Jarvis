@@ -40,6 +40,8 @@ struct Ask {
     typed: String,
     outside: Vec<String>,
     pictures: Vec<String>,
+    /// Some of it is from the user's own files, commands or conversations.
+    private: bool,
     resume: Option<(Value, Since)>,
 }
 
@@ -76,11 +78,18 @@ fn prepare(
     let here = offered(&start.tools, &given, place)?;
     let conv = conversation(&mut start)?;
     let (input, typed, outside) = words(&start.parts)?;
+    let private = |part: &Part| {
+        matches!(
+            part.origin.as_str(),
+            "file" | "shell" | "pc_audio" | "transcript"
+        )
+    };
     let ask = Ask {
         input,
         typed,
         outside,
         pictures: std::mem::take(&mut start.pictures),
+        private: start.parts.iter().any(private),
         resume: start.resume.take().map(taken_up),
     };
     let abilities = std::mem::take(&mut start.abilities);
@@ -267,6 +276,9 @@ fn carry_out(mut rt: Runtime<Program>, ask: Ask, link: &Arc<Link>) -> Value {
         }
     };
     out["turn"] = json!(rt.host.conv.turns().get(turns));
+    if ask.private && out["turn"].is_object() {
+        out["turn"]["private"] = json!(true);
+    }
     out["receipts"] = json!(rt.receipts);
     out["checks"] = json!(rt.checks);
     let data = &rt.host.conv.data;

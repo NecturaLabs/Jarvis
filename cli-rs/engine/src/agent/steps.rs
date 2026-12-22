@@ -695,6 +695,8 @@ impl<H: Host> Runtime<H> {
                 } else {
                     "file"
                 };
+                state.private |= name != "read_guide"
+                    && matches!(origin, "file" | "shell" | "pc_audio" | "transcript");
                 if defined.is_some() && !matches!(origin, "file" | "shell")
                     || origin == "web"
                     || origin == "spotify"

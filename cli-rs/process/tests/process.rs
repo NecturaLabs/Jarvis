@@ -1810,6 +1810,13 @@ fn a_definition_the_engine_cannot_keep_to_is_refused() {
         let done = other.next("finish");
         assert_eq!(done["code"], "invalid_start", "{offer} {done}");
     }
+    // A tool of this process keeps its own description.
+    let mut here = Other::ready();
+    let mut offer = definition("read_file", false, json!({}));
+    offer["runs"] = json!("here");
+    here.start("r1", "Go", json!({"tools":[offer]}));
+    let done = here.next("finish");
+    assert_eq!(done["code"], "invalid_start", "{done}");
     // In place of a tool of the catalog, in the same position.
     let offer = definition("web_search", false, json!({}));
     let words = offer["definition"]["schema"].clone();
@@ -1852,4 +1859,101 @@ fn a_defined_tool_can_look_again_once_something_changed() {
     }
     other.says(&call, "The menu is open.");
     assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
+fn a_defined_tool_can_look_again_after_new_words() {
+    let mut other = Other::new(false);
+    other.hello();
+    let offer = definition("image_search", false, json!({}));
+    other.start("r1", "Find a heron", json!({"tools":[offer]}));
+    let look = json!({"query":"heron"});
+    other.calls("image_search", look.clone());
+    let ask = other.next("tool_call");
+    let more = json!({"type":"steer","request":"r1","id":"m1","text":"Look once more"});
+    other.say(more);
+    let none = json!({"result":{"ok":true,"text":"None"}});
+    other.answer(&ask, "tool_result", none);
+    other.next("steered");
+    other.calls("image_search", look);
+    assert_eq!(other.next("tool_call")["name"], "image_search");
+}
+
+#[test]
+fn the_other_side_can_open_the_instructions_in_its_own_words() {
+    let mut other = Other::ready();
+    let system = "You are Heron.\nAnswer <b>briefly</b>.";
+    let list = tools(&["run_command"], "here");
+    let instructions = json!({"system":system});
+    let fields = json!({"tools":list,"instructions":instructions,"mode":"yolo"});
+    other.start("r1", "Say hello", fields.clone());
+    let call = other.reply("Hello.");
+    assert_eq!(call["body"]["messages"][0]["content"], system);
+    other.next("finish");
+    // What the user stopped is something only this side knows.
+    other.start("r2", "Wait", fields.clone());
+    let call = other.next("model_call");
+    let wait = json!({"command":"echo x > begun; exec sleep 300"});
+    other.asks_for(&call, "run_command", &wait);
+    let end = Instant::now() + WAIT;
+    while !other.project().join("begun").exists() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    other.say(json!({"type":"stop","request":"r2"}));
+    other.rest();
+    let mut fields = fields;
+    fields["instructions"]["user"] = json!("Be kind");
+    other.start("r3", "Go on", fields);
+    let call = other.reply("Hello.");
+    let words = call["body"]["messages"][0]["content"].as_str().unwrap();
+    assert!(words.starts_with(system), "{words}");
+    assert!(words.contains("Never resume cancelled work"), "{words}");
+    assert!(words.ends_with("<jarvis-user>\nBe kind\n</jarvis-user>"));
+    assert!(!words.contains("Resolve references in context"), "{words}");
+}
+
+#[test]
+fn a_turn_says_whether_it_read_something_private() {
+    let mut other = Other::new(false);
+    other.hello();
+    let origins = [
+        ("file", true),
+        ("shell", true),
+        ("transcript", true),
+        ("web", false),
+        ("own", false),
+    ];
+    for (origin, private) in origins {
+        // Also when the user stops it.
+        for stopped in [false, true] {
+            let offer = definition("search_transcripts", false, json!({"origin":origin}));
+            let request = format!("{origin}{stopped}");
+            other.start(&request, "What did we say?", json!({"tools":[offer]}));
+            other.calls("search_transcripts", json!({"query":"tide"}));
+            let ask = other.next("tool_call");
+            let found = json!({"result":{"ok":true,"text":"High water at noon"}});
+            other.answer(&ask, "tool_result", found);
+            let call = other.next("model_call");
+            if stopped {
+                other.say(json!({"type":"stop","request":request}));
+            } else {
+                other.says(&call, "High water is at noon.");
+            }
+            let turn = other.rest().pop().unwrap()["turn"].clone();
+            assert_eq!(turn["private"] == true, private, "{origin}: {turn}");
+            assert_eq!(
+                turn["outside"] == "web",
+                !matches!(origin, "file" | "shell" | "own")
+            );
+        }
+    }
+    for (origin, private) in [("pc_audio", true), ("mail", false)] {
+        let parts =
+            json!([{"text":"What is this?","origin":"user"},{"text":"A song","origin":origin}]);
+        other.start(origin, "", json!({"parts":parts}));
+        other.reply("A song.");
+        let turn = other.next("finish")["turn"].clone();
+        assert_eq!(turn["private"] == true, private, "{origin}: {turn}");
+    }
 }

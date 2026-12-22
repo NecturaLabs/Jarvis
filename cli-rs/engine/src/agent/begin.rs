@@ -161,6 +161,7 @@ impl<H: Host> Runtime<H> {
             progress.guard.observe("run_command", &args, &result);
             let output = result["text"].as_str().unwrap_or_default().to_owned();
             progress.state.results.push(output.clone());
+            progress.state.private = true;
             // The user asked for the command, not for anything its output says.
             progress.state.outside.push(output);
         }
