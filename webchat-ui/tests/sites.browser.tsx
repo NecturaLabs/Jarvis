@@ -77,18 +77,18 @@ async function exercise() {
     await waitFor(() => document.querySelector("a")?.textContent?.includes("public"));
     rows = [];
     window.dispatchEvent(new Event("focus"));
-    await waitFor(() => document.body.textContent?.includes("no longer available"));
+    await waitFor(() => document.body.textContent?.includes("This site is offline"));
     if (document.querySelector("a")) throw new Error("Stopped site still advertised");
     return "Chat passed";
   }
   if (location.search.includes("artifacts")) {
-    (await button("New")).click();
+    (await button("New artifact")).click();
     const input = await waitFor(() => document.querySelector<HTMLInputElement>("input[required]") || undefined);
     type(input,"בדיקה · Sample");
     assertVisible(input);
     (await button("Cancel")).click();
     (await button("Discard edits")).click();
-    (await button("New")).click();
+    (await button("New artifact")).click();
     type(await waitFor(() => document.querySelector<HTMLInputElement>("input[required]") || undefined), "Note");
     const text = document.querySelector("form textarea")!;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(text, "# New note");
@@ -99,10 +99,10 @@ async function exercise() {
     await waitFor(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Artifact content"]')?.value === "# New note");
     return "Artifacts passed";
   }
-  await waitFor(() => document.body.textContent?.includes("No hosted sites yet"));
+  await waitFor(() => document.body.textContent?.includes("No sites yet"));
   (await button("New site")).click();
   const path = await waitFor(() => document.querySelector<HTMLInputElement>("[name=path]") || undefined);
-  await waitFor(() => document.activeElement === path);
+  await waitFor(() => document.activeElement?.getAttribute("aria-label") === "Choose a folder");
   assertVisible(path);
   type(path, "demo");
   type(document.querySelector<HTMLInputElement>("[name=title]")!, "אתר דוגמה · " + "LongTitle".repeat(19));
@@ -114,21 +114,20 @@ async function exercise() {
   create.click();
   (await button("Copy link")).click();
   await waitFor(() => document.body.textContent?.includes("Copy the selected link manually"));
-  const link = document.querySelector<HTMLInputElement>("[aria-label='Site link']")!;
+  const link = document.querySelector<HTMLInputElement>("input[readonly]")!;
   if (!link.value || link.selectionEnd !== link.value.length) throw new Error("Manual copy failed");
   assertVisible(link);
-  document.querySelector("summary")!.click();
+  (await button("Manage")).click();
   document.body.dataset.fail = "true";
   (await button("Make public")).click();
-  const publish = await button("Publish publicly");
-  if (!publish.closest('[role="dialog"]')) throw new Error("Missing audience review");
-  publish.click();
+  const publish = () => waitFor(() => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent === "Make public"));
+  (await publish()).click();
   await waitFor(() => document.body.textContent?.includes("Offline"));
-  if (!document.body.textContent?.includes("Private · Only you") || document.querySelectorAll("li").length !== 1)
+  if (!document.body.textContent?.includes("Only you, while signed in.") || document.querySelectorAll("li").length !== 1)
     throw new Error("Failed mutation changed audience or duplicated rows");
   delete document.body.dataset.fail;
   (await button("Make public")).click();
-  (await button("Publish publicly")).click();
+  (await publish()).click();
   await button("Make private");
   const section = document.querySelector("section")!;
   if (section.scrollWidth > innerWidth || document.documentElement.scrollWidth > innerWidth)

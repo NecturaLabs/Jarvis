@@ -1,6 +1,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { useCloseRequest } from "@/lib/closeRequest";
 import { cn } from "@/lib/utils";
 
 /* --- CSP-safe Modal Dialog (zero runtime <style> injection, full WAI-ARIA + focus trap) --- */
@@ -30,6 +31,8 @@ const FOCUSABLE_SELECTOR = [
 ].join(", ");
 
 let openDialogCount = 0;
+/** The open windows, the front one last: Escape closes only that one. */
+const openPanels: object[] = [];
 
 function lockBackground(lock: boolean) {
   const rootEl = document.getElementById("root");
@@ -58,12 +61,13 @@ export function Dialog({
   children: React.ReactNode;
 }) {
   const baseId = React.useId();
-  const handleChange = React.useCallback(
-    (next: boolean) => {
-      onOpenChange?.(next);
-    },
-    [onOpenChange],
-  );
+  // Callers pass a new function on every render. Held here, it never re-runs the open effect,
+  // which would take the focus back from the button the user is on.
+  const latestChange = React.useRef(onOpenChange);
+  React.useLayoutEffect(() => {
+    latestChange.current = onOpenChange;
+  });
+  const handleChange = React.useCallback((next: boolean) => latestChange.current?.(next), []);
   const value = React.useMemo<DialogContextValue>(
     () => ({
       open,
@@ -141,7 +145,8 @@ export interface DialogContentProps extends React.HTMLAttributes<HTMLDivElement>
   showClose?: boolean;
   showHandle?: boolean;
   closeLabel?: string;
-  /** Keep initial focus on the dialog container rather than slapping a focus ring on a button when opened. */
+  /** Keep initial focus on the dialog container rather than slapping a focus ring on a button when opened.
+      An element marked `data-initial-focus` (Cancel, in a destructive confirmation) comes first. */
   focusContainerOnOpen?: boolean;
 }
 
@@ -162,6 +167,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
     const { open, onOpenChange, titleId, descriptionId } = useDialogContext();
     const innerRef = React.useRef<HTMLDivElement | null>(null);
     const restoreFocusRef = React.useRef<HTMLElement | null>(null);
+    useCloseRequest(open, () => onOpenChange(false));
 
     const setRefs = React.useCallback(
       (node: HTMLDivElement | null) => {
@@ -180,29 +186,37 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
 
       const panel = innerRef.current;
       if (panel) {
-        if (focusContainerOnOpen) {
-          panel.focus({ preventScroll: true });
+        const chosen = panel.querySelector<HTMLElement>("[data-initial-focus]");
+        if (chosen || focusContainerOnOpen) {
+          (chosen ?? panel).focus({ preventScroll: true });
         } else {
           const first = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
           (first || panel).focus({ preventScroll: true });
         }
       }
 
+      openPanels.push(restoreFocusRef);
       const onWindowKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          onOpenChange(false);
-        }
+        if (e.key !== "Escape" || e.defaultPrevented || openPanels.at(-1) !== restoreFocusRef) return;
+        // The default action is the same request to close, made a second time.
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenChange(false);
       };
       window.addEventListener("keydown", onWindowKey);
 
       return () => {
         window.removeEventListener("keydown", onWindowKey);
+        openPanels.splice(openPanels.indexOf(restoreFocusRef), 1);
         lockBackground(false);
         const prev = restoreFocusRef.current;
         if (prev && document.contains(prev)) {
           prev.focus({ preventScroll: true });
         }
+        // What the window did can take away the button that opened it, as a deleted row does.
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body) document.getElementById("main")?.focus({ preventScroll: true });
+        });
       };
     }, [open, focusContainerOnOpen, onOpenChange]);
 
@@ -265,7 +279,7 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
           {showClose ? (
             <DialogClose
               aria-label={closeLabel}
-              className="hit-expand absolute right-3 top-3 inline-grid size-8.5 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:right-4 sm:top-4 sm:size-9"
+              className="hit-expand absolute right-3 top-3 inline-grid size-9 place-items-center rounded-lg text-muted-foreground transition-colors pointer-coarse:size-11 hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:right-4 sm:top-4"
             >
               <X className="size-4" aria-hidden="true" />
             </DialogClose>

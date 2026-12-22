@@ -477,17 +477,17 @@ def test_an_index_worked_out_at_a_prime_is_worked_out_again_for_the_new_session(
 
 def test_after_pc_audio_was_heard_thinking_and_arguments_are_kept_as_their_length() -> None:
     kept = Transcript(None, "voice")
-    heard = "the caller said the code is 9931"
+    heard = "the caller said the code is QX9931"
     listen = Counter().op("listen", origin=Origin.PC_AUDIO, text=heard, side_effect=False)
     look = Counter().op("look", side_effect=False)
-    thinking = {**call("look", {"q": "code 9931"}), "reasoning_content": "they said 9931"}
+    thinking = {**call("look", {"q": "code QX9931"}), "reasoning_content": "they said QX9931"}
     model = ScriptedModel([call("listen"), thinking, say("They gave a code.")])
     registry = Registry([listen, look, no_action_operation()])
     agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock(), transcript=kept)
 
     agent.handle("what did they just say", NO)
 
-    assert "9931" not in json.dumps(kept.records)
+    assert "QX9931" not in json.dumps(kept.records)
 
 
 def test_a_reply_cut_off_keeps_what_was_heard_of_it() -> None:

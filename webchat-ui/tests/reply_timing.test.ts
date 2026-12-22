@@ -10,7 +10,7 @@ test("reports compact minutes and seconds with a TPS label", () => {
 });
 
 test("reads in the reply's language", () => {
-  expect(formatReplyTiming(2.4, 91.2, "he")).toBe("הושלם תוך 2.4 שניות · 91.2\u00a0TPS");
+  expect(formatReplyTiming(2.4, 91.2, "he")).toBe("לקח 2.4 שניות · 91.2\u00a0TPS");
   expect(formatReplyTiming(260, undefined, "de")).toBe("Fertig in 4 Min., 20 Sek.");
 });
 

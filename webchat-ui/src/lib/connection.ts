@@ -5,6 +5,8 @@ const UNAVAILABLE_STATUSES = new Set([502, 503, 504, 521, 522, 523, 524, 530]);
 
 export const MAINTENANCE = "Jarvis is temporarily under maintenance. Please try again later.";
 
+export const OFFLINE = "You’re offline. Check your network and try again.";
+
 export class ServiceUnavailableError extends Error {}
 
 /** Whether a response means the backend or its tunnel is down, not that the request was wrong. */
@@ -20,9 +22,9 @@ function couldNotReach(error: unknown): boolean {
 /**
  * A request's failure as the person should read it. A gateway that answered 5xx is the server being
  * down: maintenance. A request the browser could not send says `whenUnreachable` (what the action
- * left undone and what to do), or maintenance when the caller has no such words.
+ * left undone and what to do). Without such words it is this device being offline, or maintenance.
  */
-export function failureText(error: unknown, fallback: string, whenUnreachable: string = MAINTENANCE): string {
+export function failureText(error: unknown, fallback: string, whenUnreachable: string = globalThis.navigator?.onLine === false ? OFFLINE : MAINTENANCE): string {
   // Fetch, and reading a streamed body, reject with a TypeError ("Load failed", "Failed to
   // fetch") when the browser cannot reach the API or the connection drops.
   if (couldNotReach(error)) return whenUnreachable;

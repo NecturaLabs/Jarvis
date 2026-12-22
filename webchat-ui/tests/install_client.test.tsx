@@ -26,10 +26,10 @@ test("never offer a missing or unsafe installer", () => {
   }
 });
 
-test("installation is a desktop sidebar view, separate from chat and mobile navigation", async () => {
+test("installation is opened from the account menu, apart from the chat and the list of pages", async () => {
   const src = (path: string) => Bun.file(new URL("../src/" + path, import.meta.url)).text();
   expect(await src("components/ChatView.tsx")).not.toContain("InstallClient");
-  expect(await src("components/MobileNav.tsx")).not.toContain("install");
-  expect(await src("components/Sidebar.tsx")).toContain("CLI &amp; ACP");
+  expect(await src("components/PageNav.tsx")).not.toContain("install");
+  expect(await src("components/Sidebar.tsx")).toContain('label: "CLI & ACP"');
   expect(await src("App.tsx")).toContain('activeView === "install"');
 });

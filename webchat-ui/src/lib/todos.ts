@@ -37,16 +37,25 @@ export function taskWords(todo: TodoItem): string {
   return todo.status === "in_progress" && todo.activeForm ? todo.activeForm : todo.content;
 }
 
+type Turn = { id?: string; role?: string; streaming?: boolean; todos?: TodoItem[] };
+
 /**
- * The todo list docked above the message box: the running reply's, while its run goes on. A
- * finished reply keeps its list in the reply instead (`replyTodos`), so it shows in one place.
+ * Names a message's list across a reload: the request it answers, or its place in its own chat. The
+ * page numbers saved messages from 0 in every chat, so the place alone would name another chat's too.
  */
-export function runTodos(messages: readonly { streaming?: boolean; todos?: TodoItem[] }[]): TodoItem[] | undefined {
-  const todos = messages.findLast((m) => m.streaming)?.todos;
-  return todos?.length ? todos : undefined;
+export function todoListKey(message: { id: string; request?: string }, chatId?: string): string {
+  return message.request ?? (message.id.startsWith("a-") ? message.id.slice(2) : `${chatId}:${message.id}`);
 }
 
-/** The todo list shown in a reply: none while it runs, since it is docked then. */
-export function replyTodos(message: { streaming?: boolean; todos?: TodoItem[] }): TodoItem[] | undefined {
-  return message.streaming ? undefined : message.todos;
+/**
+ * The message whose todo list is pinned above the message box: the newest list of the chat, so the
+ * plan is in view wherever the reader scrolled. A finished list goes once another message is sent. A
+ * list Jarvis cleared is an empty one, and no older list takes its place.
+ */
+export function pinnedTodos<T extends Turn>(messages: readonly T[]): T | undefined {
+  const at = messages.findLastIndex((m) => m.todos);
+  if (!messages[at]?.todos?.length) return undefined;
+  const { done, total } = todoProgress(messages[at].todos ?? []);
+  const answered = messages.slice(at + 1).some((m) => m.role === "user");
+  return done === total && answered ? undefined : messages[at];
 }

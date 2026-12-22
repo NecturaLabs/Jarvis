@@ -7,6 +7,7 @@ import { formatBytes } from "@/lib/api";
 import { folderEntries, type FileLayout, type FileOrder } from "@/lib/fileBrowser";
 import { useWorkspaceTime } from "@/lib/sentTime";
 import { cn } from "@/lib/utils";
+import { BidiText } from "@/components/BidiText";
 import { langFromPath, prettyLang } from "@/markdown/highlight";
 import type { WorkspaceEntry } from "@/types";
 
@@ -58,7 +59,7 @@ export function FileBrowser({ layout, onLayoutChange, folder, entries, truncated
           <Search aria-hidden="true" className="pointer-events-none absolute start-2.5 text-muted-foreground" />
           <input ref={search} type="search" value={query} onChange={e => setQuery(e.target.value)}
             aria-label="Search this folder" placeholder="Search" autoComplete="off" spellCheck={false}
-            className="jarvis-field min-h-9 w-full rounded-lg border pe-2 ps-8 text-base sm:text-sm" />
+            className="jarvis-field min-h-9 w-full rounded-lg border pe-2 ps-8 text-base sm:text-sm pointer-coarse:min-h-11" />
         </label>
         <label className="file-order relative flex items-center">
           <ArrowUpDown aria-hidden="true" className="pointer-events-none absolute start-2.5" />
@@ -104,7 +105,7 @@ export function FileBrowser({ layout, onLayoutChange, folder, entries, truncated
                 }}>
                 <span className="file-name">
                   <Icon aria-hidden="true" className={cn("shrink-0", folder ? "fill-accent-tint text-accent-text" : "text-muted-foreground")} />
-                  <span dir="auto" className="line-clamp-2 min-w-0 wrap-anywhere">{entry.name}</span>
+                  <span dir="auto" className="line-clamp-2 min-w-0 wrap-anywhere"><BidiText text={entry.name} /></span>
                 </span>
                 <span className="file-type">{count || type}</span>
                 <span className="file-date">{when ? (

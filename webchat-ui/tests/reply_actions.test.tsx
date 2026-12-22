@@ -64,15 +64,16 @@ test("speaker labels precede the bubbles and controls stay below the answer", as
   const time = output.indexOf("Done in ");
   const controls = output.indexOf('aria-label="Reply actions"');
   expect(output).not.toContain("mark.svg");
-  expect(output.match(/>Jarvis</g)).toHaveLength(1);
-  expect(output.indexOf(">Jarvis<")).toBeLessThan(output.indexOf('class="reply-bubble"'));
+  // Who speaks is told by the layout on screen, and by name to a screen reader.
+  expect(output.match(/class="sr-only" translate="no">Jarvis</g)).toHaveLength(1);
+  expect(output.indexOf(">Jarvis<")).toBeLessThan(output.indexOf('class="reply-body"'));
   const prompt = await renderRow({ id: "question", role: "user", content: "Question" });
-  expect(prompt.match(/>You</g)).toHaveLength(1);
+  expect(prompt.match(/class="sr-only">You</g)).toHaveLength(1);
   expect(prompt.indexOf(">You<")).toBeLessThan(prompt.indexOf("user-bubble"));
   const { ReplyContent } = await import("../src/components/ReplyContent");
   const preview = renderToStaticMarkup(<ReplyContent content="File preview" />);
   expect(preview).toContain("File preview");
-  expect(preview).not.toContain("reply-bubble");
+  expect(preview).not.toContain("reply-body");
   expect(answer).toBeLessThan(controls);
   expect(controls).toBeLessThan(time);
   expect(output).toContain("Done in 2.4s · 91.2\u00a0TPS");
@@ -89,6 +90,12 @@ test("a stopped reply is marked Stopped in its footer, after its controls", asyn
   const stopped = await renderRow({ id: "r", role: "assistant", turn: 0, content: "Half an answer", stopped: true });
   expect(stopped).toContain("Stopped");
   expect(stopped.indexOf('aria-label="Reply actions"')).toBeLessThan(stopped.indexOf("Stopped"));
+  // It reads as a fact about the reply, beside its time, and not as another button.
+  expect(stopped).toMatch(/class="reply-metrics [^"]*">(?:(?!<\/div>).)*<span lang="en" dir="ltr">Stopped<\/span>/);
+  // On a narrow phone the figures after it may be cut, and it may not.
+  const figures = await renderRow({ id: "r", role: "assistant", turn: 0, sent: Date.now(), content: "נעצרתי כאן", stopped: true, timings: { reply_s: 2, tps: 60 } });
+  expect(figures.indexOf("נעצר</span>")).toBeGreaterThan(figures.indexOf("<time"));
+  expect(figures.indexOf("נעצר</span>")).toBeLessThan(figures.indexOf("TPS"));
   // Stopped after steps only: no words to copy, the mark is still there.
   const quiet = await renderRow({ id: "r", role: "assistant", turn: 0, content: "", stopped: true });
   expect(quiet).toContain("Stopped");
@@ -127,7 +134,7 @@ test("the thinking and timing lines read in the reply's language, the request's 
   });
   expect(hebrew).toContain("חשב במשך 1.2 שניות");
   expect(hebrew).toContain('lang="he"');
-  expect(hebrew).toContain("הושלם תוך 2.4 שניות");
+  expect(hebrew).toContain("לקח 2.4 שניות");
   const thinking = await renderRow({ id: "r2", role: "assistant", turn: 1, content: "", streaming: true }, "מה השעה עכשיו?");
   expect(thinking).toContain("חושב…");
   expect(await renderRow({ id: "r3", role: "assistant", turn: 2, content: "", streaming: true }, "What time is it?"))
@@ -176,13 +183,13 @@ test("a completed reply shows its own clock and measured rate, even without dura
   expect(await renderRow({ ...reply, sent: undefined })).not.toContain("<time");
 });
 
-test("only the answer belongs in the reply bubble, with controls outside and no thought expander", async () => {
+test("only the answer belongs in the reply's body, with controls outside and no thought expander", async () => {
   const message: ChatMessage = {
     id: "answer", role: "assistant", turn: 0, sent: Date.now(), content: "Dates use UTC.",
     steps: [{ step_id: 1, action: "thought", label: "Thinking", status: "done", text: "Check dates.", seconds: 1.2 }],
   };
   const html = await renderRow(message);
-  const bubble = html.indexOf('class="reply-bubble"');
+  const bubble = html.indexOf('class="reply-body"');
   expect(bubble).toBeGreaterThan(0);
   expect(html).not.toContain("Check dates.");
   expect(html).not.toContain("step-log");
@@ -200,7 +207,7 @@ test("only the answer belongs in the reply bubble, with controls outside and no 
   expect(await renderRow({...message, steps: [{...message.steps![0], seconds: 0}]})).not.toContain("Thought");
   expect(html.indexOf("Dates use UTC.")).toBeGreaterThan(bubble);
   expect(html.indexOf('aria-label="Reply actions"')).toBeGreaterThan(html.indexOf("Dates use UTC."));
-  expect(await renderRow({ ...message, streaming: true, content: "" })).not.toContain("reply-bubble");
+  expect(await renderRow({ ...message, streaming: true, content: "" })).not.toContain("reply-body");
 });
 
 test("only today's replies show thinking time, with a clock and no Today prefix", async () => {

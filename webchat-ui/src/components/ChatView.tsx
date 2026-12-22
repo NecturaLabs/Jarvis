@@ -14,9 +14,11 @@ import {
 import { EffortPicker, DraftEffort } from "@/components/EffortPicker";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
 import { NoticeLine } from "@/components/NoticeLine";
+import { LimitNotice } from "@/components/UsageView";
+import { LoadError } from "@/components/ui/load-error";
 import { composerSend } from "@/lib/noticeWords";
 import { TodoList } from "@/components/TodoList";
-import { replyTodos, runTodos } from "@/lib/todos";
+import { pinnedTodos, todoListKey } from "@/lib/todos";
 import { OtherRunNotice } from "@/components/OtherRunNotice";
 import { ReplyActions, useReplyCopy } from "@/components/ReplyActions";
 import { HostedResult } from "@/components/SitesView";
@@ -30,7 +32,8 @@ import {
   MAX_MESSAGE_LEN,
   numberFormat,
 } from "@/lib/api";
-import { detectReplyLanguage, languageDir } from "@/lib/replyLanguage";
+import { detectReplyLanguage, languageDir, replyLabels } from "@/lib/replyLanguage";
+import { BidiText } from "@/components/BidiText";
 import { composerLayout, keepsComposerFocus, wrapsInline } from "@/lib/composerFocus";
 import { ContextDisclosure } from "./StatusDetails";
 import { formatReplyTiming, replyRate, thoughtTiming } from "@/lib/replyTiming";
@@ -72,6 +75,9 @@ interface ChatViewProps {
   onLoadSteps?: (request: string) => Promise<void>;
   chatLoading: boolean;
   refreshingChat: boolean;
+  /** Why the open chat could not be loaded. What was shown of it before stays, and nothing can be sent. */
+  loadError?: string;
+  onRetryLoad: () => void;
   chatViewKey: number;
   busy: boolean;
   inputValue: string;
@@ -101,6 +107,7 @@ interface ChatViewProps {
   queue: QueueView;
   effort: EffortLevel;
   onOpenMobileOptions: () => void;
+  onOpenLimits: () => void;
   onEffortChange: (level: EffortLevel) => void;
   reduceMotion: boolean;
   onInputChange: (val: string) => void;
@@ -238,6 +245,7 @@ export const MessageRow = React.memo(function MessageRow({
   settings,
   answer,
   blocked,
+  pinned = false,
   asked = "",
   live,
 }: {
@@ -256,12 +264,14 @@ export const MessageRow = React.memo(function MessageRow({
   onExpandVisual: (payload: ExpandedVisualPayload) => void;
   /** The request a reply answers: its language stands in until the reply has words of its own. */
   asked?: string;
+  /** Its todo list is pinned above the message box, so the reply does not repeat it. */
+  pinned?: boolean;
   onAnswer?: (text: string) => void;
   settings?: SettingControls;
   /** The message sent after this reply: its picker or setting card is settled by then. */
   answer?: string;
-  /** Why the newest reply's card cannot be used right now. */
-  blocked?: "busy" | "draft";
+  /** The newest reply's card waits: Jarvis works, or the chat did not load again. */
+  blocked?: boolean;
   /** What this reply's run waits for, while it runs. */
   live?: LiveRun;
 }) {
@@ -311,7 +321,7 @@ export const MessageRow = React.memo(function MessageRow({
   if (msg.role === "user") {
     return (
       <li className="flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
-        <span className="speaker-label self-end">You</span>
+        <span className="sr-only">You</span>
         <div className="min-w-0 user-bubble text-[0.96rem] leading-relaxed">
           {msg.thumbs?.length ? (
             <div className="mb-2 flex flex-wrap gap-2">
@@ -344,24 +354,24 @@ export const MessageRow = React.memo(function MessageRow({
           ) : null}
           {msg.content ? (
             <p dir="auto" className="m-0 whitespace-pre-wrap break-words">
-              {msg.content}
+              <BidiText text={msg.content} />
             </p>
           ) : null}
           {msg.steers?.filter((steer) => steer.taken).map((steer, i) => (
             <p key={i} dir="auto" className="m-0 mt-2 whitespace-pre-wrap break-words">
-              {steer.text}
+              <BidiText text={steer.text} />
             </p>
           ))}
         </div>
         {copyText || msg.sent ? (
-          <div className="message-footer mt-1 flex items-center justify-end gap-1">
+          <div className="message-footer flex items-center justify-end gap-2">
             {msg.sent ? <SentTime at={msg.sent} /> : null}
             {copyText ? (
               <ReplyActions label="Message actions" copyLabel="Copy message" copied={copied} onCopy={copy} />
             ) : null}
           </div>
         ) : null}
-        {copyText ? <span className="sr-only" role="status">{notice}</span> : null}
+        {copyText ? <span className={notice && !copied ? "copy-failed" : "sr-only"} role="status">{notice}</span> : null}
       </li>
     );
   }
@@ -375,6 +385,8 @@ export const MessageRow = React.memo(function MessageRow({
   const timing = finished ? formatReplyTiming(msg.timings?.reply_s, msg.timings?.tps, lang) : "";
   const thought = completed && new Date(completed).toDateString() === today ? thoughtTiming(msg.steps, lang) : "";
   const stopped = finished && msg.stopped === true;
+  // What it made is kept, and nothing more is coming. Before the figures, which a narrow phone may cut.
+  const stoppedMark = stopped ? <span lang={lang} dir={languageDir(lang)}>{replyLabels(lang).stopped}</span> : null;
   const settingItems = finished && !stopped ? readSettings(msg.content) : [];
   const questions = finished && !stopped ? questionsFor(msg.content) : [];
   const actions = finished && msg.content.trim() ? {
@@ -403,14 +415,14 @@ export const MessageRow = React.memo(function MessageRow({
         responseMode={responseMode}
         reduceMotion={reduceMotion}
         steps={msg.steps}
-        todos={replyTodos(msg)}
+        todos={pinned ? undefined : msg.todos}
         activityDocked={Boolean(live)}
         lang={lang}
         onExpandVisual={onExpandVisual}
       />
 
       {settingItems.length > 0 && (settings && answer === undefined
-        ? <SettingRequest requests={settingItems} controls={settings} busy={blocked === "busy"} />
+        ? <SettingRequest requests={settingItems} controls={settings} busy={blocked} />
         : <SettledSettings requests={settingItems} />)}
       {questions.length > 0 && <Clarification questions={questions} send={onAnswer} reply={answer} blocked={blocked} />}
       {site && <HostedResult receipt={site} />}
@@ -420,42 +432,37 @@ export const MessageRow = React.memo(function MessageRow({
 
       {/* The buttons start the line, under the reply's first letter; the timing follows them. */}
       {actions || completed || timing || thought || stopped ? (
-        <div className="reply-footer mt-2 flex min-h-9 items-center gap-x-2 whitespace-nowrap">
+        <div className="reply-footer flex min-h-8 items-center gap-2 whitespace-nowrap">
           {actions ? <ReplyActions label="Reply actions" {...actions} /> : null}
-          {completed || timing || thought ? (
+          {completed || timing || thought || stopped ? (
             <span className="reply-metrics inline-flex min-w-0 items-center overflow-x-auto text-xs tabular-nums text-muted-foreground">
               {completed ? (
                 <>
                   <SentTime at={completed} duration={formatReplyTiming(msg.timings?.reply_s, undefined, lang)} />
+                  {stoppedMark}
                   {rate && <span dir="ltr">{rate}</span>}
                 </>
-              ) : timing ? <span lang={lang} dir={languageDir(lang)}>{timing}</span> : null}
+              ) : <>{stoppedMark}{timing && <span lang={lang} dir={languageDir(lang)}>{timing}</span>}</>}
               {thought && <span lang={lang} dir={languageDir(lang)}>{thought}</span>}
             </span>
           ) : null}
-          {stopped ? <StoppedMark /> : null}
         </div>
       ) : null}
-      {actions ? <span className="sr-only" role="status">{notice}</span> : null}
+      {actions ? <span className={notice && !copied ? "copy-failed" : "sr-only"} role="status">{notice}</span> : null}
     </li>
   );
 });
 
-/** Marks a reply that was stopped before it finished: what it made is kept, nothing more is coming. */
-export function StoppedMark() {
+function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <p className="m-0 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-      <Square className="size-2.5 fill-current" aria-hidden="true" />
-      <span>Stopped</span>
-    </p>
+    <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-xs">{children}</kbd>
   );
 }
 
-function Kbd({ children }: { children: React.ReactNode }) {
-  return (
-    <kbd className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem]">{children}</kbd>
-  );
-}
+const TIGHT = "(max-width: 767px), (max-height: 500px) and (max-width: 1023px)";
+
+/** Where each chat was left when it was not at its end, so opening it again goes back there. */
+const readingPlaces = new Map<string, { fromEnd: number; count: number }>();
 
 export function ChatView({
   home,
@@ -464,6 +471,8 @@ export function ChatView({
   messages,
   chatLoading,
   refreshingChat,
+  loadError,
+  onRetryLoad,
   chatViewKey,
   busy,
   inputValue,
@@ -488,6 +497,7 @@ export function ChatView({
   effort,
   onEffortChange,
   onOpenMobileOptions,
+  onOpenLimits,
   reduceMotion,
   onInputChange,
   onSubmit,
@@ -531,9 +541,17 @@ export function ChatView({
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const send = composerSend(otherRun ? otherRun.title : undefined);
   const modKey = React.useMemo(
-    () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘" : "Ctrl"),
+    () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "Cmd" : "Ctrl"),
     [],
   );
+  // Where the row under the box would cost messages their room, Chat options in the bar holds it.
+  const [tight, setTight] = React.useState(() => typeof window !== "undefined" && window.matchMedia(TIGHT).matches);
+  React.useEffect(() => {
+    const query = window.matchMedia(TIGHT);
+    const onChange = (e: MediaQueryListEvent) => setTight(e.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
   const [isMobileLayout, setIsMobileLayout] = React.useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches,
   );
@@ -587,7 +605,7 @@ export function ChatView({
     return () => window.removeEventListener("keydown", onEsc);
   }, [busy]);
 
-  const isEmpty = !chatLoading && messages.length === 0;
+  const isEmpty = !chatLoading && !loadError && messages.length === 0;
   const isStreaming = messages.some((m) => m.streaming);
   const canMic = Boolean(
     profile.speech && typeof navigator.mediaDevices?.getUserMedia === "function" && "AudioWorkletNode" in window,
@@ -704,7 +722,15 @@ export function ChatView({
       else window.clearTimeout(id);
     };
   }, [start, chatViewKey, visibleCount, messages.length]);
+  // The button that asked again goes with the error it was in: writing is what comes next.
+  const failedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (failedRef.current && !loadError && !isMobileLayout && document.activeElement === document.body) inputRef.current?.focus();
+    failedRef.current = Boolean(loadError);
+  }, [loadError, isMobileLayout, inputRef]);
   const [canJumpBack, setCanJumpBack] = React.useState(false);
+  const placedRef = React.useRef<number | null>(null);
+  const placedCountRef = React.useRef<number | null>(null);
   const hasMessages = !chatLoading && messages.length > 0;
   const latest = messages.at(-1);
   const streamId = latest?.streaming ? latest.id : undefined;
@@ -725,6 +751,9 @@ export function ChatView({
     const el = scrollRef.current;
     if (!el || !hasMessages) return;
     followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 64;
+    // A reply still being written grows below the place, so the place would not be there afterwards.
+    if (chatId && (followRef.current || streamId)) readingPlaces.delete(chatId);
+    else if (chatId) readingPlaces.set(chatId, { fromEnd: el.scrollHeight - el.scrollTop, count: messages.length });
     setShowJump(!followRef.current);
   };
 
@@ -735,8 +764,29 @@ export function ChatView({
     }
     lastViewRef.current = chatViewKey;
     lastStreamRef.current = streamId;
+    const el = scrollRef.current;
+    if (el && hasMessages && placedRef.current !== chatViewKey) {
+      placedCountRef.current = null;
+      const place = chatId && !streamId ? readingPlaces.get(chatId) : undefined;
+      if (place?.count === messages.length) {
+        // The place can be among turns not drawn yet: draw them all, then come back here.
+        if (start && el.scrollHeight < place.fromEnd) {
+          setHistoryWindow({ key: chatViewKey, count: messages.length });
+          return;
+        }
+        followRef.current = false;
+        el.scrollTop = el.scrollHeight - place.fromEnd;
+        placedCountRef.current = place.count;
+      }
+      placedRef.current = chatViewKey;
+    }
+    // The place came from the copy kept in this page. A newer copy with more messages opens at its end.
+    if (placedCountRef.current !== null && !refreshingChat) {
+      if (messages.length > placedCountRef.current) followRef.current = true;
+      placedCountRef.current = null;
+    }
     syncScroll();
-  }, [chatViewKey, messages, streamId, syncScroll]);
+  }, [chatViewKey, chatId, hasMessages, start, messages, streamId, refreshingChat, syncScroll]);
 
   React.useLayoutEffect(() => {
     const viewport = scrollRef.current;
@@ -892,7 +942,7 @@ export function ChatView({
   }, [inputRef, inputValue, layout, isMobileLayout, busy, profile.vision, recording, handsFree, canMic, profile.hands_free, draftEmpty]);
 
   // The running reply's todo list sits above the message box until its run ends.
-  const docked = runTodos(messages);
+  const pinned = pinnedTodos(messages);
   const reply = messages.find((msg) => msg.streaming);
   const calls = reply?.steps?.filter((row) => row.action !== "thought" && row.action !== "note") ?? [];
   const running = calls.findLast((row) => row.status === "running");
@@ -911,18 +961,21 @@ export function ChatView({
         }
       }}
       className={cn(
-        "chat-dock mx-auto w-full max-w-[48rem]",
-        isCenteredEmpty ? "pt-1" : "px-3 pt-1.5 pb-2 md:px-6 md:pb-3.5",
+        "chat-dock mx-auto w-full max-w-[49.5rem]",
+        isCenteredEmpty ? "pt-1" : "px-3.5 pt-1.5 pb-2 md:px-7 md:pb-3.5",
       )}
     >
-      {errorText ? (
+      {loadError && hasMessages ? (
+        <LoadError text={loadError} retrying={refreshingChat} onRetry={onRetryLoad} className="mb-2" />
+      ) : errorText ? (
         <p role="alert" className="mb-2 px-1 text-sm text-error-text break-words">
           {errorText}
         </p>
       ) : null}
 
       {/* Always on the page, so a screen reader hears the line when it appears. */}
-      <NoticeLine notice={notice} hidden={Boolean(errorText)} onHold={onNoticeHold} />
+      <NoticeLine notice={notice} hidden={Boolean(errorText || loadError)} onHold={onNoticeHold} />
+      <LimitNotice onOpen={onOpenLimits} />
       <VoiceLine voice={voice} phrases={wakePhrases} onCancel={onCancelRequest} />
 
       <div className="relative">
@@ -979,10 +1032,9 @@ export function ChatView({
           />
         ) : null}
 
-        {docked ? <TodoList todos={docked} live docked /> : null}
-        <div className="max-md:flex max-md:flex-wrap max-md:items-center max-md:justify-between">
+        <div inert={Boolean(loadError) || undefined} className={cn("max-md:flex max-md:flex-wrap max-md:items-center max-md:justify-between", loadError && "opacity-50")}>
           {activity && (
-            <RunStatus live={activity} calls={calls.length} hasGroup={calls.some((step, i) => step.action === "read" && step.status === "done" && calls[i - 1]?.action === "read" && calls[i - 1]?.status === "done")}
+            <RunStatus live={activity} calls={calls.length}
               stepRunning={Boolean(running)}
               phase={running?.label || (reply?.content ? "Replying…" : undefined)}
               lang={detectReplyLanguage(liveRequest?.content ?? "")} reduceMotion={reduceMotion} />
@@ -1007,8 +1059,11 @@ export function ChatView({
           />
         </div>
 
+        {pinned?.todos ? <TodoList key={todoListKey(pinned, chatId)} id={todoListKey(pinned, chatId)} todos={pinned.todos} live={pinned.streaming} docked /> : null}
+
         <form
-          inert={refreshingChat || undefined}
+          inert={refreshingChat || Boolean(loadError) || undefined}
+          className={loadError ? "opacity-50" : undefined}
           onSubmit={(e) => {
             e.preventDefault();
             submitEnter(false);
@@ -1139,8 +1194,8 @@ export function ChatView({
                   <button
                     type="button"
                     aria-pressed={handsFree}
-                    title={handsFree ? "Stop voice" : "Start voice"}
-                    aria-label={handsFree ? "Stop voice" : "Start voice"}
+                    title={handsFree ? "Stop hands-free listening" : "Start hands-free listening"}
+                    aria-label={handsFree ? "Stop hands-free listening" : "Start hands-free listening"}
                     onClick={onToggleHandsFree}
                     className={cn(
                       "hit-expand inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96]",
@@ -1153,7 +1208,7 @@ export function ChatView({
                   </button>
                 ) : null}
                 <ComposerAction busy={busy} empty={draftEmpty}
-                  label={busy ? `Send message (${sendMode})` : send.aria}
+                  label={busy ? (compact ? "Queue message" : "Interrupt and send") : send.aria}
                   onStop={onStop} onSend={() => submitEnter(false)} />
               </div>
             </div>
@@ -1182,7 +1237,7 @@ export function ChatView({
           )}
         </div>
 
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1 md:min-h-9.5">
+        <div className={cn("ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2.5 gap-y-1", !tight && "md:min-h-9.5")}>
           {inputValue.length >= 8000 ? (
             <span
               className={cn(
@@ -1196,11 +1251,11 @@ export function ChatView({
 
           <ComposerStatus text={statusText} />
 
-          {!isMobileLayout && (
+          {!tight && (
             <EffortPicker effort={effort} onChange={onEffortChange} onOpenChange={setEffortOpen} />
           )}
-          {hasMessages && contextState?.window ? (
-            <div className="hidden shrink-0 md:block">
+          {!tight && !loadError && hasMessages && contextState?.window ? (
+            <div className="shrink-0">
               <ContextDisclosure state={contextState} busy={busy} onNewChat={onNewChat}
                 compacting={Boolean(manualCompactAt || liveRun?.compacting)}
                 onCompact={() => onRunSlashCommand("/compact", busy)} />
@@ -1212,19 +1267,19 @@ export function ChatView({
   );
 
   const homePanels = isEmpty ? (
-    <HomePanels {...home} sandbox={Boolean(profile.sandbox)} local={Boolean(profile.local)} />
+    <HomePanels {...home} />
   ) : null;
   if (isEmpty && isMobileLayout) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-          <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] flex-col justify-center gap-5 px-3.5 py-4">
-            <HomeGreeting name={profile.name} />
+          <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[36rem] shrink-0 flex-col px-3.5 pt-4 pb-1">
+            <div className="my-auto grid justify-items-center"><HomeGreeting name={profile.name} /></div>
             {homePanels}
           </div>
         </div>
 
-        <footer className="border-t border-border/60 bg-surface pt-1">{composerSection}</footer>
+        <footer className="bg-surface pt-1">{composerSection}</footer>
       </div>
     );
   }
@@ -1234,7 +1289,7 @@ export function ChatView({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
         {/* The heading is anchored from the top, not centred with what is under it: the notice and the
             queue that appear above the box grow downwards and never move it. */}
-        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-start gap-4 px-3 pb-6 pt-[clamp(1.5rem,13dvh,12rem)] md:px-6 md:pb-[10dvh]">
+        <div className="empty-chat-stage mx-auto flex min-h-full w-full max-w-[48rem] flex-col items-center justify-start gap-6 px-3 pb-6 pt-[clamp(1.5rem,24dvh,18rem)] md:px-6 md:pb-[10dvh]">
           <HomeGreeting name={profile.name} />
           {composerSection}
           {homePanels}
@@ -1256,22 +1311,25 @@ export function ChatView({
         >
           {chatLoading ? (
             <ChatThreadSkeleton />
+          ) : loadError && !hasMessages ? (
+            <LoadError text={loadError} retrying={refreshingChat} onRetry={onRetryLoad} className="mx-auto w-full max-w-[46rem]" />
           ) : (
             <ol
               ref={messageListRef}
               aria-label="Messages"
-              className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-3.5 p-0 pb-3 md:pt-2"
+              className="mx-auto grid w-full max-w-[46rem] list-none grid-cols-[minmax(0,1fr)] gap-5 p-0 pb-3 md:pt-2"
             >
               {messages.slice(start).map((msg, i) => (
                 <MessageRow
                   key={msg.id}
                   msg={msg}
+                  pinned={msg === pinned}
                   today={today}
                   // Only the newest reply gets the live controls, so the other rows stay memoized.
                   settings={start + i === newestReply ? settings : undefined}
                   onAnswer={start + i === newestReply ? onAnswer : undefined}
                   answer={msg.role === "assistant" ? answeredBy[start + i] : undefined}
-                  blocked={start + i !== newestReply ? undefined : busy ? "busy" : draftEmpty ? undefined : "draft"}
+                  blocked={start + i === newestReply && (busy || Boolean(loadError))}
                   asked={msg.role === "assistant" ? askedBefore[start + i] : undefined}
                   live={msg.streaming ? (liveRun ?? undefined) : undefined}
                   assistantName={assistantName}
@@ -1292,7 +1350,7 @@ export function ChatView({
         </div>
 
         {!showJump && canJumpBack && latest?.role === "assistant" && !isStreaming ? (
-          <button type="button" className="self-center mb-2 min-h-9 shrink-0 rounded-full border border-border bg-elevated px-3 text-xs whitespace-nowrap text-foreground shadow-float"
+          <button type="button" className="jump-to-start self-center mb-2 min-h-9 pointer-coarse:min-h-11 shrink-0 rounded-full border border-border bg-elevated px-3 text-xs whitespace-nowrap text-foreground shadow-float"
             onClick={() => {
               const question = messageListRef.current?.lastElementChild?.previousElementSibling;
               followRef.current = false;

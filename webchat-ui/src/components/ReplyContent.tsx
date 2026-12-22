@@ -51,7 +51,9 @@ import {
   type InlineNode,
   type ListNode,
 } from "@/markdown/parse";
+import { copyLabel, useCopy } from "@/lib/useCopy";
 import { cn, detectTextDir } from "@/lib/utils";
+import { BidiPiece, isRtl, joinPlain, readBidi, type BidiPart, type Flow } from "@/components/BidiText";
 import type {
   ExpandedVisualPayload,
   ResponseMode,
@@ -64,10 +66,25 @@ const ReplyDirContext = React.createContext<"ltr" | "rtl">("ltr");
 
 /* --- Inline renderer (supports subtle word-reveal animation while streaming) --------- */
 
-function AnimatedText({ text, animate }: { text: string; animate: boolean }) {
-  if (!animate) return <>{text}</>;
+function AnimatedText({ text, animate, flow }: { text: string; animate: boolean; flow?: Flow }) {
+  const rtl = React.useContext(ReplyDirContext) === "rtl" || isRtl(text);
+  if (!animate) return rtl ? <BidiPieces parts={joinPlain(readBidi(text, { flow }).parts)} /> : <>{text}</>;
   const parts = text.split(/(\s+)/);
   const cutoff = Math.max(0, parts.length - 8);
+  if (rtl) {
+    // One element a word, with the keys used below: a word that was shown never fades in again.
+    const pieces = readBidi(text, { flow, growing: true }).parts;
+    return (
+      <>
+        <BidiPieces parts={joinPlain(pieces.filter((piece) => piece.at < cutoff))} />
+        {[...new Set(pieces.map((piece) => piece.at))].filter((at) => at >= cutoff).map((at) => {
+          const word = <BidiPieces parts={pieces.filter((piece) => piece.at === at)} />;
+          return at % 2 ? <React.Fragment key={at}>{word}</React.Fragment>
+            : <span key={at} className="animate-word-reveal inline">{word}</span>;
+        })}
+      </>
+    );
+  }
   return (
     <>
       {cutoff > 0 ? parts.slice(0, cutoff).join("") : null}
@@ -84,13 +101,36 @@ function AnimatedText({ text, animate }: { text: string; animate: boolean }) {
   );
 }
 
+/** The direction `nodes` end in: code and links stand on their own, and a line break starts afresh. */
+function flowAfter(nodes: InlineNode[], flow?: Flow): Flow | undefined {
+  return nodes.reduce((now, node) => node.type === "text" ? readBidi(node.value, { flow: now }).flow
+    : node.type === "br" ? undefined
+      : "children" in node && node.type !== "link" ? flowAfter(node.children, now) : now, flow);
+}
+
+function BidiPieces({ parts }: { parts: BidiPart[] }) {
+  return parts.map((part, i) => <React.Fragment key={i}><BidiPiece part={part} /></React.Fragment>);
+}
+
 function InlineNodes({
   nodes,
   animateTail = false,
+  flow,
 }: {
   nodes: InlineNode[];
   animateTail?: boolean;
+  /** The direction the text before these nodes ended in. */
+  flow?: Flow;
 }) {
+  const rtl = React.useContext(ReplyDirContext) === "rtl";
+  const flows = React.useMemo(() => {
+    let now = flow;
+    return nodes.map((node) => {
+      const before = now;
+      if (rtl) now = flowAfter([node], now);
+      return before;
+    });
+  }, [nodes, flow, rtl]);
   return (
     <>
       {nodes.map((node, idx) => {
@@ -99,7 +139,7 @@ function InlineNodes({
           case "text":
             return (
               <React.Fragment key={idx}>
-                <AnimatedText text={node.value} animate={isLast} />
+                <AnimatedText text={node.value} animate={isLast} flow={flows[idx]} />
               </React.Fragment>
             );
           case "br":
@@ -150,19 +190,19 @@ function InlineNodes({
           case "strong":
             return (
               <strong key={idx} className="font-semibold text-foreground">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </strong>
             );
           case "em":
             return (
               <em key={idx} className="italic">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </em>
             );
           case "del":
             return (
               <del key={idx} className="text-muted-foreground line-through">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </del>
             );
           case "sup":
@@ -170,18 +210,18 @@ function InlineNodes({
             return React.createElement(
               node.type,
               { key: idx, className: "text-[0.75em] leading-none" },
-              <InlineNodes nodes={node.children} animateTail={isLast} />,
+              <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />,
             );
           case "mark":
             return (
               <mark key={idx} className="rounded-[3px] bg-warn-tint px-0.5 text-foreground">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </mark>
             );
           case "ins":
             return (
               <ins key={idx} className="underline decoration-border-strong underline-offset-[3px]">
-                <InlineNodes nodes={node.children} animateTail={isLast} />
+                <InlineNodes nodes={node.children} animateTail={isLast} flow={flows[idx]} />
               </ins>
             );
           case "footnoteRef":
@@ -257,46 +297,36 @@ const DisplayMathCard = React.memo(function DisplayMathCard({
   latex: string;
   enterCls?: string;
 }) {
-  const [copied, setCopied] = React.useState(false);
+  const { state: copyState, copied, copy } = useCopy();
 
-  const handleCopy = async () => {
-    if (!navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(latex);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
-    }
-  };
+  const handleCopy = () => copy(latex);
 
   return (
     <div
       className={cn(
-        "group relative overflow-hidden rounded-xl border border-border bg-subtle",
+        "group relative overflow-hidden rounded-xl border border-border-strong bg-code-bg sm:flex sm:items-start",
         enterCls,
       )}
     >
       <div
         dir="ltr"
         translate="no"
-        className="overflow-x-auto overscroll-x-contain px-4 pt-11 pb-4 text-center text-foreground sm:px-5 sm:pt-4"
+        className="overflow-x-auto overscroll-x-contain px-4 pt-12 pb-4 text-center text-[1.0625em] text-foreground sm:min-w-0 sm:flex-1 sm:ps-5 sm:pe-2 sm:pt-4"
       >
         <MathExpression latex={latex} display />
       </div>
       <button
         type="button"
         onClick={handleCopy}
-        title="Copy LaTeX"
-        aria-label="Copy LaTeX formula"
-        className="hit-expand-sm absolute right-2 top-2 inline-flex min-h-7 items-center gap-1 rounded-md border border-border bg-surface/90 px-2 text-[0.72rem] font-medium text-muted-foreground opacity-85 transition-opacity hover:border-border-strong hover:bg-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+        aria-label="Copy formula"
+        className="hit-expand-sm absolute right-2 top-2 inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-strong bg-elevated px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-active sm:static sm:m-2.5 sm:ms-0"
       >
         {copied ? (
           <Check className="size-3 text-ok" aria-hidden="true" />
         ) : (
           <Copy className="size-3" aria-hidden="true" />
         )}
-        <span>{copied ? "Copied" : "LaTeX"}</span>
+        <span>{copyLabel(copyState)}</span>
       </button>
     </div>
   );
@@ -329,7 +359,7 @@ export const CodeCard = React.memo(function CodeCard({
   streaming?: boolean;
 }) {
   const [wrapped, setWrapped] = React.useState(false);
-  const [copied, setCopied] = React.useState(false);
+  const { state: copyState, copied, copy } = useCopy();
   const isDiagram = React.useMemo(() => isDiagramCodeBlock(lang, code), [lang, code]);
   const lines = React.useMemo<HighlightToken[][]>(
     () => (isDiagram ? code.split("\n").map((text) => [{ text }]) : highlightLines(code, lang)),
@@ -343,16 +373,7 @@ export const CodeCard = React.memo(function CodeCard({
   const metaLabel = extractMetaLabel(meta);
   const langLabel = isDiagram && !lang ? "Diagram" : prettyLang(lang);
 
-  const handleCopy = React.useCallback(async () => {
-    if (!navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
-    }
-  }, [code]);
+  const handleCopy = () => copy(code);
 
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-code-bg [overflow-wrap:normal]">
@@ -365,13 +386,13 @@ export const CodeCard = React.memo(function CodeCard({
             <span
               translate="no"
               title={metaLabel}
-              className="min-w-0 truncate rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[0.7rem] text-muted-foreground"
+              className="min-w-0 truncate rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
             >
               {metaLabel}
             </span>
           ) : null}
           {!isDiagram && lines.length >= 5 ? (
-            <span className="hidden shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:inline">
+            <span dir="ltr" className="hidden shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:inline">
               {lines.length} lines
             </span>
           ) : null}
@@ -405,16 +426,18 @@ export const CodeCard = React.memo(function CodeCard({
             ) : (
               <Copy className="size-3.5 shrink-0" aria-hidden="true" />
             )}
-            <span>{copied ? "Copied" : "Copy"}</span>
+            <span>{copyLabel(copyState)}</span>
           </button>
         </div>
       </div>
 
       <pre
         dir="ltr"
+        // Long lines scroll sideways, and the arrow keys need a stop to do it from.
+        tabIndex={!wrapped && code.split("\n").some((line) => line.length > 40) ? 0 : undefined}
         className={cn(
           "m-0 overflow-x-auto overscroll-x-contain px-4 py-3.5 font-mono text-[0.83rem] [tab-size:4]",
-          isDiagram ? "leading-[1.32] whitespace-pre" : "leading-[1.6]",
+          isDiagram ? "text-diagram leading-[1.32] whitespace-pre" : "leading-[1.6]",
           !isDiagram && (wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre"),
           collapsed && isLong ? "max-h-80 overflow-y-hidden code-fade-mask" : "",
         )}
@@ -453,7 +476,7 @@ export const CodeCard = React.memo(function CodeCard({
           {collapsed ? (
             <>
               <ChevronDown className="size-3.5" aria-hidden="true" />
-              <span>Show all {lines.length} lines</span>
+              <span dir="ltr">Show all {lines.length} lines</span>
             </>
           ) : (
             <>
@@ -489,13 +512,12 @@ const LyricsCard = React.memo(function LyricsCard({
   meta?: string;
   text: string;
 }) {
-  const [copied, setCopied] = React.useState(false);
+  const { state: copyState, copied, copy } = useCopy();
   const stanzas = React.useMemo(() => parseLyrics(text), [text]);
   const dir = React.useMemo(() => detectTextDir(text.replace(/\[[^\]\n]*\]|[*_>#]/g, " ")), [text]);
   const heading = lyricsTitle(meta) || (kind === "poem" ? "Poem" : "Lyrics");
 
-  const handleCopy = React.useCallback(async () => {
-    if (!navigator.clipboard?.writeText) return;
+  const handleCopy = () => {
     const sheet = stanzas
       .map((stanza) =>
         [stanza.label ? `[${stanza.label}]` : "", ...stanza.lines.map((line) => inlinePlainText(parseInlines(line)))]
@@ -503,14 +525,8 @@ const LyricsCard = React.memo(function LyricsCard({
           .join("\n"),
       )
       .join("\n\n");
-    try {
-      await navigator.clipboard.writeText(sheet);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
-    }
-  }, [stanzas]);
+    void copy(sheet);
+  };
 
   return (
     <figure dir={dir} className="m-0 min-w-0 overflow-hidden rounded-xl border border-border bg-surface">
@@ -532,7 +548,7 @@ const LyricsCard = React.memo(function LyricsCard({
           ) : (
             <Copy className="size-3.5 shrink-0" aria-hidden="true" />
           )}
-          <span>{copied ? "Copied" : "Copy"}</span>
+          <span>{copyLabel(copyState)}</span>
         </button>
       </figcaption>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-5 py-4 text-start">
@@ -540,10 +556,10 @@ const LyricsCard = React.memo(function LyricsCard({
           <section
             key={idx}
             aria-label={stanza.label || undefined}
-            className={cn("grid gap-1", stanza.chorus && "border-s-2 border-accent-border ps-3.5")}
+            className={cn("grid gap-1", stanza.chorus && "border-s border-border-strong ps-3.5")}
           >
             {stanza.label ? (
-              <p dir="auto" className="m-0 text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+              <p dir="auto" className="m-0 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
                 {stanza.label}
               </p>
             ) : null}
@@ -748,7 +764,7 @@ const DataTableCard = React.memo(function DataTableCard({
   const [sortCol, setSortCol] = React.useState<number>(-1);
   const [sortDir, setSortDir] = React.useState<"ascending" | "descending" | "none">("none");
   const [filter, setFilter] = React.useState("");
-  const [copied, setCopied] = React.useState(false);
+  const { state: copyState, copied, copy } = useCopy();
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const edges = useScrollEdges(scrollRef);
 
@@ -798,28 +814,14 @@ const DataTableCard = React.memo(function DataTableCard({
     }
   };
 
-  const handleCopyCsv = async () => {
-    if (!navigator.clipboard?.writeText) return;
-    try {
-      await navigator.clipboard.writeText(
-        tableToCsv(
-          plainHeaders,
-          visibleRows.map((r) => r.plain),
-        ),
-      );
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard blocked
-    }
-  };
+  const handleCopyCsv = () => copy(tableToCsv(plainHeaders, visibleRows.map((r) => r.plain)));
 
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface [overflow-wrap:normal]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-code-head px-3 py-1.5">
         <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold tabular-nums text-muted-foreground">
           <Table2 className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
-          <span>
+          <span dir="ltr">
             {visibleRows.length} {visibleRows.length === 1 ? "row" : "rows"} · {headers.length} {headers.length === 1 ? "col" : "cols"}
           </span>
         </span>
@@ -850,7 +852,7 @@ const DataTableCard = React.memo(function DataTableCard({
           ) : (
             <Copy className="size-3.5 shrink-0" aria-hidden="true" />
           )}
-          <span>{copied ? "Copied" : "Copy CSV"}</span>
+          <span>{copyLabel(copyState, "Copy CSV")}</span>
         </button>
       </div>
 
@@ -919,7 +921,7 @@ const DataTableCard = React.memo(function DataTableCard({
                   colSpan={headers.length}
                   className="px-3.5 py-6 text-center text-xs text-muted-foreground"
                 >
-                  No rows match “{filter.trim()}”.
+                  No rows match “<bdi>{filter.trim()}</bdi>”.
                 </td>
               </tr>
             ) : (
@@ -939,8 +941,9 @@ const DataTableCard = React.memo(function DataTableCard({
                         className={cn(
                           "px-3.5 py-2.5 align-top text-foreground [overflow-wrap:break-word]",
                           align === "center" ? "text-center" : align === "right" ? "text-right" : "text-start",
-                          num && "whitespace-nowrap tabular-nums",
-                          !num && plain.length > 28 && "min-w-[9rem]",
+                          num && "tabular-nums",
+                          // A short name stays on one line; the table scrolls sideways instead.
+                          num || plain.length <= 14 ? "whitespace-nowrap" : "min-w-[9rem]",
                         )}
                       >
                         <span dir="auto">
@@ -1084,7 +1087,7 @@ function InteractiveChecklistCard({ list, animateBlock }: { list: ListNode; anim
       )}
     >
       <div className="flex items-center justify-between gap-3 border-b border-border bg-code-head px-3.5 py-2">
-        <span className="text-xs font-semibold tabular-nums text-muted-foreground">
+        <span dir="ltr" className="text-xs font-semibold tabular-nums text-muted-foreground">
           {doneCount} of {list.items.length} completed
         </span>
         <span
@@ -1248,7 +1251,7 @@ function BlockList({
               "text-foreground leading-snug",
               idx > 0 ? (block.level <= 2 ? "mt-4" : "mt-3") : "mt-0.5",
               block.level === 1 && "font-display text-[1.4rem] font-semibold tracking-[-0.025em]",
-              block.level === 2 && "border-b border-border pb-1.5 font-display text-[1.15rem] font-semibold tracking-[-0.02em]",
+              block.level === 2 && "font-display text-[1.25rem] font-semibold tracking-[-0.02em]",
               block.level === 3 && "font-display text-[1.01rem] font-semibold tracking-[-0.014em]",
               block.level === 4 && "text-[0.94rem] font-semibold text-foreground",
               block.level === 5 && "text-[0.875rem] font-semibold text-muted-foreground",
@@ -1453,7 +1456,7 @@ export const ReplyContent = React.memo(function ReplyContent({
 
   return (
     <ReplyDirContext.Provider value={replyDir}>
-    <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
+    <div className="reply-prose grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3" dir={speaker ? undefined : replyDir}>
       <div className="grid min-w-0 gap-1 empty:hidden">
         {todos?.length ? <TodoList todos={todos} live={streaming} /> : null}
         {steps?.length ? <StepLog steps={steps} /> : null}
@@ -1461,9 +1464,9 @@ export const ReplyContent = React.memo(function ReplyContent({
           ? <ThinkingStatus lang={lang} /> : null}
       </div>
       {speaker && answer ? (
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
-          <span className="speaker-label" translate="no">{speaker}</span>
-          <div className="reply-bubble">{answer}</div>
+        <div className="min-w-0">
+          <span className="sr-only" translate="no">{speaker}</span>
+          <div className="reply-body" dir={replyDir}>{answer}</div>
         </div>
       ) : answer}
 

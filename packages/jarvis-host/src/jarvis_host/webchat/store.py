@@ -120,10 +120,13 @@ def _kept_turns(
 def _snapshots[T](
     db: sqlite3.Connection, sql: str, key: str, read: Callable[[str], list[T]]
 ) -> dict[int, list[T]]:
-    """Read what one kind of snapshot a chat's turns kept, by turn; damaged ones read as none."""
+    """Read what one kind of snapshot a chat's turns kept, by turn; damaged ones read as none.
+
+    A list saved empty is kept: Jarvis cleared it, so no older one stands.
+    """
     found: dict[int, list[T]] = {}
     for seq, snapshot in db.execute(sql, (key,)):
-        if rows := read(snapshot):
+        if (rows := read(snapshot)) or snapshot == "[]":
             found[seq] = rows
     return found
 

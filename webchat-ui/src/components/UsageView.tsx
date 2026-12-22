@@ -1,8 +1,11 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
+import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { ConfirmAction } from "@/components/ui/confirm-action";
-import { RefreshControls } from "@/components/ui/refresh-controls";
-import { useRefreshable, useVisibleClock } from "@/lib/refreshable";
+import { TimeFormatContext } from "@/lib/sentTime";
+import { LoadError } from "@/components/ui/load-error";
+import { PageActions } from "@/components/ui/page-actions";
+import { useRefreshable, useVisibleClock, useReloadOnReturn } from "@/lib/refreshable";
 import { call } from "@/lib/api";
 import { describeDevice, seenWords } from "@/lib/devices";
 import {
@@ -14,7 +17,6 @@ import {
   amountWords,
   resetWords,
   share,
-  usageTone,
 } from "@/lib/usage";
 
 async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -43,28 +45,21 @@ function Bar({
   now: number;
 }) {
   const full = share(window);
-  const tone = usageTone(window);
-  const reset = window.limit === null ? "" : resetWords(window.resets, now);
+  const clock = React.useContext(TimeFormatContext);
+  const reset = window.limit === null ? "" : resetWords(window.resets, now, undefined, clock);
+  const spent = window.limit !== null && window.used >= window.limit;
   return (
-    <div className="grid gap-1">
-      <div className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="font-semibold text-muted-foreground">{label}</span>
-        <span className="tabular-nums text-muted-foreground">{amountWords(window, unit)}</span>
+    <div className="usage-bar">
+      <span className="setting-name">{label}</span>
+      <span className="tabular-nums">{window.limit === null ? "No limit" : `${Math.floor(full * 100)}% used`}</span>
+      <div className="usage-track" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={Math.floor(full * 100)}>
+        <span style={{ width: `${full * 100}%` }} />
       </div>
-      <div
-        role="meter"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(full * 100)}
-        className="h-2 overflow-hidden rounded-full bg-hover"
-      >
-        <div
-          className={tone === "exhausted" ? "h-full bg-error-text" : tone === "warning" ? "h-full bg-warn" : "h-full bg-foreground/70"}
-          style={{ width: `${full * 100}%` }}
-        />
-      </div>
-      {reset ? <p className="text-xs text-muted-foreground">{reset}</p> : null}
+      <p className="setting-about">
+        {spent ? <strong className="font-semibold text-error-text">Limit reached. </strong> : null}
+        {[amountWords(window, unit).replace(", no limit", ""), reset].filter(Boolean).join(" · ")}
+      </p>
     </div>
   );
 }
@@ -72,10 +67,10 @@ function Bar({
 /** The bars of one account: the five hours, the week, and the hour's transfers when counted. */
 export function UsageBars({ usage, now }: { usage: Usage; now: number }) {
   return (
-    <div className="grid gap-3">
+    <div className="usage-bars">
       {usage.paused ? (
-        <p role="status" className="text-xs font-semibold text-warn">
-          The owner paused this account for now.
+        <p role="status" className="text-sm font-medium text-warn">
+          Paused by the owner.
         </p>
       ) : null}
       <Bar label="Current 5 hours" window={usage.five_hours} unit="tokens" now={now} />
@@ -91,48 +86,49 @@ export function UsageBars({ usage, now }: { usage: Usage; now: number }) {
 type Limits = Pick<ReturnType<typeof useRefreshable<Usage>>, "data" | "loading" | "updatedAt" | "error" | "reload">;
 export const AccountUsage = React.createContext<Limits | null>(null);
 
-export function UsageView({ owner }: { owner: boolean }) {
+/** The owner's page of every account. A tester's own limits are in Settings. */
+export function UsageView({ actionHost }: { actionHost?: HTMLElement | null }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <div className="mx-auto max-w-[43rem] px-4 py-6 sm:px-6 sm:py-10">
-        {owner ? <AccountsSection /> : <UsageSection />}
+      <div className="page-column pb-10">
+        <AccountsSection actionHost={actionHost} />
       </div>
     </div>
   );
 }
 
-async function loadUsage(signal: AbortSignal): Promise<Usage> {
-  const { usage } = await request<{ usage: Usage }>("/api/usage", undefined, signal);
-  return usage;
-}
+type Slot = { actionHost?: HTMLElement | null };
 
-function UsageSection() {
-  const shared = React.useContext(AccountUsage);
-  return shared ? <PersonalUsage resource={shared} /> : <StandaloneUsage />;
-}
-
-function StandaloneUsage() {
-  const resource = useRefreshable(loadUsage, "Couldn’t load your usage.");
-  return <PersonalUsage resource={resource} />;
-}
-
-function PersonalUsage({ resource }: { resource: Limits }) {
-  const { data: usage, loading, updatedAt, error, reload } = resource;
+/** The signed-in account's own limits, kept fresh by the page's status poll. */
+export function PersonalUsage() {
+  const limits = React.useContext(AccountUsage);
   const now = useVisibleClock();
+  if (!limits) return null;
   return (
-    <section aria-labelledby="usage-title" className="grid gap-5">
-      <div className="flex items-baseline justify-between gap-2">
-        <h2 id="usage-title" className="font-display text-xl font-semibold tracking-tight">
-          Your limits
-        </h2>
-        {usage ? <span className="text-xs text-muted-foreground">Tier {usage.tier}</span> : null}
-      </div>
-      <RefreshControls loading={loading} updatedAt={updatedAt} error={error} reload={() => void reload()} />
-      {usage ? <UsageBars usage={usage} now={now} /> : null}
-      <p className="text-sm leading-relaxed text-muted-foreground">
-        Web chat and your linked computers share these limits.
-      </p>
-    </section>
+    <div className="grid gap-4">
+      {limits.error && !limits.loading ? <LoadError text={limits.error} retrying={limits.loading} onRetry={() => void limits.reload()} /> : null}
+      {limits.data ? <UsageBars usage={limits.data} now={now} /> : null}
+      <p className="setting-about">The web chat and your computers share these limits.</p>
+    </div>
+  );
+}
+
+/** Said above the message box before a message is refused: the limit reached, when it resets and where to read the rest. */
+export function LimitNotice({ onOpen }: { onOpen: () => void }) {
+  const usage = React.useContext(AccountUsage)?.data;
+  const clock = React.useContext(TimeFormatContext);
+  const now = useVisibleClock();
+  if (!usage) return null;
+  const spent = (window: UsageWindow) => window.limit !== null && window.used >= window.limit;
+  const [name, window] = spent(usage.week) ? ["weekly", usage.week] as const : ["5-hour", usage.five_hours] as const;
+  if (!usage.paused && !spent(window)) return null;
+  const text = usage.paused ? "The owner paused your access."
+    : [`You’ve reached your ${name} limit.`, resetWords(window.resets, now, undefined, clock)].filter(Boolean).join(" ") + ".";
+  return (
+    <div role="status" className="notice-line mb-2 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-border bg-subtle py-1.5 pe-2 ps-3 text-xs text-foreground">
+      <p className="min-w-0 flex-1 basis-40">{text}</p>
+      <Button type="button" variant="ghost" size="sm" onClick={onOpen}>See your limits</Button>
+    </div>
   );
 }
 
@@ -141,15 +137,12 @@ type Accounts = { accounts: AccountRow[]; changes: Change[] };
 type AccountAction = (path: string, body: Record<string, unknown>) => Promise<void>;
 
 function ResetUsage({ row, busy, act }: { row: AccountRow | null; busy: boolean; act: AccountAction }) {
-  const dialog = React.useRef<HTMLDialogElement>(null);
-  const title = React.useId();
+  const [asking, setAsking] = React.useState(false);
   const [window, setWindow] = React.useState("all");
   const [error, setError] = React.useState("");
   const [saved, setSaved] = React.useState(false);
   React.useEffect(() => {
     if (!saved) return;
-    // The trigger must be enabled again before close() returns focus to it.
-    dialog.current?.close();
     const timer = setTimeout(() => setSaved(false), 3500);
     return () => clearTimeout(timer);
   }, [saved]);
@@ -160,62 +153,35 @@ function ResetUsage({ row, busy, act }: { row: AccountRow | null; busy: boolean;
       if (row === null) await act("/api/accounts/reset-all", { window, confirm: true });
       else await act("/api/accounts/reset", { profile: row.profile, window });
       setSaved(true);
+      setAsking(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn’t reset usage. Try again.");
     }
   };
   return (
     <>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        className="pointer-coarse:min-h-10"
-        aria-haspopup="dialog"
-        aria-label={`Reset usage for ${scope}`}
-        onClick={() => {
-          setError("");
-          setSaved(false);
-          setWindow("all");
-          dialog.current?.showModal();
-        }}
-      >
-        {row === null ? "Reset usage for everyone" : "Reset usage"}
+      <Button type="button" size="sm" variant="outline" disabled={busy && !asking} aria-haspopup="dialog"
+        className="pointer-coarse:min-h-11" aria-label={`Reset usage for ${scope}`}
+        onClick={() => { setError(""); setSaved(false); setWindow("all"); setAsking(true); }}>
+        {row === null ? "Reset everyone" : "Reset usage"}
       </Button>
-      <dialog
-        ref={dialog}
-        aria-labelledby={title}
-        className="m-auto max-h-[90dvh] w-[min(24rem,calc(100%-2rem))] overscroll-contain rounded-xl border border-border bg-surface p-5 text-foreground shadow-dialog backdrop:bg-[var(--scrim)]"
-        onKeyDown={(event) => event.stopPropagation()}
-      >
-        <h3 id={title} className="text-base font-semibold wrap-anywhere">Reset usage for {scope}?</h3>
-        <p className="mt-2 text-sm text-muted-foreground">
-          This clears the selected counters across web chat and linked computers. Tiers, pauses and usage history stay the same.
-        </p>
-        <label className="mt-4 grid gap-1.5 text-sm font-medium">
-          Usage to reset
-          <select
-            value={window}
-            onChange={(event) => setWindow(event.target.value)}
-            disabled={busy}
-            className="min-h-10 w-full rounded-lg border border-border-strong bg-surface px-2 font-normal"
-          >
-            <option value="all">All token and transfer counters</option>
-            <option value="five">Current 5 hours</option>
-            <option value="week">This week</option>
-            <option value="upload">Uploads this hour</option>
-            <option value="download">Downloads this hour</option>
-          </select>
-        </label>
-        {error ? <p role="alert" className="mt-3 text-sm text-error-text">{error}</p> : null}
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>Cancel</Button>
-          <Button type="button" disabled={busy} onClick={reset}>
-            {busy ? "Resetting…" : row === null ? "Reset for everyone" : "Reset usage"}
-          </Button>
-        </div>
-      </dialog>
+      {asking ? (
+        <WorkspaceActionDialog title={`Reset usage for ${scope}?`} destructive busy={busy} error={error}
+          description="Clears what you choose for the web chat and computers. Tiers, pauses and history stay."
+          confirmLabel={row === null ? "Reset for everyone" : "Reset usage"}
+          onCancel={() => setAsking(false)} onConfirm={() => void reset()}>
+          <label className="grid gap-1.5 pt-1 text-sm font-medium">
+            What to reset
+            <select value={window} onChange={(event) => setWindow(event.target.value)} disabled={busy} className="setting-select w-full font-normal">
+              <option value="all">Everything</option>
+              <option value="five">Current 5 hours</option>
+              <option value="week">This week</option>
+              <option value="upload">Uploads this hour</option>
+              <option value="download">Downloads this hour</option>
+            </select>
+          </label>
+        </WorkspaceActionDialog>
+      ) : null}
       <span role="status" className="self-center text-xs text-muted-foreground empty:hidden">{saved ? "Usage reset." : ""}</span>
     </>
   );
@@ -246,10 +212,10 @@ function AccountItem({
     <li className="grid min-w-0 grid-cols-1 gap-3 py-5 first:pt-0">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-sm font-medium wrap-anywhere">
+          <h2 className="site-title">
             {row.label}
             {row.owner ? <span className="ml-1 text-xs text-muted-foreground">(you)</span> : null}
-          </p>
+          </h2>
           <p className="text-xs text-muted-foreground">
             {row.last_active ? `Last active ${seenWords(row.last_active, now)}` : "Not active yet"}
           </p>
@@ -259,7 +225,7 @@ function AccountItem({
           value={row.usage.tier}
           disabled={busy}
           onChange={(event) => void apply("/api/accounts/tier", { profile, tier: event.target.value })}
-          className="rounded-md border border-border bg-surface px-2 py-1 text-sm pointer-coarse:min-h-10"
+          className="setting-select"
         >
           {TIERS.map((tier) => (
             <option key={tier} value={tier}>
@@ -273,7 +239,7 @@ function AccountItem({
         <ResetUsage row={row} busy={busy} act={act} />
         {row.owner ? null : row.usage.paused ? (
           <Button variant="outline" size="sm" disabled={busy} aria-label={`Resume access for ${row.label}`}
-            className="pointer-coarse:min-h-10" onClick={() => void apply("/api/accounts/pause", { profile, paused: false })}>
+            className="pointer-coarse:min-h-11" onClick={() => void apply("/api/accounts/pause", { profile, paused: false })}>
             Resume
           </Button>
         ) : (
@@ -281,7 +247,7 @@ function AccountItem({
             label="Pause access"
             target={`for ${row.label}`}
             title={`Pause access for ${row.label}?`}
-            consequence="This account will lose access to Jarvis on the web and on all linked computers until you resume access."
+            consequence="This account will lose access to Jarvis on the web and on all its computers until you resume access."
             disabled={busy}
             onConfirm={() => void apply("/api/accounts/pause", { profile, paused: true })}
           />
@@ -302,10 +268,10 @@ function AccountItem({
                     <p className="text-muted-foreground">Last used {seenWords(computer.seen, now)}</p>
                   </div>
                   <ConfirmAction
-                    label="Unlink"
-                    target={`${name} from ${row.label}`}
-                    title={`Unlink ${name} from ${row.label}?`}
-                    consequence="This computer will be signed out of Jarvis. The account’s other linked computers and web access stay active."
+                    label="Sign out"
+                    target={`${name} for ${row.label}`}
+                    title={`Sign out ${name} for ${row.label}?`}
+                    consequence="The account’s other computers and its web access stay signed in."
                     disabled={busy}
                     onConfirm={() => void apply("/api/accounts/unlink", { profile, computer: computer.id }, computer.id)}
                   />
@@ -327,9 +293,9 @@ function loadAccounts(signal: AbortSignal): Promise<Accounts> {
 }
 
 /** The owner's Accounts page: every account's tier, bars and computers. Never its files or chats. */
-function AccountsSection() {
+function AccountsSection({ actionHost }: Slot) {
   const personal = React.useContext(AccountUsage);
-  const { data, loading, updatedAt, error, reload, replace } = useRefreshable(loadAccounts, "Couldn’t load accounts.");
+  const { data, loading, error, reload, replace } = useRefreshable(loadAccounts, "Couldn’t load accounts.");
   const [busy, setBusy] = React.useState(false);
   const act: AccountAction = async (path, body) => {
     setBusy(true);
@@ -341,20 +307,15 @@ function AccountsSection() {
     }
   };
   const now = useVisibleClock();
+  useReloadOnReturn(() => { if (!busy) void reload(); });
 
   return (
-    <section aria-labelledby="accounts-title" className="grid grid-cols-1 gap-4">
-      <div className="grid gap-2 border-b border-border pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="accounts-title" className="font-display text-xl font-semibold tracking-tight">Account limits</h2>
-          {data?.accounts.length ? <ResetUsage row={null} busy={busy || loading} act={act} /> : null}
-        </div>
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          Tiers, usage and linked computers. Every change is recorded.
-        </p>
-        <RefreshControls loading={loading} updatedAt={updatedAt} error={error}
-          disabled={busy} reload={() => void reload()} />
-      </div>
+    <section aria-label="Accounts" className="grid grid-cols-1 gap-2">
+      <PageActions host={actionHost}>
+        {data?.accounts.length ? <ResetUsage row={null} busy={busy || loading} act={act} /> : null}
+      </PageActions>
+      <p className="setting-about">T0 has no token limit. By default T1, T2 and T3 each allow more than the one before.</p>
+      {error ? <LoadError text={error} retrying={loading} onRetry={() => void reload()} /> : null}
       {data?.accounts.length === 0 ? (
         error ? null : <p className="text-sm text-muted-foreground">No accounts yet.</p>
       ) : data ? (

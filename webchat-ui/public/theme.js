@@ -6,7 +6,7 @@ try {
     root.dataset.theme = saved;
     const meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) meta.setAttribute("content", saved);
-    const tcColor = saved === "dark" ? "#0f1012" : "#f5f5f6";
+    const tcColor = saved === "dark" ? "#11100e" : "#f6f5f3";
     document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
       m.setAttribute("content", tcColor);
     });
@@ -14,7 +14,9 @@ try {
   const textSize = localStorage.getItem("jarvis-text-size");
   if (textSize === "lg" || textSize === "xl") root.dataset.textSize = textSize;
   if (localStorage.getItem("jarvis-response-mode") === "blocks") root.dataset.responseMode = "blocks";
-  if (localStorage.getItem("jarvis-contrast") === "high") root.dataset.contrast = "high";
+  const contrast = localStorage.getItem("jarvis-contrast");
+  // The system's own request for more contrast counts until the viewer chooses here.
+  if (contrast === "high" || (contrast === null && matchMedia("(prefers-contrast: more)").matches)) root.dataset.contrast = "high";
   if (localStorage.getItem("jarvis-motion") === "reduce") root.dataset.motion = "reduce";
   if (localStorage.getItem("jarvis-spacing") === "relaxed") root.dataset.spacing = "relaxed";
   if (localStorage.getItem("jarvis-underline-links") === "always") root.dataset.underlineLinks = "always";

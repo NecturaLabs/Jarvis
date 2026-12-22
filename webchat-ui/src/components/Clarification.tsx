@@ -55,18 +55,18 @@ export function answersIn(questions: Question[], message: string): string[] | nu
 }
 
 /** A picker. `reply` is the message sent after it: the card then only shows what was chosen.
- *  `blocked` keeps a live one in place while it cannot be sent, and says why. */
+ *  `blocked` keeps a live one in place while it cannot be sent. */
 export function Clarification({ questions, send, reply, blocked }: {
   questions: Question[];
   send?: (text: string) => void;
   reply?: string;
-  blocked?: "busy" | "draft";
+  blocked?: boolean;
 }) {
   const [custom, setCustom] = React.useState<Record<number, string>>({});
   const [choice, setChoice] = React.useState<Record<number, string>>({});
   const settled = reply !== undefined;
   const answers = settled ? answersIn(questions, reply) : null;
-  const off = settled || !send || blocked !== undefined;
+  const off = settled || !send || blocked === true;
   return (
     <form className="grid gap-4" onSubmit={event => {
       event.preventDefault();
@@ -99,10 +99,7 @@ export function Clarification({ questions, send, reply, blocked }: {
         );
       })}
       {!settled && (
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={off}>Send answer</Button>
-          {blocked === "draft" && <span className="text-xs text-muted-foreground">Send or clear your message to answer here.</span>}
-        </div>
+        <Button type="submit" disabled={off} className="justify-self-start">Send answer</Button>
       )}
     </form>
   );

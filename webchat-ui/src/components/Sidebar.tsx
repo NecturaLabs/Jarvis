@@ -1,90 +1,72 @@
 import * as React from "react";
 import {
-  Accessibility,
-  Activity,
-  Contrast,
-  Gauge,
-  Link2,
   LogOut,
-  Moon,
   Ellipsis,
+  PanelLeft,
   Pencil,
   Plus,
   Settings,
   SquareTerminal,
-  Sun,
   Trash2,
   ListPlus,
   X,
 } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { PageNav } from "@/components/PageNav";
+import { RowMenu } from "@/components/RowMenu";
+import { AccountMenu, type AccountMenuItem } from "@/components/AccountMenu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { canRenameChat } from "@/lib/chatTitles";
 import { cn } from "@/lib/utils";
-import type { ChatListItem, Profile, ThemeMode } from "@/types";
+import type { ActiveView, ChatListItem, Profile } from "@/types";
 
 interface SidebarProps {
-  mobileNav?: React.ReactNode;
-  ownerTools?: React.ReactNode;
   profile: Profile;
+  activeView: ActiveView;
+  onChangeView: (view: ActiveView) => void;
   chats: ChatListItem[];
   activeChatId?: string;
   liveChatId?: string;
   busy: boolean;
   drawerOpen: boolean;
-  theme: ThemeMode;
+  /** On a desktop the sidebar can be put away, and the page takes its width. */
+  hidden: boolean;
+  onHide: () => void;
   onCloseDrawer: () => void;
   onNewChat: () => void;
   onOpenChat: (id: string) => void;
   onRequestRenameChat: (chat: ChatListItem) => void;
   onRequestDeleteChats: (ids: string[], title?: string) => void;
-  usageActive: boolean;
-  onOpenUsage: () => void;
   installActive?: boolean;
   onOpenInstall?: () => void;
   onOpenSettings: () => void;
-  onOpenConnections: () => void;
-  onOpenAccessibility: () => void;
-  onOpenDiagnostics: () => void;
-  onCycleTheme: () => void;
   onLogout: () => void;
 }
 
-const THEME_LABEL: Record<ThemeMode, string> = {
-  system: "Theme: System",
-  dark: "Theme: Dark",
-  light: "Theme: Light",
-};
+const BUSY_REASON = "Jarvis is replying. Stop the reply or let it finish before you delete a chat.";
 
 export function Sidebar({
-  mobileNav,
-  ownerTools,
   profile,
+  activeView,
+  onChangeView,
   chats,
   activeChatId,
   liveChatId,
   busy,
   drawerOpen,
-  theme,
+  hidden,
+  onHide,
   onCloseDrawer,
   onNewChat,
   onOpenChat,
   onRequestRenameChat,
   onRequestDeleteChats,
-  usageActive,
-  onOpenUsage,
   installActive,
   onOpenInstall,
   onOpenSettings,
-  onOpenConnections,
-  onOpenAccessibility,
-  onOpenDiagnostics,
-  onCycleTheme,
   onLogout,
 }: SidebarProps) {
-  const [actions, setActions] = React.useState<ChatListItem | null>(null);
   const [selecting, setSelecting] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
   const [avatarFailed, setAvatarFailed] = React.useState(false);
@@ -168,16 +150,14 @@ export function Sidebar({
     else setSelectedIds(new Set(chats.map((c) => c.id)));
   };
 
-  const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Contrast;
   const initial = (Array.from(profile.name || "J")[0] || "J").toUpperCase();
   const roleLabel = profile.owner ? "Owner" : profile.local ? "Local preview" : "Tester";
-  const hasLoginProviders = Boolean(profile.login?.discord || profile.login?.google);
-  const showConnections = Boolean(
-    profile.sandbox && (profile.spotify !== false || hasLoginProviders),
-  );
-  const showUsage = !profile.local && !profile.owner;
-  const mobileUtilityOdd =
-    ((profile.sandbox ? 1 : 0) + (showConnections ? 1 : 0) + (showUsage ? 1 : 0) + 2) % 2 === 1;
+  const menu: AccountMenuItem[] = [
+    { label: "Settings", Icon: Settings, onSelect: onOpenSettings },
+    ...(onOpenInstall
+      ? [{ label: "CLI & ACP", Icon: SquareTerminal, onSelect: onOpenInstall, current: installActive, desktopOnly: true }]
+      : []),
+  ];
 
   return (
     <>
@@ -217,6 +197,7 @@ export function Sidebar({
             : "-translate-x-full pointer-events-none invisible",
           // Desktop persistent rail (explicitly flat, zero shadow)
           "lg:static lg:z-auto lg:h-auto lg:max-h-none lg:w-auto lg:translate-x-0 lg:border-r-0 lg:shadow-none lg:pointer-events-auto lg:visible",
+          hidden && "lg:hidden",
         )}
       >
         <div className="flex min-h-10 shrink-0 items-center justify-between gap-2 px-1">
@@ -226,22 +207,16 @@ export function Sidebar({
               e.preventDefault();
               onNewChat();
             }}
-            className="inline-flex min-h-9 items-center gap-2 font-display text-[0.98rem] font-semibold tracking-[-0.02em] text-foreground no-underline"
+            className="inline-flex min-h-9 items-center gap-2 pointer-coarse:min-h-11 font-display text-[0.98rem] font-semibold tracking-[-0.02em] text-foreground no-underline"
           >
             <img src="/mark.svg" alt="" width={24} height={24} className="block shrink-0" />
             <span translate="no">Jarvis</span>
           </a>
           <div className="flex items-center gap-1">
             {profile.local ? <Badge variant="accent">Local</Badge> : null}
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={onCycleTheme}
-              aria-label={THEME_LABEL[theme]}
-              title={THEME_LABEL[theme]}
-              className="hit-expand lg:hidden"
-            >
-              <ThemeIcon className="size-4" aria-hidden="true" />
+            <Button variant="ghost" size="icon" onClick={onHide} aria-label="Hide sidebar" title="Hide sidebar"
+              className="size-8 text-muted-foreground max-lg:hidden">
+              <PanelLeft className="size-4" aria-hidden="true" />
             </Button>
             <Button
               ref={closeBtnRef}
@@ -265,11 +240,11 @@ export function Sidebar({
           <span>New chat</span>
         </button>
 
-        {mobileNav}
+        <PageNav profile={profile} activeView={activeView} onChangeView={onChangeView} />
 
-        <div className="flex min-h-[9rem] flex-1 flex-col gap-1">
-          <div className="flex min-h-7 items-center justify-between gap-2 px-1">
-            <h2 id="history-label" className="text-xs font-semibold tracking-[0.01em] text-muted-foreground">
+        <div className="sidebar-chats flex min-h-[9rem] flex-1 flex-col gap-1">
+          <div className="flex min-h-7 items-center justify-between gap-2 ps-[0.8125rem] pe-1">
+            <h2 id="history-label" className="text-xs font-medium text-muted-foreground">
               Recent chats
             </h2>
             {chats.length > 0 ? (
@@ -279,9 +254,11 @@ export function Sidebar({
                 onClick={() => {
                   setSelecting((s) => !s);
                   setSelectedIds(new Set());
+                  // On a phone on its side the drawer is one list: bring the chats and their tools into view.
+                  if (!selecting) requestAnimationFrame(() => document.getElementById("history-label")?.scrollIntoView({ block: "start" }));
                 }}
                 className={cn(
-                  "hit-expand-sm min-h-7 rounded-md px-2 text-xs font-semibold transition-colors hover:bg-hover",
+                  "hit-expand-sm min-h-7 rounded-md px-2 text-xs font-medium transition-colors hover:bg-hover",
                   selecting ? "text-accent-text" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -295,8 +272,8 @@ export function Sidebar({
             className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain pr-0.5"
           >
             {chats.length === 0 ? (
-              <p className="px-2 py-1 text-xs text-muted-foreground">
-                Your conversations will appear here.
+              <p className="px-[0.8125rem] py-1 text-xs text-muted-foreground">
+                Your chats will appear here.
               </p>
             ) : (
               chats.map((chat) => {
@@ -316,7 +293,7 @@ export function Sidebar({
                     )}
                   >
                     {selecting ? (
-                      <div className="pl-2">
+                      <div className="flex pl-2">
                         <Checkbox
                           checked={isChecked}
                           onCheckedChange={() => toggleSelectId(chat.id)}
@@ -332,7 +309,7 @@ export function Sidebar({
                       onKeyDown={(event) => {
                         if (!selecting && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
                           event.preventDefault();
-                          setActions(chat);
+                          event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".chat-row-actions")?.click();
                         }
                       }}
                       aria-current={isActive ? "page" : undefined}
@@ -346,7 +323,7 @@ export function Sidebar({
                         onOpenChat(chat.id);
                       }}
                       className={cn(
-                        "flex min-h-9.5 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1 text-[0.84rem] no-underline transition-colors lg:min-h-8.5",
+                        "flex min-h-9.5 min-w-0 flex-1 items-center gap-2 rounded-lg focus-visible:-outline-offset-2 px-[0.8125rem] py-1 text-[0.84rem] no-underline transition-colors lg:min-h-8.5",
                         isActive
                           ? "font-semibold text-foreground"
                           : "text-muted-foreground group-hover:text-foreground",
@@ -358,7 +335,7 @@ export function Sidebar({
                           aria-hidden="true"
                         />
                       ) : null}
-                      <span dir="auto" className="truncate text-start">{chat.title}</span>
+                      <span dir="auto" className="truncate text-left">{chat.title}</span>
                       {isLive ? <span className="sr-only"> (replying)</span> : null}
                       {chat.waiting ? (
                         <span className="ms-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
@@ -370,17 +347,21 @@ export function Sidebar({
                     </a>
 
                     {!selecting ? (
-                      <button
-                        type="button"
-                        title="Chat actions (Shift+F10)"
-                        aria-label={`Chat actions for “${chat.title}”`}
-                        aria-haspopup="dialog"
-                        tabIndex={isActive ? 0 : -1}
-                        onClick={() => setActions(chat)}
-                        className="inline-grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-active hover:text-foreground lg:size-8"
-                      >
-                        <Ellipsis className="size-4" aria-hidden="true" />
-                      </button>
+                      <RowMenu label={`Chat actions for “${chat.title}”`} icon={<Ellipsis aria-hidden="true" />}
+                        className={cn("chat-row-actions", isActive && "opacity-100!")}>
+                        {(close) => <>
+                          {canRenameChat(chat) ? (
+                            <button type="button" className="people-action" onClick={() => { close(); onRequestRenameChat(chat); }}>
+                              <Pencil aria-hidden="true" />Rename
+                            </button>
+                          ) : null}
+                          <button type="button" className="people-action text-error-text" disabled={busy}
+                            onClick={() => { close(); onRequestDeleteChats([chat.id], chat.title); }}>
+                            <Trash2 aria-hidden="true" />Delete
+                          </button>
+                          {busy ? <p className="px-2.5 py-1.5 text-xs text-muted-foreground">{BUSY_REASON}</p> : null}
+                        </>}
+                      </RowMenu>
                     ) : null}
                   </div>
                 );
@@ -389,7 +370,7 @@ export function Sidebar({
           </nav>
 
           {selecting ? (
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 rounded-xl border border-border bg-subtle p-2">
+            <div className="sidebar-select grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 rounded-xl border border-border bg-subtle p-2">
               <span className="text-xs tabular-nums text-muted-foreground" role="status">
                 {selectedIds.size ? `${selectedIds.size} selected` : "None selected"}
               </span>
@@ -414,108 +395,28 @@ export function Sidebar({
               >
                 Delete
               </Button>
+              {busy ? <p className="col-span-2 m-0 text-xs text-muted-foreground">{BUSY_REASON}</p> : null}
             </div>
           ) : null}
         </div>
 
-        <div className="mt-auto grid shrink-0 gap-1.5 border-t border-border pt-2">
-          <div className="grid grid-cols-2 gap-1 lg:grid-cols-1 lg:gap-0.5">
-            {profile.sandbox ? (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]"
-              >
-                <Settings className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
-                <span className="truncate lg:hidden">Profile</span>
-                <span className="hidden truncate lg:inline">Profile settings</span>
-              </button>
-            ) : null}
-
-            {showConnections ? (
-              <button
-                type="button"
-                onClick={onOpenConnections}
-                className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]"
-              >
-                <Link2 className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
-                <span className="truncate">Connections</span>
-              </button>
-            ) : null}
-
-            {showUsage ? (
-              <button
-                type="button"
-                aria-current={usageActive ? "page" : undefined}
-                onClick={onOpenUsage}
-                className={cn(
-                  "flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 px-2.5 text-left text-[0.78rem] font-medium transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:text-[0.83rem]",
-                  usageActive ? "bg-active text-foreground" : "bg-surface/50 text-muted-foreground lg:bg-transparent",
-                )}
-              >
-                <Gauge className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
-                <span className="truncate">Usage</span>
-              </button>
-            ) : null}
-
-            {onOpenInstall ? (
-              <button
-                type="button"
-                aria-current={installActive ? "page" : undefined}
-                onClick={onOpenInstall}
-                className={cn(
-                  "hidden min-h-8.5 w-full items-center gap-2.5 rounded-lg border border-transparent px-2.5 text-left text-[0.83rem] font-medium transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:flex",
-                  installActive ? "bg-active text-foreground" : "text-muted-foreground",
-                )}
-              >
-                <SquareTerminal className="size-4 shrink-0" aria-hidden="true" />
-                CLI &amp; ACP
-              </button>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={onOpenAccessibility}
-              className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]"
-            >
-              <Accessibility className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
-              <span className="wrap-anywhere">Accessibility</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenDiagnostics}
-              className={cn(
-                "flex min-h-9 w-full items-center gap-2 rounded-lg border border-border/60 bg-surface/50 px-2.5 text-left text-[0.78rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:min-h-8.5 lg:gap-2.5 lg:border-transparent lg:bg-transparent lg:text-[0.83rem]",
-                mobileUtilityOdd && "col-span-2 lg:col-span-1",
-              )}
-            >
-              <Activity className="size-3.5 shrink-0 lg:size-4" aria-hidden="true" />
-              <span className="truncate">Diagnostics</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onCycleTheme}
-              className="hidden min-h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[0.83rem] font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground active:bg-active lg:flex"
-            >
-              <ThemeIcon className="size-4 shrink-0" aria-hidden="true" />
-              <span>{THEME_LABEL[theme]}</span>
-            </button>
-          </div>
-
-          {ownerTools}
-          <div className="flex items-center gap-2 border-t border-border px-1 pt-2">
+        <AccountMenu
+          name={profile.name}
+          role={roleLabel}
+          items={menu}
+          onSignOut={profile.local ? undefined : onLogout}
+          signOutIcon={LogOut}
+          avatar={
             <span
               aria-hidden="true"
-              className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border-strong bg-elevated text-xs font-semibold text-foreground"
+              className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-lg bg-elevated text-xs font-semibold text-foreground"
             >
               {profile.avatar && !avatarFailed ? (
                 <img
                   src={profile.avatar}
                   alt=""
-                  width={32}
-                  height={32}
+                  width={28}
+                  height={28}
                   onError={() => setAvatarFailed(true)}
                   className="size-full object-cover"
                 />
@@ -523,51 +424,9 @@ export function Sidebar({
                 initial
               )}
             </span>
-            <div className="min-w-0 flex-1">
-              <strong className="block truncate text-xs font-semibold text-foreground">
-                {profile.name}
-              </strong>
-              <small className="block truncate text-[11px] text-muted-foreground">
-                {roleLabel}
-              </small>
-            </div>
-            {!profile.local ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onLogout}
-                title="Sign out"
-                className="hit-expand min-h-8 px-2"
-              >
-                <LogOut className="size-3.5 lg:hidden" aria-hidden="true" />
-                <span>Sign out</span>
-              </Button>
-            ) : null}
-          </div>
-        </div>
+          }
+        />
       </aside>
-      <Dialog open={Boolean(actions)} onOpenChange={(open) => { if (!open) setActions(null); }}>
-        {actions ? (
-          <DialogContent>
-            <DialogTitle>Chat actions</DialogTitle>
-            <DialogDescription dir="auto" className="wrap-anywhere">{actions.title}</DialogDescription>
-            {canRenameChat(actions) ? (
-              <Button variant="outline" onClick={() => {
-                setActions(null);
-                onRequestRenameChat(actions);
-              }}>
-                <Pencil aria-hidden="true" /> Rename chat
-              </Button>
-            ) : null}
-            <Button variant="destructive-outline" disabled={busy} onClick={() => {
-              setActions(null);
-              onRequestDeleteChats([actions.id], actions.title);
-            }}>
-              <Trash2 aria-hidden="true" /> Delete chat
-            </Button>
-          </DialogContent>
-        ) : null}
-      </Dialog>
     </>
   );
 }

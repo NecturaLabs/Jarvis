@@ -5,18 +5,15 @@ import { type Draft, ChatDrafts, ImageSend, previewImage, readDestination, works
 import * as React from "react";
 import { serviceLabel } from "@/components/StatusDetails";
 import { AccountUsage, UsageView } from "@/components/UsageView";
+import { AppearanceDialog, SettingsDialog, settingsTabsFor, type SettingsTab } from "@/components/SettingsDialog";
 import { InstallClient, hasInstaller } from "@/components/InstallClient";
 import { ChatView } from "@/components/ChatView";
 import { DeviceApprovalDialog } from "@/components/DevicesView";
 import { forgetDeviceCode, pendingDeviceCode } from "@/lib/devices";
 import {
-  AccessibilityDialog,
   ConfirmDialog,
-  ConnectionsDialog,
-  DiagnosticsDialog,
   ImageLightboxDialog,
   MobileOptionsDialog,
-  ProfileSettingsDialog,
   RenameFileDialog,
   WhitelistView,
 } from "@/components/Dialogs";
@@ -26,7 +23,6 @@ import { FilesView } from "@/components/FilesView";
 import { GateView, type GateMode } from "@/components/GateView";
 import { Header } from "@/components/Header";
 import { MemoryView } from "@/components/MemoryView";
-import { MobileNav, MobileOwnerTools } from "@/components/MobileNav";
 import { RenameChatDialog } from "@/components/RenameChatDialog";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { Sidebar } from "@/components/Sidebar";
@@ -65,6 +61,7 @@ import {
 } from "@/lib/noticeWords";
 import { applyOperationEvent, settleOperations } from "@/lib/operationActivity";
 import { BusyChatError, failureText, loadInitialProfile, ServiceUnavailableError } from "@/lib/connection";
+import { useCloseRequest } from "@/lib/closeRequest";
 import { normalizeTodos } from "@/lib/todos";
 import { createThrottle, openedContext } from "@/lib/contextMeter";
 import { streamRun } from "@/lib/runFollow";
@@ -84,6 +81,8 @@ import {
   applyPrefs,
   nextTheme,
   readPrefs,
+  readFlag,
+  writeFlag,
 } from "@/lib/preferences";
 import { TimeFormatContext } from "@/lib/sentTime";
 import { DEFAULT_EFFORT, chatEffort, latestEffortSaver } from "@/lib/effort";
@@ -94,6 +93,7 @@ import { MicrophoneError } from "@/lib/handsFree";
 import { openMic } from "@/lib/micStream";
 import { writeWav } from "@/lib/sound";
 import { useHandsFree } from "@/lib/useHandsFree";
+import { useReloadOnReturn } from "@/lib/refreshable";
 import type { Voice } from "@/components/VoiceLine";
 import { markSteersTaken, pendingSteers, settleSteers } from "@/lib/followUps";
 import {
@@ -222,7 +222,7 @@ function toChatMessages(
     site: m.role === "assistant" && !m.stopped ? m.site : undefined,
     replyImages: m.role === "assistant" && Array.isArray(m.reply_images) ? m.reply_images : undefined,
     steps: m.role === "assistant" && Array.isArray(m.steps) ? m.steps : undefined,
-    todos: m.role === "assistant" && Array.isArray(m.todos) && m.todos.length ? normalizeTodos(m.todos) : undefined,
+    todos: m.role === "assistant" && Array.isArray(m.todos) ? normalizeTodos(m.todos) : undefined,
     sent: messageTime(m.sent),
     timings: m.role === "assistant" ? m.timings : undefined,
     turn: m.role === "assistant" ? turn++ : undefined,
@@ -253,7 +253,7 @@ function deriveStatus(s: ServiceStatus | null): {
     const { running, slots, waiting } = s.line;
     return {
       state: "up", label,
-      detail: `${running} of ${slots} slots in use. ${waiting} waiting.`,
+      detail: `Answering ${running} of ${slots} requests at once. ${waiting} waiting.`,
     };
   }
   return { state: "unknown", label: "Checking…", detail: "Checking Jarvis…" };
@@ -296,6 +296,8 @@ export function App() {
   }, []);
 
   const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [sidebarHidden, setSidebarHidden] = React.useState(() => readFlag("jarvis-sidebar-hidden"));
+  const showSidebar = (shown: boolean) => { setSidebarHidden(!shown); writeFlag("jarvis-sidebar-hidden", !shown); };
   const [chats, setChats] = React.useState<ChatListItem[]>([]);
   const [activeChatId, setActiveChatId] = React.useState<string | undefined>(undefined);
   const [loadedChatTitle, setLoadedChatTitle] = React.useState("");
@@ -305,6 +307,10 @@ export function App() {
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [cachedView, setCachedView] = React.useState(false);
   const [chatLoading, setChatLoading] = React.useState(false);
+  /** The open chat could not be loaded: it stays open, and nothing is sent until it is. */
+  const [chatFailure, setChatFailure] = React.useState<{ id: string; text: string } | null>(null);
+  const chatFailureRef = React.useRef(chatFailure);
+  chatFailureRef.current = chatFailure;
   const [assistantName, setAssistantName] = React.useState("Jarvis");
 
   const [drafts] = React.useState(() => new ChatDrafts());
@@ -426,6 +432,7 @@ export function App() {
   const [playingTurn, setPlayingTurn] = React.useState<number | null>(null);
   const [loadingTurn, setLoadingTurn] = React.useState<number | null>(null);
   const [voiceDirty, setVoiceDirty] = React.useState(false);
+  const [personalityDirty, setPersonalityDirty] = React.useState(false);
   const [previewError, setPreviewError] = React.useState("");
   const [previewVoiceId, setPreviewVoiceId] = React.useState<string | null>(null);
   const [previewLoadingVoiceId, setPreviewLoadingVoiceId] = React.useState<string | null>(null);
@@ -437,7 +444,7 @@ export function App() {
 
   // Files tab state
   const [siteDirty, setSiteDirty] = React.useState(false);
-  const [fileActions, setFileActions] = React.useState<HTMLDivElement | null>(null);
+  const [pageActions, setPageActions] = React.useState<HTMLDivElement | null>(null);
   const lastFilesView = React.useRef<"files" | "artifacts">("files");
   const [manageSite, setManageSite] = React.useState("");
   const [pendingFolder, setPendingFolder] = React.useState<ReturnType<typeof readDestination> | null>(null);
@@ -476,7 +483,7 @@ export function App() {
   // Dialog states
   const [a11yOpen, setA11yOpen] = React.useState(false);
   const [mobileOptionsOpen, setMobileOptionsOpen] = React.useState(false);
-  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [settingsTab, setSettingsTab] = React.useState<SettingsTab | null>(null);
   const profileRequest = React.useRef(0);
   const [profileError, setProfileError] = React.useState("");
   const [retrying, setRetrying] = React.useState(false);
@@ -484,7 +491,6 @@ export function App() {
   const [settingsData, setSettingsData] = React.useState<ProfileSettingsData | null>(null);
   // The /device page that `jarvis login` links to: the code waits here through sign-in and the terms.
   const [deviceCode, setDeviceCode] = React.useState<string | null>(null);
-  const [connectionsOpen, setConnectionsOpen] = React.useState(false);
   const [connectionsLoading, setConnectionsLoading] = React.useState(false);
   const [spotifyEnabled, setSpotifyEnabled] = React.useState(false);
   const [spotifyLinked, setSpotifyLinked] = React.useState(false);
@@ -504,7 +510,6 @@ export function App() {
     tone: "" | "ok" | "warn" | "error";
   }>({ text: "", tone: "" });
   const [whitelistRecentLabels, setWhitelistRecentLabels] = React.useState<Record<string, string>>({});
-  const [diagnosticsOpen, setDiagnosticsOpen] = React.useState(false);
   const [diagnosticsData, setDiagnosticsData] = React.useState<DiagnosticsData | null>(null);
   const [diagnosticsError, setDiagnosticsError] = React.useState("");
 
@@ -713,7 +718,7 @@ export function App() {
     activeView === "usage" ? "Usage" :
     activeView === "install" ? "CLI & ACP" :
     activeView === "files" || activeView === "artifacts"
-      ? activeView === "files" && !filesPath ? "My files" : "Files"
+      ? "Files"
         : activeView === "sites"
           ? "Sites"
           : activeView === "memory"
@@ -747,15 +752,15 @@ export function App() {
 
     let baseTitle: string;
     if (activeView === "whitelist") {
-      baseTitle = "Whitelist · Jarvis";
+      baseTitle = "Whitelist · Jarvis Chat";
     } else if (activeView === "usage") {
-      baseTitle = "Usage · Jarvis";
+      baseTitle = "Usage · Jarvis Chat";
     } else if (activeView === "install") {
-      baseTitle = "CLI & ACP · Jarvis";
+      baseTitle = "CLI & ACP · Jarvis Chat";
     } else if (activeView === "files") {
       baseTitle = selectedFile?.name
         ? `${selectedFile.name} · Files · Jarvis Chat`
-        : "Workspace files · Jarvis Chat";
+        : "Files · Jarvis Chat";
     } else if (activeView === "artifacts") {
       baseTitle = "Artifacts · Jarvis Chat";
     } else if (activeView === "sites") {
@@ -975,7 +980,7 @@ export function App() {
     async (status = "", tone: "" | "ok" | "warn" | "error" = "") => {
       const epoch = sessionEpochRef.current;
       setDrawerOpen(false);
-      setConnectionsOpen(true);
+      setSettingsTab("connections");
       setConnectionsLoading(true);
       setConnectionsStatus({ text: status, tone });
       try {
@@ -1032,11 +1037,6 @@ export function App() {
     setSettingsData((prev) => prev ? { ...prev, ...payload } : prev);
   }, [api]);
 
-  const openSettings = React.useCallback(() => {
-    setDrawerOpen(false);
-    setSettingsOpen(true);
-    void loadProfileSettings();
-  }, [loadProfileSettings]);
 
   const loadDiagnostics = React.useCallback(async () => {
     const epoch = sessionEpochRef.current;
@@ -1075,6 +1075,12 @@ export function App() {
       }
     }
   }, [api]);
+
+  useReloadOnReturn(() => {
+    if (activeView === "whitelist") void loadWhitelist(true);
+    // The list only: a file open beside it, edited or not, stays as it is.
+    if (activeView === "files" && dirData && !loadingDir) void loadWorkspaceDir(filesPath);
+  });
 
   const allowWhitelistEntry = React.useCallback(
     async (provider: "google" | "discord", account: string): Promise<boolean> => {
@@ -1152,17 +1158,26 @@ export function App() {
 
   const openDiagnostics = React.useCallback(() => {
     setDrawerOpen(false);
-    setDiagnosticsOpen(true);
+    setSettingsTab("diagnostics");
     void loadDiagnostics();
   }, [loadDiagnostics]);
 
+  /** Open the settings at one section, loading what that section shows. */
+  const openSettings = React.useCallback((tab: SettingsTab) => {
+    if (tab === "connections") return void openConnections();
+    if (tab === "diagnostics") return openDiagnostics();
+    setDrawerOpen(false);
+    setSettingsTab(tab);
+    if (tab === "personality") void loadProfileSettings();
+  }, [loadProfileSettings, openConnections, openDiagnostics]);
+
   React.useEffect(() => {
-    if (!diagnosticsOpen) return;
+    if (settingsTab !== "diagnostics") return;
     const id = window.setInterval(() => {
       if (!document.hidden) void loadDiagnostics();
     }, 5000);
     return () => window.clearInterval(id);
-  }, [diagnosticsOpen, loadDiagnostics]);
+  }, [settingsTab, loadDiagnostics]);
 
   const renderLoadedChat = React.useCallback(
     (chat: ChatDetail | null, winSize?: number) => {
@@ -1184,13 +1199,16 @@ export function App() {
   );
 
   const openChat = React.useCallback(
-    async (id: string | null, navigate = true, keepError = false) => {
+    async (id: string | null, navigate = true, keepError = false, stay = false) => {
       const epoch = sessionEpochRef.current;
       const viewToken = ++chatViewTokenRef.current;
       // An Undo belongs to the chat it was offered in.
       if (noticeRef.current?.undo) showNotice("");
-      setDrawerOpen(false);
-      setActiveView("chat");
+      // A chat the page loads again by itself does not take the reader from the page they are on.
+      if (!stay) {
+        setDrawerOpen(false);
+        setActiveView("chat");
+      }
       switchDraft(id ?? undefined);
       if (navigate) {
         window.history.pushState(null, "", id ? `/?chat=${encodeURIComponent(id)}` : "/");
@@ -1198,6 +1216,7 @@ export function App() {
       // Showing the saved chat after a followed reply failed keeps the failure on screen.
       if (!keepError) setErrorText("");
       stopAudio();
+      setChatFailure((prev) => (prev && prev.id === id ? prev : null));
       if (!id) {
         setChatLoading(false);
         renderLoadedChat(null);
@@ -1216,6 +1235,7 @@ export function App() {
         if (epoch !== sessionEpochRef.current || viewToken !== chatViewTokenRef.current) return;
         cacheChat(chat);
         renderLoadedChat(chat);
+        setChatFailure(null);
         void attachRunRef.current(chat);
       } catch (err) {
         if (
@@ -1225,13 +1245,19 @@ export function App() {
         ) {
           return;
         }
-        chatCacheRef.current.delete(id);
-        renderLoadedChat(null);
         if (err instanceof NotFoundError) {
+          chatCacheRef.current.delete(id);
+          setChats((prev) => prev.filter((chat) => chat.id !== id));
+          setChatFailure(null);
+          renderLoadedChat(null);
           window.history.replaceState(null, "", "/");
+          setErrorText("This chat no longer exists.");
           return;
         }
-        setErrorText(failureText(err, "Could not open chat."));
+        if (!cached && activeChatIdRef.current !== id) {
+          renderLoadedChat({ id, title: chatsRef.current.find((chat) => chat.id === id)?.title ?? "", messages: [] });
+        }
+        setChatFailure({ id, text: failureText(err, "Couldn’t open this chat.") });
       } finally {
         if (epoch === sessionEpochRef.current && viewToken === chatViewTokenRef.current) {
           setChatLoading(false);
@@ -1254,6 +1280,7 @@ export function App() {
       if (activeSubjectRef.current !== null && nextSubj !== activeSubjectRef.current) {
         sessionEpochRef.current += 1;
         setManualCompact(null);
+        setChatLoading(false);
         whitelistWrite.current = false;
         setWhitelistData(null);
         setWhitelistRecentLabels({});
@@ -1269,7 +1296,7 @@ export function App() {
         readingFile.current?.abort();
         switchDraft();
         setSettingsData(null);
-        setSettingsOpen(false);
+        setSettingsTab(null);
         setProfileError("");
         setSelectedFile(null);
         setDirData(null);
@@ -1302,6 +1329,8 @@ export function App() {
         chatCacheRef.current.clear();
         stopAudio();
       }
+      // The chat is loaded afresh below: an earlier failure says nothing about it.
+      setChatFailure(null);
       setProfile(next);
       setAssistantName(next.assistant?.trim() || "Jarvis");
       if (!driverRef.current) setRunInfo(next.run ?? null);
@@ -1314,10 +1343,10 @@ export function App() {
           title: "Sign in to Jarvis",
           copy:
             denied === "denied"
-              ? "Use an approved account."
+              ? "That account has no access. Use the one you were invited with."
               : denied === "retry"
                 ? "Sign-in couldn’t finish. Try again."
-                : "Private local-assistant pilot. Use your invited account.",
+                : "Use the account you were invited with.",
         });
         setLoading(false);
         return;
@@ -1328,7 +1357,7 @@ export function App() {
         setGateState({
           mode: "terms",
           title: "Before you start",
-          copy: "Jarvis Chat is a recorded pilot. Read what that means and agree to continue.",
+          copy: "This is a private test, and what you do here is recorded. Read what that means and agree to continue.",
         });
         setLoading(false);
         return;
@@ -1391,7 +1420,7 @@ export function App() {
         void openConnections(
           spotifyParam === "connected"
             ? "Spotify connected."
-            : "Spotify couldn’t connect. Check that the account is approved for this pilot.",
+            : "Spotify couldn’t connect. Check that the account is approved for Jarvis.",
           spotifyParam === "connected" ? "ok" : "error",
         );
       }
@@ -1468,11 +1497,26 @@ export function App() {
     };
   }, [pollStatus, checkFrontendUpdate, openChat, connect, chatLoading, profile]);
 
+  // A chat that did not load is asked for again when the connection comes back.
+  const serverAnswers = statusData !== null;
+  const retryChat = React.useRef(() => {});
+  retryChat.current = () => {
+    if (chatFailure && !chatLoading && activeView === "chat") void openChat(chatFailure.id, false, false, true);
+  };
+  React.useEffect(() => {
+    if (serverAnswers) retryChat.current();
+    const retry = () => retryChat.current();
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [serverAnswers, activeView]);
+
+  useCloseRequest(drawerOpen, () => setDrawerOpen(false));
   // Escape closes mobile drawer
   React.useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !document.getElementById("root")?.inert) {
+        e.preventDefault();
         setDrawerOpen(false);
       }
     };
@@ -1505,7 +1549,11 @@ export function App() {
         const data = (await (await api(`/api/files${query}`)).json()) as WorkspaceDirData;
         if (epoch !== sessionEpochRef.current || req !== filesDirReqRef.current) return;
         setFilesPath(data.path || "");
-        setDirData(data);
+        // A list loaded again keeps the folder sizes it showed until they are counted afresh.
+        setDirData(current => {
+          const known = new Map(current?.entries.map(entry => [entry.path, entry.totals]));
+          return { ...data, entries: data.entries.map(entry => ({ ...entry, totals: known.get(entry.path) })) };
+        });
         // Browsing and previewing never wait for a recursive metadata scan.
         if (data.entries.some(entry => entry.kind === "dir")) {
           const controller = new AbortController();
@@ -1516,9 +1564,9 @@ export function App() {
             .then(({ folders }: { folders?: Record<string, FolderTotals> }) => {
               if (!folders || controller.signal.aborted || req !== filesDirReqRef.current ||
                   epoch !== sessionEpochRef.current) return;
-              setDirData(current => current !== data ? current : {
-                ...data,
-                entries: data.entries.map(entry => entry.kind === "dir"
+              setDirData(current => current && {
+                ...current,
+                entries: current.entries.map(entry => entry.kind === "dir"
                   ? { ...entry, totals: folders[entry.path] } : entry),
               });
             })
@@ -1690,6 +1738,10 @@ export function App() {
 
   const changeView = React.useCallback(
     (next: ActiveView, destination?: ReturnType<typeof readDestination>) => {
+      if (next === "usage" && profile && !profile.owner && !profile.local) {
+        openSettings("usage");
+        next = "chat";
+      }
       const needsWorkspace = next === "files" || next === "artifacts" || next === "sites";
       const allowed = (needsWorkspace && !profile?.sandbox) || (next === "usage" && profile?.local)
         || (next === "whitelist" && (!profile?.owner || profile.local))
@@ -1752,14 +1804,14 @@ export function App() {
   }, [profile]);
 
   React.useEffect(() => {
-    if (!fileDirty && !artifactDirty && !siteDirty && !voiceDirty) return;
+    if (!fileDirty && !artifactDirty && !siteDirty && !voiceDirty && !personalityDirty) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [fileDirty, artifactDirty, siteDirty, voiceDirty]);
+  }, [fileDirty, artifactDirty, siteDirty, voiceDirty, personalityDirty]);
 
   /* --- Modes & Slash Commands -------------------------------------------------------- */
 
@@ -1786,33 +1838,33 @@ export function App() {
       { name: "/new", about: "Start a new conversation" },
       { name: "/compact", about: "Summarize earlier turns (optional focus)", hint: "[focus]" },
       { name: "/context", about: "Show current context window usage" },
-      { name: "/status", about: "Refresh service status and last reply speed" },
+      { name: "/status", about: "Show service status and last reply speed" },
       { name: "/memory", about: "Open saved memories" },
       { name: "/copy", about: "Copy the last assistant reply" },
       { name: "/export", about: "Download this chat as a Markdown file" },
-      { name: "/display", about: "Switch reply streaming mode", hint: "[streamed|blocks]", choices: ["streamed", "blocks"] },
+      { name: "/display", about: "Choose how replies appear", hint: "[streamed|blocks]", choices: ["streamed", "blocks"] },
       { name: "/theme", about: "Switch theme", hint: "[system|dark|light]", choices: ["system", "dark", "light"] },
-      { name: "/accessibility", about: "Open accessibility and display options" },
-      { name: "/diagnostics", about: "Open service diagnostics" },
+      { name: "/accessibility", about: "Open the appearance settings" },
+      { name: "/diagnostics", about: "Open the diagnostics in settings" },
     ];
     if (profile?.sandbox) {
-      list.splice(4, 0, { name: "/files", about: "Open workspace files explorer" });
-      list.splice(list.length - 2, 0, { name: "/settings", about: "Open profile and voice settings" });
+      list.splice(4, 0, { name: "/files", about: "Open your files" });
+      list.splice(list.length - 2, 0, { name: "/settings", about: "Open settings" });
       if (profile.spotify !== false || profile.login?.discord || profile.login?.google) {
         list.splice(list.length - 2, 0, { name: "/connections", about: "Manage sign-in links and Spotify" });
       }
     }
     if (profile?.owner && !profile.local) {
-      list.splice(list.length - 2, 0, { name: "/whitelist", about: "Manage approved accounts and user activity" });
+      list.splice(list.length - 2, 0, { name: "/whitelist", about: "Manage who can use Jarvis" });
     }
     if (profile?.speech) {
-      list.splice(4, 0, { name: "/speak", about: "Toggle or set spoken replies", hint: "[on|off]", choices: ["on", "off"] });
+      list.splice(4, 0, { name: "/speak", about: "Turn spoken replies on or off", hint: "[on|off]", choices: ["on", "off"] });
     }
     if (profile?.vision) {
       list.splice(4, 0, { name: "/image", about: "Attach an image for Jarvis to read" });
     }
     if (profile && !profile.local) {
-      list.push({ name: "/logout", about: "Sign out of Jarvis Chat" });
+      list.push({ name: "/logout", about: "Sign out" });
     }
     return list;
   }, [profile]);
@@ -2126,7 +2178,7 @@ export function App() {
             askedRef.current = true;
             draft.clip = clip || undefined;
             if (send) setDictatedSend({ ...send, draft });
-            else setStatusText("Check the text, then send it.");
+            else showNotice("Check the text, then send it.");
             inputRef.current?.focus();
           }
         },
@@ -2454,17 +2506,17 @@ export function App() {
       if (cmd.name === "/new") { startNewChat(); return; }
       if (cmd.name === "/files") { changeView("files"); return; }
       if (cmd.name === "/memory") { changeView("memory"); return; }
-      if (cmd.name === "/settings") { void openSettings(); return; }
+      if (cmd.name === "/settings") { void openSettings("personality"); return; }
       if (cmd.name === "/connections") { void openConnections(); return; }
       if (cmd.name === "/whitelist") { changeView("whitelist"); return; }
-      if (cmd.name === "/accessibility") { setA11yOpen(true); return; }
+      if (cmd.name === "/accessibility") { openSettings("appearance"); return; }
       if (cmd.name === "/diagnostics") { openDiagnostics(); return; }
       if (cmd.name === "/image") { document.getElementById("image-input")?.click(); return; }
       if (cmd.name === "/logout") { void handleLogout(); return; }
       if (cmd.name === "/speak") {
         const next = arg === "on" ? true : arg === "off" ? false : !speakReplies;
         setSpeakPersisted(next);
-        setStatusText(`Spoken replies ${next ? "on" : "off"}.`);
+        showNotice(`Spoken replies ${next ? "on" : "off"}.`);
         return;
       }
       if (cmd.name === "/display") {
@@ -2475,20 +2527,21 @@ export function App() {
               ? "blocks"
               : "streamed";
         updatePrefs({ ...prefs, responseMode: next });
-        setStatusText(
+        showNotice(
           next === "blocks"
-            ? "Response delivery: Blocks (section by section)."
-            : "Response delivery: Streamed (word by word).",
+            ? "Replies now appear a section at a time."
+            : "Replies now appear word by word.",
         );
         return;
       }
       if (cmd.name === "/theme") {
         const next = arg === "dark" || arg === "light" || arg === "system" ? arg : nextTheme(prefs.theme);
         updatePrefs({ ...prefs, theme: next });
-        setStatusText(`Theme: ${next[0].toUpperCase()}${next.slice(1)}.`);
+        showNotice(`Theme: ${next[0].toUpperCase()}${next.slice(1)}.`);
         return;
       }
       if (cmd.name === "/compact") {
+        if (chatFailureRef.current) return;
         const targetChat = activeChatIdRef.current;
         const epoch = sessionEpochRef.current;
         const request = requestIdRef.current;
@@ -2536,7 +2589,7 @@ export function App() {
             const afterText = typeof data.after === "number" ? numberFormat.format(data.after) : "";
             const detail =
               beforeText && afterText
-                ? `Summarized ${data.folded ?? 0} earlier turn${data.folded === 1 ? "" : "s"} (~${beforeText} → ~${afterText} tokens).`
+                ? `Summarized ${data.folded ?? 0} earlier turn${data.folded === 1 ? "" : "s"} (from about ${beforeText} to ${afterText} tokens).`
                 : "Earlier turns summarized.";
             showNotice(detail);
             setStatusText("Earlier turns summarized.");
@@ -2566,7 +2619,7 @@ export function App() {
           [
             `Used: ${contextState.estimated && contextState.used > 0 ? "~" : ""}${numberFormat.format(contextState.used)} / ${numberFormat.format(contextState.window)} tokens (${pct}%)`,
             `Remaining: ${numberFormat.format(Math.max(0, contextState.window - contextState.used))} tokens`,
-            `Turns in this chat: ${numberFormat.format(contextState.turns || 0)}`,
+            `Your messages in this chat: ${numberFormat.format(contextState.turns || 0)}`,
           ].join("\n"),
         );
         return;
@@ -2582,10 +2635,10 @@ export function App() {
       }
       if (cmd.name === "/copy") {
         const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-        if (!lastAssistant) { setStatusText("No reply to copy yet."); return; }
+        if (!lastAssistant) { showNotice("No reply to copy yet."); return; }
         try {
           await navigator.clipboard.writeText(lastAssistant.content);
-          setStatusText("Copied last reply.");
+          showNotice("Copied the last reply.");
         } catch {
           setErrorText("Couldn’t copy to the clipboard.");
         }
@@ -2593,7 +2646,7 @@ export function App() {
       }
       if (cmd.name === "/export") {
         const realMsgs = messages.filter((m) => m.role === "user" || m.role === "assistant");
-        if (!realMsgs.length) { setStatusText("Nothing to export in this chat yet."); return; }
+        if (!realMsgs.length) { showNotice("Nothing to export in this chat yet."); return; }
         const title = activeChatTitle || "Jarvis Chat";
         const md = [`# ${title}\n`, ...realMsgs.map((m) => `## ${m.role === "user" ? "You" : assistantName}\n\n${m.content}\n`)];
         const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "chat";
@@ -2604,7 +2657,7 @@ export function App() {
         a.download = `jarvis-${slug}.md`;
         a.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setStatusText(`Exported ${a.download}.`);
+        showNotice(`Exported ${a.download}.`);
       }
     },
     [
@@ -2647,7 +2700,7 @@ export function App() {
   ) => {
     const draft = activeDraft.current;
     const trimmed = attach ? "" : (overrideText !== undefined ? overrideText : inputValue).trim();
-    if (!attach && chatLoading) return;
+    if (!attach && (chatLoading || chatFailure)) return;
     const attached = attach || overrideText !== undefined ? [] : pendingImages;
     if (attached.length && !imageIds.length) {
       const request = new ImageSend(draft);
@@ -2936,6 +2989,11 @@ export function App() {
           if (event.title) startedTitle = event.title;
           startedAtMs = event.started_at * 1000;
           if (event.request) requestIdRef.current = followedRequest = event.request;
+          // The page made up an id for a run it joined unnamed: the reply takes its real name, which a reload gives it too.
+          if (event.request && event.request !== reqId && isSameView()) {
+            const { request } = event;
+            setMessages((prev) => prev.map((m) => (m.id === asstMsgId ? { ...m, request } : m)));
+          }
           if (event.chat) setRunInfo({ chat: event.chat, title: event.title ?? "", started_at: event.started_at });
         }
         syncLive();
@@ -3284,6 +3342,7 @@ export function App() {
   }, [
     inputValue,
     chatLoading,
+    chatFailure,
     pendingImages,
     runSlashCommand,
     addSystemNote,
@@ -3329,7 +3388,7 @@ export function App() {
       cancelImageSend();
       return;
     }
-    if (chatLoading || manualCompact || uploading) return;
+    if (chatLoading || chatFailure || manualCompact || uploading) return;
     if (ids) {
       setImageSend(null);
       const mode = imageSend.interruptRequest === requestIdRef.current ? imageSend.action : "queue";
@@ -3345,7 +3404,7 @@ export function App() {
       if (!(err instanceof SessionEndedError)) setErrorText(failureText(err, "Could not upload image."));
     });
   }, [imageSend, inputValue, pendingImages, activeChatId, gateState, activeView, profile?.vision,
-    dictating, chatLoading, manualCompact, handleSubmit, uploadImage, cancelImageSend]);
+    dictating, chatLoading, chatFailure, manualCompact, handleSubmit, uploadImage, cancelImageSend]);
 
   /** Send what the box holds; while it is being dictated, once the last words are in it. */
   const submitComposer = (action?: ComposerSendMode) => {
@@ -3361,13 +3420,15 @@ export function App() {
   /** Send what was said after the wake word. The draft and its pictures stay in the box. */
   const submitAsked = React.useCallback((heard: Heard) => {
     setErrorText("");
+    // The open chat did not load and takes no message: the words wait in the box.
+    if (chatFailureRef.current) return restoreWords(activeDraft.current, heard.text);
     const waits = requestIdRef.current || (runInfoRef.current && runInfoRef.current.chat !== activeChatIdRef.current);
     activeDraft.current.clip = waits ? undefined : heard.clip; // a recording goes with the request it starts
     askedAloudRef.current.add(heard.text);
     askedRef.current = true;
     if (driverRef.current) driverRef.current.saidMore = true;
     void submitOverrideRef.current?.(heard.text);
-  }, []);
+  }, [restoreWords]);
   const handsFree = useHandsFree({
     on: prefs.handsFree && !gateState && Boolean(profile?.hands_free),
     held: recording || dictating === "finishing",
@@ -3427,7 +3488,7 @@ export function App() {
         setChats((prev) => mergeChatList(prev, fresh));
       }
       // A run begun elsewhere in the chat that is open: load it and follow it.
-      if (next.run && next.run.chat === activeChatIdRef.current) void openChat(next.run.chat, false);
+      if (next.run && next.run.chat === activeChatIdRef.current && !chatFailureRef.current) void openChat(next.run.chat, false, false, true);
     } catch {
       if (request === statusRequest.current) applyServiceStatus(null);
     }
@@ -3645,9 +3706,7 @@ export function App() {
           loginProviders={profile?.login}
           statusState={derivedStatus.state}
           statusDetail={derivedStatus.detail}
-          theme={prefs.theme}
-          onCycleTheme={() => updatePrefs({ ...prefs, theme: nextTheme(prefs.theme) })}
-          onOpenAccessibility={() => setA11yOpen(true)}
+          onOpenAppearance={() => setA11yOpen(true)}
           onAcceptTerms={async () => {
             await api("/api/consent", { version: profile?.terms });
             await connect();
@@ -3658,7 +3717,7 @@ export function App() {
             void connect().finally(() => setRetrying(false));
           }}
         />
-        <AccessibilityDialog
+        <AppearanceDialog
           open={a11yOpen}
           onOpenChange={setA11yOpen}
           prefs={prefs}
@@ -3671,26 +3730,19 @@ export function App() {
   if (!profile) return null;
 
   const inConversation = activeView === "chat" && Boolean(activeChatId || messages.length);
-  const mobileNav = (
-    <MobileNav
-      activeView={workspaceTab}
-      showFiles={Boolean(profile.sandbox)}
-      onChangeView={chooseTab}
-    />
-  );
+  const settingsTabs = settingsTabsFor(profile);
   const workspace = (
     <TimeFormatContext.Provider value={prefs.timeFormat}>
-    <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)]">
+    <div className="grid h-dvh grid-cols-[minmax(0,1fr)] bg-background text-foreground lg:grid-cols-[15.75rem_minmax(0,1fr)] lg:data-alone:grid-cols-[minmax(0,1fr)]" data-alone={sidebarHidden || undefined}>
       <Sidebar
-        mobileNav={inConversation ? mobileNav : null}
-        ownerTools={inConversation && <MobileOwnerTools profile={profile} onChangeView={chooseTab} />}
+        activeView={workspaceTab}
+        onChangeView={chooseTab}
         profile={profile}
         chats={shownChats}
         activeChatId={activeView === "chat" ? activeChatId : undefined}
         liveChatId={liveChatId ?? runInfo?.chat}
         busy={busy || Boolean(runInfo)}
         drawerOpen={drawerOpen}
-        theme={prefs.theme}
         onCloseDrawer={closeDrawer}
         onNewChat={startNewChat}
         onOpenChat={(id) => void openChat(id, true)}
@@ -3701,21 +3753,11 @@ export function App() {
           setDeleteError("");
           setDeleteDialog({ ids, title });
         }}
-        usageActive={activeView === "usage"}
-        onOpenUsage={() => {
-          closeDrawer();
-          changeView("usage");
-        }}
         installActive={activeView === "install"}
         onOpenInstall={showInstaller ? () => changeView("install") : undefined}
-        onOpenSettings={() => void openSettings()}
-        onOpenConnections={() => void openConnections()}
-        onOpenAccessibility={() => {
-          setDrawerOpen(false);
-          setA11yOpen(true);
-        }}
-        onOpenDiagnostics={openDiagnostics}
-        onCycleTheme={() => updatePrefs({ ...prefs, theme: nextTheme(prefs.theme) })}
+        onOpenSettings={() => openSettings(settingsTabs[0])}
+        hidden={sidebarHidden}
+        onHide={() => showSidebar(false)}
         onLogout={() => void handleLogout()}
       />
 
@@ -3723,20 +3765,22 @@ export function App() {
         id="main"
         tabIndex={-1}
         inert={drawerOpen || undefined}
-        className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-surface md:m-2 md:rounded-2xl md:border md:border-border lg:ml-0"
+        className="flex min-h-0 min-w-0 flex-col overflow-clip bg-surface lg:not-in-data-alone:border-s lg:not-in-data-alone:border-border"
       >
 
         <Header
           heading={headerHeading}
-          fileActionsRef={setFileActions}
-          hasConversation={Boolean(activeChatId || messages.length)}
-          activeView={workspaceTab}
-          profile={profile}
+          pageActionsRef={setPageActions}
+          inChat={activeView === "chat"}
+          wide={activeView === "files" || activeView === "artifacts"}
           drawerOpen={drawerOpen}
-          onToggleDrawer={() => setDrawerOpen((o) => !o)}
-          onChangeView={chooseTab}
-          onOpenMobileOptions={() => setMobileOptionsOpen(true)}
-          onNewChat={startNewChat}
+          sidebarHidden={sidebarHidden}
+          onToggleDrawer={() => {
+            if (window.matchMedia("(min-width: 1024px)").matches) showSidebar(true);
+            else setDrawerOpen((o) => !o);
+          }}
+          onOpenOptions={() => setMobileOptionsOpen(true)}
+          onNewChat={inConversation ? startNewChat : undefined}
         />
 
         <UpdateNotice
@@ -3751,18 +3795,15 @@ export function App() {
               home={{
                 recent: shownChats,
                 onChat: id => void openChat(id),
-                onShortcut: destination => {
-                  if (destination === "settings") void openSettings();
-                  else if (destination === "accessibility") setA11yOpen(true);
-                  else changeView(destination);
-                },
               }}
               profile={profile}
               assistantName={assistantName}
               messages={messages}
               onLoadSteps={loadSteps}
-              chatLoading={chatLoading && !cachedView}
+              chatLoading={chatLoading && !cachedView && !chatFailure}
               refreshingChat={chatLoading}
+              loadError={chatFailure?.text}
+              onRetryLoad={() => { if (chatFailure) void openChat(chatFailure.id, false); }}
               chatViewKey={chatViewTokenRef.current}
               busy={busy && !otherRun}
               inputValue={inputValue}
@@ -3786,11 +3827,18 @@ export function App() {
               queue={queueState.chat === activeChatId ? queueState.view : EMPTY_QUEUE}
               effort={effort}
               onOpenMobileOptions={() => setMobileOptionsOpen(true)}
+              onOpenLimits={() => changeView("usage")}
               onEffortChange={changeEffort}
               reduceMotion={effectiveReduceMotion}
               onInputChange={handleInputChange}
               onSubmit={submitComposer}
-              onAnswer={text => void handleSubmit(text)}
+              onAnswer={text => {
+                // What is being written stays in the box, and so does a recording of it.
+                const draft = activeDraft.current, { clip } = draft;
+                draft.clip = undefined;
+                void handleSubmit(text);
+                draft.clip = clip;
+              }}
               settings={{ prefs, effort, profile: settingsData, load: loadProfileSettings,
                 apply: updatePrefs, changeEffort, save: saveProfile }}
               onStop={() => void handleStop()}
@@ -3817,6 +3865,7 @@ export function App() {
 
         {activeView === "whitelist" && profile.owner && !profile.local ? (
           <WhitelistView
+            actionHost={pageActions}
             data={whitelistData}
             loading={whitelistLoading}
             refreshing={whitelistRefreshing}
@@ -3830,8 +3879,8 @@ export function App() {
           />
         ) : null}
 
-        {activeView === "usage" && !profile.local ? (
-          <UsageView key={profile.subject} owner={Boolean(profile.owner)} />
+        {activeView === "usage" && profile.owner && !profile.local ? (
+          <UsageView key={profile.subject} actionHost={pageActions} />
         ) : null}
 
         {activeView === "install" && showInstaller ? <InstallClient /> : null}
@@ -3839,7 +3888,7 @@ export function App() {
         {profile.sandbox && (activeView === "files" || fileDirty) ? (
           <div key={`files-${profile.subject}-${fileEditorVersion}`} className={activeView === "files" ? "contents" : "hidden"}>
           <FilesView
-            actionHost={activeView === "files" ? fileActions : null}
+            actionHost={activeView === "files" ? pageActions : null}
             layout={fileLayout}
             onLayoutChange={setFileLayout}
             onDirtyChange={setFileDirty}
@@ -3927,7 +3976,7 @@ export function App() {
 
         {profile.sandbox && (activeView === "artifacts" || artifactDirty) ? (
           <div key={profile.subject} className={activeView === "artifacts" ? "contents" : "hidden"}>
-            <ArtifactsView api={api} onExpandVisual={expandVisual}
+            <ArtifactsView actionHost={activeView === "artifacts" ? pageActions : null} api={api} onExpandVisual={expandVisual}
               onRoot={() => browseFolder("")}
               onBrowse={() => browseFolder("artifacts")}
               hasSourceFolder={dirData?.entries.some(entry => entry.kind === "dir" && entry.path === "artifacts")}
@@ -3943,7 +3992,7 @@ export function App() {
 
         {profile.sandbox && (activeView === "sites" || siteDirty) ? (
           <div key={`sites-${profile.subject}`} className={activeView === "sites" ? "contents" : "hidden"}>
-          <SitesView onDirtyChange={setSiteDirty} api={api} selected={manageSite} onEdit={path => {
+          <SitesView actionHost={activeView === "sites" ? pageActions : null} onDirtyChange={setSiteDirty} api={api} selected={manageSite} onEdit={path => {
           changeView("chat");
           const words = activeDraft.current.text;
           setInputValue(`${words}${words ? "\n\n" : ""}Update the site built from ${JSON.stringify(path)}. `);
@@ -3954,6 +4003,7 @@ export function App() {
 
         {activeView === "memory" ? (
           <MemoryView
+            actionHost={pageActions}
             items={loadedQuery === memoryQuery.trim() ? memories : []}
             stale={loadedQuery === memoryQuery.trim() && Boolean(memoryError)}
             notes={notes}
@@ -4027,7 +4077,6 @@ export function App() {
           </div>
         ) : null}
 
-        {!inConversation && mobileNav}
       </main>
 
       {/* Dialogs & Mobile Sheets */}
@@ -4039,59 +4088,6 @@ export function App() {
           forgetDeviceCode();
         }}
       />
-      <ConnectionsDialog
-        open={connectionsOpen}
-        onOpenChange={setConnectionsOpen}
-        loading={connectionsLoading}
-        loginProviders={profile.login}
-        linkedSignins={profile.linked_signins}
-        linkingProvider={linkingProvider}
-        spotifyEnabled={spotifyEnabled}
-        spotifyLinked={spotifyLinked}
-        statusText={connectionsStatus.text}
-        statusTone={connectionsStatus.tone}
-        disconnecting={disconnectingSpotify}
-        onLinkProvider={async (provider) => {
-          setLinkingProvider(provider);
-          try {
-            const res = (await (await api("/auth/link", { provider })).json()) as { url: string };
-            window.location.assign(res.url);
-          } catch (err) {
-            if (!(err instanceof SessionEndedError)) {
-              setConnectionsStatus({
-                text: failureText(err, "Could not start account linking."),
-                tone: "error",
-              });
-            }
-          } finally {
-            setLinkingProvider(null);
-          }
-        }}
-        onDisconnectSpotify={async () => {
-          setDisconnectingSpotify(true);
-          try {
-            await api("/spotify/disconnect", {});
-            await openConnections("Spotify disconnected.", "ok");
-          } catch (err) {
-            if (!(err instanceof SessionEndedError)) {
-              setConnectionsStatus({
-                text: failureText(err, "Could not disconnect Spotify."),
-                tone: "error",
-              });
-            }
-          } finally {
-            setDisconnectingSpotify(false);
-          }
-        }}
-      />
-
-      <AccessibilityDialog
-        open={a11yOpen}
-        onOpenChange={setA11yOpen}
-        prefs={prefs}
-        onChange={updatePrefs}
-      />
-
       {pendingFolder ? (
         <WorkspaceActionDialog
           title="Discard file edits?"
@@ -4120,27 +4116,60 @@ export function App() {
         />
       ) : null}
 
-      <ProfileSettingsDialog
+      <SettingsDialog
         key={profile.subject}
-        profileError={profileError}
-        onRetry={loadProfileSettings}
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        data={settingsData}
-        onOpenVoices={() => {
-          setSettingsOpen(false);
-          changeView("voices");
+        tab={settingsTab}
+        tabs={settingsTabs}
+        onTab={openSettings}
+        onClose={() => setSettingsTab(null)}
+        onDirtyChange={setPersonalityDirty}
+        prefs={prefs}
+        onPrefs={updatePrefs}
+        personality={{ data: settingsData, error: profileError, onRetry: () => void loadProfileSettings(), onSave: saveProfile }}
+        diagnostics={{ data: diagnosticsData, errorText: diagnosticsError, contextState, compaction }}
+        connections={{
+          loading: connectionsLoading,
+          loginProviders: profile.login,
+          linkedSignins: profile.linked_signins,
+          linkingProvider,
+          spotifyEnabled,
+          spotifyLinked,
+          statusText: connectionsStatus.text,
+          statusTone: connectionsStatus.tone,
+          disconnecting: disconnectingSpotify,
+          onLinkProvider: async (provider) => {
+          setLinkingProvider(provider);
+          try {
+            const res = (await (await api("/auth/link", { provider })).json()) as { url: string };
+            window.location.assign(res.url);
+          } catch (err) {
+            if (!(err instanceof SessionEndedError)) {
+              setConnectionsStatus({
+                text: failureText(err, "Could not start account linking."),
+                tone: "error",
+              });
+            }
+          } finally {
+            setLinkingProvider(null);
+          }
+          },
+          onDisconnectSpotify: async () => {
+          setDisconnectingSpotify(true);
+          try {
+            await api("/spotify/disconnect", {});
+            await openConnections("Spotify disconnected.", "ok");
+          } catch (err) {
+            if (!(err instanceof SessionEndedError)) {
+              setConnectionsStatus({
+                text: failureText(err, "Could not disconnect Spotify."),
+                tone: "error",
+              });
+            }
+          } finally {
+            setDisconnectingSpotify(false);
+          }
+        },
         }}
-        onSave={saveProfile}
-      />
-
-      <DiagnosticsDialog
-        compaction={compaction}
-        open={diagnosticsOpen}
-        onOpenChange={setDiagnosticsOpen}
-        data={diagnosticsData}
-        errorText={diagnosticsError}
-        contextState={contextState}
       />
 
       <MobileOptionsDialog
@@ -4153,11 +4182,9 @@ export function App() {
         busy={busy && !otherRun}
         compacting={Boolean(manualCompact?.chat && manualCompact.chat === activeChatId || liveRun?.compacting && !otherRun)}
         onCompact={() => void runSlashCommand("/compact", busy && !otherRun)}
-        contextState={contextState}
+        contextState={chatFailure ? null : contextState}
         responseMode={prefs.responseMode}
         onChangeResponseMode={(responseMode) => updatePrefs({ ...prefs, responseMode })}
-        onOpenAccessibility={() => setA11yOpen(true)}
-        onOpenDiagnostics={openDiagnostics}
       />
 
       {renameDialog ? (
@@ -4175,7 +4202,7 @@ export function App() {
         title={
           deleteDialog?.ids.length === 1
             ? deleteDialog.title
-              ? `Delete “${deleteDialog.title}”?`
+              ? <>Delete “<bdi>{deleteDialog.title}</bdi>”?</>
               : "Delete this chat?"
             : `Delete ${deleteDialog?.ids.length ?? 0} chats?`
         }
@@ -4224,7 +4251,7 @@ export function App() {
         }
         body={
           forgetDialog?.length === 1
-            ? `Jarvis won't bring up “${forgetDialog[0].text}” again, and its words are wiped from your profile. This can't be undone.`
+            ? <>Jarvis won't bring up “<bdi>{forgetDialog[0].text}</bdi>” again, and its words are wiped from your profile. This can't be undone.</>
             : "Jarvis won't bring them up again, and their words are wiped from your profile. This can't be undone."
         }
         confirmLabel="Forget"
@@ -4269,7 +4296,7 @@ export function App() {
         onOpenChange={(v) => { if (!v) setForgetNote(null); }}
         title="Forget this instruction?"
         body={forgetNote
-          ? `Jarvis stops following “${forgetNote.text}” in every chat. This can't be undone.`
+          ? <>Jarvis stops following “<bdi>{forgetNote.text}</bdi>” in every chat. This can't be undone.</>
           : ""}
         confirmLabel="Forget"
         busy={forgetBusy}

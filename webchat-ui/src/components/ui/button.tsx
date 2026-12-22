@@ -18,14 +18,14 @@ const buttonVariants = cva(
         destructive:
           "bg-destructive text-destructive-foreground hover:brightness-95 active:brightness-90",
         "destructive-outline":
-          "border border-error-border bg-error-tint text-error-text hover:border-error-text active:brightness-95",
+          "border border-border-strong bg-subtle text-error-text hover:bg-error-tint active:bg-error-tint",
       },
       size: {
-        xs: "min-h-7 px-2 text-xs rounded-md",
-        sm: "min-h-8 px-2.5 text-xs rounded-lg",
-        default: "min-h-10 px-3.5 text-sm",
+        xs: "min-h-7 px-2 text-xs rounded-md pointer-coarse:min-h-11",
+        sm: "min-h-8 px-2.5 text-xs rounded-lg pointer-coarse:min-h-11",
+        default: "min-h-10 px-3.5 text-sm pointer-coarse:min-h-11",
         lg: "min-h-11 px-5 text-sm",
-        icon: "size-9 p-0 shrink-0",
+        icon: "size-9 p-0 shrink-0 pointer-coarse:size-11",
         "icon-touch": "size-11 p-0 shrink-0",
       },
     },

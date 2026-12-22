@@ -1,66 +1,78 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SitesView } from "../src/components/SitesView";
+import { SiteRow, SitesView } from "../src/components/SitesView";
+import type { SiteItem } from "../src/types";
+
+const source = readFileSync(new URL("../src/components/SitesView.tsx", import.meta.url), "utf8");
+const noop = () => {};
+const site = {
+  id: "example1234567890", title: "Example", url: "/sites/example1234567890/", path: "projects/example/dist",
+  visibility: "private", live: true, revision: 1, views_today: 1, created_at: 1700000000, expires_at: 1800000000,
+} as SiteItem;
+const row = (change: Partial<SiteItem> = {}, open = false) => renderToStaticMarkup(
+  <SiteRow item={{ ...site, ...change }} open={open} busy={false} onToggle={noop} onSave={noop} onReview={noop} onEdit={noop} />,
+);
 
 describe("the hosted sites view", () => {
   test("while the list loads it says so, not an empty state", () => {
     const html = renderToStaticMarkup(<SitesView api={() => Promise.resolve(new Response())} />);
-    expect(html).toContain("Loading hosted sites…");
-    expect(html).not.toContain("No hosted sites yet");
-    expect(html).toMatch(/aria-label="Refresh sites"/);
+    expect(html).toContain("Loading your sites…");
+    expect(html).not.toContain("No sites yet");
   });
 
-  test("the new-site form asks for the folder, and can be closed", () => {
-    const html = renderToStaticMarkup(
-      <SitesView api={() => Promise.resolve(new Response())} />,
-    );
-    expect(html).toContain("Hosted sites");
-    expect(html).toMatch(/>New site</);
-    // The form's fields only appear after the owner asks to host a site.
-    expect(html).not.toContain("Host site");
-    const src = readFileSync(
-      new URL("../src/components/SitesView.tsx", import.meta.url),
-      "utf8",
-    );
-    expect(src).toContain("Workspace folder");
-    expect(src).toContain("Title (optional)");
-    expect(src).toContain('value="public"');
+  test("the new-site form asks for the folder, and stays closed until it is asked for", () => {
+    const html = renderToStaticMarkup(<SitesView api={() => Promise.resolve(new Response())} />);
+    expect(html).toMatch(/aria-label="New site"/);
+    expect(html).not.toContain("<form");
+    const form = source.slice(source.indexOf("{creating && <form"));
+    expect(form).toContain("<FolderPicker");
+    for (const words of ["Title (optional)", "Who can open it", "Keep it online for"]) expect(form).toContain(words);
+    expect(form).toContain('value="public"');
+    for (const time of ["12 hours", "3 days"]) expect(source).toContain(`label: "${time}"`);
   });
 
-  test("the view offers to host a folder when there are none", () => {
+  test("with no sites it says how to get one, and every change has its own request", () => {
     // The loading placeholder hides the empty state on first paint; the source still names both.
-    const src = readFileSync(new URL("../src/components/SitesView.tsx", import.meta.url), "utf8");
-    expect(src).toContain("No hosted sites yet");
-    expect(src).toContain("/api/sites/create");
-    expect(src).toContain("/api/sites/update");
-    expect(src).toContain("/api/sites/delete");
-    expect(src).toContain("Make private");
-    expect(src).toContain("Make public");
-    expect(src).toContain("Copy link");
+    expect(source).toContain("No sites yet");
+    for (const path of ["/api/sites/create", "/api/sites/update", "/api/sites/delete"]) expect(source).toContain(path);
   });
 
-  test("the sites view renders path and created_at without crashing and is wired into navigation", async () => {
-    const src = (path: string) => Bun.file(new URL("../src/" + path, import.meta.url)).text();
-    const sitesSrc = await src("components/SitesView.tsx");
-    expect(sitesSrc).toContain("{item.path}");
-    expect(sitesSrc).toContain("item.created_at");
-    expect(await src("types.ts")).toContain("path: string;");
-    expect(await src("components/Header.tsx")).toContain('value="sites"');
-    expect(await src("components/MobileNav.tsx")).toContain('id: "sites"');
-    expect(await src("App.tsx")).toContain('activeView === "sites"');
+  test("a live site has Open and Copy link beside its name, and the rest under Manage", () => {
+    const html = row();
+    expect(html).toContain("Online until");
+    expect(html).toContain('aria-label="Open Example"');
+    expect(html).toContain("Copy link");
+    expect(html).toContain("1 visit today");
+    expect(html).toMatch(/aria-expanded="false"[^>]*>Manage/);
+    expect(html).not.toMatch(/Rename|Make public|Extend|Stop hosting/);
   });
 
-  test("the sites view supports serving duration (12h default, 3d max) and resuming expired sites", async () => {
-    const src = (path: string) => Bun.file(new URL("../src/" + path, import.meta.url)).text();
-    const sitesSrc = await src("components/SitesView.tsx");
-    expect(sitesSrc).toContain("12 hours (default)");
-    expect(sitesSrc).toContain("72 hours (3 days max)");
-    expect(sitesSrc).toContain("Resume serving");
-    expect(sitesSrc).toContain("Extend serving");
-    expect(sitesSrc).toContain('action: "resume"');
-    expect(sitesSrc).toContain("ttl_hours");
-    expect(await src("types.ts")).toContain("expired?: boolean;");
-    expect(await src("types.ts")).toContain("expires_at?: number;");
+  test("Manage holds the name, who can open it, the time online, the content and the way to stop", () => {
+    const html = row({}, true);
+    for (const words of ["Rename", "Make public", "Set time", "Update from Files", "Edit with Jarvis", "Stop hosting"]) {
+      expect(html).toContain(`>${words}</button>`);
+    }
+    expect(html).toContain("projects/example/dist");
+    expect(html).not.toContain("Restore previous version");
+    expect(row({ rollback: true } as Partial<SiteItem>, true)).toContain("Restore previous version");
+    expect(row({ visibility: "public" }, true)).toContain("Make private");
+  });
+
+  test("new content leaves the chosen time alone, and what a change did is said in the site's own row", () => {
+    expect(source).toContain('onSave({ action: "release" })');
+    expect(source).toContain('onSave({ action: "rollback" })');
+    const html = renderToStaticMarkup(<SiteRow item={{ ...site }} open={false} busy={false} notice="Updated from Files."
+      onToggle={() => {}} onSave={() => {}} onReview={() => {}} />);
+    expect(html).toMatch(/role="status"[^>]*>Updated from Files\./);
+  });
+
+  test("an expired site says so and is put online again with one button", () => {
+    const html = row({ live: false, expired: true });
+    expect(html).toContain("Offline since");
+    expect(html).toMatch(/>Put online<\/button>/);
+    expect(html).not.toContain("Copy link");
+    expect(html).not.toContain("<a ");
+    expect(source).toContain('action: "resume"');
   });
 });

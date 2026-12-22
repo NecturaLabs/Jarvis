@@ -47,7 +47,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Hosted sites expire after 12 hours by default (configurable from 1 hour up to 3 days / 72 hours).
   Expired links return 404 while keeping workspace files and stored releases intact, and can be
-  brought back online by asking Jarvis (`site_manage` `resume`) or using **Resume serving** in
+  brought back online by asking Jarvis (`site_manage` `resume`) or choosing **Put online** in
   **Sites**.
 - Detailed research reports and plans now default to a local `.md` file on the user's computer in
   the CLI (with explicit private Jarvis Web artifacts on request) and to a private one-page
@@ -182,7 +182,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   between full and read-only project tools and persists across session reloads.
 - Jarvis Web installs a native `jarvis` command on Linux, macOS and Windows.
   Run `jarvis` in a terminal before using `jarvis acp` in an editor.
-- Testers can open **Usage** in the sidebar to see their limits. Owners manage limits from the top navigation.
 
 - The Rust client preview supports gateway selection, trust management, local memory,
   tool discovery, conversation export and removal. It adds interactive chat,
@@ -196,6 +195,37 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Signed test builds install alongside the Python CLI. You can try a newer
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
+
+- Web lists its pages in the sidebar, above your recent chats, in place of the bars at the top and
+  bottom. On a phone, every page has one bar with the menu, the page's name and its actions. In a
+  chat those are **Chat options** and, once it has messages, **New chat**. The pages are real links, so they can open in a new tab. On a desktop
+  the sidebar can be hidden.
+- Web has one **Settings** window, under your name, for personality, appearance, chat, connections and
+  diagnostics. A tester's **Usage** is there too, so it no longer has a page of its own.
+- Web keeps the chat's todo list pinned above the message box, in view wherever you scroll. Folded, it is one
+  line with the task being done and how many are finished. A run that stops with tasks left says "Unfinished".
+- **Sites** shows each site's state, with its link, **Open** and **Copy link** while it is online, and everything else
+  under **Manage**. **Memory** is a plain list with a **Select** mode, and its search covers your
+  instructions too.
+- Web shows a reply as plain text on the page, in place of a grey bubble with a name above it. Screen readers still
+  hear who speaks. The page fills the window beside the sidebar, without a frame.
+- Web's greys are slightly warmer, and its borders are one neutral colour: errors, notes and destructive buttons
+  stand apart by their words, icon and tint. The usage and context meters share one colour, and formulas have a
+  **Copy** button.
+- Web draws text diagrams in the computer's own fixed-width font, so their lines meet on any computer, and shows
+  no symbol its fonts lack. The tab's title no longer starts with a dot.
+- Web's Files, Sites, Memory, Whitelist and Usage load again when you return to the tab after 15 seconds or
+  more, so their refresh buttons are gone.
+- Web shows the result of `/copy`, `/export`, `/theme`, `/speak` and `/display` above the message box,
+  follows the system's request for more contrast, and loads a smaller script.
+- In Web's **Sites**, **Set time** changes only how long a site stays online, counted from now. The result of a
+  change appears beside that site.
+- Web says above the message box when the five-hour or weekly limit is used up, or the account is paused, before you send.
+- On the owner's **Usage** page in Web, **Unlink** is now **Sign out**.
+- Web evens out the space between the buttons and the time under each message, and shows **Stopped** as plain words beside
+  the time. The home page sits lower in a tall window, and on a phone your recent chats are just above the message box.
+- Web on a phone held sideways keeps messages in view while a reply runs with a todo list, and shows
+  the home greeting with extra-large text.
 
 - Jarvis Web shows availability, queue length and personal limits together in Chat.
   Status and usage refresh together, with warnings at 80% and 100%. Open the
@@ -1196,6 +1226,23 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The CLI reports a failed summary and tries again, and shows when it summarizes.
 - Web pickers and setting proposals stay in place after you answer. Your answer is sent on its own,
   and a choice that starts with `/` or `!` never runs as a command.
+
+- Web's file editor keeps Ctrl+Z after Enter and stays quick in long files. Delete and forget
+  confirmations keep keyboard focus. Account-linking errors show in full at the top of **Connections**.
+- Web's buttons are finger-sized on touch screens, and a page that fails to load offers **Try again**.
+- Updating a hosted site or restoring its previous version keeps the time it stays online. Both used to set it
+  to 12 hours, which cut a longer one short.
+- A chat that fails to load in Web stays open with what was already shown, in place of an empty new chat, and
+  loads when the connection returns. A chat you come back to opens where you were reading, if it has no new messages.
+- Escape in Web closes only the topmost window, and Back on Android, in browsers that support it, closes a window or
+  the sidebar before it leaves the page. Leaving the page with an unsaved personality asks first.
+- A todo list you fold in Web stays folded in its own chat only, and one Jarvis clears no longer brings an older list
+  back.
+- Web shows Hebrew and Arabic in the right order: a number stays with its unit (`35 °C`, `5.8 kW`), a file name keeps
+  its ending, a question mark its side, and a long title loses its end and not its beginning. Times read naturally
+  in Hebrew (`דקה ושנייה`). Checkboxes in a reply are small again on a phone.
+- Web's copy buttons say when a copy fails. A used-up limit says "Limit reached", and the
+  terms link on the sign-in and terms pages is underlined.
 
 - Fixed a gateway disconnect before the first reply when the gateway and
   Strata run on the same machine.

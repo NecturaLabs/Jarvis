@@ -1221,6 +1221,31 @@ def test_restarting_keeps_attached_picture_and_prior_activity(tmp_path: Path) ->
     _until(lambda: not list((tmp_path / "runs" / "mine").iterdir()))
 
 
+def test_a_list_cleared_before_a_restart_is_still_cleared_when_the_run_goes_on(
+    tmp_path: Path,
+) -> None:
+    chats = _chats(tmp_path, "mine")
+    chat = "c" * 32
+    open_task = [{"content": "Plan it", "status": "pending"}]
+    chats.add(chat, "Plan", "Plan it", "Started.", 1, todos=open_task)
+
+    def clear(*, todos: Callable[[list[dict[str, str]]], None], **kw: object) -> str:
+        todos([])
+        return cast("Callable[..., str]", _partial)(**kw)
+
+    first = ChatService(_model(), sandbox=cast("Any", _Scripted(clear)))
+    run = first.start_run(chats, chat, "Drop the plan", request="a" * 32)
+    _until(lambda: any(e["type"] == "step" for e in _events(run)))
+    assert first.drain(wait_s=10) == 1
+
+    second = ChatService(_model(), sandbox=cast("Any", _Scripted(lambda **_: "Dropped.")))
+    assert second.resume_runs(tmp_path, lambda _: chats) == 1
+    _until(lambda: second.run_of("mine") is None)
+    saved = chats.get(chat, with_images=True)
+    assert saved is not None
+    assert [reply.get("todos") for reply in saved[1][1::2]] == [open_task, []]
+
+
 def test_chat_activity_loads_in_bounded_pages_by_request(tmp_path: Path) -> None:
     service, _ = _open()
     server, origin = _site(tmp_path, service)

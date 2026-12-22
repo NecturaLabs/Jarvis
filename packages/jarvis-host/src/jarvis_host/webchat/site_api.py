@@ -324,7 +324,7 @@ def update_site(
     ):
         return _error(
             HTTPStatus.BAD_REQUEST,
-            "Resume serving before making an expired site public."
+            "Put the site online again before you make it public."
             if owned.expired()
             else "Public sharing requires an enabled, verified release.",
         )

@@ -14,6 +14,7 @@ ASSETS = {
     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
     "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
     "/mark-busy.svg": ("mark-busy.svg", "image/svg+xml"),
     "/mark-ready.svg": ("mark-ready.svg", "image/svg+xml"),
     "/google-signin.png": ("google-signin.png", "image/png"),

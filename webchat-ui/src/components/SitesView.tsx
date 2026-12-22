@@ -1,12 +1,18 @@
 import { useWorkspaceTime } from "@/lib/sentTime";
 import * as React from "react";
-import { Copy, ExternalLink, Globe, Lock, Plus, RotateCw } from "lucide-react";
+import { ChevronDown, Copy, ExternalLink, Plus } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { LoadError } from "@/components/ui/load-error";
+import { PageActions } from "@/components/ui/page-actions";
+import { copyLabel, useCopy } from "@/lib/useCopy";
+import { useReloadOnReturn } from "@/lib/refreshable";
+import { cn } from "@/lib/utils";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
-import { API, call, formatBytes } from "@/lib/api";
+import { API, call } from "@/lib/api";
 import type { SiteItem, SiteReceipt, SiteVisibility, WorkspaceDirData } from "@/types";
 
 interface SitesViewProps {
+  actionHost?: HTMLElement | null;
   api: (path: string, body?: unknown) => Promise<Response>;
   onDirtyChange?: (dirty: boolean) => void;
   selected?: string;
@@ -19,10 +25,10 @@ const reason = (e: unknown) => e instanceof Error ? e.message : "Could not reach
 const TTL_OPTIONS = [
   { hours: 1, label: "1 hour" },
   { hours: 6, label: "6 hours" },
-  { hours: 12, label: "12 hours (default)" },
-  { hours: 24, label: "24 hours (1 day)" },
-  { hours: 48, label: "48 hours (2 days)" },
-  { hours: 72, label: "72 hours (3 days max)" },
+  { hours: 12, label: "12 hours" },
+  { hours: 24, label: "1 day" },
+  { hours: 48, label: "2 days" },
+  { hours: 72, label: "3 days" },
 ];
 
 export function SiteLink({url, visibility, manage}: {url: string; visibility: SiteVisibility; manage?: () => void}) {
@@ -42,7 +48,7 @@ export function SiteLink({url, visibility, manage}: {url: string; visibility: Si
   }
   return <div className="grid min-w-0 gap-2">
     <div className="flex flex-wrap items-center gap-2">
-      <a href={url} target="_blank" rel="noopener noreferrer" className={buttonVariants()}>
+      <a href={url} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "secondary" })}>
         <ExternalLink size={16} aria-hidden="true" />Open {visibility} site
       </a>
       <Button variant="secondary" onClick={() => void copy()}><Copy size={16} aria-hidden="true"/>Copy link</Button>
@@ -81,10 +87,10 @@ export function HostedResult({receipt, read = call}: {receipt: SiteReceipt; read
     };
   }, [read, receipt.url]);
   if (error) return <p role="alert">{error}</p>;
-  if (current === null) return <p role="status">This site has expired or is no longer live. Open Sites to resume serving.</p>;
+  if (current === null) return <p role="status">This site is offline. Open Sites to see if it can go online again.</p>;
   if (!current || current.url !== receipt.url) return <p role="status">Checking site…</p>;
   return <div className="space-y-2">
-    <p>Live · {current.visibility} · revision {current.revision}</p>
+    <p>Online · {current.visibility === "public" ? "Public" : "Private"}</p>
     <SiteLink url={(API || window.location.origin) + receipt.url} visibility={current.visibility}
       manage={() => window.dispatchEvent(new CustomEvent("manage-site", {detail: receipt.url}))}/>
   </div>;
@@ -108,23 +114,124 @@ function FolderPicker({api, path, change}: {api: SitesViewProps["api"]; path: st
     return () => { active = false; window.clearTimeout(timer); };
   }, [api, path]);
   const folders = dir?.entries.filter(e => e.kind === "dir" && !e.name.startsWith(".") && e.name !== "node_modules") ?? [];
-  return <div className="space-y-2 text-sm">
-    <label className="grid gap-1">Workspace folder
-      <input name="path" required spellCheck={false} autoComplete="off" dir="ltr" value={path} onChange={e => change(e.target.value)} className={field} placeholder="projects/example/dist…"/>
-    </label>
-    <div className="flex flex-wrap gap-1">
-      {path && <Button variant="ghost" onClick={() => change(path.split("/").slice(0,-1).join("/"))}>Up a folder</Button>}
-      {!!folders.length && <select aria-label="Browse folders" className={field} value="" onChange={e => change(e.target.value)}>
-        <option disabled value="">Choose a folder…</option>
+  const ready = dir?.entries.some(e => e.name === "index.html" && e.kind === "file");
+  return <div className="setting-row">
+    <div className="min-w-0"><p className="setting-name">Folder</p>
+      <p role="status" className="setting-about wrap-anywhere">{error || (!dir ? "Checking folder…" : ready ? `Entry page found: ${path}/index.html` : "Choose the folder that has index.html.")}</p></div>
+    <div className="site-control">
+      <select aria-label="Choose a folder" className="setting-select grow" value="" onChange={e => change(e.target.value)}>
+        <option disabled value="">{dir && !folders.length ? "No folders inside" : "Choose a folder…"}</option>
         {folders.map(e => <option key={e.path} value={e.path}>{e.name}{["dist","build","out"].includes(e.name) ? " (build output)" : ""}</option>)}
-      </select>}
+      </select>
+      {path && <Button variant="ghost" size="sm" onClick={() => change(path.split("/").slice(0,-1).join("/"))}>Up a folder</Button>}
+      <input aria-label="Folder path" name="path" required spellCheck={false} autoComplete="off" dir="ltr" value={path} onChange={e => change(e.target.value)} className="setting-select site-path font-mono" placeholder="projects/example/dist"/>
     </div>
-    <p role="status" className="[overflow-wrap:anywhere]">{error || (!dir ? "Checking folder…" : dir.entries.some(e => e.name === "index.html" && e.kind === "file") ?
-      "Entry page found · " + path + "/index.html" : "Choose the build folder containing index.html.")}</p>
   </div>;
 }
 
-export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewProps) {
+const origin = () => API || (globalThis.location?.origin ?? "");
+
+/** A site's address with the scheme left out, as people read it. */
+const shortUrl = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+
+/** What a saved change did, said in the site's own row. */
+const savedText = (body: Record<string, unknown>) => body.action === "release" ? "Updated from Files."
+  : body.action === "rollback" ? "Previous version restored."
+  : body.action === "resume" ? "Time set."
+  : body.visibility === "public" ? "Anyone with the link can open it now."
+  : body.visibility === "private" ? "Only you can open it now." : "Renamed.";
+
+/** One site: its name and state, what is done with it every day, and the rest under Manage. */
+export function SiteRow({ item, open, busy, error, notice, onToggle, onSave, onReview, onEdit }: {
+  item: SiteItem;
+  open: boolean;
+  busy: boolean;
+  error?: string;
+  notice?: string;
+  onToggle: () => void;
+  onSave: (body: Record<string, unknown>) => void;
+  onReview: (stop: boolean) => void;
+  onEdit?: (path: string) => void;
+}) {
+  const dateFmt = useWorkspaceTime();
+  const { state: copied, copy } = useCopy();
+  const link = React.useRef<HTMLInputElement>(null);
+  const [hours, setHours] = React.useState(12);
+  const id = "manage-" + item.id;
+  const shared = item.visibility === "public";
+  const url = origin() + item.url;
+  React.useEffect(() => { if (copied === "failed") link.current?.select(); }, [copied]);
+  const when = item.expires_at ? dateFmt.format(item.expires_at * 1000) : "";
+  const status = item.live ? (when ? `Online until ${when}` : "Online") : item.expired ? (when ? `Offline since ${when}` : "Offline") : "Needs an update from Files";
+  const duration = (
+    <select aria-label="Time online" value={hours} onChange={e => setHours(Number(e.target.value))} className="setting-select">
+      {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
+    </select>
+  );
+  const resume = () => onSave({ action: "resume", ttl_hours: hours });
+  return <li id={"site-" + item.id} className="site-row">
+    <div className="site-head">
+      <div className="min-w-0">
+        <h2 dir="auto" className="site-title">{item.title}</h2>
+        <p className="setting-about">
+          <span className="site-state" data-live={item.live || undefined}>{status}</span>
+          {" · "}{shared ? "Public" : "Private"}{" · "}{item.views_today.toLocaleString()} {item.views_today === 1 ? "visit" : "visits"} today
+        </p>
+        {item.live ? <a href={url} target="_blank" rel="noopener noreferrer" dir="ltr" className="site-link">{shortUrl(url)}</a> : null}
+      </div>
+      <div className="site-actions">
+        {item.live ? <>
+          <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.title}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
+            <ExternalLink className="size-4" aria-hidden="true"/>Open
+          </a>
+          <Button variant="secondary" size="sm" onClick={() => void copy(url)}><Copy className="size-4" aria-hidden="true"/>{copyLabel(copied, "Copy link")}</Button>
+        </> : item.expired ? <Button size="sm" onClick={resume}>Put online</Button> : null}
+        <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={id} onClick={onToggle}>
+          Manage<ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden="true"/>
+        </Button>
+      </div>
+    </div>
+    {copied === "failed" ? <label className="grid gap-1 text-sm">Copy the selected link manually.
+      <input ref={link} dir="ltr" readOnly value={url} className={field + " font-mono"}/>
+    </label> : null}
+    {error ? <p role="alert" className="text-sm text-error-text">{error}</p> : null}
+    <p role="status" className="setting-about empty:hidden">{busy ? "Updating…" : notice}</p>
+    {open ? <div role="group" id={id} aria-busy={busy} aria-label={`Manage ${item.title}`} className="site-manage">
+      <form className="setting-row" onSubmit={e => { e.preventDefault(); onSave({ title: new FormData(e.currentTarget).get("title") }); }}>
+        <label htmlFor={id + "-title"} className="setting-name">Title</label>
+        <div className="site-control">
+          <input key={item.title} id={id + "-title"} dir="auto" maxLength={200} name="title" required defaultValue={item.title} className="setting-select grow"/>
+          <Button type="submit" variant="secondary" size="sm">Rename</Button>
+        </div>
+      </form>
+      <div className="setting-row">
+        <div><p className="setting-name">Who can open it</p>
+          <p className="setting-about">{shared ? "Anyone with the link." : "Only you, while signed in."}</p></div>
+        <Button variant="secondary" size="sm" onClick={() => shared ? onSave({ visibility: "private" }) : onReview(false)}>{shared ? "Make private" : "Make public"}</Button>
+      </div>
+      <div className="setting-row">
+        <div><p className="setting-name">{item.expired ? "Put it online for" : "Keep it online for"}</p><p className="setting-about">{item.expired ? `${status}.` : `Counted from now. ${status}.`}</p></div>
+        <div className="site-control">{duration}
+          <Button variant="secondary" size="sm" onClick={resume}>{item.expired ? "Put online" : "Set time"}</Button></div>
+      </div>
+      <div className="setting-row">
+        <div className="min-w-0"><p className="setting-name">Content</p>
+          <p className="setting-about wrap-anywhere">From <span dir="ltr" className="font-mono">{item.path}</span>, updated {dateFmt.format((item.updated_at || item.created_at) * 1000)}.</p></div>
+        <div className="site-control">
+          <Button variant="secondary" size="sm" onClick={() => onSave({ action: "release" })}>Update from Files</Button>
+          {item.rollback && <Button variant="secondary" size="sm" onClick={() => onSave({ action: "rollback" })}>Restore previous version</Button>}
+          {onEdit && <Button variant="secondary" size="sm" onClick={() => onEdit(item.path)}>Edit with Jarvis</Button>}
+        </div>
+      </div>
+      <div className="setting-row">
+        <div><p className="setting-name">Stop hosting</p><p className="setting-about">The link stops working. Your files stay.</p></div>
+        <Button variant="destructive-outline" size="sm" onClick={() => onReview(true)}>Stop hosting</Button>
+      </div>
+    </div> : null}
+  </li>;
+}
+
+export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: SitesViewProps) {
   const dateFmt = useWorkspaceTime();
   const [transfer, setTransfer] = React.useState<{remaining: number | null; resets: number | null}>();
   const [items, setItems] = React.useState<SiteItem[]>([]);
@@ -134,9 +241,9 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
   const [title, setTitle] = React.useState("");
   const [visibility, setVisibility] = React.useState<SiteVisibility>("private");
   const [ttlHours, setTtlHours] = React.useState(12);
-  const [resumeHours, setResumeHours] = React.useState<Record<string, number>>({});
+  const [managing, setManaging] = React.useState("");
   const [errors, setErrors] = React.useState<Record<string,string>>({});
-  const [notice, setNotice] = React.useState("");
+  const [notice, setNotice] = React.useState<{ id: string; text: string } | null>(null);
   const [review, setReview] = React.useState<{ site: SiteItem; stop: boolean } | null>(null);
   const [busy, setBusy] = React.useState("");
   const dirty = creating && Boolean(path || title || visibility !== "private" || ttlHours !== 12);
@@ -160,15 +267,16 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
       if (sequence.current === id) setErrors(prev => ({...prev, list: reason(e)}));
     } finally { if (sequence.current === id) setLoading(false); }
   }, [api]);
+  useReloadOnReturn(() => { if (!busy && !creating) void load(); });
   React.useEffect(() => { void load(); return () => { sequence.current++; }; }, [load]);
-  React.useEffect(() => { if (creating) form.current?.querySelector("input")?.focus(); }, [creating]);
+  React.useEffect(() => { if (creating) form.current?.querySelector("select")?.focus(); }, [creating]);
 
   React.useEffect(() => {
     if (!selected || loading) return;
-    const row = document.getElementById("site-" + items.find(item => item.url === selected)?.id);
-    if (!row) return;
-    row.querySelector("details")?.setAttribute("open", "");
-    row.querySelector("summary")?.focus();
+    const site = items.find(item => item.url === selected);
+    if (!site) return;
+    setManaging(site.id);
+    requestAnimationFrame(() => document.getElementById("site-" + site.id)?.querySelector<HTMLElement>("button[aria-expanded]")?.focus());
   }, [selected, loading]);
 
   function close() {
@@ -178,7 +286,7 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
     setErrors(prev => ({ ...prev, new: "" }));
     setVisibility("private");
     setTtlHours(12);
-    opener.current?.focus();
+    requestAnimationFrame(() => opener.current?.focus());
   }
 
   async function save(route: "create" | "update" | "delete", body: Record<string, unknown>, site?: SiteItem) {
@@ -186,7 +294,7 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
     const key = site?.id ?? "new";
     locked.current = true;
     setBusy(key);
-    setNotice("");
+    setNotice(null);
     setErrors(prev => ({...prev, [key]: ""}));
     const id = ++sequence.current;
     setLoading(false);
@@ -194,125 +302,84 @@ export function SitesView({ api, onDirtyChange, selected, onEdit }: SitesViewPro
       const url = { create: "/api/sites/create", update: "/api/sites/update", delete: "/api/sites/delete" }[route];
       const response = await api(url, { ...body, ...(site && { id: site.id, revision: site.revision }) });
       const data = await response.json();
-      if (!response.ok || (route === "delete" ? !data.deleted : !data.site)) throw new Error(data.error || "Refresh to check the current release.");
+      if (!response.ok || (route === "delete" ? !data.deleted : !data.site)) throw new Error(data.error || "This site changed meanwhile. Reload the page and try again.");
       if (id !== sequence.current) return;
       setItems(prev => route === "create" ? [data.site, ...prev.filter(s => s.id !== data.site.id)] :
         route === "delete" ? prev.filter(s => s.id !== key) : prev.map(s => s.id === key ? data.site : s));
-      setNotice(route === "delete" ? "Hosting stopped. Your files are unchanged." : "Saved · " + data.site.visibility + " · revision " + data.site.revision);
+      setNotice(route === "delete" ? { id: "", text: "Hosting stopped. Your files are unchanged." }
+        : { id: data.site.id, text: route === "create" ? "Your site is online." : savedText(body) });
       if (route === "create") close();
-      if (route !== "update") requestAnimationFrame(() => opener.current?.focus());
+      if (route === "delete") requestAnimationFrame(() => opener.current?.focus());
+      // The button that was pressed can be gone once the site changed; its row keeps the focus.
+      if (route === "update") requestAnimationFrame(() => {
+        if (document.activeElement === document.body) document.getElementById("site-" + key)?.querySelector<HTMLElement>("button[aria-expanded]")?.focus();
+      });
     } catch (e) {
       if (id === sequence.current) setErrors(prev => ({...prev, [key]: reason(e)}));
     } finally { locked.current = false; setBusy(""); }
   }
 
   return <section aria-label="Sites" className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface text-foreground">
-    <div className="mx-auto max-w-3xl px-3 pb-10 sm:px-6">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border py-3">
-        <h2 className="me-auto text-lg font-semibold">Hosted sites</h2>
-        <Button variant="ghost" size="icon-touch" onClick={() => void load()} disabled={loading || !!busy} aria-label="Refresh sites">
-          <RotateCw size={16} aria-hidden="true" />
-        </Button>
-        <Button ref={opener} aria-expanded={creating} disabled={!!busy} onClick={() => creating ? close() : setCreating(true)}>
-          <Plus size={16} aria-hidden="true"/><span>New site</span>
-        </Button>
-      </header>
-      {transfer?.remaining != null && <p role={transfer.remaining ? "status" : "alert"} className="pt-3 text-sm">
-        {transfer.remaining ? formatBytes(transfer.remaining) + " of hourly transfer left." : "Transfer limit reached. Site downloads are paused."}
-        {transfer.resets && " Resets " + dateFmt.format(transfer.resets * 1000) + "."}
+    <PageActions host={actionHost}>
+      {creating ? null : <Button ref={opener} size="sm" className="main-action min-h-9 px-3" aria-label="New site"
+        onClick={() => { setNotice(null); setCreating(true); }}>
+        <Plus className="size-4" aria-hidden="true"/><span>New site</span>
+      </Button>}
+    </PageActions>
+    <div className="page-column pb-10">
+      {transfer?.remaining === 0 && <p role="alert" className="mb-3 text-sm text-error-text">
+        Transfer limit reached. Your sites cannot be opened until {transfer.resets ? dateFmt.format(transfer.resets * 1000) : "it resets"}.
       </p>}
-      {creating && <form ref={form} className="grid gap-4 border-b border-border py-5 text-sm"
+      {creating && <form ref={form} aria-labelledby="new-site" className="site-new"
         onSubmit={e => { e.preventDefault(); void save("create", {path:path.trim(),title:title.trim(),visibility,ttl_hours:ttlHours}); }}
         onKeyDown={e => { if (e.key === "Escape" && !busy) close(); }}>
-        <fieldset disabled={!!busy} className="grid min-w-0 gap-4">
+        <h2 id="new-site" className="site-title">New site</h2>
+        <p className="setting-about">A copy of the folder goes online. Later edits show once the site is updated.</p>
+        <fieldset disabled={!!busy} className="site-manage">
           <FolderPicker api={api} path={path} change={setPath}/>
-          <label className="grid gap-1">Title (optional)
-            <input name="title" dir="auto" maxLength={200} autoComplete="off" value={title} onChange={e => setTitle(e.target.value)} className={field}/>
-          </label>
-          <label className="grid gap-1">Serve for
-            <select aria-label="Serving duration" name="ttl_hours" value={ttlHours} onChange={e => setTtlHours(Number(e.target.value))} className={field}>
-              {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
-            </select>
-          </label>
-          <div>
-            <label className="flex min-h-11 items-center gap-3"><input type="radio" name="visibility" value="private" checked={visibility==="private"} onChange={() => setVisibility("private")}/>Private · Only you when signed in</label>
-            <label className="flex min-h-11 items-center gap-3"><input type="radio" name="visibility" value="public" checked={visibility==="public"} onChange={() => setVisibility("public")}/>Public · Anyone with the link</label>
+          <div className="setting-row">
+            <label htmlFor="new-site-title" className="setting-name">Title (optional)</label>
+            <div className="site-control"><input id="new-site-title" name="title" dir="auto" maxLength={200} autoComplete="off" value={title} onChange={e => setTitle(e.target.value)} className="setting-select grow"/></div>
           </div>
-          <p>Hosting saves a copy of the page and its linked assets. Later file edits stay in your workspace until you update the site.</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit">{busy==="new" ? "Checking build…" : visibility==="private" ? "Create private site" : "Publish publicly"}</Button>
-            <Button variant="ghost" onClick={close}>Cancel</Button>
+          <div className="setting-row">
+            <label htmlFor="new-site-audience" className="setting-name">Who can open it</label>
+            <div className="site-control"><select id="new-site-audience" name="visibility" value={visibility} onChange={e => setVisibility(e.target.value as SiteVisibility)} className="setting-select">
+              <option value="private">Only you, while signed in</option>
+              <option value="public">Anyone with the link</option>
+            </select></div>
+          </div>
+          <div className="setting-row">
+            <label htmlFor="new-site-time" className="setting-name">Keep it online for</label>
+            <div className="site-control"><select id="new-site-time" name="ttl_hours" value={ttlHours} onChange={e => setTtlHours(Number(e.target.value))} className="setting-select">
+              {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
+            </select></div>
           </div>
         </fieldset>
-        {errors.new && <p role="alert" className="text-error-text">{errors.new}</p>}
+        {errors.new && <p role="alert" className="text-sm text-error-text">{errors.new}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={!!busy}>{busy==="new" ? "Checking build…" : visibility==="private" ? "Create private site" : "Create public site"}</Button>
+          <Button variant="ghost" disabled={!!busy} onClick={close}>Cancel</Button>
+        </div>
       </form>}
-      <p role="status" className="py-3 text-sm empty:hidden">{loading ? "Loading hosted sites…" : notice}</p>
-      {errors.list && <p role="alert">{errors.list} <Button variant="secondary" onClick={() => void load()}>Try again</Button></p>}
+      <p role="status" className="pb-2 text-sm text-muted-foreground empty:hidden">{loading && !items.length ? "Loading your sites…" : notice?.id ? "" : notice?.text}</p>
+      {errors.list && <LoadError text={errors.list} retrying={loading} onRetry={() => void load()} />}
       {!items.length && !loading && !errors.list && !creating && <div className="py-12 text-center">
-        <h3 className="font-semibold">No hosted sites yet</h3>
-        <p className="mx-auto mt-2 max-w-md text-sm">Ask Jarvis to build a website in chat, or choose New site to host a folder from Files. Your link starts private.</p>
+        <h2 className="font-semibold">No sites yet</h2>
+        <p className="mx-auto mt-2 max-w-md text-sm">Ask Jarvis to build one in a chat, or choose New site to put a folder from Files online.</p>
       </div>}
-      <ul className="divide-y divide-border">
-        {items.map(item => {
-          const shared = item.visibility === "public";
-          const Audience = shared ? Globe : Lock;
-          const duration = resumeHours[item.id] ?? 12;
-          const statusText = item.live
-            ? (item.expires_at ? `Live · expires ${dateFmt.format(item.expires_at * 1000)}` : "Live")
-            : item.expired
-              ? `Expired · ${item.expires_at ? dateFmt.format(item.expires_at * 1000) : "serving paused"}`
-              : "Needs verification";
-          return <li id={"site-"+item.id} key={item.id} className="space-y-3 py-5 text-sm [overflow-wrap:anywhere]">
-            <h3 dir="auto" className="text-lg font-semibold">{item.title}</h3>
-            <p className="flex items-center gap-2"><Audience size={16} aria-hidden="true"/>{shared ? "Public · Anyone with the link" : "Private · Only you"}</p>
-            <p dir="ltr" className="font-mono text-sm">{item.path}</p>
-            <p>{statusText} · {dateFmt.format((item.updated_at || item.created_at)*1000)} · {item.views_today.toLocaleString()} {item.views_today === 1 ? "page visit" : "page visits"} today (UTC)</p>
-            {item.live ? <SiteLink url={(API || window.location.origin)+item.url} visibility={item.visibility}/> :
-              item.expired ? <div className="flex flex-wrap items-center gap-2">
-                <select aria-label="Resume serving duration" value={duration} onChange={e => setResumeHours(prev => ({ ...prev, [item.id]: Number(e.target.value) }))} className={field + " w-auto"}>
-                  {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
-                </select>
-                <Button disabled={!!busy} onClick={() => void save("update", { action: "resume", ttl_hours: duration }, item)}>Resume serving</Button>
-              </div> :
-              <p>Check the output folder and choose Update from Files to restore this link.</p>}
-            <details>
-              <summary className="flex min-h-11 cursor-pointer items-center font-semibold">Manage site ▾</summary>
-              <fieldset disabled={!!busy} className="grid min-w-0 gap-3">
-                <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void save("update",{title:new FormData(e.currentTarget).get("title")},item); }}>
-                  <input key={item.title} aria-label="Site title" dir="auto" maxLength={200} name="title" required defaultValue={item.title} className={field+" flex-1 basis-48"}/>
-                  <Button type="submit" variant="secondary">Rename</Button>
-                </form>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select aria-label="Extend serving duration" value={duration} onChange={e => setResumeHours(prev => ({ ...prev, [item.id]: Number(e.target.value) }))} className={field + " w-auto"}>
-                    {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
-                  </select>
-                  <Button variant="secondary" onClick={() => void save("update", { action: "resume", ttl_hours: duration }, item)}>
-                    {item.expired ? "Resume serving" : "Extend serving"}
-                  </Button>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" onClick={() => shared ? void save("update", { visibility: "private" }, item) : setReview({site: item, stop: false})}>{shared ? "Make private" : "Make public"}</Button>
-                  <Button variant="secondary" onClick={() => void save("update",{action:"release",ttl_hours:duration},item)}>Update from Files</Button>
-                  {item.rollback && <Button variant="secondary" onClick={() => void save("update",{action:"rollback",ttl_hours:duration},item)}>Restore previous version</Button>}
-                  {onEdit && <Button variant="secondary" onClick={() => onEdit(item.path)}>Edit with Jarvis</Button>}
-                  <Button variant="destructive-outline" onClick={() => setReview({site: item, stop: true})}>Stop hosting</Button>
-                </div>
-              </fieldset>
-            </details>
-            {busy===item.id && <p role="status">Updating site…</p>}
-            {errors[item.id] && <p role="alert" className="text-error-text">{errors[item.id]} Refresh to check the current release.</p>}
-          </li>;
-        })}
+      <ul className="site-list">
+        {items.map(item => <SiteRow key={item.id} item={item} open={managing === item.id} busy={busy === item.id}
+          error={errors[item.id]} notice={notice?.id === item.id ? notice.text : ""} onToggle={() => setManaging(prev => prev === item.id ? "" : item.id)}
+          onSave={body => void save("update", body, item)} onReview={stop => setReview({ site: item, stop })} onEdit={onEdit}/>)}
       </ul>
-      {!!items.length && <p className="text-sm">Page visits reset at midnight UTC. All downloads, including assets, count toward your hourly transfer allowance.</p>}
     </div>
     {review && <WorkspaceActionDialog
-      title={review.stop ? `Stop hosting “${review.site.title}”?` : `Publish “${review.site.title}”?`}
+      title={review.stop ? <>Stop hosting “<bdi>{review.site.title}</bdi>”?</> : <>Make “<bdi>{review.site.title}</bdi>” public?</>}
       description={review.stop
-        ? `The link for ${review.site.path} will stop working. Your files will remain in Files.`
-        : `Anyone with the link will be able to open the site built from ${review.site.path}.`}
+        ? <>The link for <bdi>{review.site.path}</bdi> will stop working. Your files will remain in Files.</>
+        : <>Anyone with the link will be able to open the site built from <bdi>{review.site.path}</bdi>.</>}
       destructive={review.stop}
-      confirmLabel={review.stop ? "Stop hosting" : "Publish publicly"}
+      confirmLabel={review.stop ? "Stop hosting" : "Make public"}
       onCancel={() => setReview(null)}
       onConfirm={() => {
         setReview(null);

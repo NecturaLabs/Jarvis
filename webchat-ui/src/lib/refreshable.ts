@@ -58,3 +58,20 @@ export function useVisibleClock(): number {
   }, []);
   return now;
 }
+
+const RETURN_AFTER_MS = 15_000;
+
+/** Load a page again when its tab is shown after a while away, so nobody has to press refresh. */
+export function useReloadOnReturn(reload: () => void) {
+  const latest = React.useRef(reload);
+  React.useLayoutEffect(() => { latest.current = reload; });
+  React.useEffect(() => {
+    let left = 0;
+    const onChange = () => {
+      if (document.hidden) left = Date.now();
+      else if (left && Date.now() - left >= RETURN_AFTER_MS) latest.current();
+    };
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+}

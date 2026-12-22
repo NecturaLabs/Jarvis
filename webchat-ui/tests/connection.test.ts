@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { failureText, loadInitialProfile, MAINTENANCE, ServiceUnavailableError } from "../src/lib/connection";
+import { failureText, loadInitialProfile, MAINTENANCE, OFFLINE, ServiceUnavailableError } from "../src/lib/connection";
 
 describe("initial chat connection", () => {
   test("a rejected fetch reports maintenance without the browser's error text", async () => {
@@ -77,4 +77,17 @@ describe("an action that could not reach the server says what happened and what 
   test("without action words an unreachable backend still reads as maintenance", () => {
     expect(failureText(unreachable(), "x")).toBe(MAINTENANCE);
   });
+});
+
+test("a device with no network is told so, and a server that answered is not called offline", () => {
+  const was = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: { onLine: false }, configurable: true });
+  try {
+    expect(failureText(new TypeError("Load failed"), "x")).toBe(OFFLINE);
+    expect(failureText(new TypeError("Load failed"), "x", "Not sent.")).toBe("Not sent.");
+    expect(failureText(new ServiceUnavailableError(MAINTENANCE), "x")).toBe(MAINTENANCE);
+  } finally {
+    if (was) Object.defineProperty(globalThis, "navigator", was);
+    else Reflect.deleteProperty(globalThis, "navigator");
+  }
 });

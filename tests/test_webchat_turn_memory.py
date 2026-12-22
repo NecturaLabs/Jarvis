@@ -663,6 +663,41 @@ def test_web_manual_compact_focus_length_retry_and_rehydration(tmp_path: Path) -
     assert len(spent_log) == 1
 
 
+def test_a_todo_list_jarvis_cleared_stays_cleared(tmp_path: Path) -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        message = {"role": "assistant", "content": "- Goal & Requests: the plan was dropped"}
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": message, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 200, "completion_tokens": 20},
+            },
+        )
+
+    model = StrataModel(
+        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
+        "fixture",
+        transport=httpx.MockTransport(respond),
+    )
+    chats, cid = Chats(tmp_path / "chat.sqlite3"), "a" * 32
+    open_task = [{"status": "pending", "content": "Fix token check"}]
+    chats.add(cid, "Auth", "Investigate auth " * 200, "Started", 1, todos=open_task)
+    chats.add(cid, "Auth", "Drop that plan", "Dropped", 2, todos=[])
+    chats.add(cid, "Auth", "Recent 1", "Reply 1", 3)
+    chats.add(cid, "Auth", "Recent 2", "Reply 2", 4)
+
+    found = chats.get(cid, with_images=True)
+    assert found is not None
+    lists = [reply.get("todos", "none written") for reply in found[1][1::2]]
+    assert lists == [open_task, [], "none written", "none written"]
+
+    body, status = compact_chat(ChatService(model), chats, "profile-1", {"chat": cid})
+    assert (status, body["compacted"]) == (200, True)
+    saved = chats.memory_summary(cid)
+    assert saved is not None
+    assert "todos" not in saved
+
+
 def test_web_persisted_tool_output_and_readonly_boundary(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()

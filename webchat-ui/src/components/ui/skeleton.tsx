@@ -182,48 +182,6 @@ export function MemoryListSkeleton() {
   );
 }
 
-export function ConnectionsSkeleton() {
-  return (
-    <div role="status" aria-label="Loading connections" className="grid gap-3.5 rounded-xl border border-border bg-subtle p-4">
-      <div className="flex items-start gap-3">
-        <Skeleton className="size-10 shrink-0 rounded-xl" />
-        <div className="grid flex-1 gap-2">
-          <div className="flex items-center gap-2">
-            <Skeleton className="h-4 w-20" />
-            <Skeleton className="h-5 w-20 rounded-full" />
-          </div>
-          <Skeleton className="h-3.5 w-full" />
-          <Skeleton className="h-3.5 w-3/4" />
-        </div>
-      </div>
-      <div className="flex justify-end">
-        <Skeleton className="h-9 w-28 rounded-lg" />
-      </div>
-    </div>
-  );
-}
-
-export function ProfileFormSkeleton() {
-  return (
-    <div role="status" aria-label="Loading profile settings" className="grid gap-4">
-      <div className="grid gap-1.5">
-        <Skeleton className="h-3.5 w-20" />
-        <Skeleton className="h-24 w-full rounded-lg" />
-      </div>
-      <div className="grid gap-1.5">
-        <Skeleton className="h-3.5 w-28" />
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-24 w-full rounded-xl" />
-        </div>
-      </div>
-      <Skeleton className="mt-1 h-10 w-32 rounded-lg" />
-    </div>
-  );
-}
-
 export function WhitelistSkeleton() {
   return (
     <div role="status" aria-label="Loading whitelist" className="grid gap-3">

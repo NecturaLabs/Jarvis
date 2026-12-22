@@ -69,7 +69,7 @@ editor. A second installation must preserve the selected gateway and sign-in.
 
 ## Revoke or pause access
 
-- One computer: tester runs `jarvis logout`, or revoke it from **Connections > Devices** or **Accounts**.
+- One computer: tester runs `jarvis logout`, or revoke it from **Settings → Connections** or your **Usage** page.
 - Temporary pause: pause the account in **Accounts** (blocks both web chat and CLI immediately).
 - Revoke access with `--revoke <id>` for Discord or `--revoke-google <email>` for Google.
 - Terms update: bumping `TERMS_VERSION` pauses every computer until its owner accepts the new terms.

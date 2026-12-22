@@ -360,7 +360,10 @@ class SiteStore:
                 )
             if title is not None:
                 db.execute("UPDATE site SET title = ? WHERE site_id = ?", (title, site_id))
-            if resume or files is not None or rollback or ttl_hours is not None:
+            # New content keeps the time already chosen. An expired site gets the default time.
+            changed = files is not None or rollback
+            running = current["expires"] > time()
+            if resume or ttl_hours is not None or (changed and not running):
                 ttl = validate_ttl_hours(DEFAULT_TTL_HOURS if ttl_hours is None else ttl_hours)
                 db.execute(
                     "UPDATE site SET expires = ? WHERE site_id = ?",

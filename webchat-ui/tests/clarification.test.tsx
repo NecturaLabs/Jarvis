@@ -44,7 +44,7 @@ test("a settled picker marks only what the next message answered, in either form
   expect(answersIn(two, "Which motion? Nod")).toBeNull();
 });
 
-test("a picker stays a picker after it is answered, while Jarvis is busy and beside a draft", async () => {
+test("a picker stays a picker after it is answered, and waits while Jarvis is busy", async () => {
   Object.defineProperty(globalThis, "navigator", { value: { platform: "Linux", userAgent: "" }, configurable: true });
   const { MessageRow } = await import("../src/components/ChatView");
   const row = (props: object) => renderToStaticMarkup(
@@ -54,11 +54,9 @@ test("a picker stays a picker after it is answered, while Jarvis is busy and bes
   const live = row({ onAnswer: () => {} });
   expect(live).toContain("Send answer");
   expect(live).not.toContain("<fieldset disabled");
-  for (const blocked of ["busy", "draft"]) {
-    const held = row({ onAnswer: () => {}, blocked });
-    expect(held).toContain("Send answer");
-    expect(held).toContain("<fieldset disabled");
-  }
+  const held = row({ onAnswer: () => {}, blocked: true });
+  expect(held).toContain("Send answer");
+  expect(held).toContain("<fieldset disabled");
   const answered = row({ answer: "Wave" });
   expect(answered).not.toContain("Send answer");
   expect(answered).not.toContain("1. Nod");

@@ -25,7 +25,7 @@ export function readPrefs(): AccessibilityPrefs {
       textSize: textSize === "lg" || textSize === "xl" ? textSize : "default",
       responseMode: responseMode === "blocks" ? "blocks" : "streamed",
       busySendMode: busySendMode === "queue" ? "queue" : "steer",
-      highContrast: localStorage.getItem("jarvis-contrast") === "high",
+      highContrast: (localStorage.getItem("jarvis-contrast") ?? (systemContrast() ? "high" : "")) === "high",
       reduceMotion: localStorage.getItem("jarvis-motion") === "reduce",
       relaxedSpacing: localStorage.getItem("jarvis-spacing") === "relaxed",
       underlineLinks: localStorage.getItem("jarvis-underline-links") === "always",
@@ -38,6 +38,11 @@ export function readPrefs(): AccessibilityPrefs {
   }
 }
 
+/** The system asks every page for more contrast (`prefers-contrast: more`). */
+function systemContrast() {
+  return typeof matchMedia === "function" && matchMedia("(prefers-contrast: more)").matches;
+}
+
 export function applyPrefs(prefs: AccessibilityPrefs): void {
   const root = document.documentElement;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
@@ -46,7 +51,7 @@ export function applyPrefs(prefs: AccessibilityPrefs): void {
   if (prefs.theme === "dark" || prefs.theme === "light") {
     root.dataset.theme = prefs.theme;
     if (meta) meta.setAttribute("content", prefs.theme);
-    const tc = prefs.theme === "dark" ? "#0f1012" : "#f5f5f6";
+    const tc = prefs.theme === "dark" ? "#11100e" : "#f6f5f3";
     themeMetas.forEach((m) => m.setAttribute("content", tc));
     try { localStorage.setItem("jarvis-theme", prefs.theme); } catch { /* ignore */ }
   } else {
@@ -54,8 +59,8 @@ export function applyPrefs(prefs: AccessibilityPrefs): void {
     if (meta) meta.setAttribute("content", "light dark");
     themeMetas.forEach((m) => {
       const media = m.getAttribute("media") || "";
-      if (media.includes("dark")) m.setAttribute("content", "#0f1012");
-      else if (media.includes("light")) m.setAttribute("content", "#f5f5f6");
+      if (media.includes("dark")) m.setAttribute("content", "#11100e");
+      else if (media.includes("light")) m.setAttribute("content", "#f6f5f3");
     });
     try { localStorage.removeItem("jarvis-theme"); } catch { /* ignore */ }
   }
@@ -73,7 +78,8 @@ export function applyPrefs(prefs: AccessibilityPrefs): void {
   syncFlag("textSize", "jarvis-text-size", prefs.textSize === "default" ? null : prefs.textSize);
   syncFlag("responseMode", "jarvis-response-mode", prefs.responseMode === "blocks" ? "blocks" : null);
   syncFlag("busySendMode", "jarvis-busy-send-mode", prefs.busySendMode === "queue" ? "queue" : null);
-  syncFlag("contrast", "jarvis-contrast", prefs.highContrast ? "high" : null);
+  // "normal" is kept only where the system asks for more contrast and the viewer turned it off here.
+  syncFlag("contrast", "jarvis-contrast", prefs.highContrast ? "high" : systemContrast() ? "normal" : null);
   syncFlag("motion", "jarvis-motion", prefs.reduceMotion ? "reduce" : null);
   syncFlag("spacing", "jarvis-spacing", prefs.relaxedSpacing ? "relaxed" : null);
   syncFlag("underlineLinks", "jarvis-underline-links", prefs.underlineLinks ? "always" : null);
@@ -101,4 +107,13 @@ export function isValidResponseMode(v: string): v is ResponseMode {
 
 export function isValidBusySendMode(v: string): v is BusySendMode {
   return v === "steer" || v === "queue";
+}
+
+/** One yes-or-no the page remembers in this browser; storage may be blocked. */
+export function readFlag(key: string): boolean {
+  try { return localStorage.getItem(key) === "1"; } catch { return false; }
+}
+
+export function writeFlag(key: string, on: boolean): void {
+  try { if (on) localStorage.setItem(key, "1"); else localStorage.removeItem(key); } catch { /* It lasts for this page. */ }
 }

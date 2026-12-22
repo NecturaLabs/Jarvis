@@ -449,3 +449,32 @@ export function highlightLines(code: string, lang: string): HighlightToken[][] {
   const state: { current: MultilineState } = { current: null };
   return String(code || "").split("\n").map((line) => tokenizeLine(line, family, state));
 }
+
+/**
+ * `highlightLines` for text that is being edited: a line whose words and starting state have not
+ * changed keeps the very same tokens, so only the edited lines, and those after a comment or string
+ * they open or close, are read again. A Dockerfile is always read whole.
+ */
+export function lineHighlighter(lang: string): (code: string) => HighlightToken[][] {
+  const key = String(lang || "").trim().toLowerCase();
+  if (key === "dockerfile" || key === "docker") return (code) => highlightLines(code, lang);
+  const family = langFamily(lang);
+  let known = new Map<string, { tokens: HighlightToken[]; after: MultilineState }>();
+  return (code) => {
+    const state: { current: MultilineState } = { current: null };
+    const next: typeof known = new Map();
+    const lines = code.split("\n").map((line) => {
+      const id = `${JSON.stringify(state.current)}\n${line}`;
+      let entry = next.get(id) ?? known.get(id);
+      if (!entry) {
+        const tokens = tokenizeLine(line, family, state);
+        entry = { tokens, after: state.current };
+      }
+      state.current = entry.after;
+      next.set(id, entry);
+      return entry.tokens;
+    });
+    known = next;
+    return lines;
+  };
+}

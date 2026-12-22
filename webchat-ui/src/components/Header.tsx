@@ -1,173 +1,50 @@
 import * as React from "react";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import {
-  AudioLines,
-  Brain,
-  FolderOpen,
-  Globe,
-  Gauge,
-  ShieldCheck,
-  MessageSquare,
-  Plus,
-  SlidersHorizontal,
-} from "lucide-react";
+import { Menu, SlidersHorizontal, SquarePen } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
-import type { ActiveView, Profile } from "@/types";
 
 interface HeaderProps {
   heading: string;
-  fileActionsRef: React.Ref<HTMLDivElement>;
-  hasConversation: boolean;
-  activeView: ActiveView;
-  profile: Profile;
+  /** Where the page on screen puts its actions. */
+  pageActionsRef: React.Ref<HTMLDivElement>;
+  /** The chat needs no heading beside the sidebar, which already marks it. */
+  inChat: boolean;
+  /** Starts another chat; absent in one that is still empty. */
+  onNewChat?: () => void;
+  /** The page uses the whole width (a file browser), so its heading does too. */
+  wide: boolean;
   drawerOpen: boolean;
+  /** The desktop sidebar is put away, so its button is here. */
+  sidebarHidden: boolean;
   onToggleDrawer: () => void;
-  onChangeView: (view: ActiveView) => void;
-  onOpenMobileOptions: () => void;
-  onNewChat: () => void;
+  /** Thinking effort, context and replies, where the message box has no room for them. */
+  onOpenOptions: () => void;
 }
 
-export function Header({
-  heading,
-  fileActionsRef,
-  hasConversation,
-  activeView,
-  profile,
-  drawerOpen,
-  onToggleDrawer,
-  onChangeView,
-  onOpenMobileOptions,
-  onNewChat,
-}: HeaderProps) {
-  const [showTitle, setShowTitle] = React.useState(false);
-
-  const owner = profile.owner && !profile.local;
-  const ownerPage = owner && (activeView === "whitelist" || activeView === "usage");
-  const ownerTabs = owner && (
-    <>
-      <TabsTrigger value="whitelist" title="Whitelist">
-        <ShieldCheck aria-hidden="true" />
-        <span>Whitelist</span>
-      </TabsTrigger>
-      <TabsTrigger value="usage" title="Account limits">
-        <Gauge aria-hidden="true" />
-        <span>Usage</span>
-      </TabsTrigger>
-    </>
-  );
-  const showTitleInBar = (activeView === "chat" && hasConversation)
-    || (!owner && activeView === "usage") || activeView === "install";
+/**
+ * The page's name and its actions. Below the desktop layout it is the one bar at the top of every
+ * page, with the button that opens the sidebar; beside the sidebar it is only the page's heading.
+ */
+export function Header({ heading, pageActionsRef, inChat, wide, drawerOpen, sidebarHidden, onToggleDrawer, onNewChat, onOpenOptions }: HeaderProps) {
   return (
-    <header data-owner={owner || undefined} data-owner-page={ownerPage || undefined} data-title={showTitleInBar || undefined} className="app-header flex min-h-12 items-center justify-between gap-2 border-b border-border bg-surface/95 px-2.5 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1 backdrop-blur-md md:grid md:min-h-13 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center md:gap-2 md:bg-surface md:px-3 md:py-1.5 md:backdrop-blur-none lg:gap-3 lg:px-4">
-      {/* Left: menu button (mobile + tablet < lg) + active view/chat title */}
-      <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={onToggleDrawer}
-          aria-label="Open menu"
-          aria-expanded={drawerOpen}
-          className="hit-expand lg:hidden"
-        >
-          <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round">
-            <path d="M3 7h16M3 15h10" />
-          </svg>
+    <header className="app-header" data-chat={inChat || undefined} data-wide={wide || undefined} data-alone={sidebarHidden || undefined}>
+      <Button variant="ghost" size="icon" onClick={onToggleDrawer} aria-label="Open menu"
+        aria-expanded={drawerOpen} className="app-bar-button">
+        <Menu className="size-5" aria-hidden="true" />
+      </Button>
+      <h1 title={heading} dir="auto">{heading}</h1>
+      <div ref={pageActionsRef} className="header-actions" />
+      {inChat ? (
+        <Button variant="ghost" size="icon" onClick={onOpenOptions} aria-label="Chat options" title="Chat options"
+          aria-haspopup="dialog" className="app-bar-button chat-options-button">
+          <SlidersHorizontal className="size-5" aria-hidden="true" />
         </Button>
-
-        <h1 className={cn(
-          "min-w-0 truncate font-display text-base font-semibold leading-tight tracking-[-0.015em] text-foreground",
-          ownerPage ? "sr-only" : !showTitleInBar && "md:sr-only",
-        )}>
-          {activeView === "chat" && hasConversation ? (
-            <button type="button" dir="auto" title={heading} onClick={() => setShowTitle(true)}
-              aria-haspopup="dialog"
-              className="flex min-h-8 max-w-full items-center gap-1 rounded-md text-start">
-              <span className="min-w-0 truncate">{heading}</span>
-            </button>
-          ) : heading}
-        </h1>
-        <Dialog open={showTitle} onOpenChange={setShowTitle}>
-          <DialogContent>
-            <DialogTitle>Conversation</DialogTitle>
-            <DialogDescription dir="auto" className="text-base text-foreground wrap-anywhere">{heading}</DialogDescription>
-          </DialogContent>
-        </Dialog>
-      </div>
-
-      {/* Center: rock-steady desktop/tablet segmented tabs */}
-      <div className="workspace-tabs hidden justify-self-center md:block">
-        <Tabs
-          value={activeView}
-          onValueChange={(val) => onChangeView(val as ActiveView)}
-        >
-          <TabsList aria-label="Workspace view">
-            <TabsTrigger value="chat">
-              <MessageSquare className="size-3.5" aria-hidden="true" />
-              <span>Chat</span>
-            </TabsTrigger>
-            {profile.sandbox ? (
-              <TabsTrigger value="files">
-                <FolderOpen className="size-3.5" aria-hidden="true" />
-                <span>Files</span>
-              </TabsTrigger>
-            ) : null}
-            {profile.sandbox ? (
-              <TabsTrigger value="sites">
-                <Globe className="size-3.5" aria-hidden="true" />
-                <span>Sites</span>
-              </TabsTrigger>
-            ) : null}
-            <TabsTrigger value="memory">
-              <Brain className="size-3.5" aria-hidden="true" />
-              <span>Memory</span>
-            </TabsTrigger>
-            <TabsTrigger value="voices">
-              <AudioLines className="size-3.5" aria-hidden="true" />
-              <span>Speech</span>
-            </TabsTrigger>
-            {ownerTabs}
-          </TabsList>
-        </Tabs>
-      </div>
-
-      <div data-chat={activeView === "chat" || undefined} className="header-actions flex min-w-0 shrink-0 items-center justify-end gap-1">
-        <div ref={fileActionsRef} className="flex items-center gap-1 empty:hidden" />
-        {/* Mobile-only Chat Options trigger + New Chat */}
-        {activeView === "chat" ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onOpenMobileOptions}
-            aria-label="Chat options"
-            title="Chat options"
-            className="hit-expand md:hidden"
-          >
-            <SlidersHorizontal className="size-[17px]" aria-hidden="true" />
-          </Button>
-        ) : null}
-
-        {activeView === "chat" ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onNewChat}
-            aria-label="New chat"
-            title="New chat"
-            className="hit-expand md:hidden"
-          >
-            <Plus className="size-[19px]" aria-hidden="true" />
-          </Button>
-        ) : null}
-      </div>
-      {owner && !(activeView === "chat" && hasConversation) && (
-        <Tabs value={activeView} onValueChange={value => onChangeView(value as ActiveView)}
-          className="mobile-owner-tabs md:hidden">
-          <TabsList aria-label="Owner tools">{ownerTabs}</TabsList>
-        </Tabs>
-      )}
+      ) : null}
+      {onNewChat ? (
+        <Button variant="ghost" size="icon" onClick={onNewChat} aria-label="New chat" title="New chat"
+          className="app-bar-button">
+          <SquarePen className="size-5" aria-hidden="true" />
+        </Button>
+      ) : null}
     </header>
   );
 }

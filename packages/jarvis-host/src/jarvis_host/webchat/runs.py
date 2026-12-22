@@ -18,13 +18,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, BinaryIO, Self
 
 from jarvis.posixutil import O_DIRECTORY, O_NOFOLLOW, flock_exclusive
+from jarvis_host.webchat.wire import clean_todos
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
     from pathlib import Path
 
     from jarvis_host.webchat.steering import Steering
-    from jarvis_host.webchat.steps import StepTrace
+    from jarvis_host.webchat.web_state import WebTurn
 
 MEMORY_BYTES = 4 * 1024 * 1024  # the newest events kept in memory
 FILE_BYTES = 64 * 1024 * 1024  # a run's event file; past it only the events that matter go in
@@ -278,12 +279,14 @@ class Run:
                 sent = seq
                 yield line
 
-    def restore_steps(self, steps: StepTrace) -> None:
-        """Carry durable activity into a restarted worker's eventual reply."""
+    def restore_turn(self, turn: WebTurn) -> None:
+        """Carry the steps and the todo list into a restarted worker's eventual reply."""
         for line in self.backlog(0, self.seq):
             event = json.loads(line)
             if event.get("type") in {"step", "compacted", "resumed"}:
-                steps.observe(event)
+                turn.steps.observe(event)
+            elif event.get("type") == "todos":
+                turn.todos = clean_todos(event.get("todos"))
 
     def close(self) -> None:
         """No more events: every page's stream ends once it has read what was made."""

@@ -1,5 +1,11 @@
 import { createPortal } from "react-dom";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import type { FileLayout } from "@/lib/fileBrowser";
 import { FileBrowser } from "@/components/FileBrowser";
 import { useListReturn } from "@/lib/useListReturn";
@@ -16,7 +22,6 @@ import {
   MessageSquarePlus,
   MoreHorizontal,
   Pencil,
-  RotateCw,
   Save,
   SquarePen,
   Upload,
@@ -25,13 +30,19 @@ import {
 } from "lucide-react";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { ReplyContent } from "@/components/ReplyContent";
+import { LoadError } from "@/components/ui/load-error";
 import { Button } from "@/components/ui/button";
 import { FileCodeSkeleton, FilesListSkeleton } from "@/components/ui/skeleton";
 import { documentUpload } from "@/lib/documentUpload";
 import { failureText } from "@/lib/connection";
 import { call, formatBytes, formatDiskQuota, NBSP } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { highlightLines, langFromPath, prettyLang } from "@/markdown/highlight";
+import {
+  langFromPath,
+  lineHighlighter,
+  prettyLang,
+  type HighlightToken,
+} from "@/markdown/highlight";
 import type {
   ExpandedVisualPayload,
   LightboxState,
@@ -87,6 +98,26 @@ interface FilesViewProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
+/** One line of the editor's coloured copy, drawn again only when its own tokens change. */
+const CodeLine = React.memo(function CodeLine({ tokens, last }: { tokens: HighlightToken[]; last: boolean }) {
+  return (
+    <>
+      {tokens.map((token, index) => token.cls
+        ? <span key={index} className={`tok-${token.cls}`}>{token.text}</span>
+        : <React.Fragment key={index}>{token.text}</React.Fragment>)}
+      {last ? "\u200b" : "\n"}
+    </>
+  );
+});
+
+const LineNumber = React.memo(function LineNumber({ n, current }: { n: number; current: boolean }) {
+  return <div className={current ? "min-w-[2ch] font-semibold text-foreground" : "min-w-[2ch] text-muted-foreground"}>{n}</div>;
+});
+
+const LineNumbers = React.memo(function LineNumbers({ count, current }: { count: number; current: number }) {
+  return <>{Array.from({ length: count }, (_, index) => <LineNumber key={index} n={index + 1} current={current === index + 1} />)}</>;
+});
+
 export function FilesView({
   actionHost,
   layout,
@@ -120,6 +151,11 @@ export function FilesView({
   const [uploading, setUploading] = React.useState(false);
   const [uploadMessage, setUploadMessage] = React.useState("");
   const [uploadError, setUploadError] = React.useState("");
+  React.useEffect(() => {
+    if (!uploadMessage || uploading) return;
+    const timer = window.setTimeout(() => setUploadMessage(""), 6000);
+    return () => window.clearTimeout(timer);
+  }, [uploadMessage, uploading]);
   const upload = async (file: File) => {
     setUploading(true);
     setUploadError("");
@@ -295,6 +331,9 @@ export function FilesView({
       const currentLine = value.slice(lineStart, start);
       const indent = currentLine.match(/^[ \t]*/)?.[0] ?? "";
       const insert = `\n${indent}`;
+      // Typed through the browser, so Ctrl+Z still walks back over it; setting the value would end
+      // the undo history here.
+      if (document.execCommand("insertText", false, insert)) return;
       const next = `${value.slice(0, start)}${insert}${value.slice(end)}`;
       applyEditorChange(next, start + insert.length);
     }
@@ -360,11 +399,12 @@ export function FilesView({
     group.querySelectorAll<HTMLButtonElement>('[role="radio"]')[preview ? 1 : 0]?.focus();
   };
 
+  const colour = React.useMemo(() => lineHighlighter(fileLang), [fileLang]);
   const highlighted = React.useMemo(() => {
     if (!textPreview || mdPreview) return [];
     const source = editing ? draft : selectedFile.content;
-    return highlightLines(source, fileLang);
-  }, [selectedFile, editing, draft, fileLang, mdPreview, textPreview]);
+    return colour(source);
+  }, [selectedFile, editing, draft, colour, mdPreview, textPreview]);
 
   const handleCopy = async () => {
     if (!selectedFile || selectedFile.binary) return;
@@ -392,7 +432,7 @@ export function FilesView({
           variant="ghost"
           size="sm"
           onClick={() => { setMore(false); onRequestRename(selectedFile); }}
-          className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
+          className="min-h-8 shrink-0 pointer-coarse:min-h-11"
         >
           <Pencil className="size-3.5" aria-hidden="true" />
           <span>Rename</span>
@@ -407,7 +447,7 @@ export function FilesView({
               aria-pressed={wrapped}
               onClick={() => setWrapped((w) => !w)}
               className={cn(
-                "min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10",
+                "min-h-8 shrink-0 pointer-coarse:min-h-11",
                 wrapped && "border-accent-border bg-accent-tint text-accent-text",
               )}
             >
@@ -415,7 +455,7 @@ export function FilesView({
               <span>Wrap</span>
             </Button>
           ) : null}
-          <Button variant="ghost" size="sm" onClick={handleCopy} className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10">
+          <Button variant="ghost" size="sm" onClick={handleCopy} className="min-h-8 shrink-0 pointer-coarse:min-h-11">
             {copied ? (
               <Check className="size-3.5 text-ok" aria-hidden="true" />
             ) : (
@@ -429,7 +469,7 @@ export function FilesView({
         variant="ghost"
         size="sm"
         onClick={() => { setMore(false); onDownload(selectedFile.path, "raw", selectedFile.name || "file"); }}
-        className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
+        className="min-h-8 shrink-0 pointer-coarse:min-h-11"
       >
         <Download className="size-3.5" aria-hidden="true" />
         <span>Download</span>
@@ -440,38 +480,18 @@ export function FilesView({
   return (
     <section aria-label="Workspace files" className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {actionHost && createPortal(
-        <div className={cn("folder-actions flex items-center gap-1", mobileDetailOpen && "max-md:hidden")}>
+        <div className={cn("flex items-center gap-1", mobileDetailOpen && "max-md:hidden")}>
           <Button
             variant="ghost"
-            size="sm"
+            size="icon"
             aria-label="Download folder as zip"
             title="Download zip"
             onClick={() => {
               const folder = currentPath ? currentPath.split("/").pop() || "workspace" : "workspace";
               onDownload(currentPath, "zip", `${folder}.zip`);
             }}
-            className="size-9 p-0 text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
-            <Download className="size-3.5" aria-hidden="true" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Reload workspace files"
-            title="Reload"
-            disabled={loadingDir}
-            onClick={() =>
-              guardUnsaved(() => {
-                onLoadDir(currentPath);
-                if (selectedFile?.path) onOpenFile(selectedFile.path);
-              })
-            }
-            className="size-9 p-0 text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-          >
-            <RotateCw
-              className={cn("size-3.5", (loadingDir || loadingFile) && "motion-safe:animate-spin")}
-              aria-hidden="true"
-            />
+            <Download className="size-4" aria-hidden="true" />
           </Button>
           {canEdit ? (
             <>
@@ -495,10 +515,10 @@ export function FilesView({
                 title="Upload a PDF, Word or Excel document up to 16 MB"
                 aria-label="Upload document"
                 onClick={() => picker.current?.click()}
-                className="file-upload min-h-9 gap-1.5 rounded-lg px-3 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                className="main-action min-h-9 px-3"
               >
-                <Upload className="size-3.5" aria-hidden="true" />
-                <span className="upload-label">Upload</span>
+                <Upload className="size-4" aria-hidden="true" />
+                <span>Upload</span>
               </Button>
             </>
           ) : null}
@@ -515,7 +535,7 @@ export function FilesView({
             aria-current={parts.length === 0 ? "location" : undefined}
             onClick={() => guardUnsaved(() => onLoadDir(""))}
             className={cn(
-              "min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
+              "min-h-8 shrink-0 pointer-coarse:min-h-11 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
               parts.length === 0 ? "font-semibold text-foreground" : "text-muted-foreground",
             )}
           >
@@ -526,7 +546,7 @@ export function FilesView({
             const isLast = idx === parts.length - 1;
             return (
               <React.Fragment key={target}>
-                <span aria-hidden="true" className="shrink-0 select-none text-border-strong">
+                <span aria-hidden="true" className="shrink-0 select-none text-muted-foreground">
                   /
                 </span>
                 <button
@@ -535,7 +555,7 @@ export function FilesView({
                   aria-current={isLast ? "location" : undefined}
                   onClick={() => guardUnsaved(() => onLoadDir(target))}
                   className={cn(
-                    "min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
+                    "min-h-8 shrink-0 pointer-coarse:min-h-11 rounded-md px-2 py-1 transition-colors hover:bg-hover hover:text-foreground",
                     isLast ? "font-semibold text-foreground" : "text-muted-foreground",
                   )}
                 >
@@ -553,9 +573,7 @@ export function FilesView({
       ) : null}
 
       {errorText ? (
-        <p role="alert" className="border-b border-border px-4 py-2 text-sm text-error-text break-words">
-          {errorText}
-        </p>
+        <LoadError text={errorText} retrying={loadingDir} onRetry={() => onLoadDir(currentPath)} className="mx-3.5 mt-3.5 md:mx-4 md:mt-4" />
       ) : null}
 
       <p role="status" className={cn("border-b border-border px-4 py-2 text-sm text-muted-foreground tabular-nums", !downloadNote && !uploadMessage && "sr-only")}>
@@ -669,7 +687,7 @@ export function FilesView({
                         tabIndex={!mdPreview ? 0 : -1}
                         onClick={() => setMdPreview(false)}
                         className={cn(
-                          "relative z-10 inline-flex min-h-7.5 [@media(pointer:coarse)]:min-h-10 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
+                          "relative z-10 inline-flex min-h-7.5 pointer-coarse:min-h-11 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
                           !mdPreview ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                         )}
                       >
@@ -684,7 +702,7 @@ export function FilesView({
                         tabIndex={mdPreview ? 0 : -1}
                         onClick={() => setMdPreview(true)}
                         className={cn(
-                          "relative z-10 inline-flex min-h-7.5 [@media(pointer:coarse)]:min-h-10 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
+                          "relative z-10 inline-flex min-h-7.5 pointer-coarse:min-h-11 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-semibold transition-colors",
                           mdPreview ? "text-foreground" : "text-muted-foreground hover:text-foreground",
                         )}
                       >
@@ -702,7 +720,7 @@ export function FilesView({
                           aria-pressed={wrapped}
                           onClick={() => setWrapped((w) => !w)}
                           className={cn(
-                            "min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10",
+                            "min-h-8 shrink-0 pointer-coarse:min-h-11",
                             wrapped && "border-accent-border bg-accent-tint text-accent-text",
                           )}
                         >
@@ -715,7 +733,7 @@ export function FilesView({
                         size="sm"
                         disabled={saving}
                         onClick={() => guardUnsaved(() => {})}
-                        className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
+                        className="min-h-8 shrink-0 pointer-coarse:min-h-11"
                       >
                         <X className="size-3.5" aria-hidden="true" />
                         <span>Cancel</span>
@@ -726,7 +744,7 @@ export function FilesView({
                         disabled={!canEdit || !isDirty}
                         aria-disabled={saving}
                         onClick={() => void handleSave()}
-                        className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
+                        className="min-h-8 shrink-0 pointer-coarse:min-h-11"
                       >
                         <Save className="size-3.5" aria-hidden="true" />
                         <span>{saving ? "Saving…" : "Save"}</span>
@@ -735,7 +753,7 @@ export function FilesView({
                   ) : (
                     <>
                       {isEditable ? (
-                        <Button variant="ghost" size="sm" onClick={startEditing} className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10">
+                        <Button variant="ghost" size="sm" onClick={startEditing} className="min-h-8 shrink-0 pointer-coarse:min-h-11">
                           <SquarePen className="size-3.5" aria-hidden="true" />
                           <span>Edit</span>
                         </Button>
@@ -745,7 +763,7 @@ export function FilesView({
                         size="sm"
                         aria-label="Ask Jarvis" title="Ask Jarvis"
                         onClick={() => onAskJarvis(selectedFile.path)}
-                        className="min-h-8 shrink-0 [@media(pointer:coarse)]:min-h-10"
+                        className="min-h-8 shrink-0 pointer-coarse:min-h-11"
                       >
                         <MessageSquarePlus className="size-3.5 text-accent-text" aria-hidden="true" />
                         <span className="file-ask-label">Ask Jarvis</span>
@@ -853,21 +871,9 @@ export function FilesView({
                     {!wrapped ? (
                       <div
                         aria-hidden="true"
-                        className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-code-bg px-3 py-4 text-right font-mono text-base leading-[1.6] tabular-nums md:text-[0.82rem]"
+                        className="sticky left-0 z-10 shrink-0 select-none border-r border-border bg-code-bg px-3 py-4 text-right font-mono text-base leading-[1.6] tabular-nums md:pointer-fine:text-[0.82rem]"
                       >
-                        {highlighted.map((_, idx) => (
-                          <div
-                            key={idx}
-                            className={cn(
-                              "min-w-[2ch]",
-                              cursorPos.line === idx + 1
-                                ? "font-semibold text-foreground"
-                                : "text-muted-foreground/65",
-                            )}
-                          >
-                            {idx + 1}
-                          </div>
-                        ))}
+                        <LineNumbers count={highlighted.length} current={cursorPos.line} />
                       </div>
                     ) : null}
 
@@ -875,24 +881,13 @@ export function FilesView({
                       <pre
                         aria-hidden="true"
                         className={cn(
-                          "pointer-events-none col-start-1 row-start-1 m-0 px-4 py-4 font-mono text-base leading-[1.6] [tab-size:4] md:text-[0.82rem]",
+                          "pointer-events-none col-start-1 row-start-1 m-0 px-4 py-4 font-mono text-base leading-[1.6] [tab-size:4] md:pointer-fine:text-[0.82rem]",
                           wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre",
                         )}
                       >
                         <code translate="no" className="block">
                           {highlighted.map((tokens, idx) => (
-                            <React.Fragment key={idx}>
-                              {tokens.map((t, ti) =>
-                                t.cls ? (
-                                  <span key={ti} className={`tok-${t.cls}`}>
-                                    {t.text}
-                                  </span>
-                                ) : (
-                                  <React.Fragment key={ti}>{t.text}</React.Fragment>
-                                ),
-                              )}
-                              {idx < highlighted.length - 1 ? "\n" : "\u200b"}
-                            </React.Fragment>
+                            <CodeLine key={idx} tokens={tokens} last={idx === highlighted.length - 1} />
                           ))}
                         </code>
                       </pre>
@@ -916,7 +911,7 @@ export function FilesView({
                         onClick={(e) => updateCursorFromElement(e.currentTarget)}
                         onKeyDown={handleEditorKeyDown}
                         className={cn(
-                          "file-editor-input col-start-1 row-start-1 min-h-full w-full resize-none overflow-hidden border-0 bg-transparent px-4 py-4 font-mono text-base leading-[1.6] text-transparent caret-foreground [tab-size:4] focus:outline-none md:text-[0.82rem]",
+                          "file-editor-input col-start-1 row-start-1 min-h-full w-full resize-none overflow-hidden border-0 bg-transparent px-4 py-4 font-mono text-base leading-[1.6] text-transparent caret-foreground [tab-size:4] focus:outline-none md:pointer-fine:text-[0.82rem]",
                           wrapped ? "whitespace-pre-wrap break-words" : "whitespace-pre",
                         )}
                       />
@@ -939,12 +934,10 @@ export function FilesView({
                     <div className="flex items-center gap-3">
                       <span>{fileLang ? prettyLang(fileLang) : "Plain text"}</span>
                       <span aria-hidden="true" className="hidden text-border-strong sm:inline">·</span>
-                      <span className="hidden sm:inline">Spaces: 2</span>
-                      <span aria-hidden="true" className="hidden text-border-strong sm:inline">·</span>
                       <span className="hidden sm:inline">UTF-8</span>
                       <span aria-hidden="true" className="hidden text-border-strong md:inline">·</span>
                       <span className="hidden md:inline">
-                        <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[0.7rem]">
+                        <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-xs">
                           Ctrl+S
                         </kbd>{" "}
                         save
@@ -989,7 +982,7 @@ export function FilesView({
           ) : fileError ? (
             <div className="m-auto grid max-h-full justify-items-center gap-3 overflow-y-auto p-4">
               <p role="alert" className="max-w-[34ch] wrap-anywhere text-center text-sm text-error-text">{fileError}</p>
-              {openingFilePath && <Button variant="secondary" onClick={() => onOpenFile(openingFilePath)}>Retry preview</Button>}
+              {openingFilePath && <Button variant="secondary" onClick={() => onOpenFile(openingFilePath)}>Try again</Button>}
             </div>
           ) : null}
         </div>
@@ -998,9 +991,7 @@ export function FilesView({
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-border px-4 py-2 text-xs tabular-nums text-muted-foreground">
           <span>Storage</span>
           <span className="inline-flex items-center gap-2">
-            <span className="h-1.5 w-16 overflow-hidden rounded-full bg-track" aria-hidden="true">
-              <span className="block h-full rounded-full bg-primary" style={{ width: `${usagePct}%` }} />
-            </span>
+            <span className="w-20" aria-hidden="true"><span className="usage-track"><span style={{ width: `${usagePct}%` }} /></span></span>
             <span>
               {formatDiskQuota(used, total)}
             </span>
@@ -1011,7 +1002,7 @@ export function FilesView({
       {discardAction ? (
         <WorkspaceActionDialog
           title="Discard file edits?"
-          description={`Your unsaved changes to ${editingFile?.path ?? "this file"} will be lost.`}
+          description={<>Your unsaved changes to <bdi>{editingFile?.path ?? "this file"}</bdi> will be lost.</>}
           confirmLabel="Discard edits"
           cancelLabel="Keep editing"
           destructive

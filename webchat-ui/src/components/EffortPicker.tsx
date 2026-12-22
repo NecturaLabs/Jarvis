@@ -144,8 +144,6 @@ function placeByScript(panel: HTMLElement, trigger: HTMLElement) {
 interface EffortPickerProps {
   effort: EffortLevel;
   onChange: (level: EffortLevel) => void;
-  /** Show only the bars, for a crowded composer on a phone. */
-  iconOnly?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
 
@@ -153,7 +151,7 @@ interface EffortPickerProps {
  * The composer's thinking-effort control: a button that shows the level the next message starts
  * at, and above it a small panel with a stepped slider from Off to High.
  */
-export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange }: EffortPickerProps) {
+export function EffortPicker({ effort, onChange, onOpenChange }: EffortPickerProps) {
   const panelId = React.useId();
   const titleId = React.useId();
   const aboutId = React.useId();
@@ -285,29 +283,21 @@ export function EffortPicker({ effort, onChange, iconOnly = false, onOpenChange 
             panel.showPopover();
           }
         }}
-        className={cn(
-          "effort-trigger composer-control hit-expand inline-flex h-9 shrink-0 items-center justify-center rounded-full border text-xs font-semibold motion-safe:active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:h-9.5 sm:rounded-xl",
-          iconOnly ? "w-9 sm:w-9.5" : "px-3",
-          open && "effort-trigger-open",
-        )}
+        className="effort-trigger detail-trigger shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
-        {iconOnly ? (
+        {/* The bars, then every short name stacked in one cell with only the current one shown:
+            the widest sets the width, so changing the level never resizes the button. The
+            button's own label names the level in full. */}
+        <span aria-hidden="true" className="inline-flex items-center gap-1.5">
           <EffortGlyph level={effort} />
-        ) : (
-          // The bars, then every short name stacked in one cell with only the current one shown:
-          // the widest sets the width, so changing the level never resizes the button. The
-          // button's own label names the level in full.
-          <span aria-hidden="true" className="inline-flex items-center gap-1.5">
-            <EffortGlyph level={effort} />
-            <span className="grid justify-items-center">
-              {EFFORT_LEVELS.map((level) => (
-                <span key={level} className={cn("[grid-area:1/1]", level !== effort && "invisible")}>
-                  {EFFORT_SHORT[level]}
-                </span>
-              ))}
-            </span>
+          <span className="grid justify-items-center">
+            {EFFORT_LEVELS.map((level) => (
+              <span key={level} className={cn("[grid-area:1/1]", level !== effort && "invisible")}>
+                {EFFORT_SHORT[level]}
+              </span>
+            ))}
           </span>
-        )}
+        </span>
       </button>
 
       <div

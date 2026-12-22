@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { TimeFormat } from "@/types";
 
-/** The clock the viewer chose in Accessibility; 12-hour unless they picked 24-hour. */
+/** The clock the viewer chose in Settings; 12-hour unless they picked 24-hour. */
 export const TimeFormatContext = React.createContext<TimeFormat>("12h");
 
 /**
@@ -42,9 +42,7 @@ export function sentTime(
 }
 
 /** One shared formatter per list, including compact views and refresh receipts. */
-export function useWorkspaceTime() {
+export function useWorkspaceTime(): { format: (at: number | Date) => string } {
   const clock = React.useContext(TimeFormatContext);
-  return React.useMemo(() => new Intl.DateTimeFormat(undefined, {
-    dateStyle: "short", timeStyle: "short", hourCycle: clock === "24h" ? "h23" : "h12",
-  }), [clock]);
+  return React.useMemo(() => ({ format: (at) => sentTime(Number(at), new Date(), undefined, clock).short }), [clock]);
 }

@@ -1,6 +1,6 @@
 /**
  * The language a reply is written in, so the lines around it ("Thinking…", "Thought for",
- * "Done in") read in that language too. The script settles it where only one language uses it;
+ * "Done in", "Stopped") read in that language too. The script settles it where only one language uses it;
  * Latin text is told apart by its most common words, and English is the default.
  */
 
@@ -8,22 +8,23 @@ interface Labels {
   thinking: string;
   thoughtFor: (took: string) => string;
   doneIn: (took: string) => string;
+  stopped: string;
 }
 
 const LABELS = {
-  en: { thinking: "Thinking…", thoughtFor: (t) => `Thought for ${t}`, doneIn: (t) => `Done in ${t}` },
-  he: { thinking: "חושב…", thoughtFor: (t) => `חשב במשך ${t}`, doneIn: (t) => `הושלם תוך ${t}` },
-  ar: { thinking: "يفكّر…", thoughtFor: (t) => `فكّر لمدة ${t}`, doneIn: (t) => `اكتمل خلال ${t}` },
-  es: { thinking: "Pensando…", thoughtFor: (t) => `Pensó durante ${t}`, doneIn: (t) => `Listo en ${t}` },
-  fr: { thinking: "Réflexion…", thoughtFor: (t) => `A réfléchi pendant ${t}`, doneIn: (t) => `Terminé en ${t}` },
-  de: { thinking: "Denkt nach…", thoughtFor: (t) => `Hat ${t} nachgedacht`, doneIn: (t) => `Fertig in ${t}` },
-  it: { thinking: "Sta pensando…", thoughtFor: (t) => `Ha pensato per ${t}`, doneIn: (t) => `Completato in ${t}` },
-  pt: { thinking: "Pensando…", thoughtFor: (t) => `Pensou por ${t}`, doneIn: (t) => `Concluído em ${t}` },
-  ru: { thinking: "Думает…", thoughtFor: (t) => `Думал ${t}`, doneIn: (t) => `Готово за ${t}` },
-  hi: { thinking: "सोच रहा है…", thoughtFor: (t) => `${t} तक सोचा`, doneIn: (t) => `${t} में पूरा हुआ` },
-  ja: { thinking: "考え中…", thoughtFor: (t) => `${t}考えました`, doneIn: (t) => `${t}で完了` },
-  zh: { thinking: "思考中…", thoughtFor: (t) => `思考了 ${t}`, doneIn: (t) => `用时 ${t}` },
-  ko: { thinking: "생각 중…", thoughtFor: (t) => `${t} 동안 생각함`, doneIn: (t) => `${t} 만에 완료` },
+  en: { thinking: "Thinking…", thoughtFor: (t) => `Thought for ${t}`, doneIn: (t) => `Done in ${t}`, stopped: "Stopped" },
+  he: { thinking: "חושב…", thoughtFor: (t) => `חשב במשך ${t}`, doneIn: (t) => `לקח ${t}`, stopped: "נעצר" },
+  ar: { thinking: "يفكّر…", thoughtFor: (t) => `فكّر لمدة ${t}`, doneIn: (t) => `اكتمل خلال ${t}`, stopped: "توقّف" },
+  es: { thinking: "Pensando…", thoughtFor: (t) => `Pensó durante ${t}`, doneIn: (t) => `Listo en ${t}`, stopped: "Detenido" },
+  fr: { thinking: "Réflexion…", thoughtFor: (t) => `A réfléchi pendant ${t}`, doneIn: (t) => `Terminé en ${t}`, stopped: "Arrêté" },
+  de: { thinking: "Denkt nach…", thoughtFor: (t) => `Hat ${t} nachgedacht`, doneIn: (t) => `Fertig in ${t}`, stopped: "Gestoppt" },
+  it: { thinking: "Sta pensando…", thoughtFor: (t) => `Ha pensato per ${t}`, doneIn: (t) => `Completato in ${t}`, stopped: "Interrotto" },
+  pt: { thinking: "Pensando…", thoughtFor: (t) => `Pensou por ${t}`, doneIn: (t) => `Concluído em ${t}`, stopped: "Interrompido" },
+  ru: { thinking: "Думает…", thoughtFor: (t) => `Думал ${t}`, doneIn: (t) => `Готово за ${t}`, stopped: "Остановлено" },
+  hi: { thinking: "सोच रहा है…", thoughtFor: (t) => `${t} तक सोचा`, doneIn: (t) => `${t} में पूरा हुआ`, stopped: "रोका गया" },
+  ja: { thinking: "考え中…", thoughtFor: (t) => `${t}考えました`, doneIn: (t) => `${t}で完了`, stopped: "停止しました" },
+  zh: { thinking: "思考中…", thoughtFor: (t) => `思考了 ${t}`, doneIn: (t) => `用时 ${t}`, stopped: "已停止" },
+  ko: { thinking: "생각 중…", thoughtFor: (t) => `${t} 동안 생각함`, doneIn: (t) => `${t} 만에 완료`, stopped: "중지됨" },
 } satisfies Record<string, Labels>;
 
 export type ReplyLanguage = keyof typeof LABELS;
@@ -96,15 +97,25 @@ export function replyLabels(lang: ReplyLanguage): Labels {
 // Their short units are clipped words ("שנ׳", "ث") that read badly in a line of prose: spelled out.
 const SPELLED_OUT = new Set<ReplyLanguage>(["he", "ar"]);
 
-function spelledOut(lang: ReplyLanguage, hours: number, minutes: number, seconds: number, fixed: boolean): string {
-  const unit = (name: "hour" | "minute" | "second", value: number, digits = 0) => new Intl.NumberFormat(lang, {
-    style: "unit", unit: name, unitDisplay: "long",
-    minimumFractionDigits: digits, maximumFractionDigits: digits || 2,
-  }).format(value);
+// The browser's own Hebrew says "1 דקה ו-1 שניה"; people say "דקה ושנייה".
+const HEBREW = {
+  hour: ["שעה", "שעתיים", "שעות"],
+  minute: ["דקה", "שתי דקות", "דקות"],
+  second: ["שנייה", "שתי שניות", "שניות"],
+} as const;
+
+function spelledOut(lang: ReplyLanguage, hours: number, minutes: number, seconds: number): string {
+  const unit = (name: keyof typeof HEBREW, value: number) => {
+    const [one, two, many] = HEBREW[name];
+    if (lang === "he") return value === 1 ? one : value === 2 ? two : `${Number(value.toFixed(2))} ${value > 0 && value < 1 ? one : many}`;
+    // After "for" and "in" the dual takes its other ending: "ثانيتين", not "ثانيتان".
+    return new Intl.NumberFormat(lang, { style: "unit", unit: name, unitDisplay: "long", maximumFractionDigits: 2 })
+      .format(value).replace(/تان$/u, "تين");
+  };
   const parts = [
     ...(hours ? [unit("hour", hours)] : []),
     ...(minutes ? [unit("minute", minutes)] : []),
-    ...(seconds || (!hours && !minutes) ? [unit("second", seconds, fixed ? 1 : 0)] : []),
+    ...(seconds || (!hours && !minutes) ? [unit("second", seconds)] : []),
   ];
   return new Intl.ListFormat(lang, { type: "conjunction", style: "long" }).format(parts);
 }
@@ -122,7 +133,7 @@ export function formatDuration(seconds: number, lang: ReplyLanguage, { tenths = 
   const whole = Math.floor((total % 6000) / 100);
   const hundredths = total % 100;
   const fixed = tenths && !hours && !minutes;
-  if (SPELLED_OUT.has(lang)) return spelledOut(lang, hours, minutes, whole + hundredths / 100, fixed);
+  if (SPELLED_OUT.has(lang)) return spelledOut(lang, hours, minutes, whole + hundredths / 100);
   if (typeof Intl.DurationFormat !== "function") {
     const secs = fixed ? (whole + hundredths / 100).toFixed(1) : String(whole + hundredths / 100);
     return [

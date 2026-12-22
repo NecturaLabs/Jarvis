@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -35,7 +34,6 @@ export function RenameChatDialog({
       <DialogContent showClose={false} focusContainerOnOpen={false} className="sm:max-w-md">
         <DialogHeader className="pr-0">
           <DialogTitle>Rename chat</DialogTitle>
-          <DialogDescription>Give this chat a title you’ll recognize.</DialogDescription>
         </DialogHeader>
         <form
           noValidate
@@ -77,7 +75,7 @@ export function RenameChatDialog({
                 setValue(event.target.value);
                 setError("");
               }}
-              className="jarvis-field min-h-10 w-full rounded-lg border px-3 text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm"
+              className="jarvis-field min-h-10 w-full rounded-lg border px-3 text-base text-foreground focus:outline-none focus-visible:outline-none sm:text-sm pointer-coarse:min-h-11"
             />
           </div>
           {error ? <p id={errorId} role="alert" className="break-words text-sm text-error-text">{error}</p> : null}

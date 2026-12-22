@@ -1,6 +1,7 @@
 import { useWorkspaceTime } from "@/lib/sentTime";
 import { failureText } from "@/lib/connection";
 import { useListReturn } from "@/lib/useListReturn";
+import { useReloadOnReturn } from "@/lib/refreshable";
 import * as React from "react";
 import {
   ArrowLeft,
@@ -16,7 +17,6 @@ import {
   Lock,
   Pencil,
   Plus,
-  RotateCw,
   Save,
   Share2,
   Trash2,
@@ -26,6 +26,8 @@ import {
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { useCopyLink } from "@/lib/useCopyLink";
 import { ReplyContent } from "@/components/ReplyContent";
+import { LoadError } from "@/components/ui/load-error";
+import { PageActions } from "@/components/ui/page-actions";
 import { Button } from "@/components/ui/button";
 import { API, formatBytes } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -63,6 +65,7 @@ const SHARE_MODES: { id: ArtifactShareMode; label: string; hint: string }[] = [
 ];
 
 interface ArtifactsViewProps {
+  actionHost?: HTMLElement | null;
   onRoot?: () => void;
   onBrowse?: () => void;
   hasSourceFolder?: boolean;
@@ -74,6 +77,7 @@ interface ArtifactsViewProps {
 }
 
 export function ArtifactsView({
+  actionHost,
   onRoot,
   onBrowse,
   hasSourceFolder,
@@ -160,6 +164,7 @@ export function ArtifactsView({
   React.useEffect(() => {
     void loadList();
   }, [loadList]);
+  useReloadOnReturn(() => { if (!busy) void loadList(); });
 
   const resetCreate = () => {
     setCreating(false);
@@ -394,35 +399,7 @@ export function ArtifactsView({
 
   return (
     <>
-      <nav aria-label="Workspace path" className={cn(
-        "flex shrink-0 items-center gap-1 border-b border-border px-2 py-2 text-sm md:px-4 md:py-2.5",
-        mobileDetail && "max-md:hidden",
-      )}>
-        {onRoot && (
-          <Button type="button" variant="ghost" size="icon" aria-label="My files" title="Back to My files"
-            className="size-9 shrink-0 pointer-coarse:size-11" onClick={onRoot}>
-            <ArrowLeft className="size-4" aria-hidden="true" />
-          </Button>
-        )}
-        <span className="me-auto truncate px-1 text-sm font-semibold sm:text-base" aria-current="location">Artifacts</span>
-        {onBrowse && (hasSourceFolder || items.length > 0) && (
-          <Button variant="ghost" size="sm" className="shrink-0 gap-1.5 px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-            aria-label="Browse source files" title="Browse source files" onClick={onBrowse}>
-            <FolderOpen aria-hidden="true" className="size-4" />
-            <span className="hidden sm:inline">Browse files</span>
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={() => void loadList()}
-          aria-label="Refresh artifacts"
-          title="Refresh artifacts"
-          className="size-9 shrink-0 pointer-coarse:size-11"
-        >
-          <RotateCw className={cn("size-3.5", loadingList && "motion-safe:animate-spin")} />
-        </Button>
+      <PageActions host={actionHost}>
         <Button
           type="button"
           variant="default"
@@ -441,46 +418,59 @@ export function ArtifactsView({
             });
           }}
           title="New artifact"
-          className="min-h-9 shrink-0 gap-1 px-2.5 max-[399px]:size-11 max-[399px]:p-0 pointer-coarse:min-h-11"
+          aria-label="New artifact"
+          className="main-action min-h-9 shrink-0 px-3"
         >
-          <Plus className="size-3.5" aria-hidden="true" />
-          <span className="max-[399px]:sr-only">New</span>
+          <Plus className="size-4" aria-hidden="true" />
+          <span>New artifact</span>
         </Button>
+      </PageActions>
+      <nav aria-label="Workspace path" className={cn(
+        "flex min-w-0 shrink-0 items-center gap-0.5 px-3 pt-2 text-sm",
+        mobileDetail && "max-md:hidden",
+      )}>
+        {onRoot && (
+          <>
+            <button type="button" onClick={onRoot}
+              className="min-h-8 shrink-0 rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground pointer-coarse:min-h-11">
+              My files
+            </button>
+            <span aria-hidden="true" className="shrink-0 select-none text-muted-foreground">/</span>
+          </>
+        )}
+        <span className="me-auto truncate px-2 py-1 font-semibold" aria-current="location">Artifacts</span>
+        {onBrowse && (hasSourceFolder || items.length > 0) && (
+          <Button variant="ghost" size="sm" className="shrink-0 gap-1.5 px-2 font-medium text-muted-foreground pointer-coarse:min-h-11"
+            title="Show the files themselves, in their folders" onClick={onBrowse}>
+            <FolderOpen aria-hidden="true" className="size-4" />
+            Open as folder
+          </Button>
+        )}
       </nav>
     <div className="flex min-h-0 flex-1 overflow-hidden bg-surface">
       {/* Left column: artifact list grouped by category */}
       <aside
         className={cn(
           "flex w-full shrink-0 flex-col border-border",
-          mobileDetail ? "hidden border-e bg-rail md:flex md:w-[34%] md:min-w-60" : "flex",
+          mobileDetail ? "hidden border-e bg-background md:flex md:w-[34%] md:min-w-60" : "flex",
         )}
       >
-        <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-1 py-2">
           {listError ? (
-            <div className="space-y-2 rounded-lg border border-error-border bg-error-tint p-3">
-              <p role="alert" className="text-sm text-error-text">
-                {listError}{items.length > 0 ? " Showing the last loaded list." : ""}
-              </p>
-              <Button type="button" variant="secondary" size="sm" onClick={() => void loadList()}>
-                Try again
-              </Button>
-            </div>
+            <LoadError text={listError + (items.length > 0 ? " Showing the last loaded list." : "")}
+              retrying={loadingList} onRetry={() => void loadList()} />
           ) : null}
           {loadingList && items.length === 0 ? (
             <p className="px-2 py-4 text-xs text-muted-foreground">Loading artifacts…</p>
           ) : grouped.length === 0 ? !listError && (
-            <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-              <p className="font-medium text-foreground">No artifacts yet</p>
-              <p className="mt-1">
-                Ask Jarvis for research or a plan, or create one here. Artifacts live under{" "}
-                <code>artifacts/</code> in your workspace.
-              </p>
-            </div>
+            <p className="mx-auto max-w-[36ch] px-2 py-10 text-center text-sm text-muted-foreground">
+              No artifacts yet. Ask Jarvis for research or a plan, or create one here.
+            </p>
           ) : (
             <div className="space-y-4">
               {grouped.map((group) => (
                 <section key={group.id} aria-label={group.label}>
-                  <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
+                  <h2 className="setting-group px-2.5">
                     {group.label}
                   </h2>
                   <ul className="space-y-0.5">
@@ -516,9 +506,9 @@ export function ArtifactsView({
                             )}
                           >
                             {item.kind === "code" ? (
-                              <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
+                              <FileCode2 className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                             ) : (
-                              <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                              <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
                             )}
                             <span className="grid min-w-0 flex-1 gap-0.5">
                               <span className="line-clamp-2 wrap-anywhere">{item.share.title || item.name}</span>
@@ -526,8 +516,8 @@ export function ArtifactsView({
                                 dateTime={new Date(item.mtime * 1000).toISOString()}>{modified.format(item.mtime * 1000)}</time>}
                             </span>
                             <ShareIcon
-                              className="size-3 shrink-0 text-muted-foreground"
-                              aria-label={`Sharing: ${item.share.mode}`}
+                              className="size-4 shrink-0 text-muted-foreground"
+                              aria-label={`Sharing: ${SHARE_MODES.find((mode) => mode.id === item.share.mode)?.label}`}
                             />
                             <span className="shrink-0 text-xs text-muted-foreground">
                               {formatBytes(item.size)}
@@ -561,7 +551,7 @@ export function ArtifactsView({
                   size="icon"
                   onClick={closeFromView}
                   aria-label="Back to artifacts"
-                  className="size-8 [@media(pointer:coarse)]:size-10"
+                  className="size-8 pointer-coarse:size-11"
                 >
                   <ArrowLeft className="size-4" />
                 </Button>
@@ -577,7 +567,7 @@ export function ArtifactsView({
                 >
                   Cancel
                 </Button>
-                <Button type="submit" size="sm" disabled={saving || !newTitle.trim()} className="[@media(pointer:coarse)]:min-h-10">
+                <Button type="submit" size="sm" disabled={saving || !newTitle.trim()} className="pointer-coarse:min-h-11">
                   {saving ? "Creating…" : "Create"}
                 </Button>
               </div>
@@ -606,7 +596,7 @@ export function ArtifactsView({
                   <select
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value as ArtifactCategory)}
-                    className="jarvis-field min-w-0 h-11 rounded-lg border px-2.5 text-xs"
+                    className="setting-select w-full"
                   >
                     {CATEGORIES.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -620,7 +610,7 @@ export function ArtifactsView({
                   <select
                     value={newKind}
                     onChange={(e) => setNewKind(e.target.value as ArtifactKind)}
-                    className="jarvis-field min-w-0 h-11 rounded-lg border px-2.5 text-xs"
+                    className="setting-select w-full"
                   >
                     <option value="markdown">Markdown</option>
                     <option value="html">HTML (sandboxed)</option>
@@ -635,7 +625,7 @@ export function ArtifactsView({
                       value={newLang}
                       onChange={(e) => setNewLang(e.target.value)}
                       placeholder="python, ts, sh…"
-                      className="jarvis-field min-w-0 h-11 rounded-lg border px-2.5 text-xs"
+                      className="setting-select w-full"
                     />
                   </label>
                 ) : null}
@@ -672,10 +662,6 @@ export function ArtifactsView({
         ) : !selected ? !listError && !loadingList && items.length > 0 && (
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-sm text-muted-foreground">
             <p className="font-medium text-foreground">Select an artifact</p>
-            <p className="mt-1 max-w-sm text-xs">
-              Preview markdown, sandboxed HTML, and code artifacts, edit them inline, or share a
-              read-only link with specific people.
-            </p>
           </div>
         ) : (
           <>
@@ -688,15 +674,15 @@ export function ArtifactsView({
                   size="icon"
                   onClick={closeFromView}
                   aria-label="Back to artifacts"
-                  className="size-8 [@media(pointer:coarse)]:size-10"
+                  className="size-8 pointer-coarse:size-11"
                 >
                   <ArrowLeft className="size-4" />
                 </Button>
                 <div className="min-w-0">
-                  <h2 className="truncate text-sm font-semibold">
+                  <h2 dir="auto" className="truncate text-left text-sm font-semibold">
                     {selected.share.title || selected.name}
                   </h2>
-                  <p className="truncate font-mono text-[11px] text-muted-foreground">
+                  <p className="truncate font-mono text-xs text-muted-foreground">
                     {selected.path} · {selected.kind} · {formatBytes(selected.size)}
                   </p>
                 </div>
@@ -777,7 +763,7 @@ export function ArtifactsView({
                   }}
                   aria-label="Delete artifact"
                   title="Delete artifact"
-                  className="size-8 [@media(pointer:coarse)]:size-10 text-muted-foreground hover:text-destructive"
+                  className="size-8 pointer-coarse:size-11 text-muted-foreground hover:text-destructive"
                 >
                   <Trash2 className="size-4" />
                 </Button>
@@ -795,11 +781,11 @@ export function ArtifactsView({
               {shareOpen ? (
                 <div className="space-y-3 border-b border-border bg-subtle px-4 py-3 text-xs">
                   <div className="space-y-2">
-                    <p>Current audience: <strong>{SHARE_MODES.find((mode) => mode.id === selected.share.mode)?.label}</strong></p>
+                    <p>Now: <strong>{SHARE_MODES.find((mode) => mode.id === selected.share.mode)?.label}</strong></p>
                     <label className="flex max-w-sm flex-col gap-1">
-                      <span>Sharing audience</span>
+                      <span>Who can open it</span>
                       <select
-                        aria-label="Sharing audience"
+                        aria-label="Who can open it"
                         aria-describedby={shareHintId}
                         value={shareMode}
                         disabled={busy}
@@ -808,7 +794,7 @@ export function ArtifactsView({
                           setShareError("");
                           setShareStatus("");
                         }}
-                        className="jarvis-field min-h-9 rounded-lg border px-2.5 text-sm [@media(pointer:coarse)]:min-h-10"
+                        className="setting-select"
                       >
                         {SHARE_MODES.map((mode) => <option key={mode.id} value={mode.id}>{mode.label}</option>)}
                       </select>
@@ -829,7 +815,7 @@ export function ArtifactsView({
                       </div>
                     ) : null}
                     {shareMode !== selected.share.mode ? (
-                      <Button type="button" size="sm" aria-disabled={busy} onClick={() => void saveShare(shareMode, shareMode === "whitelist" ? selected.share.whitelist : undefined)} className="[@media(pointer:coarse)]:min-h-10">
+                      <Button type="button" size="sm" aria-disabled={busy} onClick={() => void saveShare(shareMode, shareMode === "whitelist" ? selected.share.whitelist : undefined)} className="pointer-coarse:min-h-11">
                         {shareBusy ? "Updating…" : shareMode === "public" ? "Publish artifact" : "Apply sharing"}
                       </Button>
                     ) : null}
@@ -843,7 +829,7 @@ export function ArtifactsView({
                         ref={shareUrlInput}
                         value={shareFullUrl}
                         aria-label="Read-only share link"
-                        className="jarvis-field min-h-8 min-w-0 basis-full rounded-lg border px-2.5 font-mono text-xs [@media(pointer:coarse)]:min-h-10 sm:basis-auto sm:flex-1"
+                        className="jarvis-field min-h-8 min-w-0 basis-full rounded-lg border px-2.5 font-mono text-xs pointer-coarse:min-h-11 sm:basis-auto sm:flex-1"
                       />
                       <Button
                         type="button"
@@ -864,7 +850,7 @@ export function ArtifactsView({
                         href={shareFullUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex h-8 [@media(pointer:coarse)]:min-h-10 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 font-medium text-foreground hover:bg-hover"
+                        className="inline-flex h-8 pointer-coarse:min-h-11 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 font-medium text-foreground hover:bg-hover"
                       >
                         <ExternalLink className="size-3.5" aria-hidden="true" />
                         <span>Open</span>
@@ -890,7 +876,7 @@ export function ArtifactsView({
                           }
                           aria-label="Account provider"
                           disabled={busy}
-                          className="jarvis-field h-8 rounded-lg border px-2 text-xs"
+                          className="setting-select"
                         >
                           <option value="google">Google email</option>
                           <option value="discord">Discord ID</option>
@@ -904,7 +890,7 @@ export function ArtifactsView({
                           placeholder={
                             entryProvider === "google" ? "person@example.com" : "123456789012345678"
                           }
-                          className="jarvis-field h-8 min-w-0 flex-1 rounded-lg border px-2.5 text-xs"
+                          className="jarvis-field h-8 min-w-0 flex-1 basis-44 rounded-lg border px-2.5 text-xs pointer-coarse:h-11"
                         />
                         <Button
                           type="submit"
@@ -924,18 +910,18 @@ export function ArtifactsView({
                           {selected.share.whitelist.map((entry) => (
                             <li
                               key={`${entry.provider}:${entry.target}`}
-                              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1"
+                              className="inline-flex max-w-full items-center gap-1.5 rounded-2xl border border-border bg-surface ps-2.5 pe-1"
                             >
                               <span className="font-medium capitalize">{entry.provider}:</span>
-                              <span className="font-mono">{entry.target}</span>
+                              <span className="min-w-0 py-1 font-mono wrap-anywhere">{entry.target}</span>
                               <button
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleRemoveWhitelist(entry)}
                                 aria-label={`Remove ${entry.target}`}
-                                className="text-muted-foreground hover:text-destructive"
+                                className="inline-grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-hover hover:text-destructive pointer-coarse:size-11"
                               >
-                                <X className="size-3" />
+                                <X className="size-3.5" aria-hidden="true" />
                               </button>
                             </li>
                           ))}
@@ -1025,8 +1011,8 @@ export function ArtifactsView({
       </section>
       {deleteTarget ? (
         <WorkspaceActionDialog
-          title={`Delete “${deleteTarget.share.title || deleteTarget.name}”?`}
-          description={`The workspace file ${deleteTarget.path} will be permanently deleted and its share link will stop working.${editDirty ? " Unsaved edits will be lost." : ""}`}
+          title={<>Delete “<bdi>{deleteTarget.share.title || deleteTarget.name}</bdi>”?</>}
+          description={<>The workspace file <bdi>{deleteTarget.path}</bdi> will be permanently deleted and its share link will stop working.{editDirty ? " Unsaved edits will be lost." : ""}</>}
           confirmLabel="Delete artifact"
           destructive
           busy={deleting}

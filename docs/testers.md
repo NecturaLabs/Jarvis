@@ -19,7 +19,7 @@ work, cleans up its own partial changes as needed and follows your latest direct
    For Google, pass the email address in place of the ID.
    They must sign in to the web chat once and accept the terms.
 3. Optionally give them a tier (T1 is the default): `jarvisctl webchat tier --state-dir … T2 <id>`, or
-   open **Usage** in the top navigation as an owner.
+   open **Usage** in the sidebar as an owner.
 4. [Build the site](playbook/testers.md#publish-a-cli-build) with the public page and gateway origins.
 
 ## What the tester does
@@ -245,7 +245,7 @@ time set by the account's first use. The web chat and the CLI share an account's
 the web chat warn; over a limit the call is refused with the reset time. Your account is T0. The values are in
 the web chat's config (`[testers]`, see [configuration.md](configuration.md#testers-tester-accounts-and-their-limits)).
 
-The tester sees their use under **Usage** in the web chat. You see every account in
+The tester sees their use under **Settings → Usage** in the web chat. You see every account in
 **Usage**, where you can change a tier, reset or pause an account, or sign out its
 computers; the server's `--usage` flag prints the same list and Strata's cache hit rate. When several
 testers use Jarvis at once, raise `strata.conversation_cache_slots` so each conversation keeps its cache.
@@ -285,7 +285,8 @@ from **Files → Artifacts** if you want people to see it.
 
 ## Taking access away
 
-- One computer: the tester's Devices list in the web chat, your Usage page, or the tester's `jarvis logout`.
+- One computer: **Sign out** beside it, on your **Usage** page or in the tester's **Settings → Connections**, or
+  `jarvis logout` on the computer itself.
 - An account: `--revoke` as for the web chat. All its computers stop at once.
 - Everyone: a new version of the terms pauses every computer until its owner accepts.
 

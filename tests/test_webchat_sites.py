@@ -921,7 +921,7 @@ def test_site_expiration_defaults_limits_and_resume_routes(
             json={"id": row["id"], "revision": listed["revision"], "visibility": "public"},
         )
         assert pub_expired.status_code == 400
-        assert "Resume serving" in pub_expired.json()["error"]
+        assert "online again" in pub_expired.json()["error"]
 
         monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
         assert (
@@ -992,6 +992,51 @@ def test_site_resume_via_chat_relay(tmp_path: Path) -> None:
         assert refreshed["live"] is True
         assert refreshed["expired"] is False
         assert 23.8 * 3600 <= refreshed["expires_at"] - time.time() <= 24.1 * 3600
+
+
+def test_new_content_keeps_the_time_a_site_stays_online(tmp_path: Path) -> None:
+    """An update or a restore keeps the chosen time, and puts an expired site online again."""
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner:
+        account = srv.store.session(srv.owner_cookie)
+        assert account
+        folder = srv.workspaces.mount(account.profile) / "kept-site"
+        folder.mkdir()
+        (folder / "index.html").write_text("<h1>One</h1>", encoding="utf-8")
+        row = owner.post("/api/sites/create", json={"path": "kept-site", "ttl_hours": 72}).json()[
+            "site"
+        ]
+
+        def change(revision: int, action: str) -> dict[str, object]:
+            reply = owner.post(
+                "/api/sites/update",
+                json={"id": row["id"], "revision": revision, "action": action},
+            )
+            assert reply.status_code == 200, reply.text
+            return reply.json()["site"]
+
+        (folder / "index.html").write_text("<h1>Two</h1>", encoding="utf-8")
+        updated = change(row["revision"], "release")
+        assert owner.get(row["url"]).text == "<h1>Two</h1>"
+        assert updated["expires_at"] == row["expires_at"]
+        restored = change(cast("int", updated["revision"]), "rollback")
+        assert owner.get(row["url"]).text == "<h1>One</h1>"
+        assert restored["expires_at"] == row["expires_at"]
+
+        _expire_site(srv.site.site_store().db_path, row["id"])
+        listed = owner.get("/api/sites").json()["sites"][0]
+        assert listed["expired"] is True
+        again = change(listed["revision"], "release")
+        assert again["expired"] is False
+        left = cast("float", again["expires_at"]) - time.time()
+        assert 11.9 * 3600 <= left <= 12.1 * 3600
+
+        # A site hosted before sites expired has no time stored: new content gives it one.
+        db_path = srv.site.site_store().db_path
+        with closing(sqlite3.connect(db_path)) as conn, conn:
+            conn.execute("UPDATE site SET expires = 0 WHERE site_id = ?", (row["id"],))
+        timed = change(cast("int", again["revision"]), "release")
+        left = cast("float", timed["expires_at"]) - time.time()
+        assert 11.9 * 3600 <= left <= 12.1 * 3600
 
 
 def test_site_store_migrates_legacy_db_without_expires_column(tmp_path: Path) -> None:

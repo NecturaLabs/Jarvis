@@ -88,12 +88,9 @@ describe("the effort picker", () => {
     expect(html.match(/<div[^>]*popover="auto"[^>]*>/)?.[0]).toContain('dir="ltr"');
   });
 
-  test("on a crowded phone composer the trigger keeps its name for screen readers", () => {
-    const html = renderToStaticMarkup(<EffortPicker effort="high" iconOnly onChange={() => {}} />);
+  test("the trigger is named in full for screen readers", () => {
+    const html = renderToStaticMarkup(<EffortPicker effort="high" onChange={() => {}} />);
     expect(html).toContain('aria-label="Thinking effort: High"');
-    // Only the bars show; the name is in the button's label, not in text that would widen it.
-    const trigger = html.slice(0, html.indexOf("</button>"));
-    expect(trigger).not.toContain(">High<");
   });
 
   test("the trigger stacks every short name in one cell, only the current one shown", () => {
