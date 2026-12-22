@@ -2,6 +2,7 @@
 use crate::{Profile, Reply, storage};
 use anyhow::{Result, ensure};
 use clap::Args;
+use jarvis_contracts::{Json, TEXTS};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -14,6 +15,8 @@ use std::{
 };
 use unicode_normalization::UnicodeNormalization;
 
+/// Why the memory file is refused, in the words the host uses.
+const FILE: Json = TEXTS.at("memory_file");
 const SELECT: &str = "SELECT id,text,topics,saved,changed,outside,recalled,revision FROM memories";
 const SEARCH_DEPTH: usize = 200;
 
@@ -137,16 +140,14 @@ fn open(path: &Path, write: bool) -> Result<Option<Connection>> {
         return Ok(None);
     }
     let dir = folder.symlink_metadata()?;
-    ensure!(
-        dir.is_dir(),
-        "the memory folder is not a folder of the owner's own"
-    );
+    ensure!(dir.is_dir(), "{}", FILE.at("folder").words());
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         ensure!(
             dir.uid() == rustix::process::geteuid().as_raw(),
-            "the memory folder is not a folder of the owner's own"
+            "{}",
+            FILE.at("folder").words()
         );
         if dir.mode() & 0o077 != 0 {
             std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
@@ -156,25 +157,17 @@ fn open(path: &Path, write: bool) -> Result<Option<Connection>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
-    ensure!(
-        !meta.is_symlink(),
-        "the memory file is a link, which Jarvis does not follow"
-    );
-    ensure!(
-        meta.is_file(),
-        "the memory file is not a file of the owner's own"
-    );
+    ensure!(!meta.is_symlink(), "{}", FILE.at("link").words());
+    ensure!(meta.is_file(), "{}", FILE.at("owner").words());
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         ensure!(
             meta.uid() == rustix::process::geteuid().as_raw(),
-            "the memory file is not a file of the owner's own"
+            "{}",
+            FILE.at("owner").words()
         );
-        ensure!(
-            meta.mode() & 0o077 == 0,
-            "the memory file is not private (others can read it)"
-        );
+        ensure!(meta.mode() & 0o077 == 0, "{}", FILE.at("private").words());
     }
     let flags = if write {
         OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -202,10 +195,7 @@ fn open(path: &Path, write: bool) -> Result<Option<Connection>> {
         "the memory file is in a journal mode Jarvis does not use ({mode})"
     );
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    ensure!(
-        version <= 1,
-        "the memory file was written by a newer Jarvis"
-    );
+    ensure!(version <= 1, "{}", FILE.at("newer").words());
     Ok((version == 1).then_some(db))
 }
 
@@ -643,7 +633,7 @@ fn secret(text: &str) -> Option<&'static str> {
     static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_=-]{32,}").unwrap());
     static CARD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d(?:[ -]?\d){12,18}").unwrap());
     if storage::redacted(text) != text || jarvis_local::credential_input(text) {
-        return Some("it holds a key, a token or a password in an address");
+        return Some(const { TEXTS.at("memory").at("credential").words() });
     }
     if CODE.find_iter(text).any(|m| {
         m.as_str().bytes().any(|c| c.is_ascii_digit())

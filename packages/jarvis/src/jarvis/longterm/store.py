@@ -41,6 +41,7 @@ from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from jarvis import contract
 from jarvis.longterm.words import grammar_words
 from jarvis.posixutil import HAS_POSIX_PERMS, O_CLOEXEC, O_NOFOLLOW, is_effective_owner_uid
 from jarvis.redact import redact
@@ -262,7 +263,7 @@ def looks_secret(text: str) -> str:
     description tells the model not to save one.
     """
     if redact(text) != text:
-        return "it holds a key, a token or a password in an address"
+        return contract.TEXTS["memory"]["credential"]
     for run in _LONG_TOKEN.findall(text):
         if any(c.isdigit() for c in run) and any(c.isalpha() for c in run):
             return "it holds a long key or code"
@@ -356,13 +357,13 @@ class MemoryStore:
             msg = f"the memory file could not be read ({exc.strerror})"
             raise StoreError(msg) from exc
         if stat.S_ISLNK(status.st_mode):
-            msg = "the memory file is a link, which Jarvis does not follow"
+            msg = contract.TEXTS["memory_file"]["link"]
             raise StoreError(msg)
         if not stat.S_ISREG(status.st_mode) or not is_effective_owner_uid(status.st_uid):
-            msg = "the memory file is not a file of the owner's own"
+            msg = contract.TEXTS["memory_file"]["owner"]
             raise StoreError(msg)
         if HAS_POSIX_PERMS and status.st_mode & 0o077:
-            msg = "the memory file is not private (others can read it)"
+            msg = contract.TEXTS["memory_file"]["private"]
             raise StoreError(msg)
         return status
 
@@ -381,7 +382,7 @@ class MemoryStore:
             msg = f"the memory folder could not be read ({exc.strerror})"
             raise StoreError(msg) from exc
         if not is_effective_owner_uid(status.st_uid):
-            msg = "the memory folder is not a folder of the owner's own"
+            msg = contract.TEXTS["memory_file"]["folder"]
             raise StoreError(msg)
         if HAS_POSIX_PERMS and stat.S_IMODE(status.st_mode) & 0o077:
             try:
@@ -471,7 +472,7 @@ class MemoryStore:
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         version = int(db.execute("PRAGMA user_version").fetchone()[0])
         if version > SCHEMA:
-            msg = "the memory file was written by a newer Jarvis"
+            msg = contract.TEXTS["memory_file"]["newer"]
             raise StoreError(msg)
         if version == 0:
             if not write:  # made by the other front end just now, not yet filled

@@ -7,6 +7,8 @@ all of them ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 |---|---|
 | `limits.json` | How large and how long things may be. A name ends in its unit: `bytes`, `characters`, `_s` for seconds. |
 | `choices.json` | The values each option may have, in order, most with the label shown. |
+| `texts.json` | Sentences that more than one side says, or that one side recognizes when the other says it. Installed clients compare some of them, so reword one only when an older client may miss it. |
+| `errors.json` | Error numbers, such as the ones an editor gets over ACP. |
 | `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |
 | `help.json` | The terminal client's commands, help text and settings names. |
 | `guides/` | Guides that both the client and the server give the model. |

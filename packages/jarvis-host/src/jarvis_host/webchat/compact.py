@@ -263,7 +263,7 @@ def _plan_compaction(
     if not folded:
         return {
             "compacted": False,
-            "reason": "There is too little conversation to save space by compacting.",
+            "reason": contract.TEXTS["compaction"]["too_little"],
         }, HTTPStatus.OK
     room = 2 * max(1, window - 2 * summary_tokens(window, SUMMARY_TOKENS) - 600)
     limit = result_limit([m for t in turns[:folded] for m in t.work], room)

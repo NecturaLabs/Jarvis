@@ -114,12 +114,12 @@ MODEL_OPTION = "model"
 EFFORT_OPTION = "effort"
 
 # JSON-RPC 2.0 error codes.
-PARSE_ERROR = -32700
-INVALID_REQUEST = -32600
-METHOD_NOT_FOUND = -32601
-INVALID_PARAMS = -32602
-INTERNAL_ERROR = -32603
-BUSY = -32000
+PARSE_ERROR: int = contract.ERRORS["editor"]["parse"]
+INVALID_REQUEST: int = contract.ERRORS["editor"]["invalid_request"]
+METHOD_NOT_FOUND: int = contract.ERRORS["editor"]["unknown_method"]
+INVALID_PARAMS: int = contract.ERRORS["editor"]["invalid_params"]
+INTERNAL_ERROR: int = contract.ERRORS["editor"]["internal"]
+BUSY: int = contract.ERRORS["editor"]["busy"]
 
 
 def kept_meta_file(store: Path, session_id: str) -> StateFile:

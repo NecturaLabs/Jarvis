@@ -394,7 +394,8 @@ class Handler(HttpHandler):
             return None
         if not self._consented(user):
             self._json(
-                {"error": "Accept the terms of use first.", "terms": True}, HTTPStatus.FORBIDDEN
+                {"error": contract.TEXTS["service"]["terms_first"], "terms": True},
+                HTTPStatus.FORBIDDEN,
             )
             return None
         return user

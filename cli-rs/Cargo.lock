@@ -1247,6 +1247,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "getrandom 0.4.4",
+ "jarvis-contracts",
  "lopdf",
  "png",
  "regex",

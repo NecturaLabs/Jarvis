@@ -803,7 +803,7 @@ fn research_filters_scope_and_spotify_uses_the_account_route() {
                 assert!(r.route.ends_with("/web/read"));
                 reply(
                     s,
-                    json!({"ok":false,"text":"This page has no readable text."}),
+                    json!({"ok":false,"text":"This page has no readable text. Try another source."}),
                 )
             }
             1 => {
@@ -1138,7 +1138,7 @@ fn search_fallback_avoids_private_paths_and_respects_denials_and_quotas() {
             assert!(r.route.ends_with("/web/read"));
             reply(
                 s,
-                json!({"ok":false,"text":"This page has no readable text."}),
+                json!({"ok":false,"text":"This page has no readable text. Try another source."}),
             );
         }
     });
@@ -1149,13 +1149,16 @@ fn search_fallback_avoids_private_paths_and_respects_denials_and_quotas() {
         "https://name@site.example/news",
     ] {
         let result = g.execute("web_read", &json!({"url":url}), &RUN);
-        assert_eq!(result["text"], "This page has no readable text.");
+        assert_eq!(
+            result["text"],
+            "This page has no readable text. Try another source."
+        );
     }
     let page = json!({"url":"https://example.org/blog?private=1","find":"private"});
     g.configure_tools(20000, ["web_search"]);
     assert_eq!(
         g.execute("web_read", &page, &RUN)["text"],
-        "This page has no readable text."
+        "This page has no readable text. Try another source."
     );
     g.configure_tools(20000, std::iter::empty::<String>());
     let refusal = g.execute("web_read", &page, &RUN);

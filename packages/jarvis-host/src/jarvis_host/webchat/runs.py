@@ -17,6 +17,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, BinaryIO, Self
 
+from jarvis import contract
 from jarvis.posixutil import O_DIRECTORY, O_NOFOLLOW, flock_exclusive
 from jarvis_host.webchat.wire import clean_todos
 
@@ -36,7 +37,7 @@ LIVE_ONLY = frozenset({"audio", "ping"})  # not numbered, not kept: heard now or
 ESSENTIAL = frozenset({*TERMINAL, "started", "queued", "mode", "todos", "context", "resumed"})
 PING_S = 5.0
 BUSY_ELSEWHERE = "Jarvis is working in another chat. Your message will send when it finishes."
-NO_RUN = "No run is going on in this chat."
+NO_RUN: str = contract.TEXTS["run"]["none"]
 RESTARTING = "Jarvis is restarting. Try again in a moment."
 
 

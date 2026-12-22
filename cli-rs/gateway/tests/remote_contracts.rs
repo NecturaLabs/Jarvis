@@ -150,7 +150,7 @@ fn web_search_preserves_only_returned_sources_and_refusal() {
         route,
         json!({"query":"ice"}),
         false,
-        "Search is unavailable right now.",
+        "Search is unavailable right now. Use any results already retrieved.",
     );
 }
 

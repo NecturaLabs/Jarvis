@@ -1,12 +1,13 @@
 //! Menus use the same event loop as the draft. In particular, no nested stdin
 //! reader can inherit keystrokes that preceded an approval.
+
 use crate::{
     field,
     history::clock,
     text::{Ink, Row, cells, clean, diff_ink, fit},
 };
 use crossterm::event::{KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M};
-use jarvis_contracts::CHOICES;
+use jarvis_contracts::{CHOICES, TEXTS};
 use serde_json::{Value, json};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -201,7 +202,7 @@ impl Picker {
             if labels.len() < 3 {
                 return None;
             }
-            labels.push("Describe what you want instead…".into());
+            labels.push(const { TEXTS.at("question").at("own_answer").words() }.into());
             group.pending.push_back((title.to_owned(), labels));
         }
         let (title, labels) = group.pending.pop_front()?;

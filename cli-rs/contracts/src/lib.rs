@@ -20,6 +20,10 @@ pub fn is_effort(word: &str) -> bool {
 pub const LIMITS: Json = Json::new(include_str!("../../../contracts/limits.json"));
 /// The values each option may have, in order, most with the label shown.
 pub const CHOICES: Json = Json::new(include_str!("../../../contracts/choices.json"));
+/// What more than one side says in the same words; `{names}` are filled in.
+pub const TEXTS: Json = Json::new(include_str!("../../../contracts/texts.json"));
+/// The numbers that name what went wrong.
+pub const ERRORS: Json = Json::new(include_str!("../../../contracts/errors.json"));
 /// The tools the client offers the model: name, description, arguments and what each one does.
 pub const CATALOG: &str = include_str!("../../../contracts/catalog.json");
 /// The client's commands, its help text and the settings it knows.
@@ -134,6 +138,17 @@ impl Json {
         let (value, places) = self.digits();
         assert!(places == 0, "not a whole number in contracts/");
         value as usize
+    }
+
+    /// A whole number, negative or not.
+    pub const fn code(self) -> i32 {
+        let negative = self.text.as_bytes()[self.at] == b'-';
+        let start = Self {
+            text: self.text,
+            at: self.at + negative as usize,
+        };
+        let value = start.whole() as i32;
+        if negative { -value } else { value }
     }
 
     /// A number of zero or more, with or without a fraction.
@@ -253,7 +268,7 @@ mod tests {
 
     const SAMPLE: Json = Json::new(
         r#" {"a": {"b, \"}": [1, {"c": "]"}], "size": 12, "part": 0.125, "words": "Plain — text."},
-            "list": {"none": {"label": "Off"}, "low": 1}, "last": 3,
+            "list": {"none": {"label": "Off"}, "low": 1}, "last": 3, "below": -12,
             "rest": ["x", "y"], "plain": {"k": "v"} }"#,
     );
 
@@ -264,6 +279,10 @@ mod tests {
         assert_eq!((SIZE, WORDS), (12, "Plain — text."));
         assert_eq!(SAMPLE.at("a").at("part").number(), 0.125);
         assert_eq!(SAMPLE.at("last").whole(), 3);
+        assert_eq!(
+            (SAMPLE.at("last").code(), SAMPLE.at("below").code()),
+            (3, -12)
+        );
         assert_eq!(SAMPLE.at("list").names(), ["none", "low"]);
         assert_eq!(SAMPLE.at("list").at("none").at("label").words(), "Off");
         assert_eq!(SAMPLE.at("rest").list(), ["x", "y"]);

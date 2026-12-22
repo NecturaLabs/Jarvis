@@ -207,8 +207,7 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
             return run(args)
         except OSError, ValueError, OverflowError, KeyError, RecursionError:
             return Result(
-                "No verified copy. Check format, field matches, limits and source. "
-                "Stop without shell fallback or sharing contents.",
+                contract.TEXTS["document"]["unverified"],
                 ok=False,
             )
 

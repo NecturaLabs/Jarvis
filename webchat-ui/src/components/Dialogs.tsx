@@ -1,4 +1,5 @@
 import { share_provider, web_setting } from "@contracts/choices.json";
+import { account as wording } from "@contracts/texts.json";
 import * as React from "react";
 import {
   ChevronLeft,
@@ -245,7 +246,7 @@ export function WhitelistView({
     const cleaned = provider === "discord" ? cleanDiscordInput(account) : account.trim();
     if (!cleaned) {
       setFormHint(
-        provider === "google" ? "Enter a Google email address." : "Enter a numeric Discord user ID.",
+        provider === "google" ? "Enter a Google email address." : wording.discord,
       );
       return;
     }

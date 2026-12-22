@@ -12,6 +12,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from lxml import etree  # ty: ignore[missing-module-member] - native extension
 
+from jarvis import contract
 from jarvis.client import documents
 from jarvis.client.document_create import NAMESPACES, SPACE
 
@@ -340,7 +341,7 @@ def operations(root: Path, access: documents.Workspace) -> list[Operation]:
             "Remove selected fields locally from all simple XLSX sheets, including hidden"
             " sheets. Write a verified copy.",
             convert=excel,
-            report="sheets including hidden ones. Checked stored matches.",
+            report=contract.TEXTS["document"]["excel"],
         ),
         documents.operation(
             root,
@@ -349,7 +350,7 @@ def operations(root: Path, access: documents.Workspace) -> list[Operation]:
             "Remove selected fields locally from a simple DOCX including tables, headers,"
             " footers and notes. Write a verified copy.",
             convert=word,
-            report="Word text parts. Checked stored matches.",
+            report=contract.TEXTS["document"]["word"],
         ),
     ]
 

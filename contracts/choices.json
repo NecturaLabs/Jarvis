@@ -160,5 +160,23 @@
     "48": "2 days",
     "72": "3 days"
   },
-  "device_code_letter": "BCDFGHJKLMNPQRSTVWXZ"
+  "device_code_letter": "BCDFGHJKLMNPQRSTVWXZ",
+  "gateway_error": [
+    "not_found",
+    "invalid_request",
+    "invalid_token",
+    "terms",
+    "paused",
+    "usage_limit",
+    "busy",
+    "upstream"
+  ],
+  "sign_in_error": [
+    "authorization_pending",
+    "slow_down",
+    "access_denied",
+    "expired_token",
+    "invalid_grant",
+    "unsupported_grant_type"
+  ]
 }

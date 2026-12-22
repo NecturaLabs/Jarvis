@@ -13,6 +13,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use jarvis_contracts::EFFORTS;
+use jarvis_contracts::TEXTS;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -960,7 +961,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.emit(json!({"type":"compacted","summary":rt.conv.data["summary"]}));
                 ui.status(rt, false);
             } else {
-                ui.notice("There is too little conversation to save space by compacting.");
+                ui.notice(const { TEXTS.at("compaction").at("too_little").words() });
             }
         }
         "/spotify" => {

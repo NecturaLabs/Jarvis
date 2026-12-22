@@ -1,4 +1,5 @@
 import { picture_type } from "@contracts/choices.json";
+import { service } from "@contracts/texts.json";
 import { audio, message, personality, picture } from "@contracts/limits.json";
 import { BusyChatError, isUnavailable, MAINTENANCE, ServiceUnavailableError } from "@/lib/connection";
 
@@ -58,7 +59,7 @@ export async function apiFetch(
     const err = (await response.clone().json().catch(() => ({}))) as { terms?: boolean };
     if (err.terms) {
       await onAuthReset();
-      throw new SessionEndedError("Accept the terms of use first.");
+      throw new SessionEndedError(service.terms_first);
     }
   }
   if (isUnavailable(response.status)) throw new ServiceUnavailableError(MAINTENANCE);

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 from urllib.parse import urlsplit
 
-from jarvis import config, paths
+from jarvis import config, contract, paths
 from jarvis.jsonutil import obj
 from jarvis.redact import MARK, redact
 
@@ -716,7 +716,7 @@ class StepTrace:
             )
             label = f"{verb}{what} {before:,} to {after:,} tokens"
             if raw.get("failed"):
-                label = "Summary failed. Kept the previous context."
+                label = contract.TEXTS["compaction"]["failed"]
         else:
             self.offset = max((key for key in self.rows if key > 0), default=0)
             for row in self.rows.values():

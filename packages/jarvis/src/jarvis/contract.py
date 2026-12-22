@@ -23,3 +23,7 @@ def _read(name: str) -> dict[str, Any]:
 LIMITS: Final[dict[str, dict[str, Any]]] = _read("limits")
 # The values each option may have, in order, by the option's name; most with the label shown.
 CHOICES: Final[dict[str, Any]] = _read("choices")
+# What is said in the same words on more than one side, by subject; {names} are filled in.
+TEXTS: Final[dict[str, dict[str, str]]] = _read("texts")
+# The numbers that name what went wrong, for programs that read them.
+ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")

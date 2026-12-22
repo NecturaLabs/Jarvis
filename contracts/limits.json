@@ -65,5 +65,8 @@
   "editor": {
     "sessions": 32,
     "prompt_characters": 131072
+  },
+  "settings": {
+    "schema_version": 4
   }
 }

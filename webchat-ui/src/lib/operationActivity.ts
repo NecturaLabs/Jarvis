@@ -1,3 +1,4 @@
+import { compaction } from "@contracts/texts.json";
 import { shortTokens } from "@/lib/runWords";
 import type { StepItem, StepStatus, StreamEvent } from "@/types";
 
@@ -51,7 +52,7 @@ function append(steps: StepItem[], row: StepItem): StepItem[] {
 
 /** The log's line for a compaction: from what to what. */
 export function compactionNote(before: number, after: number, event?: StreamEvent): StepItem {
-  if (event?.failed) return { action: NOTE_ACTION, status: "failed", label: "Summary failed. Kept the previous context." };
+  if (event?.failed) return { action: NOTE_ACTION, status: "failed", label: compaction.failed };
   return {
     action: NOTE_ACTION, status: "done",
     label: `${event?.trimmed ? "Trimmed" : "Compacted"}${event?.conversation ? " conversation" : event?.estimated ? " work" : ""} ${shortTokens(before)} to ${shortTokens(after)} tokens`,

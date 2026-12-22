@@ -1,14 +1,18 @@
 """`contracts/`: what Rust, Python and the web page share is written there and nowhere else."""
 
+import ast
 import json
 import os
 import re
 from pathlib import Path
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
 
 import jarvis
-from jarvis import config, contract, todos
-from jarvis_host.webchat import artifact_store, sandbox
+from jarvis import config, config_migrate, contract, todos
+from jarvis_host.webchat import artifact_store, devices, gateway, sandbox
+
+if TYPE_CHECKING:
+    import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
@@ -30,7 +34,8 @@ def test_the_package_links_only_into_the_contracts() -> None:
         assert link.resolve().is_file(), link
 
 
-def test_the_links_hold_in_the_web_sandbox(tmp_path: Path) -> None:
+def test_the_links_hold_in_the_web_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sandbox, "view", list)  # the PC's own programs, slow to look up
     command = sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace")
     binds = {
         command[at + 2]: Path(command[at + 1])
@@ -51,6 +56,8 @@ def test_python_types_name_the_shared_choices() -> None:
     choices = contract.CHOICES
     assert get_args(config.Effort.__value__) == tuple(choices["effort"])
     assert get_args(config.TimeFormat.__value__) == tuple(choices["time_format"])
+    assert get_args(devices.GrantError.__value__) == tuple(choices["sign_in_error"][:5])
+    assert contract.LIMITS["settings"]["schema_version"] == config_migrate.SCHEMA_VERSION
     assert get_args(artifact_store.ShareMode) == tuple(choices["artifact_share"])
     assert get_args(artifact_store.ViewerProvider) == tuple(choices["share_provider"])
     assert [status.value for status in todos.Status] == list(choices["todo_status"])
@@ -104,3 +111,30 @@ def test_the_client_catalog_agrees_with_the_shared_limits() -> None:
     )
     assert f"Default {limits['site']['hours_default']}." in hours["description"]
     assert tools["site_change"]["title"]["maxLength"] == limits["site"]["title_characters"]
+
+
+def _error_codes(function: str) -> set[str]:
+    """Return the codes the server passes to `error(words, code)` or `_error(code)`."""
+    at = {"error": 1, "_error": 0}[function]
+    names = "gateway*.py" if function == "error" else "device_api.py"
+    calls = [
+        node
+        for file in (ROOT / "packages/jarvis-host/src/jarvis_host/webchat").glob(names)
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).removeprefix("gateway.") == function
+    ]
+    given = [call.args[at] for call in calls if len(call.args) > at]
+    return {str(code.value) for code in given if isinstance(code, ast.Constant)}
+
+
+def test_the_server_gives_only_the_error_codes_the_client_knows() -> None:
+    standing = {kind for _status, kind, _words in gateway.STANDING_REFUSALS.values()}
+    assert _error_codes("error") | standing == set(contract.CHOICES["gateway_error"])
+    assert _error_codes("_error") <= set(contract.CHOICES["sign_in_error"])
+
+    cases = json.loads((CONTRACTS / "cases/gateway_errors.json").read_text(encoding="utf-8"))
+    bodies = [case["body"]["error"] for case in cases if case["code"] in _error_codes("error")]
+    assert bodies == [gateway.error(body["message"], body["type"])["error"] for body in bodies]
+    waits = {case["retry_s"] for case in cases} - {None}
+    assert waits == {gateway.BUSY_RETRY_S}
