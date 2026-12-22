@@ -29,12 +29,13 @@ use serde::{Deserialize, Serialize};
 use tokio::{io::Interest, net::UnixStream, sync::oneshot, time::timeout};
 
 use crate::{
+    shown::Told,
     store::{settings::Choices, usage::Limits},
     words::Written,
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -76,6 +77,8 @@ pub struct Accounts {
     pub maintenance: PathBuf,
     /// The terms of use in force, by their date.
     pub terms: String,
+    /// What is masked of the steps and replies that are shown.
+    pub shown: Told,
     pub limits: Limits,
     pub settings: Choices,
     pub patterns: Written,
@@ -130,11 +133,32 @@ pub enum Question<'a> {
     /// What `/api/status` says.
     Status,
     /// What the service can do, with the account's running request once it accepted the terms.
-    Abilities { profile: Option<&'a str> },
+    /// `opens` asks for the assistant's name, too.
+    Abilities {
+        profile: Option<&'a str>,
+        opens: bool,
+    },
     /// Drops what a browser session queued and stops what it runs.
     EndSession { profile: &'a str, session: &'a str },
     /// Drops all that these accounts queued and stops what they run.
     StopProfiles { profiles: &'a [String] },
+    /// The chats whose messages wait, and the one with a running request.
+    Chats { profile: &'a str },
+    /// What runs and waits in a chat. Its transcript is restored first when it is `cold`, which the
+    /// log tells of `request`.
+    Chat {
+        request: &'a str,
+        profile: &'a str,
+        chat: &'a str,
+        cold: Option<&'a str>,
+    },
+    /// Whether an account has a request in line or running.
+    Holds { profile: &'a str },
+    /// Forgets what waits in deleted chats. The answer names those where something did.
+    DropQueues {
+        profile: &'a str,
+        chats: &'a [String],
+    },
 }
 
 #[derive(Serialize)]

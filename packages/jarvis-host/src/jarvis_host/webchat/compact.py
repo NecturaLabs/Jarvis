@@ -237,7 +237,7 @@ def _plan_compaction(
 ) -> _Plan | tuple[dict[str, object], HTTPStatus]:
     found = history.get(key, with_images=True, with_memory=True)
     if found is None:
-        return {"error": "This chat could not be found."}, HTTPStatus.NOT_FOUND
+        return {"error": contract.TEXTS["chats"]["missing"]}, HTTPStatus.NOT_FOUND
     _, messages = found
     seqs = turn_seqs(history, key)
     pairs = list(zip(messages[::2], messages[1::2], strict=True))
@@ -379,7 +379,7 @@ def compact_chat(
     try:
         key = chat_id(body.get("chat"))
     except ValueError, TypeError:
-        return {"error": "Invalid chat."}, HTTPStatus.BAD_REQUEST
+        return {"error": contract.TEXTS["chats"]["invalid"]}, HTTPStatus.BAD_REQUEST
     focus = _clean_focus(body.get("focus", ""))
     acquired = _acquire_slot(service, history, profile, key, opts.session)
     if not isinstance(acquired, _Slot):

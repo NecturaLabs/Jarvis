@@ -36,7 +36,7 @@ from jarvis_host.webchat.runs import (
     write_private,
 )
 from jarvis_host.webchat.steering import Steering
-from jarvis_host.webchat.store import MAX_TURNS
+from jarvis_host.webchat.store import MAX_TURNS, NO_CHAT
 from jarvis_host.webchat.titles import (
     TITLE_QUEUE_LIMIT,
     TITLE_WAIT_S,
@@ -1015,7 +1015,7 @@ class ChatService:
         sent = sent_ms or time.time_ns() // 1_000_000 - round(waited * 1000)
         previous = chats.get(key, with_memory=True) if key else None
         if key and previous is None:
-            send("error", error="This chat could not be found.")
+            send("error", error=NO_CHAT)
             return None
         display_words, prompt_words = (
             (resume.display, resume.prompt)

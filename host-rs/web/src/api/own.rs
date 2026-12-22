@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::{Answer, Api, Asked, SESSION_COOKIE, Said, subject};
 use crate::{
     link::Question,
+    query::Query,
     store::{
         access::{Browser, COOKIE_SECONDS, Identity},
         clock,
@@ -22,9 +23,8 @@ const TOO_MANY: &str = TEXTS.at("device_most").words();
 
 impl Api {
     pub(super) fn me(&self, asked: &Asked<'_>) -> Answer {
-        if !asked.call.query.is_empty() {
-            return Err(super::Halt::HandOn); // it may ask for the chats too
-        }
+        let query = Query::read(&asked.call.query, 4).unwrap_or_default();
+        let opens = query.is("init", "1");
         let user = self.identity(asked)?;
         let user = user.as_ref();
         if let Some(user) = user
@@ -43,6 +43,7 @@ impl Api {
         let member = user.filter(|_| consented);
         let can = self.ask(Question::Abilities {
             profile: member.map(|user| user.profile.as_str()),
+            opens: opens && member.is_some(),
         })?;
         let mut me = json!({
             "subject": user.map(subject),
@@ -67,6 +68,18 @@ impl Api {
             me["linked_signins"] = self.access.providers(&user.profile)?.into();
             if let Some(run) = can.get("run") {
                 me["run"] = run.clone();
+            }
+        }
+        if opens {
+            me["status"] = self.status()?;
+        }
+        if let Some(user) = member.filter(|_| opens) {
+            me["chats"] = self.chats_of(user)?;
+            me["assistant"] = can["assistant"].clone();
+            me["usage"] = self.usage_of(&user.profile)?;
+            if let Some(chat) = query.first("chat") {
+                let chat = self.chat_of(asked, user, chat, query.is("paged", "1"))?;
+                me["active"] = chat.unwrap_or_default();
             }
         }
         let said = Said::json(StatusCode::OK, &me);
@@ -98,7 +111,7 @@ impl Api {
             return Ok(Said::error(StatusCode::CONFLICT, words));
         }
         let chosen = asked.body.get("preferences").unwrap_or(&Value::Null);
-        let folder = self.profiles.join(&user.profile);
+        let folder = self.chats.profiles.join(&user.profile);
         Ok(match settings::change(&folder, &self.settings, chosen)? {
             Some(kept) => Said::json(StatusCode::OK, &json!({"preferences": kept})),
             None => Said::error(StatusCode::BAD_REQUEST, TEXTS.at("unknown_setting").words()),

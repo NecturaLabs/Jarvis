@@ -171,7 +171,7 @@ class Site:
         return self.sites or SiteStore(self.root / "sites.sqlite3")
 
 
-def _assistant_name(root: Path) -> str:
+def assistant_name(root: Path) -> str:
     """Return the name the profile gave its assistant, or "" when its settings can't be read."""
     try:
         return str(preferences(root)["name"])
@@ -433,7 +433,7 @@ class Handler(HttpHandler):
         history = self._history(profile)
         data: dict[str, object] = {
             "chats": run_control.chat_list(self._site.chat, history),
-            "assistant": _assistant_name(history.file.parent),
+            "assistant": assistant_name(history.file.parent),
         }
         if self._site.auth_store is not None:
             data["usage"] = self._site.usage_store().usage(profile).entry()
@@ -525,7 +525,7 @@ class Handler(HttpHandler):
         except ValueError:
             found = None
         if found is None:
-            self._error(HTTPStatus.NOT_FOUND, "This chat could not be found.")
+            self._error(HTTPStatus.NOT_FOUND, contract.TEXTS["chats"]["missing"])
         else:
             self._json(found)
 
@@ -559,7 +559,7 @@ class Handler(HttpHandler):
         except ValueError, TypeError:
             picture = None
         if picture is None or picture[0] not in contract.CHOICES["reply_picture_type"]:
-            self._error(HTTPStatus.NOT_FOUND, "This image could not be found.")
+            self._error(HTTPStatus.NOT_FOUND, contract.TEXTS["chats"]["no_image"])
         else:
             self._send(HTTPStatus.OK, *picture)
 

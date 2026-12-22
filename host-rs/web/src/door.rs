@@ -154,7 +154,7 @@ impl Door {
     /// has a line in the log, as the Python server writes one for each request it answers.
     pub async fn answer(&self, wanted: &Wanted, body: Bytes, told: &mut Told) -> Answered {
         if let (Some(api), Some(_)) = (&self.api, &wanted.call) {
-            let (answer, account) = api.answer(wanted, body).await;
+            let (answer, account) = api.answer(wanted, body, told.named(wanted).0).await;
             told.account = account;
             return match answer {
                 Ok(said) => {
@@ -405,7 +405,7 @@ mod tests {
         );
         for request in [
             "HEAD / HTTP/1.1\r\nHost: chat.test\r\n\r\n",
-            "GET /api/chats HTTP/1.1\r\n",
+            "GET /api/files HTTP/1.1\r\n",
             "GET / HTTP/1.0\r\nHost: chat.test\r\n\r\n",
             "GET /\r\n",
             "GET //chat.css HTTP/1.1\r\n",

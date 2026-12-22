@@ -3,6 +3,7 @@
 //! A request is checked in the order the Python server checks it. Until something is changed, a
 //! request that cannot be answered here is handed on, and the Python server answers it instead.
 
+mod chats;
 mod oauth;
 mod own;
 mod owner;
@@ -19,9 +20,11 @@ use crate::{
     door::{Call, Wanted},
     link::{Accounts, Link, Provider, Question},
     pyjson,
+    shown::Shown,
     store::{
         Db,
         access::{Access, Identity},
+        chats::Files,
         consent::Consent,
         devices::Devices,
         hashed,
@@ -121,6 +124,8 @@ struct Asked<'a> {
     wanted: &'a Wanted,
     call: &'a Call,
     body: Map<String, Value>,
+    /// Its ID in the log.
+    request: &'a str,
     /// Whose request it is, once that is known.
     account: &'a OnceCell<String>,
 }
@@ -200,6 +205,13 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/consent") => Anyone(Api::consent),
         (true, "/api/preferences") => Member(Api::preferences),
         (false, "/api/usage") => Member(Api::usage),
+        (false, "/api/chats") => Member(|api, _, user| api.chats(user)),
+        (false, "/api/chat") => Member(Api::chat),
+        (false, "/api/reply-image") => Member(Api::reply_image),
+        (true, "/api/chats/rename") => Member(Api::rename_chat),
+        (true, "/api/chats/effort") => Member(Api::chat_effort),
+        (true, "/api/chats/delete") => Member(Api::delete_chat),
+        (true, "/api/chats/delete-many") => Member(Api::delete_chats),
         (false, "/api/devices") => Member(|api, asked, user| {
             let devices = api.devices_of(asked, user)?;
             Ok(Said::json(StatusCode::OK, &devices))
@@ -256,7 +268,8 @@ pub struct Api {
     devices: Devices,
     usage: Usage,
     settings: Choices,
-    profiles: PathBuf,
+    chats: Files,
+    shown: Shown,
     /// Is there while the site serves its owners alone.
     maintenance: PathBuf,
     discord: Option<Provider>,
@@ -291,7 +304,8 @@ impl Api {
                 limits: accounts.limits,
             },
             settings: accounts.settings,
-            profiles: accounts.profiles,
+            chats: Files::new(accounts.profiles),
+            shown: Shown::new(accounts.shown)?,
             maintenance: accounts.maintenance,
             exchange: Exchange::new(
                 &accounts.certificates,
@@ -310,18 +324,23 @@ impl Api {
         })
     }
 
-    /// Answers a request on a thread that may wait for a file. It goes on when the client leaves,
+    /// Answers a request, `request` in the log, on a thread that may wait for a file. It goes on when the client leaves,
     /// so that nothing stays half done.
     ///
     /// The other half is the account of whoever asked, or "", for the log.
-    pub async fn answer(self: &Arc<Self>, wanted: &Wanted, body: Bytes) -> (Answer, String) {
-        let (api, wanted) = (Arc::clone(self), wanted.clone());
+    pub async fn answer(
+        self: &Arc<Self>,
+        wanted: &Wanted,
+        body: Bytes,
+        request: &str,
+    ) -> (Answer, String) {
+        let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {
             let Ok(_permit) = api.under_way.try_acquire() else {
                 return (Err(Halt::HandOn), String::new());
             };
             let account = OnceCell::new();
-            let answer = api.answer_now(&wanted, &body, &account);
+            let answer = api.answer_now(&wanted, &body, &request, &account);
             (answer, account.into_inner().unwrap_or_default())
         });
         done.await
@@ -332,7 +351,13 @@ impl Api {
             })
     }
 
-    fn answer_now(&self, wanted: &Wanted, body: &[u8], account: &OnceCell<String>) -> Answer {
+    fn answer_now(
+        &self,
+        wanted: &Wanted,
+        body: &[u8],
+        request: &str,
+        account: &OnceCell<String>,
+    ) -> Answer {
         let call = wanted.call.as_ref().ok_or(Halt::HandOn)?;
         let route = route(call.length.is_some(), &wanted.path).ok_or(Halt::HandOn)?;
         let body = match call.length {
@@ -344,6 +369,7 @@ impl Api {
             wanted,
             call,
             body,
+            request,
             account,
         };
         match route {
@@ -405,7 +431,7 @@ impl Api {
     }
 
     fn settings(&self, user: &Identity) -> anyhow::Result<Map<String, Value>> {
-        settings::read(&self.profiles.join(&user.profile), &self.settings)
+        settings::read(&self.chats.profiles.join(&user.profile), &self.settings)
     }
 
     /// Signs one browser out. The session closes first, so that nothing it sends meanwhile

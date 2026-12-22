@@ -3,6 +3,15 @@
     "maintenance": "Jarvis is temporarily under maintenance. Please try again later.",
     "terms_first": "Accept the terms of use first."
   },
+  "chats": {
+    "invalid": "Invalid chat.",
+    "missing": "This chat could not be found.",
+    "title": "Use a title of 1 to {most} characters.",
+    "effort": "Choose a chat and a thinking effort.",
+    "choose": "Choose the chats to delete.",
+    "busy": "Wait for the reply to finish first.",
+    "no_image": "This image could not be found."
+  },
   "run": {
     "none": "No run is going on in this chat."
   },

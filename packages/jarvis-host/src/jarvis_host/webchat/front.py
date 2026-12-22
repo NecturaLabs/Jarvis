@@ -1,9 +1,9 @@
 """Let the Rust program `jarvis-web` hold Jarvis Web's address (ADR 0070).
 
 The program serves the page's files, the public status and what an account sees and changes of
-itself: signing in and out, its devices, settings and use, and the owner's pages. Every other
-request comes back here on a socket of its own and is answered as if its client had connected to
-it. The two talk over a private pair of sockets: when either ends, the other reads its end.
+itself: signing in and out, its devices, settings, use and saved chats, and the owner's pages. Every
+other request comes back here on a socket of its own and is answered as if its client had connected
+to it. The two talk over a private pair of sockets: when either ends, the other reads its end.
 
 The listening sockets stay open here. While the program is started again, new connections wait in
 them, and when it cannot be started the Python server serves the same address.
@@ -12,6 +12,7 @@ them, and when it cannot be started the Python server serves the same address.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -26,11 +27,11 @@ from urllib.parse import urlsplit
 
 import certifi
 
-from jarvis import contract
+from jarvis import contract, logfiles
 from jarvis.logline import event
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
-from jarvis_host.webchat import devices, maintenance, webprefs
+from jarvis_host.webchat import devices, maintenance, run_control, steps, verification, webprefs
 from jarvis_host.webchat.auth import (
     DISCORD_PICTURES,
     GOOGLE_AVATAR_ORIGIN,
@@ -42,7 +43,7 @@ from jarvis_host.webchat.auth import (
 from jarvis_host.webchat.http_base import PERMISSIONS, Handed
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
-from jarvis_host.webchat.server import MAX_CONNECTIONS, Server
+from jarvis_host.webchat.server import MAX_CONNECTIONS, Server, assistant_name
 from jarvis_host.webchat.services import public_status
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.transport import LOOPBACK, TlsHttp3Server, alt_svc
@@ -57,7 +58,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 4
+PROTOCOL: Final = 5
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -141,7 +142,12 @@ def _tcp_and_udp(port: int) -> list[socket.socket]:
 
 def _say(link: socket.socket, question: dict[str, object], answer: object) -> None:
     with contextlib.suppress(OSError):
-        link.sendall(f"{question['ask']} {json.dumps(answer)}".encode())
+        try:
+            link.sendall(f"{question['ask']} {json.dumps(answer)}".encode())
+        except OSError as exc:
+            if exc.errno != errno.EMSGSIZE:
+                raise
+            link.sendall(f"{question['ask']} null".encode())  # this process answers the request
 
 
 def _abilities(site: Site, question: dict[str, object]) -> dict[str, object]:
@@ -153,6 +159,8 @@ def _abilities(site: Site, question: dict[str, object]) -> dict[str, object]:
         "hands_free": bool(chat.speech and chat.speech.wake_available()),
         "vision": chat.vision_enabled(),
     }
+    if question["opens"]:
+        can["assistant"] = assistant_name(site.root / "profiles" / str(question["profile"]))
     if (profile := question["profile"]) is not None:
         can |= {"context_window": chat.model_status().context, "spotify": site.spotify is not None}
         if run := chat.run_of(str(profile)):
@@ -176,12 +184,38 @@ def _stop_profiles(site: Site, question: dict[str, object]) -> bool:
     return True
 
 
+def _chats(site: Site, question: dict[str, object]) -> dict[str, object]:
+    return run_control.unsaved_chats(site.chat, _root(site, question))
+
+
+def _chat(site: Site, question: dict[str, object]) -> dict[str, object]:
+    profile, request = str(question["profile"]), str(question["request"])
+    with logfiles.request_labels(channel="web", source="http", request=request, account=profile):
+        cold = str(question["cold"] or "")
+        return run_control.going_on(site.chat, _root(site, question), str(question["chat"]), cold)
+
+
+def _drop_queues(site: Site, question: dict[str, object]) -> list[str]:
+    """Forget what waits in deleted chats, and return the ones where something did."""
+    root = _root(site, question)
+    chats = cast("list[str]", question["chats"])
+    return [chat for chat in chats if site.chat.queues.drop(root, chat)]
+
+
+def _root(site: Site, question: dict[str, object]) -> Path:
+    return site.root / "profiles" / str(question["profile"])
+
+
 # What the program may ask, which only this process's memory can tell or change.
 ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "status": lambda site, _question: public_status(site.chat, closed=maintenance.on(site.root)),
     "abilities": _abilities,
     "end_session": _end_session,
     "stop_profiles": _stop_profiles,
+    "chats": _chats,
+    "chat": _chat,
+    "holds": lambda site, question: site.chat.holds(str(question["profile"])),
+    "drop_queues": _drop_queues,
 }
 
 
@@ -236,6 +270,11 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "consent": str(site.terms().file.absolute()),
         "devices": str(site.computers().file.absolute()),
         "usage": str(usage.file.absolute()),
+        "shown": {
+            "private": steps.private_values(),
+            "receipt_label": verification.LABEL,
+            "receipt": verification.RECEIPT_SENTENCE.pattern,
+        },
         "maintenance": str((site.root / maintenance.FILE).absolute()),
         "terms": TERMS_VERSION,
         "limits": usage.limits.model_dump(),

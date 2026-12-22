@@ -143,7 +143,7 @@ impl Told {
     }
 
     /// The ID the client gave the request, with the one it had before; or that one alone.
-    fn named<'a>(&'a self, wanted: &'a Wanted) -> (&'a str, Option<&'a str>) {
+    pub fn named<'a>(&'a self, wanted: &'a Wanted) -> (&'a str, Option<&'a str>) {
         let said = wanted
             .call
             .as_ref()

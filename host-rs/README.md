@@ -30,9 +30,12 @@ Holds Jarvis Web's address in front of the Python server
 | `api/mod.rs` | Who may ask what about accounts, and the shape of an answer |
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
-| `store/` | The files of accounts: access list and sessions, computers, consent, usage and settings |
+| `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
+| `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
+| `store/inside.rs` | A profile's folders opened without following a link |
+| `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
 | `told.rs` | What the log says of each request and sign-in, as the Python server says it |
-| `words.rs`, `pyjson.rs` | Text read and JSON written exactly as Python does |
+| `words.rs`, `query.rs`, `pyjson.rs` | Text and queries read and JSON written exactly as Python does |
 
 `link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
 Raise `PROTOCOL` in both when a message changes. The Python server refuses a program with another number

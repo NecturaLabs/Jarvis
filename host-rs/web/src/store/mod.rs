@@ -4,8 +4,10 @@
 //! first (`Db::change`), here as there, so neither changes a file behind the other's back.
 
 pub mod access;
+pub mod chats;
 pub mod consent;
 pub mod devices;
+pub mod inside;
 pub mod settings;
 pub mod usage;
 
@@ -33,6 +35,8 @@ const IDLE_CONNECTIONS: usize = 4;
 pub struct Db {
     file: PathBuf,
     patience: Duration,
+    /// Whether a link in its place is refused: it is a file of a profile.
+    unlinked: bool,
     /// Each with the file it was opened on, which a restored copy may have replaced.
     idle: Mutex<Vec<((u64, u64), Connection)>>,
 }
@@ -43,7 +47,16 @@ impl Db {
         Self {
             file,
             patience,
+            unlinked: false,
             idle: Mutex::default(),
+        }
+    }
+
+    /// The file of a profile, as `profilefiles.database` opens it: never another one by a link.
+    pub fn of_profile(file: PathBuf, patience: Duration) -> Self {
+        Self {
+            unlinked: true,
+            ..Self::new(file, patience)
         }
     }
 
@@ -68,7 +81,13 @@ impl Db {
         how: TransactionBehavior,
         work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
     ) -> anyhow::Result<T> {
-        let info = std::fs::metadata(&self.file)?;
+        let info = if self.unlinked {
+            let info = std::fs::symlink_metadata(&self.file)?;
+            anyhow::ensure!(info.is_file(), "a link, or no file");
+            info
+        } else {
+            std::fs::metadata(&self.file)?
+        };
         let now = (info.dev(), info.ino());
         let mut db = self.open(now)?;
         let transaction = db.transaction_with_behavior(how)?;
@@ -82,7 +101,7 @@ impl Db {
         Ok(done)
     }
 
-    fn open(&self, now: (u64, u64)) -> rusqlite::Result<Connection> {
+    fn open(&self, now: (u64, u64)) -> anyhow::Result<Connection> {
         let kept = {
             let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
             idle.pop().filter(|(file, _)| *file == now)
@@ -92,7 +111,16 @@ impl Db {
         }
         // Never made here: a file that is not there is for the Python server to make.
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let db = Connection::open_with_flags(&self.file, flags)?;
+        let db = if self.unlinked {
+            // SQLite refuses a link anywhere on the way, so what is above the profile is resolved.
+            let (Some(folder), Some(name)) = (self.file.parent(), self.file.file_name()) else {
+                anyhow::bail!("no file");
+            };
+            let file = folder.canonicalize()?.join(name);
+            Connection::open_with_flags(file, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW)?
+        } else {
+            Connection::open_with_flags(&self.file, flags)?
+        };
         db.busy_timeout(self.patience)?;
         db.pragma_update(None, "foreign_keys", true)?;
         Ok(db)
@@ -107,6 +135,11 @@ fn since_1970() -> Duration {
 /// The time in whole seconds.
 pub fn now() -> i64 {
     since_1970().as_secs().cast_signed()
+}
+
+/// The time in nanoseconds.
+pub fn nanos() -> i64 {
+    i64::try_from(since_1970().as_nanos()).unwrap_or(i64::MAX)
 }
 
 /// The time in seconds, with what is past the last whole one.
@@ -199,6 +232,12 @@ pub mod tests {
             db.read(|db| db.query_row("SELECT COUNT(*) FROM a", [], |row| row.get::<_, i64>(0)))
         };
         assert_eq!(count(&db).unwrap(), 0);
+        let linked = Kept(std::env::temp_dir().join(format!("{}.sqlite3", token().unwrap())));
+        std::os::unix::fs::symlink(&kept.0, &linked.0).unwrap();
+        assert_eq!(count(&linked.db()).unwrap(), 0);
+        let patience = Duration::from_secs(5);
+        assert!(count(&Db::of_profile(linked.0.clone(), patience)).is_err());
+        assert_eq!(count(&Db::of_profile(kept.0.clone(), patience)).unwrap(), 0);
         std::fs::remove_file(&kept.0).unwrap();
         assert!(count(&db).is_err());
         assert!(!kept.0.exists());

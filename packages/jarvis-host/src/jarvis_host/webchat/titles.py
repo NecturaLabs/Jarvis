@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 MAX_TITLE: int = contract.LIMITS["chat"]["title_characters"]
+TEXTS: dict[str, str] = contract.TEXTS["chats"]
 TITLE_WAIT_S = 18
 TITLE_TIMEOUT_S = 5
 TITLE_QUEUE_LIMIT = 12
@@ -118,16 +119,16 @@ def rename_chat(history: Chats, body: dict[str, object]) -> tuple[dict[str, str]
     try:
         key = chat_id(body.get("chat"))
     except ValueError, TypeError:
-        return {"error": "Invalid chat."}, HTTPStatus.BAD_REQUEST
+        return {"error": TEXTS["invalid"]}, HTTPStatus.BAD_REQUEST
     try:
         title = chat_title(body.get("title"))
     except ValueError:
-        return {"error": f"Use a title of 1 to {MAX_TITLE} characters."}, HTTPStatus.BAD_REQUEST
+        return {"error": TEXTS["title"].format(most=MAX_TITLE)}, HTTPStatus.BAD_REQUEST
     try:
         found = history.rename(key, title)
     except sqlite3.Error:
         LOG.exception("Could not update a chat database.")
         return {"error": "Jarvis couldn't rename that chat."}, HTTPStatus.INTERNAL_SERVER_ERROR
     if not found:
-        return {"error": "This chat could not be found."}, HTTPStatus.NOT_FOUND
+        return {"error": TEXTS["missing"]}, HTTPStatus.NOT_FOUND
     return {"chat": key, "title": title}, HTTPStatus.OK

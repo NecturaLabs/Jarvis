@@ -14,6 +14,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from jarvis import contract
 from jarvis.config import EFFORTS
 from jarvis_host.webchat.store import chat_id
 
@@ -124,7 +125,7 @@ def chat_effort_reply(history: Chats, body: dict[str, object]) -> tuple[dict[str
     except ValueError, TypeError:
         key = ""
     if not key or not isinstance(effort, str) or effort not in EFFORTS:
-        return {"error": "Choose a chat and a thinking effort."}, HTTPStatus.BAD_REQUEST
+        return {"error": contract.TEXTS["chats"]["effort"]}, HTTPStatus.BAD_REQUEST
     if not history.set_effort(key, effort):
-        return {"error": "This chat could not be found."}, HTTPStatus.NOT_FOUND
+        return {"error": contract.TEXTS["chats"]["missing"]}, HTTPStatus.NOT_FOUND
     return {}, HTTPStatus.OK
