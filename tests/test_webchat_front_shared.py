@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from front_program import needs_program
 from front_sides import (
+    SECOND,
     SITE,
     Providers,
     Side,
@@ -43,9 +44,12 @@ LISTS = {
     "listed": [
         {"provider": "google", "target": "guest@example.com"},
         {"provider": "discord", "target": "77"},
-        {"provider": "google", "target": "tester@example.com"},
+        {"provider": "google", "target": SECOND.upper()},
     ],
-    "others": [{"provider": "google", "target": "else@example.com"}],
+    "others": [
+        {"provider": "google", "target": "else@example.com"},
+        {"provider": "google", "target": "d@example.test"},  # known for a Discord account alone
+    ],
 }
 
 
@@ -132,6 +136,7 @@ def test_everyone_sees_the_same_on_both(sides: tuple[Side, Side]) -> None:
     for who, listed in {
         "guest": "200",
         "one": "403",
+        "second": "200",
         "discord": "200",
         "a stranger": "403",
     }.items():

@@ -163,22 +163,10 @@ class ViewerIdentity:
         return False
 
 
-def _web_matches(whitelist: tuple[WhitelistEntry, ...], email: str, discord: str) -> bool:
-    low = email.strip().lower()
-    return bool(
-        (low and any(item.provider == "google" and item.target == low for item in whitelist))
-        or (
-            discord
-            and any(item.provider == "discord" and item.target == discord for item in whitelist)
-        )
-    )
-
-
 def can_view(
     share: ArtifactShare,
     *,
     owner_profile: str = "",
-    web_email: str = "",
     web_discord: str = "",
     viewer: ViewerIdentity | None = None,
 ) -> bool:
@@ -187,9 +175,11 @@ def can_view(
         return True
     if share.mode != "whitelist":
         return False
-    return bool(
-        (viewer is not None and viewer.matches(share.whitelist))
-        or _web_matches(share.whitelist, web_email, web_discord)
+    return (viewer is not None and viewer.matches(share.whitelist)) or bool(
+        web_discord
+        and any(
+            item.provider == "discord" and item.target == web_discord for item in share.whitelist
+        )
     )
 
 

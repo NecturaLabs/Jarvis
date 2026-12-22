@@ -92,15 +92,22 @@ impl Api {
         Ok(String::from_utf8(content).map_err(|_| no((415, text("no_text")))))
     }
 
-    fn is_open(share: &Share, (user, viewer): &Visitor) -> bool {
+    fn is_open(&self, share: &Share, (user, viewer): &Visitor) -> anyhow::Result<bool> {
         let account = user.as_ref().map_or("", |user| &user.profile);
-        // An address is kept only as a hash, so a session with Google does not say whose it is.
         let discord = user.as_ref().filter(|user| user.provider() == "discord");
         let discord = discord.map_or("", |user| {
             let principal = user.principal.as_str();
             principal.strip_prefix("discord:").unwrap_or(principal)
         });
-        share.is_open_to(account, discord, viewer.as_ref())
+        if share.is_open_to(account, discord, viewer.as_ref()) {
+            return Ok(true);
+        }
+        let Some(user) = user.as_ref().filter(|_| share.mode == Mode::Whitelist) else {
+            return Ok(false);
+        };
+        let google = share.list.iter().filter(|(known, _)| known == "google");
+        let addresses = google.map(|(_, address)| address);
+        self.access.signs_in_as(&user.principal, addresses)
     }
 
     /// `/a/<id>`
@@ -110,7 +117,7 @@ impl Api {
         let Some(share) = self.artifacts.by_id(id)? else {
             return Ok(plainly(no(NOT_FOUND)));
         };
-        if !Self::is_open(&share, &visitor) {
+        if !self.is_open(&share, &visitor)? {
             if share.mode != Mode::Whitelist {
                 return Ok(plainly(no(NOT_FOUND)));
             }
@@ -135,7 +142,7 @@ impl Api {
         let Some(share) = self.artifacts.by_id(id.unwrap_or_default())? else {
             return Ok(shown(asked, no(NOT_FOUND)));
         };
-        if !Self::is_open(&share, &visitor) {
+        if !self.is_open(&share, &visitor)? {
             if share.mode != Mode::Whitelist {
                 return Ok(shown(asked, no(NOT_FOUND)));
             }

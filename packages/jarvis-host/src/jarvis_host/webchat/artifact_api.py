@@ -47,7 +47,7 @@ from jarvis_host.webchat.workspaces import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from jarvis_host.webchat.auth import Identity
+    from jarvis_host.webchat.auth import AuthStore, Identity
     from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.server import Site
     from jarvis_host.webchat.usage import UsageStore
@@ -329,8 +329,21 @@ class SharedContext:
     chat: ChatService
     store: ArtifactStore
     usage: UsageStore
+    auth: AuthStore | None
     google: bool
     discord: bool
+
+
+def _may_view(
+    ctx: SharedContext, share: ArtifactShare, user: Identity | None, viewer: ViewerIdentity | None
+) -> bool:
+    profile = user.profile if user else ""
+    if can_view(share, owner_profile=profile, web_discord=_discord_id(user), viewer=viewer):
+        return True
+    if share.mode != "whitelist" or user is None or ctx.auth is None:
+        return False
+    google = [item.target for item in share.whitelist if item.provider == "google"]
+    return ctx.auth.signs_in_as(user.principal, google)
 
 
 def _read_shared_content(
@@ -369,14 +382,7 @@ def view_shared_page(
         return ViewReply(
             HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", TEXTS["not_found"].encode()
         )
-    allowed = can_view(
-        share,
-        owner_profile=web_user.profile if web_user else "",
-        web_email=web_user.email if web_user else "",
-        web_discord=_discord_id(web_user),
-        viewer=viewer,
-    )
-    if not allowed:
+    if not _may_view(ctx, share, web_user, viewer):
         if share.mode == "whitelist":
             gate = render_signin_gate(
                 share.id, google=ctx.google, discord=ctx.discord, viewer=viewer
@@ -410,14 +416,7 @@ def view_shared_json(
     share = ctx.store.get_by_id(artifact_id)
     if share is None:
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["not_found"])
-    allowed = can_view(
-        share,
-        owner_profile=web_user.profile if web_user else "",
-        web_email=web_user.email if web_user else "",
-        web_discord=_discord_id(web_user),
-        viewer=viewer,
-    )
-    if not allowed:
+    if not _may_view(ctx, share, web_user, viewer):
         if share.mode == "whitelist":
             return workspace_api.Answer.error(
                 HTTPStatus.FORBIDDEN,
@@ -489,6 +488,7 @@ def shared_context(site: Site) -> SharedContext:
         chat=site.chat,
         store=site.artifact_store(),
         usage=site.usage_store(),
+        auth=site.auth_store,
         google=site.google is not None,
         discord=site.auth is not None,
     )
