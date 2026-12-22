@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Generate static MP3 demo clips for every catalogued Kokoro voice in Jarvis Web.
 
-Run with `uv run python tools/generate_voice_demos.py` (uses `jarvis say` and `ffmpeg`;
+Run with `uv run python tools/generate_voice_demos.py` (uses `jarvisctl say` and `ffmpeg`;
 makes no sound). Writes `webchat-ui/public/voice-demos/<voice_id>.mp3`.
 """
 
@@ -29,19 +29,19 @@ def _silent_env() -> dict[str, str]:
 
 
 def main() -> None:
-    """Synthesize via `jarvis say` and encode one MP3 clip for each catalogued Kokoro voice.
+    """Synthesize via `jarvisctl say` and encode one MP3 clip for each catalogued Kokoro voice.
 
     Raises:
-        SystemExit: `ffmpeg` or the `jarvis` CLI is not available.
+        SystemExit: `ffmpeg` or `jarvisctl` is not available.
     """
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg is None:
         msg = "ffmpeg is required to encode voice demo clips"
         raise SystemExit(msg)
-    jarvis_bin = Path(sys.executable).parent / "jarvis"
-    jarvis_cmd = str(jarvis_bin) if jarvis_bin.is_file() else shutil.which("jarvis")
+    jarvis_bin = Path(sys.executable).parent / "jarvisctl"
+    jarvis_cmd = str(jarvis_bin) if jarvis_bin.is_file() else shutil.which("jarvisctl")
     if jarvis_cmd is None:
-        msg = "jarvis CLI is required to generate voice demo clips"
+        msg = "jarvisctl is required to speak the voice clips"
         raise SystemExit(msg)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)

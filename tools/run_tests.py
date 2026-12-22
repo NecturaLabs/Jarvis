@@ -37,7 +37,6 @@ HEAVY_WEIGHTS = {
     "tests/test_product_rules.py": 8,
     "tests/test_guards.py": 3,
     "tests/test_control.py": 4,
-    "tests/test_tester_build.py": 4,
     "tests/test_cli.py": 3,
     "tests/test_webchat_service.py": 3,
     "tests/test_voice_first_audio_tool.py": 3,

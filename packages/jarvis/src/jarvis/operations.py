@@ -196,7 +196,7 @@ class Request:
     before its time limit (`agent.max_seconds`), for an operation that waits as long as it is asked
     (`pc_audio_listen`). `cancelled` turns true when the request is cut short (the owner spoke over
     Jarvis, Jarvis was paused or is stopping), for an operation that runs long, and `hushed` when
-    nothing more of it can be heard (`jarvisctl hush` too), for one that makes a sound (`sing`). An
+    nothing more of it can be heard (`jarvis hush` too), for one that makes a sound (`sing`). An
     operation making a sound runs inside `making_sound()`, so the voice listens for the wake word
     meanwhile, as it does while it speaks. `scheduled` marks a request run when a job fell due: the
     owner did not ask for it just now. `message` counts the model's messages whose calls have run,
