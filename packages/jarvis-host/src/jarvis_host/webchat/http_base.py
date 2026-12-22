@@ -175,9 +175,10 @@ class HttpHandler(BaseHTTPRequestHandler):
         return hashlib.sha256(token.encode()).hexdigest() if token else ""
 
     def _kept_cookie(self) -> tuple[str, ...]:
-        """Return the cookie of this signed-in browser again, when it may soon drop it."""
+        """Return the cookie of this signed-in browser, when it is to be given again."""
         store = self._site.auth_store
-        if store is None or not store.cookie_due(self._session_key()):
+        agent = self.headers.get("User-Agent", "")
+        if store is None or not store.cookie_due(self._session_key(), agent):
             return ()
         return (self._set_cookie(SESSION_COOKIE, self._cookie(SESSION_COOKIE), COOKIE_AGE),)
 
