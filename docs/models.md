@@ -1970,7 +1970,7 @@ licence (OpenRAIL-M) forbids impersonating anyone without their consent and pass
 
 ### Piper (any other `audio.voice` value)
 
-- `piper-tts` 1.9.0 (OHF-Voice/piper1-gpl). Put a voice at `<data_dir>/voices/<name>.onnx` with
+- `piper-tts` 1.9.2 (OHF-Voice/piper1-gpl). Put a voice at `<data_dir>/voices/<name>.onnx` with
   `<name>.onnx.json` beside it and set `audio.voice = "<name>"`. `audio.speech_speed` sets Piper's length
   scale (the voice's own scale divided by the speed).
 - Licence: `piper-tts` is GPL-3.0-or-later (package metadata). Each Piper voice has its own licence: check
@@ -2182,7 +2182,7 @@ The local install omits the optional Frida bindings.
 | numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
 | onnxruntime | 1.32.0 | MIT |
 | pillow (checks and shrinks pictures for the model) | 13.0.0 | MIT-CMU |
-| piper-tts | 1.9.0 | GPL-3.0-or-later |
+| piper-tts | 1.9.2 | GPL-3.0-or-later |
 | praat-parselmouth (Praat, for singing with the speaking voice) | 0.4.7 | GPL-3.0-or-later |
 | prompt-toolkit (inline composer, autocomplete, history, keybindings in `jarvis`) | 3.0.53 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |

@@ -187,19 +187,17 @@ def test_names_are_compared_normalised() -> None:
 
 
 def test_an_override_supplies_the_licence_when_the_metadata_has_none() -> None:
-    assert "protobuf" in cl.OVERRIDES
-    assert (
-        cl.check_distributions([dist("protobuf", licence="3-Clause BSD License")], "jarvis") == []
-    )
+    assert "flatbuffers" in cl.OVERRIDES
+    assert cl.check_distributions([dist("flatbuffers", licence="Apache 2.0")], "jarvis") == []
 
 
 def test_an_override_the_metadata_has_outgrown_is_reported() -> None:
-    [finding] = cl.check_distributions([dist("protobuf", expression="BSD-3-Clause")], "jarvis")
+    [finding] = cl.check_distributions([dist("flatbuffers", expression="Apache-2.0")], "jarvis")
     assert "no longer needed" in finding
 
 
 def test_an_override_does_not_excuse_a_disallowed_licence_in_the_metadata() -> None:
-    findings = cl.check_distributions([dist("protobuf", expression="GPL-2.0-only")], "jarvis")
+    findings = cl.check_distributions([dist("flatbuffers", expression="GPL-2.0-only")], "jarvis")
     assert any("not allowed" in f for f in findings)
 
 

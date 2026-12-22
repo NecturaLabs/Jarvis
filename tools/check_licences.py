@@ -108,6 +108,13 @@ OVERRIDES: Final[dict[str, Override]] = {
             "never distributed with Jarvis"
         ),
     ),
+    "flatbuffers": Override(
+        "Apache-2.0",
+        (
+            "only `License: Apache 2.0`, which is no SPDX id; LICENSE in "
+            "flatbuffers-26.12.11.dist-info/licenses is the Apache License 2.0 text"
+        ),
+    ),
     "justext": Override(
         "BSD-2-Clause",
         (
@@ -142,14 +149,6 @@ OVERRIDES: Final[dict[str, Override]] = {
         (
             "BSD License classifier. The bundled LICENSE contains the three-clause BSD text "
             "(source, binary and no-endorsement clauses, no advertising clause)."
-        ),
-    ),
-    "protobuf": Override(
-        "BSD-3-Clause",
-        (
-            "metadata is `License: 3-Clause BSD License` with no classifier; the LICENSE file in "
-            "protobuf-7.36.2.dist-info is the three-clause BSD text (it has the clause 'Neither "
-            "the name of Google Inc. ...')"
         ),
     ),
 }
