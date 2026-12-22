@@ -1291,6 +1291,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
 - A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
   damaged file.
+- Reloading Jarvis Web during the first reply of a new chat comes back to that reply. The chat had no address
+  until the reply had ended, so the page opened empty.
 - **Sign out** on a shared artifact works in a browser. It was answered with an error, and the visitor stayed signed in.
 - An artifact shared with someone's Google address opens for them when they are signed in to Jarvis Web with it. They
   were asked to sign in again.
