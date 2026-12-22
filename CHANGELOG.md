@@ -1088,6 +1088,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A CLI compaction could replace long work with a stray thought in place of notes. Jarvis then forgot a bug it
   had just found and described files that did not exist. Notes now need their headings, name every file
   written, and are no longer shown to the model as its own words.
+- The CLI starts a new project the same way each time: in the open folder when that is empty, otherwise in a new
+  folder of its own.
 - `/compact` followed by an instruction, such as what alone to keep, is now obeyed.
 - A page check in the CLI preview lists at most 12 controls of one kind in a row. A game board with 200 cells took
   a twelfth of the context window at every key press.

@@ -404,6 +404,9 @@ impl Runtime {
         }
         if self.access {
             out.push_str("\nFile tools and commands already start in the open project folder on this PC. Use relative paths such as src/main.ts, with . for the folder itself. Never guess an absolute path. If one is needed, run pwd. Start a server or watcher with & so the command returns. It keeps running until this chat closes.");
+            if !matches!(self.mode.as_str(), "plan" | "read_only") {
+                out.push_str("\nWhere a new project goes: list the open folder first. If it is empty, hidden files aside, build the project directly in it. If it holds anything else, make one new folder named after the project and keep every file of it in there, unless the user names a place or is extending what is already there. Say in the answer which folder it is in.");
+            }
             out.push_str("\nRead files before editing. Replace only a unique exact fragment, preserve input meanings/units, and recheck every requirement against the latest revision. Stop changes after a denial.");
             out.push_str("\nFor diagnosis, review, explanation or plan alone (no edit or command requested), inspect files only — never call run_command or write_file. For requested checks or implementation, run one-off scripts inline (python -c, sh -c, stdin) instead of creating temporary script files. Clean up any temporary files, scratch artifacts or background processes you create before finishing.");
             if !matches!(self.mode.as_str(), "plan") {
