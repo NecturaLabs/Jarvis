@@ -1,0 +1,21 @@
+[package]
+name = "jarvis-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "How Jarvis carries out a request, for any program around it"
+publish = false
+
+[dependencies]
+anyhow = "=1.0.105"
+jarvis-local = { path = "../local" }
+jiff = "=1.1.1"
+regex = "=1.13.2"
+serde_json = "=1.0.157"
+sha2 = "=0.10.9"
+url = "=2.5.9"
+uuid = { version = "=1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

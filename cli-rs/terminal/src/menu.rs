@@ -155,58 +155,17 @@ impl Picker {
 
     /// The questions that end a reply. What comes before them, such as a report, stays in the chat.
     pub fn clarification(text: &str) -> Option<Self> {
-        let text = text
-            .trim()
-            .replace("\r\n", "\n")
-            .replace("?\n\n1. ", "?\n1. ");
-        let mut lines = text.lines().peekable();
-        let mut spaced = String::new();
-        while let Some(line) = lines.next() {
-            if line.trim().ends_with('?') && lines.peek().is_some_and(|l| l.starts_with("1. ")) {
-                spaced.push('\n');
-            }
-            spaced.push_str(line);
-            spaced.push('\n');
-        }
-        let blocks: Vec<_> = spaced
-            .split("\n\n")
-            .map(str::trim)
-            .filter(|block| !block.is_empty())
-            .collect();
-        let start = blocks.iter().position(|b| b.contains(" (Recommended)"))?;
-        Self::questions(&blocks[start..])
-    }
-
-    fn questions(blocks: &[&str]) -> Option<Self> {
-        let mut group = Questions::default();
-        for block in blocks {
-            let mut lines = block.lines().map(str::trim);
-            let title = lines.next()?;
-            if !title.ends_with('?') || title.starts_with(['/', '!']) || group.pending.len() >= 5 {
-                return None;
-            }
-            let mut labels = vec![];
-            for (i, line) in lines.enumerate() {
-                let raw = line.strip_prefix(&format!("{}. ", i + 1))?;
-                if raw.ends_with(" (Recommended)") != (i == 0) {
-                    return None;
-                }
-                let label = raw.trim_end_matches(" (Recommended)").trim().to_owned();
-                if label.is_empty() || labels.contains(&label) || labels.len() >= 8 {
-                    return None;
-                }
-                labels.push(label);
-            }
-            if labels.len() < 3 {
-                return None;
-            }
+        let mut pending = jarvis_engine::questions(text)?;
+        for (_, labels) in &mut pending {
             labels.push("Describe what you want instead…".into());
-            group.pending.push_back((title.to_owned(), labels));
         }
-        let (title, labels) = group.pending.pop_front()?;
+        let (title, labels) = pending.pop_front()?;
         let mut picker = Self::list(labels);
         picker.title = title;
-        picker.questions = Some(Box::new(group));
+        picker.questions = Some(Box::new(Questions {
+            pending,
+            ..Questions::default()
+        }));
         Some(picker)
     }
 

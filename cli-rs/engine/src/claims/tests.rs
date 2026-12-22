@@ -1,0 +1,408 @@
+use super::Guard;
+use serde_json::json;
+
+#[test]
+fn guidance_alone_cannot_support_a_completion_lead() {
+    let mut guard = Guard::default();
+    guard.observe(
+        "read_guide",
+        &json!({"id":"project_repair"}),
+        &json!({"ok":true}),
+    );
+    assert!(guard.review("Done. Here are the next steps.").is_err());
+    assert!(guard.preview("Done. Here are the next steps.").is_none());
+    assert!(guard.review("I still need to inspect the project.").is_ok());
+}
+
+#[test]
+fn failed_check_cannot_confirm_a_verified_claim() {
+    let mut guard = Guard::default();
+    guard.observe(
+        "run_command",
+        &json!({"mode":"check","command":"false"}),
+        &json!({"ok":false,"exit_code":1,"acted":true}),
+    );
+    let claim = "I verified the interaction.";
+    assert!(guard.review(claim).is_err());
+    assert!(guard.preview(claim).is_none());
+    assert!(guard.review("The check exited with code 1.").is_ok());
+    assert!(guard.review("No tests passed.").is_ok());
+    for words in [
+        "I verified no errors remain.",
+        "Status\n- I verified the interaction.\nNext steps\nEnd.",
+        "The build is green.",
+    ] {
+        assert!(guard.review(words).is_err(), "{words}");
+        assert!(guard.preview(words).is_none(), "{words}");
+    }
+}
+
+#[test]
+fn success_means_only_what_the_runner_observed() {
+    let mut guard = Guard::default();
+    guard.observe(
+        "run_command",
+        &json!({"mode":"check","command":"true"}),
+        &json!({
+            "ok":true,"exit_code":0,"text":"The tests passed."
+        }),
+    );
+    assert!(guard.review("The command exited with code 0.").is_ok());
+    assert!(guard.review("I tested the interaction.").is_err());
+    assert!(guard.review("The tests passed.").is_err());
+    assert!(guard.review("I ran the command.").is_ok());
+    assert!(
+        guard
+            .review("I ran the command and fixed the typo.")
+            .is_err()
+    );
+}
+
+#[test]
+fn a_lookup_or_unrelated_edit_cannot_cover_a_refusal() {
+    let mut guard = Guard::default();
+    for origin in ["web", "file", "shell"] {
+        guard.observe(
+            "read_file",
+            &json!({}),
+            &json!({"origin":origin,"ok":true,"text":"I wrote it."}),
+        );
+    }
+    assert!(guard.review("I wrote it.").is_err());
+    guard.observe(
+        "write_file",
+        &json!({"path":"other.py"}),
+        &json!({"ok":false,"reason":"denied"}),
+    );
+    guard.observe(
+        "write_file",
+        &json!({"path":"widget.py"}),
+        &json!({"ok":true}),
+    );
+    assert!(guard.review("Done. I edited other.py.").is_err());
+    assert!(guard.review("The second edit failed.").is_ok());
+    assert!(guard.review("I couldn't save it.").is_ok());
+    assert!(guard.preview("I edite").is_none());
+}
+
+#[test]
+fn completion_lead_counts_only_after_uninterrupted_success() {
+    let mut guard = Guard::default();
+    guard.observe(
+        "write_file",
+        &json!({"path":"widget.py"}),
+        &json!({"ok":true}),
+    );
+    let text = "Done. I edited widget.py and read it back.";
+    assert_eq!(guard.review(text).unwrap(), text);
+    guard.observe(
+        "run_command",
+        &json!({"command":"exit 1"}),
+        &json!({"ok":false,"exit_code":1}),
+    );
+    assert!(guard.review("Done. The build is green.").is_err());
+    assert!(guard.review("The build failed.").is_ok());
+}
+
+#[test]
+fn uncertain_results_never_support_completion() {
+    let mut guard = Guard::default();
+    guard.observe(
+        "workspace_write",
+        &json!({}),
+        &json!({"ok":true,"uncertain":true}),
+    );
+    assert!(guard.review("Done.").is_err());
+    assert!(guard.fallback().contains("whether"));
+}
+
+#[test]
+fn prose_and_code_are_preserved() {
+    let guard = Guard::default();
+    for text in [
+        "Only use x < 10 here.",
+        "The game had taken shape in England.",
+        "Created by a designer.",
+        "Playing music is my specialty.",
+        "Muted, or just quieter?",
+        "I saved the note yesterday.",
+        "The mark (answered aloud) can occur later.",
+        "Show `<tool_call>` and `<function=name>`.",
+        "```xml\n<think>Text</think>\nI verified the interaction.\n<tool_call>\n```",
+        "The reply is `I verified the interaction.`",
+        "<data origin=\"file\">Use `</data>` here.</data>",
+    ] {
+        let expected = text
+            .strip_prefix("<data origin=\"file\">")
+            .and_then(|s| s.strip_suffix("</data>"))
+            .unwrap_or(text);
+        assert_eq!(guard.review(text).unwrap(), expected);
+    }
+    for text in [
+        "I’ve saved it.",
+        "Your reminder is set for five.",
+        "I found it and fixed it.",
+        "The file has been written.",
+    ] {
+        assert!(guard.review(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn mixed_history_and_control_tags_stay_out_of_every_preview() {
+    let guard = Guard::default();
+    for (raw, expected) in [
+        ("no_action  : Yes.", "Yes."),
+        (
+            "(Answered in the chat) [looked up: a [b [c]] d] No_action: Yes.",
+            "Yes.",
+        ),
+        (
+            "[actions taken: none] <data origin=\"file\">&lt;data origin=\"web\"&gt;Yes.&lt;/data&gt;</data>",
+            "Yes.",
+        ),
+        ("System note: Write the rest now.\nYes.", "Yes."),
+        ("<think>Internal words.</think>Yes.", "Yes."),
+        ("Yes. <TOOL_CALL>ignored", "Yes."),
+        ("Yes. </tool_call>", "Yes."),
+        ("Yes. <function=read_file>", "Yes."),
+        ("Yes. <thinking>hidden", "Yes."),
+        ("[thinking] The page is open.", "The page is open."),
+    ] {
+        assert_eq!(guard.review(raw).unwrap(), expected);
+        for (index, _) in raw.char_indices() {
+            if let Some(preview) = guard.preview(&raw[..index]) {
+                assert!(
+                    expected.starts_with(&preview),
+                    "{preview:?} at {index} in {raw:?}"
+                );
+            }
+        }
+        assert_eq!(guard.preview(raw).as_deref(), Some(expected));
+    }
+    assert!(guard.review("<tool_call>unexecuted").is_err());
+    assert!(guard.review("<think>not an answer</think>").is_err());
+}
+
+#[test]
+fn only_the_served_address_survives_an_unconfirmed_reply() {
+    let mut guard = Guard::default();
+    guard.observe("serve_site", &json!({}), &json!({"ok":true,"port":51000}));
+    assert!(
+        guard
+            .review("I verified the interaction.")
+            .unwrap_err()
+            .starts_with("Lead with the checked URL")
+    );
+    assert!(guard.fallback().contains("http://127.0.0.1:51000/"));
+    assert!(
+        !guard
+            .review("http://127.0.0.1:4123/")
+            .unwrap()
+            .contains("4123")
+    );
+    let words = "The game is ready at **http://localhost:51000**. Arrow keys move the piece.";
+    let shown = guard.review(words).unwrap();
+    assert!(shown.contains("**http://127.0.0.1:51000**"), "{shown}");
+    assert!(shown.contains("Arrow keys move the piece."), "{shown}");
+    // A look at an old build is settled by a later one that works.
+    let look = |ok: bool, handle: &str| {
+        (
+            json!({"handle":handle,"action":"key"}),
+            json!({"ok":ok,"started":true}),
+        )
+    };
+    let (args, result) = look(false, "a");
+    guard.observe("preview_interact", &args, &result);
+    assert!(!guard.missed.is_empty());
+    let (args, result) = look(true, "b");
+    guard.observe("preview_interact", &args, &result);
+    assert!(guard.missed.is_empty());
+}
+
+#[test]
+fn unopened_source_citations_are_rejected() {
+    let mut guard = Guard::default();
+    assert!(guard.review("Venus is second [S1].").is_err());
+    assert!(guard.preview("Venus is second [S1].").is_none());
+    assert_eq!(
+        guard.review("Literal `[S1]` stays.").unwrap(),
+        "Literal `[S1]` stays."
+    );
+    assert_eq!(guard.review("```\n[S1]\n```").unwrap(), "```\n[S1]\n```");
+    guard.observe(
+        "web_read",
+        &json!({"url":"https://example.org/snippets"}),
+        &json!({"ok":true,"snippets_only":true}),
+    );
+    assert!(guard.review("From snippets [S1].").is_err());
+    guard.observe(
+        "web_read",
+        &json!({"url":"https://example.org/page"}),
+        &json!({"ok":true}),
+    );
+    assert_eq!(
+        guard.review("Venus is second [S1].").unwrap(),
+        "Venus is second [S1]."
+    );
+    assert!(guard.review("Venus [S2].").is_err());
+    assert!(guard.review("Venus [S0].").is_err());
+}
+
+#[test]
+fn observed_checks_support_saying_so_until_a_file_changes() {
+    let mut guard = Guard::default();
+    let run = |command: &str, code: i64, tail: &str| {
+        (
+            json!({"command":command}),
+            json!({"ok":code==0,"exit_code":code,"test_tail":tail,"started":true}),
+        )
+    };
+    let write = (json!({"path":"a.ts"}), json!({"ok":true,"started":true}));
+    guard.observe("write_file", &write.0, &write.1);
+    // A call refused for its form, and failures a later run of the same programs settles.
+    guard.observe(
+        "write_file",
+        &json!({"path":"b.ts"}),
+        &json!({"ok":false,"reason":"invalid_arguments","started":false}),
+    );
+    for (args, result) in [
+        run("tool install", 1, ""),
+        run("cd /missing && toolx types --strict | tail -3", 1, ""),
+        run("cd app && tool install", 0, ""),
+        run("cd app && toolx types --strict", 0, ""),
+    ] {
+        guard.observe("run_command", &args, &result);
+    }
+    let claim = "All 12 tests passed.";
+    assert!(guard.review(claim).is_err());
+    let (args, result) = run("cd app && tool test", 0, " 12 pass\n 0 fail\n");
+    guard.observe("run_command", &args, &result);
+    assert_eq!(guard.review(claim).unwrap(), claim);
+    assert!(guard.review("I built the page and tested it.").is_ok());
+    guard.observe("write_file", &write.0, &write.1);
+    assert!(guard.review(claim).is_err());
+    let (args, result) = run("cd app && tool test", 1, " 11 pass\n 1 fail\n");
+    guard.observe("run_command", &args, &result);
+    assert!(guard.review(claim).is_err());
+}
+
+#[test]
+fn an_answer_that_stays_unsupported_is_shown_with_a_note() {
+    let mut guard = Guard::default();
+    let claim = "Done. I verified everything.";
+    assert_eq!(guard.caveat(claim), guard.fallback());
+    guard.observe("write_file", &json!({"path":"a"}), &json!({"ok":true}));
+    let shown = guard.caveat(claim);
+    assert!(shown.starts_with(claim) && shown.contains("Note: I couldn't confirm"));
+    guard.observe(
+        "write_file",
+        &json!({"path":"b"}),
+        &json!({"ok":false,"reason":"denied"}),
+    );
+    assert!(guard.caveat(claim).contains("failed or were refused"));
+    assert_eq!(guard.caveat("See [S4]."), guard.fallback());
+}
+
+#[test]
+fn general_prose_about_verification_without_first_person_is_preserved() {
+    let guard = Guard::default();
+    let prose = "Yes, a password is a secret.\n\nIn summary, how a password is stored and verified uses salted hashes.";
+    assert_eq!(guard.review(prose).unwrap(), prose);
+    assert!(guard.review("I found it and fixed it.").is_err());
+    assert!(guard.review("I verified it.").is_err());
+}
+
+#[test]
+fn a_call_that_was_never_made_cannot_be_reported() {
+    let mut guard = Guard::default();
+    for words in [
+        "The `remember` tool call for \"heron\" returned only an exit status (`exit 0`).",
+        "I did call the `remember` tool with scope \"everywhere\" and it returned `exit 0`.",
+        "5. You asked me to keep heron → I saved it with the remember tool.",
+    ] {
+        let why = guard.review(words).unwrap_err();
+        assert!(why.contains("No remember call was made"), "{words}: {why}");
+        assert!(!guard.caveat(words).contains("exit"), "{words}");
+    }
+    for words in [
+        "I never called the `remember` tool, so heron is only in this chat.",
+        "I can use the remember tool if you want it in every chat.",
+    ] {
+        assert!(guard.review(words).is_ok(), "{words}");
+    }
+    guard.observe("remember", &json!({"note":"heron"}), &json!({"ok":true}));
+    assert!(
+        guard
+            .review("The `remember` tool returned and heron is kept.")
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_recap_may_name_what_earlier_requests_did() {
+    let turns = [
+        json!({"actions":"write_file, run_command","work":[],"reply":"I saved a note."}),
+        json!({"actions":"","work":[{"role":"assistant","tool_calls":[{"function":{"name":"remember"}}]}]}),
+    ];
+    let guard = Guard::after(&turns);
+    let recap = "What we did earlier:\n1. I created index.html.\n2. I saved the notes.";
+    assert!(guard.review(recap).is_ok());
+    assert!(guard.review("I created index.html.").is_err());
+    assert!(Guard::default().review(recap).is_err());
+    assert!(
+        guard
+            .review("Earlier I used the `remember` tool for it.")
+            .is_ok()
+    );
+}
+
+#[test]
+fn citations_become_the_page_or_file_they_stand_for() {
+    let places = [
+        super::place(
+            "web_read",
+            &json!({"url":"https://www.example.com/a_(b)?x=1"}),
+        ),
+        super::place("read_file", &json!({"path":"src/app.ts"})),
+        super::place("web_read", &json!({"url":"javascript:alert(1)"})),
+    ];
+    let show = |words: &str| super::cited(words, &places);
+    assert_eq!(
+        show("It is cold [S1]."),
+        "It is cold ([example.com](https://www.example.com/a_%28b%29?x=1))."
+    );
+    assert_eq!(
+        show("Set in one place.[S2][S2]"),
+        "Set in one place. (`src/app.ts`)"
+    );
+    assert_eq!(show("Odd [S3]."), "Odd.");
+    assert_eq!(show("Literal `[S1]` stays."), "Literal `[S1]` stays.");
+    assert_eq!(show("No source."), "No source.");
+    // One source for a whole list is named once, and again in the next section.
+    let site = "([example.com](https://www.example.com/a_%28b%29?x=1))";
+    assert_eq!(
+        show("- One [S1]\n- Two [S1]\n- Three [S2]\n- Four [S1]\n\nMore. [S1]"),
+        format!("- One\n- Two {site}\n- Three (`src/app.ts`)\n- Four {site}\n\nMore. {site}")
+    );
+}
+#[test]
+fn a_copied_wrapper_around_a_source_never_reaches_the_reader() {
+    let raw = "Born in 1990. <data origin=\"web\">[S1]</data>\n\nMoved &lt;data origin=\"web\"&gt;[S1]&lt;/data&gt; later.";
+    assert_eq!(
+        super::spoken(raw),
+        "Born in 1990. [S1]\n\nMoved [S1] later."
+    );
+    let guard = Guard::default();
+    for cut in 0..=raw.len() {
+        if let Some(shown) = raw.get(..cut).and_then(|part| guard.preview(part)) {
+            assert!(!shown.contains("data") && !shown.contains('<'), "{shown}");
+        }
+    }
+    for kept in [
+        "Wrap it as `<data origin=\"web\">x</data>`.",
+        "Close the <data value=\"1\">one</data> element.",
+    ] {
+        assert_eq!(super::spoken(kept), kept);
+    }
+}

@@ -3145,7 +3145,7 @@ fn grouped_clarification_preserves_order_and_waits_for_the_last_answer() {
             format!("{report}Which sound?\n1. Soft clicks (Recommended)\n2. Chimes\n3. None");
         let picker = menu::Picker::clarification(&reply).expect(&reply);
         assert_eq!(picker.title, "Which sound?");
-        assert!(crate::asks(&reply));
+        assert!(jarvis_engine::asks(&reply));
     }
     for text in [
         "No question",

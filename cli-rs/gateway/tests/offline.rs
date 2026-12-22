@@ -1409,6 +1409,81 @@ fn closed_idle_link_reconnects_before_dispatch() {
 }
 
 #[test]
+fn a_gateway_too_old_for_the_chat_socket_is_asked_for_it_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_state, gateway) = fixture(&format!("http://{}", listener.local_addr().unwrap()), FRESH);
+    let peer = thread::spawn(move || {
+        let mut routes = vec![];
+        while routes.len() < 3 {
+            let (socket, _) = listener.accept().unwrap();
+            let request = receive(&socket);
+            if request.route == "/gateway/v1/chat/ws" {
+                respond(socket, 404, "", "");
+            } else {
+                reply(socket, complete());
+            }
+            routes.push(request.route);
+        }
+        routes
+    });
+    for _ in 0..2 {
+        let answer = gateway
+            .chat(json!({"messages":[]}), &RUN, &mut |_| {})
+            .unwrap();
+        assert_eq!(answer["choices"][0]["message"]["content"], "ok");
+    }
+    assert_eq!(
+        peer.join().unwrap(),
+        [
+            "/gateway/v1/chat/ws",
+            "/gateway/v1/chat/completions",
+            "/gateway/v1/chat/completions"
+        ]
+    );
+}
+
+#[test]
+fn a_generation_whose_chat_socket_broke_is_not_sent_again() {
+    use tokio_tungstenite::tungstenite::{Message, accept};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_state, gateway) = fixture(&format!("http://{}", listener.local_addr().unwrap()), FRESH);
+    let peer = thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        socket.set_read_timeout(Some(WAIT)).unwrap();
+        let mut ws = accept(socket).unwrap();
+        ws.send(Message::text(
+            r#"{"type":"ready","version":1,"capabilities":[]}"#,
+        ))
+        .unwrap();
+        let frame: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(frame["type"], "generate");
+        ws.send(Message::text(
+            r#"{"type":"start","id":1,"status":200,"headers":{}}"#,
+        ))
+        .unwrap();
+        ws.send(Message::text(r#"{"type":"delta","id":1,"event":{"choices":[{"index":0,"delta":{"content":"Half"}}]}}"#)).unwrap();
+        drop(ws);
+        listener
+    });
+    let mut drafts = 0;
+    let error = gateway
+        .complete(
+            json!({"messages":[]}),
+            &RUN,
+            &mut |_| drafts += 1,
+            Duration::from_secs(2),
+        )
+        .unwrap_err();
+    assert_eq!(error.passing(), Some("Connection dropped"));
+    assert_eq!(drafts, 1);
+    // Another try, over a new socket or over HTTP, would have connected before the call returned.
+    let listener = peer.join().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let again = listener.accept().map(|_| ()).unwrap_err();
+    assert_eq!(again.kind(), std::io::ErrorKind::WouldBlock);
+}
+
+#[test]
 fn sites_are_found_by_title_and_changed_at_their_current_revision() {
     let show = json!({"id":"s1","title":"Show","path":"show/dist","visibility":"private","revision":4,
         "live":true,"expired":false,"expires_at":0,"url":"https://jarvis.example/sites/s1/"});

@@ -1,0 +1,49 @@
+# jarvis-engine
+
+How Jarvis carries out one request: the prompt, the calls to the model, the checks before a tool
+runs, the checks on what an answer claims, and the summaries that keep a long request in the window.
+
+The engine draws nothing, signs in nowhere and opens no connection. The program around it passes
+a `Host` to `agent::Runtime::new` and an `Interaction` to each `turn`. The traits are in
+`cli-rs/engine/src/host.rs`:
+
+| Trait | What the program supplies |
+|---|---|
+| `Model` | One reply from the model, with drafts as they arrive |
+| `Tools` | Runs a tool call the engine has passed, and reads web pages |
+| `Workspace` | The project folder: access, mode, instruction files, notes and private temporary files |
+| `Store` | The saved chat and the audit log |
+| `Clock` | The time, the date and the pause before a retry |
+| `Interaction` | Shows events, asks for approval and brings words added while a request runs |
+
+`Settings` holds the limits for a request. `Host::active` says whether the sign-in, the folder's
+trust and the saved chat still hold. The engine asks before each step and every tool.
+
+`Runtime::new` also takes the channel. An `editor` request has limits on steps, calls and time.
+Only an `interactive` chat can save notes.
+
+## Checks on both sides
+
+The engine refuses a call when the tool is not offered in this chat, its arguments do not fit
+the schema, or a remote action takes its target from text the user did not write. The program's
+`Workspace::named_outside` does that comparison. `Call::outside` carries the text, so the program
+can check a local action's target too.
+
+The program's `Tools` must check its own boundaries before it acts, because a passed `Call` grants
+no permission. The engine also believes some fields of a result: `tool_outcome` says the program
+wrote its own audit event, `model_text` replaces what the model reads, and `own_words` says a preview
+brought no text from outside. Remove them from anything a less trusted process returns.
+
+## Where to find things
+
+- `agent.rs` starts and finishes a request, and `agent/steps.rs` runs its steps.
+- `agent/arguments.rs` compares a call with its schema. `agent/dispatch.rs` checks its target and
+  makes it.
+- `agent/prompt.rs` builds the instructions from its own rules and the opening text in
+  `../contracts/catalog.json`, which also holds the tool descriptions.
+- `agent/window.rs` fits a request in the window. `agent/summary.rs` replaces older work with notes.
+- `claims.rs` compares what an answer says was done with what the tools reported.
+
+`cli-rs/src/host.rs` implements `Host` for the client. `interactive.rs`, `acp.rs` and `main.rs`
+beside it each implement `Interaction`. The client's tests run it against a scripted gateway. The
+engine's own tests need no client: run `cargo test --locked -p jarvis-engine` in `cli-rs/`.
