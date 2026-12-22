@@ -5,6 +5,15 @@
 
 mod feed;
 mod journal;
+// These are used once the start of a request is here.
+#[cfg(test)]
+mod files;
+#[cfg(test)]
+mod line;
+#[cfg(test)]
+mod log;
+#[cfg(test)]
+mod queue;
 
 use std::{
     collections::HashMap,

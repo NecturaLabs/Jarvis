@@ -8,7 +8,7 @@ use http::StatusCode;
 use serde_json::Value;
 use tokio::{runtime::Handle, sync::mpsc, task::spawn_blocking};
 
-use super::{Answer, Api, Asked, Content, Halt, Said, chats::is_id};
+use super::{Answer, Api, Asked, Content, Halt, Said, is_id};
 use crate::{runs::Found, store::access::Identity};
 
 const EVENTS: &str = "application/x-ndjson; charset=utf-8";

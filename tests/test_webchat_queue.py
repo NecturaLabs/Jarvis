@@ -18,6 +18,7 @@ import messages
 import pytest
 from PIL import Image
 
+from jarvis import contract
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.webchat import chat, run_control
@@ -32,6 +33,8 @@ from jarvis_host.webchat.terms import TERMS_VERSION
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
     from pathlib import Path
+
+CASE = contract.FOLDER / "cases" / "queue.json"
 
 
 def _model() -> StrataModel:
@@ -1243,3 +1246,30 @@ def test_interrupt_again_uses_the_replacement_request(
         assert _post(origin, "/api/queue/add", body).status_code == 200
         _until(lambda expected=words: worker.words[-1] == expected)
     assert worker.words == ["First.", "Second.", "Third."]
+
+
+def test_what_waits_is_kept_as_both_servers_read_it(tmp_path: Path) -> None:
+    """The Rust server reads the same cases (`host-rs/web/src/runs/queue.rs`)."""
+    root, chat, other = tmp_path / "profiles" / "mine", "a" * 32, "b" * 32
+    case = json.loads(CASE.read_text("utf-8"))
+    file = queue_file(root)
+    file.parent.mkdir()
+
+    def kept(words: str) -> Queues:
+        file.write_text(words, "utf-8")
+        return Queues()
+
+    queues = kept(case["kept"])
+    assert {name: queues.view(root, name) for name in case["shown"]} == case["shown"]
+    assert queues.edit(root, chat, f"{3:032x}", "/compact the plan")
+    assert file.read_text("utf-8") == case["kept"]
+    for words in case["damaged"]:
+        assert kept(words).waiting(root) == []
+    for item in case["odd"]:
+        chats = {chat: {"held": False, "items": [item, case["older"]]}}
+        queues = kept(json.dumps({"version": 1, "chats": chats}))
+        assert [row["id"] for row in queues.view(root, chat)["items"]] == [case["older"]["id"]]
+    many = [case["older"] | {"id": f"{n:032x}"} for n in range(25)]
+    chats = {name: {"items": many} for name in (chat, other, "c" * 32)}
+    found = kept(json.dumps({"version": 1, "chats": chats})).waiting(root)
+    assert {name: count for name, _, count in found} == {chat: 20, other: 20}

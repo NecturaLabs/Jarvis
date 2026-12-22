@@ -7,8 +7,12 @@ use std::{
 };
 
 use bytes::Bytes;
+use jarvis_contracts::CHOICES;
 use serde::Deserialize;
 use serde_json::Value;
+
+/// Heard now or never: without a number of the run's, and never kept.
+pub const LIVE: [&str; 2] = CHOICES.at("run_live").list();
 
 /// What this program reads of an event. The rest is for the page.
 #[derive(Default, Deserialize)]
@@ -33,7 +37,7 @@ impl Event {
     /// An event as it was made.
     pub fn made(line: Bytes) -> Self {
         let head: Head = serde_json::from_slice(&line).unwrap_or_default();
-        let is_live = matches!(head.kind.as_str(), Some("audio" | "ping"));
+        let is_live = head.kind.as_str().is_some_and(|kind| LIVE.contains(&kind));
         Self {
             seq: head.seq.as_u64().filter(|seq| *seq > 0 && !is_live),
             title: match head.title {

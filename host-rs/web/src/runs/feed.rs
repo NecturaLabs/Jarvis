@@ -12,6 +12,7 @@ use std::{
 
 use anyhow::Context as _;
 use bytes::Bytes;
+use jarvis_contracts::LIMITS;
 use jarvis_program::pyjson;
 use serde::Deserialize;
 use serde_json::{Number, json};
@@ -26,9 +27,9 @@ use tokio::{
 use super::journal::{Event, Journal};
 
 /// The newest events that are kept here. Older ones are in the run's file.
-const KEPT: usize = 4 * 1024 * 1024;
+const KEPT: usize = LIMITS.at("run").at("memory_bytes").whole();
 /// How far a page may stay behind before it is let go. It then follows the run again.
-const MOST_BEHIND: usize = 8 * 1024 * 1024;
+const MOST_BEHIND: usize = LIMITS.at("run").at("page_bytes").whole();
 const PING: Duration = Duration::from_secs(5);
 /// How often it is asked whether the page may still follow.
 const CHECK: Duration = Duration::from_secs(1);

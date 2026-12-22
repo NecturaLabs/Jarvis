@@ -25,7 +25,14 @@ from jarvis_host.webchat.chat import (
 )
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, ImageUploadError, image_id
 from jarvis_host.webchat.profilefiles import held
-from jarvis_host.webchat.queue import MAX_QUEUED, Queued, QueueFullError, QueueView, compact_text
+from jarvis_host.webchat.queue import (
+    MAX_QUEUED,
+    MAX_QUEUED_ALL,
+    Queued,
+    QueueFullError,
+    QueueView,
+    compact_text,
+)
 from jarvis_host.webchat.run_meta import MAX_INPUT
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN
 from jarvis_host.webchat.speech import audio_format, clip_id
@@ -57,7 +64,7 @@ TEXTS: dict[str, str] = contract.TEXTS["chats"]
 FOLLOW_WAIT_S = 5.0  # how long a follow waits for the run a chat's queue is starting
 INVALID = "Invalid request."
 WORDS = f"Enter a message of up to {MAX_INPUT:,} characters."
-FULL = f"Up to {MAX_QUEUED} messages can wait in a chat, and 40 in all."
+FULL = f"Up to {MAX_QUEUED} messages can wait in a chat, and {MAX_QUEUED_ALL} in all."
 MAX_AT = 1000  # the largest index `/api/queue/add` takes; a larger one is a mistake
 GONE = "That message is no longer waiting."
 NOT_STARTED = "Jarvis could not start that message. It waits first in the queue: try again."

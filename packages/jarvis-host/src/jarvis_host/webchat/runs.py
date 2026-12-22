@@ -29,13 +29,15 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.web_state import WebTurn
 
-MEMORY_BYTES = 4 * 1024 * 1024  # the newest events kept in memory
-FILE_BYTES = 64 * 1024 * 1024  # a run's event file; past it only the events that matter go in
-ESSENTIAL_BYTES = 16 * 1024 * 1024  # what those may add, so a worker that spams them is bounded
-SUBSCRIBER_BYTES = 8 * 1024 * 1024  # what a page may lag behind before it is let go
+_LIMITS = contract.LIMITS["run"]
+MEMORY_BYTES: int = _LIMITS["memory_bytes"]  # the newest events kept in memory
+FILE_BYTES: int = _LIMITS["file_bytes"]  # a run's file; past it only the events that matter go in
+# what those may add, so a worker that spams them is bounded
+ESSENTIAL_BYTES: int = _LIMITS["essential_bytes"]
+SUBSCRIBER_BYTES: int = _LIMITS["page_bytes"]  # what a page may lag behind before it is let go
 TERMINAL = frozenset(contract.CHOICES["run_end"])
-LIVE_ONLY = frozenset({"audio", "ping"})  # not numbered, not kept: heard now or never
-ESSENTIAL = frozenset({*TERMINAL, "started", "queued", "todos", "context", "resumed"})
+LIVE_ONLY = frozenset(contract.CHOICES["run_live"])  # not numbered, not kept: heard now or never
+ESSENTIAL = frozenset({*TERMINAL, *contract.CHOICES["run_essential"]})
 PING_S = 5.0
 BUSY_ELSEWHERE = "Jarvis is working in another chat. Your message will send when it finishes."
 NO_RUN: str = contract.TEXTS["run"]["none"]

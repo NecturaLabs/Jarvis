@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, TypedDict
 from uuid import uuid4
 
-from jarvis import config
+from jarvis import config, contract
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, image_id
 from jarvis_host.webchat.run_meta import MAX_INPUT, request_words
 from jarvis_host.webchat.runs import write_private
@@ -26,8 +26,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 LOG = logging.getLogger(__name__)
-MAX_QUEUED = 20  # messages one chat may hold
-MAX_QUEUED_ALL = 40  # and the whole profile
+MAX_QUEUED: int = contract.LIMITS["queue"]["chat"]  # messages one chat may hold
+MAX_QUEUED_ALL: int = contract.LIMITS["queue"]["account"]  # and the whole profile
 VERSION = 1
 
 

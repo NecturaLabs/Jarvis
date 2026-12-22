@@ -55,6 +55,7 @@ use crate::{
     told::SignIn,
     workspace::{LARGEST_PREVIEW, download::Walks},
 };
+pub use chats::is_id;
 use known::Known;
 use oauth::{Exchange, Google};
 use room::{Patience, Place, Rooms};
