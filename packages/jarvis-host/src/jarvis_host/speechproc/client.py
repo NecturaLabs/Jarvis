@@ -263,7 +263,7 @@ class SpeechClient:
             asked.send({"do": does, **(values or {})})
             yield asked
         except LostError:
-            self._there = time.monotonic()  # it was there until now, so it is waited for
+            self.lost()
             raise
         finally:
             if not asked.over:
@@ -289,6 +289,10 @@ class SpeechClient:
             return False
         self._done_with(line)
         return True
+
+    def lost(self) -> None:
+        """Note that the process was there until now, so the next request waits for it."""
+        self._there = time.monotonic()
 
     def close(self) -> None:
         """End the connections and `keep`."""
@@ -358,7 +362,7 @@ class SpeechClient:
                 if not self._closed.is_set():
                     with contextlib.suppress(OSError):
                         line.receive()  # nothing comes: it ends when the process or `close` does
-            self._there = time.monotonic()  # as in `request`
+            self.lost()
 
     def _load_again(self) -> None:
         with self._guard:
@@ -528,6 +532,7 @@ class _Conversation:
                 return ask()
             except LostError:
                 log.info("the speech process ended while it listened: beginning again")
+                self._client.lost()
                 self._lost()
                 self._asked = self._begin()
                 return ask()

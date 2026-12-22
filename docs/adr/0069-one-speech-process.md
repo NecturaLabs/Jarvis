@@ -55,26 +55,28 @@ RVC converter, which already runs apart and has one user; Praat; and driving Vox
 - `listen` and `wake` answer `"ready": true`, then each piece of sound with `"heard": true`: with `words` and `ended`, or
   with `frame` and `phrase` at a wake word. With `"request": true` a `listen` is a request after the wake word, which
   `ended` when its speaker stopped. `end` finishes a `listen` with its `words`. `status` answers with `hearing`:
-  `available`, `degraded` (the speech server is off) or `unavailable`.
+  `available`, `degraded` (the speech server does not answer, Voxtype here can) or `unavailable`.
 - `{"id", "cancel": true}` stops a request before its next piece of speech, and so does closing the connection.
 - Kinds of error: `voice`, `nothing` (no sound for the text), `hearing`, `stopped`, `too_big`, `failed`. `busy` (too many
   connections) and `refused` (what came is no request) have no `id`. After these two, `version` and `too_big` the
   connection is closed.
-- Limits: 20,000 characters of text, 10 MiB of sound to a request and 256 MiB of its answer, a `speed` from 0.1 to 10, 2 s
-  for a hello and 10 s for a message to be read. There are 64 connections, of which 8 are kept for the voice service.
+- Limits: 20,000 characters of text, 10 MiB of sound to a `hear`, `clean` or `listen` (a `wake` has no limit), 256 MiB
+  of an answer, a `speed` from 0.1 to 10, a `video_s` up to 900, 2 s for a hello and 10 s for a message to be read.
+  There are 64 connections, of which 8 are kept for the voice service.
 - The client gives up a process that is silent for 20 s during a request, and one that takes 15 minutes for the next
   part of an answer. The process gives up a `hear` or `clean` whose sound stops for 20 s; a `listen` or `wake` may be
   silent for as long as the client stays.
 
 **Whose turn it is:** the voice service's speech is made at once, beside the one piece another request may be at, and
-no other piece begins until it is done. Web users take turns, a piece each. The limits per person stay in the web
-server.
+no other piece begins until it is done. Everyone else, web users and tools, takes turns, a piece each. The limits per
+person stay in the web server.
 
-**When it is down:** a request fails at once and is handled as a voice that cannot load. It waits up to 5 s only when the
-process was there within the last 10 s or Jarvis has just started. The voice service listens without it, repeats a
-sentence its end cut off, and loads its voice again once it is back; recordings are then transcribed uncleaned. The
-unit restarts it after 1 s, up to 30 s apart. A dictation goes on with the next process, from the recording kept here, and
-the web's wake word is listened for afresh; when no process comes back, the page is told that listening ended.
+**When it is down:** a request fails at once: speech as a voice that cannot load, a recording as one that could not be
+transcribed. It waits up to 5 s only when the process was there within the last 10 s or Jarvis has just started. The
+voice service listens without it, asks once more for a sentence its end cut off, and loads its voice again once it is
+back; meanwhile recordings are transcribed uncleaned. The unit restarts it after 1 s, up to 30 s apart. A dictation
+goes on with the next process, from the sound the web server kept, and the web's wake word is listened for afresh;
+when no process comes back, the page is told that listening ended.
 
 **Its unit** starts with the voice service or `jarvis-webchat.service` and stops with the last of them. `jarvisctl setup`
 writes and enables it, or removes it when the setting is off. No text or sound is logged or written to disk, except

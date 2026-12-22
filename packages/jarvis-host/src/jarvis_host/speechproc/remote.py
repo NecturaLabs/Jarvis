@@ -98,10 +98,11 @@ def _cleaned(client: SpeechClient, pcm: bytes) -> bytes:
             asked.send({}, pcm)
         asked.send({"end": True})
         back = bytearray()
-        while not asked.over:
-            back += asked.answer()[1]
-            if len(back) > len(pcm):
+        while len(back) <= len(pcm):
+            more = asked.answer()[1]
+            if not more:  # the end, or no answer to this
                 break
+            back += more
     if len(back) != len(pcm):
         msg = "the speech process gave back another length of sound"
         raise SpeechProcessError(msg)

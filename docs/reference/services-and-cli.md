@@ -109,7 +109,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `cli/speechproc.py`
 
-**Owns.** `jarvisctl speech`: serves the speech process until SIGTERM. Exits 2 when another one serves, which its unit does not retry.
+**Owns.** `jarvisctl speech`: serves the speech process until SIGTERM. Exits 2, which its unit does not retry, when it cannot take the socket: another one serves, or the folder cannot be had.
 
 **Must not.** Load a voice; the first request for one does.
 

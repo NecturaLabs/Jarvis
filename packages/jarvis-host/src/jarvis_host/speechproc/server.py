@@ -391,7 +391,8 @@ def _symbols(
 
 
 def _clean(engine: SpeechEngine, request: _Request, _: Mapping[str, object]) -> None:
-    request.reply(engine.clean(request.sound()))
+    if sound := engine.clean(request.sound()):
+        request.reply(sound)
 
 
 def _hear(

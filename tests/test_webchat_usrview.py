@@ -118,6 +118,7 @@ def test_no_part_of_the_hosts_runtime_folder_is_in_a_browser_chat(tmp_path: Path
         assert not runtime.is_relative_to(folder)
         assert not folder.is_relative_to(runtime)
         assert not Path("/run/user").is_relative_to(folder)
+        assert not folder.is_relative_to("/run/user")
     assert command[command.index("/run") - 1] == "--tmpfs"
 
 

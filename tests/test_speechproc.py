@@ -34,7 +34,7 @@ from jarvis_host.speechproc.turns import StoppedError
 from jarvis_host.voice.parts import VadModel
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Generator, Iterator, Mapping
     from pathlib import Path
 
     from jarvis_host.audio.wake import WakeWord
@@ -309,10 +309,29 @@ def test_a_connection_that_cannot_be_taken_ends_no_service(
 def test_an_answer_is_never_followed_by_a_sign_of_life(
     path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(wire, "BEAT_S", 0.0001)
-    with serving(path), _client(path) as client:
-        for _ in range(200):
-            assert client.ask("status")["done"] is True
+    beating = threading.Event()
+    send = wire.Wire.send
+
+    def slowly(line: wire.Wire, message: Mapping[str, object], sound: bytes = b"") -> None:
+        if "alive" in message:
+            beating.set()  # the answer is ready before this has been sent
+            settle(0.1)
+        send(line, message, sound)
+
+    monkeypatch.setattr(wire, "BEAT_S", 0.01)
+    monkeypatch.setattr(wire.Wire, "send", slowly)
+    monkeypatch.setattr(
+        "jarvis_host.speechproc.bank.VoiceBank.get", lambda *_: beating.wait(5) and None
+    )
+    with serving(path), _raw(path) as sock:
+        sock.sendall(_hello())
+        _said(sock)
+        sock.sendall(b'{"id":1,"do":"load","voice":"a voice"}\n')
+        while "done" not in (said := _said(sock)):
+            assert said == {"id": 1, "alive": True}
+        sock.settimeout(0.3)
+        with pytest.raises(TimeoutError):
+            sock.recv(1)
 
 
 def test_web_connections_leave_room_for_the_voice_service(path: Path) -> None:
@@ -553,9 +572,12 @@ def test_an_answer_without_end_or_sense_is_given_up(
         ask(client)
 
 
-def test_a_cleaned_recording_is_never_longer_than_it_was(path: Path) -> None:
+@pytest.mark.parametrize("answers", [_SOUND, _EMPTY])
+def test_a_cleaned_recording_that_does_not_end_is_not_waited_for(
+    path: Path, answers: bytes
+) -> None:
     sound = np.zeros(8, np.int16)
-    with _answering(path, _SOUND), _client(path) as client:
+    with _answering(path, answers), _client(path) as client:
         assert cleaner(client)(sound) is sound
 
 
@@ -613,6 +635,26 @@ def test_a_dictation_goes_on_when_the_process_comes_back(path: Path) -> None:
             listening.hear()
             assert listening.finish() == "12800 heard"
             assert listening.recording() == SOUND * 10
+
+
+def test_a_long_dictation_waits_for_the_process_to_come_back(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_module, "RECENT_S", 0.1)
+    models = Models(lambda samples: f"{len(samples)} heard", lambda _s: None, _Speech)
+    with (
+        _client(path) as client,
+        contextlib.ExitStack() as opened,
+        serving(path, models.engine) as process,
+        RemoteEngine(client).dictation(request=False) as listening,
+    ):
+        settle(0.2)  # it began longer ago than a process is waited for
+        process.close()
+        back = threading.Timer(0.3, lambda: opened.enter_context(serving(path, models.engine)))
+        back.start()
+        listening.add(SOUND * 5)
+        assert listening.finish() == "6400 heard"
+        back.join()
 
 
 def test_a_dictation_ends_when_the_process_stays_away(
