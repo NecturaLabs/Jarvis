@@ -34,8 +34,6 @@ pub const LARGEST_CALL: usize = jarvis_contracts::LIMITS
     .at("model_call")
     .at("bytes")
     .whole();
-/// Bytes a second that a slow line still sends.
-const SLOWEST: usize = 128 * 1024;
 const NO_CALL: &str = "invalid_request";
 const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
 
@@ -78,10 +76,11 @@ pub fn largest_body(path: &str) -> usize {
 /// How long to wait for a body of `length` bytes. A model call may pause for longer.
 pub fn patience(path: &str, length: usize) -> Patience {
     let (least, pause) = if is_call(path) { (60, 60) } else { (15, 5) };
-    Patience {
-        whole: Duration::from_secs(least + (length / SLOWEST) as u64),
-        pause: Duration::from_secs(pause),
-    }
+    Patience::for_length(
+        length,
+        Duration::from_secs(least),
+        Duration::from_secs(pause),
+    )
 }
 
 /// What is said to a body that is no model call, or does not come.

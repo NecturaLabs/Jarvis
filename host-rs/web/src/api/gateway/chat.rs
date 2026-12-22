@@ -23,7 +23,6 @@ use tokio::{
 use super::{
     COMPLETIONS, LARGEST_CALL, TEXTS,
     calls::{Call, Caller, Exchange, Line, no_call},
-    patience,
 };
 use crate::{
     api::{
@@ -128,6 +127,7 @@ pub struct Chat {
     bearer: String,
     request: String,
     abilities: Abilities,
+    is_owner: bool,
     seat: Seat,
 }
 
@@ -160,9 +160,16 @@ impl Api {
         };
         let (api, bearer) = (Arc::clone(self), call.bearer.clone());
         let named = request.clone();
-        let known = spawn_blocking(move || api.known(&bearer, &named)).await;
-        let account = match known {
-            Ok(Ok(Ok(computer))) => computer.profile,
+        let known = spawn_blocking(move || {
+            let known = api.known(&bearer, &named)?;
+            let is_owner = match &known {
+                Ok(computer) => api.access.is_owner(&computer.profile)?,
+                Err(_) => false,
+            };
+            anyhow::Ok(known.map(|computer| (computer.profile, is_owner)))
+        });
+        let (account, is_owner) = match known.await {
+            Ok(Ok(Ok(known))) => known,
             Ok(Ok(Err((said, account)))) => return (Err(Ok(said)), account),
             _ => return (Err(Err(Halt::HandOn)), String::new()),
         };
@@ -178,6 +185,7 @@ impl Api {
             bearer: call.bearer.clone(),
             request,
             abilities: call.abilities,
+            is_owner,
             seat,
         };
         (Ok(chat), account)
@@ -195,6 +203,7 @@ impl Chat {
             abilities: self.abilities,
             room: Arc::clone(&self.api.room.calls),
             account: self.seat.account.clone(),
+            is_owner: self.is_owner,
             request: self.request.clone(),
             heard: BytesMut::new(),
         };
@@ -304,6 +313,7 @@ struct Link<S> {
     abilities: Abilities,
     room: Arc<Room>,
     account: String,
+    is_owner: bool,
     request: String,
     /// What came of a message during a call: its start at least, when it is too long to matter.
     heard: BytesMut,
@@ -323,33 +333,39 @@ struct Message {
 impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
     /// The next whole message. One must begin before `ends`, and then come as a call over HTTP must.
     async fn message(&mut self, ends: Instant) -> Result<Bytes, Stop> {
-        let patience = patience(COMPLETIONS, LARGEST);
+        let mut patience = None;
         let heard = std::mem::take(&mut self.heard);
         if heard.len() > LONGEST_CANCEL {
             return Err(Stop::Gone); // the rest of it was not kept
         }
-        let mut began = (!heard.is_empty()).then(Instant::now);
+        if !heard.is_empty() {
+            patience = Some(super::patience(COMPLETIONS, LARGEST));
+        }
         let mut message = Message {
             came: heard.len(),
             text: heard.into(),
             ..Message::default()
         };
         loop {
-            let left = match began {
+            let left = match &mut patience {
                 None => ends.saturating_duration_since(Instant::now()),
-                Some(start) => patience.left(start),
+                Some(patience) => {
+                    let most = LARGEST.saturating_sub(message.came);
+                    patience.left(self.client.missing().unwrap_or(most))
+                }
             };
             let piece = timeout(left, self.client.piece()).await;
             let piece = piece.map_err(|_| Stop::Because("idle"))??;
-            began.get_or_insert_with(Instant::now);
+            let awaited = patience.get_or_insert_with(|| super::patience(COMPLETIONS, LARGEST));
+            let longest = awaited.left(LARGEST);
             let is_last = piece.is_last;
             // Another call of the account may hold the place, for as long as that takes to come.
-            let taken = timeout(patience.whole, self.take(&mut message, piece)).await;
+            let taken = timeout(longest, self.take(&mut message, piece)).await;
             taken.map_err(|_| Stop::Because("busy"))??;
             if is_last {
                 if message.came == 0 {
                     message = Message::default(); // nothing was said
-                    began = None;
+                    patience = None;
                     continue;
                 }
                 let is_squeezed = message.inflate.is_some();
@@ -420,7 +436,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
         let has_room = match &mut message.place {
             Some(place) => place.grow(more),
             None => {
-                let place = self.room.wait(&self.account).await;
+                let place = self.room.wait(&self.account, self.is_owner).await;
                 message.place.insert(place).grow(length + more)
             }
         };
@@ -591,6 +607,7 @@ mod tests {
             abilities: Abilities::read("cancel,zlib"),
             room: Rooms::default().calls,
             account: "a".to_owned(),
+            is_owner: false,
             request: String::new(),
             heard: BytesMut::new(),
         };
@@ -619,7 +636,7 @@ mod tests {
             client.write_all(&head(4)).await.unwrap();
             client.write_all(b"d").await.unwrap();
             for byte in *b"one" {
-                tokio::time::sleep(Duration::from_secs(50)).await;
+                tokio::time::sleep(Duration::from_secs(4)).await;
                 client.write_all(&[byte]).await.unwrap();
             }
             client.write_all(&head(4)).await.unwrap();
@@ -632,7 +649,7 @@ mod tests {
         let ends = Instant::now() + IDLE;
         let began = Instant::now();
         assert_eq!(link.message(ends).await, Err(Stop::Because("idle")));
-        assert_eq!(began.elapsed(), Duration::from_secs(60)); // the longest pause within one
+        assert_eq!(began.elapsed(), Duration::from_secs(15)); // and not a minute for three bytes
     }
 
     #[tokio::test]

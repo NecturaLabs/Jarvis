@@ -1272,6 +1272,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A signed-in computer can no longer get an answer almost for free, with the model's real name in it, by asking for a
+  stream in a way the server did not count as one. Each field of a model call must now be of its own type. A call that
+  the model server never answers counts against the account's limits, too.
+- Accounts that keep large uploads waiting can no longer keep the owner's out. An upload that stops short of its end is
+  given up after 15 seconds.
 - The terminal client no longer loses its connection when it asks for the next step at the moment one is done. The
   server took that request for a broken message.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not

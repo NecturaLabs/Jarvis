@@ -292,6 +292,23 @@ def test_each_call_is_let_in_anew(pairs: tuple[Pair, Pair]) -> None:
     assert answers[1] == answers[0]
 
 
+def test_a_field_of_a_wrong_type_is_refused_here_too(pairs: tuple[Pair, Pair]) -> None:
+    answers: list[str] = []
+    for pair in pairs:
+        frames: list[dict[str, Any]] = []
+        with opened(pair) as ws:
+            for key, more in enumerate(({"stream": 1}, {"seed": "7"}, {"stop": "\ud83d"}), 1):
+                call = generate(key, "plain")
+                call["body"] |= more
+                ws.send_json(call)
+                frames += finish_turn(ws, key)
+            assert said(run_turn(ws, 4, "plain", stream=True)) == "Hi you"
+        assert [frame["status"] for frame in frames] == [400] * 3
+        assert len(pair.strata.heard) == 1
+        answers.append(timeless(frames))
+    assert answers[1] == answers[0]
+
+
 def test_an_account_has_eight_sockets_and_one_call_at_a_time(pairs: tuple[Pair, Pair]) -> None:
     for pair in pairs:
         with contextlib.ExitStack() as open_ones:

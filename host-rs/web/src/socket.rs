@@ -133,6 +133,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Socket<S> {
         }
     }
 
+    /// How much of the message is still to come, once its last frame has begun.
+    pub fn missing(&self) -> Option<usize> {
+        let last = self.frame.as_ref().filter(|frame| frame.is_last)?;
+        Some(usize::try_from(last.left).unwrap_or(usize::MAX))
+    }
+
     /// Waits until the client is gone, without a look at what it says.
     pub async fn left(&mut self) {
         while self.flush().await.is_ok() {

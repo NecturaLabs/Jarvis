@@ -326,10 +326,7 @@ pub fn patience(path: &str, length: usize) -> Patience {
     if gateway::is_of_it(path) {
         gateway::patience(path, length)
     } else {
-        Patience {
-            whole: Duration::from_secs(10),
-            pause: Duration::from_secs(5),
-        }
+        Patience::new(Duration::from_secs(10), Duration::from_secs(5))
     }
 }
 
@@ -468,7 +465,7 @@ impl Api {
             let place = if is_small {
                 Some(Place::default())
             } else {
-                room.enter(account.clone())
+                room.enter(account.clone(), api.access.is_owner(&account).ok()?)
             };
             Some((place, account))
         });
