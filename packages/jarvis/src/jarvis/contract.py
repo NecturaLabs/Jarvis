@@ -65,3 +65,5 @@ FILES: Final[dict[str, Any]] = _read("files")
 SERVICES: Final[dict[str, Any]] = _read("services")
 # How a shell command is run and what is said of it, the same in Python and in Rust.
 SHELL: Final[dict[str, Any]] = _read("shell")
+# The sandbox of `run_command` and what is said of it, the same in Python and in Rust.
+CODING: Final[dict[str, Any]] = _read("coding")

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Final, override
 from jarvis import contract
 from jarvis.operations import (
     OperationError,
+    OperationRefusedError,
     OperationStoppedError,
     Result,
     UncertainOutcomeError,
@@ -64,37 +65,16 @@ class RustShell(ShellOps):
     @override
     def run(self, args: dict[str, Any]) -> Result:
         self._owner_request(args)
-        unit = f"jarvis-shell-{secrets.token_hex(6)}"
-        request = current_request()
-        # Later the program does not start it: nobody would wait for it, or could end it. The clock
-        # is the one that runs on while the program is stopped.
-        until = time.clock_gettime(time.CLOCK_BOOTTIME) + ENDING_S / 4
-        try:
-            said = self._program.call(
-                "pc_shell",
-                {
-                    "command": args["command"],
-                    "start": args.get("start"),
-                    "unit": unit,
-                    "until": until,
-                },
-                session=SESSION,
-                within=self._config.timeout_s + ENDING_S,
-                setting=self._setting,
-                stopped=request.cancelled if request is not None else None,
-            )
-        except TimeoutError:
-            said = {}
-        if said is None:
+        done = ended_by_program(
+            self._program,
+            "pc_shell",
+            {"command": args["command"], "start": args.get("start")},
+            unit=f"jarvis-shell-{secrets.token_hex(6)}",
+            limit_s=self._config.timeout_s,
+            setting=self._setting,
+        )
+        if done is None:
             return super().run(args)
-        if not said:  # it had the command and ended, so the command may still run
-            shell.end_scope(unit)
-            raise UncertainOutcomeError(contract.SHELL["said"]["lost"])
-        if said.get("stopped"):
-            raise OperationStoppedError(shell.STOPPED)
-        if (failed := said.get("failed")) is not None:
-            raise OperationError(failed["text"])
-        done = said["done"]
         return Result(
             done["text"],
             Origin.SHELL,
@@ -102,6 +82,69 @@ class RustShell(ShellOps):
             spoken=done["spoken"],
             acted=not done["ok"],
         )
+
+
+def ended_by_program(  # ruff: ignore[too-many-parameters] - one command's own
+    program: ToolProgram,
+    name: str,
+    args: dict[str, Any],
+    *,
+    unit: str,
+    limit_s: float,
+    setting: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Return how a command ended that the program ran in the scope `unit`, None without a program.
+
+    What was not run is raised as Python raises it.
+
+    Raises:
+        OperationStoppedError: the request was stopped, and the command with it.
+        UncertainOutcomeError: the program ended or hung with it. Its scope is ended here.
+    """
+    request = current_request()
+    # Later the program does not start it: nobody would wait for it, or could end it. The clock
+    # is the one that runs on while the program is stopped.
+    until = time.clock_gettime(time.CLOCK_BOOTTIME) + ENDING_S / 4
+    try:
+        said = program.call(
+            name,
+            {**args, "unit": unit, "until": until},
+            session=SESSION,
+            within=limit_s + ENDING_S,
+            setting=setting,
+            stopped=request.cancelled if request is not None else None,
+        )
+    except TimeoutError:
+        said = {}
+    if said is None:
+        return None
+    if not said:  # it had the command and ended, so the command may still run
+        shell.end_scope(unit)
+        raise UncertainOutcomeError(contract.SHELL["said"]["lost"])
+    if said.get("stopped"):
+        raise OperationStoppedError(shell.STOPPED)
+    if (failed := said.get("failed")) is not None:
+        failure = not_run(failed)
+        raise failure
+    return said["done"]
+
+
+def not_run(failed: dict[str, Any]) -> OperationError:
+    """Return what the program refused, or could not do, as Python raises it."""
+    kind = OperationRefusedError if failed["kind"] == "refused" else OperationError
+    if failed.get("names_paths"):  # which anyone may have chosen
+        return kind(failed["text"], origin=Origin.FILE, note=failed["note"])
+    return kind(failed["text"], note=failed["note"])
+
+
+def command_program(tools: ToolsConfig) -> ToolProgram:
+    """Return the program that runs commands: one of its own.
+
+    A file or a web call that hangs ends the program it was given to, and so what else that runs.
+    """
+    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
+
+    return toolprogram.shared(toolprogram.chosen(tools), SESSION)
 
 
 def shell_ops(
@@ -115,7 +158,5 @@ def shell_ops(
     """Return `pc_shell` as `[tools] commands` says."""
     if tools.commands != "rust":
         return ShellOps(config, home, max_chars=max_chars, workspace=workspace)
-    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
-
-    program = toolprogram.shared(toolprogram.chosen(tools))
+    program = command_program(tools)
     return RustShell(config, home, program, max_chars=max_chars, workspace=workspace)

@@ -126,6 +126,13 @@ the time by which it must have started (`until`).
 
 **Must not.** Be the boundary: it is a safety net.
 
+### `pc/rustcoding.py`
+
+**Owns.** `RustCodingShell`: `run_command` with `jarvis-tools` judging the folder, building the sandbox and running the
+command, when `[tools] commands` is `rust` ([ADR 0080](../adr/0080-the-pc-tools-move-to-rust.md)). `coding_shell` chooses.
+The owner's request, the serious check, commands in the background and all of it without a program stay in
+`coding_shell.py`. The sandbox and its words are in `contracts/coding.json`.
+
 ### `pc/coding_shell.py`
 
 **Owns.** `CodingShell`: `run_command`, offered in coding mode in the chat and `jarvisctl acp` when `[coding.shell] enabled` is set and `bwrap` is installed: one command in a project folder `Boundary.writable` allows (bound into the arguments in `prepare`), refused for a request not the owner's own, and serious in a request outside text came into; run in `pc_shell`'s limited scope (`[coding.shell]` limits) inside `bwrap` with `/usr` and `/etc` read-only, the `tool_paths` read-only on `PATH` (each opened first; a link a command could have put on the way is not followed, and that folder is left out), its own empty `/tmp` and home, the project folder the only writable bind (its `.git` folder a mount of its own, each opened from `/` following no link and given to `bwrap` open, so a command still running in a folder above can swap none of them; with `config`, `config.worktree`, `hooks` and `info` read-only, submodules' and worktrees' too; a repository the command makes, the `.git` file of a submodule or worktree inside the project and a new `.git/commondir` can still lead git to other configuration), the network shared but TCP connects fenced to ports 53, 80 and 443 by a Landlock domain the system `python3` sets before the shell (`FENCE`; nothing runs on a kernel without it), a cleared environment with `CI=1` and commits in the persona's name; everything it started is killed when it ends. Output is `shell` text; the audit keeps only its digest.

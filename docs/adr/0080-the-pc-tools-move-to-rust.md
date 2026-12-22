@@ -40,16 +40,21 @@ could say what had changed.
   `jarvis-tools match` and kills that when the search's time is up. The engine, `fancy-regex`, counts its steps back, and a
   line that takes too many is passed over, which the answer says. That count alone is not enough: some expressions go on
   for minutes without a step back. Each is read as Python reads it and written anew for the engine.
-- **Shell commands have a setting of their own**, `[tools] commands`, `python` by default. It covers `pc_shell` now. The
-  words, the limits and the programs around a command are in `contracts/shell.json`. Python still decides whose request may
-  run one, binds the folder it starts in and names its scope.
+- **Shell commands have a setting of their own**, `[tools] commands`, `python` by default. It covers `pc_shell` and
+  `run_command`. The words, the limits and the programs around a command are in `contracts/shell.json`, and the sandbox of
+  `run_command` is in `contracts/coding.json`. Python still decides whose request may run one and what is serious, binds the
+  folder that `pc_shell` starts in and names each scope. A command that `run_command` keeps in the background is Python's.
+- **What the sandbox mounts is opened first, without following a link**, and given to `bwrap` by number, as in Python. The
+  standard library cannot hand an open file to a program under its own number and the workspace forbids `unsafe`, so
+  `command-fds` does it. The network fence is still the script for the system's `python3`; both sides read the same one.
 - **Nothing of a command goes on after Jarvis has given it up.** It must start within 10 seconds, by the same clock as a
   write, or it does not start. It ends with the program that started it, by `setpriv --pdeathsig`, also before it has a
   scope. Python then ends the scope by its name, says that what the command did is not known, and does not run it again.
   Two gaps of an instant are left: the program is stopped after the last look at the time and goes on within the 30 seconds
   before Python ends it, or it is killed before `setpriv` has done its part. `RuntimeMaxSec` ends the command then.
-- One program serves every tool. A call that hangs past its limit ends that program, and so also a command that runs
-  for another request at that moment. With Python such a command would go on.
+- **Commands have a program of their own**, the same one started a second time with the first command. A call that hangs
+  past its limit ends the program it was given to, so with one program for all a file or a web call could end a running
+  command. The second one keeps about 2.5 MB of memory for itself and uses no processor while it waits.
 - Python keeps the pictures that `read_file` shows the model, the operations' schemas and how a write is said aloud.
 
 ## Consequences
@@ -61,7 +66,7 @@ could say what had changed.
 - **Bad:** two copies until Python's is removed. The web chat, the shell and the sites still use Python's boundary.
 - A few expressions differ. Rust also accepts a look-behind whose length varies, and it does not know `\N{…}`. The reason
   it gives for a wrong expression can be worded differently.
-- **To settle before `rust` becomes the default:** a few rare letters are judged differently.
+- A few rare letters are judged differently. This may be made one later, and does not hold back the switch to `rust`.
   - When case is ignored, `\w` and `\W` inside a set (`[\w-]`, `[^\W]`) take the combining Greek iota `U+0345` for a letter
     in Rust and not in Python. No other character differs there.
   - An expression in ASCII mode, `(?a)` or `(?a:…)`, that ignores case: Python pairs only ASCII letters. Rust also pairs `k`
@@ -77,4 +82,4 @@ could say what had changed.
 
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
-- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/boundary.py`, `pc/serious.py`
+- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/rustcoding.py`, `pc/boundary.py`, `pc/serious.py`

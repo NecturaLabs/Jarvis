@@ -211,6 +211,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "command-fds"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f7cac61f94c3dde1a995a8819fa609572d309118648f02d166c21ed1bdfd977"
+dependencies = [
+ "nix",
+ "thiserror",
+]
+
+[[package]]
 name = "constant_time_eq"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -928,6 +938,7 @@ dependencies = [
 name = "jarvis-system"
 version = "0.1.0"
 dependencies = [
+ "command-fds",
  "getrandom 0.4.4",
  "rustix",
  "serde",

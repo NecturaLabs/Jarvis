@@ -277,12 +277,16 @@ impl Media {
         let shows = video.opened.is_some();
         let input = video.opened.as_ref().map(File::try_clone).transpose()?;
         let job = Job {
-            command: in_sandbox(&command, video.folder(), shows, &unit, limit),
+            command: in_sandbox(&command, video.folder(), shows, &unit, limit)
+                .into_iter()
+                .map(Into::into)
+                .collect(),
             unit,
             limit,
             until: None,
             keep,
             input,
+            given: Vec::new(),
             holds: Box::new(video.place.clone()),
         };
         let ran = self.runner.run(job, stop.clone()).await;

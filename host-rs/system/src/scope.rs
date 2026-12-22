@@ -6,9 +6,10 @@
 
 use std::{
     any::Any,
+    ffi::OsString,
     fs::{self, File},
     io::{self, Read},
-    os::unix::process::ExitStatusExt as _,
+    os::{fd::OwnedFd, unix::process::ExitStatusExt as _},
     pin::Pin,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
@@ -20,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use command_fds::CommandFdExt as _;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     process::{Pid, PidfdFlags, pidfd_open},
@@ -64,7 +66,7 @@ impl Drop for Leash {
 
 /// One program to run. The command line starts with [`SYSTEMD_RUN`] and names `unit` as its scope.
 pub struct Job {
-    pub command: Vec<String>,
+    pub command: Vec<OsString>,
     pub unit: String,
     pub limit: Duration,
     /// When nobody waits for it any more, it is not started. Without it, that is no matter.
@@ -73,6 +75,9 @@ pub struct Job {
     pub keep: usize,
     /// Its standard input: nothing, or a file that it reads without knowing the path.
     pub input: Option<File>,
+    /// Open files that it is given under their own numbers, which its command line names. It gets no
+    /// other but its input and its output.
+    pub given: Vec<OwnedFd>,
     /// Kept until nothing of the program is left, also when nobody waits for it any more: the folder
     /// it writes to, or a turn that the next one waits for.
     pub holds: Box<dyn Any + Send>,
@@ -151,11 +156,13 @@ fn run(job: Job, stop: &Stop) -> Result<Ran, Trouble> {
     // which the caller can end it.
     let mut launcher = launcher(SETPRIV);
     launcher
-        .args(["--pdeathsig", "KILL", "--", command])
+        .args(["--pdeathsig", "KILL", "--"])
+        .arg(command)
         .args(args)
         .stdin(job.input.map_or_else(Stdio::null, Stdio::from))
         .stdout(writer.try_clone().map_err(not_started)?)
-        .stderr(writer);
+        .stderr(writer)
+        .preserved_fds(job.given);
     if stop.is_set() {
         return Err(Trouble::Stopped { ended: true });
     }

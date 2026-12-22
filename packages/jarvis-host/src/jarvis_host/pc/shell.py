@@ -265,11 +265,14 @@ def _end_scope(unit: str) -> bool:
     return False
 
 
-def _cut_short(prefix: str, why: str, output: str) -> Result:
-    """Return the result of a command that did not end by itself, for the owner in words too."""
+def cut_short(prefix: str, why: str, output: str, *, said: str = "", acted: bool = True) -> Result:
+    """Return the result of a command that did not end by itself, for the owner in words too.
+
+    Those are `why`, unless `said` is something else.
+    """
     text = f"{wording.line(prefix, why)}\n{output}"
-    said = f"{why[0].upper()}{why[1:]}."
-    return Result(text, Origin.SHELL, ok=False, spoken=said, acted=True)
+    said = said or why
+    return Result(text, Origin.SHELL, ok=False, spoken=f"{said[0].upper()}{said[1:]}.", acted=acted)
 
 
 class ShellOps:
@@ -407,10 +410,10 @@ class ShellOps:
             output = f"{kept}\n{_SAID['cut'].format(count=len(kept))}"
         if not ran.ended:
             log.warning("the shell command's scope %s could not be seen ended", unit)
-            return _cut_short(wording.UNCERTAIN, _SAID["left"], output)
+            return cut_short(wording.UNCERTAIN, _SAID["left"], output)
         if ran.status is None:
             late = _SAID["late"].format(seconds=f"{self._config.timeout_s:g}")
-            return _cut_short(wording.STOPPED, late, output)
+            return cut_short(wording.STOPPED, late, output)
         if ran.status == 0:
             return Result(f"{_SAID['done']}\n{output}", Origin.SHELL)
         if ran.status < 0:  # a memory limit ends a command with SIGKILL

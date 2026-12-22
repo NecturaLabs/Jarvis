@@ -61,8 +61,9 @@ def chosen(settings: ToolsConfig) -> Path:
 
 
 @functools.cache
-def shared(path: Path) -> ToolProgram:
-    """Return this process's one program at `path`. It starts with its first call."""
+def shared(path: Path, use: str = "") -> ToolProgram:
+    """Return this process's one program at `path` for this `use`. It starts with its first call."""
+    del use  # only what keeps two of them apart
     return ToolProgram(path)
 
 

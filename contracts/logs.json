@@ -83,6 +83,7 @@
     "media.download.lost": "A video was downloaded, but it was not one file or could not be moved",
     "files.failed": "The system did not let Jarvis read, list, search or write a file: which of them and why",
     "commands.failed": "A shell command could not be started, or its scope was not seen to end: which of them and why",
+    "commands.tools_left_out": "A folder of tools could not be opened, so a project's command went without it: why",
     "tools.call.ended": "The tool program did a call: which, how long and how it ended",
     "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",
     "web.refused": "A limit or a rule refused something: what and why",

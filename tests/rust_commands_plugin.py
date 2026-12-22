@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from jarvis_host.pc.shell import Runner
 
 
-class _Nowhere:
+class Nowhere:
     """No network: a command's own is not the program's."""
 
     @staticmethod
@@ -87,7 +87,7 @@ def _rust_shell(
         within = folder / f"program-{next(count)}"
         within.mkdir()
         world = World(time.monotonic, time.sleep, random.SystemRandom(), run=run)
-        relay = Relay(_Nowhere(), within, world)
+        relay = Relay(Nowhere(), within, world)
         made.append(relay)
         return RustShell(
             config,

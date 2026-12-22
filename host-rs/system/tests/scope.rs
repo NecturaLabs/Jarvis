@@ -6,6 +6,7 @@
 
 use std::{
     env,
+    ffi::OsString,
     fs::{self, File},
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -25,12 +26,13 @@ use jarvis_system::{
 
 fn job(script: &str) -> Job {
     Job {
-        command: ["/bin/sh", "-c", script].map(String::from).to_vec(),
+        command: ["/bin/sh", "-c", script].map(OsString::from).to_vec(),
         unit: format!("jarvis-test-none-{}", std::process::id()),
         limit: Duration::from_secs(20),
         until: None,
         keep: 1000,
         input: None,
+        given: Vec::new(),
         holds: Box::new(()),
     }
 }
@@ -235,7 +237,7 @@ fn scoped(name: &str, script: &str) -> (Job, PathBuf) {
         "-c",
         &script,
     ]
-    .map(String::from)
+    .map(OsString::from)
     .to_vec();
     (job, mark)
 }

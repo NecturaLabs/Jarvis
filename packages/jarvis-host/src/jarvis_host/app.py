@@ -66,12 +66,12 @@ from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
 from jarvis_host.pc.apps import AppOps, PageOps
-from jarvis_host.pc.coding_shell import CodingShell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
 from jarvis_host.pc.processes import ProcessOps
+from jarvis_host.pc.rustcoding import coding_shell
 from jarvis_host.pc.rustdesktop import installed_programs, window_ops
 from jarvis_host.pc.rustfiles import file_ops
 from jarvis_host.pc.rustshell import shell_ops
@@ -933,7 +933,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     )
     speech_voice = None if channel != "voice" or voice_control is None else voice_control.setting
     shell = (
-        CodingShell(
+        coding_shell(
+            config.tools,
             config.coding.shell,
             files_boundary(config),
             max_chars=limits.tool_text_chars,

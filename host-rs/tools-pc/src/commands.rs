@@ -10,7 +10,7 @@ use jarvis_system::scope::{Job, Leash, Ran, Runner, Stop, Trouble};
 use serde_json::{Value, json};
 use tokio::sync::RwLock;
 
-use crate::{read, shell};
+use crate::{coding, facts::say_shell, failed::Failed, read, shell};
 
 pub struct Commands {
     runner: Arc<dyn Runner>,
@@ -23,6 +23,8 @@ pub struct Commands {
 pub enum No {
     /// In words for the model. Nothing was run.
     Said(String),
+    /// The same, for the folder that it was to run in: the words may name what others put there.
+    Folder(Failed),
     /// Its request was stopped, and so was the command.
     Stopped,
 }
@@ -36,7 +38,7 @@ impl Commands {
     }
 
     pub fn knows(name: &str) -> bool {
-        name == "pc_shell"
+        matches!(name, "pc_shell" | "bind_project" | "run_command")
     }
 
     /// Does one call, and nothing when Python must. A call that is given up ends its command.
@@ -44,25 +46,28 @@ impl Commands {
         let _leash = Leash(stop.clone());
         let done = match name {
             "pc_shell" => shell::run(self, &read(args)?, &read(setting)?, stop).await,
+            "run_command" => coding::run(self, read(args)?, read(setting)?, stop).await,
+            "bind_project" => match coding::bind(read(args)?, read(setting)?).await? {
+                // A name that is no text cannot be told to Python, which then finds it by itself.
+                Ok(folder) => return folder.to_str().map(|folder| json!({"done": folder})),
+                Err(no) => Err(no),
+            },
             _ => return None,
         };
         Some(match done {
             Ok(done) => json!({"done": done}),
-            Err(No::Said(text)) => {
-                json!({"failed": {"kind": "failed", "text": text, "note": ""}})
+            Err(No::Said(text)) => json!({"failed": Failed::new(text)}),
+            Err(No::Folder(failed)) => {
+                let mut failed = json!(failed);
+                failed["names_paths"] = true.into();
+                json!({"failed": failed})
             }
             Err(No::Stopped) => json!({"stopped": true}),
         })
     }
 
     /// Runs one job, and waits with the end of this program until nothing of it is left.
-    /// `not_started` is what to say when it never ran.
-    pub(crate) async fn run(
-        &self,
-        mut job: Job,
-        stop: Stop,
-        not_started: impl FnOnce() -> String,
-    ) -> Result<Ran, No> {
+    pub(crate) async fn run(&self, mut job: Job, stop: Stop) -> Result<Ran, No> {
         job.holds = Box::new((job.holds, self.working.clone().read_owned().await));
         let ran = self.runner.run(job, stop).await;
         let ended = match &ran {
@@ -74,10 +79,7 @@ impl Commands {
         }
         ran.map_err(|trouble| match trouble {
             Trouble::Stopped { .. } => No::Stopped,
-            Trouble::NotStarted(error) => {
-                failed("start", &format!("{error:?}"));
-                No::Said(not_started())
-            }
+            Trouble::NotStarted(error) => not_started(&format!("{error:?}")),
         })
     }
 
@@ -85,6 +87,12 @@ impl Commands {
     pub async fn finish(&self) {
         drop(self.working.write().await);
     }
+}
+
+/// A command that never ran, and why, for the log.
+pub(crate) fn not_started(why: &str) -> No {
+    failed("start", why);
+    No::Said(say_shell("not_started", &[]))
 }
 
 /// Which step of a command failed, and why. Never the command.
@@ -106,6 +114,7 @@ mod tests {
 
     use std::{
         any::Any,
+        ffi::OsString,
         io::ErrorKind,
         sync::{Mutex, PoisonError},
         time::Duration,
@@ -120,7 +129,7 @@ mod tests {
     #[derive(Default)]
     struct Stand {
         answer: Mutex<Option<Result<Ran, Trouble>>>,
-        asked: Mutex<Vec<(Vec<String>, Stop)>>,
+        asked: Mutex<Vec<(Vec<OsString>, Stop)>>,
         held: Mutex<Vec<Box<dyn Any + Send>>>,
     }
 

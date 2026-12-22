@@ -1,7 +1,11 @@
-//! What Python and Rust must agree on about files and commands, from `contracts/files.json` and
-//! `shell.json`.
+//! What Python and Rust must agree on about files and commands, from `contracts/files.json`,
+//! `shell.json` and `coding.json`.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::LazyLock,
+};
 
 use jarvis_tools_web::facts::fill;
 use serde::Deserialize;
@@ -14,6 +18,11 @@ pub static FILES: LazyLock<Files> = LazyLock::new(|| {
 pub static SHELL: LazyLock<Shell> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../contracts/shell.json"))
         .expect("contracts/shell.json holds every fact")
+});
+
+pub static CODING: LazyLock<Coding> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../contracts/coding.json"))
+        .expect("contracts/coding.json holds every fact")
 });
 
 #[derive(Deserialize)]
@@ -123,6 +132,50 @@ pub struct Programs {
 /// One of the texts about a command.
 pub fn say_shell(what: &str, with: &[(&str, &str)]) -> String {
     fill(&SHELL.said[what], with)
+}
+
+/// The sandbox of a project's commands.
+#[derive(Deserialize)]
+pub struct Coding {
+    /// How `bwrap` closes it off.
+    pub sandbox: Vec<String>,
+    /// What of the system it shows.
+    pub system: Vec<Vec<String>>,
+    /// Its own empty home.
+    pub home: PathBuf,
+    pub environment: BTreeMap<String, String>,
+    /// Of the commits that a command makes.
+    pub email: String,
+    /// On one path, as in Linux itself.
+    pub most_links: usize,
+    pub git: Git,
+    pub fence: Fence,
+    said: HashMap<String, String>,
+}
+
+/// What in a git folder can make git run a program.
+#[derive(Deserialize)]
+pub struct Git {
+    pub files: Vec<String>,
+    pub folders: Vec<String>,
+}
+
+/// What keeps a command from this PC's own services. The system's Python puts it up, inside.
+#[derive(Deserialize)]
+pub struct Fence {
+    pub python: String,
+    /// The version of Landlock that it needs.
+    pub landlock: u32,
+    /// The TCP ports that a command may connect to.
+    pub ports: Vec<u16>,
+    /// How it ends when it could not be put up.
+    pub failed: i32,
+    pub script: Vec<String>,
+}
+
+/// One of the texts about a project's command.
+pub fn say_coding(what: &str, with: &[(&str, &str)]) -> String {
+    fill(&CODING.said[what], with)
 }
 
 /// A reason as a sentence of its own.
