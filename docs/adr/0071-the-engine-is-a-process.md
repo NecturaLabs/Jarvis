@@ -149,6 +149,18 @@ user's own words are acted on: only what outside text asked for is refused.
 In Jarvis Web a site goes out only if the user's newest words ask for it, under the address they name, and only as
 the exact build that was checked. The terminal client keeps its rule.
 
+## Amendment (2026-12-23): nobody answers in the engine's place
+
+Python's own agent answered your requests when the engine could not be used. That hid the fault, and it meant keeping
+two programs that do the same. Now such a request does nothing and gets one sentence that says so, aloud and in the
+text fronts. The log has the reason and `jarvisctl doctor` fails. The engine is looked for again with each request, so
+no restart is needed once it is there. After three crashes in a minute it is left alone for the rest of that minute,
+unless its file changed.
+
+An update gets the programs before it changes anything ([ADR 0077](0077-builds-of-the-rust-programs.md)). Its check of
+the new version now also asks the engine that `engine_program` names for its protocol, and goes back when that is
+another one. Requests heard in PC audio, `engine = "python"` and Jarvis Web's worker are as before.
+
 ## Related
 
 - [ADR 0002](0002-typed-operation-policy.md): the checks that stay on the other side for the voice
