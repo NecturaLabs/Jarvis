@@ -117,6 +117,12 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - Only the page itself may frame it, and that page may frame nothing else. It loads from an address rather than
     from the page's own text, because such text would run under the page's rules.
   - The preview names the version it wants, and says so when the file has changed since.
+- A page that follows a running request gets its events from the program. The Python server still makes them and
+  sends them once for each run over a socket of their own, so a page takes no thread there.
+  - The program keeps the newest 4 MiB of a run and reads what is older from the run's file. A page that falls
+    8 MiB behind is let go, and follows again from the last event it read.
+  - It checks each second that something is sent whether the page's session still stands.
+  - Sound is passed on and never kept, as before.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

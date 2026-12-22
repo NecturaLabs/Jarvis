@@ -40,7 +40,8 @@ page's files and `/api/status`. It signs people and their computers in and out, 
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
 for the terminal client, whose model calls it passes to a model server on this PC. It keeps saved artifacts, who may
-see them, and the pages others see of them. Every other request goes to the
+see them, and the pages others see of them. It passes the events of a running request to every page that follows it.
+Every other request goes to the
 Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 

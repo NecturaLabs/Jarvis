@@ -13,6 +13,7 @@ mod pages;
 mod plain;
 mod query;
 mod quic;
+mod runs;
 mod shown;
 mod store;
 mod streams;

@@ -112,18 +112,22 @@ class Subscription:
         """
         try:
             yield from self.run.backlog(self.after, self.high)
-            while True:
-                try:
-                    line = self.lines.get(timeout=ping_s)
-                except queue.Empty:
-                    yield None
-                    continue
-                if line is None:
-                    return
-                self.queued -= len(line)
-                yield line
+            yield from self.live(ping_s)
         finally:
             self.run.unsubscribe(self)
+
+    def live(self, ping_s: float) -> Generator[bytes | None]:
+        """Yield each event made since this page joined; None whenever `ping_s` passes quietly."""
+        while True:
+            try:
+                line = self.lines.get(timeout=ping_s)
+            except queue.Empty:
+                yield None
+                continue
+            if line is None:
+                return
+            self.queued -= len(line)
+            yield line
 
 
 class Run:
@@ -267,9 +271,11 @@ class Run:
             return
         self._written += len(line)
 
-    def subscribe(self, after: int = 0) -> Subscription:
-        """Follow this run from the event after `after`."""
+    def subscribe(self, after: int | None = 0) -> Subscription:
+        """Follow this run from the event after `after`, None for the oldest one in memory."""
         with self._lock:
+            if after is None:
+                after = self._events[0][0] - 1 if self._events else self.seq
             sub = Subscription(self, max(after, 0), self.seq)
             if self.closed:
                 sub.lines.put(None)

@@ -40,6 +40,7 @@ from jarvis_host.webchat import (
     devices,
     maintenance,
     run_control,
+    run_feed,
     steps,
     verification,
     webprefs,
@@ -74,7 +75,7 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 8
+PROTOCOL: Final = 9
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -312,6 +313,7 @@ HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]
     "workspace_change": _lend,
     "large_download": _large_download,
     "model_turn": _model_turn,
+    "follow": run_feed.feed,
 }
 
 

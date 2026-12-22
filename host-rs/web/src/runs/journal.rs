@@ -1,0 +1,111 @@
+//! The events of a run as lines of JSON, as they come and as its file keeps them.
+
+use std::{
+    fs::File,
+    io::{BufRead as _, BufReader},
+    path::Path,
+};
+
+use bytes::Bytes;
+use serde::Deserialize;
+use serde_json::Value;
+
+/// What this program reads of an event. The rest is for the page.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Head {
+    #[serde(rename = "type")]
+    kind: Value,
+    seq: Value,
+    accepted: Value,
+    title: Value,
+}
+
+/// An event with its number. One without is heard now or never.
+pub struct Event {
+    pub seq: Option<u64>,
+    /// The name of the chat, which it may tell.
+    pub title: Option<String>,
+    pub line: Bytes,
+}
+
+impl Event {
+    /// An event as it was made.
+    pub fn made(line: Bytes) -> Self {
+        let head: Head = serde_json::from_slice(&line).unwrap_or_default();
+        let is_live = matches!(head.kind.as_str(), Some("audio" | "ping"));
+        Self {
+            seq: head.seq.as_u64().filter(|seq| *seq > 0 && !is_live),
+            title: match head.title {
+                Value::String(title) if head.kind == "started" => Some(title),
+                _ => None,
+            },
+            line,
+        }
+    }
+}
+
+/// Gives each numbered event of a run's file to `take`, until that has enough. Damaged lines are
+/// left out, and so is one that a crash cut short.
+pub fn read(file: &Path, mut take: impl FnMut(u64, Bytes) -> bool) {
+    let Ok(file) = File::open(file) else {
+        return;
+    };
+    let mut lines = BufReader::new(file);
+    loop {
+        let mut line = Vec::new();
+        if lines.read_until(b'\n', &mut line).is_err() || line.last() != Some(&b'\n') {
+            return;
+        }
+        let Ok(head) = serde_json::from_slice::<Head>(&line) else {
+            continue;
+        };
+        let Some(seq) = head.seq.as_u64().filter(|seq| *seq > 0) else {
+            continue;
+        };
+        // Older files hold words that could still be replaced. Only their number may be told.
+        let is_draft = head.kind == "draft" || head.kind == "text" && head.accepted != true;
+        let line = if is_draft {
+            format!("{{\"type\": \"progress\", \"phase\": \"generating\", \"seq\": {seq}}}\n")
+                .into()
+        } else {
+            line.into()
+        };
+        if !take(seq, line) {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_file_tells_no_words_that_were_not_final() {
+        let name = format!("jarvis-web-{}", crate::store::token().unwrap());
+        let file = std::env::temp_dir().join(name);
+        let lines = [
+            r#"{"type": "draft", "text": "secret", "seq": 1}"#,
+            r#"{"type": "text", "text": "secret", "seq": 2}"#,
+            r#"{"type": "text", "text": "said", "accepted": true, "seq": 3}"#,
+            r#"{"type": "text", "te"#,
+            r#"{"type": "audio", "data": "AAAA"}"#,
+            r#"{"type": "done", "seq": 4}"#,
+            r#"{"type": "done", "seq": 5"#,
+        ];
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let mut told = Vec::new();
+        read(&file, |seq, line| {
+            told.push((seq, String::from_utf8(line.into()).unwrap()));
+            true
+        });
+        std::fs::remove_file(&file).unwrap();
+        let generating = |seq| {
+            let words = r#"{"type": "progress", "phase": "generating", "seq": "#;
+            (seq, format!("{words}{seq}}}\n"))
+        };
+        let said = |seq, at: usize| (seq, format!("{}\n", lines[at]));
+        assert_eq!(told, [generating(1), generating(2), said(3, 2), said(4, 5)]);
+    }
+}

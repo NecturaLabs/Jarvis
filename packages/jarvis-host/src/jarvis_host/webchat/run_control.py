@@ -250,6 +250,14 @@ def follow(
     after = body.get("after", 0)
     if type(after) is not int or after < 0:
         raise ValueError
+    run = followed(service, history, chat, request)
+    return run if isinstance(run, dict) else run.subscribe(after)
+
+
+def followed(
+    service: ChatService, history: Chats, chat: str, request: str
+) -> Run | dict[str, object]:
+    """Return the run a page follows in `chat`, or the event that says what became of it."""
     if (
         request
         and not service.run_of(history.file.parent.name, chat)
@@ -258,7 +266,7 @@ def follow(
         return saved
     run = await_run(service, history.file.parent, chat)
     if run and (not request or run.request == request):
-        return run.subscribe(after)
+        return run
     if request and (saved := history.committed(chat, request)):
         return saved
     return {"type": "error", "error": NO_RUN}
