@@ -54,3 +54,5 @@ def test_shared_gate_has_an_action_group_and_valid_nesting(viewer: ViewerIdentit
     if viewer:
         assert 'action="/artifact-auth/logout?artifact=sample"' in group
         assert 'class="artifact-gate-switch"' in group
+        # Under the site's "no-referrer" a browser sends this form with "Origin: null": refused.
+        assert '<meta name="referrer" content="same-origin">' in page.split("</head>")[0]

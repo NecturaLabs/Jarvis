@@ -219,8 +219,9 @@ def test_a_viewer_signs_out_alike(sides: tuple[Side, Side]) -> None:
         assert " 403 " in alike_on_both(sides, "after", page, handed_on=False)
     for side in sides:
         _signed_in(side)
-    elsewhere = _out(origin="https://elsewhere.example")
-    assert " 403 " in alike_on_both(sides, "from elsewhere", elsewhere, handed_on=True)
+    for origin in ("https://elsewhere.example", "null"):
+        said = alike_on_both(sides, f"from {origin}", _out(origin=origin), handed_on=True)
+        assert " 403 " in said
     assert " 200 " in alike_on_both(sides, "still in", page, handed_on=False)
     odd = _out(length="0\r\nTransfer-Encoding: chunked")
     alike_on_both(sides, "with a body of pieces", odd, handed_on=True)
