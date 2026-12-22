@@ -98,7 +98,9 @@ the tester's files never leave their computer except as the conversation they ch
   rename, download and delete files in their own account's workspace via `/gateway/v1/workspace/*`
   using bearer-token authentication. The server binds every call strictly to the token's own profile
   and enforces the same transfer limits. CLI conversations stay local and separate from web chat
-  conversations.
+  conversations. Since 2026-12-22 `/gateway/v1/sites` also lists, publishes, changes and stops the
+  account's own hosted sites, with the checks of the Sites page. The CLI publishes nothing in a request
+  that read outside text.
 - **Workspace artifacts and isolated read-only sharing.** Chat offers typed `artifact_create`,
   `artifact_update`, `artifact_list` and `artifact_delete` tools saving files sorted under
   `artifacts/{research,plans,code,html,notes}/` (used by default for research and plans). Jarvis web

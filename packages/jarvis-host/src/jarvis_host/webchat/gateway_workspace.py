@@ -1,4 +1,4 @@
-"""Workspace file routes for a tester's signed-in computer (ADR 0061).
+"""Workspace file and hosted site routes for a tester's signed-in computer (ADR 0061).
 
 A signed-in computer reaches only its own account's workspace, through a Bearer access token
 (never a web chat cookie), after the server checks the account's standing. All path validation,
@@ -11,24 +11,23 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlsplit
 
-from jarvis_host.webchat import workspace_api
+from jarvis_host.webchat import site_api, workspace_api
 from jarvis_host.webchat.gateway import STANDING_REFUSALS, bearer, error
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from email.message import Message
 
-    from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.device_api import Standing
     from jarvis_host.webchat.devices import DeviceStore
     from jarvis_host.webchat.server import Site
-    from jarvis_host.webchat.usage import UsageStore
 
 GET_ROUTES: Final = frozenset(
     {
         "/gateway/v1/workspace/files",
         "/gateway/v1/workspace/file",
         "/gateway/v1/workspace/download",
+        "/gateway/v1/sites",
     }
 )
 POST_ROUTES: Final = frozenset(
@@ -38,6 +37,9 @@ POST_ROUTES: Final = frozenset(
         "/gateway/v1/workspace/rename",
         "/gateway/v1/workspace/delete",
         "/gateway/v1/workspace/delete-if-current",
+        "/gateway/v1/sites/create",
+        "/gateway/v1/sites/update",
+        "/gateway/v1/sites/delete",
     }
 )
 ROUTES: Final = GET_ROUTES | POST_ROUTES
@@ -97,27 +99,38 @@ def authenticate(
 
 @dataclass(frozen=True, slots=True)
 class WorkspaceGateway:
-    """Serves a signed-in computer's own workspace routes under `/gateway/v1/workspace/`."""
+    """Serves a signed-in computer's own files and sites (`/gateway/v1/workspace/`, `…/sites`)."""
 
-    devices: DeviceStore
-    usage: UsageStore
-    chat: ChatService
+    site: Site
 
     def _meter(self) -> workspace_api.Meter:
-        return workspace_api.Meter(self.usage, source="cli", clock_time=False)
+        return workspace_api.Meter(self.site.usage_store(), source="cli", clock_time=False)
+
+    def _linked(self, answer: workspace_api.Answer) -> workspace_api.Answer:
+        """Give each site its whole address: a computer has no page the link could belong to."""
+        body = answer.body or {}
+        listed = body.get("sites")
+        for entry in [*(listed if isinstance(listed, list) else ()), body.get("site")]:
+            if isinstance(entry, dict):
+                entry["url"] = f"{self.site.origin.rstrip('/')}{entry['url']}"
+        return answer
 
     def serve_get(
         self, headers: Message, raw_path: str, standing: Callable[[str], Standing]
     ) -> workspace_api.Answer:
         """Answer one GET workspace route for a signed-in computer (own workspace only)."""
-        auth = authenticate(self.devices, headers, standing)
+        auth = authenticate(self.site.computers(), headers, standing)
         if isinstance(auth, workspace_api.Answer):
             return auth
         url = urlsplit(raw_path)
+        if url.path == "/gateway/v1/sites":
+            return self._linked(site_api.list_sites(self.site, auth))
         if url.path == "/gateway/v1/workspace/download":
-            return workspace_api.download(self.chat, auth, url.query, meter=self._meter())
+            return workspace_api.download(self.site.chat, auth, url.query, meter=self._meter())
         if url.path in {"/gateway/v1/workspace/files", "/gateway/v1/workspace/file"}:
-            answer = workspace_api.files(self.chat, auth, url.path, url.query, meter=self._meter())
+            answer = workspace_api.files(
+                self.site.chat, auth, url.path, url.query, meter=self._meter()
+            )
             if answer.status == HTTPStatus.OK and answer.body and "revision" in answer.body:
                 answer.body["conditional_delete"] = True
             return answer
@@ -131,7 +144,7 @@ class WorkspaceGateway:
         standing: Callable[[str], Standing],
     ) -> workspace_api.Answer:
         """Answer one POST workspace route for a signed-in computer (own workspace only)."""
-        auth = authenticate(self.devices, headers, standing)
+        auth = authenticate(self.site.computers(), headers, standing)
         if isinstance(auth, workspace_api.Answer):
             return auth
         try:
@@ -142,20 +155,31 @@ class WorkspaceGateway:
             return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Invalid request.")
         handlers: dict[str, Callable[[], workspace_api.Answer]] = {
             "/gateway/v1/workspace/create": lambda: workspace_api.create(
-                self.chat, auth, body, meter=self._meter()
+                self.site.chat, auth, body, meter=self._meter()
             ),
             "/gateway/v1/workspace/update": lambda: workspace_api.update(
-                self.chat, auth, body, meter=self._meter()
+                self.site.chat, auth, body, meter=self._meter()
             ),
-            "/gateway/v1/workspace/rename": lambda: workspace_api.rename(self.chat, auth, body),
+            "/gateway/v1/workspace/rename": lambda: workspace_api.rename(
+                self.site.chat, auth, body
+            ),
             "/gateway/v1/workspace/delete-if-current": lambda: workspace_api.delete(
-                self.chat, auth, body, conditional=True
+                self.site.chat, auth, body, conditional=True
             ),
-            "/gateway/v1/workspace/delete": lambda: workspace_api.delete(self.chat, auth, body),
+            "/gateway/v1/workspace/delete": lambda: workspace_api.delete(
+                self.site.chat, auth, body
+            ),
+            "/gateway/v1/sites/create": lambda: self._linked(
+                site_api.create_site(self.site, auth, body)
+            ),
+            "/gateway/v1/sites/update": lambda: self._linked(
+                site_api.update_site(self.site, auth, body)
+            ),
+            "/gateway/v1/sites/delete": lambda: site_api.delete_site(self.site, auth, body),
         }
         handler = handlers.get(path)
         # The upload can span an account change or a device revocation.
-        current = authenticate(self.devices, headers, standing)
+        current = authenticate(self.site.computers(), headers, standing)
         if isinstance(current, workspace_api.Answer):
             return current
         if auth != current:

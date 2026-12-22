@@ -10,6 +10,7 @@ mod chat_socket;
 mod http;
 mod outlook;
 mod research;
+mod sites;
 mod store;
 mod tools;
 mod usage;

@@ -138,6 +138,89 @@ WEATHER: dict[str, object] = {
 }
 
 
+SITE_LIST: dict[str, object] = {
+    "schema": {
+        "type": "function",
+        "function": {
+            "name": "site_list",
+            "description": (
+                "List the user's sites hosted on Jarvis Web: title, folder, who can open them, "
+                "whether they are online, and the address."
+            ),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    "group": "sites",
+    "effect": False,
+    "targets": None,
+    "verbatim": [],
+}
+
+SITE_CHANGE: dict[str, object] = {
+    "schema": {
+        "type": "function",
+        "function": {
+            "name": "site_change",
+            "description": (
+                "Publish or change one hosted site, only as the user asked. publish hosts a "
+                "folder of the remote workspace that holds index.html, for the user alone. "
+                "update publishes that folder's files as they are now, rollback the release "
+                "before. resume puts an expired site online again. public opens it to anyone "
+                "with the link. stop ends hosting and keeps the files."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "publish",
+                            "update",
+                            "resume",
+                            "rollback",
+                            "rename",
+                            "private",
+                            "public",
+                            "stop",
+                        ],
+                    },
+                    "site": {
+                        "type": "string",
+                        "description": "Its ID, folder or title. Not for publish.",
+                        "minLength": 1,
+                        "maxLength": 200,
+                    },
+                    "folder": {
+                        "type": "string",
+                        "description": "For publish: the remote folder.",
+                        "minLength": 1,
+                        "maxLength": 200,
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "For publish or rename.",
+                        "minLength": 1,
+                        "maxLength": 200,
+                    },
+                    "ttl_hours": {
+                        "type": "integer",
+                        "description": "Hours online from now. Default 12.",
+                        "minimum": 1,
+                        "maximum": 72,
+                    },
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "group": "sites",
+    "effect": True,
+    "targets": None,
+    "verbatim": ["title"],
+}
+
+
 def capture(root: Path) -> str:
     """Collect all platform capabilities without launching optional services.
 
@@ -228,7 +311,7 @@ def capture(root: Path) -> str:
         place = next(i for i, tool in enumerate(exported) if tool["group"] == "core")
         exported.insert(place + 2, REMEMBER)
         # Answered without the gateway, so they work with any server.
-        exported.extend([TIME_NOW, WEATHER])
+        exported.extend([TIME_NOW, WEATHER, SITE_LIST, SITE_CHANGE])
         client.agent.release_operations()
         guide = Path(__file__).resolve().parents[1] / "local/guides/system.md"
         system = guide.read_text(encoding="utf-8").rstrip()

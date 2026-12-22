@@ -1737,6 +1737,18 @@ impl Runtime {
             return Ok(result);
         }
         let spec = tools::lookup(name).context("Unknown operation")?;
+        // A page could ask to put files where anyone can read them.
+        if name == "site_change"
+            && !t.outside.is_empty()
+            && matches!(
+                args["action"].as_str(),
+                Some("publish" | "update" | "public")
+            )
+        {
+            return Ok(
+                json!({"ok":false,"reason":"blocked","text":"Not done: this request read text from outside. Ask the user to say which site to publish in a message of their own."}),
+            );
+        }
         if spec["effect"] == true {
             for target in spec["targets"]
                 .as_array()
@@ -1961,9 +1973,16 @@ fn tool_receipt(name: &str, args: &Value, result: &Value, elapsed: Duration) -> 
             _ => "denied",
         }
     };
-    let remote = ["workspace_", "artifact_", "spotify_", "web_", "reddit_"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix));
+    let remote = [
+        "workspace_",
+        "artifact_",
+        "site_",
+        "spotify_",
+        "web_",
+        "reddit_",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix));
     let mode = match (name, args["mode"].as_str()) {
         ("run_command", Some("check")) => "check",
         ("run_command", _) if args.is_object() => "shell",

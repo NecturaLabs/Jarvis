@@ -253,9 +253,9 @@ testers use Jarvis at once, raise `strata.conversation_cache_slots` so each conv
 Each non-T0 account also has hourly workspace transfer limits (configurable under `[testers]`): 2 GB per hour
 for uploads plus what Jarvis writes into the workspace, and 10 GB per hour for downloads. T0 has no transfer
 limit. Both appear as bars beside token usage. A signed-in computer can also list, read, create, update,
-rename and delete files in its own workspace through `/gateway/v1/workspace/`; the server always binds each
-call to the signed-in account's own workspace and enforces the same transfer limits. Web chat and CLI
-conversations stay separate: only the account, sign-in, limits and workspace files are shared.
+rename and delete files in its own workspace through `/gateway/v1/workspace/`, and manage its own hosted
+sites through `/gateway/v1/sites`; the server always binds each call to the signed-in account's own
+workspace and enforces the same transfer limits. Web chat and CLI conversations stay separate: only the account, sign-in, limits and workspace files are shared.
 Workspace ZIPs omit entries with backslashes or colons in their names because Windows treats them as
 path separators, drive names or alternate data streams.
 

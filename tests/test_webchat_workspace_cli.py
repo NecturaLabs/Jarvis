@@ -753,3 +753,39 @@ def test_delete_revision_is_for_one_regular_file(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"^$"):
         delete_file(tmp_path, "directory", revision="0" * 64, recursive=True)
     assert (path / "keep").read_bytes() == b"keep"
+
+
+def test_a_computer_manages_only_its_own_accounts_sites(ws_server: WorkspaceServer) -> None:
+    built = ws_server.workspaces.mount(ws_server.tester_a_profile) / "show"
+    built.mkdir()
+    (built / "index.html").write_text("<p>One</p>", encoding="utf-8")
+    routes = "/gateway/v1/sites"
+    with ws_server.page(ws_server.tester_a_cookie) as page:
+        assert page.get(routes).status_code == 401  # a cookie is no access token
+        assert page.post(f"{routes}/create", json={"path": "show"}).status_code == 401
+    with (
+        ws_server.cli(ws_server.tester_a_token) as cli,
+        ws_server.cli(ws_server.tester_b_token) as other,
+    ):
+        made = cli.post(f"{routes}/create", json={"path": "show", "title": "Show"})
+        assert made.status_code == 200
+        site = made.json()["site"]
+        assert site["visibility"] == "private"
+        assert site["url"].startswith(f"{ws_server.origin}/sites/")
+        assert [row["id"] for row in cli.get(routes).json()["sites"]] == [site["id"]]
+
+        # Another account neither sees nor changes it, and cannot host its folder.
+        assert other.get(routes).json()["sites"] == []
+        mine = {"id": site["id"]}
+        assert other.post(f"{routes}/update", json=mine | {"title": "X"}).status_code == 404
+        assert other.post(f"{routes}/delete", json=mine).status_code == 404
+        assert other.post(f"{routes}/create", json={"path": "show"}).status_code == 404
+
+        stale = mine | {"title": "New", "revision": site["revision"] + 1}
+        assert cli.post(f"{routes}/update", json=stale).status_code == 409
+        shared = cli.post(f"{routes}/update", json=mine | {"visibility": "public"})
+        assert shared.json()["site"]["visibility"] == "public"
+        assert httpx.get(site["url"], trust_env=False).text == "<p>One</p>"
+        assert cli.post(f"{routes}/delete", json=mine).json() == {"deleted": True}
+        assert cli.get(routes).json()["sites"] == []
+    assert (built / "index.html").exists()

@@ -212,6 +212,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         "reddit_read" => "post_id",
         "calculate" => "expression",
         "remember" => "note",
+        "site_change" => "action",
         "weather" => "place",
         "time_now" => "zone",
         "create_document" => "output",
@@ -223,6 +224,10 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
     } else {
         safe(args[key].as_str().unwrap_or_default())
     };
+    if name == "site_change" {
+        let site = args["site"].as_str().or(args["folder"].as_str());
+        input = format!("{input} {}", safe(site.unwrap_or_default()));
+    }
     input = input.trim().to_owned();
     if input.chars().count() > MAX_INPUT {
         input = input.chars().take(MAX_INPUT).chain(['…']).collect();
@@ -237,6 +242,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         "web_read" => "Fetch".into(),
         "read_guide" => "Guide".into(),
         "time_now" => "Time".into(),
+        "site_change" => "Site".into(),
         "remember" if args["action"] == "forget" => "Forget".into(),
         "other" => "Unknown action".into(),
         _ if preview => "Preview".into(),
@@ -300,6 +306,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
                     _ => found,
                 }
             }
+            "site_list" => format!("Found {}", count(lines / 2, "site", numbers)),
             "read_guide" => "Loaded guide".into(),
             "preview_close" => "Closed".into(),
             _ if preview => page_state(&detail, numbers),

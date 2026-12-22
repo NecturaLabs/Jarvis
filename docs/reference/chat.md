@@ -170,6 +170,16 @@ Use regular UTF-8 files up to 8 KiB each. Jarvis ignores linked instruction file
 projects, root-level `AGENTS.md` and other assistants’ rules. The files guide the model
 and cannot grant permissions. Project file tools filter known assistant paths. Jarvis can use build instructions and diagnostics to decide which steps a task needs.
 
+### Your files and sites on Jarvis Web
+
+Ask for them and Jarvis can list, read, write and delete the files and documents in your Web workspace, and
+manage your hosted [sites](../web-chat.md#hosted-sites): publish a workspace folder, update it, put it online
+again, go back one release, rename it, choose who can open it, or stop hosting it. A new site is for you
+alone until you ask to make it public. After reading a website or remote file, Jarvis does not publish
+anything in that request, so a page cannot ask for it. Ask in a new message. The tools reach only the
+account the CLI is signed in to. An older server cannot manage sites from the CLI and says so. Set
+`site_change = "deny"` under `[boundaries.classes]` to turn changes off.
+
 ### What Jarvis remembers
 
 In the interactive CLI, tell Jarvis what should last and it saves a short note with `remember`.
@@ -202,7 +212,7 @@ The client does not read the host's plugin directory.
 The default effort is high. Project files, commands, arithmetic and web tools are available
 immediately in a trusted chat with the default permissions. Interactive sessions
 also offer local hosting when Bun is available. Jarvis loads guides, browser
-checks, Spotify, remote workspace and saved document tools on demand.
+checks, Spotify, remote workspace, saved document and hosted site tools on demand.
 The loader lists only groups with available tools. Disabling the loader hides
 those groups. Disabling preview opening also hides controls that require a preview.
 

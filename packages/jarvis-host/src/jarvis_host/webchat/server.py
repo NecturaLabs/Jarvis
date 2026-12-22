@@ -976,8 +976,7 @@ class Handler(HttpHandler):
 
     def _gateway_workspace(self, *, post: bool) -> None:
         """Answer a signed-in computer's workspace request: bearer token, own workspace only."""
-        site = self._site
-        ws = gateway_workspace.WorkspaceGateway(site.computers(), site.usage_store(), site.chat)
+        ws = gateway_workspace.WorkspaceGateway(self._site)
         answer = (
             ws.serve_post(self.headers, self.path, self._raw_json_body, self.standing)
             if post

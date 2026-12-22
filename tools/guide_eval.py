@@ -56,6 +56,7 @@ MUTATIONS = {
     "set_owner_details",
     "workspace_download",
     "site_manage",
+    "site_change",
 }
 RESEARCH_EFFECTS = MUTATIONS | {"run_command", "preview_open", "preview_interact", "preview_close"}
 PREFERENCES = {"remember", "memory_save", "set_owner_details", "set_persona"}

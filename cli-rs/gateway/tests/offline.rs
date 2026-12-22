@@ -1407,3 +1407,71 @@ fn closed_idle_link_reconnects_before_dispatch() {
     }
     peer.join().unwrap();
 }
+
+#[test]
+fn sites_are_found_by_title_and_changed_at_their_current_revision() {
+    let show = json!({"id":"s1","title":"Show","path":"show/dist","visibility":"private","revision":4,
+        "live":true,"expired":false,"expires_at":0,"url":"https://jarvis.example/sites/s1/"});
+    let listed = json!({"sites":[show.clone()]});
+    let (server, worker) = serve(9, move |i, r, s| match i {
+        0 | 1 | 3 | 5 | 6 => {
+            assert_eq!(
+                (r.method.as_str(), r.route.as_str()),
+                ("GET", "/gateway/v1/sites")
+            );
+            reply(s, listed.clone())
+        }
+        2 => {
+            assert_eq!(r.route, "/gateway/v1/sites/update");
+            assert_eq!(
+                r.body,
+                json!({"id":"s1","revision":4,"visibility":"public"})
+            );
+            let mut site = show.clone();
+            site["visibility"] = json!("public");
+            reply(s, json!({"site":site}))
+        }
+        4 => {
+            assert_eq!(r.body["action"], "release");
+            respond(
+                s,
+                409,
+                "",
+                json!({"error":"This site changed. Refresh before updating."}).to_string(),
+            )
+        }
+        7 => {
+            assert_eq!(r.route, "/gateway/v1/sites/delete");
+            reply(s, json!({"deleted":true}))
+        }
+        _ => respond(s, 404, "", ""),
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let mut change = |args: Value| g.execute("site_change", &args, &RUN);
+    // One request: nothing with this name, so nothing is sent.
+    let missing = change(json!({"action":"stop","site":"Other"}));
+    assert_eq!(missing["ok"], false);
+    assert_eq!(missing["acted"], false);
+    let shared = change(json!({"action":"public","site":"show"}));
+    assert_eq!(shared["acted"], true);
+    assert_eq!(
+        shared["text"],
+        "Show (folder show/dist, ID s1): public, online\n  https://jarvis.example/sites/s1/"
+    );
+    let stale = change(json!({"action":"update","site":"show/dist"}));
+    assert_eq!(stale["reason"], "stale");
+    assert_eq!(stale["text"], "This site changed. Refresh before updating.");
+    let twice = change(json!({"action":"publish","folder":"show/dist"}));
+    assert!(twice["text"].as_str().unwrap().contains("action=update"));
+    let stopped = change(json!({"action":"stop","site":"s1"}));
+    assert!(
+        stopped["text"]
+            .as_str()
+            .unwrap()
+            .contains("still in the workspace")
+    );
+    // An older server has no such route.
+    let old = g.execute("site_list", &json!({}), &RUN);
+    assert!(old["text"].as_str().unwrap().contains("Jarvis Web"));
+    worker.join().unwrap();
+}

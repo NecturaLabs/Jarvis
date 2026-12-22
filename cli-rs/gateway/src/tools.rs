@@ -27,7 +27,7 @@ pub(crate) fn disabled() -> Failure {
     Failure::new("tool_disabled", "This tool is disabled.")
 }
 
-fn failure(error: Failure, origin: &str, action: bool) -> Value {
+fn failure(error: Failure, name: &str, origin: &str, action: bool) -> Value {
     let uncertain = action && error.dispatched && (error.status == 0 || error.status >= 500);
     let reason = match (uncertain, error.status, error.code.as_str()) {
         (true, _, _) => "uncertain",
@@ -47,7 +47,11 @@ fn failure(error: Failure, origin: &str, action: bool) -> Value {
             "The server could not confirm the change. Check its outcome before retrying."
         }
         "stale" if error.status == 409 => {
-            "Remote conflict. Read the file again and reconcile changes."
+            if name.starts_with("site_") {
+                &error.message
+            } else {
+                "Remote conflict. Read the file again and reconcile changes."
+            }
         }
         _ => &error.message,
     };
@@ -97,6 +101,7 @@ impl Gateway {
                     | "artifact_create"
                     | "artifact_update"
                     | "artifact_delete"
+                    | "site_change"
             ),
             _ => false,
         };
@@ -120,6 +125,7 @@ impl Gateway {
                 | "artifact_create" | "artifact_update" | "artifact_list" | "artifact_delete" => {
                     self.workspace(name, args, cancel)
                 }
+                "site_list" | "site_change" => self.sites(name, args, cancel),
                 "spotify_play"
                 | "spotify_pause"
                 | "spotify_resume"
@@ -142,7 +148,7 @@ impl Gateway {
                 value["acted"] = json!(action && value["ok"] == true);
                 value
             }
-            Err(error) => failure(error, origin, action),
+            Err(error) => failure(error, name, origin, action),
         }
     }
 

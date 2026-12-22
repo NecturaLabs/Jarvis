@@ -64,13 +64,16 @@ impl Failure {
 
     pub(crate) fn refusal(status: u16, headers: &HeaderMap, body: &Value) -> Self {
         let error = &body["error"];
+        // The file and site routes answer with a sentence where others give a code.
+        let sentence = error.as_str().filter(|s| s.contains(' '));
         let code = error["code"]
             .as_str()
             .or_else(|| error["type"].as_str())
-            .or_else(|| error.as_str())
+            .or_else(|| error.as_str().filter(|_| sentence.is_none()))
             .unwrap_or("");
         let mut message = error["message"]
             .as_str()
+            .or(sentence)
             .or_else(|| body["error_description"].as_str())
             .or_else(|| body["message"].as_str())
             .map(clean_line)

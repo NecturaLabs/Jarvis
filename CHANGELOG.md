@@ -28,6 +28,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A question at the end of a CLI report opens the selection menu. Before, the whole reply had to be the question.
   Jarvis asks this way when a decision comes up during the work, and says why it recommends the first choice.
 - The CLI answers the time from the computer's clock and the weather from Open-Meteo, without a web search.
+- The CLI can manage your sites on Jarvis Web: publish a workspace folder, update, rename, share or stop it. It needs
+  a server with this version.
 - A CLI web search can open its top three results in the same step, as Web does. Before, each page took a step
   of its own.
 - "Conversation compacted" in the CLI opens with Ctrl+O to show the notes that replaced the older work.
@@ -1137,6 +1139,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   asks for the same step again, up to ten times with growing pauses, and keeps the finished work. The progress line
   shows the reason, the seconds left and the try. A busy server is asked again too.
 - The CLI notices within about a minute that the network went away while Jarvis was thinking. It could take ten.
+- When the server refuses a change to a Web file or site, the CLI shows the reason instead of only an HTTP number.
 - After `/compact`, Web kept reminding Jarvis of the task list saved at that point, even once those tasks were done.
 - Sources in CLI answers show the site's name as a link, once for a list that shares it. Some answers showed the
   internal markup around a source.

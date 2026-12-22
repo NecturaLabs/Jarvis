@@ -788,6 +788,31 @@ fn the_clock_is_not_text_from_outside() -> Result<()> {
 }
 
 #[test]
+fn a_page_cannot_get_a_folder_published() -> Result<()> {
+    let load = call(1, "use_tools", json!({"groups":["sites"]}));
+    let publish = json!({"action":"publish","folder":"show"});
+    let page = call(2, "web_read", json!({"url":"https://www.example.com/lamp"}));
+    for (steps, blocked) in [
+        (vec![load.clone(), page], true),
+        (vec![load.clone()], false),
+    ] {
+        let id = steps.len() + 1;
+        let steps = [steps, vec![call(id, "site_change", publish.clone())]].concat();
+        let (server, seen) = serve(steps, NOTES, false);
+        let mut chat = Chat::with_server(&server)?;
+        run(&mut chat, "Look at the page, then publish my show folder")?;
+        let given = results(seen.lock().unwrap().last().unwrap());
+        let last = given.last().unwrap();
+        assert_eq!(
+            last.contains("read text from outside"),
+            blocked,
+            "{given:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_note_reaches_later_chats_unless_the_request_read_outside_text() -> Result<()> {
     let save = |n: usize| {
         call(
