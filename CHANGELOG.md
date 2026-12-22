@@ -1214,6 +1214,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A page that opens more connections than Jarvis's web proxy takes at once is always told so. On a busy computer the
+  answer could be lost.
 - Jarvis Web no longer tells you to check your connection when the service is down. It says that Jarvis is under
   maintenance, and that you are offline only when your device is.
 - Jarvis Web over direct HTTPS knows who is signed in when a browser sends its cookies one by one, as browsers

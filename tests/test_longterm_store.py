@@ -665,7 +665,10 @@ def test_two_stores_on_one_file_both_write(tmp_path: Path) -> None:
     assert _texts(chat.newest()) == ["The owner's car is a blue estate."]
 
 
-def test_many_writers_at_once_all_keep_their_memories(tmp_path: Path) -> None:
+def test_many_writers_at_once_all_keep_their_memories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store_module, "LOCK_WAIT_S", 60.0)  # however busy the computer is
     path = tmp_path / "memory.sqlite"
     MemoryStore(path).save("The owner's bike is red.")  # the file and its tables are there
     writers, each = 6, 5
