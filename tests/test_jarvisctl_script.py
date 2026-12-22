@@ -93,7 +93,7 @@ def test_it_finds_its_programs_through_a_link_and_without_a_path(
         None,
         "#!/bin/sh\nexit 1\n",
         "#!/bin/sh\nkill -KILL $$\n",
-        "#!/bin/sh\nexec sleep 60\n",
+        "#!/bin/sh\nexec sleep 30\n",
         "#!/nonexistent/interpreter\n",
         "\x7fELF\x02\x01\x01 for another processor\n",
         "",  # `timeout` has a shell run it, which ends well
@@ -128,7 +128,9 @@ def test_what_mends_an_install_never_starts_the_rust_program(command: Path, word
 
 @pytest.mark.parametrize("program", ["rust", "python"])
 def test_a_signal_reaches_the_command(command: Path, program: str) -> None:
-    waits = "trap 'echo told; exit 9' TERM\necho ready\nwhile :; do sleep 0.02; done\n"
+    # It ends by itself after half a minute, should no one be left to end it.
+    loop = "n=0\nwhile [ $n -lt 1500 ]; do n=$((n + 1)); sleep 0.02; done\n"
+    waits = f"trap 'echo told; exit 9' TERM\necho ready\n{loop}"
     if program == "rust":
         _program(_rust(command), f"#!/bin/sh\n{TRIED}{waits}")
     else:
@@ -136,10 +138,13 @@ def test_a_signal_reaches_the_command(command: Path, program: str) -> None:
         _program(command.parent / "python", f"#!/bin/sh\n{waits}")
 
     with subprocess.Popen([command, "run"], stdout=subprocess.PIPE, text=True) as started:
-        assert started.stdout is not None
-        assert started.stdout.readline() == "ready\n"
-        started.send_signal(signal.SIGTERM)
-        assert (started.stdout.read(), started.wait(20)) == ("told\n", 9)
+        try:
+            assert started.stdout is not None
+            assert started.stdout.readline() == "ready\n"
+            started.send_signal(signal.SIGTERM)
+            assert (started.stdout.read(), started.wait(20)) == ("told\n", 9)
+        finally:
+            started.kill()
 
 
 @pytest.mark.parametrize("before", ["the console script", "the script"])
@@ -342,7 +347,7 @@ def test_ctrl_c_ends_it_while_the_program_is_tried(command: Path, tmp_path: Path
     _program(
         _rust(command),
         f'#!/bin/sh\nread -r _ _ _ _ group _ </proc/$$/stat\necho "$group" > "{group}.new"\n'
-        f'mv "{group}.new" "{group}"\nexec sleep 60\n',
+        f'mv "{group}.new" "{group}"\nexec sleep 30\n',
     )
     keyboard, terminal = pty.openpty()
     on_it = ["/usr/bin/setsid", "--ctty", command, "logs"]  # becomes the command
@@ -350,12 +355,15 @@ def test_ctrl_c_ends_it_while_the_program_is_tried(command: Path, tmp_path: Path
         on_it, stdin=terminal, stdout=terminal, stderr=terminal, env={}
     ) as started:
         os.close(terminal)
-        until = time.monotonic() + 1.5  # the try ends after two
-        while not group.exists() and time.monotonic() < until:
-            time.sleep(0.005)
-        os.write(keyboard, b"\x03")
-        code = started.wait(20)
-    os.close(keyboard)
+        try:
+            until = time.monotonic() + 1.5  # the try ends after two
+            while not group.exists() and time.monotonic() < until:
+                time.sleep(0.005)
+            os.write(keyboard, b"\x03")
+            code = started.wait(20)
+        finally:
+            started.kill()
+            os.close(keyboard)
 
     assert int(group.read_text(encoding="utf-8")) == started.pid
     assert code == -signal.SIGINT

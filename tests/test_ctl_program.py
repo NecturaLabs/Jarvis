@@ -462,7 +462,8 @@ def test_whoever_watches_the_journal_can_leave_it(
 ) -> None:
     """Python ends with 0 then as well, and leaves no `journalctl` behind."""
     line = json.dumps(UNIT | {"MESSAGE": "here"})
-    _journal(stub_program, line + "\n", f"while sleep 0.05; do echo '{line}'; done")
+    says = f"n=0\nwhile [ $n -lt 600 ]; do n=$((n + 1)); sleep 0.05; echo '{line}'; done"
+    _journal(stub_program, line + "\n", says)  # for half a minute at most
 
     with _following(environment) as started:
         assert started.stdout is not None
