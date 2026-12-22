@@ -233,6 +233,8 @@ def _command_line(
     filter_fd: int,
     project: tuple[int, str] | None = None,
 ) -> list[str]:
+    # Confined to one project, a command keeps its caches in its own /tmp.
+    home = "/tmp" if project else WORKSPACE  # ruff: ignore[hardcoded-temp-file] - as above
     egress_mounts: list[str] = []
     egress_launch: list[str] = []
     if egress is not None:
@@ -306,7 +308,10 @@ def _command_line(
         "/usr/bin",
         "--setenv",
         "HOME",
-        WORKSPACE,
+        home,
+        "--setenv",
+        "GIT_CONFIG_GLOBAL",
+        f"{WORKSPACE}/.gitconfig",
         "--setenv",
         "LANG",
         "C.UTF-8",
@@ -324,7 +329,7 @@ def _command_line(
         "0",
         "--setenv",
         "DOTNET_CLI_HOME",
-        WORKSPACE,
+        home,
         "--setenv",
         "DOTNET_CLI_TELEMETRY_OPTOUT",
         "1",

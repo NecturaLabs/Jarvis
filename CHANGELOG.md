@@ -177,6 +177,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   credential files.
 - Jarvis Web's workspace has Git and the SQLite command line. Git clones over HTTPS, without SSH.
   Commits use a neutral author until you set your own with `git config`.
+- Jarvis Web's check of what you asked for no longer blocks commands or hides Bash. Without a request
+  for changes, a command runs with a read-only workspace. A check that cannot finish holds nothing back,
+  but never releases or shares a site. Naming a project no longer keeps commands from writing outside it,
+  unless you say nothing else may change.
 - In Web, **Artifacts** is laid out like the rest of **Files**: one list with columns, search, sorting and
   a filter by type, and a **Public** or **Shared** label on artifacts other people can open. The forms for
   creating and sharing look like those on **Sites**.
@@ -338,8 +342,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web no longer keeps commands read-only after a file change fails or is refused.
   Such a change fails on its own; commands keep the write access the request allowed, and
   only a pending replacement review holds them read-only.
-- Jarvis Web stops offering Bash for the rest of an unchanged request after a scope
-  refusal. The reply distinguishes a command that never started from a Bash failure.
+- The reply distinguishes a command that never started from a Bash failure.
 
 - Jarvis Web shows one verification summary per reply instead of repeating it in chat.
 - Jarvis Web no longer automatically brings outside-derived memories into isolated workspace

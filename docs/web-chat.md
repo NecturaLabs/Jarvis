@@ -306,8 +306,7 @@ for partial results and refusals.
 When a proposed edit would duplicate the surrounding file, Jarvis can
 retry with just the replacement text. A correction to one file leaves
 unresolved attempts on other files visible. The workspace permission check
-requests a quote only for public sharing. A missing or truncated decision
-still grants no write access.
+requests a quote only for public sharing.
 
 A verification screen can arrive with a successful HTTP status. If Jarvis
 recognizes one, it marks the page unreadable for that conversation and can
@@ -444,18 +443,23 @@ and a site that links to one does not publish.
 All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
 in a delivered page of the current file. Appending, replacing or deleting an existing file still
 requires a complete read. When the model first proposes a write or
-command, the worker checks the request with the same model. The model identifies the permitted actions, named project and any explicit request for sharing.
+command, the worker checks the request with the same model. The model identifies the requested actions, named project and any explicit request for sharing.
 The check cannot use workspace tools and does not see file contents or web results. It uses a
 temperature of zero for this decision, leaving reply settings alone. After you steer the request, the worker checks again before the next proposed
-action. Each check counts toward usage. An incomplete intent check blocks the action. A diagnostic follow-up can run without writes,
-unless the request rules out commands.
-After an intent check refuses a command, Jarvis stops offering Bash until you change the request.
+action. Each check counts toward usage.
+
+The check never blocks a command. If you asked for no change, a command runs with a read-only
+workspace, and Jarvis creates or edits no file. If the check cannot finish, commands and file changes go
+ahead as for a requested change. Only a finished check can release or share a site.
+
+Naming a project folder limits file edits to it and to whatever else you name. Commands may write
+anywhere in the workspace, because package managers and Git also write outside the folder they run in. Say
+that nothing outside the folder may change to confine commands to it as well.
 A direct follow-up such as “Extract” can authorize the action without repeating an archive name.
 Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report
 current failures or preview observations, not unrelated earlier checks.
 When you ask only to run checks, the command sees a read-only workspace and gets its
-own temporary folder. A file-only request cannot start a command. A refused file change
-fails on its own and leaves commands under the permission your request granted. Commands
+own temporary folder. A refused file change fails on its own and leaves commands alone. Commands
 also see a read-only workspace while any replacement awaits review.
 
 Before replacing a whole file, the model receives a summary of removals and must

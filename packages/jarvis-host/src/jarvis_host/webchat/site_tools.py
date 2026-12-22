@@ -13,6 +13,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
+from jarvis_host.webchat.proof import UNFINISHED
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import (
     DEFAULT_TTL_HOURS,
@@ -123,6 +124,11 @@ class SiteTools:
         ):
             raise OperationRefusedError("Sites needs a direct user request.")
         scope = proof.change_check(request)
+        if scope == UNFINISHED:
+            raise OperationRefusedError(
+                "Jarvis could not check whether the user asked for this Sites change. Say so. "
+                "They can ask again."
+            )
         intent = proof.task.get("site")
         if (
             request.cancelled()

@@ -329,12 +329,6 @@ class AgentGate(AgentWords):
             return None
         group = self._registry.group_for(op.name)
         self._audit.record("tool_not_offered", op=op.name, group=group or "none")
-        if self._registry.web_root and op.name == "run_command":
-            return Result(
-                "Bash did not start. The workspace decision still applies.",
-                ok=False,
-                category="scope",
-            )
         if group is None or (op.offered is not None and not op.offered()):
             return Result(_NO_SUCH_TOOL, ok=False)
         return Result(

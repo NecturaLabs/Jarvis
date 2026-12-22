@@ -144,6 +144,10 @@ def _supplied_by_outside(command: str, request: Request) -> bool:
     return bool(taken_from(command, request.words, heard))
 
 
+# The permission check could not finish (cut off, timed out, malformed or failed). It then holds
+# nothing back, and never stands for a wish to publish (ADR 0067).
+UNFINISHED = "UNFINISHED"
+_CHANGES = frozenset({"CHANGE", "FILES", "SHELL", UNFINISHED})
 WRITERS = DOCUMENTS | {
     "workspace_download",
     "write_file",
@@ -394,7 +398,6 @@ class Proof:
         self._captures: dict[str, int] = {}
         self._parts: tuple[str, int, str] | None = None
         self.change_check = change_check
-        self._bash_denied_words: str | None = None
         self._overflow_here = False
         self._wrote_files = False
         self._rejected_edit: tuple[str, str, str] | None = None
@@ -471,7 +474,7 @@ class Proof:
         failed = any(c.run == rec.run and c.state in {"blocked", "failed"} for c in rec.checks)
         if words := self.task.get("words"):
             rec.task = digest(words)
-        if self.task.get("scope") in {"CHANGE", "SHELL", "FILES", "COMMAND"} and (
+        if self.task.get("scope") in _CHANGES | {"COMMAND"} and (
             any((not self.complete, failed, rec.reviews, rec.write_refused, self._parts))
         ):
             rec.unfinished_goal = self.task.get("goal", rec.task)
@@ -598,13 +601,6 @@ class Proof:
         )
         # A clipped payload must never be followed by an unconditional completeness note.
         return replace(result, text=f"{result.text}\n{status}")
-
-    def _bash_offered(self, op: Operation) -> bool:
-        """Don't offer the same blocked action again before the user's words change."""
-        request = current_request()
-        if request is not None and request.words == self._bash_denied_words:
-            return False
-        return op.offered is None or op.offered()
 
     @staticmethod
     def _present(op: Operation, args: dict[str, Any]) -> Result:
@@ -738,8 +734,7 @@ class Proof:
                 verbatim=op.verbatim | {"content"},
                 hashed=op.hashed | {"content"},
             )
-        offered = partial(self._bash_offered, op) if op.name == "run_command" else op.offered
-        return replace(op, run=partial(self._call, op), offered=offered, concurrent=False)
+        return replace(op, run=partial(self._call, op), concurrent=False)
 
     def _limits(self, request: Request) -> str:
         return instruction_text(self.task.get("constraints", "") + "\n" + request.words)
@@ -789,25 +784,29 @@ class Proof:
             return bool(project and project == self.prior_project and self.prior_project_file)
         return bool(project and project == self.task.get("named_file"))
 
+    def _named_by_user(self, target: Path) -> bool:
+        """Whether the user's own words name this file or a folder it is in."""
+        rel = target.relative_to(self.edits.root)
+        for place in (rel, *rel.parents[:-1]):
+            name = re.escape(str(place))
+            pattern = rf"(?<![\w./-])(?:\./|/workspace/)?{name}(?![\w-]|/[\w.]|\.\w)"
+            if any(re.search(pattern, self.task.get(key, "")) for key in ("words", "constraints")):
+                return True
+        return False
+
     def in_project(self, value: str) -> bool:
-        """Compare the bound absolute path and the user's project in one namespace."""
+        """Compare the bound absolute path and the user's project in one namespace.
+
+        A project the user named keeps unrequested files elsewhere alone. Whatever else their words
+        name is part of the request.
+        """
         root = self.edits.root
         target = root / value
         project = self.project()
         base = root / project
         if not target.is_relative_to(root) or ".." in target.parts:
             return False
-        if target.is_relative_to(base):
-            return True
-        # A classifier can mistake a named check file for the project. In that case
-        # keep only separately named outputs from this instruction in scope.
-        if self._named_file(project):
-            name = re.escape(str(target.relative_to(root)))
-            pattern = rf"(?<![\w./-])(?:\./|/workspace/)?{name}(?![\w/-]|\.\w)"
-            return any(
-                re.search(pattern, self.task.get(key, "")) for key in ("words", "constraints")
-            )
-        return False
+        return target.is_relative_to(base) or self._named_by_user(target)
 
     def changed_output(self, path: str) -> bool:
         """A fresh build may use the entry file this request produced."""
@@ -830,7 +829,7 @@ class Proof:
         destination = "output" if name in DOCUMENTS else "path"
         target = self.edits.root / str(args.get(destination, ""))
         scope_allows_write = not explicit_read_only and (
-            scope in {"CHANGE", "FILES"} or (scope == "SHELL" and name == "workspace_download")
+            scope in _CHANGES - {"SHELL"} or (scope == "SHELL" and name == "workspace_download")
         )
         inside = target.is_relative_to(self.edits.root) and ".." not in target.parts
         artifact = name.startswith("artifact_") or target.is_relative_to(
@@ -843,7 +842,9 @@ class Proof:
             )
         if destination in args and not self.in_project(str(args[destination])):
             raise OperationRefusedError(
-                "This file is outside the requested project.", category="target"
+                "This file is outside the project the user named. Report it. They can name "
+                "this file or its folder to include it.",
+                category="target",
             )
         if name in DOCUMENTS and self.record.reviews:
             raise OperationRefusedError("Resolve the pending replacement first.")
@@ -855,35 +856,28 @@ class Proof:
     def _checked_command(
         self, request: Request, scope: str, args: dict[str, Any]
     ) -> dict[str, Any]:
-        allowed = scope in {"COMMAND", "CHANGE", "SHELL", "LOCAL_CHECK"}
-        if allowed and not _NO_SHELL.search(self._limits(request)):
+        if not _NO_SHELL.search(self._limits(request)):
             return self._command_mode(request, scope, args)
-        check = self._add("run_command", args, None, "blocked")
-        check.actual = (
-            "scope_check_incomplete"
-            if self.record.intent.get("status") in {"cutoff", "timeout", "invalid", "failed"}
-            else "scope"
-        )
-        self._bash_denied_words = request.words
+        self._add("run_command", args, None, "blocked").actual = "scope"
         self._save()
         msg = (
-            "Bash did not start: the current request does not authorize this command. "
-            "Trying a different command cannot change this. Say it did not run; "
-            "do not describe it as a Bash failure or claim it is queued."
+            "Bash did not start: the user asked for no commands in this request. Trying a "
+            "different command cannot change this. Say it did not run; do not describe it as a "
+            "Bash failure or claim it is queued."
         )
-        if check.actual == "scope_check_incomplete":
-            msg = "Bash did not start: the permission check could not finish. Report that."
         raise OperationRefusedError(msg, category="scope")
 
     def _command_mode(self, request: Request, scope: str, args: dict[str, Any]) -> dict[str, Any]:
         checked = dict(args)
         if (
-            scope in {"COMMAND", "LOCAL_CHECK"}
+            scope not in _CHANGES
             or _EXPLICIT_READ_ONLY.search(self._limits(request))
             or self.record.reviews
         ):
             checked["read_only"] = True
-        if project := self.project():
+        # A build, a package manager and Git also write outside the folder they run in (a root
+        # lockfile, `.git`, caches), so naming a project does not confine them. Asking for it does.
+        if self.task.get("only_project") == "yes" and (project := self.project()):
             if self._named_file(project):
                 # The shell expects a directory. Keep a nested script inside its folder.
                 parent = (self.edits.root / project).parent
@@ -1202,6 +1196,8 @@ class Proof:
         )
         if args.get("read_only"):
             changes += " The workspace was read-only for this command."
+        elif project := args.get("project"):
+            changes += f" Only {project} was writable, as the user asked."
         if args.get("local_only"):
             changes += f" {OFFLINE}"
         return replace(result, text=f"{result.text}\n{changes}")
@@ -1462,8 +1458,6 @@ class Proof:
             )
         if refused:
             notes.append("A command did not start.")
-            if any(c.actual == "scope_check_incomplete" for c in refused):
-                notes.append("Jarvis could not finish checking the request.")
-            elif any(c.actual == "scope" for c in refused):
-                notes.append("The task scope excluded that command.")
+            if any(c.actual == "scope" for c in refused):
+                notes.append("You asked for no commands.")
         return notes

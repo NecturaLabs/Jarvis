@@ -455,7 +455,7 @@ def test_scope_blocked_build_is_visible_on_next_eligible_request(tmp_path: Path)
     ):
         _invoke(turn, _result("run_command", Result("unexpected")), command="build")
     assert any(c.kind == "command" and c.state == "blocked" for c in turn.record.checks)
-    assert "The task scope excluded that command" in turn.finish("Not run.")
+    assert "You asked for no commands" in turn.finish("Not run.")
     assert "build" in _turn(tmp_path, "b").guidance()
 
 
@@ -658,7 +658,7 @@ def test_web_help_keeps_argument_constraints_and_source_schema(tmp_path: Path) -
     assert op.parameters["properties"]["place"]["description"] == "Place"
 
 
-@pytest.mark.parametrize("scope", ["SHELL", "CHANGE", "COMMAND", "LOCAL_CHECK"])
+@pytest.mark.parametrize("scope", ["SHELL", "CHANGE", "COMMAND", "READ"])
 @pytest.mark.parametrize("source", ["list", "file", "shell", "review"])
 def test_reading_the_workspace_never_cuts_a_commands_network(
     tmp_path: Path, source: str, scope: str
@@ -682,7 +682,7 @@ def test_reading_the_workspace_never_cuts_a_commands_network(
             turn.record.reviews["script"] = "pending review"
         shell = Operation("run_command", "test", {"properties": {}}, run)
         result = _invoke(turn, shell, command="npm install")
-    read_only = source == "review" or scope in {"COMMAND", "LOCAL_CHECK"}
+    read_only = source == "review" or scope in {"COMMAND", "READ"}
     assert calls == [(read_only, False)]
     assert "without network access" not in result.text
 
@@ -830,25 +830,39 @@ def test_verification_echo_on_same_line_does_not_remove_the_actual_answer(tmp_pa
     assert _turn(tmp_path).finish(f"{echoed} {tail}") == tail
 
 
-def test_scope_refusal_hides_bash_until_owner_changes_request(tmp_path: Path) -> None:
+@pytest.mark.parametrize("verdict", ["READ", "PREFERENCE", "COMMAND", "FILES", proof.UNFINISHED])
+def test_no_verdict_blocks_or_hides_a_command(tmp_path: Path, verdict: str) -> None:
     turn = _turn(tmp_path)
-    turn.change_check = lambda request: "READ" if request.words == "Yes." else "COMMAND"
-    bash = _result("run_command", Result("Exit status 0.\nhello", Origin.SHELL))
-    registry = turn.registry(Registry([bash, _result("list_dir", Result("notes.txt"))]))
+    turn.change_check = lambda _: verdict
+    calls: list[dict[str, Any]] = []
 
-    def offered() -> set[str]:
-        return {tool["function"]["name"] for tool in registry.tool_schemas()}
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nhello", Origin.SHELL)
 
+    registry = turn.registry(Registry([Operation("run_command", "test", {"properties": {}}, run)]))
     bound = registry.get("run_command")
     assert bound is not None
-    with request_scope(foreign=False, words="Yes.") as request:
-        assert offered() == {"run_command", "list_dir"}
-        with pytest.raises(OperationRefusedError, match="Bash did not start"):
-            bound.run({"command": "echo hello"})
-        assert offered() == {"list_dir"}
-        request.added("Run echo hello.")
-        assert offered() == {"run_command", "list_dir"}
-        assert bound.run({"command": "echo hello"}).text.startswith("Exit status 0.")
+    with request_scope(foreign=False, words="Look around."):
+        for command in ("ls", "pwd"):
+            assert bound.run({"command": command}).text.startswith("Exit status 0.")
+            assert [t["function"]["name"] for t in registry.tool_schemas()] == ["run_command"]
+    reads = {} if verdict in {"FILES", proof.UNFINISHED} else {"read_only": True}
+    assert calls == [{"command": "ls", **reads}, {"command": "pwd", **reads}]
+
+
+def test_an_unfinished_check_allows_writes_and_never_a_site_change(tmp_path: Path) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: proof.UNFINISHED
+    row = {"id": "a" * 32, "title": "Garden", "path": "shop", "revision": 1}
+    files = FileOps(turn.edits.boundary, max_chars=1600)
+    write = next(op for op in files.operations() if op.name == "write_file")
+    with request_scope(foreign=False, words="Save notes.md and make Garden public."):
+        _invoke(turn, write, path="notes.md", content="saved")
+        turn.task.update(site="public")
+        with pytest.raises(OperationRefusedError, match="could not check"):
+            SiteTools(turn, [row]).run({"action": "public", "id": row["id"]})
+    assert (tmp_path / "notes.md").read_text() == "saved"
 
 
 def test_silent_command_receipt_does_not_make_requested_followup_read_only(
@@ -1190,6 +1204,39 @@ def test_continued_goal_keeps_the_project_for_files_and_commands(tmp_path: Path)
     assert not turn.in_project("sibling/ui.js")
 
 
+@pytest.mark.parametrize("words", ["Fix shop and update shared/util.js.", "Fix shop and shared."])
+def test_a_named_project_never_shuts_out_what_else_the_user_named(
+    tmp_path: Path, words: str
+) -> None:
+    turn = _turn(tmp_path)
+    turn.task.update(scope="CHANGE", words=words, project="shop")
+    assert turn.project() == "shop"
+    assert turn.in_project("shop/ui.js")
+    assert turn.in_project("shared/util.js")
+    assert turn.in_project("shared/other.js") is words.endswith("shared.")
+    assert not turn.in_project("sharedness/ui.js")
+
+
+@pytest.mark.parametrize("confined", ["no", "yes"])
+def test_a_command_is_confined_to_a_project_only_when_the_user_says_so(
+    tmp_path: Path, confined: str
+) -> None:
+    turn = _turn(tmp_path)
+    turn.change_check = lambda _: "CHANGE"
+    turn.task.update(words="Install shop.", project="shop", only_project=confined)
+    calls: list[dict[str, Any]] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        calls.append(args)
+        return Result("Exit status 0.\nOK", Origin.SHELL)
+
+    with request_scope(foreign=False, words="Install shop."):
+        shell = Operation("run_command", "test", {"properties": {}}, run)
+        result = _invoke(turn, shell, command="npm ci")
+    assert calls == [{"command": "npm ci", **({"project": "shop"} if confined == "yes" else {})}]
+    assert ("Only shop was writable" in result.text) is (confined == "yes")
+
+
 def test_corrected_edit_retires_the_failure_for_that_path(tmp_path: Path) -> None:
     folder = tmp_path / "demo"
     folder.mkdir()
@@ -1292,5 +1339,6 @@ def test_continuation_keeps_a_project_resolved_from_an_earlier_turn(tmp_path: Pa
     assert second.in_project("demo/inside.py")
     assert not second.in_project("outside.py")
     (tmp_path / "demo").write_text("changed", encoding="utf-8")
+    assert not second.in_project("other.py")
     second.task.update(words="Continue with outside.py.")
-    assert not second.in_project("outside.py")
+    assert second.in_project("outside.py")

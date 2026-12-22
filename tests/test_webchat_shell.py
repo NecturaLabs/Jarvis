@@ -535,6 +535,9 @@ def test_project_commands_keep_the_rest_of_the_workspace_read_only(
     pos = argv.index(str(tmp_path))
     assert argv[pos - 1] == "--ro-bind"
     assert argv[argv.index(str(tmp_path / "demo")) - 2] == "--bind-fd"
+    # Package managers write caches under HOME, which the read-only workspace cannot be.
+    assert argv[argv.index("HOME") + 1] == "/tmp"  # ruff: ignore[hardcoded-temp-file]
+    assert argv[argv.index("GIT_CONFIG_GLOBAL") + 1] == str(tmp_path / ".gitconfig")
 
 
 def test_git_has_neutral_defaults_the_user_can_override_and_never_prompts(
