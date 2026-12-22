@@ -93,6 +93,8 @@ _GIT_BY_ARGUMENTS = _names("git_by_arguments")
 # Jarvis's own command: these only report. Every other one reads or changes what Jarvis keeps
 # for the owner, starts a request of the owner's own, or changes a setting.
 _JARVIS = _names("jarvis")
+_JARVIS_DOOR = _names("jarvis_door")  # the program behind it: `jarvis-ctl command <folder> …`
+_JARVIS_FILES = _names("jarvis_files")  # what Python can run in its place
 _JARVIS_REPORTS = _names("jarvis_reports")
 # Its commands (`jarvisctl --help` lists them; a test keeps this the same list).
 JARVIS_COMMANDS = _names("jarvis_commands")
@@ -109,11 +111,14 @@ _PYTHON_RUNNERS = _names("python_runners")
 _STARTS_COMMANDS = _names("starts_commands")
 _PYTHON_M = re.compile(r"^-[A-VYZa-z]*?m(.*)$")  # -m, -Im, -mmodule; in `-Wm` the m is a value
 _PYTHON_VALUE = re.compile(r"^-[A-VYZa-z]*[WX]$")  # -W, -IX: its value is the next word
+_LETTERS_WITH_VALUES = "CIMWXmr"  # of the interpreters' options
 # `hatch run test:pytest`: the environment, then the command
 _HATCH_ENV = re.compile(r"^[^\s/:]+:(?=.)")
 _CMD_LINE = " \t\n;|&"  # a word holding one is a whole command line, not one word
 # Options of the package runners with no value: the word after them is the command.
 _RUNNER_FLAGS = _names("runner_flags")
+_SOURCES = _names("sources")
+_SHELL_VALUED = _names("shell_valued")
 _FIND_RUNS = _names("find_runs")
 _FIND_WRITES = _names("find_writes")
 # Programs whose own arguments decide whether they are serious: an argument the shell expands
@@ -486,8 +491,8 @@ def _judged_words(words: list[_Word], *, guessed: bool) -> str:
     texts = [word.text for word in rest]
     if (why := _launched(name, rest)) is not None:
         return why
-    if name in _SHELLS:
-        return _shell(texts)
+    if name in _SHELLS or head.text in _SOURCES:  # a path has no name in `.`
+        return _shell(texts) if name in _SHELLS else _script(texts)
     if name == "eval":
         return _serious_line(" ".join(texts))
     return (
@@ -573,21 +578,46 @@ def _launched(name: str, rest: list[_Word]) -> str | None:
 
 
 def _python_module(rest: list[_Word]) -> str | None:
-    """Return why `python -m uv run …` (or another runner) starts is serious; None if not one."""
-    value = False
+    """Return why the module after `-m` is serious: a runner's command, or Jarvis's own.
+
+    None for any other module, and for one that stands after code or a script: those run, and the
+    module is only an argument of theirs.
+    """
+    value = ended = False
     for index, word in enumerate(rest):
         if value:  # of `-W` or `-X`, whatever it looks like
             value = False
         elif (found := _PYTHON_M.match(word.text)) and not word.expanded:
             attached, args = found.group(1), rest[index + 1 :]  # `-mmodule`, or `-m module`
             module = attached or (args.pop(0).text if args else "")
-            if module in _PYTHON_RUNNERS:
-                return _launched(module, args)
+            why = None
+            if module in _JARVIS:
+                why = _own([word.text for word in args])
+            elif module in _PYTHON_RUNNERS:
+                why = _launched(module, args)
+            if why is not None:
+                return why or (None if ended else "")
             if not attached:
                 return None  # the interpreter's own `-m`: what follows is the module's
         else:
             value = not word.expanded and _PYTHON_VALUE.match(word.text) is not None
+            ended |= not word.text.startswith("-") or word.text == "-" or _hands(word.text, "c")
     return None
+
+
+def _hands(word: str, letters: str) -> bool:
+    """Whether an interpreter's option hands it code, alone or joined to others (`-Pc`, `-we`).
+
+    A letter with a value of its own ends the reading: what follows it is that value.
+    """
+    if word.startswith("--"):
+        return False
+    for letter in word[1:] if word.startswith("-") else "":
+        if letter in letters:
+            return True
+        if not (letter.isascii() and letter.isalnum()) or letter in _LETTERS_WITH_VALUES:
+            return False
+    return False
 
 
 def _mise(rest: list[_Word]) -> str:
@@ -726,31 +756,42 @@ def _shell(texts: list[str]) -> str:
     if flag is not None:
         return _serious_line(texts[flag + 1]) if flag + 1 < len(texts) else _UNREADABLE
     skip = False
-    for word in texts:
+    for index, word in enumerate(texts):
         if skip:
             skip = False
-        elif word in {"-o", "+o", "-O", "+O"}:
+        elif word in _SHELL_VALUED:
             skip = True
         elif word == "-" or _SHELL_STDIN.match(word):
             break
         elif not word.startswith(("-", "+")):
-            return ""  # a script file, and its own arguments after it
+            return _script(texts[index:])
     return _WHY["shell_input"]
+
+
+def _script(texts: list[str]) -> str:
+    """Return why a script file and its arguments are serious: it is Jarvis's own command."""
+    return _own(texts[1:]) if texts and _name(texts[0]) in _JARVIS else ""
 
 
 def _code(name: str, texts: list[str]) -> str:
     """Return why an interpreter run is serious: it was handed code as text or from input."""
-    base = _interpreter(name)
     if name in _AWKS:
         program = next((word for word in texts if not word.startswith("-")), "")
-        if "-f" not in texts and ("system" in program or "|" in program):
-            return _WHY["awk"]
+        shells_out = "-f" not in texts and ("system" in program or "|" in program)
+        return _WHY["awk"] if shells_out else ""
+    flags = _CODE_FLAGS.get(_interpreter(name))
+    if flags is None:
         return ""
-    flags = _CODE_FLAGS.get(base)
-    if flags is None or _ASKS_ABOUT & set(texts):
-        return ""
-    if flags & set(texts):
+    own, reads_input = _own_options(texts)
+    letters = "".join(flag[1] for flag in flags if len(flag) == len("-c"))
+    if flags & set(texts) or any(_hands(word, letters) for word in own):
         return _WHY["code"]
+    return _WHY["code_input"] if reads_input and not _ASKS_ABOUT & set(texts) else ""
+
+
+def _own_options(texts: list[str]) -> tuple[list[str], bool]:
+    """Return an interpreter's options up to its script, and whether it reads input for one."""
+    own: list[str] = []
     skip = False
     for word in texts:
         if skip:
@@ -760,8 +801,10 @@ def _code(name: str, texts: list[str]) -> str:
         elif word == "-":
             break
         elif not word.startswith("-") or word == "-m":
-            return ""  # a script, a module or a subcommand
-    return _WHY["code_input"]
+            return own, False  # a script, a module or a subcommand
+        else:
+            own.append(word)
+    return own, True
 
 
 def _find(rest: list[_Word]) -> str:
@@ -791,8 +834,11 @@ def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
     head word under that name, wherever its file is, or a word after a program that starts it (`uv
     run jarvisctl`, `python .venv/bin/jarvisctl`). There, and where the head is only `guessed` to
     start a command, the word may be an argument (`src/jarvis` is a folder), so a file counts in a
-    `bin` folder, or when one of Jarvis's own commands follows it (`_runs_jarvis`).
+    `bin` folder, or when one of Jarvis's own commands follows it (`_runs_jarvis`). What a shell
+    or `python -m` runs is no guess (`_script`, `_python_module`).
     """
+    if _name(head) in _JARVIS_DOOR:
+        return _own(rest[2:]) if rest[:1] == ["command"] else ""
     if _interpreter(_name(head)) in _JARVIS_STARTERS:
         at = next((i for i, word in enumerate(rest) if _runs_jarvis(word, rest[i + 1 :])), None)
         if at is None:
@@ -800,6 +846,11 @@ def _jarvis(head: str, rest: list[str], *, guessed: bool = False) -> str:
         rest = rest[at + 1 :]
     elif _name(head) not in _JARVIS or (guessed and not _runs_jarvis(head, rest)):
         return ""
+    return _own(rest)
+
+
+def _own(rest: list[str]) -> str:
+    """Return why Jarvis's own command is serious with the words `rest` after it."""
     verb = next((word for word in rest if not word.startswith("-")), "")
     if any(_is_request_flag(word) for word in rest):
         return _WHY["request"]
@@ -818,9 +869,10 @@ def _runs_jarvis(word: str, after: list[str]) -> bool:
     Jarvis (`timeout 60 ruff check src/jarvis tests`).
     """
     path = PurePosixPath(word)
-    if path.name not in _JARVIS:
+    named = path.name in _JARVIS
+    if not named and not any(path.match(file) for file in _JARVIS_FILES):
         return False
-    if len(path.parts) == 1 or path.parent.name in {"bin", ""}:
+    if named and (len(path.parts) == 1 or path.parent.name in {"bin", ""}):
         return True
     verb = next((w for w in after if w != "--" and not _is_agent_flag(w)), "")
     return verb in JARVIS_COMMANDS or _is_request_flag(verb) or verb in _JARVIS_CLIENT_COMMANDS

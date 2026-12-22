@@ -73,6 +73,8 @@ struct Names {
     git_config_reads: Set,
     git_by_arguments: Set,
     jarvis: Set,
+    jarvis_door: Set,
+    jarvis_files: Vec<String>,
     jarvis_reports: Set,
     jarvis_commands: Set,
     jarvis_client_commands: Set,
@@ -81,6 +83,8 @@ struct Names {
     python_runners: Set,
     starts_commands: Set,
     runner_flags: Set,
+    sources: Set,
+    shell_valued: Set,
     valued_options: Set,
     find_runs: Set,
     find_writes: Set,
@@ -265,6 +269,9 @@ impl Judge {
             if self.tables.names.shells.contains(name) {
                 return self.shell(&texts);
             }
+            if self.tables.names.sources.contains(&head.text) {
+                return self.script(&texts);
+            }
             if name == "eval" {
                 return self.line(&texts.join(" "));
             }
@@ -356,12 +363,16 @@ impl Judge {
 
     /// `python -m uv run …`, or another runner. None when it is no such thing.
     fn python_module(&self, rest: &[Word]) -> Option<Option<Why>> {
+        let mut ended = false;
         let mut words = rest.iter().enumerate();
         while let Some((at, word)) = words.next() {
             let Some(found) = PYTHON_M.captures(&word.text).filter(|_| !word.expanded) else {
                 if !word.expanded && PYTHON_VALUE.is_match(&word.text) {
                     words.next();
                 }
+                let text = &*word.text;
+                ended |=
+                    !text.starts_with('-') || text == "-" || hands(text, |letter| letter == 'c');
                 continue;
             };
             let (attached, args) = (&found[1], &rest[at + 1..]);
@@ -372,8 +383,15 @@ impl Judge {
             } else {
                 ("", args)
             };
-            if self.tables.names.python_runners.contains(module) {
-                return self.launched(module, args);
+            let why = if self.tables.names.jarvis.contains(module) {
+                Some(self.own(&texts(args)))
+            } else if self.tables.names.python_runners.contains(module) {
+                self.launched(module, args)
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                return (why.is_some() || !ended).then_some(why);
             }
             if attached.is_empty() {
                 return None; // what follows is the module's own
@@ -517,17 +535,24 @@ impl Judge {
                 None => Some(&why.unreadable),
             };
         }
-        let mut words = texts.iter();
-        while let Some(word) = words.next() {
-            if matches!(*word, "-o" | "+o" | "-O" | "+O") {
+        let mut words = texts.iter().enumerate();
+        while let Some((at, word)) = words.next() {
+            if self.tables.names.shell_valued.contains(*word) {
                 words.next();
             } else if *word == "-" || SHELL_STDIN.is_match(word) {
                 break;
             } else if !word.starts_with(['-', '+']) {
-                return None; // a script, and its own arguments
+                return self.script(&texts[at..]);
             }
         }
         Some(&why.shell_input)
+    }
+
+    /// A script file and its own arguments: Jarvis's command may be one.
+    fn script(&self, texts: &[&str]) -> Option<Why> {
+        let (file, args) = texts.split_first()?;
+        let own = self.tables.names.jarvis.contains(last(file));
+        own.then(|| self.own(args)).flatten()
     }
 
     /// An interpreter that is handed code, as text or from input.
@@ -539,23 +564,23 @@ impl Judge {
             return (runs && !texts.contains(&"-f")).then_some(&*why.awk);
         }
         let flags = self.tables.code_flags.get(&interpreter(name))?;
-        if any(&names.asks_about, texts) {
-            return None;
-        }
         if any(flags, texts) {
             return Some(&why.code);
         }
+        let letter = |letter: char| flags.contains(&format!("-{letter}"));
         let mut words = texts.iter();
         while let Some(word) = words.next() {
             if names.valued_options.contains(*word) {
                 words.next();
             } else if *word == "-" {
                 break;
+            } else if hands(word, letter) {
+                return Some(&why.code);
             } else if !word.starts_with('-') || *word == "-m" {
                 return None; // a script, a module or a subcommand
             }
         }
-        Some(&why.code_input)
+        (!any(&names.asks_about, texts)).then_some(&*why.code_input)
     }
 
     /// Every command that `find` runs on what it finds.
@@ -710,8 +735,14 @@ impl Judge {
     /// Jarvis's own command for more than a report: it would act as the user, with no request behind
     /// it.
     fn jarvis(&self, head: &str, rest: &[&str], guessed: bool) -> Option<Why> {
-        let (names, why) = (&self.tables.names, &self.tables.why);
+        let names = &self.tables.names;
         let name = last(head);
+        if names.jarvis_door.contains(name) {
+            return match rest {
+                ["command", _, rest @ ..] => self.own(rest),
+                _ => None,
+            };
+        }
         let rest = if names.jarvis_starters.contains(&interpreter(name)) {
             let at = (0..rest.len()).find(|at| self.is_jarvis(rest[*at], &rest[at + 1..]))?;
             &rest[at + 1..]
@@ -720,6 +751,12 @@ impl Judge {
         } else {
             return None;
         };
+        self.own(rest)
+    }
+
+    /// The same with the words after it.
+    fn own(&self, rest: &[&str]) -> Option<Why> {
+        let (names, why) = (&self.tables.names, &self.tables.why);
         if rest.iter().any(|word| is_request(word)) {
             return Some(&why.request);
         }
@@ -732,11 +769,15 @@ impl Judge {
     /// of that name outside a `bin` folder is one only when a command of Jarvis's follows.
     fn is_jarvis(&self, word: &str, after: &[&str]) -> bool {
         let names = &self.tables.names;
-        if !names.jarvis.contains(last(word)) {
+        let named = names.jarvis.contains(last(word));
+        let parts = parts(word);
+        let mut files = names.jarvis_files.iter();
+        let ends = |file: &String| parts.ends_with(&file.split('/').collect::<Vec<_>>());
+        if !named && !files.any(ends) {
             return false;
         }
-        let folder = parts(word).iter().rev().nth(1).copied().unwrap_or("/");
-        if folder == "bin" || folder.starts_with('/') {
+        let folder = parts.iter().rev().nth(1).copied().unwrap_or("/");
+        if named && (folder == "bin" || folder.starts_with('/')) {
             return true;
         }
         let verb = after.iter().find(|word| **word != "--" && !is_agent(word));
@@ -746,6 +787,19 @@ impl Judge {
                 || is_request(verb)
         })
     }
+}
+
+/// Whether an interpreter's option hands it code, alone or joined to others (`-Pc`, `-we`). A letter
+/// with a value of its own ends the reading: what follows it is that value.
+fn hands(word: &str, is_code: impl Fn(char) -> bool) -> bool {
+    let Some(letters) = word.strip_prefix('-').filter(|rest| !rest.starts_with('-')) else {
+        return false;
+    };
+    let plain = |letter: &char| letter.is_ascii_alphanumeric() && !"CIMWXmr".contains(*letter);
+    letters
+        .chars()
+        .find(|letter| is_code(*letter) || !plain(letter))
+        .is_some_and(is_code)
 }
 
 /// Takes off what `hatch run` has before its command: `+py=3.14` and `test:`.

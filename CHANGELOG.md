@@ -1310,6 +1310,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `-m` no longer hides it, as in `python -Wm -m uv run sudo reboot`. A few lines are no longer taken as serious, because
   they start nothing of the kind: `python -mfoomuv run sudo reboot`, `python -W -m uv run sudo reboot`, and lines whose
   digits are not ASCII, such as `٣>x reboot` and `python٣ -c x`.
+- Jarvis also takes its own command as serious when a shell or Python's `-m` starts it, as in
+  `sh .venv/bin/jarvisctl forget` and `python -m jarvis_host.cli forget`, and code that joined options hide, as in
+  `python -Pc '…'` and `perl -we '…'`. `python -c '…' -m uv run ls` is serious for its code.
 - A search also refuses some regular expressions that could take forever when a space or a comment hides the repeat, as in
   `(a+)(?#again)+`, or when the repeat is written `{,}`. What only stands in a comment no longer gets one refused.
 - Jarvis says what is wrong when you change a file by a path through another file or an endless link, and lists a folder

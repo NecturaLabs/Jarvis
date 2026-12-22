@@ -41,7 +41,9 @@
     "git_by_arguments": [
       "branch", "checkout", "clean", "clone", "config", "init", "push", "reset", "restore", "stash", "switch"
     ],
-    "jarvis": ["jarvis", "jarvisctl"],
+    "jarvis": ["jarvis", "jarvis_host.cli", "jarvisctl"],
+    "jarvis_door": ["jarvis-ctl"],
+    "jarvis_files": ["jarvis_host/cli", "jarvis_host/cli/__main__.py"],
     "jarvis_reports": ["doctor", "help", "status"],
     "jarvis_commands": [
       "acp", "archive", "doctor", "forget", "help", "hush", "language", "logs", "memory", "migrate-paths",
@@ -66,12 +68,14 @@
       "--preview", "--quiet", "--refresh", "--reinstall", "--script", "--silent", "--upgrade", "--verbose",
       "--yes", "-U", "-m", "-q", "-s", "-v", "-y"
     ],
+    "sources": [".", "source"],
+    "shell_valued": ["+O", "+o", "--init-file", "--rcfile", "-O", "-o"],
     "valued_options": ["--import", "--loader", "--require", "-I", "-W", "-X", "-r"],
     "find_runs": ["-exec", "-execdir", "-ok", "-okdir"],
     "find_writes": ["-fls", "-fprint", "-fprint0", "-fprintf"],
     "by_arguments": [
-      ".", "chmod", "chown", "eval", "find", "fuser", "gh", "hyprctl", "jarvis", "jarvisctl", "loginctl",
-      "rm", "source", "systemctl", "uwsm"
+      ".", "chmod", "chown", "eval", "find", "fuser", "gh", "hyprctl", "jarvis", "jarvis-ctl",
+      "jarvis_host.cli", "jarvisctl", "loginctl", "rm", "source", "systemctl", "uwsm"
     ]
   },
   "code_flags": {
