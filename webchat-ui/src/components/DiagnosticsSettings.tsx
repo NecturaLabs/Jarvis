@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, CircleHelp, CircleX, TriangleAlert } from "lucide-react";
+import { Check, CircleHelp, CircleX, TriangleAlert } from "@/lib/icons";
 import { SettingsRowsSkeleton } from "@/components/ui/skeleton";
 import { NBSP, formatGiB } from "@/lib/api";
 import { cn } from "@/lib/utils";

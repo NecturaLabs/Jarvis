@@ -1,7 +1,11 @@
 """Typed access to JSON from outside (Spotify, the model server), and text JSON can carry."""
 
+import json
 import re
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 _LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
@@ -41,3 +45,25 @@ def unbroken_json(value: object) -> object:
     if isinstance(value, list | tuple):
         return [unbroken_json(item) for item in cast("list[object]", value)]
     return value
+
+
+def read_json(line: bytes) -> object:
+    """Return the JSON in `line`, with every string in it `unbroken`.
+
+    Raises:
+        ValueError: it is no JSON, or nested deeper than anything sent here.
+    """
+    try:
+        message: object = json.loads(line)
+        # Only an escape can name half a character: UTF-8 has none.
+        return unbroken_json(message) if b"\\u" in line else message
+    except RecursionError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def json_line(message: Mapping[str, object]) -> bytes:
+    """Return `message` as a line of JSON in UTF-8, `unbroken` where it has to be."""
+    try:
+        return json.dumps(message, ensure_ascii=False).encode() + b"\n"
+    except UnicodeEncodeError:
+        return json.dumps(unbroken_json(message), ensure_ascii=False).encode() + b"\n"

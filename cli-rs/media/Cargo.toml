@@ -8,10 +8,10 @@ publish = false
 
 [dependencies]
 jarvis-contracts = { path = "../contracts" }
-base64 = "=0.22.1"
+base64 = "=0.23.1"
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "jpeg", "png"] }
 serde_json = "=1.0.157"
-sha2 = "=0.10.9"
+sha2 = "=0.11.3"
 tempfile = "=3.27.0"
 
 [target.'cfg(unix)'.dependencies]

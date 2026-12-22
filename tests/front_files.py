@@ -1,0 +1,268 @@
+"""Workspaces with the same made-up files on two servers, for tests that compare them."""
+
+import base64
+import hashlib
+import io
+import os
+import re
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+from front_sides import Side, Step, alike
+
+from jarvis_host.webchat.workspaces import WorkspaceError
+
+if TYPE_CHECKING:
+    from jarvis_host.webchat.sandbox import Sandbox
+
+
+STAMP = 1_766_000_001
+
+HANDED_ON = "handed on: "
+
+
+@dataclass
+class Workspaces:
+    """Folders that stand in for the mounted disks of the accounts."""
+
+    root: Path
+    mounted: bool = True
+    asked: list[str] = field(default_factory=list[str])
+
+    def mount(self, profile: str) -> Path:
+        self.asked.append(profile)
+        if not self.mounted:
+            raise WorkspaceError
+        folder = self.root / profile
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    @staticmethod
+    def used(_profile: str) -> int:
+        return 4096
+
+
+@dataclass
+class Box:
+    """A sandbox, as far as the files need one."""
+
+    workspaces: Workspaces
+
+
+def lend(side: Side, folder: Path) -> Workspaces:
+    """Give a server workspaces in `folder`."""
+    workspaces = Workspaces(folder)
+    side.site.chat.sandbox = cast("Sandbox", Box(workspaces))
+    return workspaces
+
+
+def files_of(side: Side, who: str = "tester") -> Path:
+    """Return the workspace of an account."""
+    assert side.site.chat.sandbox is not None
+    return side.site.chat.sandbox.workspaces.mount(side.kept[f"{who} profile"])
+
+
+WIDE = "Grüße, 世界\n".encode("utf-16")
+
+FILES: dict[str, bytes] = {
+    "notes.txt": b"hello\r\nworld\n",
+    "empty": b"",
+    "Sub/app.py": "print('é')\n".encode(),
+    "Sub/deeper/data.json": b"{}\n" * 1000,
+    "Sub/deeper/also.txt": b"x",
+    "bin.dat": bytes(range(256)) * 8,
+    "late-null.txt": b"a" * 9000 + b"\0",
+    "wide.txt": WIDE,
+    "wide-big.txt": b"\xfe\xff" + "é".encode("utf-16-be") * 3,
+    "wide-odd.txt": WIDE + b"x",
+    "wide-cut.txt": b"\xff\xfe" + "𝄞".encode("utf-16-le") * 40_000,
+    "wide-32.txt": "x".encode("utf-32"),
+    "marked.txt": b"\xef\xbb\xbfmarked",
+    "latin.txt": b"caf\xe9 \xff\xe2\x82",
+    "full.txt": b"x" * 131_072,
+    "long.txt": b"a" + "é".encode() * 70_000,
+    "Ünï cödé 世界.md": "é".encode(),
+    "e\u0301.md": b"decomposed",
+    ".hidden/.env": b"A=1",
+    "a:b.txt": b"colon",
+    "a\\b.txt": b"backslash",
+    "%41 b+c&d#e.txt": b"marks",
+    "lost+found/found.txt": b"found",
+    "artifacts/kept.html": b"<p>",
+    "deep/" + "d/" * 24 + "end.txt": b"deep",
+    "script.sh": b"#!/bin/sh\n",
+    "kept.txt": b"read only",
+    "old.txt": b"old",
+    "new-year.txt": b"later",
+    "drop/a.txt": b"a",
+    "drop/b/c.txt": b"c",
+    "gone.txt": b"gone",
+    "gone too.txt": b"gone",
+    "move.txt": b"move",
+    "taken.txt": b"taken",
+    "twice.txt": b"two names",
+    "edit.txt": b"before\n",
+    "swap.txt": b"before\n",
+} | {f"many/{number:03}.txt": b"" for number in range(205)}
+
+
+def seed(folder: Path) -> None:
+    """Fill a workspace with every kind of file, with links, a pipe and a name that is no text."""
+    for name, content in FILES.items():
+        file = folder / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+        os.utime(file, (STAMP, STAMP))
+    (folder / "script.sh").chmod(0o755)
+    (folder / "kept.txt").chmod(0o444)
+    (folder / "edit.txt").chmod(0o640)
+    os.utime(folder / "old.txt", (5, 5))
+    os.utime(folder / "new-year.txt", (6_000_000_000, 6_000_000_000))
+    (folder / "second name.txt").hardlink_to(folder / "twice.txt")
+    outside = folder.parent / "outside"
+    outside.mkdir(exist_ok=True)
+    (outside / "secret.txt").write_text("top secret")
+    (folder / "link").symlink_to(outside / "secret.txt")
+    (folder / "links").symlink_to(outside)
+    (folder / "Sub" / "inner").symlink_to("app.py")
+    os.mkfifo(folder / "pipe")
+    odd = folder / "odd"
+    odd.mkdir()
+    (odd / "plain.txt").write_text("plain")
+    (Path(os.fsdecode(os.fsencode(odd) + b"/\xff.txt"))).write_bytes(b"odd")
+    for path, _, _ in os.walk(folder, topdown=False):
+        os.utime(path, (STAMP, STAMP))
+
+
+def below(folder: Path) -> dict[str, str]:
+    """Return everything in a folder: what it is, who may read it, and what it holds."""
+    found: dict[str, str] = {}
+    for path in sorted(folder.rglob("*")):
+        info = path.lstat()
+        if path.is_symlink():
+            holds = "a link"
+        elif path.is_file():
+            holds = hashlib.sha256(path.read_bytes()).hexdigest()
+        else:
+            holds = ""
+        found[os.fsencode(path.relative_to(folder)).decode("latin-1")] = (
+            f"{info.st_mode:o} {info.st_nlink} {holds}"
+        )
+    return found
+
+
+def reply(side: Side, request: str) -> tuple[str, bytes]:
+    """Send a request, and return the head and the body of the reply, its chunks put together."""
+    head, _, body = side.send(request).partition(b"\r\n\r\n")
+    if b"\r\nTransfer-Encoding: chunked" in head:
+        whole, left = b"", body
+        while True:
+            size, _, left = left.partition(b"\r\n")
+            if not (length := int(size, 16)):
+                assert left == b"\r\n"
+                break
+            whole += left[:length]
+            assert left[length : length + 2] == b"\r\n"
+            left = left[length + 2 :]
+        body = whole
+    elif found := re.search(rb"\r\nContent-Length: (\d+)", head):
+        assert len(body) == int(found[1])
+    return head.decode("latin-1"), body
+
+
+def unzipped(body: bytes) -> str:
+    """Return what an archive holds, without the bytes that a compressor may choose."""
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        assert archive.testzip() is None
+        return repr(
+            [
+                (
+                    one.filename,
+                    one.date_time,
+                    one.external_attr,
+                    one.compress_type,
+                    one.file_size,
+                    hashlib.sha256(archive.read(one)).hexdigest(),
+                )
+                for one in archive.infolist()
+            ]
+        )
+
+
+def words(side: Side, step: Step) -> str:
+    """Return the reply to a step, without what differs between two runs."""
+    head, body = reply(side, step(side))
+    if "\r\nContent-Type: application/zip" in head:
+        said = unzipped(body)
+    elif "\r\nContent-Type: application/json" in head:
+        said = re.sub(r'"revision": "[0-9a-f]{64}"', "REVISION", body.decode())
+    else:
+        said = body.decode("latin-1")
+    head = re.sub(r"\r\nContent-Length: \d+", "", head)  # a time may have a digit less
+    return alike(f"{head}\r\n\r\n{said}")
+
+
+def alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on: bool) -> str:
+    """Take a step on both servers, check that they answer alike and who answered, and return it."""
+    before = len(sides[1].handed_on)
+    python, rust = (words(side, step) for side in sides)
+    assert rust == python, name
+    assert python.startswith("HTTP/1.1 "), name
+    assert (len(sides[1].handed_on) > before) == handed_on, name
+    return python
+
+
+def in_base64(words: bytes) -> str:
+    """Return bytes as Base64 text."""
+    return base64.b64encode(words).decode()
+
+
+FOLDERS = (
+    "",
+    "Sub",
+    "Sub/deeper",
+    "Sub/",
+    "/Sub",
+    "Sub//deeper",
+    "Sub/../Sub",
+    ".",
+    "..",
+    "./Sub",
+    ".hidden",
+    "many",
+    "links",
+    "link",
+    "notes.txt",
+    "pipe",
+    "nothing",
+    "lost%2Bfound",
+    "artifacts",
+    "deep/" + "d/" * 23 + "d",
+    "a%5Cb",
+    "Sub%00",
+    "%FF",
+    "Sub&path=Sub",
+    "Sub&a&b&c=1&d=1&e=1",
+    "x" * 300,
+    "x/" * 40 + "x",
+)
+
+READ = [name for name in FILES if not name.startswith("many/")]
+
+READ += ["link", "links/secret.txt", "Sub/inner", "pipe", "Sub", "", "nothing", "../outside"]
+
+READ += ["second name.txt", "../outside/secret.txt", "Sub/../notes.txt", "/etc/passwd"]
+
+CROSS, SAME = ("Sec-Fetch-Site: cross-site\r\n", "Sec-Fetch-Site: same-origin\r\n")
+
+NAVIGATE = "Sec-Fetch-Mode: navigate\r\n"
+
+
+def quoted(name: str) -> str:
+    """Return a name for a query, each byte of it escaped."""
+    return "".join(f"%{byte:02X}" for byte in name.encode())
+
+
+OLD = "0" * 64

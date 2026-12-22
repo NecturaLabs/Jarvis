@@ -33,12 +33,16 @@ Holds Jarvis Web's address in front of the Python server
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
+| `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
+| `api/known.rs` | JSON of which only known fields are read |
+| `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
+| `api/gateway/calls.rs`, `messages.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
 | `told.rs` | What the log says of each request and sign-in, as the Python server says it |
-| `words.rs`, `query.rs`, `pyjson.rs` | Text and queries read and JSON written exactly as Python does |
+| `words.rs`, `query.rs` | Text and queries read exactly as Python does |
 
 `link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
 Raise `PROTOCOL` in both when a message changes. The Python server refuses a program with another number
@@ -71,31 +75,50 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-spotify/src/api.rs`, `net.rs` | Requests to Spotify: what is sent again and what never is, limits, the library |
 | `tools-spotify/src/tokens.rs` | The saved login, renewed under the lock Python takes too |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
+| `tools-desktop/src/lib.rs` | `call`, one call about the desktop and its answer |
+| `tools-desktop/src/hyprland.rs`, `windows.rs` | Hyprland's socket, and the list of open windows |
+| `tools-desktop/src/entries.rs`, `steam.rs`, `game.rs` | Installed programs, Steam's games, and which window may be a game's |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
 | `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
 | `tools-media/src/download.rs` | One download into the user's folder |
 | `tools-media/src/watch.rs`, `video.rs` | One video watched: its sound, frames and facts, and what FFprobe and FFmpeg are asked |
+| `tools-pc/src/lib.rs` | `call`, one tool call and its answer |
+| `tools-pc/src/apart.rs` | `jarvis-tools match`: the process that a search with a regular expression starts, and ends in time |
+| `tools-pc/src/boundary.rs`, `names.rs`, `path.rs` | Which paths are open, shell-style patterns, and where a path leads |
+| `tools-pc/src/serious.rs`, `words.rs` | Why a shell command is serious, and how a shell splits it |
+| `tools-pc/src/files.rs`, `search.rs`, `write.rs` | Listing, reading, searching and writing files |
+| `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
+| `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
+| `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
 raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
-`web.json`, `spotify.json`, `media.json` and `files.json`. The `tools-` libraries and `system` know nothing of the
-socket, so the engine can use them.
+`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json` and `desktop.json`. The `tools-` libraries and
+`system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
 `cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
 
 ## `ctl`: `jarvisctl`
 
-Will be the command `jarvisctl`. So far it only reads settings: `jarvisctl settings check` takes the text of a
-`config.toml` on its standard input and prints every setting as JSON, or why the file is refused and which keys are wrong. The long-running
-Python programs compare that with their own reading when they start
-([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
+The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that way yet.
+
+- `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
+  the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the
+  journal and the log files, and `status` while the voice service runs. For every other line, for a log line or setting that Python may read otherwise, and
+  when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+- `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
+  why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
+  ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).
 
 | File | Holds |
 |---|---|
+| `ctl/src/door.rs` | Which commands it answers, and the way to Python |
+| `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
+| `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` of a running service |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
@@ -105,6 +128,28 @@ Python programs compare that with their own reading when they start
 
 Raise `PROTOCOL` in `ctl/src/main.rs` and `settingscheck.py` when the answer changes its form. A new setting goes
 into the contract, the Python model, `docs/configuration.md` and `config.example.toml`; `tests/test_settings_definition.py` says what is missing.
+
+## `services`: the units, and what starts and stops them
+
+A library for `jarvisctl`, which does not use it yet: Python's `services.py` still writes these files. Both write from
+`contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
+`lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
+of `systemctl`.
+
+| File | Holds |
+|---|---|
+| `services/src/units.rs` | The systemd user units, how a value is written into one, and why they are as they are |
+| `services/src/profile.rs` | The profile the model server starts with: its run config with Jarvis's limits |
+| `services/src/runconfig.rs` | Strata's run config of a model, and the model's name |
+| `services/src/engine.rs` | What is installed of Strata: paths moved to the version in use, the picture reader |
+| `services/src/strata.rs`, `place.rs` | `[strata]` in both modes, and where Jarvis's files are |
+| `services/src/lifecycle.rs` | `start`, `stop` and `restart` |
+| `services/src/loading.rs` | The line on a terminal while the model loads |
+| `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
+| `services/src/memory.rs`, `mode.rs` | Whether the model fits in the free memory; the mode and the locks it shares with Python |
+| `services/src/files.rs` | Files written whole, and private ones |
+| `services/src/python.rs` | Numbers and errors as Python writes them |
+| `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |
 
 ## `engine`: `jarvis-engine`
 
@@ -127,11 +172,13 @@ uv run pytest -p rust_web_plugin tests/test_web.py tests/test_web_ops.py tests/t
 uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
 uv run pytest tests/test_spotify_program.py
 uv run pytest -p rust_media_plugin tests/test_media_download.py tests/test_media_watch.py
+uv run pytest -p rust_pc_plugin tests/test_pc_files.py tests/test_workspace.py
+uv run pytest tests/test_rustfiles_program.py
 ~~~
 
-The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify and
-the media tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
-moments. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
+The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
+the media tools and the file tools with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.
 `contracts/cases/sources.json` holds the digest to one rule in both. The `Host programs` workflow

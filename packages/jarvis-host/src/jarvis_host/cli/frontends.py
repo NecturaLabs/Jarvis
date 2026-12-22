@@ -258,6 +258,15 @@ class _CodingSession:
         return self._agent.handle(text, hooks, pictures=pictures)
 
 
+def acp_session(
+    cfg: config.Config, session_id: str, coding: _CodingFirst | None
+) -> acp.AgentSession:
+    """Return a conversation of an editor: in Normal, or in Coding once `coding` made it ready."""
+    if coding is None:
+        return _NormalSession(cfg, session_id)
+    return _CodingSession(cfg, session_id, coding)
+
+
 def cmd_acp(args: argparse.Namespace) -> int:
     """Speak the Agent Client Protocol on standard input and output, directly on local Strata."""
     cfg = load_config()
@@ -270,9 +279,8 @@ def cmd_acp(args: argparse.Namespace) -> int:
 
     def make(session_id: str, model: str = "") -> acp.AgentSession:
         try:
-            if (model or default) == "coding" and coding:
-                return _CodingSession(cfg, session_id, first)
-            return _NormalSession(cfg, session_id)
+            in_coding = (model or default) == "coding" and coding
+            return acp_session(cfg, session_id, first if in_coding else None)
         except SetupError as exc:
             raise acp.StartError(str(exc)) from exc
 

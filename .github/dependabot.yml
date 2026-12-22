@@ -9,6 +9,10 @@ updates:
     # pulled first. Security updates are not delayed.
     cooldown:
       default-days: 7
+    ignore:
+      # Our own packages. PyPI has another project named jarvis, and Dependabot takes it for a newer one.
+      - dependency-name: jarvis
+      - dependency-name: jarvis-host
     open-pull-requests-limit: 5
     groups:
       python-minor-and-patch:
@@ -33,6 +37,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # num-rational 0.4.2, its newest, turns fractions into floats and back only for num-bigint 0.4.
+      - dependency-name: num-bigint
+        versions: [">=0.5"]
     open-pull-requests-limit: 5
     groups:
       cargo-minor-and-patch:

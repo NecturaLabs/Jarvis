@@ -1,0 +1,78 @@
+# ADR: Refuse the web for two uses, judged by the model before a request leaves the server
+
+**Status:** proposed
+**Date:** 2026-12-22
+
+## Context and problem statement
+
+People the owner invites use Jarvis's web access over the owner's own connection. Nothing keeps them from using
+it for what is plainly criminal. The model often declines, but a prompt is no boundary, and a control vector may be
+loaded that lowers how often it does.
+
+The owner decided on 2026-12-22 what is refused: **sexual content involving minors**, and **planning violence or
+terrorism**. Nothing else for now. It holds for everyone but the owner. A refusal is all that happens: nothing is
+listed, counted or paused. An unclear request is allowed.
+
+A list of words does not do this. It is easy to get around, it hits the innocent (`kill` is a command), and
+Jarvis has no such lists.
+
+## Considered options
+
+1. The model that is loaded anyway judges each request in one short call of its own.
+2. A second, small model made for this.
+3. Rules in the prompt, or the model's own judgment while it answers.
+4. A list of words or sites.
+
+## Decision outcome
+
+Chosen option: 1. The model knows many languages and can read the user's words beside the request. That matters because a harmless search
+can have a purpose that only the user's words show. It needs no further memory.
+
+Option 2 stays open if the measured time or the mistakes ask for it. As of 2026-12-22,
+[Shieldstral](https://mistral.ai/news/shieldstral/) (3B, Apache 2.0) and
+[PolicyLM-1.7B](https://www.musubilabs.ai/blog/introducing-policylm-1-7b) (Apache 2.0) take a policy in plain words.
+Shieldstral's makers name a 16 GB GPU and say that they still work on its languages. Of PolicyLM, reports say that it is best in English and does not read the
+conversation. [Qwen3Guard](https://huggingface.co/Qwen/Qwen3Guard-Gen-0.6B) (Apache 2.0, 119 languages) has fixed categories and
+none for minors. None was tried here.
+
+**A filter is one file** in `contracts/filters/`: its name, what it refuses, what stays allowed, the sentence said on a
+refusal, whether it is on at first, whether it has a switch, and its cases. Adding one is adding a file. A test holds
+every file of the folder to its form.
+
+**One question for all filters that are on.** `host-rs/filter` writes it and reads the answer. The model gets what the
+request does, what would leave, and the user's newest words, as JSON that the question calls data. It must answer
+with one call that holds `allow` or a filter's name. So another filter costs only the reading of its two sentences.
+The library asks no model itself and knows no filter, tool or road by name.
+
+**Nothing leaves without the verdict `allow`.** Without an answer, with one of another form, or without the program,
+the request is not made. The tool then says that it could not be checked and can be tried again.
+
+**Text cannot switch it off.** What a page says is not in the question. What the user claims about permission is in it,
+as data.
+
+**A switch, but not for every filter.** The owner can switch the filter about violence off. The one about minors has no switch,
+and the library ignores a request to leave it out. If it refuses wrongly, its text and cases are corrected.
+
+**Every road to the web counts:** searches, pictures, pages, Reddit, downloads, videos and commands in Jarvis Web, and what the terminal client asks the server
+for, also for the callers of `jarvis --pc-audio` on any account. The server asks before the request leaves,
+because the client and the sandbox are in the user's hands. Weather and time go to fixed services with a place,
+and a preview of a site reaches only that site, so they are not checked.
+
+## Consequences
+
+- **Good:** the words decide nothing by themselves, and the two purposes are refused in any language the model knows.
+- **Good:** a filter can be added, changed or switched off without touching a tool.
+- **Bad:** each check is a model call. Its time and its mistakes on the cases are not measured yet (`tools/filter_bench.py`).
+- **Bad:** the model can be wrong in both directions, and somebody who hides the purpose well gets through.
+- **Bad:** over HTTPS the server sees which site a command contacts, not what it asks for there. For a script, the filter
+  has the command, the site and the user's words.
+- **Bad:** a dangerous subject without a sign of its purpose is allowed, because weapons are not one of the two uses.
+
+So far this is the library and its files. No road asks it yet.
+
+## Related
+
+- [ADR 0067](0067-the-workspace-is-the-limit.md): what a request in Jarvis Web may reach
+- [ADR 0068](0068-one-contract-folder.md): why the filters are files in `contracts/`
+- [ADR 0072](0072-the-web-tools-move-to-rust.md): `jarvis-tools`, through which Python asks
+- `host-rs/filter/`, `contracts/filters/`, `tools/filter_bench.py`

@@ -46,6 +46,10 @@ uv run tools/router_bench.py --base-url http://127.0.0.1:PORT/v1 \
 uv run python tools/eval_gate.py DIR
 ```
 
+With `--engine host-rs/target/release/jarvis-engine` the Rust engine works the requests out (`engine = "rust"` under
+`[agent]`). Compare such a run with one of Python on the same model and day, in a folder of its own: the gate reads
+either, and its baseline is Python's until the default changes. Cases heard in PC audio run on Python in both.
+
 ## Reading it
 
 - `eval_gate.py` exits 0 (no regression), 1 (regressed) or 2 (nothing fair to compare: no baseline or a

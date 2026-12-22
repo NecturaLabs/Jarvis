@@ -1,0 +1,197 @@
+{
+  "blocks": {
+    "silent": [
+      "Environment=PIPEWIRE_REMOTE=/nonexistent",
+      "Environment=PULSE_SERVER=unix:/nonexistent"
+    ],
+    "session": [
+      "PartOf=graphical-session.target",
+      "After=graphical-session.target"
+    ],
+    "start_limit": [
+      "StartLimitIntervalSec=15min",
+      "StartLimitBurst=5"
+    ],
+    "keep_in_ram": [
+      "LimitMEMLOCK=infinity",
+      "MemorySwapMax=0"
+    ],
+    "pinned": [
+      "LimitMEMLOCK=infinity"
+    ],
+    "hardening": [
+      "NoNewPrivileges=yes",
+      "LockPersonality=yes",
+      "RestrictSUIDSGID=yes"
+    ],
+    "private": [
+      "UMask=0077"
+    ],
+    "native": [
+      "SystemCallArchitectures=native"
+    ]
+  },
+  "units": {
+    "jarvis-strata.service": [
+      "[Unit]",
+      "Description=Strata model server for Jarvis",
+      "{session}",
+      "{start_limit}",
+      "{condition}",
+      "",
+      "[Service]",
+      "Type=exec",
+      "{folders}",
+      "{silent}",
+      "EnvironmentFile={key_file}",
+      "ExecCondition=/bin/sh -c {only_if_short} sh {python} -I -m jarvis_host.ramguard --config {config} --profile {profile}",
+      "ExecStartPre=-/bin/rm -f -- {ready}",
+      "ExecStart={strata} serve --profile {profile} \\",
+      "  --ready-file {ready}",
+      "Restart=on-failure",
+      "RestartSec=5",
+      "RestartSteps=5",
+      "RestartMaxDelaySec=120",
+      "MemoryHigh={memory_high}",
+      "MemoryMax={memory_max}",
+      "{keep_in_ram}",
+      "CPUWeight=50",
+      "Slice=background.slice",
+      "TimeoutStopSec=45",
+      "{hardening}",
+      "{private}",
+      "",
+      "[Install]",
+      "WantedBy={target}"
+    ],
+    "jarvis.service": [
+      "[Unit]",
+      "Description=Jarvis voice agent",
+      "PartOf=graphical-session.target",
+      "After=graphical-session.target pipewire.service wireplumber.service{after_server}",
+      "{wants_server}",
+      "{start_limit}",
+      "",
+      "[Service]",
+      "Type=exec",
+      "{folders}",
+      "ExecStart={jarvisctl} run",
+      "Restart=on-failure",
+      "RestartPreventExitStatus=2",
+      "RestartSec=5",
+      "RestartSteps=5",
+      "RestartMaxDelaySec=120",
+      "MemoryMax={memory_gib}G",
+      "{pinned}",
+      "CPUWeight=50",
+      "TimeoutStopSec=15",
+      "{hardening}",
+      "{native}",
+      "",
+      "[Install]",
+      "WantedBy=graphical-session.target"
+    ],
+    "jarvis-speech.service": [
+      "[Unit]",
+      "Description=Jarvis speech models",
+      "Before=jarvis.service jarvis-webchat.service",
+      "StopWhenUnneeded=yes",
+      "StartLimitIntervalSec=0",
+      "",
+      "[Service]",
+      "Type=exec",
+      "{folders}",
+      "{silent}",
+      "ExecStart={jarvisctl} speech",
+      "Restart=on-failure",
+      "RestartPreventExitStatus=2",
+      "RestartSec=1",
+      "RestartSteps=5",
+      "RestartMaxDelaySec=30",
+      "MemoryMax=8G",
+      "CPUWeight=50",
+      "TimeoutStopSec=15",
+      "{hardening}",
+      "{private}",
+      "{native}",
+      "",
+      "[Install]",
+      "WantedBy=jarvis.service jarvis-webchat.service"
+    ]
+  },
+  "memory_check": {
+    "exit": 75,
+    "only_if_short": "\"$@\"; [ $? -eq 75 ] && exit 75; exit 0"
+  },
+  "voice_memory_gib": 4,
+  "memory_max_percent": 110,
+  "profile": {
+    "reader": "strata-vision",
+    "gpu_reader": "strata-vision-hip",
+    "most_reader_threads": 16,
+    "picture_tokens": 4096,
+    "title_characters": 26,
+    "launch_keys": ["args_written", "args_derived", "engine_ready_s", "vision"],
+    "projection_flags": [
+      "--control-vector",
+      "--control-vector-scaled",
+      "--control-vector-layer-range",
+      "--cvec-mode",
+      "--cvec-dir"
+    ],
+    "sizes": {
+      "--vram-reserve-mib": "vram_reserve_mib",
+      "--kv-resident": "kv_resident",
+      "--conversation-cache-mib": "conversation_cache_mib",
+      "--conversation-cache-slots": "conversation_cache_slots",
+      "--conversation-cache-min-tokens": "conversation_cache_min_tokens"
+    }
+  },
+  "loading": {
+    "counted": "copied cache complement through layer (\\d+)/(\\d+)",
+    "counted_step": "Copying experts, layer {layer} of {layers}",
+    "steps": [
+      ["starting the engine", "Starting the engine"],
+      ["loading the experts", "Reading the model into memory"],
+      ["filling the gpu's expert cache", "Filling the graphics card's cache"],
+      ["allocating", "Setting memory aside"],
+      ["almost ready", "Almost ready"],
+      ["session is up", "Ready"]
+    ],
+    "unnamed_step": "Loading the model"
+  },
+  "said": {
+    "control": "{what} holds a control character and cannot be written into a systemd unit",
+    "backslash": "{what} ends in a backslash and cannot be written into a systemd unit",
+    "not_absolute": "{what} must be an absolute path, not {value}",
+    "not_a_size": "memory_max must be a number with an optional K, M, G or T, not {value}",
+    "no_unit": "the remote client has no Strata unit",
+    "on_the_backend": "the Strata run config is on the backend",
+    "no_run_config": "strata.run_config is not set: run `strata launch` for the model, then `jarvisctl setup --run-config <its strata-<model>.json>`",
+    "unread": "cannot read the Strata run config {path}: {why}",
+    "not_a_run_config": "{path} is not a Strata run config (no Strata engine and arguments in it)",
+    "relative_model": "{path} names its model by a relative path ({model}); run `strata launch` for the model again, so the run config names it by its full path",
+    "own_address": "{path} sets its own {flag}; Jarvis serves on 127.0.0.1 at strata.port",
+    "missing_files": "the Strata run config {path} names files that are missing: {files}; mount the model's drive, or run `strata launch` for the model again, then `jarvisctl setup`",
+    "no_reader": "no picture reader ({reader}) in {engines}; install the Strata engine first",
+    "resident_needs_a_cache": "strata.resident_experts needs an engine whose expert cache fills the card (--expert-cache auto), which {path} does not use: turn it off for this model",
+    "needs_a_reserve": "this model's engine fills the card with its expert cache (--expert-cache), which leaves no VRAM for a game: set strata.vram_reserve_mib (12000 holds Qwen3.8-Flash-Next at about 8 GiB on a 20 GB card, see docs/models.md)",
+    "no_expert_profile": "the run config's --expert-profile {seed} is not a file Jarvis can start from",
+    "expert_profile_not_started": "cannot start the learned expert profile {learned} from {seed}: {why}",
+    "memory_needed": "needs about {need}, {available} available, {margin} kept free",
+    "memory_resident": "keeps in RAM only what fits, {available} available, {margin} kept free",
+    "memory_allowed": "{figures}; loading anyway: strata.allow_low_ram is on",
+    "memory_short": "not enough free memory to load the model: it {figures} (strata.min_free_ram_mib). Close a game or other heavy program and try again, or set strata.allow_low_ram = true to load anyway.",
+    "systemctl_slow": "systemctl {args} did not finish in {seconds} s",
+    "no_systemctl": "could not reach the systemd user manager: {why}",
+    "server_not_started": "the model server did not start; see jarvisctl doctor and journalctl --user -u jarvis-strata",
+    "server_shared": "{state}; the model server is shared and was left as it is",
+    "unit_not_prepared": "could not prepare {unit}. Check jarvisctl setup and jarvisctl doctor.",
+    "settings_left": "the model server's settings were left as they were: {why}",
+    "without_lock": "restarting without the modes' lock: {why}",
+    "wait_ended": "stopped waiting; the model goes on loading in the background",
+    "still_loading": "the model is still loading; jarvisctl status says when it is ready",
+    "voice_not_restarted": "the voice service was not restarted",
+    "request_cut": "a request that was being answered was cut off by the model server's restart"
+  }
+}

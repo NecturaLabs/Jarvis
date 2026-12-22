@@ -195,7 +195,8 @@ def test_only_sql_of_the_shared_stores_may_be_in_both() -> None:
 
 
 def test_no_sentence_of_the_contracts_is_typed_again() -> None:
-    texts = [str(text) for name in ("texts", "commands") for text in _leaves(_contract(name))]
+    files = ("texts", "commands", "serious")
+    texts = [str(text) for name in files for text in _leaves(_contract(name))]
     # A text with {names} in it is found by its longest part.
     parts = {_plain(max(re.split(r"\{\w+\}", text), key=len)): text for text in texts}
     parts = {part: text for part, text in parts.items() if part.count(" ") >= 2}
