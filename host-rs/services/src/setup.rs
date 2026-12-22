@@ -194,7 +194,7 @@ impl Setup<'_> {
         };
         let mut changes = self.of_role(asked, role, &old)?;
         changes.extend(self.of_persona(asked)?);
-        changes.extend(self.of_the_rest(asked));
+        changes.extend(self.of_the_rest(asked)?);
         if role != Role::Local {
             changes.push((&["model", "base_url"], Value::Null));
         }
@@ -215,18 +215,20 @@ impl Setup<'_> {
     }
 
     /// A path as it is from every folder. An empty one unsets the key.
-    fn whole(&self, path: &str) -> Value {
+    fn whole(&self, path: &str) -> Result<Value, Stop> {
         let path = pure(path);
         if path == "." {
-            return Value::Null;
+            return Ok(Value::Null);
         }
         let long = expanded(&path, &self.place.folders.home);
         let long = long.and_then(|long| long.into_os_string().into_string().ok());
-        let long = long.unwrap_or(path);
-        match long.starts_with('/') {
+        let Some(long) = long else {
+            return Err(Stop::Refused(said("setup_no_user", &[("path", path)])));
+        };
+        Ok(match long.starts_with('/') {
             true => pure(&long).into(),
             false => pure(&format!("{}/{long}", self.here)).into(),
-        }
+        })
     }
 
     fn of_role(&self, asked: &Asked, role: Role, old: &Strata) -> Result<Vec<Change>, Stop> {
@@ -261,7 +263,7 @@ impl Setup<'_> {
             changes.push((&["strata", "url"], url.as_str().into()));
         }
         if let Some(path) = &asked.tls_ca {
-            changes.push((&["strata", "tls_ca"], self.whole(path)));
+            changes.push((&["strata", "tls_ca"], self.whole(path)?));
         }
         if asked.allow_plain_http {
             changes.push((&["strata", "allow_plain_http"], true.into()));
@@ -295,21 +297,23 @@ impl Setup<'_> {
         }
     }
 
-    fn of_the_rest(&self, asked: &Asked) -> Vec<Change> {
+    fn of_the_rest(&self, asked: &Asked) -> Result<Vec<Change>, Stop> {
         let text = |value: &Option<String>| value.as_deref().map(Value::from);
-        let path = |value: &Option<String>| value.as_deref().map(|path| self.whole(path));
+        let path = |value: &Option<String>| -> Result<Option<Value>, Stop> {
+            value.as_deref().map(|path| self.whole(path)).transpose()
+        };
         let given: [(&'static [&'static str], Option<Value>); 9] = [
             (&["spotify", "client_id"], text(&asked.spotify_client_id)),
-            (&["data_dir"], path(&asked.data_dir)),
-            (&["strata", "home"], path(&asked.strata_home)),
+            (&["data_dir"], path(&asked.data_dir)?),
+            (&["strata", "home"], path(&asked.strata_home)?),
             (
                 &["strata", "components_parent"],
-                path(&asked.strata_components_parent),
+                path(&asked.strata_components_parent)?,
             ),
-            (&["strata", "run_config"], path(&asked.run_config)),
+            (&["strata", "run_config"], path(&asked.run_config)?),
             (
                 &["strata", "coding_run_config"],
-                path(&asked.coding_run_config),
+                path(&asked.coding_run_config)?,
             ),
             (&["audio", "source"], text(&asked.mic)),
             (&["update", "branch"], text(&asked.update_branch)),
@@ -321,7 +325,7 @@ impl Setup<'_> {
         let given = given
             .into_iter()
             .filter_map(|(key, value)| Some((key, value?)));
-        given.collect()
+        Ok(given.collect())
     }
 
     /// All of Jarvis is on this computer.

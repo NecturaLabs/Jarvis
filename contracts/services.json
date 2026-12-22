@@ -196,6 +196,7 @@
     "setup_backend_only": "--listen and --ssh-target require backend mode",
     "setup_remote_only": "--tls-ca and --allow-plain-http require remote mode",
     "setup_refused": "setup value refused: {why}",
+    "setup_no_user": "{path} is in the home of a user this computer does not know",
     "setup_files": "setup could not read or write its config, TLS CA, key or unit",
     "setup_next": "next: run `strata launch` for the model, then `jarvisctl setup --run-config <the strata-<model>.json it writes>`",
     "setup_other_mode": "{mode} mode's expert profile was not started: {why}",

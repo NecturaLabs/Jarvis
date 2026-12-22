@@ -60,8 +60,15 @@ _TTY = Path("/dev/tty")
 
 
 def _whole(path: Path) -> Path:
-    """Return a path given to the command as it is from every folder; an empty one unsets it."""
-    return path if path == Path() else path.expanduser().absolute()
+    """Return a path given to the command as it is from every folder; an empty one unsets it.
+
+    Raises:
+        ConfigError: it starts with `~name`, and there is no such user.
+    """
+    try:
+        return path if path == Path() else path.expanduser().absolute()
+    except RuntimeError as exc:
+        raise config.ConfigError(said("setup_no_user", path=path)) from exc
 
 
 def _setup_mode(args: argparse.Namespace, current: config.StrataConfig) -> str:
@@ -118,22 +125,23 @@ def cmd_setup(args: argparse.Namespace) -> int:
     try:
         role = _setup_role(args, current)
         persona = setup_persona(args, current.persona)
+        strata_updates: dict[str, object] = {
+            key: _whole(path)
+            for key, path in {
+                "home": args.strata_home,
+                "components_parent": args.strata_components_parent,
+                "run_config": args.run_config,
+                "coding_run_config": args.coding_run_config,
+            }.items()
+            if path is not None
+        }
+        data_dir = current.data_dir if args.data_dir is None else _whole(args.data_dir)
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
     spotify = current.spotify.model_copy(
         update={"client_id": args.spotify_client_id} if args.spotify_client_id is not None else {}
     )
-    strata_updates: dict[str, object] = {
-        key: _whole(path)
-        for key, path in {
-            "home": args.strata_home,
-            "components_parent": args.strata_components_parent,
-            "run_config": args.run_config,
-            "coding_run_config": args.coding_run_config,
-        }.items()
-        if path is not None
-    }
     if args.strata_vram_reserve_mib is not None:
         strata_updates["vram_reserve_mib"] = args.strata_vram_reserve_mib
     audio = current.audio.model_copy(update={"source": args.mic} if args.mic is not None else {})
@@ -149,7 +157,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
             "update": current.update.model_copy(update={"branch": args.update_branch})
             if args.update_branch is not None
             else current.update,
-            **({"data_dir": _whole(args.data_dir)} if args.data_dir is not None else {}),
+            "data_dir": data_dir,
         }
     )
     try:
