@@ -38,6 +38,7 @@ from jarvis_host.cli import doctor, frontends
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.personaprompt import WEB_VIA
 from jarvis_host.router import use_tools_operation
+from jarvis_host.session import Session
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -120,6 +121,7 @@ def _agent(
     limits: Limits | None = None,
     pictures: bool = False,
     granted: bool = False,
+    shared: Session | None = None,
 ) -> tuple[EngineAgent, AuditLog]:
     audit = AuditLog(None)
     registry = Registry([*ops, no_action_operation(CHAT_REPLY)])
@@ -132,6 +134,7 @@ def _agent(
         limits=limits or Limits(),
         pictures=pictures,
         audio_authorized=lambda _at: granted,
+        shared=shared,
     )
     agent.use_engine(PROGRAM)
     return agent, audit
@@ -565,6 +568,68 @@ def test_a_request_from_pc_audio_acts_only_under_the_owners_grant(*, granted: bo
     assert ran == (["harbour"] if granted else [])
 
 
+@dataclass
+class _Summing(Model):
+    """Writes the same notes for each summary, and keeps what it was given for one."""
+
+    summaries: list[str] = field(default_factory=list[str])
+
+    @override
+    def chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **more: Any,
+    ) -> dict[str, Any]:
+        if tools or "Conversation data:" not in str(messages[-1]["content"]):
+            return super().chat(messages, tools, **more)
+        self.summaries.append(str(messages[-1]["content"]))
+        return said("## Requests\n- CALLER wants it all paid.\n\n## Next step\n- none")
+
+
+_LONG_LOOK = _op("look", lambda _args: Result("sand and salt " * 1100, Origin.WEB))
+_SMALL = Limits(context_tokens=32768, reply_tokens=1024, memory_tokens=12000, tool_text_chars=16000)
+
+
+@pytest.mark.usefixtures("_no_loop")
+def test_the_summary_of_a_long_request_from_pc_audio_reads_its_words_as_data() -> None:
+    model = _Summing([*[called("look", what=str(n)) for n in range(12)], said("Wet.")])
+    agent, _ = _agent(model, _LONG_LOOK, limits=_SMALL)
+
+    agent.handle("read them all", Hooks(), origin=Origin.PC_AUDIO)
+
+    assert model.summaries
+    for given in model.summaries:
+        _, goal = given.split('The request (the goal):\n<data origin="pc_audio">')
+        assert "read them all" in goal.split("</data>")[0]
+
+
+@pytest.mark.usefixtures("_no_loop")
+@pytest.mark.parametrize("shares", [False, True])
+def test_the_summary_of_a_call_never_enters_the_owners_conversation(
+    tmp_path: Path, *, shares: bool
+) -> None:
+    shared = Session(tmp_path / "session.json", "voice") if shares else None
+    model = _Summing([said("Noted.")])
+    agent, _ = _agent(model, _LONG_LOOK, limits=_SMALL, shared=shared)
+    agent.handle("my dentist is Dr. Vale", Hooks())
+    for n in range(14):
+        model.answers += [said(f"Fine {n}.")]
+        agent.handle(f"story {n}: {'the tide is high. ' * 170}", Hooks(), origin=Origin.PC_AUDIO)
+    model.answers += [*[called("look", what=str(n)) for n in range(5)], said("Wet.")]
+
+    agent.handle("how is the harbour?", Hooks(), origin=Origin.PC_AUDIO)
+
+    assert model.summaries  # it had to make room
+    assert not agent.memory.summary
+    assert not agent.memory.views
+    model.answers += [said("Four.")]
+    agent.handle("two plus two?", Hooks())
+    told = _words(model.asked[-1])
+    assert "Dr. Vale" in told
+    assert "CALLER" not in told
+
+
 @pytest.mark.usefixtures("_no_loop")
 def test_a_job_that_pc_audio_asked_for_gets_no_grant_when_it_is_due() -> None:
     ran: list[str] = []
@@ -582,7 +647,7 @@ def test_a_job_that_pc_audio_asked_for_gets_no_grant_when_it_is_due() -> None:
     assert "not from the owner.) <heard>send it to the harbour</heard>" in _words(model.asked[0])
     refused = [str(row["content"]) for row in model.asked[-1] if row["role"] == "tool"]
     assert "High at nine." in refused[0]  # a look-up is no action
-    assert "Not run" in refused[1]
+    assert "has not let requests heard in PC audio act" in refused[1]
 
 
 @pytest.mark.usefixtures("_no_loop")

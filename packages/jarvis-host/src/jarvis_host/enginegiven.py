@@ -41,6 +41,7 @@ class Work:
     turn: TurnState
     hooks: Hooks
     sent: tuple[Conversation, list[Turn]]  # the conversation the engine was given
+    call: bool = False  # it is the one of a call heard in PC audio, not the owner's
     shown: list[tuple[str, str, object]] = field(default_factory=list[tuple[str, str, object]])
     here: list[str] = field(default_factory=list[str])  # calls decided here, still to be told of
     cut: str = ""  # the tool whose cut call runs next on the part that arrived

@@ -232,7 +232,7 @@ A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata
 it waits until no request is being answered, stops the voice and Strata services while Strata
 installs and test-starts the new engine (with Jarvis's VRAM reserve), then starts again the ones that
 were running and rewrites the Strata profile. It then removes the engines and Control versions nothing
-uses, keeping the engine before one that Strata could not fully test. A failed Strata update is
+uses, keeping the engine before one that Strata could not fully test and any version with a model of yours in it. A failed Strata update is
 reported and audited and does not stop Jarvis's own update. None of this runs with
 `strata.mode = "remote"`.
 `jarvisctl doctor --no-service` checks the installation before the services are enabled. `jarvisctl doctor --quick` leaves

@@ -299,7 +299,7 @@ class EngineRequest:
             "heard_out": self._heard_out,
             "steered": lambda said: self._unread.difference_update(said["ids"]),
             "event": self._event,
-            "audit": lambda said: self.side.audit(obj(said["event"])),
+            "audit": self._decided,
             "approve": self._approve,
         }
         if (answer := answers.get(said["type"])) is not None:
@@ -323,6 +323,12 @@ class EngineRequest:
     def _cut_call(self, said: dict[str, Any]) -> None:
         args = self.side.cut_args(said["name"], said["arguments"])
         self._send("cut_args", id=said["id"], **({"args": args} if args is not None else {}))
+
+    def _decided(self, said: dict[str, Any]) -> None:
+        event = obj(said["event"])
+        if event.get("event") == "steer_refused":  # nobody will read those words
+            self._unread.discard(str(event.get("id")))
+        self.side.audit(event)
 
     def _event(self, said: dict[str, Any]) -> None:
         event = obj(said["event"])

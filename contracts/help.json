@@ -82,7 +82,7 @@
     "forget": "usage: jarvis forget [-h] [--everything]\n\noptions:\n  -h, --help    show this help message and exit\n  --everything  Clear sessions, history and the audit log. Keep sign-in and\n                memories.\n",
     "doctor": "usage: jarvis doctor [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
     "update": "usage: jarvis update [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
-    "uninstall": "usage: jarvis uninstall [-h] [--yes] [--purge-state]\n\noptions:\n  -h, --help     show this help message and exit\n  --yes          Clear the saved local sign-in.\n  --purge-state  With --yes, also delete local sessions and cached VAD.\n",
+    "uninstall": "usage: jarvis uninstall [-h] [--yes]\n\noptions:\n  -h, --help  show this help message and exit\n  --yes       Remove the installed client. Chats, settings and sign-in stay.\n",
     "help": "usage: jarvis help [-h]\n\noptions:\n  -h, --help  show this help message and exit\n"
   },
   "migration": "Tip: just run `jarvis` to open the interactive terminal, or `jarvis -p \"...\"` for a one-shot request.",

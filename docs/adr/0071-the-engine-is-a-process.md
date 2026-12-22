@@ -167,7 +167,9 @@ Python answered these requests, as the engine knew no words but the owner's. It 
 client ([ADR 0078](0078-callers-talk-to-the-terminal-client.md)). So the voice service and a job that a caller had set
 now give it their words as heard, with a note of whose they are. They still get only the caller's own conversation, and
 `CallGate` still refuses every action without the owner's grant. A job that is due has none, whoever is granted at that
-time. When a long request of this kind is summarized, its words are data, not the user's request.
+time. When a long request of this kind is summarized, its words are data, not the user's request, and the summary lasts
+for that request: it never enters the owner's conversation. A request that the owner took over stays theirs when it
+changes to another mode.
 
 ## Related
 
