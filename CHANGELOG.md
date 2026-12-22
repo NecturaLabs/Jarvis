@@ -1270,6 +1270,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- `jarvisctl uninstall` has no `--remove-config`, `--remove-data` and `--remove-models` any more. It never deletes your
+  settings, memory, transcripts, recordings, keys, models or voices, and says at the end where they are. With one of the
+  old options it stops, exits 2 and removes nothing. `--remove-models` could delete model files of your own that lay in
+  Jarvis's model folder.
 - The Python version of the terminal client, with its wheel. The native client replaced it.
 - `/trust`, `/steps`, `/sources` and `/recovery` are gone from the interactive CLI. `jarvis trust` still
   manages trusted folders, and Ctrl+O shows each result.
@@ -1279,6 +1283,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
+- Jarvis Web is told again when to read its guides to designing a page, writing code and handling secrets. The Rust
+  engine had them, but its instructions no longer named them.
+- A new chat in Jarvis Web whose first message you interrupt is no longer reported as missing for a moment, which
+  could send the page back to the start.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
   exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
@@ -1291,6 +1299,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   In the `jarvis` client, too, excerpts stand in for what no longer fits.
 - In the `jarvis` client a request begins with what the model server counted before in the same chat. A chat that still fits
   is no longer cut or summarized because its size was guessed too high.
+- When the oldest exchanges of a long conversation cannot be summarized, Jarvis forgets several at once and not one after
+  each reply. The model server then reads the whole conversation again only once in many requests.
 - When the Rust engine's program goes missing or no longer fits while Jarvis Web runs, the Python worker answers, as it does
   when that is so at the start. The engine answers again once its program is back.
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.

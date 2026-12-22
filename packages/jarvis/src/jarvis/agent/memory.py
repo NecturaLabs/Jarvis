@@ -470,7 +470,7 @@ class AgentMemory(AgentBase):
             if memory.over_budget():  # no summary, or one that left too little room
                 trimmed = True
                 summarized = bool(memory.summary)
-                dropped = memory.drop_to_fit()
+                dropped = memory.drop_to_fit(spare=True)
                 self._audit.record("memory_trimmed", turns=dropped)
                 done.append(f"forgot {_requests(dropped, 'the oldest')}" if dropped else "")
                 if summarized and not memory.summary:

@@ -260,8 +260,8 @@ jarvisctl uninstall
 
 It lists what it stops and removes and what it keeps, then asks you to type `yes`. It stops and disables
 Jarvis's user units and removes them, the Python environment the installer made and the `jarvisctl` command
-link. Your config, your data (memory, transcripts, the audit log, keys) and the model and voice files stay
-unless you add `--remove-config`, `--remove-data` or `--remove-models`. The source checkout, the workspace,
+link. Your config, your data (memory, transcripts, the audit log, keys) and the model and voice files always
+stay: no command deletes them, and it says at the end where they are. The source checkout, the workspace,
 Strata and its model and Voxtype's settings are never touched; delete the checkout yourself afterwards.
 Running it again changes nothing. See [uninstall](docs/configuration.md#uninstall).
 
@@ -317,7 +317,7 @@ These are the subcommands `jarvisctl --help` lists. `jarvisctl` on its own shows
 | `jarvisctl webchat` | [Serve Jarvis Web and manage accounts](docs/web-chat.md). |
 | `jarvisctl migrate-paths` | Copy missing host settings, state and cache. Preview with `--dry-run`. |
 | `jarvisctl setup` | Write the config, the Strata profile and the user units (`--enable` also starts them). |
-| `jarvisctl uninstall` | Stop and remove Jarvis's units, environment and command after a typed yes (`--yes` skips it); `--remove-config`, `--remove-data` and `--remove-models` also remove those ([uninstall](docs/configuration.md#uninstall)). |
+| `jarvisctl uninstall` | Stop and remove Jarvis's units, environment and command after a typed yes (`--yes` skips it); your config, data and models stay ([uninstall](docs/configuration.md#uninstall)). |
 | `jarvisctl update` | Preview an update (its commits, changes and the old and new version), install it with `--apply` (a local Strata too, removing its old versions), or manage the daily timer with `--auto on\|off`. |
 | `jarvisctl spotify-login` | Connect Jarvis to your Spotify account with PKCE (`--no-browser` prints the link to open yourself instead of opening a browser, then waits for the login). |
 | `jarvisctl start` / `stop` / `restart` | Start Jarvis and its model server, stop both (which frees the model), or restart Jarvis after a config change: the voice service restarts, a stopped model server starts, and a running one restarts only when its settings changed. |

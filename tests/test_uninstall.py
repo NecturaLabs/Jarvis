@@ -147,55 +147,128 @@ def test_uninstall_removes_exactly_what_was_recorded_and_keeps_the_data(
     assert "Jarvis is uninstalled." in out
 
 
-@pytest.mark.parametrize(
-    ("flag", "folder"),
-    [
-        ("--remove-config", "config"),
-        ("--remove-data", "state"),
-        ("--remove-models", "models"),
-    ],
-)
-def test_each_flag_removes_its_own_folder_and_only_that(
-    systemd: FakeSystemd, flag: str, folder: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    del systemd
-    home = Install()
-    folders = {"config": paths.config_dir(), "state": paths.state_dir(), "models": home.models}
-    before = home.files()
-
-    assert _uninstall("--yes", flag) == 0
-
-    out = capsys.readouterr().out
-    gone = before - home.files()
-    if folder == "state":
-        # The checkout and the model folder live in the state folder; neither goes with it.
-        assert (paths.state_dir() / "memory.sqlite") in gone
-        assert (paths.state_dir() / "transcripts") in gone
-        assert home.checkout / "README.md" not in gone
-        assert home.models / "wake" / "hey_jarvis.onnx" not in gone
-        assert f"{paths.state_dir() / 'memory.sqlite'}  (state)" in out
-    else:
-        assert not folders[folder].exists()
-        assert f"{folders[folder]}  ({folder})" in out
-    for name, path in folders.items():
-        if name != folder:
-            assert path.is_dir(), name
-    assert all(path.exists() for path in home.foreign)
-    assert (home.checkout / ".git" / "HEAD").exists()
+def _content(folder: Path) -> dict[Path, bytes | str | None]:
+    """Return all that is in `folder`: what a file holds, where a link leads, None for a folder."""
+    return {
+        path: str(path.readlink())
+        if path.is_symlink()
+        else None
+        if path.is_dir()
+        else path.read_bytes()
+        for path in folder.rglob("*")
+    }
 
 
-def test_every_flag_together_leaves_only_the_checkout_and_others_files(
+OLD_OPTIONS = ("--remove-config", "--remove-data", "--remove-models")
+
+
+@pytest.mark.parametrize("more", [(), ("--yes",), ("--agent",), ("--yes", "--agent")])
+@pytest.mark.parametrize("old", [*((one,) for one in OLD_OPTIONS), OLD_OPTIONS])
+def test_an_option_that_deleted_the_owners_files_stops_the_whole_command(
     systemd: FakeSystemd,
+    old: tuple[str, ...],
+    more: tuple[str, ...],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    home = Install()
+    before = _content(home.home.parent)
+
+    assert _uninstall(*more, *old) == 2
+
+    assert _content(home.home.parent) == before
+    assert systemd.changes() == []
+    said = capsys.readouterr()
+    words = " or ".join(old) + " any more: Jarvis never deletes your settings, data or models"
+    assert words in (said.out if "--agent" in more else said.err)
+    assert "Nothing was removed." in said.out + said.err
+
+
+@pytest.mark.parametrize("short", ["--remove", "--remove-", "--remove-models=yes", "--remove-all"])
+def test_no_other_spelling_of_such_an_option_goes_on(systemd: FakeSystemd, short: str) -> None:
+    home = Install()
+    before = _content(home.home.parent)
+
+    with pytest.raises(SystemExit) as stopped:
+        _uninstall("--yes", short)
+
+    assert stopped.value.code == 2
+    assert _content(home.home.parent) == before
+    assert systemd.changes() == []
+
+
+def test_the_help_names_no_option_that_deletes(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        _uninstall("--help")
+
+    assert "--remove" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flags", [("--yes",), ("--yes", "--agent"), ("--agent",), ()])
+@pytest.mark.parametrize("where", ["state", "default", "shared", "link", "config", "broken"])
+def test_no_form_of_the_command_touches_models_data_or_settings(
+    systemd: FakeSystemd, where: str, flags: tuple[str, ...]
 ) -> None:
     del systemd
     home = Install()
+    models = {
+        "default": paths.default_data_dir(),
+        "shared": home.home / "shared",
+        "link": home.home / "short",
+        "config": paths.config_dir() / "models",
+    }.get(where, home.models)
+    real = home.home / "far" if where == "link" else models
+    for name in ("wake/hey_jarvis.onnx", "voices/mine.json", "plugins/m/x", "big-00001-of-2.gguf"):
+        _touch(real / name, name)
+    if where == "link":
+        models.symlink_to(real)
+    config.save(config.load().model_copy(update={"data_dir": models}))
+    installed.record(folders=(models,))
+    _touch(paths.state_dir() / "strata.env", "k")
+    if where == "broken":
+        _touch(paths.config_file(), "[strata\n")
+    own = {installed.record_file(), home.venv}
+    kept = {
+        path: held
+        for folder in (paths.config_dir(), paths.state_dir(), real)
+        for path, held in _content(folder).items()
+        if not own & {path, *path.parents}
+    }
 
-    assert _uninstall("--yes", "--remove-config", "--remove-data", "--remove-models") == 0
+    _uninstall(*flags)
 
-    assert not paths.config_dir().exists()
-    assert sorted(p.name for p in paths.state_dir().iterdir()) == ["checkout"]
-    assert sorted(p.name for p in home.checkout.iterdir()) == [".git", "README.md"]
-    assert all(path.exists() for path in home.foreign)
+    now = {path: held for path in kept if path.parent.exists() for held in [_content_of(path)]}
+    assert now == kept
+    assert models.is_symlink() == (where == "link")
+
+
+def _content_of(path: Path) -> bytes | str | None:
+    return _content(path.parent).get(path)
+
+
+def test_the_last_lines_say_where_settings_data_and_models_are(
+    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
+) -> None:
+    del systemd
+    home = Install()
+    for _ in range(2):  # the second time there is nothing left to uninstall
+        assert _uninstall("--yes") == 0
+        last = capsys.readouterr().out.partition("Jarvis never deletes these.")[2]
+        for folder in (paths.config_dir(), paths.state_dir(), home.models):
+            assert f"  {folder}  (" in last
+
+
+def test_an_environment_with_the_models_in_it_stays(
+    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
+) -> None:
+    del systemd
+    home = Install()
+    model = _touch(home.venv / "models" / "wake" / "hey_jarvis.onnx")
+    config.save(config.load().model_copy(update={"data_dir": home.venv / "models"}))
+
+    assert _uninstall("--yes") == 0
+
+    assert model.exists()
+    assert f"{home.venv} holds your files: left alone" in capsys.readouterr().out
 
 
 def test_without_a_yes_it_refuses_and_changes_nothing(
@@ -269,42 +342,6 @@ def test_it_never_touches_what_the_record_names_but_jarvis_did_not_make(
     assert "'other.service', not a unit Jarvis writes" in out
     assert "not a Python environment the installer made" in out
     assert "no longer links to Jarvis's environment" in out
-
-
-def test_model_files_the_owner_put_in_the_model_folder_stay(systemd: FakeSystemd) -> None:
-    del systemd
-    home = Install()
-    speech = _touch(home.models / "stt" / "own-speech-model.gguf")
-    config.save(
-        config.load().model_copy(
-            update={
-                "audio": config.AudioConfig(transcribe_engine="gguf", transcribe_model=str(speech))
-            }
-        )
-    )
-
-    assert _uninstall("--yes", "--remove-models") == 0
-
-    assert speech.exists()
-    assert not (home.models / "wake").exists()
-    assert not (home.models / "voices").exists()
-
-
-def test_a_model_folder_of_the_owners_loses_only_jarvis_own_folders(
-    systemd: FakeSystemd, capsys: pytest.CaptureFixture[str]
-) -> None:
-    del systemd
-    home = Install()
-    shared = Path.home() / "shared-models"
-    for name in ("wake/hey_jarvis.onnx", "vad/silero_vad.onnx", "plugins/m/x", "photos/a.png"):
-        _touch(shared / name)
-    config.save(config.load().model_copy(update={"data_dir": shared}))
-
-    assert _uninstall("--yes", "--remove-models") == 0
-
-    assert sorted(p.name for p in shared.iterdir()) == ["photos"]
-    assert "is a folder of your own" in capsys.readouterr().out
-    assert (home.models / "wake" / "hey_jarvis.onnx").exists()  # no longer the model folder
 
 
 def test_an_install_without_a_record_goes_by_the_known_names_and_prints_each(
