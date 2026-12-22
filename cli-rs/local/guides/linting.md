@@ -12,8 +12,8 @@ python3 "$TMPDIR/lint-standards/lint.py" install typescript --target .
 Bundles: typescript (also JavaScript, JSX, CSS and JSON), eslint (added for Svelte or Astro),
 python, rust, unity, unreal. Run the scaffolder first and remove its demo files. Pin the tools as
 development packages: @biomejs/biome and typescript, or ruff and ty. Name bash .lint/check.sh as
-the lint command in place of a linter the scaffolder brought. Never edit managed files under .lint.
-The bundle's README says what to adapt.
+the lint command in place of a linter the scaffolder brought. Never edit managed files under .lint
+and do not read them: they are long rule lists, and the linter names each rule it finds broken.
 
 For TypeScript delete the scaffolder's tsconfig files before you install. A tsconfig.json that only
 lists references makes the type check pass without reading any code. In the new one set types, such

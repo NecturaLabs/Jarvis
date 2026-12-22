@@ -823,6 +823,26 @@ fn a_time_or_temperature_nobody_looked_up_is_never_an_answer() -> Result<()> {
 }
 
 #[test]
+fn the_same_task_list_sent_again_is_no_failure() -> Result<()> {
+    let list = json!({"todos":[{"content":"Build it","status":"in_progress"}]});
+    let done = json!({"todos":[{"content":"Build it","status":"completed"}]});
+    let steps = vec![
+        call(1, "todo_write", list.clone()),
+        call(2, "todo_write", list),
+        call(3, "todo_write", done),
+    ];
+    let (server, seen) = serve(steps, NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    run(&mut chat, "Build it")?;
+    let seen = seen.lock().unwrap();
+    let given = results(seen.last().unwrap());
+    assert!(given[1].contains("already says this"), "{given:?}");
+    assert!(!given.concat().contains("refused"), "{given:?}");
+    Ok(())
+}
+
+#[test]
 fn a_new_project_names_the_guides_it_needs() -> Result<()> {
     let setup = || call(1, "read_guide", json!({"id":"project_setup"}));
     let write = |path: &str| call(2, "write_file", json!({"path":path,"content":"let a = 1;"}));

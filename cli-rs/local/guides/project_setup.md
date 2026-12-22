@@ -7,7 +7,9 @@ New project: use the official scaffolder or the standard layout of the language,
 tests and static files in their usual places and only entry files and config at the top. Group
 code by what it does. Give rules, drawing, sound, storage and screens their own small files with
 clear names, keep logic apart from the interface so a test can run it, and make a folder only
-when it has files to hold. Avoid one huge file, catch-all names such as misc or helpers2, and
+when it has files to hold. A small page or game needs no scaffolder, bundler or
+server of its own: index.html, a stylesheet, a few JavaScript modules and tests are enough. Avoid
+one huge file, catch-all names such as misc or helpers2, and
 copies such as app-old or final2. Skip layers and options nobody asked for.
 
 Set up the linter below before the first feature file. Added at the end, it finds everything at

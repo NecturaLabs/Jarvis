@@ -1217,6 +1217,9 @@ impl Runtime {
                         "No clear request for a file change. Leave the project unchanged and answer the user."
                     );
                     refused
+                } else if !fresh && name == "todo_write" {
+                    // After a compaction the model often sends the list it already has.
+                    json!({"ok":true,"text":"The list already says this. Go on with the work."})
                 } else if !fresh && !self.local.unrestricted_local(name) {
                     denial("duplicate")
                 } else if name == "no_action" {

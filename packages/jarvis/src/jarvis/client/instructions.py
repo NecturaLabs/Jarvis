@@ -224,7 +224,9 @@ New project: use the official scaffolder or the standard layout of the language,
 tests and static files in their usual places and only entry files and config at the top. Group
 code by what it does. Give rules, drawing, sound, storage and screens their own small files with
 clear names, keep logic apart from the interface so a test can run it, and make a folder only
-when it has files to hold. Avoid one huge file, catch-all names such as misc or helpers2, and
+when it has files to hold. A small page or game needs no scaffolder, bundler or
+server of its own: index.html, a stylesheet, a few JavaScript modules and tests are enough. Avoid
+one huge file, catch-all names such as misc or helpers2, and
 copies such as app-old or final2. Skip layers and options nobody asked for.
 
 Set up the linter below before the first feature file. Added at the end, it finds everything at
@@ -329,8 +331,8 @@ python3 "$TMPDIR/lint-standards/lint.py" install typescript --target .
 Bundles: typescript (also JavaScript, JSX, CSS and JSON), eslint (added for Svelte or Astro),
 python, rust, unity, unreal. Run the scaffolder first and remove its demo files. Pin the tools as
 development packages: @biomejs/biome and typescript, or ruff and ty. Name bash .lint/check.sh as
-the lint command in place of a linter the scaffolder brought. Never edit managed files under .lint.
-The bundle's README says what to adapt.
+the lint command in place of a linter the scaffolder brought. Never edit managed files under .lint
+and do not read them: they are long rule lists, and the linter names each rule it finds broken.
 
 For TypeScript delete the scaffolder's tsconfig files before you install. A tsconfig.json that only
 lists references makes the type check pass without reading any code. In the new one set types, such
