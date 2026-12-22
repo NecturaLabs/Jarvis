@@ -1568,6 +1568,11 @@ def _set(client: Client, session: str, option: str, value: str) -> dict[str, Any
     )
 
 
+def test_a_known_model_is_offered_by_family_and_version_and_any_other_name_as_it_is() -> None:
+    shown = [acp.ModelChoice("m", name, "", "none").name for name in ("Model-3.5-Q4", "a/b 3.5")]
+    assert shown == ["Model 3.5", "a/b 3.5"]
+
+
 def test_a_new_session_offers_the_models_by_name_with_their_purpose_and_effort() -> None:
     client, normal, _coding = _models_client()
     with client:

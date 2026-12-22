@@ -245,6 +245,31 @@ def test_word_ignores_no_revision_and_refuses_missing_selectors() -> None:
         document_create.create("docx", {"title": "Visit", "fields": [{"name": "A"}, {"name": "A"}]})
 
 
+def test_a_copy_of_each_format_is_edited_and_the_source_stays(tmp_path: Path) -> None:
+
+    def save(source: Path | None, dest: Path, convert: Callable[[bytes], tuple[bytes, str]]) -> str:
+        data, report = convert((tmp_path / source).read_bytes() if source else b"")
+        (tmp_path / dest).write_bytes(data)
+        return report
+
+    create, edit = document_tools.operations(tmp_path, documents.Workspace(lambda: True, save))
+    fields = [{"name": "City", "value": "North"}]
+    for ext, target in (("docx", "City"), ("pdf", "City"), ("xlsx", "Sheet1!B2")):
+        made = {"title": "Visit", "output": f"visit.{ext}", "fields": fields}
+        assert create.run(made).ok, ext
+        source = (tmp_path / f"visit.{ext}").read_bytes()
+        change = {"action": "set", "target": target, "value": "South"}
+        asked = {"path": f"visit.{ext}", "output": f"next.{ext}", "changes": [change]}
+        result = edit.run(asked)
+        assert result.ok, (ext, result.text)
+        assert "Applied 1 changes. Source unchanged." in result.text
+        assert (tmp_path / f"visit.{ext}").read_bytes() == source
+        assert (tmp_path / f"next.{ext}").read_bytes() != source
+        assert not edit.run(asked).ok  # a copy never replaces a file
+    assert not create.run({"title": "Visit", "output": "visit.txt", "fields": fields}).ok
+    assert not (tmp_path / "visit.txt").exists()
+
+
 def test_outside_text_cannot_supply_a_nested_change(tmp_path: Path) -> None:
 
     def save(source: Path | None, dest: Path, convert: Callable[[bytes], tuple[bytes, str]]) -> str:

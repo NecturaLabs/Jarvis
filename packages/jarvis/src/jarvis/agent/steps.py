@@ -3,7 +3,6 @@
 import itertools
 import json
 import logging
-import time
 from typing import TYPE_CHECKING, Any, cast
 
 from jarvis.agent.calls import AgentCalls
@@ -16,7 +15,6 @@ from jarvis.agent.constants import (
     CUT_BEFORE_ARGUMENTS,
     GO_ON,
     HEARD_BEFORE_STEER,
-    INSPECTION_TOOLS,
     LAST_STEP_REMINDER,
     LOOKED_ENOUGH,
     MAX_AUDIT_TEXT,
@@ -57,24 +55,11 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _closing_reply(turn: TurnState, results: list[Result]) -> str:
-    """Use the operation's own explanation for a terminal stop or a hand-off."""
+def _closing_reply(results: list[Result]) -> str:
+    """Use the operation's own words for a hand-off."""
     for result in results:
         if not result.ends or not result.spoken:
             continue
-        if turn.client and not result.ok:
-            turn.failed = True
-            if result.reason == "shell_check" and turn.open_tasks and not turn.last:
-                turn.inspection_only = True
-                turn.messages.append(
-                    {
-                        "role": "user",
-                        "content": "The check did not run. Do not retry. Finish independent "
-                        "file inspection, then report what remains unverified.",
-                    }
-                )
-                continue
-            return result.spoken
         if len(results) == 1 and result.ok:
             return result.spoken
     return ""
@@ -134,7 +119,6 @@ class AgentSteps(AgentCalls):
             reply_allowed=self._reply_allowed(),
             before_first=turn.cues.settle,
             max_chars=cap if isinstance(cap, int) else MAX_STREAMED_CHARS,
-            full_text_preview=self._registry.local_cli,
             carried=(turn.went_on, turn.went_on_spoken) if turn.went_on else ("", ""),
             unlooked=lambda piece: bool(self._guessed(turn, piece) or self._unlooked(turn, piece)),
         )
@@ -169,14 +153,14 @@ class AgentSteps(AgentCalls):
 
     def _converse(self, hooks: Hooks, turn: TurnState) -> str:
         """Let the model work through the request within the step and time limits."""
-        if self._model.is_loaded() is False and not turn.client:
+        if self._model.is_loaded() is False:
             turn.limit_s += COLD_LOAD_S
             turn.cold = True
             turn.cues.start()
         try:
             for step in itertools.count(turn.steps_used):
                 turn.steps_used = step + 1
-                if not self._registry.local_cli and step >= self._step_cap(turn):
+                if step >= self._step_cap(turn):
                     break
                 if hooks.cancelled():
                     turn.stopped = True
@@ -185,7 +169,7 @@ class AgentSteps(AgentCalls):
                     return out_of_time(turn)
                 self._take_steering(turn, hooks)
                 at_lookup_cap = self._lookups_left(turn) == 0
-                last_step = not self._registry.local_cli and self._last_step(turn, step)
+                last_step = self._last_step(turn, step)
                 stalled = turn.idle >= self._limits.no_progress_calls
                 if not turn.last and (at_lookup_cap or last_step or stalled):
                     # Rather than stop with nothing, the last call answers from what was found.
@@ -335,30 +319,6 @@ class AgentSteps(AgentCalls):
         turn.stopped = True
         return spoken or stopped_words(turn, hooks)
 
-    def _step_tools(self, turn: TurnState) -> list[dict[str, Any]]:
-        tools = self._offered(turn.loaded)
-        if turn.inspection_only:
-            tools = [t for t in tools if t["function"]["name"] in INSPECTION_TOOLS]
-        elif self._registry.client and turn.request and "write_file" in turn.request.blocked:
-            tools = [
-                tool
-                for tool in tools
-                if tool["function"]["name"]
-                not in {
-                    "run_command",
-                    "write_file",
-                    "serve_site",
-                    "redact_pdf",
-                    "redact_xlsx",
-                    "redact_docx",
-                    "edit_document",
-                    "create_document",
-                }
-            ]
-        elif turn.client and turn.request and "run_command" in turn.request.blocked:
-            tools = [t for t in tools if t["function"]["name"] != "run_command"]
-        return tools
-
     def _step(self, turn: TurnState, hooks: Hooks, step: int) -> str | None:
         """Run one model call and its tool calls; return the final reply, or None to go on.
 
@@ -377,7 +337,7 @@ class AgentSteps(AgentCalls):
         turn.offered = turn.loaded
         turn.told = False  # no line said about this step's work yet
         turn.progressed = False  # no new call that worked yet (`no_progress_calls`)
-        tools = [] if only_answer and not forced else self._step_tools(turn)
+        tools = [] if only_answer and not forced else self._offered(turn.loaded)
         self._make_room(turn, tokens(json.dumps(tools)) if self._routed else self._schemas)
         if turn.stopped or turn.refilling:
             return (
@@ -393,8 +353,6 @@ class AgentSteps(AgentCalls):
             with self._model_turn():  # other requests may have the model between our calls
                 began = turn.step_began = self._clock()  # our turn came: the call starts now
                 remaining = turn.limit_s - (began - turn.started)
-                if self._registry.client and remaining <= 0:
-                    return out_of_time(turn)
                 message = self._model.chat(
                     turn.messages,
                     tools,
@@ -407,12 +365,7 @@ class AgentSteps(AgentCalls):
                         and not turn.actions
                         and not (self._registry.web_root and self._reply_allowed())
                     ),
-                    timeout_s=remaining
-                    if self._registry.client
-                    else max(
-                        AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S,
-                        remaining,
-                    ),
+                    timeout_s=max(AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S, remaining),
                     on_delta=on_delta,
                     max_tokens=self._limits.reply_tokens,
                     load_s=COLD_LOAD_S if turn.cold else 0.0,
@@ -428,8 +381,6 @@ class AgentSteps(AgentCalls):
         cancelled = hooks.cancelled()  # waits while words said over Jarvis are heard out
         if message is None or cancelled:
             return self._unanswered(turn, hooks, stream, cancelled=cancelled)
-        if turn.client and self._clock() - turn.started >= turn.limit_s:
-            return out_of_time(turn)
         turn.answered = turn.wrote = True
         counts = self._note_usage(message)
         self._calibrate(counts.get("prompt_tokens"), turn.estimate)
@@ -449,13 +400,7 @@ class AgentSteps(AgentCalls):
                 heard=turn.request is not None and Origin.PC_AUDIO.value in turn.request.outside,
             )
         proposed = objs(message.get("tool_calls"))
-        if (
-            turn.client
-            and only_answer
-            and any(obj(call.get("function")).get("name") != NO_ACTION for call in proposed)
-        ):
-            turn.failed = True
-        calls = self._unique(proposed, hooks, only_answer=only_answer)
+        calls = self._unique(proposed, only_answer=only_answer)
         return self._answered(turn, hooks, message, calls)
 
     def _answered(
@@ -566,7 +511,7 @@ class AgentSteps(AgentCalls):
                 hooks.hush()
             turn.answered = True
             return ""
-        if closing := _closing_reply(turn, results):
+        if closing := _closing_reply(results):
             self._cut(stream)
             return closing
         answer = self._no_action_reply(calls, results)
@@ -655,14 +600,6 @@ class AgentSteps(AgentCalls):
         if part is not None:
             turn.part = part
             return self._act(turn, hooks, message, [*calls[:-1], part], cut=True)
-        if self._registry.client:
-            for call in calls if turn.call_cut else calls[-1:]:
-                self._terminal(
-                    str(obj(call.get("function")).get("name", "")),
-                    Result("Incomplete call. No action taken.", ok=False, category="invalid"),
-                    hooks,
-                    time.monotonic(),
-                )
         if turn.call_cut:
             if self._registry.web_root:
                 for call in calls:
@@ -685,8 +622,6 @@ class AgentSteps(AgentCalls):
             hooks.hush()
             turn.answered = True
             return ""
-        if turn.client and (closing := _closing_reply(turn, results)):
-            return closing
         self._show_looks(turn)
         return None
 

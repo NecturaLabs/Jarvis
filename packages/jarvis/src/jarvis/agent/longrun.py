@@ -233,7 +233,6 @@ def _heard(row: dict[str, Any]) -> Heard:
             bool(row.get("listing")),
             (),
             text,
-            origin == Origin.FILE.value and row.get("local_file") is True,
         )
     refs: list[FileReference] = []
     for ref in entries:
@@ -361,8 +360,6 @@ class AgentLongRun(AgentUsage):
             if key not in turn.made:
                 turn.made.add(key)
                 turn.progressed = True
-                if turn.client and name != TODO_WRITE:
-                    turn.carried_on = 0
         if self._registry.web_root:
             # The checkpoint already keeps delivered outside data. Do not turn a call's
             # argument echoes into new outside instructions on resumption.
@@ -620,8 +617,6 @@ class AgentLongRun(AgentUsage):
             )
             got = None
             for _ in range(1 if self._registry.web_root else 2):
-                if self._summary_timeout() <= 0:
-                    return summary, True, calls
                 calls += 1
                 turn.summary_cost += tokens(prompt) + tokens(text)
                 got = self._summary_call(prompt, text, tokens=written)
@@ -932,7 +927,6 @@ class AgentLongRun(AgentUsage):
                     "origin": h.origin,
                     "text": h.text,
                     "listing": h.listing,
-                    **({"local_file": True} if h.local_file else {}),
                     **(
                         {"entries": [list(ref) for ref in h.entries], "prose": h.prose}
                         if h.listing and request and not request.printed

@@ -61,16 +61,6 @@ class ContextUse:
 type Outcome = Literal["completed", "stopped", "failed"]  # how a request ended
 
 
-def blocked_action(reason: str, source: str) -> str:
-    """Explain a client refusal without quoting any untrusted content."""
-    origin = {"shell": "command output", "file": "a file", "web": "a web page"}.get(
-        source, "external content"
-    )
-    if reason == "outside_target":
-        return f"The target came from {origin}. This action needs your explicit request."
-    return f"After reading {origin}, I need your explicit request for this action."
-
-
 @dataclass(frozen=True, slots=True)
 class CallShown:
     """A call as the model gave it, for a front end that shows the work in full.
@@ -92,7 +82,6 @@ class CallShown:
     cancelled: bool = False
     reason: str = ""
     source: str = ""
-    check_exit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,7 +218,6 @@ class Hooks:
     checkpoint: Callable[[dict[str, object]], None] | None = None
     checkpoint_each_step: bool = False
     # A label and the exact read excerpt go in. Only the local reference ID comes back.
-    cite: Callable[[str, str], str] | None = None
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:

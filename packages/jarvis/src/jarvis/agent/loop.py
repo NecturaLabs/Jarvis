@@ -156,7 +156,6 @@ class Agent(AgentSteps):
         spoken: bool = False,
         noted: str = "",
         typed: str = "",
-        references: str = "",
         resume: Mapping[str, object] | None = None,
     ) -> str:
         """Answer one spoken request and return the reply.
@@ -210,10 +209,7 @@ class Agent(AgentSteps):
         self._scheduled = scheduled
         text = f"{NOTED} {text}" if noted else text
         handed_over = foreign or bool(steered_by) or scheduled or noted
-        if references and not handed_over:
-            own = typed  # editor references are file data, never words granting authority
-            steered_by = (Origin.FILE.value,)
-        elif noted and not (foreign or scheduled):
+        if noted and not (foreign or scheduled):
             own = typed  # what the owner typed under Other is theirs; the note around it is not
         elif handed_over:
             own = ""
@@ -258,7 +254,7 @@ class Agent(AgentSteps):
             self._audit.watching(hooks.recorded),
         ):
             for seen in sorted(steered_by):
-                request.saw(seen, references)
+                request.saw(seen)
             source = (origin, request, frozenset(steered_by), turns)
             with self._answering:
                 self._turn_hook = hooks.model_turn
@@ -435,7 +431,6 @@ class Agent(AgentSteps):
             started,
             Cues(hooks, self._still_waiting_s),
             limit_s=self._limits.max_seconds,
-            client=self._registry.client,
             first=1 + len(remembered),
             foreign=foreign,
             pc_words=[text] if foreign else [],  # outside text, if the owner takes it over

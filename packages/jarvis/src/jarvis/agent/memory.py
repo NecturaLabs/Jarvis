@@ -22,13 +22,12 @@ from jarvis.agent.content import message_text
 from jarvis.agent.digest import is_summary, rendered, result_limit, summary_tokens
 from jarvis.memory import SHED_TO, Conversation, Turn, fold_view, view_of
 from jarvis.model import ModelCancelledError, Thinking
-from jarvis.operations import REMEMBERED, Result, current_request
+from jarvis.operations import REMEMBERED, Result
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.transcript import new_session_id
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
     from jarvis.agent.base import SharedSession
     from jarvis.agent.hooks import Hooks
@@ -172,27 +171,6 @@ class AgentMemory(AgentBase):
         """Forget the conversation, this request with it, once the request in flight ends."""
         self._forget_next = True
 
-    def resume(self, path: Path) -> bool:
-        """Continue a conversation saved by `Conversation.save`; return whether it was read.
-
-        It comes back as it was saved, with what drew on outside text or the owner's files still
-        marked, so it still puts actions behind a yes. The operations forget what they kept, as
-        for a new conversation. A file that cannot be read leaves the conversation as it was.
-        """
-        restored = Conversation(
-            self._memory.budget, self._memory.idle_s, reader=self._memory.reader
-        )
-        if not restored.load(path):
-            return False
-        self._memory = restored
-        self._memory.last = self._clock()
-        self._reset_operations()
-        self._last_used = 0
-        self._audit.record("memory_resumed", turns=len(restored.turns))
-        self._replace_shared()  # the session goes on from it, for the other channel too
-        self._save_memory()
-        return True
-
     def compact(self, *, everything: bool = False, focus: str = "") -> bool:
         """Fold the older turns into the summary now; return whether anything was folded.
 
@@ -310,12 +288,6 @@ class AgentMemory(AgentBase):
             summary = result
         return summary or None
 
-    def _summary_timeout(self) -> float:
-        request = current_request()
-        if self._registry.client and request is not None:
-            return min(self._limits.max_seconds, request.time_left())
-        return self._limits.max_seconds
-
     def _summary_call(self, system: str, text: str, *, tokens: int) -> str | None:
         """Ask the model, with no tools, for a summary of `text`; None when it fails.
 
@@ -339,16 +311,13 @@ class AgentMemory(AgentBase):
             self._primed = ""  # the server's cache now holds the summary's prompt
             try:
                 with self._model_turn():
-                    timeout = self._summary_timeout()
-                    if timeout <= 0:
-                        return None
                     message = self._model.chat(
                         [
                             {"role": "system", "content": prompt},
                             {"role": "user", "content": text + SUMMARY_ASK},
                         ],
                         [],
-                        timeout_s=timeout,
+                        timeout_s=self._limits.max_seconds,
                         max_tokens=tokens,
                     )
             except ModelCancelledError:

@@ -390,12 +390,6 @@ class AgentBase:
         thinking = self._limits.thinking
         return "none" if thinking is None else thinking.effort
 
-    def set_context_window(self, tokens: int) -> None:
-        """Recompute the history budget when a remote model reports a different window."""
-        if tokens > 0 and tokens != self._limits.context_tokens:
-            self._limits = replace(self._limits, context_tokens=tokens)
-            self._set_budgets()
-
     def set_thinking(self, section: AgentConfig) -> None:
         """Think as `section` says (its effort, caps and ceiling) from the next request on."""
         fresh = Limits.of(section, self._limits.context_tokens)

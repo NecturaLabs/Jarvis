@@ -159,8 +159,6 @@ class TurnState:
     answered: bool = False  # a model call returned: the model is in and working
     wrote: bool = False  # the model wrote words of the reply: a call returned, or one stopped
     stopped: bool = False  # cancelled before its reply was whole: what was said is all there is
-    client: bool = False  # client automation needs to distinguish partial work from completion
-    inspection_only: bool = False
     failed: bool = False  # model failure or an exhausted request
     estimate: int = 0  # the tokens the last model call was estimated to send
     last: bool = False  # the request's last step: the model may only answer
@@ -178,7 +176,6 @@ class TurnState:
     earned: int = 0  # steps and calls earned by the sounds played (`MAX_SOUND_PARTS`)
     step_began: float = 0.0  # when the step in flight asked the model
     stale: dict[str, tuple[str, tuple[str, int, int] | None]] = field(default_factory=dict)
-    denied: dict[str, tuple[str, str]] = field(default_factory=dict)
     discoveries: dict[str, str] = field(default_factory=dict, repr=False)
     web_actions: dict[int, str] = field(default_factory=dict)
     # A look-up's hash by its call's id(), then by the id() of the message that holds its result.
@@ -197,7 +194,6 @@ class TurnState:
     # The look-ups among `seen`: an action may change what they read, so it frees them to be
     # made again (`_note_tried`).
     reads: set[str] = field(default_factory=set[str])
-    pages: dict[str, set[str]] = field(default_factory=dict[str, set[str]])
     acted: int = 0  # how many actions ran so far in the request
     # Each action call by its hash: how many actions had run once it was made, itself counted only
     # if it ran. A repeat of it is an action like any other once another one ran since (run the
@@ -287,7 +283,6 @@ class ApprovedCall:
     op: Operation
     args: dict[str, Any]
     digest: str
-    began: float = 0.0
 
 
 REPEATED = Result(

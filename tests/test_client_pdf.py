@@ -87,7 +87,7 @@ def test_clean_pdf_contains_only_rendered_pages_and_returns_counts(
     assert b"/Subtype /Image" in data
 
 
-@pytest.mark.parametrize("state", ["denied", "symlink", "withdrawn"])
+@pytest.mark.parametrize("state", ["cancelled", "symlink", "withdrawn"])
 def test_a_pdf_copy_needs_a_plain_source_and_a_permission_that_holds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
@@ -98,9 +98,7 @@ def test_a_pdf_copy_needs_a_plain_source_and_a_permission_that_holds(
     monkeypatch.setattr(pdf, "redact", Mock(return_value=(b"%PDF-output", 1, {"phone": 1})))
     op = pdf.operation(tmp_path, documents.Workspace(lambda: state != "withdrawn", save))
     args = {"path": "input.pdf", "output": "new.pdf", "fields": ["phone"]}
-    with request_scope(foreign=False) as req:
-        if state == "denied":
-            req.blocked.add("write_file")
+    with request_scope(foreign=False, cancelled=lambda: state == "cancelled"):
         assert not op.run({**args, "path": "alias.pdf"} if state == "symlink" else args).ok
     save.assert_not_called()
     with request_scope(foreign=False):

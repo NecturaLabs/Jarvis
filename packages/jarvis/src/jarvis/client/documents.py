@@ -134,15 +134,9 @@ def matches(text: str, field: str, *, labeled: bool = False) -> list[tuple[int, 
 PATH = {"type": "string", "minLength": 1, "maxLength": 512}
 
 
-def _allowed(name: str, access: Workspace) -> bool:
+def _allowed(access: Workspace) -> bool:
     request = current_request()
-    return access.allowed() and not (
-        request
-        and (
-            request.cancelled()
-            or request.blocked.intersection({name, "read_file", "write_file", "run_command"})
-        )
-    )
+    return access.allowed() and not (request and request.cancelled())
 
 
 def _authorize_inputs(args: dict[str, Any]) -> None:
@@ -192,7 +186,7 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
     """Bind one document change to the source revision and a new destination."""
 
     def run(args: dict[str, Any]) -> Result:
-        if not _allowed(name, access):
+        if not _allowed(access):
             return Result("Document access blocked. Stop and report.", ok=False, category="blocked")
         _authorize_inputs(args)
         source = workspace_path(root, args["path"]).relative_to(root) if "path" in props else None
