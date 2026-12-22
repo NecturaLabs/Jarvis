@@ -76,6 +76,10 @@ impl Guard {
         {
             self.sources += 1;
         }
+        // A search can open its first results as well.
+        if name == "web_search" && ok {
+            self.sources += result["read"].as_u64().unwrap_or(0) as usize;
+        }
         if spec["effect"] != true && name != "preview_inspect" {
             return;
         }

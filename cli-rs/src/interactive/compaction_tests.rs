@@ -34,6 +34,8 @@ fn serve(steps: Vec<Value>, summary: Summary, fail: bool) -> (String, Seen) {
             let mut stream = stream.unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut size = 0;
+            let mut route = String::new();
+            let _ = reader.read_line(&mut route);
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
@@ -48,6 +50,16 @@ fn serve(steps: Vec<Value>, summary: Summary, fail: bool) -> (String, Seen) {
             let Ok(request) = serde_json::from_slice::<Value>(&body) else {
                 continue;
             };
+            if route.contains("/web/") {
+                let out = web(&route, &request).to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                    out.len()
+                );
+                log.lock().unwrap().push(request);
+                continue;
+            }
             let message = if is_summary(&request) {
                 summaries += 1;
                 json!({"role":"assistant","content":summary(summaries)})
@@ -94,6 +106,23 @@ fn serve(steps: Vec<Value>, summary: Summary, fail: bool) -> (String, Seen) {
         }
     });
     (addr, seen)
+}
+
+/// A search with three results. The second page cannot be read.
+fn web(route: &str, request: &Value) -> Value {
+    if route.contains("/web/search") {
+        let rows = ["lamp", "gone", "wick"].iter().enumerate();
+        let rows = rows.map(|(i, name)| {
+            format!(
+                "{}. {name} (www.example.com)\n   https://www.example.com/{name}\n   A snippet.",
+                i + 1
+            )
+        });
+        let rows: Vec<_> = rows.collect();
+        return json!({"ok":true,"text":format!("Results for 'lamps':\n{}", rows.join("\n"))});
+    }
+    let url = field(request, "url");
+    json!({"ok":!url.ends_with("gone"),"text":format!("Page text of {url}.\n1. A numbered line")})
 }
 
 const NOTES: Summary = |_| "- Requests: check the panels\n- Current Work: NOTES: files were read, and the north panel was measured.";
@@ -672,6 +701,45 @@ fn a_typed_instruction_decides_what_a_compaction_keeps() -> Result<()> {
     );
     assert!(told.contains("keep only the letter Q, nothing else"));
     assert_eq!(chat.rt.conv.data["summary"], "Q");
+    Ok(())
+}
+
+#[test]
+fn a_search_can_open_its_first_results_as_sources_of_their_own() -> Result<()> {
+    let steps = vec![
+        call(1, "web_search", json!({"query":"lamps","read":3})),
+        json!({"role":"assistant","content":"The lamp page says so [S1]."}),
+    ];
+    let (server, seen) = serve(steps, NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    let reply = run(&mut chat, "Look up lamps")?;
+    let seen = seen.lock().unwrap();
+    // The server's own search knows nothing of the pages, and each is asked for the query.
+    assert_eq!(seen[1], json!({"query":"lamps"}));
+    assert!(seen[2..5].iter().all(|read| read["find"] == "lamps"));
+    let given = results(seen.last().unwrap()).remove(0);
+    assert!(
+        given.starts_with("<data origin=\"web\">Results for"),
+        "{given}"
+    );
+    assert!(
+        given.contains("[S1] https://www.example.com/lamp\nPage text of"),
+        "{given}"
+    );
+    assert!(
+        given.contains("[S2] https://www.example.com/wick\n"),
+        "{given}"
+    );
+    assert!(
+        !given.contains("Page text of https://www.example.com/gone"),
+        "{given}"
+    );
+    assert!(reply.contains("https://www.example.com/lamp"), "{reply}");
+    assert_eq!(chat.rt.conv.turns()[0]["outside"], "web");
+    let shown: Vec<_> = chat.events.try_iter().collect();
+    let tool = shown.iter().find(|e| e["type"] == "tool").unwrap();
+    assert_eq!(tool["summary"], "Found 3 results, read 2 pages");
     Ok(())
 }
 

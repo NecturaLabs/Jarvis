@@ -197,6 +197,16 @@ def capture(root: Path) -> str:
                     "Use results before searching again. Prefer the original paper or abstract. "
                     "Credit snippets and secondary reports as such. For Reddit use reddit_search."
                 )
+                # The client opens the pages itself, so any server's search will do.
+                schema["function"]["parameters"]["properties"]["read"] = {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3,
+                    "description": (
+                        "Also open this many top results at once. Use it whenever the answer "
+                        "needs what the pages say."
+                    ),
+                }
             elif name == "web_read":
                 schema["function"]["description"] = (
                     "Read by full URL. Use find for passages, reddit_read for post IDs. "

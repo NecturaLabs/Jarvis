@@ -4,7 +4,10 @@ use jiff::{Span, Timestamp, tz::TimeZone};
 use regex::Regex;
 use reqwest::Url;
 use serde_json::{Value, json};
-use std::sync::{LazyLock, atomic::AtomicBool};
+use std::{
+    sync::{LazyLock, atomic::AtomicBool},
+    thread,
+};
 
 use crate::{
     Gateway,
@@ -130,6 +133,42 @@ impl Gateway {
             result["reason"] = json!("challenge");
         }
         Ok(result)
+    }
+
+    /// Open the first `count` results a search listed, side by side. A page that cannot be read
+    /// is left out. Reddit has its own reader.
+    pub fn read_results(
+        &self,
+        found: &str,
+        query: &str,
+        count: usize,
+        cancel: &AtomicBool,
+    ) -> Vec<(String, String)> {
+        let addresses: Vec<&str> = ITEM
+            .captures_iter(found)
+            .filter_map(|item| item.get(1))
+            .map(|m| m.as_str())
+            .filter(|s| public_parts(s).is_some_and(|(host, _)| !reddit(&host)))
+            .take(count)
+            .collect();
+        thread::scope(|scope| {
+            let reads: Vec<_> = addresses
+                .iter()
+                .map(|url| {
+                    let args = json!({"url":url,"find":query});
+                    scope
+                        .spawn(move || self.research_request("/gateway/v1/web/read", &args, cancel))
+                })
+                .collect();
+            reads
+                .into_iter()
+                .zip(&addresses)
+                .filter_map(|(read, url)| {
+                    let page = read.join().ok()?.ok().filter(|page| page["ok"] == true)?;
+                    Some(((*url).to_owned(), page["text"].as_str()?.to_owned()))
+                })
+                .collect()
+        })
     }
 
     pub(crate) fn lookup(

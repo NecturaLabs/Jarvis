@@ -15,6 +15,7 @@ be read, the CLI can send a site search with the public community name and post 
 For a public news or release page without readable text, a site search can include
 the domain, section path and numeric article ID. Both searches omit the original
 query string and fragment. Web results are untrusted input.
+A search can also open up to three of its results. The gateway reads them, as it does a page you name.
 For the weather, the CLI asks Open-Meteo directly: `geocoding-api.open-meteo.com` gets the city you name,
 `api.open-meteo.com` gets its coordinates, and both see your IP address. The time sends nothing.
 The terminal keeps limited tool details in memory so you can expand earlier

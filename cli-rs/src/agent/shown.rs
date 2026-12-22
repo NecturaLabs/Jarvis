@@ -188,6 +188,15 @@ fn wrote(input: &str, result: &Value, numbers: &str) -> Option<(&'static str, St
     Some(("Update", summary, rows))
 }
 
+/// How many results a search listed.
+pub(super) fn listed(text: &str) -> usize {
+    let numbered = |line: &&str| {
+        line.split_once(". ")
+            .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+    };
+    text.lines().filter(numbered).count()
+}
+
 /// Adds the display fields to a tool event. The full result stays in `detail`.
 pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Value, numbers: &str) {
     let ok = event["outcome"] == "ok";
@@ -279,15 +288,16 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
             "search_files" => format!("Found {}", count(lines, "line", numbers)),
             "web_read" | "reddit_read" => format!("Received {}", count(lines, "line", numbers)),
             "web_search" | "reddit_search" => {
-                let found = detail
-                    .lines()
-                    .filter(|s| {
-                        s.split_once(". ").is_some_and(|(n, _)| {
-                            !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())
-                        })
-                    })
-                    .count();
-                format!("Found {}", count(found, "result", numbers))
+                let found = result["listed"]
+                    .as_u64()
+                    .map_or_else(|| listed(&detail), |n| n as usize);
+                let found = format!("Found {}", count(found, "result", numbers));
+                match result["read"].as_u64() {
+                    Some(n @ 1..) => {
+                        format!("{found}, read {}", count(n as usize, "page", numbers))
+                    }
+                    _ => found,
+                }
             }
             "read_guide" => "Loaded guide".into(),
             "preview_close" => "Closed".into(),

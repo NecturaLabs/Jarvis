@@ -28,6 +28,11 @@ fn schema(name: &str, effect: bool, required: &[&str], properties: Value) {
     for field in params["properties"].as_object_mut().unwrap().values_mut() {
         field.as_object_mut().unwrap().remove("description");
     }
+    if name == "web_search" {
+        // The client opens the results itself. The server never sees this field.
+        let fields = params["properties"].as_object_mut().unwrap();
+        assert!(fields.remove("read").is_some());
+    }
     let mut expected =
         json!({"type":"object","additionalProperties":false,"properties":properties});
     if !required.is_empty() {

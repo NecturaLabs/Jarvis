@@ -21,6 +21,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   can use it in later requests. A command sent while Jarvis works runs after the reply.
 - The CLI has a guide for building games, covering their look, feel, controls and what to check by playing.
 - The CLI answers the time from the computer's clock and the weather from Open-Meteo, without a web search.
+- A CLI web search can open its top three results in the same step, as Web does. Before, each page took a step
+  of its own.
 - "Conversation compacted" in the CLI opens with Ctrl+O to show the notes that replaced the older work.
   Page previews can press letter and digit keys.
 - Tell the CLI to remember something and it keeps a note for every folder or for this project. It saves

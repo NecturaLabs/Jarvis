@@ -1014,6 +1014,12 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 8
+              },
+              "read": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 3,
+                "description": "Also open this many top results at once. Use it whenever the answer needs what the pages say."
               }
             },
             "required": [

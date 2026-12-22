@@ -441,7 +441,7 @@ impl Runtime {
              Use calculate when offered for requested arithmetic. \
              If browsing is forbidden, use no network tools, admit unknown current facts, and never guess or estimate figures. \
              When asked to look up, check or verify a fact online or cite a source, always use web_search/web_read first — even for well-known facts; otherwise search for changing, uncertain or consequential facts and answer stable facts directly. \
-             Open a returned web_search URL with web_read to inspect its content before judging it irrelevant or searching again; never guess URLs. A search snippet may be out of date, so open the page before you call a figure current, such as a price, and link the page it came from. \
+             Set read on web_search to open the top results in the same step. Open another returned URL with web_read before judging it irrelevant or searching again; never guess URLs. A search snippet may be out of date, so open the page before you call a figure current, such as a price, and link the page it came from. \
              Disclose failed verification when requested or material; omit irrelevant lookup failures. \
              Distinguish snippets, secondary reports, abstracts and full papers. Keep namesakes separate without connecting evidence.",
         );
@@ -1722,8 +1722,50 @@ impl Runtime {
             }
             return Ok(result);
         }
+        if name == "web_search" && args["read"].is_u64() {
+            return Ok(self.search_and_read(args, t, cancel));
+        }
         Ok(self.gateway.execute(name, args, cancel))
     }
+    /// A search that also opens its first results, which saves the model a step for each page.
+    fn search_and_read(&mut self, args: &Value, t: &mut Turn, cancel: &AtomicBool) -> Value {
+        let mut query = args.clone();
+        let count = query
+            .as_object_mut()
+            .and_then(|fields| fields.remove("read"))
+            .and_then(|n| n.as_u64())
+            .unwrap_or(0) as usize;
+        let mut result = self.gateway.execute("web_search", &query, cancel);
+        if result["ok"] != true || tools::denied(&self.p, "web_read") {
+            return result;
+        }
+        let mut text = result["text"].as_str().unwrap_or_default().to_owned();
+        result["listed"] = json!(shown::listed(&text));
+        let words = args["query"].as_str().unwrap_or_default();
+        let pages = self.gateway.read_results(&text, words, count, cancel);
+        result["read"] = json!(pages.len());
+        for (url, page) in &pages {
+            let page: String = page.chars().take(PAGE_CHARS).collect();
+            self.sources.push(storage::redacted(&page));
+            self.places
+                .push(crate::claims::place("web_read", &json!({"url":url})));
+            t.opened_urls.insert(page_address(url));
+            text.push_str(&format!("\n\n[S{}] {url}\n{page}", self.sources.len()));
+        }
+        result["text"] = json!(text);
+        result
+    }
+}
+/// What a search shows of each page it opens. The page itself can still be read whole.
+const PAGE_CHARS: usize = 4000;
+/// One spelling for an address, without its fragment.
+fn page_address(raw: &str) -> String {
+    url::Url::parse(raw.trim())
+        .map(|mut parsed| {
+            parsed.set_fragment(None);
+            parsed.to_string()
+        })
+        .unwrap_or_else(|_| raw.trim().to_owned())
 }
 // The protocol can append a call even after several sentences. Report activity
 // without giving the display any of the model's provisional content.
@@ -2366,20 +2408,12 @@ impl Turn {
         result: &Value,
         stagnant: bool,
     ) -> Option<&'static str> {
-        let normalize = |raw: &str| {
-            url::Url::parse(raw.trim())
-                .map(|mut parsed| {
-                    parsed.set_fragment(None);
-                    parsed.to_string()
-                })
-                .unwrap_or_else(|_| raw.trim().to_owned())
-        };
         if name == "web_search" && result["ok"] == true {
             let text = result["text"].as_str().unwrap_or_default();
             for line in text.lines() {
                 let trimmed = line.trim();
                 if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-                    self.search_urls.insert(normalize(trimmed));
+                    self.search_urls.insert(page_address(trimmed));
                 }
             }
             if stagnant
@@ -2395,7 +2429,7 @@ impl Turn {
         } else if name == "web_read"
             && let Some(raw) = args["url"].as_str()
         {
-            let target = normalize(raw);
+            let target = page_address(raw);
             self.opened_urls.insert(target.clone());
             if result["ok"] == true && stagnant {
                 return Some(
