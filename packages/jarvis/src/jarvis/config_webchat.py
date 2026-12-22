@@ -13,7 +13,11 @@ def whole_path(value: str) -> str:
         ValueError: it is not a whole path.
     """
     cleaned = value.strip()
-    if cleaned and ("\0" in cleaned or not Path(cleaned).expanduser().is_absolute()):
+    try:
+        whole = "\0" not in cleaned and Path(cleaned).expanduser().is_absolute()
+    except RuntimeError:  # `~` and the name of no user
+        whole = False
+    if cleaned and not whole:
         msg = "a program must be named by its whole path"
         raise ValueError(msg)
     return cleaned

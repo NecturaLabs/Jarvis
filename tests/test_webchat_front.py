@@ -116,6 +116,10 @@ REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "another host": ("GET / HTTP/1.1\r\nHost: evil.example.test\r\n\r\n",),
     "a space after the host": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test \r\n\r\n",),
     "a tab after the host": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test\t\r\n\r\n",),
+    "a space and a line feed": ("GET /mark.svg HTTP/1.1\r\nHost: chat.example.test \n\r\n\r\n",),
+    "a header after a line feed": (
+        "GET /mark.svg HTTP/1.1\r\nHost: chat.example.test\t\nX-A: 1\r\n\r\n",
+    ),
     "two spaces before the host": ("GET /mark.svg HTTP/1.1\r\nHost:  chat.example.test\r\n\r\n",),
     "a space after the page": (f"GET /chat.css HTTP/1.1\r\n{HOST}Origin: {PAGE} \r\n\r\n",),
     "no host": ("GET / HTTP/1.1\r\n\r\n",),
@@ -426,7 +430,7 @@ def test_the_program_is_named_by_its_whole_path_and_told_nothing_of_the_server(
     path = _script(tmp_path / "jarvis-web", says)
     assert not front.problem(path)
     monkeypatch.chdir(tmp_path)
-    for name in ("jarvis-web", "./jarvis-web"):  # it would mean another file in another folder
+    for name in ("jarvis-web", "./jarvis-web", "~nobody-by-this-name/jarvis-web"):
         with pytest.raises(ValueError, match="whole path"):
             WebchatConfig(program=name)
     assert (

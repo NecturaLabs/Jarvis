@@ -446,6 +446,25 @@ def test_readers_who_take_nothing_share_one_copy_of_a_file(tmp_path: Path, proto
     assert after - before < 48  # a copy each would be 480
 
 
+@needs_program
+def test_past_64_http3_connections_the_next_is_turned_to_tcp(tmp_path: Path) -> None:
+    cert, key = ensure_self_signed_cert(tmp_path / "tls")
+
+    async def fill(port: int) -> int:
+        async with contextlib.AsyncExitStack() as held:
+            for _ in range(64):
+                await held.enter_async_context(_h3_connect(port, cert))
+            with pytest.raises(ConnectionError):
+                await held.enter_async_context(_h3_connect(port, cert))
+            context = ssl.create_default_context(cafile=str(cert))
+            async with httpx.AsyncClient(http2=True, verify=context, trust_env=False) as client:
+                reply = await client.get(f"https://127.0.0.1:{port}/api/status")
+                return reply.status_code
+
+    with _through_rust(Site("", tmp_path, ChatService(_model())), cert, key) as srv:
+        assert asyncio.run(fill(srv.port)) == 200
+
+
 def test_a_request_the_server_drops_is_a_bad_gateway(
     h3_server: tuple[Secure, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
