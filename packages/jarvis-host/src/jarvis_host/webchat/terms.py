@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 # The version of the terms in ui/terms.html: their date, with a number when they change twice in a
 # day. A new version asks every profile to accept them again.
-TERMS_VERSION = "2026-12-22"
+TERMS_VERSION = "2026-12-23"
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int, int]] = set()
 
