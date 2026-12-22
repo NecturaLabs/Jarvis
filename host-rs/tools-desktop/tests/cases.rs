@@ -7,8 +7,8 @@ mod common;
 
 use std::{collections::BTreeMap, os::unix::net::UnixListener};
 
-use common::{Root, cases, hyprland};
-use jarvis_tools_desktop::{call, entries::Programs, game};
+use common::{Root, call, cases, hyprland};
+use jarvis_tools_desktop::{entries::Programs, game};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

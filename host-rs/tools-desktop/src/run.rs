@@ -4,8 +4,9 @@ use std::{
     collections::HashMap,
     io::{self, Read as _, Write as _},
     os::fd::AsFd as _,
+    path::Path,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
 };
@@ -18,11 +19,18 @@ use rustix::{
 /// What a program is started with, and nothing else. `PATH` says where it is looked for.
 pub type Environment = HashMap<String, String>;
 
-pub struct Limits {
+pub struct Limits<'a> {
     pub time: Duration,
+    /// Whether nobody waits for it any more.
+    pub is_stopped: &'a dyn Fn() -> bool,
     /// How much it may write.
     pub output: u64,
 }
+
+/// It has a program end with its parent.
+const SETPRIV: &str = "/usr/bin/setpriv";
+/// How often it is looked whether nobody waits any more.
+const CHECK: Duration = Duration::from_millis(50);
 
 pub struct Ran {
     pub done: bool,
@@ -30,18 +38,26 @@ pub struct Ran {
     pub output: Vec<u8>,
 }
 
-fn command(name: &str, args: &[&str], environment: &Environment) -> Command {
+/// A program that ends with the thread that started it, and so with this one.
+fn command(name: &str, args: &[&str], environment: &Environment) -> io::Result<Command> {
     // Looked for here, as `Command` would go by the `PATH` of this program, which has none.
     let folders = environment.get("PATH").map_or("/usr/bin", String::as_str);
     let mut places = folders.split(':').map(|folder| format!("{folder}/{name}"));
-    let place = places.find(|place| std::path::Path::new(place).is_file());
-    let mut command = Command::new(place.unwrap_or_else(|| format!("/nonexistent/{name}")));
+    let place = places.find(|place| Path::new(place).is_file());
+    let place = place.ok_or(io::ErrorKind::NotFound)?;
+    let mut command = if Path::new(SETPRIV).is_file() {
+        let mut command = Command::new(SETPRIV);
+        command.args(["--pdeathsig", "KILL", "--", &place]);
+        command
+    } else {
+        Command::new(place)
+    };
     command.args(args).env_clear().envs(environment);
-    command
+    Ok(command)
 }
 
 /// Runs a program and gives what it wrote. One that takes too long is killed, with an error that says
-/// `TimedOut`.
+/// `TimedOut`, and so is one that nobody waits for, with `Interrupted`.
 pub fn read(
     name: &str,
     args: &[&str],
@@ -49,7 +65,7 @@ pub fn read(
     limits: &Limits,
 ) -> io::Result<Ran> {
     let until = Instant::now() + limits.time;
-    let mut command = command(name, args, environment);
+    let mut command = command(name, args, environment)?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -63,8 +79,18 @@ pub fn read(
         let read = output.map(|output| output.take(most).read_to_end(&mut all));
         let _ = send.send(read.transpose().map(|_| all));
     });
-    let Ok(output) = read.recv_timeout(until.saturating_duration_since(Instant::now())) else {
-        return Err(kill(&mut child));
+    let output = loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match read.recv_timeout(left.min(CHECK)) {
+            Ok(output) => break output,
+            Err(RecvTimeoutError::Disconnected) => return Err(kill(&mut child)),
+            Err(RecvTimeoutError::Timeout) if (limits.is_stopped)() => {
+                kill(&mut child);
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            Err(RecvTimeoutError::Timeout) if left.is_zero() => return Err(kill(&mut child)),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
     };
     let output = output?;
     if output.len() as u64 > limits.output {
@@ -85,7 +111,7 @@ pub fn give(
     time: Duration,
 ) -> io::Result<bool> {
     let until = Instant::now() + time;
-    let mut command = command(name, args, environment);
+    let mut command = command(name, args, environment)?;
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -137,8 +163,40 @@ mod tests {
         read("sh", &["-c", script], &environment, limits)
     }
 
-    fn within(time: Duration) -> Limits {
-        Limits { time, output: 1000 }
+    fn within(time: Duration) -> Limits<'static> {
+        Limits {
+            time,
+            is_stopped: &|| false,
+            output: 1000,
+        }
+    }
+
+    #[test]
+    fn a_program_that_nobody_waits_for_is_ended() {
+        let start = Instant::now();
+        let limits = Limits {
+            is_stopped: &|| start.elapsed() > SHORT,
+            ..within(SOON * 2)
+        };
+        let error = shell("exec sleep 60", &limits).err();
+        let error = error.map(|error| error.kind());
+        assert_eq!(error, Some(io::ErrorKind::Interrupted));
+        assert!(start.elapsed() < SOON);
+    }
+
+    /// The parent of a program is the thread that waits for it.
+    #[test]
+    fn a_program_ends_with_its_parent() {
+        let environment = Environment::from([("PATH".to_owned(), "/usr/bin".to_owned())]);
+        let start = move || {
+            let mut command = command("sleep", &["60"], &environment).unwrap();
+            let mut child = command.stdout(Stdio::null()).spawn().unwrap();
+            thread::sleep(SHORT); // until it is the program itself
+            assert_eq!(child.try_wait().unwrap(), None);
+            child
+        };
+        let mut child = thread::spawn(start).join().unwrap();
+        assert!(!end(&mut child, Instant::now() + SOON).unwrap());
     }
 
     #[test]

@@ -7,17 +7,27 @@ shown (the numbers of `pc_windows`), and all of it for when there is no program.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import logging
 import os
-from pathlib import Path  # ruff: ignore[typing-only-standard-library-import] - pydantic reads it
-from typing import TYPE_CHECKING, Any, Final, Literal, Self, override
+import re
+import stat
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, Literal, Self, cast, override
 
 from pydantic import BaseModel, TypeAdapter, ValidationError, model_validator
 
 from jarvis import contract
 from jarvis.config import AppConfig
-from jarvis.operations import OperationError, OperationRefusedError, current_request
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    OperationStoppedError,
+    UncertainOutcomeError,
+    current_request,
+)
 from jarvis.policy import Origin
 from jarvis_host.pc import hyprland
 from jarvis_host.pc.desktopapps import application_dirs, installed_apps
@@ -27,14 +37,19 @@ from jarvis_host.pc.steamgames import steam_games, steam_roots
 from jarvis_host.pc.windows import Seen, Win, WindowOps
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis.config_tools import ToolsConfig
     from jarvis.pictures import PictureCache
     from jarvis_host.toolprogram import ToolProgram
 
 LOG = logging.getLogger(__name__)
 SESSION: Final = "desktop"  # the program keeps nothing between two calls
-# For a program that hangs. A workspace of many windows takes a while, and `grim` has 10 s for each.
-WITHIN_S: Final = 60.0
+# How long a program that hangs is waited for. It has less than that for a picture, so that it says
+# by itself that one took too long.
+WITHIN_S: Final = {"pc_windows": 10.0, "installed_programs": 10.0, "pc_screenshot": 60.0}
+PICTURE_S: Final = 30.0
+LOST: Final = "the tool program ended or hung after it was told to do it"
 # What the programs that take and copy a picture need to find the screen.
 SCREEN: Final = ("PATH", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "TMPDIR")
 
@@ -45,14 +60,16 @@ type _Identity = tuple[str, str, str, int]  # the fields of a `WindowId`
 class _Failed(BaseModel):
     """Why the program did not do it, and what it knew by then."""
 
-    kind: Literal["operation", "refused"]
+    kind: Literal["operation", "refused", "stopped"]
     text: str
     note: str
     outside: bool  # `text` holds a program's own words
     open: list[_Identity] | None  # every window, when they were read before it failed
 
-    def error(self) -> OperationError:
+    def error(self) -> OperationError | OperationStoppedError:
         """Return the error that Python itself would have raised."""
+        if self.kind == "stopped":
+            return OperationStoppedError(self.text)
         kind = OperationRefusedError if self.kind == "refused" else OperationError
         origin = Origin.PROCESS if self.outside else Origin.TOOL_STATUS
         return kind(self.text, origin=origin, note=self.note)
@@ -78,9 +95,8 @@ class _Windows(BaseModel):
 class _Taken(BaseModel):
     """A screenshot that the program saved."""
 
-    path: Path
+    path: str
     what: str
-    names_program: bool
     copied: bool
     open: list[_Identity] | None  # every window, when a listed one was taken
 
@@ -99,22 +115,60 @@ def _ask[T](
 ) -> T | _Failed | None:
     """Return what the program found in the `form` it has, or None when Python must look.
 
-    These calls change nothing that was there, so what the program had when it ended is done again:
-    a screenshot may then be saved twice.
+    These calls only read, so what the program had when it ended is read again.
     """
     try:
-        said = program.call(name, args, session=SESSION, within=WITHIN_S, setting=setting)
+        said = program.call(name, args, session=SESSION, within=WITHIN_S[name], setting=setting)
     except TimeoutError:
         return None
-    if not said:
+    if said is None or said == {}:
         return None
-    try:
-        if "failed" in said:
-            return _Failed.model_validate(said["failed"])
-        return form.validate_python(said.get("done"))
-    except ValidationError:  # its message may hold a window's title
+    if (answer := _read(said, form)) is None:
         LOG.warning("an answer of jarvis-tools to %s has another form; Python answers", name)
+    return answer
+
+
+def _act[T](  # ruff: ignore[too-many-parameters] - as `_ask`, and what stops it
+    program: ToolProgram,
+    name: str,
+    args: dict[str, Any],
+    setting: dict[str, Any],
+    form: TypeAdapter[T],
+    *,
+    stopped: Callable[[], bool] | None = None,
+) -> T | _Failed | None:
+    """Return what came of a call that leaves something behind, or None when it was not begun.
+
+    Raises:
+        UncertainOutcomeError: the program had the call, and gave no answer that can be read. It may
+            have done it, so nobody does it again.
+    """
+    try:
+        said = program.call(
+            name, args, session=SESSION, within=WITHIN_S[name], setting=setting, stopped=stopped
+        )
+    except TimeoutError as exc:
+        raise UncertainOutcomeError(LOST) from exc
+    if said is None:
         return None
+    if (answer := _read(said, form)) is None:
+        raise UncertainOutcomeError(LOST)
+    return answer
+
+
+def _read[T](said: object, form: TypeAdapter[T]) -> T | _Failed | None:
+    """Return the program's answer, or None for one in another form.
+
+    What is wrong with it is not said: that may hold a window's title.
+    """
+    if not isinstance(said, dict):
+        return None
+    answer = cast("dict[str, object]", said)
+    with contextlib.suppress(ValidationError):
+        if "failed" in answer:
+            return _Failed.model_validate(answer["failed"])
+        return form.validate_python(answer.get("done"))
+    return None
 
 
 def _socket() -> str | None:
@@ -175,29 +229,64 @@ class RustScreenshots(ScreenshotOps):
 
     @override
     def take(self, args: dict[str, Any]) -> Taken:
-        asked = {**args, "stamp": self.stamp()}
-        if args["of"] == "window" and args.get("window") is not None:
+        stamp = self.stamp()
+        asked = {**args, "stamp": stamp}
+        if args["of"] != "window":
+            asked.pop("window", None)
+        elif args.get("window") is not None:
             listed = self._windows.listed(int(args["window"])).identity
             asked["window"] = [listed.address, listed.stable, listed.klass, listed.pid]
         setting = {
             "caller": _caller(),
             "socket": _socket(),
-            "folder": str(self._folder.absolute()),
+            "folder": str(folder := self._folder.absolute()),
             "environment": {name: os.environ[name] for name in SCREEN if name in os.environ},
             "largest": MAX_PICTURE_BYTES,
+            # By the clock that also runs while the program is stopped or the PC sleeps.
+            "until": time.clock_gettime(time.CLOCK_BOOTTIME) + PICTURE_S,
         }
-        done = _ask(self._program, "pc_screenshot", asked, setting, _TAKEN)
+        request = current_request()
+        stopped = None if request is None else request.cancelled
+        done = _act(self._program, "pc_screenshot", asked, setting, _TAKEN, stopped=stopped)
         if done is None:
             return super().take(args)
         if done.open is not None:
             self._windows.keep_open(itertools.starmap(WindowId, done.open))
         if isinstance(done, _Failed):
             raise done.error()
+        path = Path(done.path)
+        if path.parent != folder or not _is_named(path.name, stamp):
+            raise UncertainOutcomeError(LOST)
+        names_program = args["of"] in {"window", "active_window"}
+        what = done.what if names_program else self.place(args)
         try:
-            data = done.path.read_bytes()
+            data = _picture(path)
         except OSError as exc:
             raise OperationError(contract.DESKTOP["said"]["screenshot"]["unsaved"]) from exc
-        return Taken(done.path, done.what, done.names_program, done.copied, data)
+        return Taken(path, what, names_program, done.copied, data)
+
+
+def _is_named(name: str, stamp: str) -> bool:
+    """Whether a file has the name of a picture taken at `stamp`."""
+    return re.fullmatch(rf"screenshot-{re.escape(stamp)}(-[1-9][0-9]?)?\.png", name) is not None
+
+
+def _picture(path: Path) -> bytes:
+    """Return a saved picture. It waits for no pipe, follows no link and reads no endless file.
+
+    Raises:
+        OSError: it cannot be read, or is none of the program's.
+    """
+    file = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(file, "rb") as picture:
+        if not stat.S_ISREG(os.fstat(file).st_mode):
+            msg = "no regular file"
+            raise OSError(msg)
+        data = picture.read(MAX_PICTURE_BYTES + 1)
+    if len(data) > MAX_PICTURE_BYTES:
+        msg = "too large"
+        raise OSError(msg)
+    return data
 
 
 def _program(tools: ToolsConfig) -> ToolProgram | None:

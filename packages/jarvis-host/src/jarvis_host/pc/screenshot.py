@@ -113,6 +113,16 @@ def save_folder(home: Path, env: Mapping[str, str]) -> Path:
     return folders(home, env)[0]
 
 
+def _refuse_large(width: int, height: int) -> None:
+    """Refuse a picture of more pixels, or a longer side, than one may have.
+
+    Raises:
+        CaptureError: it is too large.
+    """
+    if max(width, height) > _LIMITS["side"] or width * height > MAX_PIXELS:
+        raise CaptureError(_SAID["large"])
+
+
 def _decoded(data: bytes) -> Image.Image:
     """Return grim's PNG, decoded after its size was checked.
 
@@ -125,8 +135,7 @@ def _decoded(data: bytes) -> Image.Image:
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
         raise CaptureError(unreadable) from exc
     width, height = image.size
-    if width * height > MAX_PIXELS:
-        raise CaptureError(_SAID["large"])
+    _refuse_large(width, height)
     try:
         image.load()
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
@@ -196,18 +205,27 @@ class ScreenshotOps:
         if screen is None:
             raise CaptureError(_SAID["no_screen"])
         scale = screen.scale  # windows are captured in pixels, laid out in layout units
-        canvas = Image.new(
-            "RGB", (round(screen.width * scale), round(screen.height * scale)), _BACKDROP
-        )
+        width, height = round(screen.width * scale), round(screen.height * scale)
+        _refuse_large(width, height)
+        canvas = Image.new("RGB", (width, height), _BACKDROP)
         # Tiled windows first, floating ones over them, a fullscreen one over everything.
         for window in sorted(on, key=lambda w: (w.fullscreen, w.floating)):
             picture = _decoded(self._window(window)).convert("RGB")
             size = (max(round(window.width * scale), 1), max(round(window.height * scale), 1))
+            _refuse_large(*size)
             at = (round((window.x - screen.x) * scale), round((window.y - screen.y) * scale))
             canvas.paste(picture.resize(size), at)
         buffer = io.BytesIO()
         canvas.save(buffer, "PNG")
         return buffer.getvalue()
+
+    @staticmethod
+    def place(args: dict[str, Any]) -> str:
+        """Return how a picture of the screen or a workspace is called."""
+        if args["of"] == "screen":
+            return _SAID["screen"]
+        named = args["workspace"]
+        return _SAID["windows"].format(place=where(SPECIAL if named == BACKGROUND else str(named)))
 
     def _take(self, args: dict[str, Any]) -> tuple[bytes, str, bool]:
         """Return the picture, what it is of in words, and whether those words name a program.
@@ -217,7 +235,7 @@ class ScreenshotOps:
         """
         kind = str(args["of"])
         if kind == "screen":
-            return self._capture([]), _SAID["screen"], False
+            return self._capture([]), self.place(args), False
         desktop = self._windows.desktop
         if kind == "workspace":
             wanted = args.get("workspace")
@@ -225,7 +243,7 @@ class ScreenshotOps:
                 raise OperationError(_SAID["which_workspace"])
             workspace = SPECIAL if wanted == BACKGROUND else str(wanted)
             data = self._workspace(workspace, desktop.monitors(), desktop.windows())
-            return data, _SAID["windows"].format(place=where(workspace)), False
+            return data, self.place(args), False
         if kind == "window":
             if args.get("window") is None:
                 raise OperationError(_SAID["which_window"])

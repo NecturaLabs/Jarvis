@@ -40,15 +40,24 @@ pub fn knows(name: &str) -> bool {
     TOOLS.contains(&name)
 }
 
-/// Does one call, and nothing when Python must. It waits for Hyprland and the disk.
-pub fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
+/// Does one call, and nothing when Python must, with nothing begun. It waits for Hyprland, the disk and
+/// the programs that it starts, those only until `is_stopped`.
+pub fn call(
+    name: &str,
+    args: Value,
+    setting: Value,
+    is_stopped: &dyn Fn() -> bool,
+) -> Option<Value> {
     let place: Place = read(setting.clone())?;
     let desktop = Desktop {
         socket: place.socket.as_deref(),
     };
     match name {
         "pc_windows" => answer(windows::list(&read(args)?, &desktop)),
-        "pc_screenshot" => answer(screenshot::take(&read(args)?, &read(setting)?, &desktop)),
+        "pc_screenshot" => {
+            let (asked, setting) = (read(args)?, read(setting)?);
+            answer(screenshot::take(&asked, &setting, &desktop, is_stopped))
+        }
         "installed_programs" => {
             let mut programs = steam::games(&place.steam);
             programs.extend(entries::installed(&place.entries));

@@ -6,12 +6,13 @@
 
 use std::{
     fs::{self, OpenOptions},
-    io::{self, Write as _},
+    io,
     os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
     time::Duration,
 };
 
+use jarvis_system::until::Until;
 use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +54,9 @@ pub struct Setting {
     environment: Environment,
     /// How large a picture may be, in bytes.
     largest: u64,
+    /// Until when something may be begun, long before nobody waits for the answer any more.
+    #[serde(default)]
+    until: Until,
 }
 
 #[derive(Debug, Serialize)]
@@ -67,40 +71,34 @@ pub struct Taken {
     pub open: Option<Vec<Identity>>,
 }
 
-pub fn take(asked: &Asked, setting: &Setting, desktop: &Desktop) -> Result<Taken, Failed> {
+/// Takes one picture, saves it and copies it. Once it is too late, or nobody wants it any more, it begins
+/// nothing: no picture is saved then, and one that was saved before is named, and not copied.
+pub fn take(
+    asked: &Asked,
+    setting: &Setting,
+    desktop: &Desktop,
+    is_stopped: &dyn Fn() -> bool,
+) -> Result<Taken, Failed> {
     may_act(setting.caller.as_ref(), &say("screenshot", "action", &[]))?;
     let mut open = None;
-    match taken(asked, setting, desktop, &mut open) {
+    let camera = Camera {
+        setting,
+        desktop,
+        is_stopped,
+    };
+    match camera.taken(asked, &mut open) {
         Ok(taken) => Ok(Taken { open, ..taken }),
         Err(failed) => Err(Failed { open, ..failed }),
     }
 }
 
-fn taken(
-    asked: &Asked,
-    setting: &Setting,
-    desktop: &Desktop,
-    open: &mut Option<Vec<Identity>>,
-) -> Result<Taken, Failed> {
-    let camera = Camera { setting, desktop };
-    let (data, what, names_program) = camera.take(asked, open)?;
-    Picture::read(&data, FACTS.limits.pixels).map_err(bad)?;
-    let path = save(&setting.folder, &asked.stamp, &data)?;
-    let time = Duration::from_secs(FACTS.limits.copy_s);
-    let types = ["--type", "image/png"];
-    let copied = give("wl-copy", &types, &setting.environment, data, time);
-    Ok(Taken {
-        path,
-        what,
-        names_program,
-        copied: copied.unwrap_or(false),
-        open: None,
-    })
-}
-
 /// No picture could be taken, and `why`.
 fn untaken(why: &str) -> Failed {
     Failed::new(say("screenshot", "failed", &[("why", why)]))
+}
+
+fn stopped() -> Failed {
+    Failed::stopped(say("screenshot", "stopped", &[]))
 }
 
 fn cannot(why: &str) -> Failed {
@@ -121,9 +119,47 @@ fn bad(why: Bad) -> Failed {
 struct Camera<'a> {
     setting: &'a Setting,
     desktop: &'a Desktop<'a>,
+    is_stopped: &'a dyn Fn() -> bool,
+}
+
+fn read_picture(data: &[u8]) -> Result<Picture, Failed> {
+    let may_have = |width, height| FACTS.limits.holds(width, height);
+    Picture::read(data, may_have).map_err(bad)
 }
 
 impl Camera<'_> {
+    fn taken(&self, asked: &Asked, open: &mut Option<Vec<Identity>>) -> Result<Taken, Failed> {
+        let (data, what, names_program) = self.take(asked, open)?;
+        read_picture(&data)?;
+        self.go_on()?;
+        let path = save(&self.setting.folder, &asked.stamp, &data)?;
+        let copied = self.go_on().is_ok() && self.copy(data);
+        Ok(Taken {
+            path,
+            what,
+            names_program,
+            copied,
+            open: None,
+        })
+    }
+
+    /// Says whether something may still be begun.
+    fn go_on(&self) -> Result<(), Failed> {
+        if (self.is_stopped)() {
+            return Err(stopped());
+        }
+        if self.setting.until.is_over() {
+            return Err(cannot("late"));
+        }
+        Ok(())
+    }
+
+    fn copy(&self, data: Vec<u8>) -> bool {
+        let time = Duration::from_secs(FACTS.limits.copy_s).min(self.setting.until.left());
+        let types = ["--type", "image/png"];
+        give("wl-copy", &types, &self.setting.environment, data, time).unwrap_or(false)
+    }
+
     /// The picture, what it shows, and whether that names a program.
     fn take(
         &self,
@@ -203,7 +239,7 @@ impl Camera<'_> {
         let pixels = |length: i64| screen.pixels(length);
         let size = |length: i64| usize::try_from(pixels(length)).unwrap_or_default();
         let (width, height) = (size(screen.width), size(screen.height));
-        if width as u64 * height as u64 > FACTS.limits.pixels {
+        if !FACTS.limits.holds(width as u64, height as u64) {
             return Err(cannot("large"));
         }
         let mut canvas = Picture::filled(width, height, FACTS.backdrop);
@@ -211,9 +247,9 @@ impl Camera<'_> {
         on.sort_by_key(|window| (window.fullscreen, window.floating));
         for window in on {
             let data = self.window(window)?;
-            let picture = Picture::read(&data, FACTS.limits.pixels).map_err(bad)?;
+            let picture = read_picture(&data)?;
             let (wide, high) = (size(window.width).max(1), size(window.height).max(1));
-            if wide as u64 * high as u64 > FACTS.limits.pixels {
+            if !FACTS.limits.holds(wide as u64, high as u64) {
                 return Err(cannot("large"));
             }
             let (x, y) = (pixels(window.x - screen.x), pixels(window.y - screen.y));
@@ -223,14 +259,20 @@ impl Camera<'_> {
     }
 
     fn grim(&self, args: &[&str]) -> Result<Vec<u8>, Failed> {
+        self.go_on()?;
+        let own = Duration::from_secs(FACTS.limits.capture_s);
+        let left = self.setting.until.left();
         let limits = Limits {
-            time: Duration::from_secs(FACTS.limits.capture_s),
+            time: own.min(left),
+            is_stopped: self.is_stopped,
             output: self.setting.largest,
         };
         let args = [&["-t", "png"], args, &["-"]].concat();
         let ran = read("grim", &args, &self.setting.environment, &limits);
         let ran = ran.map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => cannot("missing"),
+            io::ErrorKind::Interrupted => stopped(),
+            io::ErrorKind::TimedOut if left < own => cannot("late"),
             io::ErrorKind::TimedOut => {
                 let seconds = FACTS.limits.capture_s.to_string();
                 untaken(&say("screenshot", "slow", &[("seconds", &seconds)]))
@@ -268,11 +310,50 @@ fn save(folder: &Path, stamp: &str, data: &[u8]) -> Result<PathBuf, Failed> {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             opened => opened.map_err(unsaved)?,
         };
-        if let Err(error) = file.write_all(data) {
-            let _ = fs::remove_file(&path); // half a picture is none
-            return Err(unsaved(error));
-        }
+        write_whole(&mut file, &path, data).map_err(unsaved)?;
         return Ok(path);
     }
     Err(needs("too_many"))
+}
+
+/// Writes the file at `path`, or removes it: half a picture is none.
+fn write_whole(file: &mut impl io::Write, path: &Path, data: &[u8]) -> io::Result<()> {
+    file.write_all(data).inspect_err(|_| {
+        let _ = fs::remove_file(path);
+    })
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+mod tests {
+    use super::*;
+
+    /// A disk that is full after the first byte.
+    struct Full(fs::File);
+
+    impl io::Write for Full {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            if self.0.metadata()?.len() > 0 {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            self.0.write(&data[..1])
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn half_a_picture_is_removed() {
+        let name = format!("jarvis-half-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let mut full = Full(fs::File::create_new(&path).unwrap());
+        assert!(write_whole(&mut full, &path, b"a picture").is_err());
+        assert!(!path.exists());
+        let mut file = fs::File::create_new(&path).unwrap();
+        write_whole(&mut file, &path, b"a picture").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"a picture");
+        fs::remove_file(path).unwrap();
+    }
 }

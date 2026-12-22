@@ -15,6 +15,7 @@
     "capture_s": 10,
     "copy_s": 5,
     "pixels": 60000000,
+    "side": 32768,
     "names": 99
   },
   "background": "special:jarvis",
@@ -60,6 +61,8 @@
       "missing": "the screen capture tool is not installed",
       "slow": "the capture took longer than {seconds} seconds",
       "error": "the capture failed",
+      "late": "it took too long",
+      "stopped": "taking the screenshot was stopped",
       "large": "the picture is too large to keep",
       "unreadable": "grim's picture could not be read",
       "no_window": "that window cannot be captured",

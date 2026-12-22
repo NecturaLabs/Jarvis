@@ -30,13 +30,13 @@ impl Picture {
         }
     }
 
-    /// Reads a PNG of at most `most` pixels. What is see-through counts as if it were not.
-    pub fn read(data: &[u8], most: u64) -> Result<Self, Bad> {
+    /// Reads a PNG that `may_have` its width and height. What is see-through counts as if it were not.
+    pub fn read(data: &[u8], may_have: impl Fn(u64, u64) -> bool) -> Result<Self, Bad> {
         let mut decoder = Decoder::new(Cursor::new(data));
         decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
         let mut reader = decoder.read_info().map_err(|_| Bad::Unreadable)?;
         let (width, height) = reader.info().size();
-        if u64::from(width) * u64::from(height) > most {
+        if !may_have(width.into(), height.into()) {
             return Err(Bad::Large);
         }
         let mut read = vec![0; reader.output_buffer_size().ok_or(Bad::Large)?];

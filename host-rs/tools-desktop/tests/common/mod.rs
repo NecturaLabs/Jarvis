@@ -13,6 +13,12 @@ use std::{
 };
 
 use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+/// One call that nobody stops.
+pub fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
+    jarvis_tools_desktop::call(name, args, setting, &|| false)
+}
 
 /// `contracts/cases/desktop.json`, or the file that `JARVIS_DESKTOP_CASES` names.
 pub fn cases<T: DeserializeOwned>() -> T {

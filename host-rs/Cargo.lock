@@ -947,6 +947,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
  "rustix",
+ "serde",
  "tokio",
 ]
 
@@ -973,6 +974,7 @@ name = "jarvis-tools-desktop"
 version = "0.1.0"
 dependencies = [
  "caseless",
+ "jarvis-system",
  "jarvis-tools-web",
  "png",
  "regex",

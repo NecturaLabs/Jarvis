@@ -46,6 +46,8 @@ pub struct Limits {
     pub capture_s: u64,
     pub copy_s: u64,
     pub pixels: u64,
+    /// The most pixels of one side of a picture.
+    pub side: u64,
     pub names: usize,
 }
 
@@ -63,6 +65,14 @@ pub struct Games {
     pub harmless: String,
     pub runner: String,
     pub tools: String,
+}
+
+impl Limits {
+    /// Whether a picture may have this size.
+    pub fn holds(&self, width: u64, height: u64) -> bool {
+        let pixels = width.checked_mul(height);
+        width.max(height) <= self.side && pixels.is_some_and(|pixels| pixels <= self.pixels)
+    }
 }
 
 /// One of the texts that Python says as well.

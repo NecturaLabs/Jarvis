@@ -5,10 +5,18 @@
 
 mod common;
 
-use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt as _, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
 
-use common::{Root, cases, hyprland};
-use jarvis_tools_desktop::{call, picture::Picture};
+use common::{Root, call, cases, hyprland};
+use jarvis_tools_desktop::picture::Picture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -37,6 +45,27 @@ case $3 in -T | -o) name=$4 last=$5 ;; *) name=screen last=$3 ;; esac
 exec /usr/bin/cat "${0%/*}/$name.png"
 "#;
 
+/// A time from now, by the clock that also runs while the PC sleeps.
+fn later(seconds: f64) -> f64 {
+    let now = fs::read_to_string("/proc/uptime").unwrap();
+    now.split(' ').next().unwrap().parse::<f64>().unwrap() + seconds
+}
+
+const SCREEN: &str = r#"[{"id": 0, "name": "DP-1", "width": 8, "height": 8, "x": 0, "y": 0, "scale": 1,
+    "activeWorkspace": {"address": "1"}, "specialWorkspace": {"address": ""}}]"#;
+
+/// So many windows of 4 x 4 on workspace 2, which is not on screen.
+fn windows(count: usize) -> String {
+    let window = |number: usize| {
+        json!({
+            "address": format!("0xa{number}"), "stableId": format!("a{number}"), "class": "kitty",
+            "mapped": true, "at": [0, 0], "size": [4, 4], "workspace": {"address": "2"},
+            "monitor": 0, "pid": number, "focusHistoryID": number,
+        })
+    };
+    Value::from_iter((0..count).map(window)).to_string()
+}
+
 /// A desktop with the programs that take and copy a picture.
 struct Desk(Root);
 
@@ -64,9 +93,14 @@ impl Desk {
         self.0.0.join(name)
     }
 
+    /// Written by another process: a program that another test starts would hold a file that this one
+    /// writes, and nothing runs a file that is open to be written.
     fn program(&self, name: &str, script: &str) {
-        fs::write(self.at(name), script).unwrap();
-        fs::set_permissions(self.at(name), fs::Permissions::from_mode(0o700)).unwrap();
+        let text = self.at("script");
+        fs::write(&text, script).unwrap();
+        let mut install = Command::new("/usr/bin/install");
+        install.args(["-m", "700"]).args([&text, &self.at(name)]);
+        assert!(install.status().unwrap().success());
     }
 
     fn setting(&self) -> Value {
@@ -76,6 +110,7 @@ impl Desk {
             "folder": self.at("saved/here"),
             "environment": {"PATH": self.0.0},
             "largest": 1 << 20,
+            "until": later(60.0),
         })
     }
 
@@ -83,6 +118,30 @@ impl Desk {
         let mut asked = asked.clone();
         asked["stamp"] = json!("now");
         call("pc_screenshot", asked, setting).unwrap()
+    }
+
+    /// One with windows on workspace 2, each of which `grim` has a picture of.
+    fn hidden(clients: &str, monitors: &str) -> Self {
+        let desk = Self::new(clients, monitors);
+        let picture = Picture::filled(4, 4, [1, 2, 3]).write().unwrap();
+        for number in 0..9 {
+            fs::write(desk.at(&format!("a{number}.png")), &picture).unwrap();
+        }
+        desk
+    }
+
+    fn workspace(&self, setting: Value, is_stopped: &dyn Fn() -> bool) -> Value {
+        let asked = json!({"of": "workspace", "workspace": "2", "stamp": "now"});
+        jarvis_tools_desktop::call("pc_screenshot", asked, setting, is_stopped).unwrap()
+    }
+
+    /// How often `grim` was started.
+    fn captures(&self) -> usize {
+        fs::read_to_string(self.at("asked")).map_or(0, |asked| asked.lines().count())
+    }
+
+    fn has_nothing(&self) -> bool {
+        !self.at("saved").exists() && !self.at("copied").exists()
     }
 
     fn screen(&self) -> Value {
@@ -116,7 +175,7 @@ fn pictures_are_those_of_the_cases() {
         let saved = fs::read(done["path"].as_str().unwrap()).unwrap();
         assert_eq!(done["copied"], true);
         assert!(saved == fs::read(desk.at("copied")).unwrap());
-        let picture = Picture::read(&saved, u64::MAX).unwrap();
+        let picture = Picture::read(&saved, |_, _| true).unwrap();
         assert_eq!(json!([picture.width, picture.height]), case.answer["size"]);
         let expected = bytes(case.answer["pixels"].as_str().unwrap());
         let wrong = picture
@@ -235,4 +294,159 @@ fn crc(data: &[u8]) -> u32 {
         })
     });
     !turned
+}
+
+/// Hyprland gives an address again: what is there now may be another program's.
+#[test]
+fn a_window_that_is_another_one_now_is_not_taken() {
+    let desk = Desk::hidden(&windows(1), SCREEN);
+    let take =
+        |window: Value| desk.take(&json!({"of": "window", "window": window}), desk.setting());
+    for other in [
+        json!(["0xa0", "a0", "kitty", 7]),
+        json!(["0xa0", "b0", "kitty", 0]),
+        json!(["0xa0", "a0", "firefox", 0]),
+        json!(["0xb0", "a0", "kitty", 0]),
+    ] {
+        fails(&take(other), "is no longer open");
+    }
+    assert_eq!(desk.captures(), 0);
+    assert!(desk.has_nothing());
+    assert!(take(json!(["0xa0", "a0", "kitty", 0]))["done"].is_object());
+}
+
+#[test]
+fn a_workspace_that_is_too_large_is_not_made() {
+    let screen = |size: &str| SCREEN.replace(r#""width": 8, "height": 8"#, size);
+    // More pixels than a picture may have, a side that is too long, and sizes whose product wraps.
+    for (width, height) in [(8000_u64, 8000_u64), (40_000, 1), (1 << 32, 1 << 32)] {
+        let size = format!(r#""width": {width}, "height": {height}"#);
+        let desk = Desk::hidden(&windows(1), &screen(&size));
+        fails(
+            &desk.workspace(desk.setting(), &|| false),
+            "too large to keep",
+        );
+        assert_eq!(desk.captures(), 0);
+        let window = windows(1).replace("[4,4]", &format!("[{width},{height}]"));
+        let desk = Desk::hidden(&window, SCREEN);
+        fails(
+            &desk.workspace(desk.setting(), &|| false),
+            "too large to keep",
+        );
+        assert!(desk.has_nothing());
+    }
+}
+
+const SLOW: &str = r#"#!/bin/sh
+echo "$@" >>"${0%/*}/asked"
+/usr/bin/sleep 0.3
+exec /usr/bin/cat "${0%/*}/$4.png"
+"#;
+
+#[test]
+fn a_picture_that_nobody_wants_any_more_is_not_saved() {
+    let desk = Desk::hidden(&windows(7), SCREEN);
+    desk.program("grim", SLOW);
+    let said = desk.workspace(desk.setting(), &|| desk.captures() == 3);
+    assert_eq!(said["failed"]["kind"], "stopped", "{said}");
+    assert_eq!(desk.captures(), 3);
+    assert!(desk.has_nothing());
+}
+
+/// Seven windows of 0.3 seconds each, and one second for all of them.
+#[test]
+fn a_picture_that_takes_too_long_is_not_saved() {
+    let desk = Desk::hidden(&windows(7), SCREEN);
+    desk.program("grim", SLOW);
+    let mut setting = desk.setting();
+    setting["until"] = json!(later(1.0));
+    fails(&desk.workspace(setting, &|| false), "it took too long");
+    assert!((2..7).contains(&desk.captures()), "{}", desk.captures());
+    assert!(desk.has_nothing());
+}
+
+/// A call that lay unread until nobody waited for it, that does not say until when, or that nobody wants.
+#[test]
+fn a_picture_that_comes_too_late_is_not_begun() {
+    let desk = Desk::plain();
+    let mut setting = desk.setting();
+    setting["until"] = json!(later(-1.0));
+    fails(
+        &desk.take(&json!({"of": "screen"}), setting.clone()),
+        "it took too long",
+    );
+    setting.as_object_mut().unwrap().remove("until");
+    fails(
+        &desk.take(&json!({"of": "screen"}), setting),
+        "it took too long",
+    );
+    let asked = json!({"of": "screen", "stamp": "now"});
+    let said = jarvis_tools_desktop::call("pc_screenshot", asked, desk.setting(), &|| true);
+    assert_eq!(said.unwrap()["failed"]["kind"], "stopped");
+    assert_eq!(desk.captures(), 0);
+    assert!(desk.has_nothing());
+}
+
+/// The capture went well, and by then it was too late, or nobody wanted it.
+#[test]
+fn a_picture_that_was_taken_too_late_is_not_saved() {
+    let desk = Desk::plain();
+    let mut setting = desk.setting();
+    setting["until"] = json!(later(2.0));
+    let goes_by = || {
+        if desk.captures() == 1 {
+            thread::sleep(Duration::from_secs(3));
+        }
+        false
+    };
+    let asked = json!({"of": "screen", "stamp": "now"});
+    let take = |setting, is_stopped| {
+        jarvis_tools_desktop::call("pc_screenshot", asked.clone(), setting, is_stopped).unwrap()
+    };
+    fails(&take(setting, &goes_by), "it took too long");
+    assert!(desk.has_nothing());
+
+    let desk = Desk::plain();
+    let said = take(desk.setting(), &|| desk.captures() == 1);
+    assert_eq!(said["failed"]["kind"], "stopped", "{said}");
+    assert!(desk.has_nothing());
+}
+
+/// One capture has no more time than the whole call.
+#[test]
+fn a_capture_that_hangs_is_given_up_when_the_time_is_over() {
+    let desk = Desk::plain();
+    desk.program("grim", "#!/bin/sh\nexec /usr/bin/sleep 60\n");
+    let mut setting = desk.setting();
+    setting["until"] = json!(later(1.0));
+    let start = Instant::now();
+    fails(
+        &desk.take(&json!({"of": "screen"}), setting),
+        "it took too long",
+    );
+    assert!(start.elapsed() < Duration::from_secs(8)); // of the ten that one capture has
+    assert!(desk.has_nothing());
+}
+
+/// It is there, so it is named, and nothing more is begun.
+#[test]
+fn a_picture_that_is_not_wanted_once_it_was_saved_is_named_and_not_copied() {
+    let desk = Desk::plain();
+    let is_stopped = || desk.at("saved/here/screenshot-now.png").exists();
+    let asked = json!({"of": "screen", "stamp": "now"});
+    let said =
+        jarvis_tools_desktop::call("pc_screenshot", asked, desk.setting(), &is_stopped).unwrap();
+    assert_eq!(said["done"]["copied"], false, "{said}");
+    assert!(!desk.at("copied").exists());
+}
+
+#[test]
+fn a_capture_that_hangs_is_given_up_after_ten_seconds() {
+    let desk = Desk::plain();
+    desk.program("grim", "#!/bin/sh\nexec /usr/bin/sleep 60\n");
+    let start = Instant::now();
+    fails(&desk.screen(), "the capture took longer than 10 seconds");
+    let seconds = start.elapsed().as_secs();
+    assert!((10..20).contains(&seconds), "{seconds}");
+    assert!(desk.has_nothing());
 }

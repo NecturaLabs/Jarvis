@@ -11,6 +11,8 @@ pub enum Kind {
     Operation,
     /// Not allowed, and nothing was tried.
     Refused,
+    /// Nobody wants it any more, and nothing was left behind.
+    Stopped,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -34,6 +36,13 @@ impl Failed {
             note: String::new(),
             outside: false,
             open: None,
+        }
+    }
+
+    pub fn stopped(text: impl Into<String>) -> Self {
+        Self {
+            kind: Kind::Stopped,
+            ..Self::new(text)
         }
     }
 
