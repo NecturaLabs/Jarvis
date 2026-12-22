@@ -19,8 +19,8 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+from jarvis_host.speakable import speakable
 from jarvis_host.voice.acklines import LINE_TAIL_S, WakeLine
-from jarvis_host.voice.speakable import speakable
 from jarvis_host.voice.speech import VoiceSpeech
 
 if TYPE_CHECKING:

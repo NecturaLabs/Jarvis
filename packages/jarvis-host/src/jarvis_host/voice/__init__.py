@@ -11,6 +11,8 @@ timeout, and a request that fails is apologised for without ending the loop.
 `VoiceLoop` stands on a chain of layer classes, one module each, from `base` up to `loop`.
 """
 
+from jarvis_host.speakable import CENT_DIGITS as CENT_DIGITS
+from jarvis_host.speakable import speakable as speakable
 from jarvis_host.voice.acklines import Acknowledgements as Acknowledgements
 from jarvis_host.voice.acknowledge import VoiceAcknowledge as VoiceAcknowledge
 from jarvis_host.voice.base import VoiceBase as VoiceBase
@@ -64,8 +66,6 @@ from jarvis_host.voice.pc import VoicePc as VoicePc
 from jarvis_host.voice.request import VoiceRequest as VoiceRequest
 from jarvis_host.voice.screens import VoiceScreens as VoiceScreens
 from jarvis_host.voice.serve import VoiceServe as VoiceServe
-from jarvis_host.voice.speakable import CENT_DIGITS as CENT_DIGITS
-from jarvis_host.voice.speakable import speakable as speakable
 from jarvis_host.voice.speech import VoiceSpeech as VoiceSpeech
 from jarvis_host.voice.steer import VoiceSteer as VoiceSteer
 from jarvis_host.voice.watch import VoiceWatch as VoiceWatch

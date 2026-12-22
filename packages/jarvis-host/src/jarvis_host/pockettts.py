@@ -29,11 +29,11 @@ import onnxruntime as ort
 
 from jarvis.files import write_atomic_bytes
 from jarvis.sentences import split_sentences
-from jarvis_host.pcm import to_int16
+from jarvis_host.pcm import nothing, to_int16
 from jarvis_host.pocket_tone import Tone
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from numpy.typing import NDArray
 
@@ -646,7 +646,24 @@ class PocketTTS:
             wav *= PEAK_LIMIT / peak
         return wav
 
-    def synthesize(self, text: str, *, seed: int | None = None) -> NDArray[np.int16]:
+    def pieces(
+        self, text: str, between: Callable[[], object] = nothing
+    ) -> Iterator[NDArray[np.int16]]:
+        """Yield `text` spoken, in one piece: its level is set over the whole of it.
+
+        `between` is called before each chunk: what it raises ends the speaking there.
+        """
+        pcm = self.synthesize(text, between=between)
+        if pcm.size:
+            yield pcm
+
+    def synthesize(
+        self,
+        text: str,
+        *,
+        seed: int | None = None,
+        between: Callable[[], object] = nothing,
+    ) -> NDArray[np.int16]:
         """Return `text` spoken as int16 PCM at SAMPLE_RATE (24 kHz)."""
         chunks = self._split_chunks(text)
         if not chunks:
@@ -654,13 +671,14 @@ class PocketTTS:
         rng = np.random.default_rng(self._seed if seed is None else seed)
         gap = np.zeros(int(self._bundle.sample_rate * _GAP_S), dtype=np.float32)
         parts: list[NDArray[np.float32]] = []
-        with self._lock:
-            for chunk in chunks:
+        for chunk in chunks:
+            between()  # outside the lock: it may wait for another request of the same voice
+            with self._lock:
                 wav = self._decode_chunk(list(self._generate_latents(chunk, rng)))
-                if wav.size:
-                    if parts:
-                        parts.append(gap)
-                    parts.append(wav)
+            if wav.size:
+                if parts:
+                    parts.append(gap)
+                parts.append(wav)
         if not parts:
             return np.zeros(0, dtype=np.int16)
         audio = self._tone.apply(np.concatenate(parts))

@@ -22,7 +22,7 @@ import numpy as np
 
 from jarvis_host.audio.base import AudioError, AudioProgramStoppedError
 from jarvis_host.espeak import letter_a
-from jarvis_host.pcm import to_int16
+from jarvis_host.pcm import joined, nothing, to_int16
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ def render_cue(kind: Cue, level: int = DEFAULT_CUE_LEVEL) -> bytes:
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
     from typing import BinaryIO
 
     from numpy.typing import NDArray
@@ -174,7 +174,51 @@ class SpeechBoost:
             return self._factor if self._others else 1.0
 
 
-def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and custom voice configs
+class Voice(Protocol):
+    """One loaded voice: `Kokoro`, `BlueTTS`, `PocketTTS` or a Piper voice."""
+
+    def pieces(
+        self, text: str, between: Callable[[], object] = ..., /
+    ) -> Iterator[NDArray[np.int16]]:
+        """Yield `text` spoken, piece by piece, calling `between` before each is made."""
+        ...
+
+    def synthesize(self, text: str, /) -> NDArray[np.int16]:
+        """Return `text` spoken."""
+        ...
+
+
+class PiperSpeech:
+    """A Piper voice at a speed."""
+
+    def __init__(self, model: Path, speed: float) -> None:
+        """Load the model file."""
+        super().__init__()
+        from piper_tts import PiperVoice, SynthesisConfig
+
+        self._piper = PiperVoice.load(model)
+        # Piper's length scale is the time per sound, so a faster speed is a shorter one.
+        self._settings = SynthesisConfig(length_scale=self._piper.config.length_scale / speed)
+        self._english = self._piper.config.espeak_voice.startswith("en")
+        self.rate = 22050  # until it has spoken
+
+    def pieces(
+        self, text: str, between: Callable[[], object] = nothing
+    ) -> Iterator[NDArray[np.int16]]:
+        """Yield `text` spoken, sentence by sentence, calling `between` before each is made."""
+        between()
+        said = letter_a(text) if self._english else text
+        for chunk in self._piper.synthesize(said, self._settings):
+            self.rate = chunk.sample_rate
+            yield np.frombuffer(chunk.audio_int16_bytes, dtype=np.int16)
+            between()
+
+    def synthesize(self, text: str) -> NDArray[np.int16]:
+        """Return `text` spoken."""
+        return joined(self.pieces(text))
+
+
+def load_voice(  # ruff: ignore[too-many-parameters] - voice, speed and custom voice configs
     data_dir: Path,
     voice: str,
     speed: float,
@@ -183,7 +227,8 @@ def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and 
     language: Callable[[], str] = str,
     bluetts: BlueTtsConfig | None = None,
     pockettts: PocketTtsConfig | None = None,
-) -> Callable[[str], tuple[bytes, int]]:
+) -> tuple[Voice, Callable[[], int]]:
+    """Load the voice a setting names; return it with what tells the rate it speaks at."""
     files = voice_files(data_dir, voice, bluetts=bluetts, pockettts=pockettts)
     if voice.startswith(KOKORO_PREFIX):
         from jarvis_host.kokoro import SAMPLE_RATE, Kokoro
@@ -196,7 +241,7 @@ def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and 
             phoneme_map=phoneme_map,
             language=language,
         )
-        return lambda text: (kokoro.synthesize(text).tobytes(), SAMPLE_RATE)
+        return kokoro, lambda: SAMPLE_RATE
     if voice.startswith(BLUETTS_PREFIX):
         from jarvis_host.bluetts import SAMPLE_RATE as BLUETTS_RATE
         from jarvis_host.bluetts import BlueTTS
@@ -211,7 +256,7 @@ def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and 
             espeak_voice=custom.espeak_voice if custom is not None else "",
             gain_db=custom.gain_db if custom is not None else None,
         )
-        return lambda text: (blue.synthesize(text).tobytes(), BLUETTS_RATE)
+        return blue, lambda: BLUETTS_RATE
     if voice.startswith(POCKETTTS_PREFIX):
         from jarvis_host.pockettts import SAMPLE_RATE as POCKETTTS_RATE
         from jarvis_host.pockettts import PocketTTS
@@ -232,18 +277,34 @@ def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and 
             lsd_steps=custom.lsd_steps if custom is not None else None,
             precision=(custom.precision or None) if custom is not None else None,
         )
-        return lambda text: (pocket.synthesize(text).tobytes(), POCKETTTS_RATE)
-    from piper_tts import PiperVoice, SynthesisConfig
+        return pocket, lambda: POCKETTTS_RATE
+    piper = PiperSpeech(files[0], speed)
+    return piper, lambda: piper.rate
 
-    piper = PiperVoice.load(files[0])
-    # Piper's length scale is the time per sound, so a faster speed is a shorter one.
-    settings = SynthesisConfig(length_scale=piper.config.length_scale / speed)
-    english = piper.config.espeak_voice.startswith("en")
+
+def _build_synthesizer(  # ruff: ignore[too-many-parameters] - voice, speed and custom voice configs
+    data_dir: Path,
+    voice: str,
+    speed: float,
+    *,
+    phoneme_map: bool = False,
+    language: Callable[[], str] = str,
+    bluetts: BlueTtsConfig | None = None,
+    pockettts: PocketTtsConfig | None = None,
+) -> Callable[[str], tuple[bytes, int]]:
+    loaded, rate = load_voice(
+        data_dir,
+        voice,
+        speed,
+        phoneme_map=phoneme_map,
+        language=language,
+        bluetts=bluetts,
+        pockettts=pockettts,
+    )
 
     def run(text: str) -> tuple[bytes, int]:
-        chunks = list(piper.synthesize(letter_a(text) if english else text, settings))
-        rate = chunks[0].sample_rate if chunks else 22050
-        return b"".join(chunk.audio_int16_bytes for chunk in chunks), rate
+        pcm = loaded.synthesize(text).tobytes()
+        return pcm, rate()
 
     return run
 

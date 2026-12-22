@@ -18,11 +18,11 @@ import onnxruntime as ort
 
 from jarvis import speechlang
 from jarvis_host import espeak, voices
-from jarvis_host.pcm import to_int16
+from jarvis_host.pcm import joined, nothing, to_int16
 from jarvis_host.phonemes import trained_phonemes
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -239,15 +239,21 @@ class Kokoro:
             )
         return out
 
-    def synthesize(self, text: str) -> NDArray[np.int16]:
-        """Return the whole utterance as int16 PCM at SAMPLE_RATE."""
-        parts: list[NDArray[np.float32]] = []
+    def pieces(
+        self, text: str, between: Callable[[], object] = nothing
+    ) -> Iterator[NDArray[np.int16]]:
+        """Yield the utterance chunk by chunk as int16 PCM at SAMPLE_RATE, each once it is made.
+
+        `between` is called before each chunk: what it raises ends the speaking there.
+        """
+        gap = np.zeros(int(SAMPLE_RATE * 0.12), dtype=np.float32)
         for ids in self.tokens(text):
+            between()
             audio = self._session.run(None, self._feed(ids, self._speed))[0]
             # Kokoro's first output is its float32 audio tensor.
             samples = cast("NDArray[np.float32]", audio).reshape(-1)
-            parts.extend((samples, np.zeros(int(SAMPLE_RATE * 0.12), dtype=np.float32)))
-        if not parts:
-            return np.zeros(0, dtype=np.int16)
-        audio = np.clip(np.concatenate(parts) * self._gain, -1.0, 1.0)
-        return to_int16(audio)
+            yield to_int16(np.clip(np.concatenate((samples, gap)) * self._gain, -1.0, 1.0))
+
+    def synthesize(self, text: str) -> NDArray[np.int16]:
+        """Return the whole utterance as int16 PCM at SAMPLE_RATE."""
+        return joined(self.pieces(text))

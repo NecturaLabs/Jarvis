@@ -46,13 +46,13 @@ Detail: [Voice and audio](reference/voice-and-audio.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `voice/`: `loop.py`, `speakable.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `pc.py`, `due.py`, `screens.py` | `VoiceLoop` in layers `base` to `loop`: voice states, steering, acks, PC audio, due jobs, screen watch | Decide what an operation may do; touch a device directly. |
+| `voice/`: `loop.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `pc.py`, `due.py`, `screens.py` | `VoiceLoop` in layers `base` to `loop`: voice states, steering, acks, PC audio, due jobs, screen watch | Decide what an operation may do; touch a device directly. |
 | `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `apps.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py` | Mic, app capture, wake words, VAD, denoising, speech-to-text, speaker. | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The separate Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
 | `echo.py` | `echo_of`: whether a microphone request is PC audio the speakers played; `PcEcho`, PC audio's last 10 s in RAM (#86). | Keep audio beyond the ring, or write or transcribe it. |
 | `wakeclips.py`, `voicelibrary.py` | Off by default: microphone wake clips (ADR 0038); every request, for training (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng from Piper's wheel: phonemes for Kokoro and how a name sounds. | Call espeak without Piper's lock. |
-| `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `vendor/renikud_onnx.py`, `pcm.py` | ONNX synthesis and voice EQ. | Play audio; download. |
+| `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `speakable.py`, `vendor/renikud_onnx.py`, `pcm.py` | ONNX synthesis, voice EQ, sayable words. | Play audio; download. |
 | `cloning/`: `recordings.py`, `voice.py`, `pocket.py`, `judges.py`, `fit.py`, `say.py` | Makes BlueTTS and Pocket TTS voices (`tools/voice_clone.py`). | Be imported elsewhere. |
 | `phonemes.py` | The table from espeak phonemes to Kokoro's. | Import beyond the standard library. |
 | `speechtest.py` | `jarvisctl speech-test`: record, score and compare a private speech set. | Open the mic or run Voxtype itself; send anything. |

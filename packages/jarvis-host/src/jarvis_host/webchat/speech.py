@@ -523,7 +523,7 @@ class Speech:
                     yield _read_kept(root, session, name)
                     return
             from jarvis.sentences import split_sentences  # ruff: ignore[import-outside-top-level]
-            from jarvis_host.voice.speakable import speakable  # ruff: ignore[import-outside-top-level]
+            from jarvis_host.speakable import speakable  # ruff: ignore[import-outside-top-level]
 
             parts: list[NDArray[np.int16]] = []
             rates: set[int] = set()
@@ -674,7 +674,7 @@ class Speech:
     def _synthesize_pcm(
         self, setting: str, text: str, *, fallback: str = ""
     ) -> tuple[NDArray[np.int16], int]:
-        from jarvis_host.voice.speakable import speakable  # ruff: ignore[import-outside-top-level] - the speech stack, loaded only when speech is used
+        from jarvis_host.speakable import speakable  # ruff: ignore[import-outside-top-level] - the speech stack, loaded only when speech is used
         from jarvis_host.voicefallback import resolve_voice  # ruff: ignore[import-outside-top-level] - only when speech is used
 
         target, words = resolve_voice(
@@ -1226,7 +1226,7 @@ class StreamSpeaker:
         self.close()
 
     def _enqueue(self, piece: str) -> None:
-        from jarvis_host.voice.speakable import speakable  # ruff: ignore[import-outside-top-level]
+        from jarvis_host.speakable import speakable  # ruff: ignore[import-outside-top-level]
 
         clean = speakable(piece)
         if not clean:
