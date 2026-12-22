@@ -681,7 +681,7 @@ def test_required_ci_check_rejects_a_failed_or_skipped_job() -> None:
     name = gate.items["name"]
     assert isinstance(name, Scalar)
     assert name.text == "Lint, types and tests"
-    assert {"static", "tests", "installer"} <= ci.keys()
+    assert {"static", "tests"} <= ci.keys()
     needs = gate.items["needs"]
     assert isinstance(needs, Scalar)
     assert set(needs.text.strip("[]").split(", ")) == ci.keys() - {"check"}
@@ -697,6 +697,22 @@ def test_required_ci_check_rejects_a_failed_or_skipped_job() -> None:
     assert set(guard.text.split(" || ")) == {
         f"needs.{job}.result != 'success'" for job in ci.keys() - {"check"}
     }
+
+
+@pytest.mark.parametrize(("name", "others"), [("native-client.yml", 6), ("web-client.yml", 5)])
+def test_only_x64_linux_is_built_unless_every_system_is_asked_for(name: str, others: int) -> None:
+    builds = jobs(parse((WORKFLOW_DIR / name).read_text(encoding="utf-8")))
+    asked = 0
+    for job in builds.values():
+        runner, condition = job.items["runs-on"], job.items.get("if")
+        assert isinstance(runner, Scalar)
+        if runner.text == "ubuntu-24.04":
+            assert condition is None
+            continue
+        assert isinstance(condition, Scalar)
+        assert condition.text == "inputs.every_system"
+        asked += 1
+    assert (asked, len(builds)) == (others, others + 1)
 
 
 def test_web_client_builds_fetch_complete_history() -> None:

@@ -2,6 +2,11 @@ name: Native client
 
 on:
   workflow_dispatch:
+    inputs:
+      every_system:
+        description: Also build for ARM64, macOS and Windows, not for x64 Linux alone
+        type: boolean
+        default: false
   pull_request:
     branches: [dev]
     paths:
@@ -25,6 +30,7 @@ env:
 jobs:
   x86_64_windows:
     name: x86_64-pc-windows-msvc
+    if: inputs.every_system
     runs-on: windows-latest
     permissions:
       contents: read
@@ -63,6 +69,7 @@ jobs:
 
   aarch64_macos:
     name: aarch64-apple-darwin
+    if: inputs.every_system
     runs-on: macos-latest
     permissions:
       contents: read
@@ -82,6 +89,7 @@ jobs:
 
   x86_64_macos:
     name: x86_64-apple-darwin
+    if: inputs.every_system
     runs-on: macos-15-intel
     permissions:
       contents: read
@@ -102,6 +110,7 @@ jobs:
 
   aarch64_ubuntu:
     name: aarch64-unknown-linux-musl
+    if: inputs.every_system
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -121,6 +130,7 @@ jobs:
 
   aarch64_windows:
     name: aarch64-pc-windows-msvc
+    if: inputs.every_system
     runs-on: windows-11-arm
     permissions:
       contents: read
@@ -137,3 +147,36 @@ jobs:
           path: cli-rs/dist/
           if-no-files-found: error
           retention-days: 7
+
+  installer:
+    name: Native installer (Windows)
+    if: inputs.every_system
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the native installer preserves existing files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'native-test'
+          $bin = Join-Path $env:LOCALAPPDATA 'Programs\Jarvis\bin'
+          [void](New-Item -ItemType Directory -Path $bin -Force)
+          $original = Join-Path $env:LOCALAPPDATA 'original'
+          Set-Content -LiteralPath $original -Value 'preserve'
+          $receipt = Join-Path $bin '.jarvis.sha256'
+          [void](New-Item -ItemType HardLink -Path $receipt -Target $original)
+          $template = Get-Content -Raw tools/web-client/install.ps1.in
+          $install = [scriptblock]::Create($template.Replace('@@HASHES@@', "'x86_64-pc-windows-msvc' = 'fixture'"))
+          function Invoke-WebRequest { throw 'Unexpected download' }
+          try {
+            & $install
+            throw 'Installer accepted a linked receipt'
+          } catch {
+            if ($_.Exception.Message -notlike 'Move the existing link*') { throw }
+          }
+          if ((Get-Content -LiteralPath $original) -ne 'preserve') { throw 'Installer changed a linked file' }

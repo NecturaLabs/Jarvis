@@ -85,8 +85,9 @@ editor. A second installation must preserve the selected gateway and sign-in.
 
 ## Check the native client
 
-The **Native client** workflow runs the [verification script](../../cli-rs/verify.sh) independently
-on x64 and ARM64 runners for Linux, macOS and Windows. Open the job for the affected target.
+The **Native client** workflow runs the [verification script](../../cli-rs/verify.sh) on x64 Linux. With
+`every_system` ticked (`gh workflow run native-client.yml --ref <branch> -f every_system=true`) it also runs on
+ARM64, macOS and Windows, and checks the Windows installer. Open the job for the affected target.
 Each job signs its manifests with a temporary key. GitHub keeps the test archives and manifests for seven days.
 Keep the archives out of the public installer.
 
@@ -102,8 +103,8 @@ the served template. To check the mapping, run
 
 ## Publish a CLI build
 
-The **Web client binaries** workflow builds the native client on each supported
-platform. Set the GitHub Actions variable `JARVIS_WEB_RELEASE_ORIGIN` to the
+The **Web client binaries** workflow builds the native client for x64 Linux on each push, and for all six
+supported platforms when you start it with `every_system` ticked. Set the GitHub Actions variable `JARVIS_WEB_RELEASE_ORIGIN` to the
 public HTTPS origin that hosts the installers. Each build embeds this origin
 and the number of commits reachable from the source commit, including merges.
 Use a full checkout. Publish only when that commit is the tip of `dev` and
