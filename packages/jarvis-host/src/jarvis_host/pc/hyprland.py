@@ -122,15 +122,21 @@ def lua_string(text: str) -> str:
 
 
 def run_lua(lua: str, timeout_s: float = HYPR_TIMEOUT_S) -> bool:
-    """Ask Hyprland to run one Lua statement (`hyprctl eval`); True when it answered `ok`."""
+    """Tell Hyprland to run one Lua statement (`hyprctl eval`); False when not told or refused.
+
+    True is no proof: it answers `ok` for a window that is gone, and when it does not answer it may
+    have done it all the same. So whoever calls this looks at the windows afterwards.
+    """
     path = socket_path()
     if path is None:
         return False
     try:
         answer = ask(path, b"eval " + lua.encode("utf-8"), timeout_s)
-    except OSError, ValueError:
+    except NoAnswerError, ValueError:
+        return True
+    except OSError:
         return False
-    return answer.strip() == b"ok"
+    return answer.strip() in {b"", b"ok"}
 
 
 def start(command: str) -> bool:

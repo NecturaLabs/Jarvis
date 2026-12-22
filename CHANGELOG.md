@@ -1292,8 +1292,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   damaged file.
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
+- Jarvis no longer says that a window was not moved, changed or closed when the desktop was only slow to answer. It
+  looks at the window and says what it sees.
 - Jarvis no longer says that a program or page was not opened when the desktop was only slow to answer, which could
   open it twice. It waits longer for that answer now, and then says that it does not know.
+- Jarvis no longer opens a program or page for a request that was stopped just before it would have opened.
 - Jarvis no longer says that a page was opened when it could not tell which workspace is on screen and opened nothing.
 - Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a
   window could be opened or moved beside it. The window list no longer takes a workspace that you named `background` for

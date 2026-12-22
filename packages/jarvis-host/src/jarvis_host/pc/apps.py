@@ -32,6 +32,7 @@ from jarvis.operations import (
     OperationError,
     OperationNudgeError,
     OperationRefusedError,
+    OperationStoppedError,
     Result,
     UncertainOutcomeError,
     current_request,
@@ -180,16 +181,20 @@ class HyprlandCompositor:
         return hyprland.start(command)
 
 
-def _start(compositor: Compositor, command: str, unsure: str) -> bool:
+def _start(compositor: Compositor, command: str, said: Mapping[str, str]) -> bool:
     """Have `command` started; True when the desktop took it, False when nothing was opened.
 
     Raises:
+        OperationStoppedError: the request ended before this, so nothing was opened.
         UncertainOutcomeError: it was told to, and did not answer, so nobody tries again.
     """
+    request = current_request()
+    if request is not None and request.cancelled():
+        raise OperationStoppedError(said["stopped"])
     try:
         return compositor.start(command)
     except hyprland.NoAnswerError as exc:
-        raise UncertainOutcomeError(unsure) from exc
+        raise UncertainOutcomeError(said["unanswered"]) from exc
 
 
 def _game_on(windows: list[Placed], workspace: str) -> Placed | None:
@@ -427,7 +432,7 @@ class AppOps:
         self._spare_games(windows, workspace, name)
         launch = f"[workspace {workspace} silent] {shlex.join(app.command)}"
         since = self.spawns.moment()  # a program running before this is not the call's
-        if not _start(self._compositor, launch, _SAID["unanswered"]):
+        if not _start(self._compositor, launch, _SAID):
             raise OperationError(
                 _SAID["not_taken"].format(name=name), origin=origin, note=_SAID["tell"]
             )
@@ -634,7 +639,7 @@ class PageOps:
         # The browser picks where its window opens: often where the owner is looking.
         for shown in sorted(showing):
             _spare_fullscreen(windows, shown, _PAGE["not_opened_there"], in_sight=True)
-        if not _start(self._compositor, shlex.join([*PAGE_LAUNCHER, url]), _PAGE["unanswered"]):
+        if not _start(self._compositor, shlex.join([*PAGE_LAUNCHER, url]), _PAGE):
             raise OperationError(_PAGE["not_taken"], note=_SAID["tell"])
         return _PAGE["opened"]
 
