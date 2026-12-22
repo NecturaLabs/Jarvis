@@ -44,6 +44,7 @@ from jarvis.web.page import (
     PageReader,
     canonical,
     check_url,
+    is_one_word,
     site_of,
 )
 from jarvis.web.reddit import reddit_thread
@@ -845,10 +846,9 @@ class WebOps:
         if self.check_sources:
             self._found.admit(url)
         known = self._remembered(url)
-        if known is not None:
-            return known
-        self._remember(self._found.urls, url)
-        return url
+        if known is None and is_one_word(url):  # a clean one is never given back as an unclean one
+            self._remember(self._found.urls, url)
+        return known or url
 
     def _remembered(self, url: str) -> str | None:
         """Return the remembered address that is `url`, written as it was remembered, or None."""

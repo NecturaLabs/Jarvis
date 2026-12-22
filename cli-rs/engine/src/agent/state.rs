@@ -345,6 +345,7 @@ impl Turn {
                         | "invalid_tasks"
                         | "invalid"
                         | "denied"
+                        | "action_limit"
                         | "edit_denied"
                         | "blocked"
                         | "edit_scope"

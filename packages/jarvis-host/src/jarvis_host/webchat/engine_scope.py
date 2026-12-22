@@ -19,7 +19,6 @@ from jarvis.operations import OperationRefusedError, handling
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.webchat import worker
 from jarvis_host.webchat.proof import UNFINISHED, Proof
-from jarvis_host.webchat.runs import state_folder
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -43,19 +42,31 @@ ONE_FOLDER: Final = "Only {} was writable, as the user asked."
 class RequestLimits:
     """One request's limits. The questions come from several threads and are answered in turn."""
 
-    profile: Path
     workspace: Path
     session: str
     run: str
     request: Request
     history: list[Message]
     calls: OwnCalls
+    records: Path  # the folder of the checks' records, open until `ended`
+    _over: bool = False
+    _begun: threading.Lock = field(default_factory=threading.Lock)
     _proof: Proof | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _new_words: bool = False
 
     def _checked(self) -> Proof:
-        """Return the request's record, begun with the first question."""
+        """Return the request's record, begun with the first question.
+
+        Raises:
+            ModelCancelledError: the request is over.
+        """
+        with self._begun:
+            if self._over:
+                raise ModelCancelledError
+            return self._record()
+
+    def _record(self) -> Proof:
         if self._proof is None:
             root = self.workspace
             proof = self._proof = Proof(
@@ -66,7 +77,7 @@ class RequestLimits:
                 words=self.request.typed,
                 resume=None,
                 recovering=False,
-                records=state_folder(self.profile) / "checks",
+                records=self.records,
             )
             proof.change_check = worker.task_check(
                 proof, self.calls.model, self.calls.turn, self.history
@@ -113,10 +124,14 @@ class RequestLimits:
         return dict(self._proof.record.intent) if self._proof is not None else {}
 
     def ended(self, *, complete: bool) -> None:
-        """Keep whether the request's work is done, for a later "go on"."""
+        """Keep whether the request's work is done, for a later "go on", and nothing after it."""
+        with self._begun:
+            self._over = True
         if self._proof is None:
             return
         try:
             self._proof.keep_goal(complete=complete)
         except OperationRefusedError:
             log.warning("What a web request left to do could not be kept.")
+        finally:
+            self._proof.close()

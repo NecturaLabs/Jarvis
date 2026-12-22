@@ -46,17 +46,26 @@ export function runFailure(event: Pick<StreamEvent, "error" | "reference">): str
   return event.reference ? `${words} (Reference ${event.reference})` : words;
 }
 
-export async function loadInitialProfile(request: () => Promise<Response>): Promise<Profile> {
+/** How long the server may take to begin its answer: a lost connection can look open for minutes. */
+const ANSWER_WITHIN_MS = 20_000;
+
+export async function loadInitialProfile(
+  request: (signal: AbortSignal) => Promise<Response>, within = ANSWER_WITHIN_MS,
+): Promise<Profile> {
   let response: Response;
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), within);
   try {
-    response = await request();
+    response = await request(limit.signal);
   } catch (error) {
     // Fetch rejects with a TypeError when the browser cannot reach the API.
     // Keep the catch around Fetch only, so invalid JSON is not an outage.
-    if (error instanceof TypeError) {
+    if (error instanceof TypeError || limit.signal.aborted) {
       throw new ServiceUnavailableError("Jarvis is under maintenance.", { cause: error });
     }
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
   if (UNAVAILABLE_STATUSES.has(response.status)) {
     throw new ServiceUnavailableError("Jarvis is under maintenance.");

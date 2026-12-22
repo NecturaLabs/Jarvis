@@ -20,7 +20,7 @@ import {
 import { ArtifactsView } from "@/components/ArtifactsView";
 import { SitesView } from "@/components/SitesView";
 import { FilesView } from "@/components/FilesView";
-import { GateView, type GateMode } from "@/components/GateView";
+import { GateView } from "@/components/GateView";
 import { Header } from "@/components/Header";
 import { MemoryView } from "@/components/MemoryView";
 import { RenameChatDialog } from "@/components/RenameChatDialog";
@@ -29,6 +29,7 @@ import { Sidebar } from "@/components/Sidebar";
 import type { LiveRun } from "@/components/StepLog";
 import { VoiceCatalogueView } from "@/components/VoiceCatalogueView";
 import { BootFrame } from "@/components/BootFrame";
+import { gateScreen, type GateMode } from "@/lib/gate";
 import { keepShape } from "@/lib/shape";
 import { StreamAudioPlayer, maySpeak, playThroughPage, playsOpus, takeFloor } from "@/lib/streamAudio";
 import {
@@ -251,11 +252,7 @@ export function App() {
   const sendPrefsRef = React.useRef<() => Promise<void>>(async () => {});
   const [loading, setLoading] = React.useState(true);
   const [profile, setProfile] = React.useState<Profile | null>(null);
-  const [gateState, setGateState] = React.useState<{
-    mode: GateMode;
-    title: string;
-    copy: string;
-  } | null>(null);
+  const [gateState, setGateState] = React.useState<GateMode | null>(null);
 
   const [statusData, setStatusData] = React.useState<ServiceStatus | null>(null);
   const [updateAvailable, setUpdateAvailable] = React.useState(false);
@@ -480,7 +477,6 @@ export function App() {
   const [settingsFromMenu, setSettingsFromMenu] = React.useState(false);
   const profileRequest = React.useRef(0);
   const [profileError, setProfileError] = React.useState("");
-  const [retrying, setRetrying] = React.useState(false);
   const [profileLoading, setProfileLoading] = React.useState(false);
   const [settingsData, setSettingsData] = React.useState<ProfileSettingsData | null>(null);
   // The /device page that `jarvis login` links to: the code waits here through sign-in and the terms.
@@ -713,6 +709,17 @@ export function App() {
     }
   }, []);
 
+  const gate = gateState && gateScreen(gateState, statusData, profile?.owner);
+  const gateTab = gate?.tabTitle;
+  const gateFocus = React.useRef(false);
+  const shownGate = gate?.mode;
+  // The screen changes by itself. Someone whose button went with the old one goes on in the new one, not at the top of the page.
+  React.useLayoutEffect(() => {
+    if (!gateFocus.current) return;
+    if (document.activeElement === document.body) document.getElementById("main")?.focus({ preventScroll: true });
+    if (!shownGate) gateFocus.current = false;
+  }, [shownGate]);
+
   const headerHeading = activeView === "chat" ? activeChatTitle || "New chat" : VIEW_NAMES[activeView];
 
   React.useEffect(() => {
@@ -729,12 +736,9 @@ export function App() {
       }
     };
 
-    if (gateState) {
+    if (gateTab) {
       setFavicon("/mark.svg");
-      if (gateState.mode === "signin") document.title = "Sign in · Jarvis Chat";
-      else if (gateState.mode === "terms") document.title = "Terms of use · Jarvis Chat";
-      else if (gateState.mode === "maintenance") document.title = "Under maintenance · Jarvis Chat";
-      else document.title = "Jarvis Chat";
+      document.title = gateTab;
       return;
     }
 
@@ -753,7 +757,7 @@ export function App() {
           : "Working…";
     document.title = tabTitle({ base: baseTitle, stage, busy, unread });
     setFavicon(busy ? "/mark-busy.svg" : unread ? "/mark-ready.svg" : "/mark.svg");
-  }, [gateState, activeView, activeChatTitle, selectedFile?.name, busy, statusText, unread, liveRun?.queuedPlace]);
+  }, [gateTab, activeView, activeChatTitle, selectedFile?.name, busy, statusText, unread, liveRun?.queuedPlace]);
 
   const stopAudio = React.useCallback(() => {
     audioReqIdRef.current += 1;
@@ -1271,14 +1275,18 @@ export function App() {
     [api, cacheChat, renderLoadedChat, showNotice, stopAudio],
   );
 
+  /** The question of who is here that has no answer yet. A newer one takes its place. */
+  const asking = React.useRef<object | null>(null);
   const connect = React.useCallback(async () => {
+    const question = asking.current = {};
     try {
       const requestedChat = currentUrlChatId();
       const initPath = requestedChat
         ? `/api/me?init=1&paged=1&chat=${encodeURIComponent(requestedChat)}`
         : "/api/me?init=1";
       const askedPrefs = prefsVersionRef.current;
-      const next = await loadInitialProfile(() => call(initPath));
+      const next = await loadInitialProfile((signal) => call(initPath, { signal }));
+      if (asking.current !== question) return;
       prefsSubjectRef.current = null;
       adoptPrefs(next, askedPrefs);
       if (next.status) applyServiceStatus(next.status, next);
@@ -1349,28 +1357,15 @@ export function App() {
       if (!next.name) {
         activeSubjectRef.current = null;
         keepShape(null);
-        const denied = new URLSearchParams(window.location.search).get("access");
-        setGateState({
-          mode: "signin",
-          title: "Sign in to Jarvis",
-          copy:
-            denied === "denied"
-              ? "That account has no access. Use the one you were invited with."
-              : denied === "retry"
-                ? "Sign-in couldn’t finish. Try again."
-                : "Use the account you were invited with.",
-        });
+        const access = new URLSearchParams(window.location.search).get("access");
+        setGateState(access === "denied" ? "denied" : "signin");
         setLoading(false);
         return;
       }
 
       if (!next.consented) {
         activeSubjectRef.current = nextSubj;
-        setGateState({
-          mode: "terms",
-          title: "Before you start",
-          copy: "This is a private test, and what you do here is recorded. Read what that means and agree to continue.",
-        });
+        setGateState("terms");
         setLoading(false);
         return;
       }
@@ -1439,21 +1434,12 @@ export function App() {
 
       setLoading(false);
     } catch (err) {
+      if (asking.current !== question) return;
       applyServiceStatus(null);
-      setGateState(
-        err instanceof ServiceUnavailableError
-          ? {
-              mode: "maintenance",
-              title: "Jarvis is under maintenance",
-              copy: "Please try again later.",
-            }
-          : {
-              mode: "error",
-              title: "Jarvis Chat",
-              copy: "Jarvis Chat couldn’t load.",
-            },
-      );
+      setGateState(err instanceof ServiceUnavailableError ? "maintenance" : "error");
       setLoading(false);
+    } finally {
+      if (asking.current === question) asking.current = null;
     }
   }, [adoptPrefs, api, applyServiceStatus, cacheChat, openChat, openConnections, pollChatTitle, renderLoadedChat, setRunInfo, stopAudio]);
 
@@ -1463,12 +1449,23 @@ export function App() {
     void connectRef.current();
   }, []);
 
+  // Closed or failing, the server may have opened to this very person: the public status cannot tell.
+  const turnedAway = shownGate === "maintenance" || shownGate === "error";
+  const look = React.useCallback(() => turnedAway ? connect() : pollStatus(), [turnedAway, connect, pollStatus]);
+  const gated = gateState !== null;
+  React.useEffect(() => {
+    if (!gated) { setA11yOpen(false); return; } // the dialog belongs to these screens
+    const back = () => void look();
+    window.addEventListener("online", back);
+    return () => window.removeEventListener("online", back);
+  }, [gated, look]);
+
   const restoreDestination = React.useRef(() => {});
   // Status polling, popstate, visibility & storage sync
   React.useEffect(() => {
     const id = window.setInterval(() => {
       if (!document.hidden) {
-        void pollStatus();
+        if (!asking.current) void look(); // else a slow answer is still on its way
         void checkFrontendUpdate(false);
       }
     }, 15000);
@@ -1488,8 +1485,8 @@ export function App() {
       void checkFrontendUpdate(true);
       // A phone that slept leaves a connection that looks open: read the run again from where it was.
       if (Date.now() - hiddenAtRef.current > 3000) driverRef.current?.cut?.();
-      if (profile?.consented) void refreshRunRef.current();
-      else void pollStatus();
+      if (profile?.consented && !turnedAway) void refreshRunRef.current();
+      else void look();
     };
     const onStorage = (e: StorageEvent) => {
       if (e.key === "jarvis-auth-event") void connect();
@@ -1507,7 +1504,7 @@ export function App() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("storage", onStorage);
     };
-  }, [pollStatus, checkFrontendUpdate, openChat, connect, chatLoading, profile]);
+  }, [look, turnedAway, checkFrontendUpdate, openChat, connect, chatLoading, profile]);
 
   // A chat that did not load is asked for again when the connection comes back.
   const serverAnswers = statusData !== null;
@@ -2663,7 +2660,7 @@ export function App() {
       }
       if (cmd.name === "/status") {
         const fresh = await pollStatus();
-        const derived = deriveStatus(fresh && { ...fresh, maintenance: false });
+        const derived = deriveStatus(fresh);
         const lines = [`Service: ${derived.label} (${derived.detail})`];
         if (fresh?.maintenance) lines.push("Maintenance: on, only owners can use Jarvis");
         if (fresh?.version) lines.push(`Jarvis version: ${fresh.version}`);
@@ -3700,7 +3697,6 @@ export function App() {
 
   /* --- Render ------------------------------------------------------------------------ */
 
-  const derivedStatus = deriveStatus(statusData);
   // A chat that only holds a queue says how many messages wait, as the open chat's queue has it now.
   const shownChats = chats.map((chat) =>
     chat.unsaved && queueState.chat === chat.id && queueState.view.items.length
@@ -3731,27 +3727,25 @@ export function App() {
     return <BootFrame sidebarHidden={sidebarHidden} />;
   }
 
-  if (gateState) {
+  if (gate) {
     return (
       <>
         <GateView
-          mode={gateState.mode}
-          title={gateState.title}
-          copy={gateState.copy}
+          mode={gate.mode}
+          title={gate.title}
+          copy={gate.copy}
           isLocal={Boolean(profile?.local)}
           loginProviders={profile?.login}
-          statusState={derivedStatus.state}
-          statusDetail={derivedStatus.detail}
           onOpenAppearance={() => setA11yOpen(true)}
           onAcceptTerms={async () => {
             await api("/api/consent", { version: profile?.terms });
             await connect();
           }}
-          retrying={retrying}
-          onRetry={() => {
-            setRetrying(true);
-            void connect().finally(() => setRetrying(false));
+          onOtherAccount={() => {
+            window.history.replaceState(null, "", "/");
+            setGateState("signin");
           }}
+          onFocusHeld={(held) => { gateFocus.current = held; }}
         />
         <AppearanceDialog
           open={a11yOpen}

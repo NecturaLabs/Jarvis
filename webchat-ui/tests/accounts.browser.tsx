@@ -69,14 +69,19 @@ const tests = {
     assert(!button(/^Allow$/), "approval is available before the computer identity returns");
   },
   async consent() {
-    root.render(<GateView mode="terms" title="Consent" copy="" isLocal={false} statusState="up" statusDetail=""
-      onOpenAppearance={noop} onRetry={noop}
-      onAcceptTerms={async () => { if (++submits === 1) throw Error("Fixture rejection"); }} />);
+    root.render(<GateView mode="terms" title="Consent" copy="" isLocal={false}
+      onOpenAppearance={noop} onOtherAccount={noop} onFocusHeld={noop}
+      onAcceptTerms={async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60)); // long enough to be drawn as sending
+        if (++submits === 1) throw Error("Fixture rejection");
+      }} />);
     await wait(() => document.querySelector('[role="checkbox"]'), "no consent checkbox");
     document.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click();
     await wait(() => !button(/agree and continue/i)?.disabled, "not ready to accept");
+    button(/agree and continue/i)!.focus();
     button(/agree and continue/i)!.click();
     await wait(alert, "rejected consent produced no inline alert");
+    assert(document.activeElement === button(/try again/i), "the button lost the focus while it was sending");
     assert(document.querySelector('[role="checkbox"]')?.getAttribute("aria-checked") === "true", "lost consent choice");
     button(/try again|agree and continue/i)!.click();
     await wait(() => submits === 2 && !alert(), "could not retry consent");

@@ -1,6 +1,6 @@
 # ADR: The engine runs as a process that asks for everything it cannot do itself
 
-**Status:** proposed
+**Status:** proposed; amended 2026-12-22 (below): outside text alone does not stop a site in Jarvis Web
 **Date:** 2026-12-22
 
 ## Context and problem statement
@@ -69,7 +69,7 @@ The web server still treats every message as if the sandbox's user had written i
 5. keeps its own limits on time, steps, sizes and usage
 6. names the origin of every text in a request that the user did not write, and sends only the user's own words as `steer`.
    It repeats two refusals of the engine: no note (`remember`) in words the user did not write, and no site published
-   once a request has read text from outside
+   once a request has read text from outside (Jarvis Web does not have the second one, see the amendment)
 7. treats `event`, `finish` and the turn in it as text from the sandbox when it shows or saves them. The turn's marks
    `outside`, `private` and `pictures` can only add to what the other side knows itself of the tools it ran, the parts it
    sent and the earlier turns, and never take from it
@@ -133,6 +133,15 @@ The released `jarvis` client links the engine directly and does not contain this
   and the process are updated at different moments. The engine repeats the whole conversation in each
   `model_call`, so long requests write megabytes to the pipe. Jarvis Web can use the
   process ([ADR 0073](0073-jarvis-web-on-the-rust-engine.md)). The voice does not yet.
+
+## Amendment (2026-12-22): a site the user asks for goes out, whatever the request has read
+
+Point 6 of "The other side" asked Jarvis Web to publish no site once a request has read text from outside. Jarvis Web never had
+this rule, and it does not get it with the engine. Users build many sites from pages they asked Jarvis to read, and the
+user's own words are acted on: only what outside text asked for is refused.
+
+In Jarvis Web a site goes out only if the user's newest words ask for it, under the address they name, and only as
+the exact build that was checked. The terminal client keeps its rule.
 
 ## Related
 

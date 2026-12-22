@@ -55,18 +55,6 @@ test("a failed profile read in Voices does not present a default selection", () 
   expect(html).not.toContain('aria-label="Active voice slots"');
 });
 
-test("a failed initial connection offers another attempt", () => {
-  const html = renderToStaticMarkup(
-    <GateView mode="maintenance" title="Fixture outage" copy="Fixture failure" isLocal={false}
-      statusState="down" statusDetail=""
-      onOpenAppearance={noop} onAcceptTerms={async () => {}} onRetry={noop} />,
-  );
-  expect(html).toMatch(/>Try again<\/button>/);
-  expect(html).toContain("Fixture outage");
-  expect(html).toContain("Fixture failure");
-  expect(html).not.toContain("connection");
-});
-
 test("the Speech page owns the spoken reply preference even if the catalogue fails", () => {
   const html = renderToStaticMarkup(
     <VoiceCatalogueView data={null} loading={false} profileError="Offline" speakReplies
@@ -90,13 +78,24 @@ test("memory management offers bulk removal only after a selection", () => {
   expect(selected).toMatch(/>Done<\/button>/);
 });
 
-test("the sign-in page speaks of the service only when it is down or busy", () => {
-  const page = (statusState: "up" | "partial" | "down") => renderToStaticMarkup(
-    <GateView mode="signin" title="Sign in to Jarvis" copy="" isLocal={false} loginProviders={{ discord: true, google: true }}
-      statusState={statusState} statusDetail="Fixture detail" onOpenAppearance={noop} onAcceptTerms={async () => {}} onRetry={noop} />,
+test("the sign-in page offers both ways to sign in and the terms, and nothing else", () => {
+  const html = renderToStaticMarkup(
+    <GateView mode="signin" title="Sign in to Jarvis" isLocal={false} loginProviders={{ discord: true, google: true }}
+      onOpenAppearance={noop} onAcceptTerms={async () => {}} onOtherAccount={noop} onFocusHeld={noop} />,
   );
-  expect(page("up")).not.toContain("Fixture detail");
-  for (const state of ["partial", "down"] as const) expect(page(state)).toContain("Fixture detail");
-  expect(page("up")).toContain("Continue with Discord");
-  expect(page("up")).toContain("Terms of use");
+  const main = html.slice(html.indexOf("<main"));
+  expect(main).not.toMatch(/<p\b/);
+  expect(main.match(/href="[^"]*"/g)).toEqual(['href="/auth/start"', 'href="/auth/google/start"', 'href="/terms"']);
+});
+
+test("the maintenance page has no control at all, and the no-access page a single one", () => {
+  const controls = (mode: "maintenance" | "denied") => {
+    const html = renderToStaticMarkup(
+      <GateView mode={mode} title="Fixture title" isLocal={false} loginProviders={{ discord: true, google: true }}
+        onOpenAppearance={noop} onAcceptTerms={async () => {}} onOtherAccount={noop} onFocusHeld={noop} />,
+    );
+    return html.slice(html.indexOf("<main")).match(/<(button|a)\b.*?<\/\1>/g)?.map((el) => el.replace(/<[^>]+>/g, "")) ?? [];
+  };
+  expect(controls("maintenance")).toEqual([]);
+  expect(controls("denied")).toEqual(["Use another account"]);
 });

@@ -59,6 +59,57 @@ function chat(props: Record<string, unknown>) {
 }
 const conversation = () => document.querySelector<HTMLElement>('[aria-label="Conversation"]')!;
 
+const member = {
+  subject: "u1", name: "Example", owner: false, sandbox: true, consented: true, login: { discord: true, google: true },
+  context_window: 1000, chats: [], run: null,
+};
+/** A server for the whole page, whose state a test changes, and the page's 15-second check, run by hand. */
+function standIn() {
+  const site = {
+    closed: false, reachable: true, failing: false, person: null as typeof member | null, visited: [] as string[],
+    async check() {
+      await settle(); // the check that belongs to the screen now shown
+      checks.forEach((run) => run());
+    },
+    held: false,
+    /** Leave the next question of who is here without an answer, until the returned function is called. */
+    holdNext: () => {
+      site.held = false;
+      hold = new Promise<void>((resolve) => { release = resolve; });
+      return () => release();
+    },
+  };
+  let hold: Promise<void> | null = null;
+  let release = noop;
+  const checks = new Map<number, () => void>();
+  const { setInterval, clearInterval } = window;
+  window.setInterval = ((run: () => void, ms?: number) => {
+    const id = setInterval(run, ms);
+    if (ms === 15000) checks.set(id, run);
+    return id;
+  }) as typeof window.setInterval;
+  window.clearInterval = (id) => { checks.delete(id as number); clearInterval(id); };
+  history.pushState = history.replaceState = (_state, _title, url) => { site.visited.push(String(url)); };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (!site.reachable) throw new TypeError("Failed to fetch");
+    const status = {
+      model: { reachable: true, state: "ready" }, line: { running: 0, waiting: 0, slots: 2 }, ui_build: "", maintenance: site.closed,
+    };
+    if (url.includes("/api/me")) {
+      const { closed, person } = site;
+      if (hold) { const answer = hold; hold = null; site.held = true; await answer; }
+      if (site.failing) return Response.json({ error: "Fixture failure" }, { status: 500 });
+      if (person && closed && !person.owner) return Response.json({ error: "Fixture maintenance" }, { status: 503 });
+      return Response.json({ ...(person ?? { ...member, subject: null, name: null, consented: false }), status });
+    }
+    if (url.includes("/api/consent")) { site.person = member; return Response.json({}); }
+    if (url.includes("/api/status")) return Response.json(status);
+    return Response.json({ status, usage: null, subject: "u1" });
+  }) as typeof fetch;
+  return site;
+}
+
 const tests = {
   async windows() {
     root.render(<Windows />);
@@ -116,11 +167,12 @@ const tests = {
     chat({ messages: [messages[0], question], onAnswer: noop, loadError: "You’re offline.",
       queue: { held: false, items: [{ id: "q1", text: "Then the next thing" }] } });
     await wait(() => button("Send answer"), "the question went away");
-    assert(button("Send answer").closest("[inert]"), "a question can be answered in a chat that did not load");
+    const closedQuestion = () => button("Send answer").disabled && button("Send answer").form!.querySelector("fieldset")!.disabled;
+    assert(closedQuestion(), "a question can be answered in a chat that did not load");
     assert([...document.querySelectorAll("*")].some((el) => el.textContent?.includes("Then the next thing") && el.closest("[inert]")),
       "a waiting message can be sent from a chat that did not load");
     chat({ messages: [messages[0], question], onAnswer: noop, inputValue: "My own words" });
-    await wait(() => button("Send answer") && !button("Send answer").closest("[inert]"), "typing took the question away");
+    await wait(() => button("Send answer") && !button("Send answer").disabled, "typing took the question away");
     chat({});
     await wait(() => !document.querySelector('[role="alert"]') && !document.querySelector("form")!.inert, "the chat stayed closed");
   },
@@ -207,6 +259,100 @@ const tests = {
     await wait(() => shows("This chat no longer exists."), "a removed chat was not named as one");
     assert(!row("Removed chat"), "a removed chat stayed in the list");
     assert(!document.querySelector("#main form")!.inert && visited.at(-1) === "/", "the page did not go home");
+  },
+  async maintenance() {
+    const heading = () => document.querySelector("#main h1")?.textContent;
+    const link = () => document.querySelector<HTMLElement>('#main a[href$="/auth/start"]');
+    const chat = () => document.querySelector("#main textarea");
+    const appearance = () => document.querySelector<HTMLElement>('button[aria-label="Appearance"]')!;
+    const inMain = () => document.querySelector("#main")!.contains(document.activeElement);
+    const site = standIn();
+
+    // Signed out.
+    site.closed = true;
+    root.render(<App key="visitor" />);
+    await wait(() => heading() === "Jarvis is under maintenance", "a visitor was not told of the maintenance");
+    assert(!link(), "the maintenance screen asks for a sign-in");
+    site.closed = false;
+    await site.check();
+    await wait(link, "the end of maintenance was not noticed");
+    link()!.focus();
+    site.reachable = false;
+    await site.check();
+    await wait(() => heading() === "Jarvis is under maintenance", "a server that is gone still offers a sign-in");
+    assert(inMain(), "the focus fell out of the page with the sign-in");
+    site.reachable = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait(link, "coming back to the tab did not look again");
+    site.closed = true;
+    await site.check();
+    await wait(() => !link(), "the sign-in stayed up under maintenance");
+    // An owner signs in in another tab while this one is asking: what it hears of the visitor comes too late.
+    const answerVisitor = site.holdNext();
+    await site.check();
+    await wait(() => site.held, "the check did not ask who is here");
+    site.person = { ...member, owner: true };
+    window.dispatchEvent(new Event("online"));
+    await wait(chat, "an owner who signed in in another tab was not let in");
+    answerVisitor();
+    await settle();
+    assert(chat(), "an answer about the visitor closed the owner's page");
+
+    // Signed in, with the focus on the only control the screen has.
+    site.person = member;
+    root.render(<App key="member" />);
+    await wait(() => heading() === "Jarvis is under maintenance", "someone signed in was not told of the maintenance");
+    appearance().focus();
+    const answerLate = site.holdNext();
+    await site.check();
+    await wait(() => site.held, "the check did not ask who is here");
+    site.closed = false;
+    window.dispatchEvent(new Event("online"));
+    await wait(chat, "a check without an answer kept the page closed");
+    assert(inMain(), "the focus fell out of the page when Jarvis opened");
+    answerLate();
+    await settle();
+    assert(chat(), "an answer from before the opening closed the page again");
+
+    // A failure that is not maintenance goes away by itself too.
+    site.failing = true;
+    root.render(<App key="failing" />);
+    await wait(() => heading() === "Jarvis Chat couldn’t load", "a failed start was not named as one");
+    site.failing = false;
+    await site.check();
+    await wait(chat, "the page did not recover from a failed start");
+  },
+  async terms() {
+    const alert = () => document.querySelector('#main [role="alert"]');
+    const agree = () => document.querySelector<HTMLButtonElement>('#main button[type="submit"]')!;
+    const site = standIn();
+    site.person = { ...member, consented: false };
+    root.render(<App />);
+    await wait(agree, "the terms were not shown");
+    document.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click();
+    await wait(() => !agree().disabled, "not ready to accept");
+    site.reachable = false;
+    press(agree());
+    await wait(alert, "a refused acceptance was not named as one");
+    site.reachable = site.closed = true;
+    await site.check();
+    await wait(() => !agree(), "the terms stayed up under maintenance");
+    site.closed = false;
+    await site.check();
+    await wait(agree, "the terms did not come back");
+    assert(!alert(), "a failure from before the maintenance is still shown");
+    press(agree());
+    await wait(() => document.querySelector("#main textarea"), "accepting the terms did not open Jarvis");
+    assert(document.activeElement!.id === "main", "the focus fell out of the page with the terms");
+  },
+  async noAccess() {
+    const site = standIn();
+    root.render(<App />);
+    await wait(() => button("Use another account"), "an account without access was not told so");
+    press(button("Use another account"));
+    await wait(() => document.querySelector('#main a[href$="/auth/start"]'), "no way to use another account");
+    assert(site.visited.at(-1) === "/", "a reload would turn the next account away too");
+    assert(document.activeElement!.id === "main", "the focus fell out of the page with the button");
   },
 };
 
