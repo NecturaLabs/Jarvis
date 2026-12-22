@@ -64,7 +64,9 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     server sends the ones this program has no thread for.
   - A download is read while it is sent. One that cannot end, because the file changed meanwhile, is cut
     short so that the browser does not take it for whole.
-  - A body larger than any other (64,000 bytes) is read only for someone who is signed in.
+  - Before a folder is sent as a zip, its files are listed, which stops at 16 MiB of names. Four folders are
+    listed at once at most, and one of an account.
+  - A body larger than any other (64,000 bytes) is read only for an account that may use the site now.
   - Such a body is held whole until its answer begins, and takes room as it comes, not by the size it says. One
     account has room for 72 MiB of files, from the page and its computers together, and all accounts for 216 MiB.
     Without room the answer is 429. Model calls have a room of their own, with one large call of an account at a
@@ -88,6 +90,15 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - A call is made anew from the fields that `contracts/limits.json` lists. The model server may open a path or an
     address in a message by itself, so a picture is there as its own bytes and nothing unknown goes on. Both
     servers must answer `contracts/cases/model_calls.json` alike.
+- The program keeps who may see an account's saved artifacts, in the `artifacts.sqlite3` that the Python server
+  makes, with that server's rules. A new file starts private even where a shared one had its name. An edited one
+  is private again. What is shared is the exact content that was approved, by its SHA-256. The names and
+  kinds of artifacts are one module of `cli-rs/contracts`, which the terminal client uses too.
+- The program writes the pages of shared artifacts and signs visitors in for them alone. Such a sign-in has its
+  own cookie and its own table, opens no account, and is good for seven days. The pages are templates in
+  `contracts/pages.json` for both servers, and `contracts/cases/artifact_page.json` holds both to the same HTML
+  for a Markdown text. A shared page of HTML is shown in a frame without rights. The log names a shared address
+  without its ID.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

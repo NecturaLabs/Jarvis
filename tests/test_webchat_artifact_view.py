@@ -1,11 +1,20 @@
 """Read-only presentation of workspace artifacts and their sign-in gate."""
 
+import json
 import time
+from pathlib import Path
 
 import pytest
 
 from jarvis_host.webchat.artifact_store import ViewerIdentity
 from jarvis_host.webchat.artifact_view import render_markdown_html, render_signin_gate
+
+CASES = Path(__file__).parent.parent / "contracts/cases/artifact_page.json"
+
+
+def test_a_text_becomes_the_page_that_the_rust_program_makes() -> None:
+    for words, page in json.loads(CASES.read_text(encoding="utf-8")):
+        assert render_markdown_html(words) == page, words
 
 
 def test_shared_markdown_keeps_tables_and_ordered_lists() -> None:
@@ -46,6 +55,8 @@ def test_shared_gate_has_an_action_group_and_valid_nesting(viewer: ViewerIdentit
     if viewer:
         assert 'action="/artifact-auth/logout?artifact=sample"' in group
         assert 'class="artifact-gate-switch"' in group
+        # Under the site's "no-referrer" a browser sends this form with "Origin: null": refused.
+        assert '<meta name="referrer" content="same-origin">' in page.split("</head>")[0]
 
 
 def test_a_shared_table_is_no_larger_than_its_text_allows() -> None:

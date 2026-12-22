@@ -627,3 +627,20 @@ def test_use_of_the_model_is_told_with_its_windows(sides: tuple[Side, Side]) -> 
     assert '"warn_at": ' in body
     assert "Content-Security-Policy" not in head
     assert alike(head).count("\r\n") == 4
+
+
+def test_a_large_artifact_needs_a_place_too(tmp_path: Path) -> None:
+    with serving(tmp_path / "state", rust=True) as side, contextlib.ExitStack() as opened:
+        lend(side, tmp_path / "files")
+        sign_in(side, "tester")
+        steps = (  # the files alone leave 50,000 bytes
+            (ask(WORKSPACE + "create", {}), 68 * MIB),
+            (post("/api/files/create", {}, "tester"), 4 * MIB - 50_000),
+            (post("/api/artifacts/create", {}, "tester"), 100_000),
+        )
+        clients = [
+            opened.enter_context(_started(side, step, size, sends=size - 1)) for step, size in steps
+        ]
+        ready, _, _ = select.select(clients, [], [], 5)
+        assert len(ready) == 1  # whichever came last
+        assert _reply(ready[0]).startswith(b"HTTP/1.1 429 ")
