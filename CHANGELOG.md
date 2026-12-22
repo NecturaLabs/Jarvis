@@ -1070,6 +1070,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The CLI accepts a long file section instead of refusing it, and a refused call says which argument was
   wrong. Such calls show as failed, not blocked. A file written in parts no longer joins two parts on
   one line.
+- When the CLI picks a PDF, Word or Excel tool for a text file, it is told which tool to use. Before,
+  that mistake also blocked every other edit in the request.
 - The CLI menu, progress line and transcript no longer touch each other. YOLO and YOLOFR no longer open
   with a warning, because the footer shows the mode.
 - After summarizing a long task, the CLI cut every later file or page it read to about 1,800

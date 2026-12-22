@@ -2071,3 +2071,45 @@ fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
     assert!(!saved["work"].to_string().contains(claim), "{saved}");
     Ok(())
 }
+
+#[test]
+fn a_document_tool_on_a_text_file_points_to_the_right_one() -> Result<()> {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
+    chat.rt.conv.meta["title"] = json!("Notes");
+    fs::write(chat.rt.folder.join("notes.md"), "one\ntwo\nthree\n")?;
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"mode","mode":"yolofr"}),
+    )?;
+    let call = |id: &str, name: &str, args: Value| json!({"role":"assistant","content":"","tool_calls":[{"index":0,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]});
+    let server = gateway::serve(
+        socket,
+        vec![
+            call(
+                "a",
+                "edit_document",
+                json!({"path":"notes.md","output":"notes.md","changes":[{"action":"replace","target":"two","value":"2"}]}),
+            ),
+            call(
+                "b",
+                "write_file",
+                json!({"path":"notes.md","mode":"edit","find":"two","content":"2"}),
+            ),
+            json!({"role":"assistant","content":"Changed the second line."}),
+        ],
+    );
+    handle(
+        &mut chat.rt,
+        &mut chat.ui,
+        json!({"type":"submit","text":"Change two to 2 in notes.md"}),
+    )?;
+    let requests = server.join().unwrap();
+    assert!(requests[1].to_string().contains("use write_file"));
+    assert_eq!(
+        fs::read_to_string(chat.rt.folder.join("notes.md"))?,
+        "one\n2\nthree\n"
+    );
+    Ok(())
+}

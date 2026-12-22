@@ -623,10 +623,15 @@ impl App {
                 b.changed = Instant::now();
                 b.steps += 1;
                 b.phase = "Working";
-                // The answer shows a typed command's output, and the task list shows itself.
-                if event["direct"] != true
-                    && (event["name"] != "todo_write" || event["outcome"] != "ok")
-                {
+                // The answer shows a typed command's output, the task list shows itself, and
+                // loading more tools is not work the user asked about.
+                let ok = event["outcome"] == "ok";
+                let quiet = match field(&event, "name") {
+                    "todo_write" => ok || event["reason"] == "duplicate",
+                    "use_tools" => ok,
+                    _ => false,
+                };
+                if event["direct"] != true && !quiet {
                     self.history.activity(&event);
                 }
             }

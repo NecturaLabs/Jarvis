@@ -1379,6 +1379,25 @@ impl Runtime {
             return Ok(result);
         }
         if tools::document(name) {
+            let source = args[if args["path"].is_string() {
+                "path"
+            } else {
+                "output"
+            }]
+            .as_str()
+            .unwrap_or_default();
+            let kind = std::path::Path::new(source)
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(str::to_ascii_lowercase);
+            if !matches!(kind.as_deref(), Some("pdf" | "docx" | "xlsx")) {
+                // A wrong tool, not a refused edit. Say which one does it.
+                let mut wrong = denial("invalid");
+                wrong["text"] = json!(
+                    "Not run: this tool only handles PDF, DOCX and XLSX files. For a text file use write_file, with mode=edit for one change."
+                );
+                return Ok(wrong);
+            }
             if !self.local.document_allowed(args, &t.outside) || !self.active() {
                 return Ok(denial("document_blocked"));
             }
