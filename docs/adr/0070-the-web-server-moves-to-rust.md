@@ -64,10 +64,14 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     server sends the ones this program has no thread for.
   - A download is read while it is sent. One that cannot end, because the file changed meanwhile, is cut
     short so that the browser does not take it for whole.
-  - A body larger than any other (64,000 bytes) is read only for someone who is signed in.
-  - Such a body is held whole until its answer is there. One account has room for 72 MiB of them, from the page
-    and its computers together, and all accounts for 144 MiB. Without room the request is answered with 429, unread. A model call
-    gets the busy answer it knows, after which its computer tries again.
+  - Before a folder is sent as a zip, its files are listed, which stops at 16 MiB of names. Four folders are
+    listed at once at most, and one of an account.
+  - A body larger than any other (64,000 bytes) is read only for an account that may use the site now.
+  - Such a body is held whole until its answer begins, and takes room as it comes, not by the size it says. One
+    account has room for 72 MiB of files, from the page and its computers together, and all accounts for 216 MiB.
+    Without room the answer is 429. Model calls have a room of their own, with one large call of an account at a
+    time. A second one gets the busy answer it knows, after which its computer tries again.
+  - Of such a body only the known fields are read: as values, many small ones would take many times its bytes.
   - Pictures for a message stay with the Python server until messages move.
 - The program answers an account's computers, too: what the account used, and the files of its workspace. A computer
   shows its access token, and a cookie counts for nothing there. The program checks the token and then how the
@@ -82,6 +86,19 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - The program gets the owner's key in the first message, as the client secrets, and never logs it.
   - What a call cost is counted before the line that reports it goes on. A call whose computer leaves ends at once,
     also while the model still reads, and is charged by a guess. One that never reached the model server costs nothing.
+    When the cost cannot be kept, the rest of the answer is withheld, as in the Python server.
+  - A call is made anew from the fields that `contracts/limits.json` lists. The model server may open a path or an
+    address in a message by itself, so a picture is there as its own bytes and nothing unknown goes on. Both
+    servers must answer `contracts/cases/model_calls.json` alike.
+- The program keeps who may see an account's saved artifacts, in the `artifacts.sqlite3` that the Python server
+  makes, with that server's rules. A new file starts private even where a shared one had its name. An edited one
+  is private again. What is shared is the exact content that was approved, by its SHA-256. The names and
+  kinds of artifacts are one module of `cli-rs/contracts`, which the terminal client uses too.
+- The program writes the pages of shared artifacts and signs visitors in for them alone. Such a sign-in has its
+  own cookie and its own table, opens no account, and is good for seven days. The pages are templates in
+  `contracts/pages.json` for both servers, and `contracts/cases/artifact_page.json` holds both to the same HTML
+  for a Markdown text. A shared page of HTML is shown in a frame without rights. The log names a shared address
+  without its ID.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

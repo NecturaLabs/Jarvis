@@ -40,7 +40,7 @@ _SQL = re.compile(r"\s*(?:SELECT|INSERT|UPDATE|DELETE)\s.*\b(?:FROM|INTO|SET)\s"
 # Words of a name that say how a number is counted, not what it is about.
 UNITS = {"bytes", "characters", "chars", "s", "ms", "hz", "max", "min", "default", "of", "per"}
 # Constants with the number and a word of a contract that are about something else, and what. Each
-# names its file below `jarvis_host/`.
+# names its file below `jarvis_host/`, or whole.
 OWN_NUMBERS = {
     "app.py:MAX_HINT_NAME_CHARS": "a playlist's name in the hints for speech to text",
     "audio/speaker.py:SPEECH_BOOST_DB": "decibels",
@@ -55,7 +55,7 @@ OWN_NUMBERS = {
     "update.py:WAIT_S": "the wait for a service",
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
     "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",
-    "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "the title of a chart in a reply",
+    "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "a chart's title",
 }
 
 _STRINGS = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')

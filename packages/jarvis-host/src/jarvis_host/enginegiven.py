@@ -90,7 +90,7 @@ class EngineGiven(Agent):
             "effort": turn.thinking.effort if turn.thinking is not None else "none",
             "abilities": self._abilities(hooks),
             "limits": {
-                **self._engine_limits(),
+                **self._engine_limits(work.sent[0]),
                 "max_seconds": max(1, round(turn.limit_s - (self._clock() - turn.started))),
             },
             **({"ran": ran} if (ran := self._ran_before(turn)) else {}),
@@ -109,8 +109,9 @@ class EngineGiven(Agent):
             "window": limits.context_tokens,
             "vision": self._pictures,
             "abilities": self._abilities(None),
-            "limits": self._engine_limits(),
-            "chat": {"data": self._chat(memory, groups)},
+            "limits": self._engine_limits(memory),
+            # How the server counts this chat's text: what fitted here has to fit there as well.
+            "chat": {"meta": {"token_ratio": self._ratio}, "data": self._chat(memory, groups)},
             "instructions": {"system": system},
             "timezone": enginelink.timezone(),
         }
@@ -155,7 +156,7 @@ class EngineGiven(Agent):
             **({"status": status} if status is not None else {}),
         }
 
-    def _engine_limits(self) -> dict[str, object]:
+    def _engine_limits(self, memory: Conversation) -> dict[str, object]:
         limits = self._limits
         levels = {
             level.effort: level.tokens for level in (limits.thinking, *limits.raised) if level
@@ -168,7 +169,10 @@ class EngineGiven(Agent):
             "max_steps": limits.max_steps,
             "max_tool_calls": limits.max_tool_calls,
             "max_lookups": limits.max_lookups,
-            "compact_percent": limits.auto_compact_percent,
+            # The chat was fitted here and is summarized after the reply (`_fit_memory`), so nobody
+            # waits for that before an answer. Only a window that is really full makes room.
+            "compact_percent": 100,
+            "memory_tokens": max(memory.budget, memory.cost()),
             "keep_work": limits.memory_detail == "full",
             **({"thinking_tokens": low, "thinking_raised_tokens": high} if high else {}),
         }

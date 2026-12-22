@@ -19,7 +19,10 @@ use tokio::{
 };
 
 use crate::{
-    api::{self, Content, room::Patience},
+    api::{
+        self, Content,
+        room::{Patience, Place},
+    },
     door::{Answered, Door, Look, Reply},
     head::{Framing, LARGEST_HEAD, ReplyHead},
     streams::CUT,
@@ -93,10 +96,18 @@ where
         let patience = api::patience(&wanted.path, length);
         let mut unread = 0;
         let gathered = match door.takes(&wanted, length, &mut told).await {
-            Ok(place) => {
-                let gathered = gather(&mut client, &mut read, head + length, patience).await?;
-                whole = place.hold(read.split().freeze());
-                Ok(gathered)
+            Ok(mut place) => {
+                let size = head + length;
+                let gathered = gather(&mut client, &mut read, size, &mut place, patience).await?;
+                if matches!(gathered, Gathered::NoRoom) {
+                    unread = size.saturating_sub(read.len());
+                    read = BytesMut::new();
+                    let refused = door.no_room(&wanted, place.account(), &mut told);
+                    Err(Answered::Reply(refused))
+                } else {
+                    whole = place.hold(read.split().freeze());
+                    Ok(gathered)
+                }
             }
             Err(answered) => {
                 unread = (head + length).saturating_sub(read.len());
@@ -118,11 +129,12 @@ where
                     answer.await
                 }
             }
-            Ok(Gathered::Short) => Answered::HandOn,
+            Ok(Gathered::Short | Gathered::NoRoom) => Answered::HandOn,
             Ok(Gathered::Slow) => Answered::Reply(door.too_slow(&wanted, &told)),
         };
         match answered {
             Answered::Reply(reply) => {
+                drop(whole); // its place is free while the answer is sent
                 let watches = api::gateway::is_call(&wanted.path);
                 if write_reply(&mut client, reply, watches).await? {
                     told.ok();
@@ -165,6 +177,8 @@ pub enum Gathered {
     /// The client stopped sending before its end.
     Short,
     Slow,
+    /// There was no room for the rest of it.
+    NoRoom,
 }
 
 /// Reads on until there are `whole` bytes, for as long as `patience` lasts.
@@ -172,12 +186,14 @@ async fn gather(
     client: &mut (impl AsyncRead + Unpin),
     read: &mut BytesMut,
     whole: usize,
+    place: &mut Place,
     patience: Patience,
 ) -> io::Result<Gathered> {
     let start = Instant::now();
     while read.len() < whole {
         match timeout(patience.left(start), client.read_buf(read)).await {
             Ok(Ok(0)) => return Ok(Gathered::Short),
+            Ok(Ok(count)) if !place.grow(count) => return Ok(Gathered::NoRoom),
             Ok(Ok(_)) => {}
             Ok(Err(error)) => return Err(error),
             Err(_) => return Ok(Gathered::Slow),

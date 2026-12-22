@@ -39,7 +39,8 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
-for the terminal client, whose model calls it passes to a model server on this PC. Every other request goes to the
+for the terminal client, whose model calls it passes to a model server on this PC. It keeps saved artifacts, who may
+see them, and the pages others see of them. Every other request goes to the
 Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 
@@ -96,6 +97,7 @@ verified email can admit the matching Google account.
 
 Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
 `jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
+What the account shared, documents and sites, is offline until one of its sign-ins is approved again.
 An independent approval can still admit the user again.
 
 To work on Jarvis without anyone using it, close Jarvis Web to everyone but its owners:
@@ -230,7 +232,7 @@ on every call that the account is still approved, has accepted the current terms
 The call waits in the model's line like a web chat request; a second call from the same account
 while one runs gets 409 with Retry-After. The server sends it to Strata with the owner's model and
 key, maps the client’s effort to the served model’s [effort levels](models.md),
-drops `n` and every `strata_*` field, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
+passes on only the fields listed in `contracts/limits.json`, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.
@@ -1260,6 +1262,7 @@ terms of use say so.
 The public root should return 200 and anonymous /api/chats requests should return 401.
 /auth/start and /auth/google/start should redirect to their configured providers with the public
 callback. After linking, both sign-in methods open the same conversations and workspace.
+If the linked sign-in had an account of its own, what that account shared goes offline.
 To stop the site, stop its user service and
 remove its proxy route and DNS record. Keep the private state and workspace images for a
 later restart.

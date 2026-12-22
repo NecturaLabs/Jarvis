@@ -450,7 +450,7 @@ def public_get(site: ServerSite, path: str, *, web_user: Identity | None) -> Vie
     if not _SITE_ID.fullmatch(site_id):
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
     record = store_for(site).get(site_id)
-    if record is None or not record.version or record.expired():
+    if record is None or not record.version or record.expired() or not site.shows(record.profile):
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")
     if record.visibility == "private" and (web_user is None or web_user.profile != record.profile):
         return _view(HTTPStatus.NOT_FOUND, "Site not found.")

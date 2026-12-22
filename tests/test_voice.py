@@ -855,11 +855,13 @@ def test_a_pc_request_queued_as_jarvis_pauses_is_dropped_with_a_log_line(
     agent = Agent()
     holder: list[VoiceLoop] = []
     mute = PcMute()
+    pausing = threading.Event()  # until then nothing is asked, or the loop could take it
 
     def queued() -> bool:
         return bool(holder) and not holder[0]._pc_heard.empty()  # the request is waiting
 
     def pause() -> None:
+        pausing.set()
         until(queued)()
         if muted:
             mute.set(on=True)
@@ -871,7 +873,7 @@ def test_a_pc_request_queued_as_jarvis_pauses_is_dropped_with_a_log_line(
 
     script = Capture(SILENCE, pause, resume_soon, *[SILENCE] * 5)
     mic = PausableMic(script)
-    pc = PcAudio(WAKE, SPEECH, SPEECH, *[SILENCE] * 5)
+    pc = PcAudio(until(pausing.is_set), WAKE, SPEECH, SPEECH, *[SILENCE] * 5)
     loop = VoiceLoop(
         agent,
         mic,
