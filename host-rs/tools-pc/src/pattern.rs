@@ -342,7 +342,11 @@ impl Reader {
     /// Passes over a space or a comment, where they say nothing.
     fn nothing_said(&mut self, c: char) -> bool {
         if c == '#' {
-            self.at = self.past('\n').unwrap_or(self.pattern.len());
+            self.at = self.past('\n').unwrap_or_else(|| {
+                // One backslash without a character behind it is left for the reader to refuse.
+                let slashes = self.pattern.iter().rev().take_while(|c| **c == '\\');
+                self.pattern.len() - slashes.count() % 2
+            });
         } else if matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c') {
             self.at += 1;
         } else {
