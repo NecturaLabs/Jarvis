@@ -80,6 +80,7 @@ def test_the_client_embeds_only_its_own_text() -> None:
         file = (source.parent / argument.strip('"')).resolve()
         assert file.is_relative_to(CLIENT) or file in SHARED, f"{source} embeds {file}"
         assert file.suffix in TEXT or file.suffix == ".rs", f"{source} embeds {file}"
+        file.read_text(encoding="utf-8")  # a model renamed to a text file is not text
 
 
 def test_the_client_builds_from_its_own_folder() -> None:
@@ -88,6 +89,12 @@ def test_the_client_builds_from_its_own_folder() -> None:
     for manifest in manifests:
         for path in _paths(tomllib.loads(manifest.read_text(encoding="utf-8"))):
             assert (manifest.parent / path).resolve().is_relative_to(CLIENT), f"{manifest}: {path}"
+
+
+def test_the_client_has_one_build_script() -> None:
+    # A build script can write any file into the program, where the checks above do not look. This
+    # one only names the build's target and update site.
+    assert _files("build.rs") == [CLIENT / "distribution/build.rs"]
 
 
 def test_the_client_folder_holds_no_model() -> None:

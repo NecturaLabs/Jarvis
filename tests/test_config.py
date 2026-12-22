@@ -416,6 +416,33 @@ def test_the_example_config_names_no_machine_or_person() -> None:
     assert raw["weather"]["coordinates"] == []
 
 
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ("", ""),
+        ("https://Example.COM/base/", "https://example.com/base"),
+        ("http://127.0.0.1:8765/", "http://127.0.0.1:8765"),
+    ],
+)
+def test_an_old_clients_server_address_still_loads(given: str, kept: str) -> None:
+    assert config.ClientConfig(server_url=given).server_url == kept
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "example.com",
+        "http://example.com",
+        "https://user:pw@example.com",
+        "https://example.com/?a=1",
+        "https://example.com/\x1b[2J",
+    ],
+)
+def test_a_server_address_that_is_not_a_plain_https_one_is_refused(address: str) -> None:
+    with pytest.raises(ValueError, match=r"address|control"):
+        config.ClientConfig(server_url=address)
+
+
 def test_updates_follow_dev_where_releases_come_from() -> None:
     assert config.Config().update.branch == "dev"
 
