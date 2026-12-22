@@ -32,11 +32,13 @@ Holds Jarvis Web's address in front of the Python server
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
+| `api/artifacts.rs` | The saved artifacts in a workspace: their owner lists, reads, makes, edits, deletes and shares them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
 | `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
 | `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |
 | `api/gateway/calls.rs`, `model.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, and downloads as they are or as a zip |
+| `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage, settings and chats |
 | `store/inside.rs` | The folders of a profile or workspace opened without following a link |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
