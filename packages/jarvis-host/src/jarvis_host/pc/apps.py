@@ -625,7 +625,7 @@ class PageOps:
         windows = self._compositor.windows()
         showing = self._compositor.showing()
         if not showing:
-            raise OperationError(UNREADABLE.replace("nothing", "the page"))
+            raise OperationError(UNREADABLE.replace("nothing was", "the page was not"))
         # The browser picks where its window opens: often where the owner is looking.
         for shown in sorted(showing):
             outcome = "the page was not opened, as it could open there"

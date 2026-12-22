@@ -851,7 +851,7 @@ def test_a_fullscreen_window_out_of_sight_does_not_stop_a_page() -> None:
 def test_no_page_opens_when_no_workspace_is_known_to_be_shown() -> None:
     fake = FakeHyprland(opens_on=None, shown=set())
 
-    with request_scope(foreign=False), pytest.raises(OperationError, match="window list"):
+    with request_scope(foreign=False), pytest.raises(OperationError, match="the page was not op"):
         _open_page(fake, url=PAGE)
     assert fake.ran == []
 
