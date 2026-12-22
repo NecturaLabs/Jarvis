@@ -5,7 +5,7 @@
 
 mod chats;
 mod files;
-mod gateway;
+pub mod gateway;
 mod oauth;
 mod own;
 mod owner;
@@ -314,11 +314,6 @@ pub fn is_for_computers(path: &str) -> bool {
     path.starts_with("/device/") || gateway::is_of_it(path)
 }
 
-/// Whether an answer has only the headers a computer needs.
-pub fn is_bare(path: &str) -> bool {
-    path == gateway::USAGE
-}
-
 /// How long a body of `length` bytes may take.
 pub fn time_for_body(path: &str, length: usize) -> Duration {
     if gateway::is_of_it(path) {
@@ -365,6 +360,8 @@ pub struct Api {
     /// The origin of the page when it is hosted apart, else "".
     page: String,
     link: Arc<Link>,
+    /// Where model calls go. Without it the Python server answers them.
+    model: Option<gateway::model::Model>,
     under_way: Semaphore,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
@@ -411,6 +408,7 @@ impl Api {
             google: accounts.google,
             page,
             link,
+            model: accounts.model.map(TryInto::try_into).transpose()?,
             under_way: Semaphore::new(most),
             downloads: Arc::new(Semaphore::new(most)),
             has_workspaces: AtomicBool::new(false),
@@ -450,6 +448,9 @@ impl Api {
         body: Bytes,
         request: &str,
     ) -> (Answer, String) {
+        if gateway::is_call(&wanted.path) {
+            return self.call(wanted, body, request).await;
+        }
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {
             let Ok(_permit) = api.under_way.try_acquire() else {

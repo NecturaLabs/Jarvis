@@ -54,7 +54,13 @@
     "sign_in": "Sign in again with jarvis login.",
     "revoked": "This account no longer has access. Ask the owner, then run jarvis login.",
     "terms": "Accept the terms of use in the web chat first, then try again.",
-    "paused": "The owner paused this account for now."
+    "paused": "The owner paused this account for now.",
+    "no_call": "Send a chat completion.",
+    "running": "Another call from this account is still running.",
+    "busy": "The server is busy. Try again shortly.",
+    "model_unreached": "Could not connect to the model server.",
+    "model_silent": "The model server is not answering.",
+    "model_failed": "The model server could not answer."
   },
   "run": {
     "none": "No run is going on in this chat."

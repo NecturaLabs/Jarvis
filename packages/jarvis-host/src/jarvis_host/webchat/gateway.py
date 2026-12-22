@@ -315,9 +315,7 @@ class Gateway:
         except ModelError, ValueError, AttributeError, OSError:
             listed = None
         if listed is None:
-            exchange.answer(
-                HTTPStatus.BAD_GATEWAY, error("The model server is not answering.", "upstream")
-            )
+            exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_silent"], "upstream"))
             return
         data = []
         if isinstance(listed, list) and listed and isinstance(listed[0], dict):
@@ -367,15 +365,13 @@ class Gateway:
         except ValueError, TimeoutError:
             body = None
         if body is None:
-            exchange.answer(
-                HTTPStatus.BAD_REQUEST, error("Send a chat completion.", "invalid_request")
-            )
+            exchange.answer(HTTPStatus.BAD_REQUEST, error(TEXTS["no_call"], "invalid_request"))
             return
         line_key = f"{computer.profile}:cli"
         if self.chat.holds(line_key):
             exchange.answer(
                 HTTPStatus.CONFLICT,
-                error("Another call from this account is still running.", "busy"),
+                error(TEXTS["running"], "busy"),
                 (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
@@ -400,7 +396,7 @@ class Gateway:
             call.busy = True
             exchange.answer(
                 HTTPStatus.SERVICE_UNAVAILABLE,
-                error("The server is busy. Try again shortly.", "busy"),
+                error(TEXTS["busy"], "busy"),
                 (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
@@ -428,15 +424,13 @@ class Gateway:
         except RelayConnectError:
             exchange.answer(
                 HTTPStatus.SERVICE_UNAVAILABLE,
-                error("Could not connect to the model server.", "upstream"),
+                error(TEXTS["model_unreached"], "upstream"),
                 (("Retry-After", str(BUSY_RETRY_S)), ("Jarvis-Dispatch", "not-started")),
             )
             return
         except ModelError, OSError:
             LOG.warning("a gateway call could not reach the model server")
-            exchange.answer(
-                HTTPStatus.BAD_GATEWAY, error("The model server is not answering.", "upstream")
-            )
+            exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_silent"], "upstream"))
             return
         if not self._passed(exchange, answer):
             return
@@ -464,9 +458,7 @@ class Gateway:
             exchange.write(content)
         else:
             LOG.warning("the model server answered a gateway call with %s", answer.status)
-            exchange.answer(
-                HTTPStatus.BAD_GATEWAY, error("The model server could not answer.", "upstream")
-            )
+            exchange.answer(HTTPStatus.BAD_GATEWAY, error(TEXTS["model_failed"], "upstream"))
         return False
 
     def _relay_stream(

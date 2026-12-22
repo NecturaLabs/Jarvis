@@ -234,7 +234,11 @@ pub fn refused(request: &str, account: Option<&String>, what: &str, why: &str) {
         .request(request)
         .code("what", what)
         .code("reason", why)
-        .outcome(Outcome::Refused);
+        .outcome(if why == "upstream" {
+            Outcome::Failed // it is the model server that did not answer
+        } else {
+            Outcome::Refused
+        });
     match account {
         Some(account) => line.code("account", account).write(),
         None => line.write(),

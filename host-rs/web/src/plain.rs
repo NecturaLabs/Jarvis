@@ -104,14 +104,23 @@ where
         let answered = match gathered {
             Gathered::Whole => {
                 let body = whole.slice(head..head + length);
-                door.answer(&wanted, body, &mut told).await
+                let answer = door.answer(&wanted, body, &mut told);
+                if api::gateway::is_call(&wanted.path) {
+                    tokio::select! {
+                        answered = answer => answered,
+                        () = left(&mut client) => return Ok(()),
+                    }
+                } else {
+                    answer.await
+                }
             }
             Gathered::Short => Answered::HandOn,
             Gathered::Slow => Answered::Reply(door.too_slow(&wanted, &told)),
         };
         match answered {
             Answered::Reply(reply) => {
-                if write_reply(&mut client, reply).await? {
+                let watches = api::gateway::is_call(&wanted.path);
+                if write_reply(&mut client, reply, watches).await? {
                     told.ok();
                 } else {
                     told.failed(CUT);
@@ -126,6 +135,11 @@ where
         whole = read.freeze();
     }
     pass_on(client, &whole, door, &mut told).await
+}
+
+/// Waits until a client that has sent its whole request is gone.
+async fn left(client: &mut (impl AsyncRead + Unpin)) {
+    while matches!(client.read(&mut [0; 64]).await, Ok(1..)) {}
 }
 
 /// How the body of a request came.
@@ -156,8 +170,13 @@ async fn gather(
     Ok(Gathered::Whole)
 }
 
-/// Returns whether nothing was missing.
-async fn write_reply(client: &mut (impl AsyncWrite + Unpin), reply: Reply) -> io::Result<bool> {
+/// Returns whether nothing was missing. One that `watches` ends as soon as the client is gone, and
+/// not only at the next piece.
+async fn write_reply(
+    client: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    reply: Reply,
+    watches: bool,
+) -> io::Result<bool> {
     let reason = match reply.status {
         StatusCode::PAYLOAD_TOO_LARGE => "Content Too Large", // its name since RFC 9110
         status => status.canonical_reason().unwrap_or_default(),
@@ -174,7 +193,12 @@ async fn write_reply(client: &mut (impl AsyncWrite + Unpin), reply: Reply) -> io
             true
         }
         Content::Pieces { size, mut taken } => loop {
-            match taken.recv().await {
+            let piece = tokio::select! {
+                biased;
+                piece = taken.recv() => piece,
+                () = left(client), if watches => return Err(io::ErrorKind::ConnectionAborted.into()),
+            };
+            match piece {
                 None => break false,
                 Some(piece) if piece.is_empty() => {
                     if size.is_none() {

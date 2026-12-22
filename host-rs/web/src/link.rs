@@ -29,20 +29,28 @@ use rustix::net::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::{io::Interest, net::UnixStream, runtime::Handle, sync::oneshot, time::timeout};
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _, Interest},
+    net::UnixStream,
+    runtime::Handle,
+    sync::oneshot,
+    time::timeout,
+};
 
 use crate::{
+    api::gateway::model,
     shown::Told,
     store::{settings::Choices, usage::Limits},
     words::Written,
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
 const LONGEST_ANSWER: Duration = Duration::from_secs(30);
+const RELEASE: Duration = Duration::from_secs(1);
 const LARGEST_PACKET: usize = 256 * 1024;
 
 /// What the Python server says once, before anything else.
@@ -97,6 +105,8 @@ pub struct Accounts {
     pub certificates: PathBuf,
     /// What the providers are told is asking.
     pub user_agent: String,
+    /// The model server, when it is on this PC.
+    pub model: Option<model::Told>,
 }
 
 /// A provider people sign in with. It has no `Debug`, which would show the secret.
@@ -159,6 +169,12 @@ pub enum Question<'a> {
     Workspace { profile: &'a str, counts: bool },
     /// Where it is, to change it: asked with a socket, which `Link::hold` explains.
     WorkspaceChange { profile: &'a str },
+    /// The next turn of the model for a computer's call, asked with a socket too (`Link::turn`). The
+    /// answer has the model's name, and its own word for the effort.
+    ModelTurn {
+        profile: &'a str,
+        effort: Option<&'a str>,
+    },
     /// A place for a large download of an account, also asked with a socket.
     LargeDownload { profile: &'a str },
     /// Whether an account has a request in line or running.
@@ -193,6 +209,18 @@ impl Drop for Held {
         // The next request may come at once, so this waits until the Python server let go.
         if self.0.shutdown(Shutdown::Write).is_ok() {
             let _ = self.0.read(&mut [0]);
+        }
+    }
+}
+
+/// A turn of the model, given back when this is dropped.
+pub struct Turn(UnixStream);
+
+impl Turn {
+    /// Gives it back, and waits a moment until the Python server has it.
+    pub async fn over(mut self) {
+        if self.0.shutdown().await.is_ok() {
+            let _ = timeout(RELEASE, self.0.read(&mut [0])).await;
         }
     }
 }
@@ -283,6 +311,23 @@ impl Link {
             said.extend_from_slice(&piece[..read]);
         }
         Ok((serde_json::from_slice(&said)?, held))
+    }
+
+    /// Waits in line for a turn of the model, for as long as that takes. Whoever stops waiting gives
+    /// the place up.
+    pub async fn turn(&self, question: Question<'_>) -> anyhow::Result<(Value, Turn)> {
+        let (ours, theirs) = StdUnixStream::pair()?;
+        ours.set_nonblocking(true)?;
+        let words = serde_json::to_vec(&Asked { ask: 0, question })?;
+        self.send(&words, Some(&theirs)).await?;
+        drop(theirs);
+        let mut turn = Turn(UnixStream::from_std(ours)?);
+        let mut said = Vec::new();
+        while said.last() != Some(&b'\n') {
+            let read = turn.0.read_buf(&mut said).await?;
+            anyhow::ensure!(read > 0, "no answer from the Python server");
+        }
+        Ok((serde_json::from_slice(&said)?, turn))
     }
 
     /// The public status as JSON, or `None` when the Python server could not tell it.

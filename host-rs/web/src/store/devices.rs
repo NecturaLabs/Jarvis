@@ -61,7 +61,7 @@ impl Computer {
 }
 
 /// A signed-in computer and whose it is.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Holder {
     pub id: String,
     pub profile: String,

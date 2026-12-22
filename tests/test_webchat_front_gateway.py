@@ -43,7 +43,7 @@ USAGE = "/gateway/v1/usage"
 WHO = ("owner", "tester", "second", "gone")
 
 
-def _sign_in(side: Side, who: str) -> None:
+def sign_in(side: Side, who: str) -> None:
     """Sign a computer in, and remember its access token."""
     store = side.site.computers()
     device, code = store.start("laptop", "Linux", "1.0")
@@ -61,7 +61,7 @@ def sides(tmp_path: Path) -> Generator[tuple[Side, Side]]:
             seed(files_of(side))
             (files_of(side, "owner") / "notes.txt").write_bytes(b"the owner's")
             for who in WHO:
-                _sign_in(side, who)
+                sign_in(side, who)
         yield servers
 
 
@@ -387,7 +387,7 @@ def test_a_refusal_is_logged_by_its_code_and_the_account_alone(
         with serving(tmp_path / str(rust), rust=rust) as side:
             lend(side, tmp_path / f"files {rust}")
             for who in WHO:
-                _sign_in(side, who)
+                sign_in(side, who)
             for step in (
                 ask(USAGE, bearer="Bearer wrong"),
                 ask(USAGE, who="second"),

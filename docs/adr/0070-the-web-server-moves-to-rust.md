@@ -69,7 +69,15 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   shows its access token, and a cookie counts for nothing there. The program checks the token and then how the
   account stands: approved, with the current terms accepted, let in during maintenance, not paused. A body is read
   only once both are fine. A computer of a revoked account is signed out. The hour's transfer limits are the same
-  ones the page counts against. Model calls and the rest of `/gateway/v1/` still go to the Python server.
+  ones the page counts against. The rest of `/gateway/v1/` still goes to the Python server.
+- Model calls of computers go from the program to the model server, when that is on this PC. One on another machine is
+  still asked by the Python server, which checks its address and certificate for each call.
+  - The Python server keeps the one line for model turns. A call asks for its turn with a socket, as for a
+    workspace. The turn is free again when that closes, however the program ends, and before the computer has the
+    last of its answer. So its next call never finds its own turn taken.
+  - The program gets the owner's key in the first message, as the client secrets, and never logs it.
+  - What a call cost is counted before the line that reports it goes on. A call whose computer leaves ends at once,
+    also while the model still reads, and is charged by a guess.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

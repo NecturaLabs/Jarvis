@@ -214,7 +214,7 @@ impl Door {
     }
 
     fn reply(&self, wanted: &Wanted, said: Said) -> Reply {
-        if api::is_bare(&wanted.path) {
+        if api::gateway::is_bare(&wanted.path) {
             return bare(said);
         }
         let hello = &self.hello;
@@ -275,9 +275,10 @@ fn bare(said: Said) -> Reply {
         ("X-Content-Type-Options", "nosniff".to_owned()),
         ("Connection", "close".to_owned()),
     ];
-    if let Content::Whole(body) = &said.body {
-        headers.push(("Content-Length", body.len().to_string()));
-    }
+    headers.push(match &said.body {
+        Content::Whole(body) => ("Content-Length", body.len().to_string()),
+        Content::Pieces { .. } => ("Transfer-Encoding", "chunked".to_owned()),
+    });
     headers.extend(said.extra);
     Reply {
         status: said.status,
@@ -316,7 +317,9 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
     let largest = api::largest_body(is_post, path).filter(|_| has_api);
     let is_file = !is_post && (path == STATUS || files.has(path));
     // Whoever changes something is told what a query means by the Python server.
-    if (largest.is_none() && !is_file) || ((is_post || api::is_bare(path)) && path != target) {
+    if (largest.is_none() && !is_file)
+        || ((is_post || api::gateway::is_bare(path)) && path != target)
+    {
         return Look::HandOn;
     }
     let head = read.windows(4).position(|bytes| bytes == b"\r\n\r\n");
