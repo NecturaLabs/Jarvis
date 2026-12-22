@@ -1,6 +1,6 @@
 # ADR: Split the user CLI (`jarvis`) from the owner host (`jarvisctl`), replace Textual chat with an inline TUI, and keep wake models on the server
 
-**Status:** accepted; amended 2026-12-14 (below). Amended 2026-12-15 for CLI access across local drives.
+**Status:** accepted; amended 2026-12-14 (below). Amended 2026-12-15 for CLI access across local drives. Amended by [ADR 0078](0078-callers-talk-to-the-terminal-client.md) (2026-12-22): the client may listen to a named app.
 **Date:** 2026-12-13
 **Supersedes:** [ADR 0028](0028-voice-and-chat-as-two-channels.md) (the Textual chat window and `chat_hand_off`), [ADR 0030](0030-one-conversation-across-voice-and-chat.md), [ADR 0035](0035-one-session-for-voice-and-chat.md)
 **Amends:** [ADR 0058](0058-webchat-live-speech.md) (private wake models never leave the server; clients gate audio with public Silero VAD), [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md) (workspace packaging, default server, gateway Spotify and voice, inline TUI and ACP)
