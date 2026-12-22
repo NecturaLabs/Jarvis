@@ -45,10 +45,22 @@ def _names(kind: str) -> frozenset[str]:
 _WRAPPERS = _names("wrappers")
 _SHELLS = _names("shells")
 _RUNNERS = _SHELLS | _names("interpreters")
-# Interpreters, with the options that hand them code as text.
-_CODE_FLAGS = {name: frozenset(flags) for name, flags in contract.SERIOUS["code_flags"].items()}
-# Their options that take a value, so the value is not taken for a script.
-_VALUED_OPTIONS = _names("valued_options")
+
+
+@dataclass(frozen=True, slots=True)
+class _Options:
+    """An interpreter's options, as its own help lists them."""
+
+    code: frozenset[str]  # they hand it code as text
+    valued: frozenset[str]  # with a value: the rest of the word, or the next word
+    joined: frozenset[str] = frozenset()  # with a value that is only ever the rest of the word
+    runs: frozenset[str] = frozenset()  # they say what runs in place of a script
+
+
+_OPTIONS = {
+    name: _Options(**{kind: frozenset(words) for kind, words in kinds.items()})
+    for name, kinds in contract.SERIOUS["options"].items()
+}
 _ASKS_ABOUT = _names("asks_about")  # it answers and runs nothing
 _AWKS = _names("awks")
 # Words that start a simple command after them, where a command starts: keywords and grouping.
@@ -58,8 +70,7 @@ _INTO_RUNNER = re.compile(
     r"\|\s*(?:sudo\s+)?(?:env\s+)?(?:\S*/)?(?:" + "|".join(sorted(_RUNNERS)) + r")\b"
 )
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
-_SHELL_C = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")  # -c, -lc, -ec …
-_SHELL_STDIN = re.compile(r"^-[A-Za-z]*s[A-Za-z]*$")  # -s, -xs …
+_SHELL_LETTERS = re.compile(r"[-+][A-Za-z]+")  # -c, -lc, -euo, +x …
 _OPERATORS = (  # longest first, so `&&` is one operator, not two
     "<<<", "<<-", "&>>", ";;&", "&&", "||", ";;", ";&", "|&", ">>", "<<", ">&", "<&", "&>", ">|",
     "<>", ";", "&", "|", "(", ")", "<", ">",
@@ -109,15 +120,13 @@ _RUN_VERBS = {name: frozenset(verbs) for name, verbs in contract.SERIOUS["run_ve
 _STRICT_RUNNERS = _names("strict_runners")
 _PYTHON_RUNNERS = _names("python_runners")
 _STARTS_COMMANDS = _names("starts_commands")
-_PYTHON_M = re.compile(r"^-[A-VYZa-z]*?m(.*)$")  # -m, -Im, -mmodule; in `-Wm` the m is a value
-_PYTHON_VALUE = re.compile(r"^-[A-VYZa-z]*[WX]$")  # -W, -IX: its value is the next word
-_LETTERS_WITH_VALUES = "CIMWXmr"  # of the interpreters' options
 # `hatch run test:pytest`: the environment, then the command
 _HATCH_ENV = re.compile(r"^[^\s/:]+:(?=.)")
 _CMD_LINE = " \t\n;|&"  # a word holding one is a whole command line, not one word
 # Options of the package runners with no value: the word after them is the command.
 _RUNNER_FLAGS = _names("runner_flags")
 _SOURCES = _names("sources")
+_SHELL_CODE = _names("shell_code")  # beside `-c`; `-C` is fish's
 _SHELL_VALUED = _names("shell_valued")
 _FIND_RUNS = _names("find_runs")
 _FIND_WRITES = _names("find_writes")
@@ -583,12 +592,16 @@ def _python_module(rest: list[_Word]) -> str | None:
     None for any other module, and for one that stands after code or a script: those run, and the
     module is only an argument of theirs.
     """
-    value = ended = False
+    kind, ended = "", False
     for index, word in enumerate(rest):
-        if value:  # of `-W` or `-X`, whatever it looks like
-            value = False
-        elif (found := _PYTHON_M.match(word.text)) and not word.expanded:
-            attached, args = found.group(1), rest[index + 1 :]  # `-mmodule`, or `-m module`
+        if kind == "valued":  # its value, whatever it looks like
+            kind = ""
+            continue
+        kind, attached = _option(word.text, _OPTIONS["python"])
+        if word.expanded:
+            kind = ""
+        if kind == "runs":
+            args = rest[index + 1 :]  # of `-mmodule`, or `-m module`
             module = attached or (args.pop(0).text if args else "")
             why = None
             if module in _JARVIS:
@@ -599,25 +612,34 @@ def _python_module(rest: list[_Word]) -> str | None:
                 return why or (None if ended else "")
             if not attached:
                 return None  # the interpreter's own `-m`: what follows is the module's
-        else:
-            value = not word.expanded and _PYTHON_VALUE.match(word.text) is not None
-            ended |= not word.text.startswith("-") or word.text == "-" or _hands(word.text, "c")
+        ended |= not word.text.startswith("-") or word.text == "-" or kind == "code"
     return None
 
 
-def _hands(word: str, letters: str) -> bool:
-    """Whether an interpreter's option hands it code, alone or joined to others (`-Pc`, `-we`).
+def _option(word: str, options: _Options) -> tuple[str, str]:
+    """Return what an interpreter's option does, and the value attached to it.
 
-    A letter with a value of its own ends the reading: what follows it is that value.
+    `code` hands it code, `runs` says what runs in place of a script, and the value of `valued` is
+    the next word. Letters may be joined (`-Pc`, `-we`, `-0777ne`), up to the first with a value.
     """
     if word.startswith("--"):
-        return False
-    for letter in word[1:] if word.startswith("-") else "":
-        if letter in letters:
-            return True
-        if not (letter.isascii() and letter.isalnum()) or letter in _LETTERS_WITH_VALUES:
-            return False
-    return False
+        flag, equals, value = word.partition("=")
+        flags = [(flag, value, bool(equals))]
+    else:
+        letters = word[1:] if word.startswith("-") else ""
+        flags = [
+            (f"-{letter}", letters[at:], at < len(letters)) for at, letter in enumerate(letters, 1)
+        ]
+    for flag, value, attached in flags:
+        if flag in options.code:
+            return "code", value
+        if flag in options.runs:
+            return "runs", value
+        if flag in options.valued:
+            return ("", value) if attached else ("valued", "")
+        if flag in options.joined or not (flag[1:].isascii() and flag[1:].isalnum()):
+            break
+    return "", ""
 
 
 def _mise(rest: list[_Word]) -> str:
@@ -751,21 +773,60 @@ def _is_line(text: str) -> bool:
 
 
 def _shell(texts: list[str]) -> str:
-    """Return why a shell run is serious: its `-c` text, or commands it reads from input."""
-    flag = next((i for i, word in enumerate(texts) if _SHELL_C.match(word)), None)
-    if flag is not None:
-        return _serious_line(texts[flag + 1]) if flag + 1 < len(texts) else _UNREADABLE
-    skip = False
+    """Return why a shell run is serious: a command it is handed, its script, or its input."""
+    letters, start = _shell_options(texts)
+    lines = _shell_lines(texts)  # by where they stand, so none is judged twice
+    if "c" in letters:
+        lines[start] = texts[start] if start < len(texts) else None
+    for _, line in sorted(lines.items()):
+        if why := _UNREADABLE if line is None else _serious_line(line):
+            return why
+    for index in range(start):  # after zsh's `-opipefail` the next word is the script after all
+        if why := _script(texts[index:]):
+            return why
+    if "c" in letters:
+        return ""
+    return _WHY["shell_input"] if "s" in letters or start >= len(texts) else _script(texts[start:])
+
+
+def _shell_options(texts: list[str]) -> tuple[str, int]:
+    """Return the letters of a shell's own options, and where the first word after them stands.
+
+    Each `o` or `O` among joined letters takes a word of its own (`-euo pipefail`). The word found
+    is the command after a `-c` (`-ceuo pipefail '…'`), else the script; a lone `-` reads input.
+    A value that looks like options is read as both, for zsh takes one attached (`-opipefail -s`).
+    """
+    letters, values = "", 0
     for index, word in enumerate(texts):
-        if skip:
-            skip = False
-        elif word in _SHELL_VALUED:
-            skip = True
-        elif word == "-" or _SHELL_STDIN.match(word):
-            break
+        own = _letters(word)
+        if values:
+            values -= 1
+        elif word in {"-", "--"}:
+            return letters + ("s" if word == "-" else ""), index + 1
         elif not word.startswith(("-", "+")):
-            return _script(texts[index:])
-    return _WHY["shell_input"]
+            return letters, index
+        else:
+            values = own.count("o") + own.count("O") + (word in _SHELL_VALUED)
+        letters += own if word.startswith("-") else ""
+    return letters, len(texts)
+
+
+def _shell_lines(texts: list[str]) -> dict[int, str | None]:
+    """Return the command after each `-c`, wherever it stands: fish runs every one it is given."""
+    lines: dict[int, str | None] = {}
+    for index, word in enumerate(texts):
+        flag, _, value = word.partition("=")
+        after = texts[index + 1] if index + 1 < len(texts) else None
+        if word.startswith("-") and "c" in _letters(word):
+            lines[index + 1] = after
+        elif flag in _SHELL_CODE and (value or after):
+            lines[index if value else index + 1] = value or after
+    return lines
+
+
+def _letters(word: str) -> str:
+    """Return the letters of a shell's joined options."""
+    return word[1:] if _SHELL_LETTERS.fullmatch(word) else ""
 
 
 def _script(texts: list[str]) -> str:
@@ -779,32 +840,24 @@ def _code(name: str, texts: list[str]) -> str:
         program = next((word for word in texts if not word.startswith("-")), "")
         shells_out = "-f" not in texts and ("system" in program or "|" in program)
         return _WHY["awk"] if shells_out else ""
-    flags = _CODE_FLAGS.get(_interpreter(name))
-    if flags is None:
+    options = _OPTIONS.get(_interpreter(name))
+    if options is None:
         return ""
-    own, reads_input = _own_options(texts)
-    letters = "".join(flag[1] for flag in flags if len(flag) == len("-c"))
-    if flags & set(texts) or any(_hands(word, letters) for word in own):
+    if options.code & set(texts):  # wherever it stands
         return _WHY["code"]
-    return _WHY["code_input"] if reads_input and not _ASKS_ABOUT & set(texts) else ""
-
-
-def _own_options(texts: list[str]) -> tuple[list[str], bool]:
-    """Return an interpreter's options up to its script, and whether it reads input for one."""
-    own: list[str] = []
-    skip = False
+    kind = ""
     for word in texts:
-        if skip:
-            skip = False
-        elif word in _VALUED_OPTIONS:
-            skip = True
-        elif word == "-":
+        if kind == "valued":
+            kind = ""
+            continue
+        if word == "-":
             break
-        elif not word.startswith("-") or word == "-m":
-            return own, False  # a script, a module or a subcommand
-        else:
-            own.append(word)
-    return own, True
+        kind, attached = _option(word, options) if word.startswith("-") else ("runs", "")
+        if kind == "code":
+            return _WHY["code"]
+        if kind == "runs" and not attached:  # a script, a module or a subcommand
+            return ""
+    return _WHY["code_input"] if not _ASKS_ABOUT & set(texts) else ""
 
 
 def _find(rest: list[_Word]) -> str:

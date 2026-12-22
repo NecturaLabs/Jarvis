@@ -41,7 +41,7 @@
     "git_by_arguments": [
       "branch", "checkout", "clean", "clone", "config", "init", "push", "reset", "restore", "stash", "switch"
     ],
-    "jarvis": ["jarvis", "jarvis_host.cli", "jarvisctl"],
+    "jarvis": ["jarvis", "jarvis_host.cli", "jarvis_host.cli.__main__", "jarvisctl"],
     "jarvis_door": ["jarvis-ctl"],
     "jarvis_files": ["jarvis_host/cli", "jarvis_host/cli/__main__.py"],
     "jarvis_reports": ["doctor", "help", "status"],
@@ -69,24 +69,94 @@
       "--yes", "-U", "-m", "-q", "-s", "-v", "-y"
     ],
     "sources": [".", "source"],
-    "shell_valued": ["+O", "+o", "--init-file", "--rcfile", "-O", "-o"],
-    "valued_options": ["--import", "--loader", "--require", "-I", "-W", "-X", "-r"],
+    "shell_code": ["--command", "--init-command", "-C"],
+    "shell_valued": ["--init-file", "--rcfile"],
     "find_runs": ["-exec", "-execdir", "-ok", "-okdir"],
     "find_writes": ["-fls", "-fprint", "-fprint0", "-fprintf"],
     "by_arguments": [
       ".", "chmod", "chown", "eval", "find", "fuser", "gh", "hyprctl", "jarvis", "jarvis-ctl",
-      "jarvis_host.cli", "jarvisctl", "loginctl", "rm", "source", "systemctl", "uwsm"
+      "jarvis_host.cli", "jarvis_host.cli.__main__", "jarvisctl", "loginctl", "rm", "source", "systemctl",
+      "uwsm"
     ]
   },
-  "code_flags": {
-    "python": ["-c"],
-    "perl": ["-E", "-e"],
-    "ruby": ["-e"],
-    "node": ["--eval", "--print", "-e", "-p"],
-    "bun": ["--eval", "--print", "-e", "-p"],
-    "deno": ["eval"],
-    "php": ["-r"],
-    "lua": ["-e"]
+  "options": {
+    "python": {
+      "code": ["-c"],
+      "valued": ["--check-hash-based-pycs", "-W", "-X"],
+      "runs": ["-m"]
+    },
+    "perl": {
+      "code": ["-E", "-e"],
+      "valued": ["-I", "-M", "-m"],
+      "joined": ["-C", "-D", "-F", "-V", "-i", "-x"]
+    },
+    "ruby": {
+      "code": ["-e"],
+      "valued": [
+        "--backtrace-limit", "--crash-report", "--disable", "--dump", "--enable", "--encoding",
+        "--external-encoding", "--internal-encoding", "--parser", "-C", "-E", "-I", "-X", "-r"
+      ],
+      "joined": ["-F", "-i", "-x"]
+    },
+    "node": {
+      "code": ["--eval", "--print", "-e", "-p"],
+      "valued": [
+        "--allow-fs-read", "--allow-fs-write", "--bench-isolation", "--bench-name-pattern",
+        "--bench-reporter", "--bench-reporter-destination", "--bench-samples", "--bench-warmup",
+        "--conditions", "--config-file", "--cpu-prof-dir", "--cpu-prof-interval", "--cpu-prof-name",
+        "--debug-port", "--diagnostic-dir", "--disable-proto", "--disable-warning", "--dns-result-order",
+        "--env-file", "--env-file-if-exists", "--experimental-loader", "--experimental-package-map",
+        "--experimental-test-tag-filter", "--heap-prof-dir", "--heap-prof-interval", "--heap-prof-name",
+        "--heapsnapshot-near-heap-limit", "--heapsnapshot-signal", "--icu-data-dir", "--import",
+        "--input-type", "--inspect-port", "--inspect-publish-uid", "--loader", "--localstorage-file",
+        "--max-http-header-size", "--max-old-space-size-percentage",
+        "--network-family-autoselection-attempt-timeout", "--openssl-config", "--process-timeout",
+        "--redirect-warnings", "--report-dir", "--report-filename", "--report-signal", "--require",
+        "--secure-heap", "--secure-heap-min", "--snapshot-blob", "--test-concurrency",
+        "--test-coverage-branches", "--test-coverage-exclude", "--test-coverage-functions",
+        "--test-coverage-include", "--test-coverage-lines", "--test-global-setup", "--test-isolation",
+        "--test-name-pattern", "--test-random-seed", "--test-reporter", "--test-reporter-destination",
+        "--test-rerun-failures", "--test-shard", "--test-skip-pattern", "--test-timeout", "--title",
+        "--tls-cipher-list", "--tls-keylog", "--trace-event-categories", "--trace-event-file-pattern",
+        "--trace-require-module", "--unhandled-rejections", "--use-largepages", "--v8-pool-size",
+        "--vfs-load", "--watch-kill-signal", "--watch-path", "-C", "-r"
+      ],
+      "runs": [
+        "--build-sea", "--build-snapshot-config", "--experimental-sea-config", "--run", "--test"
+      ]
+    },
+    "bun": {
+      "code": ["--eval", "--print", "-e", "-p"],
+      "valued": [
+        "--aot-program-file", "--conditions", "--console-depth", "--cpu-prof-dir", "--cpu-prof-interval",
+        "--cpu-prof-name", "--cron-period", "--cron-title", "--cwd", "--define", "--disable-warning",
+        "--dns-result-order", "--drop", "--elide-lines", "--env-file", "--extension-order", "--feature",
+        "--fetch-preconnect", "--filter", "--heap-prof-dir", "--heap-prof-interval", "--heap-prof-name",
+        "--import", "--install", "--jsx-factory", "--jsx-fragment", "--jsx-import-source",
+        "--jsx-runtime", "--loader", "--main-fields", "--max-http-header-size", "--port", "--preload",
+        "--redirect-warnings", "--require", "--shell", "--title", "--tsconfig-override",
+        "--unhandled-rejections", "--user-agent", "--watch-kill-signal", "-F", "-d", "-l", "-r"
+      ],
+      "joined": ["-c"]
+    },
+    "deno": {
+      "code": ["--eval", "eval"],
+      "valued": []
+    },
+    "php": {
+      "code": [
+        "--process-begin", "--process-code", "--process-end", "--run", "-B", "-E", "-R", "-r"
+      ],
+      "valued": [
+        "--bindpath", "--define", "--docroot", "--php-ini", "--timing", "--zend-extension", "-T", "-b",
+        "-c", "-d", "-t", "-z"
+      ],
+      "joined": ["-F", "-S", "-f"]
+    },
+    "lua": {
+      "code": ["-e"],
+      "valued": ["-l"]
+    }
   },
   "run_verbs": {
     "uv": ["run"],

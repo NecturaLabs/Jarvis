@@ -9,7 +9,7 @@
 
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -34,11 +34,36 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
 struct Tables {
     limits: Limits,
     names: Names,
-    /// Interpreters, with the options that hand them code as text.
-    code_flags: HashMap<String, Set>,
+    options: HashMap<String, Options>,
     /// Package runners, with the subcommands that any command follows.
     run_verbs: HashMap<String, Set>,
     why: Reasons,
+}
+
+/// An interpreter's options, as its own help lists them.
+#[derive(Deserialize)]
+struct Options {
+    /// They hand it code as text.
+    code: Set,
+    /// With a value: the rest of the word, or the next word.
+    valued: Set,
+    /// With a value that is only ever the rest of the word.
+    #[serde(default)]
+    joined: Set,
+    /// They say what runs in place of a script.
+    #[serde(default)]
+    runs: Set,
+}
+
+/// What an interpreter's option does.
+#[derive(PartialEq)]
+enum Does<'a> {
+    Nothing,
+    HandsCode,
+    /// With the value attached to it.
+    Runs(&'a str),
+    /// Its value is the next word.
+    TakesNext,
 }
 
 #[derive(Deserialize)]
@@ -84,8 +109,9 @@ struct Names {
     starts_commands: Set,
     runner_flags: Set,
     sources: Set,
+    /// Beside `-c`; `-C` is fish's.
+    shell_code: Set,
     shell_valued: Set,
-    valued_options: Set,
     find_runs: Set,
     find_writes: Set,
     by_arguments: Set,
@@ -143,12 +169,6 @@ static INTO_RUNNER: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z_][A-Za-z0-9_]*\+?="));
-static SHELL_C: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-Za-z]*c[A-Za-z]*\n?$"));
-static SHELL_STDIN: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-Za-z]*s[A-Za-z]*\n?$"));
-/// `-m module`, `-Im module` or `-mmodule`.
-static PYTHON_M: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-VYZa-z]*?m([^\n]*)\n?$"));
-/// `-W` and `-X`, whose value is the next word.
-static PYTHON_VALUE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-VYZa-z]*[WX]\n?$"));
 static VERSION: LazyLock<Regex> = LazyLock::new(|| pattern(r"[0-9.]+[td]*(\n?)$"));
 static POWERS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
@@ -363,19 +383,23 @@ impl Judge {
 
     /// `python -m uv run …`, or another runner. None when it is no such thing.
     fn python_module(&self, rest: &[Word]) -> Option<Option<Why>> {
+        let options = self.tables.options.get("python")?;
         let mut ended = false;
         let mut words = rest.iter().enumerate();
         while let Some((at, word)) = words.next() {
-            let Some(found) = PYTHON_M.captures(&word.text).filter(|_| !word.expanded) else {
-                if !word.expanded && PYTHON_VALUE.is_match(&word.text) {
+            let does = if word.expanded {
+                Does::Nothing
+            } else {
+                option(&word.text, options)
+            };
+            let Does::Runs(attached) = does else {
+                if does == Does::TakesNext {
                     words.next();
                 }
-                let text = &*word.text;
-                ended |=
-                    !text.starts_with('-') || text == "-" || hands(text, |letter| letter == 'c');
+                ended |= !word.text.starts_with('-') || word.text == "-" || does == Does::HandsCode;
                 continue;
             };
-            let (attached, args) = (&found[1], &rest[at + 1..]);
+            let args = &rest[at + 1..];
             let (module, args) = if !attached.is_empty() {
                 (attached, args)
             } else if let Some((module, args)) = args.split_first() {
@@ -526,26 +550,75 @@ impl Judge {
         (None, rest.len())
     }
 
-    /// A shell: its `-c` text, or commands it reads from input.
+    /// A shell: a command it is handed, its script, or commands it reads from input.
     fn shell(&self, texts: &[&str]) -> Option<Why> {
         let why = &self.tables.why;
-        if let Some(flag) = texts.iter().position(|word| SHELL_C.is_match(word)) {
-            return match texts.get(flag + 1) {
-                Some(command) => self.line(command),
-                None => Some(&why.unreadable),
-            };
+        let (letters, start) = self.shell_options(texts);
+        let mut lines = self.shell_lines(texts); // by where they stand, so none is judged twice
+        let handed = letters.contains('c');
+        if handed {
+            lines.insert(start, texts.get(start).copied());
         }
-        let mut words = texts.iter().enumerate();
-        while let Some((at, word)) = words.next() {
-            if self.tables.names.shell_valued.contains(*word) {
-                words.next();
-            } else if *word == "-" || SHELL_STDIN.is_match(word) {
-                break;
-            } else if !word.starts_with(['-', '+']) {
-                return self.script(&texts[at..]);
+        let line = lines
+            .into_values()
+            .find_map(|line| line.map_or(Some(&*why.unreadable), |line| self.line(line)));
+        // After zsh's `-opipefail` the next word is the script after all.
+        let found = line.or_else(|| (0..start).find_map(|at| self.script(&texts[at..])));
+        if found.is_some() || handed {
+            return found;
+        }
+        if letters.contains('s') || start >= texts.len() {
+            return Some(&why.shell_input);
+        }
+        self.script(&texts[start..])
+    }
+
+    /// The letters of a shell's own options, and where the first word after them stands: the
+    /// command after a `-c` (`-ceuo pipefail '…'`), else the script. Each `o` or `O` among joined
+    /// letters takes a word of its own (`-euo pipefail`); a lone `-` reads input. A value that looks
+    /// like options is read as both, for zsh takes one attached (`-opipefail -s`).
+    fn shell_options(&self, texts: &[&str]) -> (String, usize) {
+        let mut letters = String::new();
+        let mut values = 0;
+        for (at, word) in texts.iter().enumerate() {
+            let own = shell_letters(word);
+            if values > 0 {
+                values -= 1;
+            } else if matches!(*word, "-" | "--") {
+                if *word == "-" {
+                    letters.push('s');
+                }
+                return (letters, at + 1);
+            } else if word.starts_with(['-', '+']) {
+                values = own.matches(['o', 'O']).count()
+                    + usize::from(self.tables.names.shell_valued.contains(*word));
+            } else {
+                return (letters, at);
+            }
+            if word.starts_with('-') {
+                letters.push_str(own);
             }
         }
-        Some(&why.shell_input)
+        (letters, texts.len())
+    }
+
+    /// The command after each `-c`, wherever it stands: fish runs every one it is given.
+    fn shell_lines<'a>(&self, texts: &[&'a str]) -> BTreeMap<usize, Option<&'a str>> {
+        let mut lines = BTreeMap::new();
+        for (at, word) in texts.iter().enumerate() {
+            let (flag, value) = word.split_once('=').unwrap_or((word, ""));
+            let after = texts.get(at + 1).copied();
+            if word.starts_with('-') && shell_letters(word).contains('c') {
+                lines.insert(at + 1, after);
+            } else if self.tables.names.shell_code.contains(flag) {
+                if !value.is_empty() {
+                    lines.insert(at, Some(value));
+                } else if after.is_some_and(|after| !after.is_empty()) {
+                    lines.insert(at + 1, after);
+                }
+            }
+        }
+        lines
     }
 
     /// A script file and its own arguments: Jarvis's command may be one.
@@ -563,21 +636,23 @@ impl Judge {
             let runs = program.is_some_and(|text| text.contains("system") || text.contains('|'));
             return (runs && !texts.contains(&"-f")).then_some(&*why.awk);
         }
-        let flags = self.tables.code_flags.get(&interpreter(name))?;
-        if any(flags, texts) {
+        let options = self.tables.options.get(&interpreter(name))?;
+        if any(&options.code, texts) {
             return Some(&why.code);
         }
-        let letter = |letter: char| flags.contains(&format!("-{letter}"));
         let mut words = texts.iter();
         while let Some(word) = words.next() {
-            if names.valued_options.contains(*word) {
-                words.next();
-            } else if *word == "-" {
+            if *word == "-" {
                 break;
-            } else if hands(word, letter) {
-                return Some(&why.code);
-            } else if !word.starts_with('-') || *word == "-m" {
-                return None; // a script, a module or a subcommand
+            }
+            if !word.starts_with('-') {
+                return None; // a script or a subcommand
+            }
+            match option(word, options) {
+                Does::HandsCode => return Some(&why.code),
+                Does::Runs("") => return None,
+                Does::TakesNext => _ = words.next(),
+                Does::Runs(_) | Does::Nothing => {}
             }
         }
         (!any(&names.asks_about, texts)).then_some(&*why.code_input)
@@ -789,17 +864,46 @@ impl Judge {
     }
 }
 
-/// Whether an interpreter's option hands it code, alone or joined to others (`-Pc`, `-we`). A letter
-/// with a value of its own ends the reading: what follows it is that value.
-fn hands(word: &str, is_code: impl Fn(char) -> bool) -> bool {
-    let Some(letters) = word.strip_prefix('-').filter(|rest| !rest.starts_with('-')) else {
-        return false;
+/// What an interpreter's option does. Letters may be joined (`-Pc`, `-we`, `-0777ne`), up to the
+/// first with a value.
+fn option<'a>(word: &'a str, options: &Options) -> Does<'a> {
+    let does = |flag: &str, value: Option<&'a str>| {
+        if options.code.contains(flag) {
+            Some(Does::HandsCode)
+        } else if options.runs.contains(flag) {
+            Some(Does::Runs(value.unwrap_or_default()))
+        } else if options.valued.contains(flag) {
+            Some(value.map_or(Does::TakesNext, |_| Does::Nothing))
+        } else {
+            None
+        }
     };
-    let plain = |letter: &char| letter.is_ascii_alphanumeric() && !"CIMWXmr".contains(*letter);
-    letters
-        .chars()
-        .find(|letter| is_code(*letter) || !plain(letter))
-        .is_some_and(is_code)
+    if word.starts_with("--") {
+        let (flag, value) = match word.split_once('=') {
+            Some((flag, value)) => (flag, Some(value)),
+            None => (word, None),
+        };
+        return does(flag, value).unwrap_or(Does::Nothing);
+    }
+    let letters = word.strip_prefix('-').unwrap_or_default();
+    for (at, letter) in letters.char_indices() {
+        let flag = format!("-{letter}");
+        let value = &letters[at + letter.len_utf8()..];
+        if let Some(does) = does(&flag, (!value.is_empty()).then_some(value)) {
+            return does;
+        }
+        if options.joined.contains(&flag) || !letter.is_ascii_alphanumeric() {
+            break;
+        }
+    }
+    Does::Nothing
+}
+
+/// The letters of a shell's joined options (`-c`, `-lc`, `-euo`, `+x`).
+fn shell_letters(word: &str) -> &str {
+    word.strip_prefix(['-', '+'])
+        .filter(|letters| letters.chars().all(|letter| letter.is_ascii_alphabetic()))
+        .unwrap_or_default()
 }
 
 /// Takes off what `hatch run` has before its command: `+py=3.14` and `test:`.

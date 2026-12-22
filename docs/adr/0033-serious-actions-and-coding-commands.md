@@ -339,3 +339,17 @@ Code handed to an interpreter was missed in two places, in every command so far.
 the harmless `uv run ls`, though Python runs the code and never the module. And an option joined to others hid the code:
 `python -Pc '…'`, `perl -we '…'`, `ruby -ne '…'`. Both are serious now. The price is that `perl -ne 'print' notes.md` is
 serious too, as `perl -e` was.
+
+Options are now read as each interpreter reads its own. `contracts/serious.json` holds them per interpreter (`options`):
+those that hand it code, those whose value may be the next word, those whose value is only ever the rest of the word, and
+those that say what runs in place of a script. One list for all had made `python -Ic '…'`, `perl -We '…'` and `ruby -W0e
+'…'` look harmless, and `php -derror_reporting=0 x.php` and `python -I a.py` serious. The lists are from the interpreters'
+own help, tried one by one, except those of PHP and Deno, which are from their documentation.
+
+A shell's options are read the same way: each `o` or `O` among joined letters takes a word of its own, so the script of
+`bash -euo pipefail .venv/bin/jarvisctl forget` is found, and the command of `-c` is the first word that is no option, so
+`bash -ceuo pipefail 'sudo reboot'` is judged by its command. The word right after a `-c` is still judged too, wherever it
+stands, and so is that after fish's `-C`, `--command` and `--init-command`.
+
+Not covered: `find … -exec sh {} …`, where only `find` knows which file the shell runs, and a build tool that runs a
+program from its source, such as `cargo run -p jarvis-ctl -- command …`.
