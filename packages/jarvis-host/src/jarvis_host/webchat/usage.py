@@ -26,9 +26,9 @@ Tier = Literal["T0", "T1", "T2", "T3"]
 TIERS: tuple[Tier, ...] = get_args(Tier)
 TransferDirection = Literal["upload", "download"]
 WindowName = Literal["five", "week", "upload", "download", "all"]
-HOUR = 3600
-FIVE_HOURS = 5 * 3600
-WEEK = 7 * 86400
+HOUR: int = contract.LIMITS["usage_window"]["transfer_s"]
+FIVE_HOURS: int = contract.LIMITS["usage_window"]["five_hours_s"]
+WEEK: int = contract.LIMITS["usage_window"]["week_s"]
 MAX_TOKENS_A_CALL = 10_000_000  # what one call may report: more is a damaged count, not a call
 _SCHEMA = (
     (

@@ -8,12 +8,14 @@ use std::collections::{BTreeSet, HashMap};
 use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::{Value, json};
 
-use super::{Db, hashed, now, token};
+use super::{Db, hashed, limit, now, token};
 use crate::words::{Patterns, TEXTS, lower, strip};
 
-pub const SESSION_SECONDS: i64 = 14 * 86_400;
-pub const FLOW_SECONDS: i64 = 600;
-const LAST_SEEN_SECONDS: i64 = 60;
+pub const SESSION_SECONDS: i64 = limit("session", "age_s");
+pub const FLOW_SECONDS: i64 = limit("session", "flow_s");
+const LAST_SEEN_SECONDS: i64 = limit("session", "seen_s");
+const MOST_FLOWS: i64 = limit("session", "flows");
+const MOST_SESSIONS: i64 = limit("session", "per_sign_in");
 const ACTIVE_PROFILE: &str = "JOIN approved_profile p ON p.profile = a.profile";
 
 /// Who a session belongs to.
@@ -236,8 +238,8 @@ impl Access {
             )?;
             db.execute(
                 "DELETE FROM flow WHERE rowid IN (SELECT rowid FROM flow \
-                 WHERE verifier LIKE '%:%' ORDER BY rowid DESC LIMIT -1 OFFSET 256)",
-                [],
+                 WHERE verifier LIKE '%:%' ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                [MOST_FLOWS],
             )
         })?;
         Ok(())
@@ -315,8 +317,8 @@ impl Access {
             )?;
             db.execute(
                 "DELETE FROM email_session WHERE rowid IN (SELECT rowid FROM email_session \
-                 WHERE principal = ? ORDER BY rowid DESC LIMIT -1 OFFSET 12)",
-                [&user.principal],
+                 WHERE principal = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                params![user.principal, MOST_SESSIONS],
             )?;
             Ok(true)
         })?;

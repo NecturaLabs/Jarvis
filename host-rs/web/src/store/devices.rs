@@ -7,24 +7,23 @@ use jarvis_contracts::{CHOICES, LIMITS};
 use rusqlite::{OptionalExtension as _, Row, Transaction, params};
 use serde_json::{Value, json};
 
-use super::{Db, hashed, hex, now, random, token};
+use super::{Db, hashed, hex, limit, now, random, token};
 
-pub const CODE_SECONDS: i64 = 600;
-pub const POLL_SECONDS: i64 = 5;
-const SLOW_DOWN_SECONDS: i64 = 5;
-#[expect(clippy::cast_possible_wrap, reason = "an hour")]
-pub const ACCESS_SECONDS: i64 = LIMITS.at("device_code").at("token_s").whole() as i64;
-const REFRESH_SECONDS: i64 = 30 * 86_400;
-const IDLE_SECONDS: i64 = 30 * 86_400;
-const MOST_PENDING: i64 = 64;
-const MOST_COMPUTERS: i64 = 20;
-const WRONG_CODES: i64 = 5;
-const WRONG_WINDOW: i64 = 600;
-const FIELD_LETTERS: usize = 64;
+pub const CODE_SECONDS: i64 = limit("device_code", "valid_s");
+pub const POLL_SECONDS: i64 = limit("device_code", "poll_s");
+const SLOW_DOWN_SECONDS: i64 = limit("device_code", "slow_down_s");
+pub const ACCESS_SECONDS: i64 = limit("device_code", "token_s");
+const REFRESH_SECONDS: i64 = limit("computer", "refresh_s");
+const IDLE_SECONDS: i64 = limit("computer", "idle_s");
+const MOST_PENDING: i64 = limit("device_code", "waiting");
+const MOST_COMPUTERS: i64 = limit("computer", "per_account");
+const WRONG_CODES: i64 = limit("device_code", "wrong");
+const WRONG_WINDOW: i64 = limit("device_code", "wrong_s");
+const FIELD_LETTERS: usize = LIMITS.at("computer").at("name_characters").whole();
 /// Consonants only, so that no code spells a word and no letter looks like a digit.
 const CODE_ALPHABET: &str = CHOICES.at("device_code_letter").words();
 const CODE_LETTERS: usize = LIMITS.at("device_code").at("letters").whole();
-const LONGEST_TYPED: usize = 32;
+const LONGEST_TYPED: usize = LIMITS.at("device_code").at("typed_characters").whole();
 
 /// Why something is refused, for the caller to put in words.
 #[derive(Debug, PartialEq)]

@@ -1210,11 +1210,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Fixed
 
 - Jarvis Web over direct HTTPS knows who is signed in when a browser sends its cookies one by one, as browsers
-  may over HTTP/2 and HTTP/3.
+  may over HTTP/3.
 - An account can no longer pass its limit of 20 computers by allowing many codes before the computers use them.
-- Over direct HTTPS, a terminal client's call that waited for the model was given up after a second. It
-  now waits its turn, and ends when the client cancels it.
-- An allowed sign-in code signs in one computer. Several requests sent at the same moment each got their own.
+- Over direct HTTPS, a gateway call sent with HTTP/2 or HTTP/3 that waited for the model was given up after a
+  second. It now waits its turn, and ends when the client cancels it.
+- An allowed sign-in code signs in one computer. Requests sent at the same moment with one code each
+  signed in a computer.
 - A week's forecast for which the weather service has no days now says so, instead of failing without a reason.
 - A new conversation starts without the cookies that sites set in the one before.
 - A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a

@@ -20,6 +20,13 @@ use aws_lc_rs::{digest, rand};
 use base64::{Engine as _, prelude::BASE64_URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
+/// A time or a number of rows from `contracts/limits.json`.
+pub const fn limit(group: &str, name: &str) -> i64 {
+    let limit = jarvis_contracts::LIMITS.at(group).at(name).whole();
+    assert!(limit <= u32::MAX as usize, "too large in contracts/");
+    limit.cast_signed() as i64
+}
+
 const IDLE_CONNECTIONS: usize = 4;
 
 /// One SQLite file, with a few open connections to it.

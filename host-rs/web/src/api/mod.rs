@@ -31,9 +31,12 @@ use crate::{
 };
 use oauth::{Exchange, Google};
 
-const LARGEST_BODY: usize = 64_000;
+const LARGEST_BODY: usize = jarvis_contracts::LIMITS.at("json_body").at("bytes").whole();
 /// What a computer that signs in may send.
-const LARGEST_DEVICE_BODY: usize = 4096;
+const LARGEST_DEVICE_BODY: usize = jarvis_contracts::LIMITS
+    .at("json_body")
+    .at("device_bytes")
+    .whole();
 const SESSION_COOKIE: &str = "jarvis-chat";
 const SIGN_IN_FIRST: &str = "Sign in to Jarvis first.";
 const TERMS_FIRST: &str = jarvis_contracts::TEXTS

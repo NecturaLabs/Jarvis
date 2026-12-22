@@ -9,9 +9,10 @@ use serde_json::{Value, json};
 
 use super::{Db, clock};
 
-const HOUR: f64 = 3600.0;
-const FIVE_HOURS: f64 = 5.0 * HOUR;
-const WEEK: f64 = 7.0 * 86_400.0;
+const WINDOW: jarvis_contracts::Json = jarvis_contracts::LIMITS.at("usage_window");
+const HOUR: f64 = WINDOW.at("transfer_s").number();
+const FIVE_HOURS: f64 = WINDOW.at("five_hours_s").number();
+const WEEK: f64 = WINDOW.at("week_s").number();
 /// Who the record of changes names.
 const ACTOR: &str = "owner on Jarvis web";
 

@@ -33,8 +33,10 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION_COOKIE = "jarvis-chat"
 VIEWER_FLOW_PREFIX = "viewer:"
 MAX_OAUTH_CODE = 2048
-FLOW_AGE = 600
-LAST_SEEN_INTERVAL = 60
+FLOW_AGE: int = contract.LIMITS["session"]["flow_s"]
+LAST_SEEN_INTERVAL: int = contract.LIMITS["session"]["seen_s"]
+MAX_FLOWS: int = contract.LIMITS["session"]["flows"]
+MAX_SESSIONS: int = contract.LIMITS["session"]["per_sign_in"]
 DISCORD_PICTURES = "https://cdn.discordapp.com"
 GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
 GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
@@ -287,13 +289,15 @@ class AuthStore(BrowserSessions):
                 db.execute(
                     "DELETE FROM flow WHERE rowid IN ("
                     "SELECT rowid FROM flow WHERE verifier LIKE '%:%' "
-                    "ORDER BY rowid DESC LIMIT -1 OFFSET 256)"
+                    "ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                    (MAX_FLOWS,),
                 )
             else:
                 db.execute(
                     "DELETE FROM flow WHERE rowid IN ("
                     "SELECT rowid FROM flow WHERE verifier NOT LIKE '%:%' "
-                    "ORDER BY rowid DESC LIMIT -1 OFFSET 256)"
+                    "ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                    (MAX_FLOWS,),
                 )
 
     def take(self, state: str) -> str | None:
@@ -378,8 +382,8 @@ class AuthStore(BrowserSessions):
             )
             db.execute(
                 "DELETE FROM email_session WHERE rowid IN (SELECT rowid FROM email_session "
-                "WHERE principal = ? ORDER BY rowid DESC LIMIT -1 OFFSET 12)",
-                (user.principal,),
+                "WHERE principal = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                (user.principal, MAX_SESSIONS),
             )
         return token
 

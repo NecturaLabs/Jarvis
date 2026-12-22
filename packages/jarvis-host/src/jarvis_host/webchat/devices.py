@@ -23,22 +23,22 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
-CODE_SECONDS: Final = 600
-POLL_SECONDS: Final = 5
-SLOW_DOWN_SECONDS: Final = 5
+CODE_SECONDS: Final[int] = contract.LIMITS["device_code"]["valid_s"]
+POLL_SECONDS: Final[int] = contract.LIMITS["device_code"]["poll_s"]
+SLOW_DOWN_SECONDS: Final[int] = contract.LIMITS["device_code"]["slow_down_s"]
 ACCESS_SECONDS: Final[int] = contract.LIMITS["device_code"]["token_s"]
-REFRESH_SECONDS: Final = 30 * 86400
-IDLE_SECONDS: Final = 30 * 86400
-SEEN_INTERVAL: Final = 60
-MAX_PENDING: Final = 64
-MAX_COMPUTERS: Final = 20
-WRONG_CODES: Final = 5
-WRONG_WINDOW: Final = 600
-FIELD_CHARS: Final = 64
+REFRESH_SECONDS: Final[int] = contract.LIMITS["computer"]["refresh_s"]
+IDLE_SECONDS: Final[int] = contract.LIMITS["computer"]["idle_s"]
+SEEN_INTERVAL: Final[int] = contract.LIMITS["session"]["seen_s"]
+MAX_PENDING: Final[int] = contract.LIMITS["device_code"]["waiting"]
+MAX_COMPUTERS: Final[int] = contract.LIMITS["computer"]["per_account"]
+WRONG_CODES: Final[int] = contract.LIMITS["device_code"]["wrong"]
+WRONG_WINDOW: Final[int] = contract.LIMITS["device_code"]["wrong_s"]
+FIELD_CHARS: Final[int] = contract.LIMITS["computer"]["name_characters"]
 # RFC 8628 section 6.1: consonants only, so no word can be spelled and no letter looks like a digit.
 USER_ALPHABET: Final[str] = contract.CHOICES["device_code_letter"]
 USER_LETTERS: Final[int] = contract.LIMITS["device_code"]["letters"]
-MAX_TYPED: Final = 32
+MAX_TYPED: Final[int] = contract.LIMITS["device_code"]["typed_characters"]
 DEVICE_GRANT: Final = "urn:ietf:params:oauth:grant-type:device_code"
 REFRESH_GRANT: Final = "refresh_token"
 
