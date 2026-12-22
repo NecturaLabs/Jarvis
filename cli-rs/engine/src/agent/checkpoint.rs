@@ -199,7 +199,11 @@ impl<H: Host> Runtime<H> {
         shorten(work);
         saved["rejected"] = Value::Null;
         // The tasks in it are the model's words, which no later process could tell from others.
+        let steers: Vec<_> = progress.steers.iter().map(|text| steered(text)).collect();
         for message in saved["messages"].as_array_mut().into_iter().flatten() {
+            if steers.contains(message) {
+                continue; // The user can quote it.
+            }
             let text = message["content"]
                 .as_str()
                 .filter(|_| message["role"] == "user");

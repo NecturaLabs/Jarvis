@@ -444,7 +444,7 @@ impl Turn {
             || matches!(
                 name,
                 "no_action" | "todo_write" | "read_file" | "list_files" | "search_files"
-            )
+            ) && !self.changes(name)
     }
     pub(super) fn note_progress(&mut self, name: &str, ok: bool, fresh: bool) {
         if name != "no_action" {

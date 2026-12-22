@@ -177,8 +177,7 @@ pub(super) fn masked(value: &Value) -> Value {
         Value::Array(rows) => rows.iter().map(masked).collect(),
         Value::Object(fields) => {
             let fields = fields.iter().map(|(key, value)| {
-                // `password: hunter2` is known by its name alone.
-                let named = !value.is_null() && redacted(&format!("{key}=x")) == "[redacted]";
+                let named = !value.is_null() && crate::redact::secret(key);
                 let shown = if named {
                     json!("[redacted]")
                 } else {

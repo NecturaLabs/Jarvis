@@ -184,3 +184,106 @@ fn a_written_part_is_never_given_up_for_a_look_up() {
     );
     assert!(!world.saved.borrow().is_empty());
 }
+
+fn list() -> Value {
+    let todos = json!([{"content":"Dig","status":"in_progress"}]);
+    calls(&[("todo_write", json!({"todos":todos}))])
+}
+fn check() -> Value {
+    calls(&[("run_command", json!({"command":"check"}))])
+}
+/// Every command is a check that did not start, so the task stays open to the end.
+fn leaves_unverified(rt: &mut Runtime<Fake>) {
+    rt.host.runs = Box::new(|_, name, _| match name {
+        "run_command" => json!({"ok":false,"ends":true,"reason":"shell_check",
+            "text":"Check not started.","started":false}),
+        _ => json!({"ok":true,"text":"Done.","started":true}),
+    });
+    let end = rt.turn("Read it", &AtomicBool::new(false), &mut person(|_| "once"));
+    assert_eq!(end.unwrap_err().to_string(), "Left unverified.");
+}
+
+#[test]
+fn a_step_and_a_call_limit_reached_together_are_answered() {
+    let both = calls(&[read(1), read(2)]);
+    let (mut rt, _) = limited(vec![both.clone(), say("High at nine.")], 1, 1);
+    assert_eq!(ask(&mut rt), "High at nine.");
+    // A guess takes a step and leaves nothing behind.
+    let script = vec![say("It is 21 °C."), both, say("High at nine.")];
+    let (mut rt, _) = limited(script, 2, 1);
+    assert_eq!(ask(&mut rt), "High at nine.");
+}
+
+#[test]
+fn a_skipped_check_ends_no_request_without_limits() {
+    let steps = [
+        list(),
+        calls(&[read(1)]),
+        calls(&[read(2)]),
+        calls(&[read(3)]),
+    ];
+    let more = [check(), calls(&[read(4)])];
+    let end = (0..3).map(|_| say("Left unverified."));
+    let script = steps.into_iter().chain(more).chain(end).collect();
+    let (mut rt, world) = chat(script);
+    rt.host.settings.max_steps = 3;
+    leaves_unverified(&mut rt);
+    let ran = world.ran.borrow();
+    assert_eq!(ran.last().unwrap().1["path"], "4.md");
+}
+
+fn define(rt: &mut Runtime<Fake>, name: &str, origin: &str) {
+    let schema = crate::tools::lookup(name).unwrap()["schema"].clone();
+    let definition = json!({"schema":schema,"group":"core","effect":true,"origin":origin});
+    let definition = serde_json::from_value(definition).unwrap();
+    rt.given = Given::new(vec![(name.into(), definition)]).unwrap();
+}
+
+#[test]
+fn after_a_skipped_check_no_defined_tool_changes_anything() {
+    let end = (0..3).map(|_| say("Left unverified."));
+    let script = [list(), check(), calls(&[read(1)])];
+    let (mut rt, world) = chat(script.into_iter().chain(end).collect());
+    define(&mut rt, "read_file", "file");
+    leaves_unverified(&mut rt);
+    let ran = world.ran.borrow();
+    assert!(ran.iter().all(|(name, _)| name != "read_file"), "{ran:?}");
+}
+
+#[test]
+fn the_tests_of_a_defined_command_count() {
+    let run = calls(&[("run_command", json!({"command":"pytest"}))]);
+    let (mut rt, _) = chat(vec![run, say("All tests passed.")]);
+    define(&mut rt, "run_command", "shell");
+    rt.host.runs = Box::new(|_, _, _| {
+        json!({"ok":true,"text":"3 passed","started":true,"exit_code":0,
+            "test_tail":"3 passed in 0.1s"})
+    });
+    assert_eq!(ask(&mut rt), "All tests passed.");
+    assert_eq!(rt.proof["tested"], true);
+}
+
+/// Adds these words at the first step.
+struct Quote(Option<String>);
+impl Interaction for Quote {
+    fn emit(&mut self, _: Value) {}
+    fn approve(&mut self, _: Value) -> String {
+        "once".into()
+    }
+    fn steer(&mut self) -> Vec<String> {
+        self.0.take().into_iter().collect()
+    }
+}
+
+#[test]
+fn the_user_can_quote_a_note_of_the_engine() {
+    let words = format!("What does this mean: {}", notes::list("- [ ] Dig"));
+    let (mut rt, world) = chat(vec![say("High at nine.")]);
+    rt.abilities.checkpoints = true;
+    let mut ui = Quote(Some(words));
+    rt.turn("Read it", &AtomicBool::new(false), &mut ui)
+        .unwrap();
+    let (_, _, state) = world.kept.borrow().last().unwrap().clone();
+    let kept = state["progress"]["messages"].to_string();
+    assert!(kept.contains("- [ ] Dig"), "{kept}");
+}

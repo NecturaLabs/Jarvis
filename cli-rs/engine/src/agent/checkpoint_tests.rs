@@ -814,4 +814,19 @@ fn a_password_is_masked_by_its_name_as_well() {
     let shown = json!({"password":"[redacted]","note":{"api_key":"[redacted]"},"path":"a.txt",
         "token":"[redacted]","client_secret":"[redacted]","tokens":7,"secret":null});
     assert_eq!(super::receipts::masked(&args), shown);
+    for name in [
+        "DB_PASSWORD",
+        "passwd",
+        "aws_secret_access_key",
+        "privateKey",
+        "x-api-key",
+        "client-secret",
+        "X-Auth-Token",
+        "Authorization",
+    ] {
+        let shown = super::receipts::masked(&json!({name:"b1"}));
+        assert_eq!(shown, json!({name:"[redacted]"}));
+    }
+    let plain = json!({"key":"Enter","keyboard":"us","max_tokens":5,"secretary":"Ann"});
+    assert_eq!(super::receipts::masked(&plain), plain);
 }

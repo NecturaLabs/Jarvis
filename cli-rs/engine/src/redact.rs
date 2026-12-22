@@ -14,6 +14,14 @@ pub fn redacted(text: &str) -> String {
         .collect()
 }
 
+/// Whether a field of this name holds a password or key. Its value alone may not look like one.
+pub(crate) fn secret(field: &str) -> bool {
+    static NAME: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"(?i)(?:passw(?:or)?d|passphrase|pwd|token|secret|authorization|cookie|credentials?|(?:api|secret|private|access|auth)[_-]?key)$").unwrap()
+    });
+    NAME.is_match(field.trim())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

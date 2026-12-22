@@ -91,7 +91,7 @@ impl<H: Host> Runtime<H> {
             return Ok(denial("edit_denied"));
         }
         // A batch can still contain calls from before the last failed search.
-        if t.searches.exhausted(name) {
+        if t.searches.exhausted(self.given.kind(name)) {
             return Ok(denial("search_retries_exhausted"));
         }
         if name == "use_tools" {

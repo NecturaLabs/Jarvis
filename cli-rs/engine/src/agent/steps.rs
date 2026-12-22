@@ -92,7 +92,7 @@ impl<H: Host> Runtime<H> {
     ) -> Result<Option<String>> {
         // What the last step found still gets an answer.
         ensure!(
-            limits.unlimited || progress.step < limits.steps || !progress.state.over,
+            limits.unlimited || progress.step <= limits.steps || !progress.state.over,
             "Step limit reached"
         );
         ensure!(
@@ -737,7 +737,7 @@ impl<H: Host> Runtime<H> {
                     state.touched.push(path.to_owned());
                 }
             }
-            state.observe(name, &result, fresh, step + 1 >= limits.steps);
+            state.observe(name, &result, fresh, limits.last(step));
             // A long task shows its own name from the start.
             if name == "todo_write" && ok && self.abilities.progress && !state.titled {
                 state.titled = true;
