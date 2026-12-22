@@ -356,8 +356,8 @@ def test_a_video_the_program_had_for_long_is_not_begun_again(
 # --- who does it --------------------------------------------------------------------------------
 
 
-def test_python_is_the_default() -> None:
-    assert ToolsConfig().media == "python"
+def test_the_program_is_the_default() -> None:
+    assert ToolsConfig().media == "rust"
 
 
 def test_the_setting_chooses_who_does_videos(

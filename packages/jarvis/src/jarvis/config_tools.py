@@ -19,7 +19,7 @@ class ToolsConfig(BaseModel):
 
     web: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "rust"
-    media: Literal["python", "rust"] = "python"
+    media: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod

@@ -24,7 +24,7 @@ Chosen option: 1. The engine needs whole tools in the end, the two share their s
 processes would share the task of ending one job.
 
 - `host-rs/tools-media` is the library and `jarvis-tools` serves it. `[tools] media` is `python` or `rust`, with
-  `python` as the default. It holds for the owner and for the videos that Jarvis Web's server watches for its
+  `rust` as the default. It holds for the owner and for the videos that Jarvis Web's server watches for its
   accounts.
 - `host-rs/system` runs a program in a scope and opens files without following links. The PC tools will need both.
 - **The proxy has no port on this PC.** Python's listens on 127.0.0.1 and a thread passes the sandbox's connections on
