@@ -20,9 +20,9 @@ from jarvis import contract
 from jarvis.secretfile import read_private
 from jarvis_host.webchat.browsers import (
     COOKIE_AGE,
-    COOKIE_LEAST,
     SESSION_IDLE,
     BrowserSessions,
+    cookie_kept,
 )
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ VIEWER_FLOW_PREFIX = "viewer:"
 MAX_OAUTH_CODE = 2048
 FLOW_AGE = 600
 LAST_SEEN_INTERVAL = 60
-COOKIE_AGAIN = COOKIE_LEAST - 86_400  # so that it is given once a day at most
+DAY = 86_400
 DISCORD_API = "https://discord.com/api/v10"
 GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
 _READY_LOCK = threading.Lock()
@@ -181,15 +181,9 @@ class AuthStore(BrowserSessions):
                                 REFERENCES email_session(token) ON DELETE CASCADE,
                             until INTEGER NOT NULL
                         );
-                        -- A sign-in from before this table has a cookie that ends with it, so it
-                        -- is given again at once: but not to Safari and what may be Safari, which
-                        -- would keep the new one for a week only (`COOKIE_LEAST`).
+                        -- A sign-in from before this table has a cookie that ends with it.
                         INSERT OR IGNORE INTO session_cookie
-                            SELECT s.token, CASE
-                                WHEN COALESCE(b.name, '') IN ('', 'Safari')
-                                    OR b.system IN ('iPhone', 'iPad') THEN s.expires
-                                ELSE 0 END
-                            FROM email_session s LEFT JOIN session_browser b ON b.token = s.token;
+                            SELECT token, expires FROM email_session;
                         CREATE VIEW IF NOT EXISTS approved_email AS
                             SELECT email FROM email_access WHERE permitted = 1
                             UNION
@@ -511,16 +505,17 @@ class AuthStore(BrowserSessions):
             Identity(row[0], row[1], row[2], bool(row[3]), linked_profile=row[4]) if row else None
         )
 
-    def cookie_due(self, key: str) -> bool:
-        """Say whether the browser may soon drop a session's cookie, and note that it gets it again.
+    def cookie_due(self, key: str, agent: str) -> bool:
+        """Say whether a session's cookie is to be given again now, and note that it is.
 
-        It never drops one in use: the cookie is given again a week before it may end.
+        That is once a day and only where it then lasts longer, so none in use ever ends. `agent` is
+        the browser's User-Agent, which tells how long it keeps one.
         """
-        now = _now()
+        now, keeps = _now(), cookie_kept(agent)
         with self._open() as db:
             changed = db.execute(
                 "UPDATE session_cookie SET until = ? WHERE token = ? AND until <= ?",
-                (now + COOKIE_LEAST, key, now + COOKIE_AGAIN),
+                (now + keeps, key, now + keeps - DAY),
             )
         return changed.rowcount == 1
 

@@ -55,7 +55,7 @@ from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
     from jarvis_host.webchat.runs import Run
     from jarvis_host.webchat.sandbox import Sandbox
@@ -982,11 +982,18 @@ def test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days(
         assert client.get("/api/me").json()["name"] is None
 
 
+@pytest.mark.parametrize(
+    ("agent", "days"),
+    [("Version/19.0 Safari/605.1.15", [394, 395, 396, 397, 398]), ("Firefox/140.0", range(1, 399))],
+    ids=["safari", "firefox"],
+)
 def test_a_cookie_a_browser_may_soon_drop_is_given_again(
     google_site: tuple[Server, str, dict[str, str], dict[str, object]],
     monkeypatch: pytest.MonkeyPatch,
+    agent: str,
+    days: Sequence[int],
 ) -> None:
-    """Safari keeps one from a background request for a week only, so then it is given daily."""
+    """Safari keeps one from a background request for a week only: not before the long one ends."""
     from jarvis_host.webchat import auth as web_auth  # ruff: ignore[import-outside-top-level]
 
     server, origin, _, claims = google_site
@@ -995,7 +1002,7 @@ def test_a_cookie_a_browser_may_soon_drop_is_given_again(
     day, now = 86_400, int(time.time())
     issued_at = now
     monkeypatch.setattr(web_auth, "_now", lambda: now)
-    with httpx.Client(base_url=origin, trust_env=False) as client:
+    with httpx.Client(base_url=origin, trust_env=False, headers={"User-Agent": agent}) as client:
         _google_sign_in(client, claims)
         token = client.cookies["jarvis-chat"]
         given: list[int] = []
@@ -1006,7 +1013,7 @@ def test_a_cookie_a_browser_may_soon_drop_is_given_again(
             if again := reply.headers.get("set-cookie"):
                 assert again.startswith(f"jarvis-chat={token}; Path=/; Max-Age=34560000; HttpOnly")
                 given.append((now - issued_at) // day)
-        assert given == [394, 395, 396, 397, 398]
+        assert given == list(days)
         assert "set-cookie" not in client.get("/api/me").headers
         assert "set-cookie" not in httpx.get(f"{origin}/api/me", trust_env=False).headers
 
