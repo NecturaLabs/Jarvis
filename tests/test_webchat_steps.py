@@ -624,3 +624,16 @@ def test_an_argument_named_as_a_secret_is_masked_whatever_it_is() -> None:
         'command: login\npassword: [redacted]\nwith: {"api_key": "[redacted]", "tries": 2}'
     )
     assert args["password"] == "hunter2"
+
+
+def test_no_half_of_a_key_with_a_colour_in_it_is_shown() -> None:
+    activity = OperationSteps()
+    args = {"command": "echo sk-abcdefghij\x1b[1mREST1234567890"}
+    assert activity.call(CallShown("run_command", args, "run_command")) is None
+    row = activity.event(
+        {"event": "tool_call", "op": "run_command", "action": "run_command", "args": args}
+    )
+
+    assert row is not None
+    assert row["input"] == "command: echo [redacted]"
+    assert "REST" not in str(row)

@@ -87,11 +87,13 @@ static INPUT: LazyLock<PasswordInput> = LazyLock::new(|| {
     }
 });
 static UNSEEN: LazyLock<Regex> = LazyLock::new(|| pattern(contract("unseen").as_str().unwrap()));
+static NAMED_CUT: LazyLock<Regex> =
+    LazyLock::new(|| pattern(contract("named_cut").as_str().unwrap()));
 /// How much before a key is looked at for a colour or an escape.
 const NEAR_BYTES: usize = 32;
 static ENV_ASSIGN: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z_][A-Za-z_0-9]*="));
 
-/// Whether a key goes on from one of `letters`, so that it can be the end of a word. No word goes on
+/// Whether a key goes on from one of `letters`, so that it can be a part of a word. No word goes on
 /// after a terminal's colour or an escape such as `\n`, whose last letter is none of a word's.
 fn follows(text: &str, start: usize, letters: fn(&u8) -> bool) -> bool {
     let near = text.floor_char_boundary(start.saturating_sub(NEAR_BYTES));
@@ -101,7 +103,8 @@ fn follows(text: &str, start: usize, letters: fn(&u8) -> bool) -> bool {
 
 /// Whether a match is the end of an ordinary word, as in "risk-assessment", and no token.
 ///
-/// One that follows a letter counts only with a run in it that no word has:
+/// One that follows `_`, `-` or a digit needs only a digit in it to count, so that "en-sk-model-name"
+/// stays. One that follows a letter counts only with a run in it that no word has:
 /// small letters, capitals and digits together, or a very long one of digits and one of the others.
 fn is_word(text: &str, start: usize, found: &str) -> bool {
     let no_word = |run: &str| {
@@ -111,18 +114,23 @@ fn is_word(text: &str, start: usize, found: &str) -> bool {
             && holds(u8::is_ascii_digit)
             && ((small && capital) || ((small || capital) && run.len() >= SECRETS.long_token_run))
     };
-    follows(text, start, u8::is_ascii_alphabetic)
-        && !found
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(no_word)
+    if !follows(text, start, u8::is_ascii_alphabetic) {
+        return !found.bytes().any(|c| c.is_ascii_digit()) && follows(text, start, glued);
+    }
+    !found
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(no_word)
 }
 
-/// Whether a match is a key's ID, and not a part of a word such as "southeastasia…".
+fn glued(c: &u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
+}
+
+/// Whether a match is a key's ID, and not a part of a word such as "southeastasia…". No word has a
+/// digit in it. Without one, only capitals that do not go on from another count.
 fn is_key_id(text: &str, start: usize, found: &str) -> bool {
-    if found.starts_with('A') {
-        return !follows(text, start, u8::is_ascii_uppercase);
-    }
-    found.bytes().any(|c| c.is_ascii_digit()) && !follows(text, start, u8::is_ascii_lowercase)
+    found.bytes().any(|c| c.is_ascii_digit())
+        || (found.starts_with('A') && !follows(text, start, u8::is_ascii_uppercase))
 }
 
 /// The mark between the parts of a match that stay.
@@ -186,19 +194,19 @@ pub fn masked(text: &str) -> String {
 /// patterns and not from the reader. Where one stood between a word and a key, a space takes its
 /// place: the key would look like the end of that word.
 pub fn visible(text: &str) -> Cow<'_, str> {
+    let text = NAMED_CUT.replace_all(text, "${before}${after}");
     let mut clean = String::new();
     let (mut ends, mut from) = (Vec::new(), 0);
-    for unseen in UNSEEN.find_iter(text) {
+    for unseen in UNSEEN.find_iter(&text) {
         clean.push_str(&text[from..unseen.start()]);
         from = unseen.end();
         ends.push(clean.len());
     }
     if ends.is_empty() {
-        return text.into();
+        return text;
     }
     clean.push_str(&text[from..]);
     ends.dedup();
-    let glued = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-');
     ends.retain(|&at| {
         clean.as_bytes()[..at].last().is_some_and(glued)
             && SECRETS.key_begins.is_match(&clean[at..])
@@ -308,16 +316,26 @@ fn split_posix(input: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
+/// The words of a command, none when it ends inside quotes. Only the start of a very long one is
+/// split, as in Python, where the rest would take seconds: the options of `sudo` come first. A quote
+/// that is open where it is cut is closed there.
+fn split_start(args: &str) -> Option<Vec<String>> {
+    match args.char_indices().nth(INPUT.longest) {
+        None => split_posix(args),
+        Some((cut, _)) => ["", "'", "\""]
+            .iter()
+            .find_map(|end| split_posix(&format!("{}{end}", &args[..cut]))),
+    }
+}
+
 fn sudo_stdin(args: &str) -> bool {
-    // A very long line is not split into words, as in Python, where that takes seconds.
-    if args.chars().count() > INPUT.longest
-        || args
-            .chars()
-            .any(|c| matches!(c, '$' | '`' | '<' | '>' | '(' | ')' | '\\'))
+    if args
+        .chars()
+        .any(|c| matches!(c, '$' | '`' | '<' | '>' | '(' | ')' | '\\'))
     {
         return INPUT.option.is_match(args);
     }
-    let Some(words) = split_posix(args) else {
+    let Some(words) = split_start(args) else {
         return INPUT.option.is_match(args);
     };
     let mut iter = words.into_iter();
@@ -383,6 +401,11 @@ mod tests {
                 case["shown"],
                 "{case}"
             );
+            seen += 1;
+        }
+        for case in cases["cleaned_values"].as_array().unwrap() {
+            let shown = masked_value(&case["value"], &|text| masked(&visible(text)));
+            assert_eq!(shown, case["shown"], "{case}");
             seen += 1;
         }
         for (holds, names) in cases["fields"].as_object().unwrap() {
