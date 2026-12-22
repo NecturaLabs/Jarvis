@@ -78,7 +78,7 @@ from jarvis_host.webchat.images import (
 )
 from jarvis_host.webchat.memories import Answer, forget_notes_reply, forget_reply, list_reply
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS
-from jarvis_host.webchat.profile import SpotifyLink, change, preferences
+from jarvis_host.webchat.profile import NOT_DISCONNECTED, SpotifyLink, change, preferences
 from jarvis_host.webchat.run_control import Sender
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, RESTARTING
 from jarvis_host.webchat.services import ServiceMonitor, public_status
@@ -502,7 +502,7 @@ class Handler(HttpHandler):
                     bluetts=audio.bluetts if audio else None,
                     pockettts=audio.pockettts if audio else None,
                 )
-            except ConfigError:
+            except ConfigError, OSError:
                 self._error(HTTPStatus.CONFLICT, "These profile settings could not be read.")
                 return
             link = self._site.spotify
@@ -1130,9 +1130,7 @@ class Handler(HttpHandler):
                 self._json({})
             return
         if self.path == "/spotify/disconnect" and site.spotify is not None and user.principal:
-            site.chat.stop_profile(profile)
-            site.spotify.disconnect(self._history(profile).file.parent)
-            self._json({})
+            self._disconnect_spotify(site.spotify, profile)
             return
         if self.path in run_control.ROUTES:
             if self.path in {"/api/steer", "/api/queue/add"}:
@@ -1152,6 +1150,15 @@ class Handler(HttpHandler):
             self._reply(body, request, profile, web_owner=user.owner)
         else:
             self._error(HTTPStatus.NOT_FOUND, "Page not found.")
+
+    def _disconnect_spotify(self, link: SpotifyLink, profile: str) -> None:
+        self._site.chat.stop_profile(profile)
+        try:
+            link.disconnect(self._history(profile).file.parent)
+        except OSError:
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, NOT_DISCONNECTED)
+        else:
+            self._json({})
 
     def _reply(
         self, body: dict[str, object], request: str, profile: str, *, web_owner: bool

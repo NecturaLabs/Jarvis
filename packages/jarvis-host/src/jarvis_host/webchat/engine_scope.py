@@ -14,6 +14,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
+from jarvis.agent.narration import DEPTH, THOROUGH
 from jarvis.model import ModelCancelledError
 from jarvis.operations import OperationRefusedError, handling
 from jarvis_host.pc.boundary import Boundary
@@ -36,6 +37,36 @@ STOPPED: Final = "Stopped before it began."
 ACTION_LIMIT: Final = "action_limit"
 READ_ONLY: Final = "The workspace was read-only for this command."
 ONE_FOLDER: Final = "Only {} was writable, as the user asked."
+
+
+@dataclass(slots=True)
+class Lookups:
+    """How often a request may still look something up on the web (`[chat] max_lookups`)."""
+
+    most: int = 0  # 0: no limit
+    deep: int = 0  # of a request that asked for a thorough look; 0: no limit then
+    done: int = 0
+    thorough: bool = False
+
+    def _cap(self) -> int:
+        if self.most and self.thorough:
+            return max(self.most, self.deep) if self.deep else 0
+        return self.most
+
+    def spent(self) -> bool:
+        """Whether the request may only answer now."""
+        cap = self._cap()
+        return bool(cap) and self.done >= cap
+
+    def last(self, under_way: int) -> bool:
+        """Whether those under way may be all that are left, so that the next call waits."""
+        cap = self._cap()
+        return bool(cap and under_way) and self.done + under_way >= cap
+
+    def ended(self, args: Mapping[str, object]) -> None:
+        """Count one that brought something from the web, asked for with `args`."""
+        self.done += 1
+        self.thorough |= args.get(DEPTH) == THOROUGH
 
 
 @dataclass(slots=True)

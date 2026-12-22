@@ -16,17 +16,20 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
 import wave
+from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
-from jarvis.transcript import SESSION_ID, SUFFIX, freeze_transcript, session_of
+from jarvis.transcript import SUFFIX, freeze_transcript, session_of
+from jarvis_host.webchat.profilefiles import held
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -53,9 +56,7 @@ def _newest(paths: list[Path]) -> float:
 
 
 def _recordings(folder: Path) -> list[Path]:
-    if not folder.is_dir() or folder.is_symlink():
-        return []
-    return [p for p in folder.iterdir() if p.is_file() and not p.is_symlink()]
+    return [p for p in folder.iterdir() if p.is_file(follow_symlinks=False)]
 
 
 def freeze_quiet_sessions(profiles: Path, now: float | None = None) -> int:
@@ -63,62 +64,91 @@ def freeze_quiet_sessions(profiles: Path, now: float | None = None) -> int:
     cutoff = (time.time() if now is None else now) - COLD_AFTER_S
     ffmpeg = shutil.which("ffmpeg")
     frozen = 0
-    for state in sorted(profiles.glob("*/state/jarvis")):
-        transcripts, speech = state / "transcripts", state / "speech"
-        if not transcripts.is_dir() or transcripts.is_symlink():
-            continue
-        for path in sorted(transcripts.glob(f"*{SUFFIX}")):
-            session = session_of(path)
-            if not session or path.is_symlink():
-                continue
-            clips = _recordings(speech / session)
-            if _newest([path, *clips]) > cutoff:
-                continue
-            if freeze_transcript(path):
-                frozen += 1
-            if ffmpeg:
-                for clip in clips:
-                    if clip.suffix == ".wav":
-                        _freeze_recording(ffmpeg, clip)
+    for profile in sorted(profiles.glob("*/")):
+        with (
+            contextlib.suppress(OSError),  # nothing was said there yet, or a link is in the way
+            held(profile, profile / "state/jarvis/transcripts", make=False) as transcripts,
+        ):
+            for path in sorted(transcripts.glob(f"*{SUFFIX}")):
+                session = session_of(path)
+                if session and not path.is_symlink():
+                    try:
+                        frozen += _freeze_session(profile, path, cutoff, ffmpeg)
+                    except OSError:
+                        log.warning("a quiet session's recordings could not be reached")
     return frozen
 
 
-def _ffmpeg(ffmpeg: str, *args: str) -> bool:
+def _freeze_session(profile: Path, path: Path, cutoff: float, ffmpeg: str | None) -> bool:
+    """Compress a session's transcript and recordings if none changed since `cutoff`."""
+    speech = profile / "state/jarvis/speech" / session_of(path)
+    with contextlib.ExitStack() as opened:
+        try:
+            clips = _recordings(opened.enter_context(held(profile, speech, make=False)))
+        except FileNotFoundError:
+            clips = []  # nothing was spoken in it
+        if _newest([path, *clips]) > cutoff:
+            return False
+        frozen = freeze_transcript(path)
+        for clip in clips:
+            if ffmpeg and clip.suffix == ".wav":
+                _freeze_recording(ffmpeg, clip)
+        return frozen
+
+
+def _convert(source: Path, into: Path, before: tuple[str, ...], after: tuple[str, ...]) -> bool:
+    """Have FFmpeg make `into` from `source`, then delete `source`; both are in an open folder.
+
+    FFmpeg is given the two files already open and no name a sandbox could have taken: `source` a
+    regular file, not a link, and the new one of a fresh name, the owner's only. An `OSError`
+    means that a file cannot be opened, made or renamed.
+    """
+    ffmpeg, *read = before
+    temporary = into.with_name(f".{into.name}.{uuid4().hex}")
+    flags = os.O_CLOEXEC | os.O_NOFOLLOW
+    old = os.open(source, os.O_RDONLY | os.O_NONBLOCK | flags)
     try:
-        done = subprocess.run(
-            [ffmpeg, *_BASE, *args],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=FFMPEG_TIMEOUT_S,
-            check=False,
-        )
-    except OSError, subprocess.TimeoutExpired:
-        return False
-    return done.returncode == 0
+        if not stat.S_ISREG(os.fstat(old).st_mode):
+            return False
+        new = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | flags, 0o600)
+        try:
+            done = subprocess.run(
+                [ffmpeg, *_BASE, "-y", *read, "-i", f"/proc/self/fd/{old}", *after,
+                 f"/proc/self/fd/{new}"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=FFMPEG_TIMEOUT_S,
+                check=False,
+                pass_fds=(old, new),
+            )  # fmt: skip
+            made = done.returncode == 0 and os.fstat(new).st_size > 0
+            if made:
+                temporary.replace(into)
+                source.unlink()
+        except subprocess.TimeoutExpired:
+            return False
+        else:
+            return made
+        finally:
+            os.close(new)
+            temporary.unlink(missing_ok=True)
+    finally:
+        os.close(old)
 
 
 def _freeze_recording(ffmpeg: str, clip: Path) -> bool:
     """Encode one WAV recording to Opus beside it, keeping its sample rate in the name."""
     try:
-        with wave.open(str(clip), "rb") as wav:
+        fd = os.open(clip, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as file, wave.open(file, "rb") as wav:
             rate = wav.getframerate()
-    except OSError, EOFError, wave.Error:
+        opus = clip.with_name(f"{clip.stem}.{rate}.opus")
+        return _convert(clip, opus, (ffmpeg, "-f", "wav"), _TO_OPUS)
+    except EOFError, wave.Error:
         return False
-    opus = clip.with_name(f"{clip.stem}.{rate}.opus")
-    temporary = clip.with_name(f".{clip.stem}.{os.getpid()}.opus.tmp")
-    encoded = _ffmpeg(ffmpeg, "-i", str(clip), *_TO_OPUS, str(temporary))
-    try:
-        if not encoded or temporary.stat().st_size == 0:
-            return False
-        temporary.chmod(0o600)
-        temporary.replace(opus)
-        clip.unlink()
     except OSError as exc:
         log.warning("a quiet recording could not be compressed: %s", exc)
         return False
-    finally:
-        temporary.unlink(missing_ok=True)
-    return True
 
 
 def opus_from_wav(wav: bytes) -> bytes | None:
@@ -140,12 +170,13 @@ def opus_from_wav(wav: bytes) -> bytes | None:
     return done.stdout if done.returncode == 0 and done.stdout else None
 
 
-def restore_recording(clip: Path) -> bool:
-    """Restore a frozen recording to the WAV `clip` names; True when it was."""
-    if clip.exists() or clip.suffix != ".wav" or not SESSION_ID.fullmatch(clip.parent.name):
+def restore_recording(folder: int, name: str) -> bool:
+    """Restore a frozen recording to the WAV `name` in the open `folder`; True when it was."""
+    clip = Path(f"/proc/self/fd/{folder}") / name
+    if os.path.lexists(clip) or clip.suffix != ".wav":
         return False
     found = [
-        (p, int(m["rate"]))
+        (p, m["rate"])
         for p in clip.parent.glob(f"{clip.stem}.*.opus")
         if (m := _OPUS.fullmatch(p.name)) and m["stem"] == clip.stem and not p.is_symlink()
     ]
@@ -153,23 +184,15 @@ def restore_recording(clip: Path) -> bool:
     if not found or ffmpeg is None:
         return False
     opus, rate = found[0]
-    temporary = clip.with_name(f".{clip.stem}.{os.getpid()}.wav.tmp")
-    decoded = _ffmpeg(
-        ffmpeg, "-i", str(opus), "-map_metadata", "-1", "-fflags", "+bitexact", "-ac", "1",
-        "-ar", str(rate), "-c:a", "pcm_s16le", "-f", "wav", str(temporary),
+    to_wav = (
+        "-map_metadata", "-1", "-fflags", "+bitexact", "-ac", "1", "-ar", rate,
+        "-c:a", "pcm_s16le", "-f", "wav",
     )  # fmt: skip
     try:
-        if not decoded or temporary.stat().st_size == 0:
-            return False
-        temporary.chmod(0o600)
-        temporary.replace(clip)
-        opus.unlink()
+        return _convert(opus, clip, (ffmpeg, "-f", "ogg"), to_wav)
     except OSError as exc:
         log.warning("a compressed recording could not be restored: %s", exc)
         return False
-    finally:
-        temporary.unlink(missing_ok=True)
-    return True
 
 
 def start_sweeper(

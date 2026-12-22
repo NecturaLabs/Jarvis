@@ -22,7 +22,7 @@ from jarvis_host.spotify.auth import authorize_callback, make_pkce
 from jarvis_host.spotify.rustspotify import save_callback, spotify_ops
 from jarvis_host.webchat import gateway_workspace, workspace_api
 from jarvis_host.webchat.auth import FLOW_AGE, MAX_OAUTH_CODE, TOKEN, AuthError
-from jarvis_host.webchat.profile import SpotifyLink, spotify_path
+from jarvis_host.webchat.profile import NOT_DISCONNECTED, SpotifyLink, spotify_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -196,11 +196,18 @@ class SpotifyGateway:
             url = f"{self.origin.rstrip('/')}{CLI_START_ROUTE}?ticket={ticket}"
             return workspace_api.Answer(HTTPStatus.OK, {"url": url, "expires_in": FLOW_AGE})
         if path == DISCONNECT_ROUTE:
-            self.spotify.disconnect(root)
-            return workspace_api.Answer(HTTPStatus.OK, {"disconnected": True, "linked": False})
+            return _disconnect(self.spotify, root)
         if path == ACTION_ROUTE:
             return _action(self.spotify, root, read_body)
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
+
+
+def _disconnect(link: SpotifyLink, root: Path) -> workspace_api.Answer:
+    try:
+        link.disconnect(root)
+    except OSError:
+        return workspace_api.Answer.error(HTTPStatus.INTERNAL_SERVER_ERROR, NOT_DISCONNECTED)
+    return workspace_api.Answer(HTTPStatus.OK, {"disconnected": True, "linked": False})
 
 
 def _action(

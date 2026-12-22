@@ -322,7 +322,12 @@ Frontend design includes React and Apple guidance for
 matching targets. These short guides ship with the client. An untrusted editor
 session has no project guides, local files, commands or previews, even with `--yolo`.
 
-Use the optional `path` in `search_files` to limit results to a file or folder.
+`search_files` finds text, files by name (`glob`), or both, in a file or folder (`path`). It can read the text as a
+regular expression, keep to the exact case, show up to three lines around a match, and give only the files or the
+number of matching lines in each. It reads files of up to 2 MB, follows no link, leaves out `.git`, `.venv`,
+`node_modules` and `__pycache__`, and says which folders and how many files it passed over. `list_files` shows hidden files and links too, can keep to
+names such as `*.md`, and with `changed` tells when each file changed. `contracts/cases/files.json` holds these tools and
+those of the Python host to the same answers.
 
 A text file of several lines ends with a line break, unless the file had none before.
 A write creates a file by default. Jarvis sends a file of up to about 12,000

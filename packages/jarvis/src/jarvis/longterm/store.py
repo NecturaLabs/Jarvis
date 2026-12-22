@@ -391,6 +391,35 @@ class MemoryStore:
                 msg = f"the memory folder could not be made private ({exc.strerror})"
                 raise StoreError(msg) from exc
 
+    def _real_name(self) -> str:
+        """Return the file's path with the links and dots above it resolved, and none at the file.
+
+        Raises:
+            StoreError: the folder cannot be read.
+        """
+        try:
+            return str(self._path.parent.resolve(strict=True) / self._path.name)
+        except OSError as exc:
+            msg = f"the memory file could not be checked once open ({exc.strerror})"
+            raise StoreError(msg) from exc
+
+    def _is_own(self, db: sqlite3.Connection, checked: os.stat_result) -> None:
+        """Make sure SQLite opened the file that was checked, and by its own name.
+
+        SQLite resolves a link at the name and keeps the path it led to, also when the link is gone
+        again. `_opened_is` would not see that while another thread has the right file open, so the
+        path is compared first, before anything of the file is read.
+
+        Raises:
+            StoreError: SQLite holds another file, or it could not be checked.
+        """
+        if db.execute("PRAGMA database_list").fetchone()[2] != self._real_name():
+            msg = "the memory file changed while it was opened, so it is not used"
+            raise StoreError(msg)
+        db.execute("PRAGMA trusted_schema = OFF")
+        db.execute("PRAGMA schema_version")  # SQLite opens the file to read its header
+        self._opened_is(checked)
+
     def _opened_is(self, checked: os.stat_result) -> None:
         """Make sure the file SQLite holds open is the file that was checked.
 
@@ -403,8 +432,8 @@ class MemoryStore:
         Raises:
             StoreError: SQLite holds another file than the one checked, or none could be found.
         """
+        name = self._real_name()
         try:
-            name = str(self._path.parent.resolve(strict=True) / self._path.name)
             entries = list(Path("/proc/self/fd").iterdir())
         except OSError as exc:
             msg = f"the memory file could not be checked once open ({exc.strerror})"
@@ -497,11 +526,15 @@ class MemoryStore:
             yield None
             return
         timeout = LOCK_WAIT_S if wait is None else wait
-        db = sqlite3.connect(self._path, timeout=timeout, isolation_level=None)
+        # `mode=rw` makes no file: at this name there may by now be a link to where none is yet.
+        uri = f"{self._path.absolute().as_uri()}?mode=rw"
         try:
-            db.execute("PRAGMA trusted_schema = OFF")
-            db.execute("PRAGMA schema_version")  # SQLite opens the file to read its header
-            self._opened_is(checked)  # a replaced file is refused before anything else is done
+            db = sqlite3.connect(uri, timeout=timeout, isolation_level=None, uri=True)
+        except sqlite3.Error as exc:
+            msg = f"the memory file could not be opened ({exc})"
+            raise StoreError(msg) from exc
+        try:
+            self._is_own(db, checked)  # a replaced file is refused before anything else is done
             yield db if self._begin(db, write=write) else None
             db.execute("COMMIT")
         except sqlite3.Error as exc:

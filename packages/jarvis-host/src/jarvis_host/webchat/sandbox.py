@@ -25,6 +25,7 @@ from jarvis_host.childlog import ChildLog
 from jarvis_host.hostprogram import log_level
 from jarvis_host.modes import MODES
 from jarvis_host.services import SPEECH_UNIT
+from jarvis_host.webchat.profilefiles import SHOWN, checked
 from jarvis_host.webchat.reply_images import MAX_ENCODED_IMAGE, MAX_REPLY_IMAGES, clean_reply_image
 from jarvis_host.webchat.shell import BWRAP, ISOLATED, SYSTEM
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, clean_operation_step
@@ -448,13 +449,18 @@ def worker_command(
 
     `module` is the program: the worker, or `toolhost` beside the Rust engine.
 
+    Of the profile it sees the folders in `SHOWN`, each mounted by itself, so it cannot put a link
+    in place of one for this server to follow.
+
     Raises:
-        WorkspaceError: the shared files lead to a folder that is not `contracts`.
+        WorkspaceError: the shared files lead to a folder that is not `contracts`, or a folder of
+            the profile is a link.
     """
     # The worker sees this whole folder. A link that leads elsewhere must not show it another one.
     if contract.FOLDER.name != "contracts":
         msg = f"{contract.FOLDER} is not the contracts folder"
         raise WorkspaceError(msg)
+    shown = {name: checked(profile, profile / name) for name in SHOWN}
     resolver = Path("/etc/resolv.conf").resolve()
     browser_binds = (
         ("--ro-bind", str(agent_browser), "/jarvis/bin/agent-browser")
@@ -529,9 +535,7 @@ def worker_command(
         "/tmp",  # ruff: ignore[hardcoded-temp-file]
         "--tmpfs",
         "/run",
-        "--bind",
-        str(profile),
-        "/profile",
+        *(part for name in SHOWN for part in ("--bind", str(shown[name]), f"/profile/{name}")),
         "--bind",
         str(workspace),
         "/workspace",

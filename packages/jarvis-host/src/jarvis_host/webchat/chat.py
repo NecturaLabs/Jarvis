@@ -14,7 +14,7 @@ from uuid import uuid4
 from jarvis.agent.constants import MAINTENANCE
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.policy import Origin
-from jarvis.transcript import Transcript, new_session_id
+from jarvis.transcript import PICTURES, Transcript, new_session_id
 from jarvis_host import stratalog
 from jarvis_host.webchat import run_meta
 from jarvis_host.webchat.chaterrors import (
@@ -25,6 +25,7 @@ from jarvis_host.webchat.chaterrors import (
 )
 from jarvis_host.webchat.images import ImageUploadError, WebImages
 from jarvis_host.webchat.preview import accepted_tail, persona_prompt, preview_reply, visible_answer
+from jarvis_host.webchat.profilefiles import checked
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.queue import Queued, Queues
 from jarvis_host.webchat.runs import (
@@ -1390,9 +1391,8 @@ class ChatService:
                 checkpoint=checkpoint,
             )
         else:
-            began = self.clock()
-            root = chats.file.parent
-            record = Transcript(transcript_folder(root), "web")
+            began, root = self.clock(), chats.file.parent
+            record = Transcript(checked(root, transcript_folder(root) / PICTURES).parent, "web")
             record.user(
                 session, words, origin=Origin.OWNER_SPEECH.value, words=words, pictures=pictures
             )

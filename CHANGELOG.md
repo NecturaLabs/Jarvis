@@ -35,6 +35,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - The Rust engine can answer requests in Jarvis Web in place of the Python worker, for everyone or for
   the accounts you name, with the same tools. It is off by default (`engine` and `engine_accounts` under
   `[webchat]`).
+- Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,
+  the lines around a match, and how often each file matches. A search also reads files of up to 2 MB, not 256 KB, and
+  says how many larger ones it passed over. A listing can be limited by name, shows links, and tells on request when each
+  file changed.
 - The interactive CLI shows each tool call with its command, file or address and
   the start of the result. Edits show the changed lines. Ctrl+O shows the rest. Words
   Jarvis writes between calls now appear, and the task list stays under the
@@ -1891,6 +1895,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A command that still runs in the background can no longer make the next `run_command` open another folder of yours, by
   putting a link where a project inside its own was, or where a tool folder of `[coding.shell] tool_paths` was. This
   needs bubblewrap 0.10 or later; an older one runs nothing.
+- Jarvis Web follows no link inside a profile. A profile's worker that was taken over could have left one in place of
+  a file or folder, so that the server, which works outside the sandbox, read, changed or deleted another account's
+  chats, memories, settings, transcripts, recordings or Spotify login. The worker also no longer sees its profile's
+  chats, and cannot replace the folders with its settings, memories and transcripts.
 - The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
   outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
 - The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a
