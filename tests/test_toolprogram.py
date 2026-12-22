@@ -646,7 +646,7 @@ def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: _Ma
 # --- the setting ----------------------------------------------------------------------------------
 
 
-def test_python_is_the_default_and_the_program_is_chosen_by_name(tmp_path: Path) -> None:
+def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path: Path) -> None:
     http = _Web().client()
     python = Clients(
         search=Searxng("http://127.0.0.1:9", http),
@@ -654,8 +654,10 @@ def test_python_is_the_default_and_the_program_is_chosen_by_name(tmp_path: Path)
         reddit=ArcticShift(http),
         pages=PageReader(http),
     )
-    assert chosen_clients(Config(), python) is python
-    config = Config(tools=ToolsConfig(web="rust", program=str(tmp_path / "mine")))
+    assert Config().tools.web == "rust"
+    alone = Config(tools=ToolsConfig(web="python"))
+    assert chosen_clients(alone, python) is python
+    config = Config(tools=ToolsConfig(program=str(tmp_path / "mine")))
 
     clients = chosen_clients(config, python)
 
@@ -681,7 +683,8 @@ def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: _Make) 
     checks, (note,) = doctor.tools_program_check(config)
     assert not checks
     assert "there is no program at" in note
-    assert doctor.tools_program_check(Config()) == ([], [])
+    alone = Config(tools=ToolsConfig(web="python"))
+    assert doctor.tools_program_check(alone) == ([], [])
 
 
 def test_a_program_that_was_given_up_is_used_once_it_is_built_again(

@@ -27,9 +27,10 @@ Chosen option: 1. The engine can use the crate as it is, and until then a crash 
 Jarvis. An extension would share Jarvis's process and need a build for each Python version. Waiting would
 put two large changes in one step. The web server's program faces the internet and gets no tools.
 
-- `host-rs/tools-web` is the library and `host-rs/tools` the program `jarvis-tools`. `[tools] web` is `python`
-  or `rust`, with `python` as the default. `hostprogram.py` starts both Rust programs of the host in the same way:
-  with no environment and one private socket.
+- `host-rs/tools-web` is the library and `host-rs/tools` the program `jarvis-tools`. `[tools] web` is `rust`
+  or `python`. The default was `python` until the program had read the same real pages as well as Python
+  did (2026-12-22). `hostprogram.py` starts both Rust programs of the host in the same way: with no
+  environment and one private socket.
 - `time_now` and `weather` run whole in Rust. For search, pages, pictures and Reddit the program makes every
   request and returns what came back. Python keeps what a conversation remembers: result numbers, pages
   read, sites that refused. Each answer holds what that needs, so the memory can move later without a change to

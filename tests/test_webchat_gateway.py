@@ -437,9 +437,9 @@ def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
 def test_cli_backend_research(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
     searches: list[str] = []
 
-    def find(_self: Searxng, query: str, *, limit: int) -> Searched:
+    def find(_self: Searxng, query: str, *, limit: int, site: str = "") -> Searched:
         searches.append(query)
-        assert limit == 3
+        assert (limit, site) == (3, "")
         return Searched([Hit("Guide", "https://example.org/page", "sample")], [])
 
     monkeypatch.setattr(Searxng, "find", find)

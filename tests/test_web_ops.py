@@ -17,7 +17,14 @@ from PIL import Image
 from jarvis import wording
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.config import ClockConfig, Config, OwnerConfig, ResearchConfig, WeatherConfig
+from jarvis.config import (
+    ClockConfig,
+    Config,
+    OwnerConfig,
+    ResearchConfig,
+    ToolsConfig,
+    WeatherConfig,
+)
 from jarvis.operations import (
     ArgumentError,
     Operation,
@@ -2374,7 +2381,7 @@ def _wired(
     monkeypatch.setattr(app_module, "Searxng", search)
     monkeypatch.setattr(app_module, "PageReader", pages)
     monkeypatch.setattr(app_module, "ArcticShift", reddit)
-    config = Config()
+    config = Config(tools=ToolsConfig(web="python"))  # whose clients these stand for
     return app_module.channel_registry(
         config, [], app_module.channel_limits(config, channel), channel, off=off
     )

@@ -205,6 +205,9 @@ def _isolate_environment(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # The isolated user wheel has no host package or RAM probe.
     if importlib.util.find_spec("jarvis_host") is not None:
         monkeypatch.setattr("jarvis_host.ramguard.MEMINFO", meminfo)
+        # The web tools go through `jarvis-tools` where the checkout has built it. It makes its own
+        # connections, past the network guard, so a test that wants it names the program itself.
+        monkeypatch.setattr("jarvis_host.toolprogram.BUILT", root / "jarvis-tools")
 
 
 def _guard_lookup(

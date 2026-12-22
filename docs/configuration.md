@@ -1367,7 +1367,7 @@ checkout. `jarvisctl update --apply` does that too. After its sources change, it
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `web` | `"python"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. The tools in Jarvis Web's sandbox stay on Python. |
+| `web` | `"rust"` | `"rust"`, `"python"` | With `"rust"` the program `jarvis-tools` answers the time and weather, and makes the requests for web search, pages, pictures and Reddit. Python still turns a page into text. Without a usable program Python answers and the log says why. The research the terminal client asks your server for goes the same way. The tools in Jarvis Web's sandbox stay on Python. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the server at Jarvis Web's address
