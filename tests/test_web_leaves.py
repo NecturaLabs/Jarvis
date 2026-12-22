@@ -178,7 +178,8 @@ class Tab:
     def __init__(self, ends: str = "") -> None:
         """Every address ends at `ends`, or at itself."""
         self.opened: list[str] = []
-        self.ends, self.closed = ends, 0
+        self.ends, self.closed, self.leads = ends, 0, AWAY
+        self.preview_build = None
         self.view = self._view(START)
 
     @staticmethod
@@ -188,10 +189,9 @@ class Tab:
             url=url, host=host, title="Birds", text=TEXT, elements=(), withheld=False
         )
 
-    @staticmethod
-    def link(_ref: str) -> str:
+    def link(self, _ref: str) -> str:
         """Every link leads to one address."""
-        return AWAY
+        return self.leads
 
     def open(self, address: str) -> SimpleNamespace:
         """Go there."""
@@ -223,6 +223,23 @@ def test_the_browser_shows_nothing_of_a_site_that_may_not_be_reached(
     assert tab.opened == opened
     assert net.asked == [AWAY]
     assert tab.closed
+
+
+def test_a_link_within_a_preview_is_no_new_address() -> None:
+    build = "http://preview.example"
+    net, tab = Net(), Tab()
+    tab.leads = f"{build}/next.html"
+    browser = BrowserOps(
+        cast("Browser", Tab()),
+        lambda url: url,
+        page_chars=4000,
+        preview=lambda _path: (cast("Browser", tab), f"{build}/"),
+        why_not=net.found.why_not,
+    )
+    browser.preview({"path": "site"})
+    assert browser.open({"link": "e1"}).ok
+    assert tab.opened == [f"{build}/", f"{build}/next.html"]
+    assert not net.asked
 
 
 def test_a_page_the_browser_reads_for_web_read_is_asked_about_too(tmp_path: Path) -> None:

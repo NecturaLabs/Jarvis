@@ -22,7 +22,7 @@ from jarvis.operations import Heard, Request
 from jarvis_host import enginelink, toolprogram
 from jarvis_host.cli import doctor
 from jarvis_host.web.proxy import EgressProxy
-from jarvis_host.webchat import engine, engine_sandbox, engine_shut, toolhost
+from jarvis_host.webchat import engine, engine_network, engine_sandbox, engine_shut, toolhost
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import NAME, CommandNetwork
@@ -218,13 +218,14 @@ def _looked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_a_host_is_judged_with_the_command_before_it_is_looked_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, looked: list[str]
 ) -> None:
+    monkeypatch.setattr(engine_network, "OPEN_AT_ONCE", 8)  # these end faster than any command
     answers = ["maybe", "allow", "refuse", "refuse"]
     model = ListModel([], refuses=lambda _sent: answers.pop(0))
     judge = Judge(FilterProgram(), with_model(monkeypatch, model), nullcontext, lambda: "Fetch it.")
     notes: list[str] = []
     fetch, more = "curl https://tides.invalid", "curl https://tides.invalid/bad"
     with CommandNetwork(tmp_path, Request(foreign=False, typed="Fetch it."), judge) as network:
-        for command in (fetch, fetch, more, fetch):
+        for command in (fetch, fetch, more, fetch, more):
             network.runs(command)
             line, said = _door(tmp_path)
             network.runs("the next one")  # a door keeps the command it was opened for
@@ -235,7 +236,7 @@ def test_a_host_is_judged_with_the_command_before_it_is_looked_up(
             line.close()
     assert "can be tried again" in notes[0]  # and it was
     assert len(model.looked_again) == 1  # a refusal holds for the command, and is not asked again
-    assert notes[1:] == ["", REFUSED, ""]
+    assert notes[1:] == ["", REFUSED, "", REFUSED]
     assert looked == ["tides.invalid"] * 4  # by the second and the last command only
     about = "run a command that contacts tides.invalid"
     assert [asked["requests"] for asked in model.judged] == [

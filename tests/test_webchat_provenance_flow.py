@@ -110,6 +110,7 @@ def _run_worker(
     monkeypatch.setattr(worker, "StrataModel", lambda *_a, **_k: model)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(stdin)))
     monkeypatch.setattr(watch, "RELAY", None)  # main sets it for its process
+    monkeypatch.setattr(worker, "shut_web", lambda _why: None)  # and shuts it for its commands
     worker.main()
     events = sandbox.WorkerEvents(lambda _text: None, None, web_turn)
     assert [events.accept(line.encode()) for line in capsys.readouterr().out.splitlines()][-1]

@@ -44,8 +44,10 @@ from jarvis_host.webchat.worker import UNREAD_PICTURES
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Callable, Generator
 
+    from jarvis.operations import Request
+    from jarvis_host.webchat.engine_model import OwnCalls
     from jarvis_host.webchat.workspaces import Workspaces
 
 RUN = "ab" * 16
@@ -760,18 +762,29 @@ def test_a_yes_after_the_user_stopped_starts_nothing(
 def test_a_yes_that_comes_with_the_stop_starts_nothing(
     line: Line, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stopped, started = threading.Event(), list[str]()
+    said: list[bool] = []  # what the request was told since the yes: stopped, but for the first
+    answered, started = threading.Event(), list[str]()
+    real = EngineSandbox.checks
 
-    def stops(self: webfilter.Judge, asked: Sequence[webfilter.Leaving]) -> list[None]:
-        del self
-        stopped.set()
-        return [None] * len(asked)
+    def checks(
+        self: EngineSandbox, own: OwnCalls, request: Request, wake: Callable[[], None]
+    ) -> webfilter.Checks:
+        def rings() -> None:
+            answered.set()  # the yes is there
+            wake()
 
-    monkeypatch.setattr(webfilter.Judge, "several", stops)
+        return real(self, own, request, rings)
+
+    def cancelled() -> bool:
+        if answered.is_set():
+            said.append(bool(said))
+        return bool(said) and said[-1]
+
+    monkeypatch.setattr(EngineSandbox, "checks", checks)
     monkeypatch.setattr(engine.HostTools, "start", lambda _self, key, *_: started.append(key))
     with contextlib.suppress(ModelCancelledError):
-        line.ask(_asks("q1"), {"wait": "tool_result"}, DONE, cancelled=stopped.is_set)
-    assert stopped.is_set()
+        line.ask(_asks("q1"), {"wait": "tool_result"}, DONE, cancelled=cancelled)
+    assert said[:2] == [False, True]
     assert not started
 
 
