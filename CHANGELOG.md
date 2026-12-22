@@ -35,7 +35,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts and the owner's pages. It passes the
   terminal client's model calls to the model server, on the same PC or on your network, also those over the client's
-  WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. The
+  WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
+  passes the events of a running request to the pages that follow it. The
   Python server answers the rest, and everything without the program or with
   `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for

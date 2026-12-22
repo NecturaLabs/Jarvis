@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.store import Chats
 
-MAX_STEERS = 8  # words added to one request
+MAX_STEERS: int = contract.LIMITS["run"]["steers"]  # words added to one request
 
 
 @dataclass(slots=True)

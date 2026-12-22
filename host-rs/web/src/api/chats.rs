@@ -260,7 +260,7 @@ impl Api {
 }
 
 /// Whether `words` can name a chat or a picture: 32 small hex digits.
-fn is_id(words: &str) -> bool {
+pub fn is_id(words: &str) -> bool {
     words.len() == 32
         && words
             .bytes()

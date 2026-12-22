@@ -13,6 +13,7 @@ mod oauth;
 mod own;
 mod owner;
 pub mod room;
+mod runs;
 mod shared;
 mod sign_in;
 #[cfg(test)]
@@ -38,6 +39,7 @@ use tokio::{
 use crate::{
     door::{Call, Wanted},
     link::{Accounts, Link, Provider, Question},
+    runs::Runs,
     shown::Shown,
     store::{
         Db,
@@ -53,6 +55,7 @@ use crate::{
     told::SignIn,
     workspace::{LARGEST_PREVIEW, download::Walks},
 };
+pub use chats::is_id;
 use known::Known;
 use oauth::{Exchange, Google};
 use room::{Patience, Place, Rooms};
@@ -312,6 +315,7 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, path) if document::is_document(path) => Anyone(Api::shared_document),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
+        (true, "/api/run/follow") => Member(Api::follow_run),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
         (true, "/api/chats/delete") => Member(Api::delete_chat),
         (true, "/api/chats/delete-many") => Member(Api::delete_chats),
@@ -383,7 +387,7 @@ pub fn unreadable(path: &str) -> Said {
 }
 
 pub struct Api {
-    access: Access,
+    access: Arc<Access>,
     consent: Consent,
     devices: Devices,
     usage: Usage,
@@ -409,6 +413,9 @@ pub struct Api {
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
+    runs: Runs,
+    /// Pages that follow a run.
+    pages: Arc<Semaphore>,
     /// Whether accounts have workspaces, once that was asked.
     has_workspaces: AtomicBool,
 }
@@ -423,10 +430,10 @@ impl Api {
     ) -> anyhow::Result<Self> {
         let db = |file, seconds| Db::new(file, Duration::from_secs(seconds));
         Ok(Self {
-            access: Access {
+            access: Arc::new(Access {
                 db: db(accounts.access, 5),
                 patterns: accounts.patterns.try_into()?,
-            },
+            }),
             consent: Consent {
                 db: db(accounts.consent, 5),
                 version: accounts.terms,
@@ -461,6 +468,8 @@ impl Api {
             room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
+            runs: Runs::default(),
+            pages: Arc::new(Semaphore::new(most)),
             has_workspaces: AtomicBool::new(false),
         })
     }

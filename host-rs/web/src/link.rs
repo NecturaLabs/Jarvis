@@ -45,7 +45,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -180,6 +180,12 @@ pub enum Question<'a> {
     },
     /// A place for a large download of an account, also asked with a socket.
     LargeDownload { profile: &'a str },
+    /// The request that runs in a chat, with its events: asked with a socket, which `runs` reads.
+    Follow {
+        profile: &'a str,
+        chat: &'a str,
+        request: Option<&'a str>,
+    },
     /// Whether an account has a request in line or running.
     Holds { profile: &'a str },
     /// Forgets what waits in deleted chats. The answer names those where something did.
@@ -316,15 +322,19 @@ impl Link {
         Ok((serde_json::from_slice(&said)?, held))
     }
 
-    /// Waits in line for a turn of the model, for as long as that takes. Whoever stops waiting gives
-    /// the place up.
-    pub async fn turn(&self, question: Question<'_>) -> anyhow::Result<(Value, Turn)> {
+    /// Asks a question that is answered on a socket of its own, for as long as either end keeps it.
+    pub async fn follow(&self, question: Question<'_>) -> io::Result<UnixStream> {
         let (ours, theirs) = StdUnixStream::pair()?;
         ours.set_nonblocking(true)?;
         let words = serde_json::to_vec(&Asked { ask: 0, question })?;
         self.send(&words, Some(&theirs)).await?;
-        drop(theirs);
-        let mut turn = Turn(UnixStream::from_std(ours)?);
+        UnixStream::from_std(ours)
+    }
+
+    /// Waits in line for a turn of the model, for as long as that takes. Whoever stops waiting gives
+    /// the place up.
+    pub async fn turn(&self, question: Question<'_>) -> anyhow::Result<(Value, Turn)> {
+        let mut turn = Turn(self.follow(question).await?);
         let mut said = Vec::new();
         while said.last() != Some(&b'\n') {
             let read = turn.0.read_buf(&mut said).await?;
