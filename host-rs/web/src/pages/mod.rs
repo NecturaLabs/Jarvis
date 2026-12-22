@@ -1,8 +1,8 @@
 //! The pages this server writes itself, for whoever sees a shared artifact: `webchat/artifact_view.py`
 //! in Rust. How they look is in `contracts/pages.json`.
 //!
-//! All that an account wrote is escaped. A page of its own is shown in a frame without any rights, so
-//! that no script or form in it runs at this site's address.
+//! All that an account wrote is escaped. HTML of its own is a document of its own in a frame, so that
+//! nothing in it reaches this site's address.
 
 mod markdown;
 
@@ -10,15 +10,23 @@ use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
 
 use crate::store::artifacts::{Share, Viewer};
 
-static PAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
-    let pages: serde_json::Result<HashMap<String, HashMap<String, Vec<String>>>> =
-        serde_json::from_str(jarvis_contracts::PAGES);
-    let page = pages.ok().and_then(|mut pages| pages.remove("artifact"));
-    let parts = page.unwrap_or_default().into_iter();
+type Parts = HashMap<String, Vec<String>>;
+
+static ALL: LazyLock<HashMap<String, Parts>> =
+    LazyLock::new(|| serde_json::from_str(jarvis_contracts::PAGES).unwrap_or_default());
+
+static PAGES: LazyLock<HashMap<&str, String>> = LazyLock::new(|| {
+    let parts = ALL.get("artifact").into_iter().flatten();
     parts
-        .map(|(name, lines)| (name, lines.join("\n")))
+        .map(|(name, lines)| (name.as_str(), lines.join("\n")))
         .collect()
 });
+
+/// What a document in a frame may do: its `rights`, the `scripts` that run and the rest of its `policy`.
+pub fn rules(name: &str) -> &'static [String] {
+    let rules = ALL.get("document").and_then(|parts| parts.get(name));
+    rules.map_or(&[], Vec::as_slice)
+}
 
 /// A part of a page with each `{name}` filled in. What is filled in is not looked at again.
 fn part(name: &str, with: &[(&str, &str)]) -> String {
@@ -54,6 +62,11 @@ fn escaped(words: &str) -> Cow<'_, str> {
     safe.into()
 }
 
+/// The address of a shared HTML artifact's own document.
+pub fn document(share: &Share) -> String {
+    format!("/a/{}/document", share.id)
+}
+
 fn whole(title: &str, body: &str, right: &str) -> String {
     let title = escaped(title);
     part(
@@ -69,7 +82,13 @@ pub fn artifact(share: &Share, kind: &str, content: &str, viewer: Option<&Viewer
         "markdown" => markdown::html(content),
         _ => escaped(content).into_owned(),
     };
-    let content = part(kind, &[("title", &title), ("content", &content)]);
+    let with = [
+        ("title", title.as_ref()),
+        ("content", &content),
+        ("rights", &rules("rights").join(" ")),
+        ("address", &document(share)),
+    ];
+    let content = part(kind, &with);
     let right = viewer.map_or_else(String::new, |viewer| {
         let (who, id) = (escaped(viewer.name()), escaped(&share.id));
         part("visitor", &[("who", &who), ("id", &id)])

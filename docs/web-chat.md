@@ -261,7 +261,7 @@ arguments, but anything typed in chat is still part of the conversation.
 
 In **Files**, each sandboxed account has a permanent **Artifacts** folder backed by `artifacts/<category>/` in their workspace
 (`research`, `plans`, `code`, `html`, `notes`) and `artifacts.sqlite3` in the web chat state directory.
-Owners can create, preview (markdown, sandboxed `<iframe sandbox="">` HTML, and code), edit inline, delete,
+Owners can create, preview (markdown, HTML in a frame, and code), edit inline, delete,
 and share artifacts as `private`, `public` (`/a/<id>`), or per-artifact `whitelist` (Google emails or Discord
 user IDs). Whitelisted visitors authenticate through an isolated view-only sign-in (`/artifact-auth/…`)
 kept separate from `access.sqlite3` and Jarvis web chat approval.
@@ -280,6 +280,11 @@ the underlying category folders. Previews and edits in Artifacts support the ful
 doesn’t change access. Check the file name and path before confirming deletion.
 Shared Markdown pages display headings, flat lists, pipe tables and fenced code.
 The read-only viewer supports a smaller set of formats than the editor preview.
+An HTML artifact is shown in a frame, loaded from an address of its own (`/a/<id>/document`, in Files
+`/api/artifact/preview`). Only the script of Jarvis's own reports runs there, never one the document brings.
+Styles and pictures must be inside the document, and links to other sites open in a new tab when
+they have `target="_blank"`. Frames, `<link>` and refreshes in the document are left out.
+A page that needs scripts of its own is a hosted site.
 
 ### Hosted sites
 
@@ -1127,8 +1132,8 @@ at the foot of the sidebar opens **Settings**, where **Account** has your sign-i
 and **Sign out**. In **Speech**, turn on **Speak replies** for this device.
 Switching views keeps unsaved voice choices. The old `?view=voices` address still works.
 
-Back, Forward and reload restore the current destination. File and artifact paths appear
-in the URL fragment. A copied address includes that path and still requires access to
+Back, Forward and reload restore the current destination. A new chat has its address from its first
+message on. File and artifact paths appear in the URL fragment. A copied address includes that path and still requires access to
 the workspace. Memory searches and draft text stay out of the URL.
 
 Each chat keeps its unsent text and images while you switch conversations in the same
