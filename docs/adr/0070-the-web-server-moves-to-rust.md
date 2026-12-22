@@ -1,6 +1,6 @@
 # ADR: Move the web server to Rust behind a program that holds the address
 
-**Status:** accepted
+**Status:** accepted; amended by [ADR 0077](0077-builds-of-the-rust-programs.md): an update brings the programs before it changes anything
 **Date:** 2026-12-22
 **Amends:** [ADR 0048](0048-webchat-transport-and-egress.md)
 

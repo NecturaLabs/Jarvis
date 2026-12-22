@@ -772,6 +772,7 @@ def _program_check(what: str, path: Path, why: str) -> _Checks:
     checkouts = hostprogram.checkouts_of(path)
     folder = (*checkouts, hostprogram.CHECKOUT)[0] / "host-rs"
     fix = (
+        "run jarvisctl update --apply. To build it yourself, "
         f"run cargo build --release --locked --manifest-path {folder / 'Cargo.toml'} "
         f"--target-dir {folder / 'target'}"
     )
@@ -971,28 +972,44 @@ def _write_service_files(cfg: config.Config) -> None:
 def finish_update() -> int:
     """Run one phase of an update in the checkout's newly synced environment."""
     cfg = load_config()
-    if sys.argv[1] == "ready":
-        if "strata" in sys.argv[2:]:
-            state = update.wait_for(lambda: strata_status(cfg))
-            if state is None or state == "failed":
-                print(f"jarvis: model server is {state or 'unreachable'}", file=sys.stderr)
-                return 1
-        if "voice" in sys.argv[2:]:
-            reply = update.wait_for(lambda: control.send("status", timeout=1))
-            if not reply or not reply.get("ok"):
-                print("jarvis: voice service did not open its control socket", file=sys.stderr)
-                return 1
-        _write_migrated(cfg)
-        return 0
-    if sys.argv[1] == "programs":
-        # A Ctrl+C reaches the update that started this too, and that one says so.
-        with contextlib.suppress(KeyboardInterrupt):
-            quiet = "--quiet" in sys.argv[2:]
-            audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
-            update.build_host_programs(Path.cwd(), launch_for_update, audit, quiet=quiet)
-        return 0
-    if sys.argv[1] != "health":
-        return 2
+    match sys.argv[1]:
+        case "health":
+            return _finish_health(cfg)
+        case "programs":
+            return _finish_programs(cfg, quiet="--quiet" in sys.argv[2:])
+        case "ready":
+            return _finish_ready(cfg)
+        case _:
+            return 2
+
+
+def _finish_ready(cfg: config.Config) -> int:
+    """Wait for the services the update started."""
+    if "strata" in sys.argv[2:]:
+        state = update.wait_for(lambda: strata_status(cfg))
+        if state is None or state == "failed":
+            print(f"jarvis: model server is {state or 'unreachable'}", file=sys.stderr)
+            return 1
+    if "voice" in sys.argv[2:]:
+        reply = update.wait_for(lambda: control.send("status", timeout=1))
+        if not reply or not reply.get("ok"):
+            print("jarvis: voice service did not open its control socket", file=sys.stderr)
+            return 1
+    _write_migrated(cfg)
+    return 0
+
+
+def _finish_programs(cfg: config.Config, *, quiet: bool, hurry: bool = False) -> int:
+    """See that the Rust programs of this checkout are there."""
+    audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
+    found = update.finish_host_programs(
+        Path.cwd(), launch_for_update, audit, quiet=quiet, hurry=hurry
+    )
+    return int(not found)
+
+
+def _finish_health(cfg: config.Config) -> int:
+    """Load what the services load, write their files and run the essential checks."""
     # A stopped service would load its code only on its next start.
     for name in (
         "cli.entry",
@@ -1004,7 +1021,11 @@ def finish_update() -> int:
         import_module(f"jarvis_host.{name}")
     _write_service_files(cfg)
     checks, _notes = essential_checks(cfg)
-    return int(bool(print_checks([check for check in checks if not check[0]])))
+    if print_checks([check for check in checks if not check[0]]):
+        return 1
+    # An update has them ready by now, but not one that a Jarvis from before ADR 0077 makes. It goes
+    # back when this check fails, so the programs are switched only once nothing else can fail it.
+    return _finish_programs(cfg, quiet=True, hurry=True)
 
 
 def _wake_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:

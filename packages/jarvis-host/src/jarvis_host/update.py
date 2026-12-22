@@ -16,7 +16,15 @@ from typing import TYPE_CHECKING, Protocol
 from jarvis import config, paths
 from jarvis.audit import AuditLog, last_event
 from jarvis.files import write_atomic, write_atomic_bytes
-from jarvis_host import hostprogram, installed, modes, ramguard, services, strataupdate
+from jarvis_host import (
+    hostprogram,
+    installed,
+    modes,
+    programbuilds,
+    ramguard,
+    services,
+    strataupdate,
+)
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -34,7 +42,8 @@ SYNC_S = 900
 SYSTEMCTL_S = 120
 HEALTH_S = 60
 WAIT_S = 30
-BUILD_S = 1800
+PROGRAMS_S = 3600  # to download the Rust programs, and to build them if that fails
+HURRY_S = 40  # of the `HEALTH_S` that an older Jarvis gives this one
 
 _TIMER_TEXT = """\
 [Unit]
@@ -131,6 +140,7 @@ def _run(args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
     env.update(
         GIT_TERMINAL_PROMPT="0",
         GIT_NO_REPLACE_OBJECTS="1",
+        GH_TELEMETRY="false",
         UV_PROJECT_ENVIRONMENT=str(cwd / ".venv"),
     )
     try:
@@ -369,7 +379,7 @@ class SavedFile:
                 write_atomic_bytes(self.path, self.contents)
 
 
-_ERROR = (UpdateError, config.ConfigError, OSError)
+_ERROR = (UpdateError, programbuilds.BuildError, config.ConfigError, OSError)
 
 
 def no_room_for_the_model() -> bool:
@@ -400,11 +410,18 @@ class Apply:
     """Keep enough state to restore the prior checkout, files and services on failure."""
 
     def __init__(
-        self, checkout: Checkout, before: str, target: str, *, remote: bool = False
+        self,
+        checkout: Checkout,
+        before: str,
+        target: str,
+        *,
+        remote: bool = False,
+        programs: str | None = None,
     ) -> None:
-        """Capture the current revision, generated files and running services.
+        """Capture the current revision, generated files, Rust programs and running services.
 
         `remote` is a client of a model server on another machine: it waits for none here.
+        `programs` is the digest of the build that `target` runs, which is ready to be used.
         """
         super().__init__()
         self.remote = remote
@@ -421,6 +438,9 @@ class Apply:
         self.voice_unit = SavedFile.read(unit_dir / services.JARVIS_UNIT)
         self.speech_unit = SavedFile.read(unit_dir / services.SPEECH_UNIT)
         self.started_voice = False
+        self.programs = programs
+        changes = programs is not None and programs != programbuilds.in_use(self.root)
+        self.programs_before = programbuilds.save(self.root) if changes else ""
 
     def apply(self) -> None:
         """Install and validate the forward update, preserving which services were running."""
@@ -432,6 +452,8 @@ class Apply:
             "Git could not fast-forward the checkout",
             GIT_S,
         )
+        if self.programs is not None:
+            programbuilds.use(self.root, self.programs, self.programs_before)
         _sync(self.root, self.uv)
         _worker(self.root, "health")
         reload_strata = self.strata and self._strata_stale() and not no_room_for_the_model()
@@ -521,10 +543,7 @@ class Apply:
                 "Git could not restore the previous commit",
                 GIT_S,
             )
-            try:
-                _sync(self.root, self.uv)
-            except _ERROR as exc:
-                failed = exc if isinstance(exc, UpdateError) else UpdateError(str(exc))
+            failed = self._restore_builds()
         try:
             self._restore_services()
         except _ERROR as exc:
@@ -534,6 +553,23 @@ class Apply:
             raise UpdateError(msg) from exc
         if failed is not None:
             raise failed
+
+    def _restore_builds(self) -> UpdateError | None:
+        """Bring back the Rust programs and the environment of before; return what failed.
+
+        The new programs stay on this PC, for the next try.
+        """
+        failed: list[str] = []
+        try:
+            if self.programs is not None and self.programs_before:
+                programbuilds.use(self.root, self.programs_before, self.programs)
+        except _ERROR as exc:
+            failed.append(str(exc))
+        try:
+            _sync(self.root, self.uv)
+        except _ERROR as exc:
+            failed.append(str(exc))
+        return UpdateError("; ".join(failed)) if failed else None
 
     def _unmoved(self) -> bool:
         """Whether HEAD is still where it was and no generated file has been rewritten."""
@@ -568,8 +604,14 @@ class Apply:
         self._ensure_ready()
 
 
-def _apply(
-    checkout: Checkout, before: str, target: str, audit: AuditLog, *, remote: bool = False
+def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the audit log
+    checkout: Checkout,
+    before: str,
+    target: str,
+    audit: AuditLog,
+    *,
+    remote: bool = False,
+    programs: str | None = None,
 ) -> int:
     with modes.locked(), modes.nobody_answering() as free, modes.voice_idle() as idle:
         if not free or not idle:
@@ -578,7 +620,7 @@ def _apply(
         if Checkout.installed(checkout.branch) != checkout or checkout.clean_head() != before:
             msg = "the checkout changed while fetching; run the update check again"
             raise UpdateError(msg)
-        action = Apply(checkout, before, target, remote=remote)
+        action = Apply(checkout, before, target, remote=remote, programs=programs)
         try:
             action.apply()
         except (*_ERROR, KeyboardInterrupt) as exc:
@@ -606,71 +648,90 @@ def _apply(
     return 0
 
 
-def _programs_step(root: Path, audit: AuditLog, *, quiet: bool) -> None:
-    """Have the updated Jarvis build its Rust programs (`build_host_programs`).
+def _programs_step(root: Path, audit: AuditLog, *, quiet: bool) -> int:
+    """Have the updated Jarvis see that its Rust programs are there (`finish_host_programs`).
 
-    Only its own code knows what they are built from now. The services run again by this time, and
-    Python does the programs' work until they are built, so nothing here fails an update.
+    Return 1 when they are not. The services run by this time, and nothing is undone: only its own
+    code knows for sure what it needs, and the next `--apply` tries again.
     """
     python = str(root / ".venv" / "bin" / "python")
     phase = ("programs", *(("--quiet",) if quiet else ()))
     try:
         done = _run(
-            (python, "-c", _WORKER, *phase), cwd=root, timeout=BUILD_S + HEALTH_S, show=True
+            (python, "-c", _WORKER, *phase), cwd=root, timeout=PROGRAMS_S + HEALTH_S, show=True
         )
-        why = "the updated Jarvis could not check them" if done.returncode else ""
     except (*_ERROR, KeyboardInterrupt) as exc:
-        why = str(exc) or "interrupted"
-    if why:
-        _not_built(why, audit)
+        _no_programs(str(exc) or "interrupted", audit)
+        return 1
+    return int(bool(done.returncode))  # it has said why
 
 
-def _not_built(why: str, audit: AuditLog) -> None:
+def _no_programs(why: str, audit: AuditLog) -> None:
     print(
-        f"jarvis: the Rust programs are not built ({why}). Python does their work.",
+        f"jarvis: the Rust programs are not the ones this version needs: {why}.\n"
+        "jarvis: jarvisctl update --apply tries again",
         file=sys.stderr,
     )
-    audit.record("host-programs", result="not built", error=why[:200])
+    audit.record("host-programs", result="missing", error=why[:200])
 
 
-def build_host_programs(root: Path, launch: Launch, audit: AuditLog, *, quiet: bool) -> None:
-    """Build the Rust programs of `root` that are not built from the sources it has now.
+def _ways(audit: AuditLog, *, quiet: bool, hurry: bool = False) -> programbuilds.Ways:
+    """Return how the Rust programs may be had, and who hears of it."""
 
-    Without Cargo, or when the build fails, it says that Python goes on doing their work.
-    """
-    if not (root / "host-rs" / "Cargo.toml").is_file() or not hostprogram.outdated(root):
-        return
-    cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
-    if not os.access(cargo, os.X_OK):
+    def run(args: tuple[str, ...], *, cwd: Path, timeout: float) -> Finished:
+        try:
+            return _run(args, cwd=cwd, timeout=timeout)
+        except UpdateError as exc:  # it ran too long
+            raise programbuilds.BuildError(str(exc)) from exc
+
+    def say(what: str) -> None:
         if not quiet:
-            print(
-                "jarvis: the Rust programs are not built: there is no cargo. "
-                "Python does their work."
-            )
-        return
-    print("jarvis: building the Rust programs with cargo, which can take some minutes", flush=True)
-    folder = root / "host-rs"
-    build = ("build", "--release", "--locked", "--manifest-path", str(folder / "Cargo.toml"))
+            print(f"jarvis: {what}", flush=True)
+
+    def warn(what: str) -> None:
+        print(f"jarvis: {what}", file=sys.stderr)
+        audit.record("host-programs", result="refused", error=what[:200])
+
+    if hurry:
+        return programbuilds.Ways(run, say, warn, published_s=HURRY_S, compiles=False)
+    return programbuilds.Ways(run, say, warn)
+
+
+def finish_host_programs(
+    root: Path, launch: Launch, audit: AuditLog, *, quiet: bool = False, hurry: bool = False
+) -> bool:
+    """Get the Rust programs of `root` when they are not built from the sources it has now.
+
+    An update has them ready before it moves the checkout. This is for a new installation, for one
+    that was pulled by hand, and for an update made by a Jarvis from before that. Such a Jarvis
+    waits a minute for this one's `health` check: with `hurry` nothing is built, and where Cargo is
+    they are left to the `programs` phase. Return whether the programs are there, or will be.
+    """
     token = _LAUNCH.set(launch)
+    ways = _ways(audit, quiet=quiet, hurry=hurry)
     try:
-        # The target folder is named because the settings of Cargo can move it.
-        _checked(
-            root,
-            ("nice", "-n", "19", cargo, *build, "--target-dir", str(folder / "target")),
-            "cargo build failed",
-            BUILD_S,
-        )
-        left = hostprogram.outdated(root)
-        why = f"cargo built no current {' and '.join(left)}" if left else ""
-    except _ERROR as exc:
-        why = str(exc)
+        if not hostprogram.outdated(root) or (hurry and programbuilds.cargo() is not None):
+            return True
+        why = _bring_programs(root, ways)
+    except (*_ERROR, KeyboardInterrupt) as exc:
+        why = str(exc) or "interrupted"
     finally:
         _LAUNCH.reset(token)
     if why:
-        _not_built(why, audit)
-        return
-    print("jarvis: built the Rust programs. Jarvis Web takes its own when it starts again.")
-    audit.record("host-programs", result="built")
+        _no_programs(why, audit)
+        return False
+    ways.say("the Rust programs are ready. Jarvis Web takes its own when it starts again")
+    audit.record("host-programs", result="ready")
+    return True
+
+
+def _bring_programs(root: Path, ways: programbuilds.Ways) -> str:
+    """Get and use the programs of the commit `root` has; return what is still wrong with them."""
+    digest = programbuilds.obtain(root, "HEAD", ways)
+    if digest is not None:
+        programbuilds.use(root, digest, programbuilds.save(root))
+    left = " and ".join(hostprogram.outdated(root))
+    return left and f"{left} did not come from the sources of this checkout"
 
 
 def _strata_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> None:
@@ -907,8 +968,8 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
         before_apply(cfg, audit)  # before Jarvis's own update, whose restart then reads its result
     _strata_step(cfg, audit, args)
     code = _jarvis_step(cfg, audit, args)
-    if args.apply and not code:  # also with nothing to pull: after a pull by hand or a failed build
-        _programs_step(_root(), audit, quiet=args.quiet)
+    if args.apply and not code:  # also with nothing to pull: after a pull by hand
+        code = _programs_step(_root(), audit, quiet=args.quiet)
     return code
 
 
@@ -930,9 +991,25 @@ def _jarvis_step(cfg: config.Config, audit: AuditLog, args: Namespace) -> int:
         print(_read_git(checkout.root, "log", "--oneline", f"{before}..{target}"))
         print(_read_git(checkout.root, "diff", "--stat", before, target))
     if args.apply:
-        return _apply(checkout, before, target, audit, remote=cfg.strata.mode == "remote")
+        remote = cfg.strata.mode == "remote"
+        programs = _ready_programs(checkout.root, target, audit, quiet=args.quiet)
+        return _apply(checkout, before, target, audit, remote=remote, programs=programs)
     audit.record("update", result="available", before=before, target=target)
     return 0
+
+
+def _ready_programs(root: Path, target: str, audit: AuditLog, *, quiet: bool) -> str | None:
+    """Have the Rust programs of `target` ready while the services still run.
+
+    Raises:
+        UpdateError: they cannot be had, so the update is refused before it touches the checkout.
+    """
+    try:
+        return programbuilds.obtain(root, target, _ways(audit, quiet=quiet))
+    except programbuilds.BuildError as exc:
+        audit.record("host-programs", result="missing", target=target, error=str(exc)[:200])
+        msg = f"Jarvis was not updated: {exc}"
+        raise UpdateError(msg) from exc
 
 
 def _available(cfg: config.Config) -> str:
