@@ -16,9 +16,15 @@ from jarvis import contract
 from jarvis.jsonutil import obj, objs
 
 HYPR_TIMEOUT_S: Final[float] = contract.DESKTOP["limits"]["answer_s"]
+# For a start: what became of one that is not waited for is not known, and it takes longer.
+START_S: Final[float] = contract.DESKTOP["limits"]["start_s"]
 # A window's stable id, as `grim -T` takes it.
 STABLE_ID: Final = re.compile(contract.DESKTOP["stable_id"])
 MAX_HYPR_BYTES: Final[int] = contract.DESKTOP["limits"]["answer_bytes"]
+
+
+class NoAnswerError(OSError):
+    """Hyprland was asked, and did not answer. It may have done what it was told."""
 
 
 def socket_path() -> Path | None:
@@ -33,23 +39,31 @@ def socket_path() -> Path | None:
 def ask(path: Path, request: bytes, timeout_s: float = HYPR_TIMEOUT_S) -> bytes:
     """Return Hyprland's whole answer to one socket request.
 
-    A socket that cannot be reached or does not answer in time raises `OSError`.
+    A socket that cannot be reached raises `OSError`, and an answer longer than `MAX_HYPR_BYTES`
+    raises `ValueError`.
 
     Raises:
-        ValueError: the answer is longer than `MAX_HYPR_BYTES`.
+        NoAnswerError: the request was sent, and no whole answer came in time.
     """
-    chunks: list[bytes] = []
-    size = 0
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(timeout_s)
         conn.connect(str(path))
         conn.sendall(request)
-        while chunk := conn.recv(65536):
-            size += len(chunk)
-            if size > MAX_HYPR_BYTES:
-                msg = "Hyprland's answer is too long to read"
-                raise ValueError(msg)
-            chunks.append(chunk)
+        try:
+            return _answer(conn)
+        except OSError as exc:
+            raise NoAnswerError from exc
+
+
+def _answer(conn: socket.socket) -> bytes:
+    chunks: list[bytes] = []
+    size = 0
+    while chunk := conn.recv(65536):
+        size += len(chunk)
+        if size > MAX_HYPR_BYTES:
+            msg = "Hyprland's answer is too long to read"
+            raise ValueError(msg)
+        chunks.append(chunk)
     return b"".join(chunks)
 
 
@@ -117,3 +131,25 @@ def run_lua(lua: str, timeout_s: float = HYPR_TIMEOUT_S) -> bool:
     except OSError, ValueError:
         return False
     return answer.strip() == b"ok"
+
+
+def start(command: str) -> bool:
+    """Have Hyprland start a command line; True when it took it, False when nothing was started.
+
+    Raises:
+        NoAnswerError: it was told to, and did not say whether it did.
+    """
+    path = socket_path()
+    if path is None:
+        return False
+    try:
+        answer = ask(path, f"eval hl.exec_cmd({lua_string(command)})".encode(), START_S).strip()
+    except NoAnswerError:
+        raise
+    except ValueError as exc:
+        raise NoAnswerError from exc
+    except OSError:
+        return False
+    if not answer:
+        raise NoAnswerError
+    return answer == b"ok"

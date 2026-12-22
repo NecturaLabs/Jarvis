@@ -33,6 +33,7 @@ from jarvis.operations import (
     OperationNudgeError,
     OperationRefusedError,
     Result,
+    UncertainOutcomeError,
     current_request,
 )
 from jarvis.policy import Origin
@@ -109,6 +110,10 @@ class Compositor(Protocol):
         """Run one Lua statement; True when the compositor took it."""
         ...
 
+    def start(self, command: str) -> bool:
+        """Start a command line; True when it was taken. Raise `NoAnswerError` if unknown."""
+        ...
+
 
 class HyprlandCompositor:
     """Hyprland, through its socket (`pc/hyprland.py`)."""
@@ -166,6 +171,24 @@ class HyprlandCompositor:
     def run(lua: str) -> bool:
         """Run `lua` through `hyprctl eval`'s socket request."""
         return hyprland.run_lua(lua)
+
+    @staticmethod
+    def start(command: str) -> bool:
+        """Start `command`, and wait longer for the answer than for a list."""
+        return hyprland.start(command)
+
+
+def _start(compositor: Compositor, command: str, what: str) -> bool:
+    """Have `command` started; True when the desktop took it, False when nothing was opened.
+
+    Raises:
+        UncertainOutcomeError: it was told to, and did not answer, so nobody tries again.
+    """
+    try:
+        return compositor.start(command)
+    except hyprland.NoAnswerError as exc:
+        msg = f"the desktop did not answer, so {what} may have been opened"
+        raise UncertainOutcomeError(msg) from exc
 
 
 def _game_on(windows: list[Placed], workspace: str) -> Placed | None:
@@ -412,9 +435,9 @@ class AppOps:
                 name, place, already, origin, foreign=request.foreign, named="where" in args
             )
         self._spare_games(windows, workspace, name)
-        launch = hyprland.lua_string(f"[workspace {workspace} silent] {shlex.join(app.command)}")
+        launch = f"[workspace {workspace} silent] {shlex.join(app.command)}"
         since = self._spawns.moment()  # a program running before this is not the call's
-        if not self._compositor.run(f"hl.exec_cmd({launch})"):
+        if not _start(self._compositor, launch, "the program"):
             msg = f"the desktop did not take the command, so {name} was not opened."
             raise OperationError(msg, origin=origin, note=wording.TELL_OWNER)
         # None of its windows was open, so each one that shows is the new program.
@@ -630,8 +653,7 @@ class PageOps:
         for shown in sorted(showing):
             outcome = "the page was not opened, as it could open there"
             _spare_fullscreen(windows, shown, outcome, in_sight=True)
-        launch = hyprland.lua_string(shlex.join([*PAGE_LAUNCHER, url]))
-        if not self._compositor.run(f"hl.exec_cmd({launch})"):
+        if not _start(self._compositor, shlex.join([*PAGE_LAUNCHER, url]), "the page"):
             msg = "the desktop did not take the command, so the page was not opened."
             raise OperationError(msg, note=wording.TELL_OWNER)
         text = "The page was handed to your browser."

@@ -30,7 +30,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `pc/hyprland.py`
 
-**Owns.** Hyprland's own socket (`$XDG_RUNTIME_DIR/hypr/<signature>/.socket.sock`): `clients` (the windows, `j/clients`), `monitors` (`j/monitors`), `run_lua` (`hyprctl eval`) and `lua_string`, each answer read whole up to `MAX_HYPR_BYTES` within `HYPR_TIMEOUT_S`.
+**Owns.** Hyprland's own socket (`$XDG_RUNTIME_DIR/hypr/<signature>/.socket.sock`): `clients` (the windows, `j/clients`), `monitors` (`j/monitors`), `run_lua` (`hyprctl eval`), `start` (`hl.exec_cmd`) and `lua_string`, each answer read whole up to `MAX_HYPR_BYTES` within `HYPR_TIMEOUT_S`, or `START_S` for a start. A start that was sent and not answered raises `NoAnswerError`: it may have been done.
 
 **Must not.** Start a program itself, or wait on Hyprland without a timeout.
 

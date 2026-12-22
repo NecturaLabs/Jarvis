@@ -85,6 +85,9 @@ class FakeHyprland:
             ]
         return True
 
+    def start(self, command: str) -> bool:
+        return self.run(f"hl.exec_cmd({hyprland.lua_string(command)})")
+
 
 @dataclass
 class Clock:
