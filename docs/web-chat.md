@@ -38,7 +38,8 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
-renames and deletes them. It lists, reads, changes and downloads the files of a workspace. Every other request
+renames and deletes them. It lists, reads, changes and downloads the files of a workspace,
+and keeps saved artifacts and who may see them. Every other request
 goes to the Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the
 program, or you build it in the checkout:
 

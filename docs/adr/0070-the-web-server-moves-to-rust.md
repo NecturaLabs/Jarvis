@@ -64,8 +64,15 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     account's computers still download through that server.
   - A download is read while it is sent. One that cannot end, because the file changed meanwhile, is cut
     short so that the browser does not take it for whole.
-  - A body larger than any other (64,000 bytes) is read only for someone who is signed in.
+  - Before a folder is sent as a zip, its files are listed, which stops at 16 MiB of names. Four folders are
+    listed at once at most, and one of an account.
+  - A body larger than any other (64,000 bytes) is read only for an account that may use the site now.
   - Pictures for a message stay with the Python server until messages move.
+- The program keeps who may see an account's saved artifacts, in the `artifacts.sqlite3` that the Python server
+  makes, with that server's rules. A new file starts private even where a shared one had its name. An edited one
+  is private again. What is shared is the exact content that was approved, by its SHA-256. The names and
+  kinds of artifacts are one module of `cli-rs/contracts`, which the terminal client uses too. The pages that visitors
+  see stay with the Python server until the next step.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client

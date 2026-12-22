@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from itertools import starmap
 from typing import TYPE_CHECKING, Literal, get_args
 
+from jarvis import contract
 from jarvis.artifacts import validate_artifact_path
 from jarvis_host.webchat.auth import DISCORD, EMAIL, MAX_EMAIL, TOKEN
 
@@ -31,7 +32,9 @@ ViewerProvider = Literal["google", "discord"]
 VIEWER_COOKIE = "jarvis-viewer"
 VIEWER_AGE = 7 * 86_400
 ARTIFACT_ID = re.compile(r"[A-Za-z0-9_-]{16,48}")
-MAX_WHITELIST = 100
+TEXTS = contract.TEXTS["artifacts"]
+MAX_WHITELIST: int = contract.LIMITS["artifact"]["people"]
+MAX_TITLE: int = contract.LIMITS["artifact"]["title_characters"]
 
 _SCHEMA = (
     (
@@ -84,16 +87,13 @@ def normalize_target(provider: str, raw: str) -> tuple[ViewerProvider, str]:
     if provider == "google":
         lowered = cleaned.lower()
         if len(lowered) > MAX_EMAIL or not EMAIL.fullmatch(lowered):
-            msg = "Use a valid Google email address."
-            raise ValueError(msg)
+            raise ValueError(TEXTS["google"])
         return "google", lowered
     if provider == "discord":
         if not DISCORD.fullmatch(cleaned):
-            msg = "Use a numeric Discord user ID."
-            raise ValueError(msg)
+            raise ValueError(TEXTS["discord"])
         return "discord", cleaned
-    msg = "Use google or discord as the share provider."
-    raise ValueError(msg)
+    raise ValueError(TEXTS["provider"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +208,11 @@ class ArtifactStore:
     file: Path
     clock: Callable[[], float] = time.time
 
+    def prepare(self) -> None:
+        """Make the file and its tables when they are missing."""
+        with self._open():
+            pass
+
     @contextmanager
     def _open(self) -> Generator[sqlite3.Connection]:
         self.file.parent.mkdir(parents=True, exist_ok=True)
@@ -268,7 +273,7 @@ class ArtifactStore:
             if found is not None:
                 return self._hydrate(db, found)
             artifact_id = secrets.token_urlsafe(18)
-            clean_title = title.strip()[:120]
+            clean_title = title.strip()[:MAX_TITLE]
             db.execute(
                 "INSERT INTO artifact_share "
                 "(id, profile, path, title, mode, created_at, updated_at) "
@@ -326,13 +331,11 @@ class ArtifactStore:
         validate_artifact_path(path)
         title = publication.title
         if mode not in SHARE_MODES:
-            msg = "Choose private, public, or whitelist."
-            raise ValueError(msg)
+            raise ValueError(TEXTS["mode"])
         cleaned_list: list[tuple[ViewerProvider, str]] | None = None
         if whitelist is not None:
             if len(whitelist) > MAX_WHITELIST:
-                msg = f"At most {MAX_WHITELIST} people may be listed per artifact."
-                raise ValueError(msg)
+                raise ValueError(TEXTS["many"].format(most=MAX_WHITELIST))
             cleaned_list = list(dict.fromkeys(starmap(normalize_target, whitelist)))
         now = self.clock()
         with self._open() as db:
@@ -342,7 +345,7 @@ class ArtifactStore:
             ).fetchone()
             if found is None:
                 artifact_id = secrets.token_urlsafe(18)
-                new_title = (title or "").strip()[:120]
+                new_title = (title or "").strip()[:MAX_TITLE]
                 db.execute(
                     "INSERT INTO artifact_share "
                     "(id, profile, path, title, mode, created_at, updated_at) "
@@ -351,7 +354,7 @@ class ArtifactStore:
                 )
             else:
                 artifact_id = str(found[0])
-                new_title = str(found[1]) if title is None else title.strip()[:120]
+                new_title = str(found[1]) if title is None else title.strip()[:MAX_TITLE]
                 db.execute(
                     "UPDATE artifact_share SET mode = ?, title = ?, updated_at = ? WHERE id = ?",
                     (mode, new_title, now, artifact_id),

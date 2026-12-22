@@ -8,6 +8,7 @@
 //! assert_eq!(LIMIT, 10_000);
 //! ```
 
+pub mod artifacts;
 pub mod words;
 
 /// The thinking efforts, least first, with their labels.

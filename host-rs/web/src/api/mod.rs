@@ -3,6 +3,7 @@
 //! A request is checked in the order the Python server checks it. Until something is changed, a
 //! request that cannot be answered here is handed on, and the Python server answers it instead.
 
+mod artifacts;
 mod chats;
 mod files;
 mod oauth;
@@ -34,6 +35,7 @@ use crate::{
     store::{
         Db,
         access::{Access, Identity},
+        artifacts::Artifacts,
         chats::Files,
         consent::Consent,
         devices::Devices,
@@ -257,6 +259,12 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/files/save") => Member(Api::save_file),
         (true, "/api/files/rename") => Member(Api::rename_file),
         (true, "/api/files/delete") => Member(Api::delete_file),
+        (false, "/api/artifacts") => Member(Api::artifacts),
+        (false, "/api/artifact") => Member(Api::artifact),
+        (true, "/api/artifacts/create") => Member(Api::create_artifact),
+        (true, "/api/artifacts/save") => Member(Api::save_artifact),
+        (true, "/api/artifacts/delete") => Member(Api::delete_artifact),
+        (true, "/api/artifacts/share") => Member(Api::share_artifact),
         (false, "/api/reply-image") => Member(Api::reply_image),
         (true, "/api/chats/rename") => Member(Api::rename_chat),
         (true, "/api/chats/effort") => Member(Api::chat_effort),
@@ -294,7 +302,7 @@ pub fn is_for_computers(path: &str) -> bool {
 /// The most bytes a request for `path` may send, or `None` when this program does not answer it.
 pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     route(is_post, path).map(|_| match path {
-        "/api/files/save" => LARGEST_EDIT,
+        "/api/files/save" | "/api/artifacts/create" | "/api/artifacts/save" => LARGEST_EDIT,
         "/api/files/create" => LARGEST_FILE,
         _ if is_for_computers(path) => LARGEST_DEVICE_BODY,
         _ => LARGEST_BODY,
@@ -318,6 +326,7 @@ pub struct Api {
     usage: Usage,
     settings: Choices,
     chats: Files,
+    artifacts: Artifacts,
     shown: Shown,
     /// Is there while the site serves its owners alone.
     maintenance: PathBuf,
@@ -359,6 +368,7 @@ impl Api {
             },
             settings: accounts.settings,
             chats: Files::new(accounts.profiles),
+            artifacts: Artifacts(db(accounts.artifacts, 10)),
             shown: Shown::new(accounts.shown)?,
             maintenance: accounts.maintenance,
             exchange: Exchange::new(

@@ -28,8 +28,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` can also download and watch videos, in the same sandbox as before. It is off by default: set
   `media = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
-  status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
-  and the owner's pages. The Python server answers the rest, and everything without the program or with
+  status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files,
+  saved artifacts and the owner's pages. The Python server answers the rest, and everything without the program or with
   `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`

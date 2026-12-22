@@ -35,6 +35,7 @@
     "delete_stale": "This file changed. Read it again before deleting.",
     "delete_invalid": "Use a valid workspace path to delete.",
     "delete_failed": "This path could not be deleted.",
+    "revision_missing": "Provide a file revision.",
     "rename": "Choose a file and enter its new name.",
     "rename_stale": "This file changed. Refresh its preview before renaming.",
     "rename_exists": "An entry with that name already exists.",
@@ -45,6 +46,24 @@
     "download_format": "Unsupported download format.",
     "download_busy": "Another large download is running. Try again after it.",
     "download_elsewhere": "Start this download from Jarvis."
+  },
+  "artifacts": {
+    "none": "This artifact could not be found.",
+    "create": "Provide title, category, kind, and content.",
+    "save": "Choose an artifact to save.",
+    "delete": "Choose an artifact to delete.",
+    "path": "Choose a valid artifact path.",
+    "path_shape": "Use an artifact path under artifacts/<category>/<filename>.",
+    "changed": "The artifact changed. Reopen it and review the saved version.",
+    "gone": "Artifact unavailable.",
+    "share": "Choose an artifact and mode.",
+    "mode": "Choose private, public, or whitelist.",
+    "list": "Provide a list of accounts.",
+    "entry": "Each entry needs a provider and target.",
+    "many": "At most {most} people may be listed per artifact.",
+    "google": "Use a valid Google email address.",
+    "discord": "Use a numeric Discord user ID.",
+    "provider": "Use google or discord as the share provider."
   },
   "run": {
     "none": "No run is going on in this chat."

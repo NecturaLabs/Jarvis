@@ -14,6 +14,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 from urllib.parse import parse_qs
 
+from jarvis import contract
 from jarvis.artifacts import (
     ARTIFACTS_DIR,
     CATEGORIES,
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.server import Site
     from jarvis_host.webchat.usage import UsageStore
 
+TEXTS = contract.TEXTS["artifacts"]
 OWNER_READS: Final = frozenset({"/api/artifacts", "/api/artifact"})
 OWNER_WRITES: Final = frozenset(
     {
@@ -141,7 +143,7 @@ def read_artifact(
     try:
         validate_artifact_path(rel)
     except ValueError:
-        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "This artifact could not be found.")
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["none"])
     answer = workspace_api.files(
         chat,
         profile,
@@ -173,18 +175,14 @@ def create_artifact(
     language = body.get("language", "")
     overwrite = body.get("overwrite", False)
     if not isinstance(title, str) or not title.strip() or not isinstance(content, str):
-        return workspace_api.Answer.error(
-            HTTPStatus.BAD_REQUEST, "Provide title, category, kind, and content."
-        )
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create"])
     if (
         category not in CATEGORIES
         or kind not in KINDS
         or not isinstance(language, str)
         or not isinstance(overwrite, bool)
     ):
-        return workspace_api.Answer.error(
-            HTTPStatus.BAD_REQUEST, "Provide title, category, kind, and content."
-        )
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["create"])
     rel = f"{ARTIFACTS_DIR}/{category}/{slugify(title)}{artifact_extension(str(kind), language)}"
     answer = workspace_api.create(
         chat,
@@ -217,11 +215,11 @@ def save_artifact(
     """Save owner edits to an existing artifact under `artifacts/`."""
     rel = body.get("path")
     if not isinstance(rel, str):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose an artifact to save.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["save"])
     try:
         validate_artifact_path(rel)
     except ValueError:
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose a valid artifact path.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["path"])
     answer = workspace_api.save(
         chat, profile, body, edit_limit=MAX_ARTIFACT_BYTES, meter=workspace_api.Meter(usage)
     )
@@ -240,11 +238,11 @@ def delete_artifact(
     """Delete one owned artifact file and its sharing metadata."""
     rel = body.get("path")
     if not isinstance(rel, str):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose an artifact to delete.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["delete"])
     try:
         validate_artifact_path(rel)
     except ValueError:
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose a valid artifact path.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["path"])
     answer = workspace_api.delete(chat, profile, {**body, "path": rel, "recursive": False})
     if answer.status == HTTPStatus.OK:
         store.remove(profile, rel)
@@ -260,11 +258,9 @@ def _publication(
     try:
         _, content = download_file(mount, rel, max_bytes=MAX_ARTIFACT_BYTES, revision=revision)
     except WorkspaceStaleError:
-        return workspace_api.Answer.error(
-            HTTPStatus.CONFLICT, "The artifact changed. Reopen it and review the saved version."
-        )
+        return workspace_api.Answer.error(HTTPStatus.CONFLICT, TEXTS["changed"])
     except WorkspaceTooLargeError, OSError:
-        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "Artifact unavailable.")
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["gone"])
     return Publication(title, hashlib.sha256(content).hexdigest())
 
 
@@ -272,18 +268,14 @@ def _parse_targets(raw_list: object) -> list[tuple[str, str]] | workspace_api.An
     parsed_list: list[tuple[str, str]] | None = None
     if raw_list is not None:
         if not isinstance(raw_list, list):
-            return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Provide a list of accounts.")
+            return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["list"])
         parsed_list = []
         for item in raw_list:
             if not isinstance(item, dict):
-                return workspace_api.Answer.error(
-                    HTTPStatus.BAD_REQUEST, "Each entry needs a provider and target."
-                )
+                return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["entry"])
             prov, target = item.get("provider"), item.get("target")
             if not isinstance(prov, str) or not isinstance(target, str):
-                return workspace_api.Answer.error(
-                    HTTPStatus.BAD_REQUEST, "Each entry needs a provider and target."
-                )
+                return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["entry"])
             try:
                 parsed_list.append(normalize_target(prov, target))
             except ValueError as exc:
@@ -301,13 +293,15 @@ def update_share(
     raw_list = body.get("whitelist")
     revision = body.get("revision")
     if revision is not None and not isinstance(revision, str):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Provide a file revision.")
+        return workspace_api.Answer.error(
+            HTTPStatus.BAD_REQUEST, workspace_api.TEXTS["revision_missing"]
+        )
     if (
         not isinstance(rel, str)
         or not isinstance(mode, str)
         or (title is not None and not isinstance(title, str))
     ):
-        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, "Choose an artifact and mode.")
+        return workspace_api.Answer.error(HTTPStatus.BAD_REQUEST, TEXTS["share"])
     parsed_list = _parse_targets(raw_list)
     if isinstance(parsed_list, workspace_api.Answer):
         return parsed_list
@@ -391,7 +385,7 @@ def view_shared_page(
         return ViewReply(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Artifact not found.")
     text, err = _read_shared_content(ctx, share)
     if err is not None:
-        msg = str((err.body or {}).get("error", "Artifact unavailable.")).encode("utf-8")
+        msg = str((err.body or {}).get("error", TEXTS["gone"])).encode("utf-8")
         return ViewReply(err.status, "text/plain; charset=utf-8", msg, extra=err.extra)
     page = render_artifact_page(
         share,
