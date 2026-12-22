@@ -444,6 +444,37 @@ impl Link {
     }
 }
 
+#[cfg(test)]
+impl Link {
+    /// Both ends of a link, as the Python server's end can be told by a test.
+    pub fn pair() -> (Self, Self) {
+        let kinds = (
+            rustix::net::AddressFamily::UNIX,
+            rustix::net::SocketType::SEQPACKET,
+        );
+        let flags = rustix::net::SocketFlags::NONBLOCK;
+        let (ours, theirs) = rustix::net::socketpair(kinds.0, kinds.1, flags, None).unwrap();
+        let end = |socket: OwnedFd| Self {
+            socket: UnixStream::from_std(socket.into()).unwrap(),
+            numbers: AtomicU64::new(1),
+            open: Mutex::default(),
+            status: Mutex::default(),
+        };
+        (end(ours), end(theirs))
+    }
+
+    /// The next question that comes with a socket.
+    pub async fn asked(&self) -> (Value, UnixStream) {
+        let (said, mut sockets) = self.receive().await.unwrap();
+        let socket = StdUnixStream::from(sockets.remove(0));
+        socket.set_nonblocking(true).unwrap();
+        (
+            serde_json::from_slice(&said).unwrap(),
+            UnixStream::from_std(socket).unwrap(),
+        )
+    }
+}
+
 fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
     kept.lock().unwrap_or_else(PoisonError::into_inner)
 }

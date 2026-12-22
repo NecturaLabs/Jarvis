@@ -69,3 +69,80 @@ impl Runs {
         Arc::clone(slots.entry(key).or_default())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tokio::{
+        io::{AsyncReadExt as _, AsyncWriteExt as _},
+        net::UnixStream,
+        sync::mpsc,
+    };
+
+    use super::*;
+
+    /// Follows the one request ID that every account of these tests has, and plays the Python server,
+    /// which names a run of `profile`. Says whether its events were asked for, too.
+    async fn follow(runs: &Runs, profile: &str) -> (Arc<Feed>, Option<UnixStream>) {
+        let (link, python) = Link::pair();
+        let answers = async {
+            let (asked, mut socket) = python.asked().await;
+            assert_eq!(asked["profile"], profile);
+            let run = format!(
+                "run {{\"chat\":\"c\",\"title\":\"{profile}\",\"started_at\":1,\"request\":\"r\",\"message\":\"\",\"file\":null}}\n"
+            );
+            socket.write_all(run.as_bytes()).await.unwrap();
+            if socket.read(&mut [0]).await.unwrap() == 0 {
+                return None;
+            }
+            socket.write_all(b"\n").await.unwrap();
+            Some(socket)
+        };
+        let (found, socket) = tokio::join!(runs.find(&link, profile, "c", None), answers);
+        match found.unwrap() {
+            Found::Runs(feed) => (feed, socket),
+            Found::Over(_) => panic!("it runs"),
+        }
+    }
+
+    async fn heard(feed: &Arc<Feed>) -> String {
+        let (out, mut taken) = mpsc::channel(8);
+        let page = feed.follow(0);
+        tokio::spawn(page.send(out, || std::future::ready(Some(true))));
+        let mut said = Vec::new();
+        while let Some(piece) = taken.recv().await {
+            said.extend_from_slice(&piece);
+        }
+        String::from_utf8(said).unwrap()
+    }
+
+    #[tokio::test]
+    async fn two_accounts_with_the_same_request_have_a_run_each() {
+        let runs = Runs::default();
+        let (one, first) = follow(&runs, "one").await;
+        let (two, second) = follow(&runs, "two").await;
+        assert!(!Arc::ptr_eq(&one, &two));
+        for (feed, socket, own) in [(one, first, "one"), (two, second, "two")] {
+            let event = format!("{{\"seq\": 1, \"of\": \"{own}\"}}\n\n");
+            let mut socket = socket.expect("each one's events are asked for");
+            socket.write_all(event.as_bytes()).await.unwrap();
+            let said = heard(&feed).await;
+            assert!(said.contains(&format!("\"title\": \"{own}\"")));
+            assert!(said.contains(&event[..event.len() - 1]));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_is_asked_for_again_once_its_feed_broke() {
+        let runs = Runs::default();
+        let (feed, socket) = follow(&runs, "one").await;
+        let (same, asked) = follow(&runs, "one").await;
+        assert!(Arc::ptr_eq(&feed, &same) && asked.is_none());
+        drop(socket); // a slow page may still have what came before
+        while feed.goes_on() {
+            tokio::task::yield_now().await;
+        }
+        let (again, asked) = follow(&runs, "one").await;
+        assert!(!Arc::ptr_eq(&feed, &again) && asked.is_some());
+        assert!(again.goes_on());
+    }
+}

@@ -166,6 +166,7 @@ class Run:
         self._memory = 0
         self._written = file.stat().st_size if file is not None and file.exists() else 0
         self._subscribers: list[Subscription] = []
+        self._relay: Subscription | None = None  # the one of the Rust program
         self._handle: BinaryIO | None = None
         self._cut = False
 
@@ -282,6 +283,19 @@ class Run:
             else:
                 self._subscribers.append(sub)
             return sub
+
+    def relay(self) -> Subscription:
+        """Follow this run for the Rust program, which does so once: a new one ends the one before.
+
+        The program may leave and come back at any moment, and a thread waits in each.
+        """
+        sub = self.subscribe(None)
+        with self._lock:
+            before, self._relay = self._relay, sub
+        if before is not None:
+            before.dropped = True
+            before.lines.put(None)
+        return sub
 
     def unsubscribe(self, sub: Subscription) -> None:
         """Stop sending a page events (its stream ended)."""

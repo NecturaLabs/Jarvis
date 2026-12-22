@@ -34,6 +34,9 @@ const PING: Duration = Duration::from_secs(5);
 const CHECK: Duration = Duration::from_secs(1);
 /// How much of a run's file is read at once.
 const BATCH: usize = 256 * 1024;
+/// How long the Python server may say nothing: it sends a ping when nothing happens.
+const SILENCE: Duration = Duration::from_secs(3 * PING.as_secs());
+const PINGED: &[u8] = b"{\"type\": \"ping\"}\n";
 /// How long the Python server may take to say what runs: it waits for a message on its way.
 const LONGEST: Duration = Duration::from_secs(30);
 
@@ -107,18 +110,20 @@ async fn next(lines: &mut BufReader<UnixStream>) -> std::io::Result<Option<Bytes
 }
 
 /// Takes each event as it is made, until the run is over or no page follows it any more. An empty
-/// line says that it is over. An end without one is a broken link, which the pages hear as that.
+/// line says that it is over. An end without one is a broken link, which the pages hear as that, and so
+/// is a Python server that hangs and says nothing at all.
 async fn take(mut lines: BufReader<UnixStream>, feed: Weak<Feed>, mut gone: oneshot::Receiver<()>) {
     loop {
         let line = tokio::select! {
             _ = &mut gone => return,
-            line = next(&mut lines) => line,
+            line = timeout(SILENCE, next(&mut lines)) => line.unwrap_or(Ok(None)),
         };
         let Some(feed) = feed.upgrade() else {
             return;
         };
         let mut kept = feed.lock();
         match line {
+            Ok(Some(line)) if line == PINGED => {} // each page has its own
             Ok(Some(line)) if line != "\n" => kept.pass(&Event::made(line)),
             ended => {
                 kept.is_over = true;
@@ -266,16 +271,17 @@ where
     F: Future<Output = Option<bool>>,
 {
     async fn give(&mut self, line: Bytes) -> Result<(), End> {
-        self.out.send(line).await.map_err(|_| End::Cut)?;
-        if self.checked.elapsed() < CHECK {
-            return Ok(());
+        // It is asked once there is room, so that nothing goes out that waited since the answer.
+        let room = self.out.reserve().await.map_err(|_| End::Cut)?;
+        if self.checked.elapsed() >= CHECK {
+            match (self.may_follow)().await {
+                Some(true) => self.checked = Instant::now(),
+                Some(false) => return Err(End::Well),
+                None => return Err(End::Cut),
+            }
         }
-        self.checked = Instant::now();
-        match (self.may_follow)().await {
-            Some(true) => Ok(()),
-            Some(false) => Err(End::Well),
-            None => Err(End::Cut),
-        }
+        room.send(line);
+        Ok(())
     }
 }
 
@@ -302,7 +308,7 @@ impl Page {
         F: Future<Output = Option<bool>>,
     {
         reply.give(self.feed.announced()).await?;
-        if self.first > self.after + 1 {
+        if self.first > self.after.saturating_add(1) {
             self.older(reply).await?;
         }
         for line in std::mem::take(&mut self.missed) {
@@ -320,7 +326,7 @@ impl Page {
                     self.behind.fetch_sub(line.len(), Ordering::Relaxed);
                     line
                 }
-                Err(_) => Bytes::from_static(b"{\"type\": \"ping\"}\n"),
+                Err(_) => Bytes::from_static(PINGED),
             };
             reply.give(line).await?;
         }
@@ -436,6 +442,66 @@ mod tests {
             assert_eq!(pieces.last().unwrap().is_empty(), ends_well);
             assert!(!feed.goes_on());
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_hears_that_the_python_server_hangs() {
+        let (feed, mut theirs) = followed("").await;
+        let (out, taken) = mpsc::channel(64);
+        let page = tokio::spawn(feed.follow(0).send(out, || stands(())));
+        for _ in 0..4 {
+            tokio::time::sleep(PING).await;
+            theirs.write_all(PINGED).await.unwrap();
+        }
+        tokio::time::sleep(PING).await;
+        assert!(
+            feed.goes_on(),
+            "nothing happens in the run, and that is said"
+        );
+        tokio::time::sleep(SILENCE).await; // and now nothing is
+        page.await.unwrap();
+        assert!(!feed.goes_on());
+        let said = all(taken).await;
+        let pings = said.matches("ping").count();
+        assert!((5..=8).contains(&pings), "one for each pause: {pings}");
+        assert!(said.ends_with("}\n"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_may_not_follow_any_more_gets_nothing_that_waited() {
+        let (feed, _theirs) = followed("").await;
+        feed.lock().keep(&Event::made("{\"seq\": 1}\n".into()));
+        feed.lock().keep(&Event::made("{\"seq\": 2}\n".into()));
+        let may = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let asked = Arc::clone(&may);
+        let (out, mut taken) = mpsc::channel(1);
+        let page = tokio::spawn(feed.follow(0).send(out, move || {
+            std::future::ready(Some(asked.load(Ordering::Relaxed)))
+        }));
+        tokio::time::sleep(CHECK).await; // the first waits for the page, and the next for room
+        may.store(false, Ordering::Relaxed);
+        assert!(
+            taken
+                .recv()
+                .await
+                .unwrap()
+                .starts_with(b"{\"type\": \"run\"")
+        );
+        assert_eq!(
+            taken.recv().await.unwrap(),
+            Bytes::new(),
+            "it ends well, without the two"
+        );
+        page.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_page_may_name_any_event() {
+        let (feed, mut theirs) = followed("{\"seq\": 1}\n").await;
+        theirs.write_all(b"\n").await.unwrap();
+        let (out, taken) = mpsc::channel(4);
+        feed.follow(u64::MAX).send(out, || stands(())).await;
+        assert_eq!(all(taken).await.lines().count(), 1);
     }
 
     #[tokio::test]
