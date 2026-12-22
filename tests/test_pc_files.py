@@ -1913,7 +1913,16 @@ def test_a_conditional_group_is_read_not_tripped_over() -> None:
 
 @pytest.mark.parametrize(
     "pattern",
-    ["(?x)(a+) +", "(?x)(a+) # again\n+", "(?x: (a+) )+", "(a+)(?#again)+", "(?x)(a|a )+"],
+    [
+        "(?x)(a+) +",
+        "(?x)(a+) # again\n+",
+        "(?x: (a+) )+",
+        "(a+)(?#again)+",
+        "(?x)(a|a )+",
+        r"(a+(?#\)))+$",
+        "(?x)(a+)#\\\n[\n+$",
+        "(a+){,}$",
+    ],
 )
 def test_a_costly_repeat_does_not_hide_behind_a_space_or_a_comment(pattern: str) -> None:
     assert why_costly(pattern)

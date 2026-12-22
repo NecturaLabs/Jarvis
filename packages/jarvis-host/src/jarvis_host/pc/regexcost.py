@@ -45,7 +45,7 @@ def _repeat(pattern: str, at: int) -> tuple[int, bool] | None:
     wide, length = char in "*+", 1
     if char == "{":
         found = _REPEAT_COUNT.match(pattern, at)
-        if found is None or not (found.group(1) or found.group(3)):
+        if found is None or found.group() == "{}":
             return None
         low, comma, high = found.groups()
         wide = (bool(comma) and (not high or int(high) > _WIDE_REPEAT)) or (
@@ -71,12 +71,19 @@ def _class_end(pattern: str, at: int) -> int:
     return end + 1
 
 
+def _past(pattern: str, at: int, end: str) -> int:
+    """Return the place after the next `end`. One behind a backslash ends nothing, as in `re`."""
+    while at < len(pattern) and pattern[at] != end:
+        at += 2 if pattern[at] == "\\" else 1
+    return min(at + 1, len(pattern))
+
+
 def _said_nothing(pattern: str, at: int, *, spaced: bool) -> int:
     """Return where a space or comment at `at` ends, or `at` when something else is there."""
     if pattern.startswith("(?#", at):
-        return pattern.index(")", at) + 1
+        return _past(pattern, at, ")")
     if spaced and pattern[at] == "#":
-        return (pattern.find("\n", at) + 1) or len(pattern)
+        return _past(pattern, at, "\n")
     return at + 1 if spaced and pattern[at] in string.whitespace else at
 
 

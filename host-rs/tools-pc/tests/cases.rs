@@ -14,6 +14,7 @@ use jarvis_tools_pc::{
     boundary::Boundary,
     failed::Failed,
     names::{Pattern, folded},
+    pattern::Matcher,
     serious::serious_command,
 };
 use serde::Deserialize;
@@ -151,5 +152,56 @@ fn paths_are_judged_as_the_cases_say() {
             let path = root.filled(&path);
             assert_eq!(boundary.is_unserved(path.as_ref()), unserved, "{path}");
         }
+    }
+}
+
+/// One that said nothing of what to keep shut would open it.
+#[test]
+fn a_boundary_with_a_part_missing_or_misspelled_is_none() {
+    let whole = json!({
+        "home": "/home/me",
+        "read_roots": ["/"],
+        "write_roots": [],
+        "deny": ["diary*"],
+        "deny_paths": [],
+        "protected": ["/shut"],
+        "hidden_allow": [],
+        "workspace": null,
+        "workspace_given": null,
+        "opens_every_name": false,
+    });
+    let read = |given: &Value| serde_json::from_value::<Boundary>(given.clone());
+    assert!(read(&whole).is_ok());
+    for part in [
+        "read_roots",
+        "write_roots",
+        "deny",
+        "deny_paths",
+        "protected",
+        "hidden_allow",
+    ] {
+        let mut without = whole.clone();
+        let was = without.as_object_mut().unwrap().remove(part).unwrap();
+        assert!(read(&without).is_err(), "{part}");
+        without[format!("{part}s")] = was;
+        assert!(read(&without).is_err(), "{part}s");
+    }
+    let mut more = whole;
+    more["denied"] = json!([]);
+    assert!(read(&more).is_err());
+}
+
+#[test]
+fn a_costly_repeat_does_not_hide_behind_a_comment_or_an_open_count() {
+    for costly in [
+        "(a+(?#\\)))+$",
+        "(?x)(a+)#\\\n[\n+$",
+        "(a+){,}$",
+        "(a+)(?#again)+",
+    ] {
+        assert!(Matcher::new(costly, false).is_err(), "{costly}");
+    }
+    for cheap in ["((?#c)a|(?#d)b)+", "a{,}b", "(a+)(?#+\\)+)b", "a{}"] {
+        assert!(Matcher::new(cheap, false).is_ok(), "{cheap}");
     }
 }

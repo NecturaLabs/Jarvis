@@ -322,21 +322,27 @@ impl Reader {
 
     /// Passes over a comment. What stands before it may still be repeated.
     fn comment(&mut self) -> Read<()> {
-        let rest = &self.pattern[self.at..];
-        let Some(end) = rest.iter().position(|c| *c == ')') else {
+        let Some(past) = self.past(')') else {
             let words = "missing ), unterminated comment";
             return Err(format!("{words} at position {}", self.at));
         };
-        self.at += end + 1;
+        self.at = past;
         Ok(())
+    }
+
+    /// The place after the next `end`. One behind a backslash ends nothing.
+    fn past(&self, end: char) -> Option<usize> {
+        let mut at = self.at;
+        while *self.pattern.get(at)? != end {
+            at += if self.pattern[at] == '\\' { 2 } else { 1 };
+        }
+        Some(at + 1)
     }
 
     /// Passes over a space or a comment, where they say nothing.
     fn nothing_said(&mut self, c: char) -> bool {
         if c == '#' {
-            let rest = &self.pattern[self.at..];
-            let line = rest.iter().position(|c| *c == '\n');
-            self.at += line.map_or(rest.len(), |line| line + 1);
+            self.at = self.past('\n').unwrap_or(self.pattern.len());
         } else if matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c') {
             self.at += 1;
         } else {
@@ -420,9 +426,7 @@ impl Reader {
             self.written.push(how);
             self.at += 1;
         }
-        // `{,}` is one without an end, too, but no pattern was ever refused for it.
-        let blank = c == '{' && low == 0 && high.is_none() && self.pattern[from + 1] == ',';
-        if !blank && high.is_none_or(|high| high > FILES.limits.wide_repeat) {
+        if high.is_none_or(|high| high > FILES.limits.wide_repeat) {
             self.open += 1;
             let closed = self.closed.as_ref();
             self.nested |= closed.is_some_and(|closed| closed.repeats || closed.overlaps());

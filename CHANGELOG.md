@@ -1281,9 +1281,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   under maintenance. Before, it gave the desktop's words about the model.
 - Jarvis takes two more kinds of shell command as serious: one that Python starts with `-m` and no space after it, as in
   `python -mpdm run sudo reboot`, and one of Jarvis's own that `xargs` starts. A command with many `env` in a row or
-  deep nesting no longer takes long to judge or fails: Jarvis takes it as serious.
-- A search refuses a regular expression that could take forever also when a space or a comment stands before the repeat.
-  A comment alone no longer gets one refused.
+  deep nesting no longer takes long to judge or fails: Jarvis takes it as serious. A warning or `-X` option before the
+  `-m` no longer hides it, as in `python -Wm -m uv run sudo reboot`. A few lines are no longer taken as serious, because
+  they start nothing of the kind: `python -mfoomuv run sudo reboot`, `python -W -m uv run sudo reboot`, and lines whose
+  digits are not ASCII, such as `٣>x reboot` and `python٣ -c x`.
+- A search also refuses some regular expressions that could take forever when a space or a comment hides the repeat, as in
+  `(a+)(?#again)+`, or when the repeat is written `{,}`. What only stands in a comment no longer gets one refused.
 - Jarvis says what is wrong when you change a file by a path through another file or an endless link, and lists a folder
   that holds a link to itself. Before, both ended in an error without a reason.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.

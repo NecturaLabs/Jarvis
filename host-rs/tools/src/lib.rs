@@ -852,7 +852,19 @@ mod tests {
             answer_of("spotify_refresh", step, setting).await;
             let file = std::env::temp_dir().join(format!("my-plan-{}", std::process::id()));
             let socket = std::os::unix::net::UnixListener::bind(&file); // cannot be opened to read
-            let setting = json!({"boundary": {"read_roots": ["/"]}, "room": 4000});
+            let boundary = json!({
+                "home": "/nonexistent",
+                "read_roots": ["/"],
+                "write_roots": [],
+                "deny": [],
+                "deny_paths": [],
+                "protected": [],
+                "hidden_allow": [],
+                "workspace": null,
+                "workspace_given": null,
+                "opens_every_name": false,
+            });
+            let setting = json!({"boundary": boundary, "room": 4000});
             answer_of("read_file", json!({"path": file}), setting).await;
             drop(socket);
             let _ = std::fs::remove_file(file);

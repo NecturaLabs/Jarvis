@@ -142,7 +142,9 @@ static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z_][A-Za-
 static SHELL_C: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-Za-z]*c[A-Za-z]*\n?$"));
 static SHELL_STDIN: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-Za-z]*s[A-Za-z]*\n?$"));
 /// `-m module`, `-Im module` or `-mmodule`.
-static PYTHON_M: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-Za-z]*?m([^\n]*)\n?$"));
+static PYTHON_M: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-VYZa-z]*?m([^\n]*)\n?$"));
+/// `-W` and `-X`, whose value is the next word.
+static PYTHON_VALUE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^-[A-VYZa-z]*[WX]\n?$"));
 static VERSION: LazyLock<Regex> = LazyLock::new(|| pattern(r"[0-9.]+[td]*(\n?)$"));
 static POWERS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
@@ -156,6 +158,10 @@ static OMARCHY: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Why `command` is serious, or nothing.
+///
+/// The caller refuses a command of more than 1,000 characters first, as Python's tools do by their
+/// schemas (`MAX_COMMAND`). `limits.steps` counts the judgements, not the work in each, which grows
+/// with the length of the command.
 pub fn serious_command(command: &str) -> Option<Why> {
     let judge = Judge {
         tables: &TABLES,
@@ -350,8 +356,12 @@ impl Judge {
 
     /// `python -m uv run …`, or another runner. None when it is no such thing.
     fn python_module(&self, rest: &[Word]) -> Option<Option<Why>> {
-        for (at, word) in rest.iter().enumerate() {
+        let mut words = rest.iter().enumerate();
+        while let Some((at, word)) = words.next() {
             let Some(found) = PYTHON_M.captures(&word.text).filter(|_| !word.expanded) else {
+                if !word.expanded && PYTHON_VALUE.is_match(&word.text) {
+                    words.next();
+                }
                 continue;
             };
             let (attached, args) = (&found[1], &rest[at + 1..]);

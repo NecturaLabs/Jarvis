@@ -154,7 +154,10 @@ fn set(written: &[char]) -> Part {
         let singles = usize::from(not && index == 0)..chunk.len();
         ranges.extend(chunk[singles].iter().map(|c| (*c, *c)));
         let next = chunks.get(index + 1).and_then(|next| next.first());
-        if let (Some(from), Some(to)) = (chunk.last(), next) {
+        if let (true, 0, 1, Some(to)) = (not, index, chunk.len(), next) {
+            // Nothing is left before the `-` but the `!`, which is no start of a range.
+            ranges.extend([('-', '-'), (*to, *to)]);
+        } else if let (Some(from), Some(to)) = (chunk.last(), next) {
             ranges.push((*from, *to));
         }
     }

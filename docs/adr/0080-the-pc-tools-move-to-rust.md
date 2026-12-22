@@ -40,7 +40,9 @@ could say what had changed.
 ## Consequences
 
 - **Good:** 180,000 generated commands and 100,000 paths got the same verdict from both, and 20,000 file calls the same
-  answer. The comparison and the reviews found eight mistakes in Python, which are fixed there as well.
+  answer. The comparison and the reviews found ten mistakes in Python, which are fixed there as well. Some lines stopped
+  being serious with that, as neither bash nor Python runs in them what the old rule saw: `python -mfoomuv run sudo reboot`,
+  `python -W -m uv run sudo reboot` and lines with digits that are not ASCII (`٣>x reboot`, `python٣ -c x`).
 - **Bad:** two copies until Python's is removed. The web chat, the shell and the sites still use Python's boundary.
 - A few expressions differ. Rust also accepts a look-behind whose length varies, and it does not know `\N{…}`. The reason
   it gives for a wrong expression can be worded differently.

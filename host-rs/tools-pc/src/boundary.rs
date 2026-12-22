@@ -45,8 +45,10 @@ static SECRET_PATHS: LazyLock<Vec<(usize, Pattern)>> = LazyLock::new(|| {
 });
 
 /// All paths are absolute and followed through their links, but `workspace_given`.
+///
+/// A field that is missing or misspelled is an error: a boundary without its `deny` would open more.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 pub struct Boundary {
     pub home: PathBuf,
     pub read_roots: Vec<PathBuf>,

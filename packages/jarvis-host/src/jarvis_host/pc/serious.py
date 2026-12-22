@@ -107,7 +107,8 @@ _RUN_VERBS = {name: frozenset(verbs) for name, verbs in contract.SERIOUS["run_ve
 _STRICT_RUNNERS = _names("strict_runners")
 _PYTHON_RUNNERS = _names("python_runners")
 _STARTS_COMMANDS = _names("starts_commands")
-_PYTHON_M = re.compile(r"^-[A-Za-z]*?m(.*)$")  # -m, -Im, -mmodule
+_PYTHON_M = re.compile(r"^-[A-VYZa-z]*?m(.*)$")  # -m, -Im, -mmodule; in `-Wm` the m is a value
+_PYTHON_VALUE = re.compile(r"^-[A-VYZa-z]*[WX]$")  # -W, -IX: its value is the next word
 # `hatch run test:pytest`: the environment, then the command
 _HATCH_ENV = re.compile(r"^[^\s/:]+:(?=.)")
 _CMD_LINE = " \t\n;|&"  # a word holding one is a whole command line, not one word
@@ -573,14 +574,19 @@ def _launched(name: str, rest: list[_Word]) -> str | None:
 
 def _python_module(rest: list[_Word]) -> str | None:
     """Return why `python -m uv run …` (or another runner) starts is serious; None if not one."""
+    value = False
     for index, word in enumerate(rest):
-        if (found := _PYTHON_M.match(word.text)) and not word.expanded:
+        if value:  # of `-W` or `-X`, whatever it looks like
+            value = False
+        elif (found := _PYTHON_M.match(word.text)) and not word.expanded:
             attached, args = found.group(1), rest[index + 1 :]  # `-mmodule`, or `-m module`
             module = attached or (args.pop(0).text if args else "")
             if module in _PYTHON_RUNNERS:
                 return _launched(module, args)
             if not attached:
                 return None  # the interpreter's own `-m`: what follows is the module's
+        else:
+            value = not word.expanded and _PYTHON_VALUE.match(word.text) is not None
     return None
 
 

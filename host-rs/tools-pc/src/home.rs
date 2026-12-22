@@ -29,8 +29,13 @@ impl Home {
             "home": home,
             "read_roots": [documents],
             "write_roots": [documents, workspace],
+            "deny": [],
+            "deny_paths": [],
+            "protected": [],
+            "hidden_allow": [],
             "workspace": workspace,
             "workspace_given": workspace,
+            "opens_every_name": false,
         });
         let files = read(json!({"boundary": boundary, "room": 4000})).unwrap();
         Self { files, root }
