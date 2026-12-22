@@ -530,7 +530,7 @@ pub mod tests {
 
     type End = fn(&Path, &Path);
     /// What can end the access to a chat while a question is open.
-    const ENDS: [(&str, End); 4] = [
+    const ENDS: &[(&str, End)] = &[
         ("signed out", |state, _| {
             fs::remove_file(state.join("tester-auth.json")).unwrap();
         }),
@@ -540,6 +540,8 @@ pub mod tests {
         ("no longer trusted", |state, folder| {
             jarvis_local::untrust(folder, state).unwrap();
         }),
+        // Windows lets nobody move a folder that is in use.
+        #[cfg(unix)]
         ("another folder in its place", |_, folder| {
             fs::rename(folder, folder.with_extension("old")).unwrap();
             fs::create_dir(folder).unwrap();
