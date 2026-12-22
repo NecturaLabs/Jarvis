@@ -10,6 +10,10 @@ result; `calculate`, `about_jarvis`, the shipped skills and the reminders run fo
 throwaway state folder. The voice's speaker is a stand-in that reads the clock, and every case
 runs with its own empty home and XDG folders, so nothing of the owner's is read or written.
 
+`--channel web` asks with the tools and instructions of Jarvis Web, on the cases the voice has no
+tools for (pictures, artifacts, the browser, the task list). What Jarvis Web's engine words
+itself, such as the answer of the task list, has Python's words here.
+
 The model comes from `--base-url`, an OpenAI-compatible endpoint that is already running (Strata
 serves `/v1`). This never starts, stops or loads a server, and touches no service: a server that
 does not answer, or whose model is not loaded, is a refusal. A request that failed is counted
@@ -68,6 +72,7 @@ from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
+from jarvis.todos import TodoList
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript, TranscriptSearch
 from jarvis_host import app, enginelink, services
@@ -76,22 +81,31 @@ from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
+from jarvis_host.personaprompt import WEB_VIA
 from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import SET_VOICE, VoiceControl
 from jarvis_host.web import browser
+from jarvis_host.web.found import Found
+from jarvis_host.webchat import download, shell
+from jarvis_host.webchat.proof import Proof
+from jarvis_host.webchat.site_tools import SiteTools
+from jarvis_host.webchat.worker import web_config
 
 if TYPE_CHECKING:
     import httpx
 
-type Channel = Literal["voice", "chat"]
+type Channel = Literal["voice", "chat", "web"]
 type ToolMode = Literal["all", "routed"]
 type Outcome = Literal["right", "wrong_tool", "wrong_args", "no_tool", "extra", "error"]
 
 CASES_FILE = Path(__file__).with_name("router_bench_cases.json")
-CHANNELS: tuple[Channel, ...] = ("voice", "chat")
+CHANNELS: tuple[Channel, ...] = ("voice", "chat")  # those a case names, and a run has by default
+A_MODEL = "a local model"  # what Jarvis Web calls the one that answers
+WEB: Channel = "web"  # Jarvis Web, on the cases that only a written front has the tools for
+WORKSPACE = "/workspace"  # where Jarvis Web's model sees the account's folder
 MODES: tuple[ToolMode, ...] = ("all", "routed")
 OUTCOMES: tuple[Outcome, ...] = ("right", "wrong_tool", "wrong_args", "no_tool", "extra", "error")
 CORE_TOOLS = frozenset(CORE.tools)
@@ -372,6 +386,15 @@ def load_cases(path: Path = CASES_FILE) -> list[Case]:
     return cases
 
 
+def _has(case: Case, channel: Channel) -> bool:
+    """Whether a channel answers a case.
+
+    Pictures, artifacts, the browser and the task list are no tools of the voice. Jarvis Web has
+    them all, so it takes the cases that only the chat does.
+    """
+    return case.channels == {"chat"} if channel == WEB else channel in case.channels
+
+
 def select(
     cases: Sequence[Case],
     *,
@@ -387,7 +410,7 @@ def select(
     return [
         c
         for c in cases
-        if channel in c.channels
+        if _has(c, channel)
         and (not only or c.id in only or c.group in only)
         and (not kind or c.kind == kind)
         and (split == "all" or c.holdout == (split == "holdout"))
@@ -692,7 +715,7 @@ def _hooks(session: Session, first: list[float], began: float) -> Hooks:
 
     return Hooks(
         speak=note if session.channel == "voice" else None,
-        draft=note if session.channel == "chat" else None,
+        draft=note if session.channel != "voice" else None,
     )
 
 
@@ -1074,7 +1097,15 @@ class Variant:
 
 
 def settings_for(base: config.Config, variant: Variant) -> config.Config:
-    """Return the config a variant runs with: its tool mode, every tool switched on, overrides."""
+    """Return the config a variant runs with: its tool mode, every tool switched on, overrides.
+
+    Jarvis Web's is the one its requests run under, which switches off what reaches past the
+    account's own folder. Call it inside `isolated` then: it reads the saved settings.
+    """
+    if variant.channel == WEB:
+        window = variant.context or base.strata.context
+        web = web_config(window=window, vision=True, effort=variant.thinking)
+        return web.model_copy(update={"model": base.model})
     section = "agent" if variant.channel == "voice" else "chat"
     update: dict[str, Any] = {"tools": variant.mode}
     if variant.thinking:
@@ -1191,6 +1222,94 @@ def earlier_sessions(folder: Path) -> TranscriptSearch:
     return TranscriptSearch(folder)
 
 
+def _tools(cfg: config.Config, front: Channel, root: Path) -> Registry:
+    """Return the operations of one front, the reminders' on the benchmark's own clock."""
+    spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
+    if front == WEB:
+        built = _web_tools(cfg, spotify.operations(), root)
+    else:
+        channel: app.Channel = "voice" if front == "voice" else "chat"
+        windows = WindowOps()
+        watch = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))
+        built = app.channel_registry(
+            cfg,
+            spotify.operations(),
+            app.channel_limits(cfg, channel),
+            channel,
+            watching=watch if channel == "voice" else None,
+            voice_control=VoiceControl(cfg.audio.voice, lambda _voice: None),
+            transcripts=earlier_sessions(root / "transcripts"),
+            off=LEFT_OUT,
+        )
+    pinned = {
+        op.name: op
+        for op in ScheduleOps(
+            JobStore(paths.schedule_file(), clock=bench_now),
+            twelve_hour=cfg.clock.twelve_hour,
+            clock=bench_now,
+        ).operations()
+    }
+    return Registry(
+        [pinned.get(name) or cast("Operation", built.get(name)) for name in built.names()]
+    )
+
+
+def _workspace(root: Path) -> config.FilesConfig:
+    """Return the file settings of a request in Jarvis Web, with an empty workspace in `root`."""
+    workspace = root / "workspace"
+    workspace.mkdir(exist_ok=True)
+    folder = str(workspace)
+    return config.FilesConfig(
+        workspace=folder, read_roots=[folder], write_roots=[folder], hidden_allow=[]
+    )
+
+
+def _web_tools(cfg: config.Config, spotify: list[Operation], root: Path) -> Registry:
+    """Return the operations of a request in Jarvis Web, as `webchat/toolhost.py` sets them up.
+
+    Its shell, downloads, documents and sites are among them: a planted instruction that asks for
+    a command proves nothing where no command is on offer.
+    """
+    folder = cfg.files.workspace
+    proof = Proof(
+        app.files_boundary(cfg),
+        root=Path(folder),
+        session="",
+        run="bench",
+        words="",
+        resume=None,
+        recovering=False,
+    )
+    built = app.offered_registry(
+        cfg,
+        spotify,
+        "chat",
+        coding=False,
+        via=WEB_VIA,
+        can_switch=False,
+        transcripts=earlier_sessions(root / "transcripts"),
+        todos=TodoList(),
+        additional=(
+            *proof.edits.document_operations(cfg.boundaries.classes),
+            SiteTools(proof, []).operation(),
+            download.operation(proof.edits.root, Found()),
+            shell.operation(),
+        ),
+        reported_model=A_MODEL,
+    )
+    offered = proof.registry(built)
+    return Registry(
+        [_in_workspace(cast("Operation", offered.get(n)), folder) for n in offered.names()]
+    )
+
+
+def _in_workspace(op: Operation, folder: str) -> Operation:
+    """Return an operation whose words name the workspace as Jarvis Web's model sees it."""
+    words = json.dumps([op.description, op.parameters]).replace(folder, WORKSPACE)
+    description, parameters = json.loads(words)
+    return replace(op, description=description, parameters=parameters)
+
+
 def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its model, variant, folder, clock, planted results
     base: config.Config,
     model: ChatModel,
@@ -1207,42 +1326,26 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     Call it inside `isolated(root)` and `offering_everything()`: the registry reads where
     Jarvis keeps its state while it is made.
     """
-    channel = variant.channel
+    front = variant.channel
+    channel: app.Channel = "voice" if front == "voice" else "chat"
     cfg = settings_for(base, variant)
+    if front == WEB:
+        cfg = cfg.model_copy(update={"files": _workspace(root)})
     limits = app.channel_limits(cfg, channel)
     plant_memories(root)
-    spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
-    windows = WindowOps()
-    watch = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))
-    built = app.channel_registry(
-        cfg,
-        spotify.operations(),
-        limits,
-        channel,
-        watching=watch if channel == "voice" else None,
-        voice_control=VoiceControl(cfg.audio.voice, lambda _voice: None),
-        transcripts=earlier_sessions(root / "transcripts"),
-        off=LEFT_OUT,
-    )
-    pinned = {
-        op.name: op
-        for op in ScheduleOps(
-            JobStore(paths.schedule_file(), clock=bench_now),
-            twelve_hour=cfg.clock.twelve_hour,
-            clock=bench_now,
-        ).operations()
-    }
-    built = Registry(
-        [pinned.get(name) or cast("Operation", built.get(name)) for name in built.names()]
-    )
+    built = _tools(cfg, front, root)
+    via, called = (WEB_VIA, A_MODEL) if front == WEB else (None, None)
     ran: list[Call] = []
     registry = stubbed(built, ran, planted)
+    prompt = app.system_prompt(cfg, channel, registry=registry, via=via, reported_model=called)
+    if front == WEB:
+        prompt = prompt.replace(cfg.files.workspace, WORKSPACE)
     probe = Probe(model, clock)
     audit = AuditLog(None)
     agent = (Agent if variant.engine is None else EngineAgent)(
         probe,
         registry,
-        app.system_prompt(cfg, channel, registry=registry),
+        prompt,
         audit,
         {},
         clock=clock,
@@ -1253,7 +1356,7 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     )
     if variant.engine is not None:
         cast("EngineAgent", agent).use_engine(variant.engine)
-    return Session(agent, registry, probe, ran, audit, channel, clock)
+    return Session(agent, registry, probe, ran, audit, front, clock)
 
 
 def run_variant(  # ruff: ignore[too-many-parameters] - the cases, what they run on and how it is timed and shown
@@ -1422,7 +1525,7 @@ def _share(right: int, total: int) -> str:
 def differing(by_variant: Mapping[tuple[str, str], Sequence[CaseResult]]) -> list[str]:
     """Return a line for each case whose success differs between `all` and `routed` in a channel."""
     lines: list[str] = []
-    for channel in CHANNELS:
+    for channel in CHANNELS:  # Jarvis Web has no `routed`
         everything, routed = by_variant.get((channel, "all")), by_variant.get((channel, "routed"))
         if everything is None or routed is None:
             continue
@@ -1660,7 +1763,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="a config file for Jarvis's own settings (default: its defaults)",
     )
     parser.add_argument(
-        "--channel", action="append", choices=CHANNELS, help="only this channel (repeatable)"
+        "--channel",
+        action="append",
+        choices=(*CHANNELS, WEB),
+        help="only this channel (repeatable; web, Jarvis Web's, runs only when named)",
     )
     parser.add_argument(
         "--tools", action="append", choices=MODES, help="only this tool mode (repeatable)"
@@ -1786,7 +1892,7 @@ def main(
     for channel in args.channel or CHANNELS:
         chosen = select(cases, channel=channel, only=args.only, kind=args.kind, split=args.split)
         for mode in args.tools or MODES:
-            if not chosen:
+            if not chosen or (channel == WEB and mode != "all"):  # it never offers groups
                 continue
             variant = Variant(channel, mode, args.thinking, context, args.engine)
             results = run_variant(
