@@ -975,6 +975,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-properties",
 ]
 

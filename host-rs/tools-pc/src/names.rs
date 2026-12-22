@@ -2,6 +2,8 @@
 
 use std::ffi::OsStr;
 
+use unicode_normalization::UnicodeNormalization;
+
 /// A name as text: every byte that is no part of a character counts as one.
 pub fn text(name: &OsStr) -> String {
     let mut text = String::with_capacity(name.len());
@@ -10,6 +12,12 @@ pub fn text(name: &OsStr) -> String {
         text.extend(chunk.invalid().iter().map(|_| '\u{fffd}'));
     }
     text
+}
+
+/// The one form a rule and a file's name are compared in: an accent is stored with its letter or
+/// apart from it, and both look the same.
+pub fn one_form(text: &str) -> String {
+    text.nfc().collect()
 }
 
 /// `str.casefold`.

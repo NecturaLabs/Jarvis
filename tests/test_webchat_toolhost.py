@@ -4,6 +4,7 @@ import itertools
 import json
 import os
 import queue
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -142,6 +143,23 @@ def test_a_guide_is_not_named_when_its_tool_is_shut(
     said = serve(describe=True).next("ready")
     assert "read_skill frontend-design" not in said["prompt"]
     assert ("read_skill security-guidance" in said["prompt"]) is (denied == "write_file")
+
+
+@pytest.mark.parametrize("denied", [True, False])
+def test_the_preview_is_named_only_where_there_is_one(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, denied: bool
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name, *_a, **_k: f"/usr/bin/{name}")
+    classes = {"browser_preview": "deny"} if denied else {}
+    saved = config.Config.model_validate({"boundaries": {"classes": classes}})
+    monkeypatch.setattr(config, "load", lambda: saved)
+    said = serve(describe=True, vision=True).next("ready")
+    names = {tool["schema"]["function"]["name"] for tool in said["tools"]}
+    assert "site_manage" in names
+    assert ("browser_preview" in names) is not denied
+    assert ("browser_preview" in json.dumps(said)) is not denied
+    line = "list Sites, then build once." if denied else "test with browser_preview, then build"
+    assert line in said["prompt"]
 
 
 def test_a_tool_the_profile_shuts_is_named_for_the_engine_too(
