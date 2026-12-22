@@ -388,6 +388,7 @@ class EngineAgent(EngineTold):
         if outcome == "stopped" or finish.get("code") == "stopped" or hooks.cancelled():
             turn.stopped = True
             heard = str(kept.get("reply") or "") if kept.get("spoken") else ""
+            turn.wrote = turn.wrote or bool(heard)  # those words may repeat outside text too
             return heard or stopped_words(turn, hooks)
         return self._without_answer(finish, work)
 
