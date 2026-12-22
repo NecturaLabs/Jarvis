@@ -12,8 +12,9 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Final, override
 
+from jarvis import contract
 from jarvis.config import AppConfig
 
 if TYPE_CHECKING:
@@ -21,10 +22,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_ENTRIES = 2000
-MAX_ENTRY_BYTES = 64 * 1024
+MAX_ENTRIES: Final[int] = contract.DESKTOP["limits"]["entries"]
+MAX_ENTRY_BYTES: Final[int] = contract.DESKTOP["limits"]["entry_bytes"]
+MAX_NAME: Final[int] = contract.DESKTOP["limits"]["name"]
+LAUNCH: Final = tuple(contract.DESKTOP["launch"])  # what starts a program, before its own name
 _SECTION = "Desktop Entry"
-_GAME_RUNNER = re.compile(r"\bwine\b|\bproton\b|steam://rungameid/")
+_GAME_RUNNER: Final = re.compile(contract.DESKTOP["games"]["runner"])
 
 
 def application_dirs(environ: Mapping[str, str] = os.environ) -> list[Path]:
@@ -97,11 +100,11 @@ def _entry(path: Path, entry_id: str) -> tuple[str, AppConfig] | None:
     names = {klass} if klass else {stem, stem.rsplit(".", 1)[-1]}
     window = "^(?:" + "|".join(sorted(re.escape(n) for n in names if n)) + ")$"
     try:
-        app = AppConfig(command=["uwsm-app", "--", entry_id], window=window)
+        app = AppConfig(command=[*LAUNCH, entry_id], window=window)
     except ValueError as exc:
         log.debug("a desktop entry was left out: %s", exc)
         return None
-    return name[:80].lower(), app
+    return name[:MAX_NAME].lower(), app
 
 
 def program_is_game(klass: str, dirs: Iterable[Path]) -> bool | None:

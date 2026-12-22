@@ -380,6 +380,7 @@ read_first = 0  # results a search reads when the call does not say (up to 3)
 web = "rust"
 spotify = "rust"
 media = "rust"
+desktop = "python"
 program = ""
 
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search

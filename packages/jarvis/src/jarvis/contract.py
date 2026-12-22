@@ -55,6 +55,8 @@ SPOTIFY: Final[dict[str, Any]] = _read("spotify")
 LOGS: Final[dict[str, Any]] = _read("logs")
 # What the video tools know and say, the same in Python and in Rust.
 MEDIA: Final[dict[str, Any]] = _read("media")
+# What the desktop tools know and say, the same in Python and in Rust.
+DESKTOP: Final[dict[str, Any]] = _read("desktop")
 # What is said of a file that is not read, the same in Python and in Rust.
 FILES: Final[dict[str, Any]] = _read("files")
 # What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.

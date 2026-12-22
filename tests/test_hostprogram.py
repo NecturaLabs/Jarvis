@@ -25,6 +25,7 @@ def checkout(tmp_path: Path) -> Path:
         "settings/a",
         "tools/src/lib.rs",
         "system/a",
+        "tools-desktop/a",
         "tools-media/a",
         "tools-spotify/a",
         "tools-web/a",

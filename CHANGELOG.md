@@ -27,6 +27,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
+- `jarvis-tools` can also list the open windows, and find the installed programs and Steam games that Jarvis can open. It
+  is off by default: set `desktop = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   and the owner's pages. The Python server answers the rest, and everything without the program or with
@@ -1265,7 +1267,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
 - Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a
-  window could be opened or moved beside it.
+  window could be opened or moved beside it. The window list no longer takes a workspace that you named `background` for
+  Jarvis's own background.
 - Jarvis no longer runs a linter again in the terminal client when it has just read the linter's result.
 - Text with hundreds of blank lines no longer holds Jarvis up while its secrets are masked. 1,500 lines took 14 seconds,
   and the time grew with the cube of their number.
