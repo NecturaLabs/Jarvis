@@ -20,28 +20,7 @@ impl Chat {
     }
 
     fn with_server(server: &str) -> Result<Self> {
-        let tmp = tempfile::tempdir()?;
-        let folder = tmp.path().join("project");
-        fs::create_dir(&folder)?;
-        let folder = storage::canonical(&folder)?;
-        let p = Profile {
-            state: tmp.path().join("state"),
-            config: tmp.path().join("config"),
-            cache: tmp.path().join("cache"),
-            settings: Default::default(),
-        };
-        crate::profile::atomic(
-            &p.state.join("tester-auth.json"),
-            json!({
-                "server":server,"access_token":"fixture","refresh_token":"test",
-                "expires_at":9000000000.0,"login_id":"fixed"
-            })
-            .to_string()
-            .as_bytes(),
-        )?;
-        jarvis_local::trust(&folder, &p.state).unwrap();
-        let conv = Session::terminal(&p, &folder, "low", None)?;
-        let rt = host::open(p, folder, "interactive", "ask", "low", conv)?;
+        let (tmp, rt) = host::tests::chat(server)?;
         let (tx, events) = mpsc::channel();
         let ui = Terminal {
             tx,

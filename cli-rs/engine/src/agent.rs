@@ -431,4 +431,8 @@ impl<H: Host> Runtime<H> {
 pub const COMMAND_CHARS: usize = 12000;
 
 #[cfg(test)]
+mod fake;
+#[cfg(test)]
 mod plan_tests;
+#[cfg(test)]
+mod refusal_tests;

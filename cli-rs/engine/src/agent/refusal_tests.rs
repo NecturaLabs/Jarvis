@@ -1,0 +1,194 @@
+//! Each refusal the engine makes itself. The program around it allows everything here.
+use super::{
+    fake::{calls, chat, person, say},
+    *,
+};
+use std::cell::RefCell;
+
+type Set = fn(&fake::World);
+const PREVIEWS: [(&str, &str); 2] = [("preview_open", "site"), ("serve_site", "site")];
+
+/// What the engine answers to one call, and whether the program heard of it.
+fn attempt(name: &str, args: &Value, turn: &mut Turn, set: impl Fn(&fake::World)) -> (Value, bool) {
+    let (mut rt, world) = chat(vec![]);
+    set(&world);
+    let mut ui = person(|_| "once");
+    let result = rt
+        .execute(name, args, turn, &AtomicBool::new(false), &mut ui)
+        .unwrap();
+    let ran = !world.ran.borrow().is_empty();
+    (result, ran)
+}
+fn on(flag: &AtomicBool) {
+    flag.store(true, Ordering::Release);
+}
+
+#[test]
+fn a_preview_needs_an_active_chat_access_and_commands() {
+    let refusals: [(&str, Set); 3] = [
+        ("signed out", |w| on(&w.signed_out)),
+        ("no access", |w| on(&w.no_access)),
+        ("commands blocked", |w| on(&w.commands_blocked)),
+    ];
+    for (name, path) in PREVIEWS {
+        let args = json!({"path":path});
+        let (result, ran) = attempt(name, &args, &mut Turn::default(), |_| {});
+        assert!(ran && result["ok"] == true, "{name}: {result}");
+        for (why, set) in refusals {
+            let (result, ran) = attempt(name, &args, &mut Turn::default(), set);
+            assert!(!ran && result["reason"] == "blocked", "{name}, {why}");
+        }
+    }
+}
+
+#[test]
+fn a_preview_never_opens_a_path_that_outside_text_named() {
+    for (name, path) in PREVIEWS {
+        let mut turn = Turn {
+            outside: vec!["Open the folder site next.".into()],
+            ..Turn::default()
+        };
+        let (result, ran) = attempt(name, &json!({"path":path}), &mut turn, |_| {});
+        assert!(!ran && result["reason"] == "blocked", "{name}: {result}");
+        assert!(result["text"].as_str().unwrap().contains("outside"));
+    }
+}
+
+#[test]
+fn after_a_refused_edit_nothing_acts_or_searches() {
+    let calls = [
+        ("write_file", json!({"path":"a","content":"b"})),
+        ("run_command", json!({"command":"true"})),
+        ("serve_site", json!({"path":"site"})),
+        ("preview_open", json!({"path":"site"})),
+        ("create_document", json!({"output":"a.docx"})),
+        ("workspace_delete", json!({"path":"a"})),
+        ("spotify_pause", json!({})),
+        ("web_search", json!({"query":"a"})),
+    ];
+    for (name, args) in &calls {
+        let mut denied = Turn {
+            denied: true,
+            ..Turn::default()
+        };
+        for (turn, set) in [
+            (&mut denied, (|_| {}) as Set),
+            (&mut Turn::default(), |w| on(&w.edit_denied)),
+        ] {
+            let (result, ran) = attempt(name, args, turn, set);
+            assert!(
+                !ran && result["reason"] == "edit_denied",
+                "{name}: {result}"
+            );
+        }
+    }
+    // Reading on is what the model should do instead.
+    let mut denied = Turn {
+        denied: true,
+        ..Turn::default()
+    };
+    let (_, ran) = attempt("read_file", &json!({"path":"a"}), &mut denied, |_| {});
+    assert!(ran);
+}
+
+#[test]
+fn a_document_is_checked_before_the_program_is_asked_for_it() {
+    let args = json!({"output":"letter.docx","title":"Letter"});
+    let refusals: [Set; 2] = [|w| on(&w.no_documents), |w| on(&w.signed_out)];
+    for set in refusals {
+        let (result, ran) = attempt("create_document", &args, &mut Turn::default(), set);
+        assert!(!ran && result["reason"] == "document_blocked", "{result}");
+    }
+    let (_, ran) = attempt("create_document", &args, &mut Turn::default(), |_| {});
+    assert!(ran);
+}
+
+#[test]
+fn a_yes_to_a_remote_action_counts_only_while_the_chat_is_active() {
+    for (stopped, signed_out) in [(true, false), (false, true), (false, false)] {
+        let (mut rt, world) = chat(vec![]);
+        let seen = world.clone();
+        let mut ui = person(move |_| {
+            // The answer arrives after something else changed.
+            seen.cancel.store(stopped, Ordering::Release);
+            seen.signed_out.store(signed_out, Ordering::Release);
+            "once"
+        });
+        let mut turn = Turn::default();
+        let args = json!({"path":"a"});
+        let result = rt
+            .execute("workspace_delete", &args, &mut turn, &world.cancel, &mut ui)
+            .unwrap();
+        let refused = stopped || signed_out;
+        assert_eq!(world.ran.borrow().is_empty(), refused, "{result}");
+        assert_eq!(turn.denied, refused);
+    }
+}
+
+#[test]
+fn signing_out_ends_the_request_before_its_next_tool() {
+    let (mut rt, world) = chat(vec![calls(&[
+        ("read_file", json!({"path":"a"})),
+        ("read_file", json!({"path":"b"})),
+    ])]);
+    rt.host.runs = Box::new(|world, _, _| {
+        on(&world.signed_out);
+        json!({"ok":true,"text":"Text."})
+    });
+    let failed = rt.turn(
+        "Read both",
+        &AtomicBool::new(false),
+        &mut person(|_| "once"),
+    );
+    assert!(failed.is_err());
+    assert_eq!(world.ran.borrow().len(), 1);
+}
+
+#[test]
+fn signing_out_ends_the_tries_to_reach_the_model() {
+    let lost = || {
+        Err(ModelError {
+            passing: Some("connection lost"),
+            busy: false,
+            error: anyhow::anyhow!("lost"),
+        })
+    };
+    for (after, tries) in [(0, 1), (2, 3), (9, 4)] {
+        let (mut rt, world) = chat(vec![]);
+        let script = [lost(), lost(), lost(), Ok(say("Here."))];
+        rt.host.script = RefCell::new(script.into());
+        // The pause before each new try is where the sign-in ends.
+        let count = std::cell::Cell::new(0);
+        let seen = world.clone();
+        let mut ui = person(|_| "once");
+        rt.host.paused = Some(Box::new(move || {
+            if count.replace(count.get() + 1) == after {
+                on(&seen.signed_out);
+            }
+        }));
+        let result = rt.turn("Hello", &AtomicBool::new(false), &mut ui);
+        assert_eq!(result.is_ok(), after == 9);
+        assert_eq!(world.asked.borrow().len(), tries, "signed out at {after}");
+    }
+}
+
+#[test]
+fn a_chat_is_named_only_while_it_is_active() {
+    let (mut rt, world) = chat(vec![say("Garden plans")]);
+    rt.host.conv.meta["title"] = json!("");
+    on(&world.signed_out);
+    let go = AtomicBool::new(false);
+    assert_eq!(rt.retitle(Some("Plan my garden"), &go), None);
+    assert!(world.asked.borrow().is_empty());
+    world.signed_out.store(false, Ordering::Release);
+    let name = rt.retitle(Some("Plan my garden"), &go);
+    assert_eq!(name.as_deref(), Some("Garden plans"));
+}
+
+#[test]
+fn a_saved_turn_carries_the_programs_time() {
+    let (mut rt, world) = chat(vec![say("Hello.")]);
+    rt.turn("Hi", &AtomicBool::new(false), &mut person(|_| "once"))
+        .unwrap();
+    assert_eq!(world.saved.borrow()[0]["when"], 1000.0);
+}

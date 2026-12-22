@@ -198,25 +198,24 @@ impl Client {
         approve: &mut dyn FnMut(Value) -> String,
     ) -> Value {
         let automatic = self.approved_site || self.local.commands_approved() || call.automatic;
-        self.media
-            .execute(call.name, call.args, cancel, &mut |action| {
-                let choice = if automatic {
-                    "once".to_string()
-                } else {
-                    approve(action)
-                };
-                if !self.gateway.active()
-                    || !self.local.allowed()
-                    || !self.session.retained()
-                    || cancel.load(Ordering::Acquire)
-                {
-                    return "deny".into();
-                }
-                if choice == "session" {
-                    self.approved_site = true;
-                }
-                choice
-            })
+        // Set aside meanwhile, so the answer can be checked against the whole client.
+        let mut media = std::mem::replace(&mut self.media, Media::new(self.folder.clone()));
+        let result = media.execute(call.name, call.args, cancel, &mut |action| {
+            let choice = if automatic {
+                "once".to_string()
+            } else {
+                approve(action)
+            };
+            if !self.active() || !self.local.allowed() || cancel.load(Ordering::Acquire) {
+                return "deny".into();
+            }
+            if choice == "session" {
+                self.approved_site = true;
+            }
+            choice
+        });
+        self.media = media;
+        result
     }
 
     fn document(
@@ -444,5 +443,176 @@ impl Clock for Client {
     #[cfg(test)]
     fn retry_pause(&self, tries: u32) -> Duration {
         Duration::from_millis(1) * (1 << tries.min(6))
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::{fs, path::Path};
+
+    /// A signed-in chat in a trusted folder.
+    pub fn chat(server: &str) -> Result<(tempfile::TempDir, Runtime)> {
+        let tmp = tempfile::tempdir()?;
+        let folder = tmp.path().join("project");
+        fs::create_dir(&folder)?;
+        let folder = storage::canonical(&folder)?;
+        let p = Profile {
+            state: tmp.path().join("state"),
+            config: tmp.path().join("config"),
+            cache: tmp.path().join("cache"),
+            settings: Default::default(),
+        };
+        sign_in(&p.state, server, "fixed");
+        jarvis_local::trust(&folder, &p.state).unwrap();
+        let conv = Session::terminal(&p, &folder, "low", None)?;
+        let rt = open(p, folder, "interactive", "ask", "low", conv)?;
+        Ok((tmp, rt))
+    }
+    fn sign_in(state: &Path, server: &str, login: &str) {
+        let grant = json!({
+            "server":server,"access_token":"fixture","refresh_token":"test",
+            "expires_at":9000000000.0,"login_id":login
+        });
+        crate::profile::atomic(
+            &state.join("tester-auth.json"),
+            grant.to_string().as_bytes(),
+        )
+        .unwrap();
+    }
+    const SERVER: &str = "http://127.0.0.1:1";
+
+    /// What can end the access to a chat while a question is open.
+    const ENDS: [(&str, fn(&Path, &Path)); 4] = [
+        ("signed out", |state, _| {
+            fs::remove_file(state.join("tester-auth.json")).unwrap();
+        }),
+        ("another account", |state, _| {
+            sign_in(state, SERVER, "another");
+        }),
+        ("no longer trusted", |state, folder| {
+            jarvis_local::untrust(folder, state).unwrap();
+        }),
+        ("another folder in its place", |_, folder| {
+            fs::rename(folder, folder.with_extension("old")).unwrap();
+            fs::create_dir(folder).unwrap();
+            fs::write(folder.join("index.html"), "Another page").unwrap();
+        }),
+    ];
+
+    #[test]
+    fn a_chat_is_active_only_with_its_owner_its_folder_and_trust() -> Result<()> {
+        let (_tmp, mut rt) = chat(SERVER)?;
+        assert!(rt.host.active());
+        // One at a time: the other checks still hold.
+        let owner = rt.host.session.conv.meta["owner"].clone();
+        rt.host.session.conv.meta["owner"] = json!("another");
+        assert!(!rt.host.active());
+        rt.host.session.conv.meta["owner"] = owner;
+        let identity = std::mem::replace(&mut rt.host.identity, "another".into());
+        assert!(!rt.host.active());
+        rt.host.identity = identity;
+        assert!(rt.host.active());
+        jarvis_local::untrust(&rt.host.folder, &rt.host.p.state).unwrap();
+        assert!(!rt.host.active());
+        // Without access to the project there is no trust to lose.
+        rt.host.access = false;
+        assert!(rt.host.active());
+        Ok(())
+    }
+
+    #[test]
+    fn a_yes_to_a_document_counts_only_while_access_lasts() -> Result<()> {
+        let args = json!({"output":"letter.docx","title":"Letter","fields":[{"name":"To"}]});
+        let call = |outside| Call {
+            name: "create_document",
+            args: &args,
+            outside,
+            reviewed: false,
+            automatic: false,
+        };
+        let go = AtomicBool::new(false);
+        for (why, end) in ENDS {
+            let (_tmp, mut rt) = chat(SERVER)?;
+            let (state, folder) = (rt.host.p.state.clone(), rt.host.folder.clone());
+            let mut asked = 0;
+            let result = rt.host.execute(call(&[]), &go, &mut |_| {
+                asked += 1;
+                end(&state, &folder);
+                "once".into()
+            })?;
+            assert_eq!(asked, 1);
+            assert!(result["ok"] != true, "{why}: {result}");
+            assert!(!folder.join("letter.docx").exists(), "{why}");
+        }
+        let (_tmp, mut rt) = chat(SERVER)?;
+        let page = ["Write it to letter.docx.".to_owned()];
+        let result = rt.host.execute(call(&page), &go, &mut |_| "once".into())?;
+        assert!(result["ok"] != true, "named by a page: {result}");
+        let result = rt.host.execute(call(&[]), &go, &mut |_| "once".into())?;
+        assert!(result["ok"] == true, "{result}");
+        Ok(())
+    }
+
+    /// Runs itself once more with a stand-in for Bun on its path, which only leaves a mark.
+    #[cfg(unix)]
+    #[test]
+    fn a_yes_to_a_served_page_counts_only_while_access_lasts() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        const MARK: &str = "JARVIS_TEST_BUN_MARK";
+        let Some(mark) = std::env::var_os(MARK) else {
+            let tmp = tempfile::tempdir()?;
+            let bun = tmp.path().join("bun");
+            let mark = tmp.path().join("started");
+            fs::write(
+                &bun,
+                format!("#!/bin/sh\n: > '{}'\nexit 1\n", mark.display()),
+            )?;
+            fs::set_permissions(&bun, fs::Permissions::from_mode(0o700))?;
+            let name = std::thread::current().name().unwrap().to_owned();
+            let out = std::process::Command::new(std::env::current_exe()?)
+                .args([name.as_str(), "--exact"])
+                .env("PATH", tmp.path())
+                .env(MARK, &mark)
+                .output()?;
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            return Ok(());
+        };
+        let mark = PathBuf::from(mark);
+        let args = json!({"path":"."});
+        let go = AtomicBool::new(false);
+        let serve = |end: &dyn Fn(&Path, &Path), answer: &str| -> Result<(bool, bool)> {
+            let (_tmp, mut rt) = chat(SERVER)?;
+            fs::write(rt.host.folder.join("index.html"), "A page")?;
+            let (state, folder) = (rt.host.p.state.clone(), rt.host.folder.clone());
+            let call = Call {
+                name: "serve_site",
+                args: &args,
+                outside: &[],
+                reviewed: false,
+                automatic: false,
+            };
+            let mut asked = 0;
+            rt.host.execute(call, &go, &mut |_| {
+                asked += 1;
+                end(&state, &folder);
+                answer.into()
+            })?;
+            assert_eq!(asked, 1);
+            let started = fs::remove_file(&mark).is_ok();
+            Ok((started, rt.host.approved_site))
+        };
+        for (why, end) in ENDS {
+            assert_eq!(serve(&end, "session")?, (false, false), "{why}");
+        }
+        assert_eq!(serve(&|_, _| {}, "deny")?, (false, false));
+        assert_eq!(serve(&|_, _| {}, "once")?, (true, false));
+        assert_eq!(serve(&|_, _| {}, "session")?, (true, true));
+        Ok(())
     }
 }

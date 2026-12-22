@@ -15,6 +15,9 @@ impl<H: Host> Runtime<H> {
         if !title.is_empty() && self.host.conversation().meta["auto_title"] != title.as_str() {
             return None;
         }
+        if !self.active() {
+            return None;
+        }
         let short = |text: &str| redacted(text).chars().take(800).collect::<String>();
         let text = |turn: &Value, key: &str| short(turn[key].as_str().unwrap_or_default());
         let turns = self.host.conversation().turns();

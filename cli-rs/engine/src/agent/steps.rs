@@ -200,6 +200,7 @@ impl<H: Host> Runtime<H> {
                             );
                             self.host.sleep(pause.min(Duration::from_millis(20)));
                         }
+                        ensure!(self.active(), "Cancelled or session changed");
                     }
                     (Err(error), Some((_, false))) => {
                         return Err(error.error.context(
