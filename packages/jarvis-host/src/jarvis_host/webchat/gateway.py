@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
 from jarvis.client.research import ROUTES as WEB_ROUTES
+from jarvis.jsonutil import obj
 from jarvis.model import ModelError, RelayConnectError, RelayError, short_model_name
 from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
 from jarvis_host.webchat.gateway_research import ResearchGateway
@@ -67,7 +68,7 @@ STANDING_REFUSALS: dict[str, tuple[int, str, str]] = {
     ),
     "paused": (HTTPStatus.FORBIDDEN, "paused", PAUSED),
 }
-_MODEL_KEYS = ("status", "context_length", "vision")
+_MODEL_KEYS = ("status", "context_length")
 
 
 type Refusal = tuple[int, dict[str, object], tuple[tuple[str, str], ...]]
@@ -315,12 +316,15 @@ class Gateway:
         if isinstance(listed, list) and listed and isinstance(listed[0], dict):
             first = listed[0]
             label = short_model_name(first.get("id"))
+            reads = obj(first.get("architecture")).get("input_modalities")
             data = [
                 {
                     "id": model.config.model,
                     "object": "model",
                     **({"display_name": label} if label else {}),
                     **{key: first[key] for key in _MODEL_KEYS if key in first},
+                    # The CLI sends pictures and its own page checks only to a model that sees.
+                    "vision": isinstance(reads, list) and "image" in reads,
                 }
             ]
         exchange.answer(HTTPStatus.OK, {"object": "list", "data": data})

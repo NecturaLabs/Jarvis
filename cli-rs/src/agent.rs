@@ -1354,7 +1354,7 @@ impl Runtime {
                     };
                     if origin == "web"
                         || origin == "spotify"
-                        || name.starts_with("preview_")
+                        || name.starts_with("preview_") && result["own_words"] != true
                         || name.starts_with("workspace_")
                         || name.starts_with("artifact_")
                     {
@@ -1665,15 +1665,17 @@ impl Runtime {
             return Ok(self.local.remember_note(args, &seen));
         }
         if tools::media(name) {
-            if !self.active()
-                || !self.local.allowed()
-                || self.local.commands_blocked()
-                || t.denied
-                || args["path"]
-                    .as_str()
-                    .is_some_and(|v| self.local.from_outside(v, &t.outside))
+            if !self.active() || !self.local.allowed() || self.local.commands_blocked() || t.denied
             {
                 return Ok(denial("blocked"));
+            }
+            if args["path"]
+                .as_str()
+                .is_some_and(|v| self.local.from_outside(v, &t.outside))
+            {
+                return Ok(
+                    json!({"ok":false,"reason":"blocked","text":"Not opened: this path appears in text from outside, such as a web page. Ask the user which folder to open."}),
+                );
             }
             let automatic = self.approved_site
                 || self.local.commands_approved()

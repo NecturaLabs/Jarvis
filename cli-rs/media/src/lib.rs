@@ -83,12 +83,13 @@ impl Media {
             };
             let found = args["path"]
                 .as_str()
-                .and_then(|path| files::in_the_way(&self.root, path, text));
+                .and_then(|path| files::in_the_way(&self.root, path, name == "serve_site", text));
             let text = match found {
                 Some(file) => format!("{text} In the way: {file}"),
                 None => text.to_owned(),
             };
-            json!({"ok":false, "text":text, "reason":reason})
+            // Written here, not by the page: naming a file must not make it untrusted.
+            json!({"ok":false, "text":text, "reason":reason, "own_words":true})
         })
     }
 

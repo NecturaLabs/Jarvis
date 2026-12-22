@@ -326,7 +326,8 @@ fn service_status(
 }
 
 fn apply_model(rt: &mut Runtime, model: &Value) {
-    rt.vision = model["pictures"] == true;
+    // Servers before 2026-12-22 never said, and a model taken for blind checks its pages unseen.
+    rt.vision = model["pictures"] != false;
     rt.model = model["name"].as_str().unwrap_or("Jarvis").to_owned();
     rt.context = model["context"]
         .as_u64()
@@ -1025,7 +1026,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 rt.vision = models
                     .iter()
                     .find(|m| m["id"] == name)
-                    .is_some_and(|m| m["vision"] == true);
+                    .is_some_and(|m| m["vision"] != false);
                 rt.context = models
                     .iter()
                     .find(|m| m["id"] == name)

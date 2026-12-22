@@ -23,12 +23,15 @@ calm.
 Play: run the rules in fixed steps apart from drawing with requestAnimationFrame. Repeat held
 keys after a short delay, stop keys from scrolling the page and add touch controls. Pause when
 the window loses focus. Include a start screen, pause, game over with a quick restart and a saved
-best score. Keep the first ten seconds easy and speed up in steps a player can feel. A loss is
+best score. The keys a player hammers in play, such as the drop key, must not leave the game over
+screen. Keep the first ten seconds easy and speed up in steps a player can feel. A loss is
 the player's mistake: show dangers early enough to react and let no single key press end a round
 by surprise. Move fast things in several small steps so they cannot pass through others.
 
-Before finishing, test the rules with a script. Then play in the preview: start, move, score,
+Before finishing, test the rules with a script. Then play in the preview. It opens the project
+folder as it is, so make no copy of it for that and add no debug output. Steps: start, move, score,
 pause, lose and restart. Look at screenshots of the start screen, the middle of a game and game
-over at desktop and phone sizes. Compare them with a polished game of the same kind, name the
+over at desktop and phone sizes, and check that every panel and slot is filled and nothing is cut
+off. Compare them with a polished game of the same kind, name the
 three weakest points to yourself, fix them and look again. Report only features you saw working
 on the screen.

@@ -301,6 +301,9 @@ pub fn assets(root: &Path, public: bool, cancel: &AtomicBool) -> Result<Assets> 
                 return Err(LIMIT);
             }
             let (name, directory) = item.map_err(|_| MIXED)?;
+            if !public && (!safe_name(&name) || directory && name == "node_modules") {
+                continue; // The preview never copies these, so a project folder can be opened as it is.
+            }
             if !safe_name(&name) {
                 return Err(MIXED);
             }
@@ -339,9 +342,8 @@ fn asset(path: &Path) -> bool {
 }
 
 /// Name the file that made `assets` refuse a folder, so it can be moved or removed.
-pub fn in_the_way(root: &Path, path: &str, refusal: &str) -> Option<String> {
-    let public = refusal == PRIVATE;
-    if !public && refusal != MIXED {
+pub fn in_the_way(root: &Path, path: &str, public: bool, refusal: &str) -> Option<String> {
+    if refusal != PRIVATE && refusal != MIXED {
         return None;
     }
     let path = Path::new(path.trim());
@@ -357,8 +359,12 @@ pub fn in_the_way(root: &Path, path: &str, refusal: &str) -> Option<String> {
         for item in fs::read_dir(folder).ok()?.flatten() {
             left -= 1;
             let (path, kind) = (item.path(), item.file_type().ok()?);
-            let plain = item.file_name().to_str().is_some_and(safe_name) && !kind.is_symlink();
-            if left == 0 || !plain || public && !kind.is_dir() && !asset(&path) {
+            let plain = item.file_name().to_str().is_some_and(safe_name);
+            if !public && (!plain || kind.is_dir() && item.file_name() == "node_modules") {
+                continue;
+            }
+            if left == 0 || !plain || kind.is_symlink() || public && !kind.is_dir() && !asset(&path)
+            {
                 let shown = path.strip_prefix(root).ok()?;
                 return Some(shown.to_str()?.replace('\\', "/"));
             }

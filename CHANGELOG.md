@@ -1127,6 +1127,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Hands-free listening on Web and in the CLI checked the last bit of a finished spoken request for the wake word. That
   audio is now dropped.
+- The CLI never sent pictures to the model, not even the screenshots Jarvis takes to check a page it built. The server
+  did not say that its model can see, and the CLI took that as no.
+- The CLI's page preview opens a project folder as it is and leaves out hidden files and packages. Jarvis had to make a
+  copy first. A refusal of its own no longer counts as untrusted text, which blocked the next try.
 - Linting took most of the time when the CLI built something new, up to 17 minutes for a small game. Jarvis now lets the
   tools fix what they can, corrects the rest in one step, and does not apply TypeScript's type rules to plain JavaScript.
 - The CLI could replace a whole file with its first few lines. A replacement that drops more than half of a longer

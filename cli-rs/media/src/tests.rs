@@ -50,7 +50,7 @@ fn snapshot_is_private_immutable_and_matches_the_mount() {
     let elsewhere = root.parent().unwrap().join("elsewhere/index.html");
     fs::create_dir_all(root.join("site/.cache")).unwrap();
     fs::write(root.join("site/index.html"), "page").unwrap();
-    let refused = Snapshot::new(&root, "site", false, &ACTIVE).err();
+    let refused = Snapshot::new(&root, "site", true, &ACTIVE).err();
     assert!(refused.unwrap().contains("such as dist"));
     let refused = Snapshot::new(&root, elsewhere.to_str().unwrap(), true, &ACTIVE).err();
     assert!(refused.unwrap().contains("in the project"));
@@ -115,10 +115,9 @@ fn snapshot_refuses_private_files_links_missing_entry_and_bad_paths() {
         let extra = root.join("dist").join(name);
         fs::write(&extra, b"hidden").unwrap();
         assert!(Snapshot::new(&root, "dist", true, &ACTIVE).is_err());
-        assert_eq!(
-            Snapshot::new(&root, "dist", false, &ACTIVE).is_ok(),
-            name == "hidden.json"
-        );
+        // The preview opens a project folder as it is and leaves these out of its copy.
+        let copy = files::assets(&root.join("dist"), false, &ACTIVE).unwrap();
+        assert_eq!(copy.contains_key(name), name == "hidden.json");
         fs::remove_file(extra).unwrap();
     }
     let source = root.join("dist/index.html");
@@ -179,21 +178,35 @@ fn linked_parents_do_not_expose_media_or_builds() {
 }
 
 #[test]
+fn a_preview_leaves_packages_out() {
+    let temp = project();
+    let root = temp.path().canonicalize().unwrap();
+    let package = root.join("dist/node_modules/tool");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("index.js"), "x").unwrap();
+    let copy = files::assets(&root.join("dist"), false, &ACTIVE).unwrap();
+    assert!(!copy.keys().any(|name| name.contains("node_modules")));
+}
+
+#[test]
 fn a_folder_that_cannot_be_served_names_the_file_in_the_way() {
     let temp = project();
     let root = temp.path().canonicalize().unwrap();
-    for (extra, public) in [("js/scratch.txt", true), ("js/.env", false)] {
+    for extra in ["js/scratch.txt", "js/.env"] {
         let path = root.join("dist").join(extra);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "x").unwrap();
-        let refusal = files::assets(&root.join("dist"), public, &ACTIVE).unwrap_err();
+        let refusal = files::assets(&root.join("dist"), true, &ACTIVE).unwrap_err();
         assert_eq!(
-            files::in_the_way(&root, "dist/index.html", refusal),
+            files::in_the_way(&root, "dist/index.html", true, refusal),
             Some(format!("dist/{extra}"))
         );
         fs::remove_file(path).unwrap();
     }
-    assert_eq!(files::in_the_way(&root, "dist", "Another reason."), None);
+    assert_eq!(
+        files::in_the_way(&root, "dist", true, "Another reason."),
+        None
+    );
 }
 
 #[test]

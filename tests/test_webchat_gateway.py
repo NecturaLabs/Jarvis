@@ -80,6 +80,7 @@ class Strata:
 
     sent: list[httpx.Request] = field(default_factory=list[httpx.Request])
     fail: int = 0  # answer every call with this status
+    modalities: list[str] = field(default_factory=list[str])  # what its model reads, when told
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.sent.append(request)
@@ -87,6 +88,8 @@ class Strata:
             return httpx.Response(self.fail, json={"error": {"message": "prompt too long"}})
         if request.url.path.endswith("/models"):
             listed = {"id": "x", "path": "/home/owner/model.gguf", "status": {"value": "loaded"}}
+            if self.modalities:
+                listed["architecture"] = {"input_modalities": self.modalities}
             return httpx.Response(200, json={"data": [{**listed, "context_length": 65536}]})
         body = json.loads(request.content)
         if body.get("stream"):
@@ -195,7 +198,15 @@ def test_the_model_list_names_the_owners_model_and_nothing_of_the_server(served:
         "object": "model",
         "status": {"value": "loaded"},
         "context_length": 65536,
+        "vision": False,
     }
+
+
+def test_the_model_list_says_whether_the_model_sees_pictures(served: Served) -> None:
+    served.strata.modalities = ["text", "image"]
+    with served.cli() as cli:
+        (entry,) = cli.get(MODELS).json()["data"]
+    assert entry["vision"] is True
 
 
 def test_a_call_goes_to_strata_with_the_owners_key_capped_and_unpinned(served: Served) -> None:
@@ -560,7 +571,12 @@ def test_model_list_shares_only_short_family_and_version(
     monkeypatch.setattr(Strata, "__call__", listing)
     with served.cli() as cli:
         (entry,) = cli.get(MODELS).json()["data"]
-    assert entry == {"id": "owner-model", "object": "model", "display_name": "Example 4"}
+    assert entry == {
+        "id": "owner-model",
+        "object": "model",
+        "display_name": "Example 4",
+        "vision": False,
+    }
 
 
 @pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout])
