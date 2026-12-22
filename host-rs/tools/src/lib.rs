@@ -26,6 +26,7 @@ use anyhow::Context as _;
 use jarvis_program::log::{Event, Level, Outcome};
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
+use jarvis_tools_pc::apart;
 use jarvis_tools_spotify::{Memory, Spotify, Step, world::World};
 use jarvis_tools_web::{
     Web,
@@ -136,24 +137,29 @@ pub struct Place {
     pub networks: PathBuf,
     pub world: Arc<dyn World>,
     pub runner: Arc<dyn Runner>,
-    /// This program, for a sandbox to run its `bridge`.
+    /// This program, which starts itself for what [`helped`] does.
     pub program: PathBuf,
 }
 
-/// Does `bridge <folder> <port> <socket>` when the command line says so: the program is then in the
-/// sandbox of a download that it started itself.
-pub fn bridged() -> Option<ExitCode> {
+/// Does what the program starts itself for, when the command line says so: `bridge <folder> <port>
+/// <socket>` in the sandbox of a download, and `match` for the regular expression of a search.
+pub fn helped() -> Option<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [command, folder, port, socket] = &args[..] else {
-        return None;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (ran, failed) = match args[..] {
+        ["bridge", folder, port, socket] => {
+            let port = port.parse().ok();
+            let ran =
+                port.and_then(|port| bridge::run(folder.as_ref(), port, socket.as_ref()).ok());
+            (ran, "the bridge of a download could not run")
+        }
+        [apart::COMMAND] => {
+            let ran = apart::run().ok().map(|()| ExitCode::SUCCESS);
+            (ran, "the matcher of a search could not go on")
+        }
+        _ => return None,
     };
-    (command == "bridge").then(|| {
-        let ran = port
-            .parse()
-            .ok()
-            .and_then(|port| bridge::run(folder.as_ref(), port, socket.as_ref()).ok());
-        ran.unwrap_or_else(|| jarvis_program::failed("the bridge of a download could not run"))
-    })
+    Some(ran.unwrap_or_else(|| jarvis_program::failed(failed)))
 }
 
 /// Runs until Python closes the socket. `connect` makes the network, given Python's certificate

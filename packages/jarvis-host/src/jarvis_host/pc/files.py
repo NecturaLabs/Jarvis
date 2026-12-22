@@ -60,6 +60,7 @@ from jarvis_host.pc.boundary import (
     inside_roots,
 )
 from jarvis_host.pc.filereport import Reports, Row, matches
+from jarvis_host.pc.regexcost import why_costly
 from jarvis_host.pc.workspace import (
     file_ops_wording,
     folder_problem,
@@ -75,40 +76,44 @@ log = logging.getLogger(__name__)
 
 MAX_PATH = 1000
 MAX_CONTENT = 20000
-MAX_ENTRIES = 200
-MAX_SCANNED = 10_000  # entries read from one folder; a bigger one is listed from these
-MAX_READ_BYTES = 4 * 1024 * 1024
+_LIMITS: dict[str, Any] = contract.FILES["limits"]
+MAX_ENTRIES: int = _LIMITS["entries"]
+MAX_SCANNED: int = _LIMITS[
+    "scanned"
+]  # entries read from one folder; a bigger one is listed from these
+MAX_READ_BYTES: int = _LIMITS["read_bytes"]
 KIB = 1024
 # A result's header without its path, its closing line and the agent's wrapper around it.
 HEADROOM = 200 + DATA_WRAP_CHARS
 # What one result always holds, however long its path: a few spelled-out brackets, so reading
 # in parts always moves on. Only a path near MAX_PATH at the lowest cap makes a result overshoot.
-MIN_ROOM = 32
+MIN_ROOM: int = _LIMITS["least_room"]
 FILE_MODE = 0o644
 FOLDER_MODE = 0o755
 _CARRIED_MODE = 0o666  # what a replace keeps of the old file's mode: never execute or special bits
-PREVIEW_WIDTH = 160
+PREVIEW_WIDTH: int = _LIMITS["preview"]
 _FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _SWAPPED = frozenset({errno.ELOOP, errno.ENOTDIR})  # a name on the way became a link or a file
 
 # A search (`search_files`) is cut short at any of these, and says so.
-SEARCH_LIMIT = 50  # matches shown unless the call asks for fewer or more
-MAX_SEARCH_LIMIT = 200
-MAX_SEARCH_FILES = 20_000  # files looked at in one search
-MAX_SEARCH_FILE = 2 * 1024 * 1024  # a file bigger than this is passed over
-MAX_SEARCH_BYTES = 256 * 1024 * 1024  # text read in one search
-SEARCH_SECONDS = 8.0
-MAX_SEARCH_DEPTH = 24
+SEARCH_LIMIT: int = _LIMITS["search_shown"]  # matches shown unless the call asks for fewer or more
+MAX_SEARCH_LIMIT: int = _LIMITS["search_most"]
+MAX_SEARCH_FILES: int = _LIMITS["search_files"]  # files looked at in one search
+MAX_SEARCH_FILE: int = _LIMITS["search_file_bytes"]  # a file bigger than this is passed over
+MAX_SEARCH_BYTES: int = _LIMITS["search_bytes"]  # text read in one search
+SEARCH_SECONDS: float = _LIMITS["search_s"]
+MAX_SEARCH_DEPTH: int = _LIMITS["search_depth"]
 MAX_PATTERN = 300
-MATCH_WIDTH = 600  # how much of a line a regular expression looks at
-SNIPPET_WIDTH = 200  # how much of a matching line is shown
-MAX_OPEN_REPEATS = 3  # open-ended repeats (`*`, `+`) in one regular expression
-_WIDE_REPEAT = 20  # `{n,m}` with a bigger `m` is as costly as an open-ended repeat
-_SKIPPED_FOLDERS = frozenset(
-    {*VERSION_CONTROL, "node_modules", "__pycache__", ".venv", ".mypy_cache", ".pytest_cache"}
-)
+MATCH_WIDTH: int = _LIMITS["match_width"]  # how much of a line a regular expression looks at
+SNIPPET_WIDTH: int = _LIMITS["snippet"]  # how much of a matching line is shown
+_SKIPPED_FOLDERS = VERSION_CONTROL.union(contract.FILES["skipped"])
 _now = time.monotonic  # a search's clock, apart from every other use of the time
-_REPEAT_COUNT = re.compile(r"\{(\d*)(,?)(\d*)\}")
+
+
+def _say(group: str, what: str, shown: str = "", /, **values: object) -> str:
+    """Return one of the texts Rust says as well, about the file `shown`."""
+    words: str = contract.FILES[group][what]
+    return words.format(path=shown, **values)
 
 
 def _content(line: str) -> str:
@@ -182,11 +187,6 @@ def _open_inner(fd: int, name: str, *, make: bool) -> int:
     return os.open(name, _FOLDER_FLAGS, dir_fd=fd)
 
 
-def _unread(why: str, shown: str) -> str:
-    words: str = contract.FILES["said"][why]
-    return words.format(path=shown)
-
-
 def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_result]:
     """Open a file for reading without following any link or blocking on a pipe.
 
@@ -197,39 +197,39 @@ def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_
             or hard-linked when `single`.
     """
     if not path.name:
-        raise FileRefusalError(_unread("folder", shown), note="Use list_dir to see inside it.")
+        raise FileRefusalError(_say("said", "folder", shown), note=_say("said", "folder_note"))
     try:
         folder = open_folder(path.parent)
     except FileNotFoundError as exc:
-        raise FileRefusalError(_unread("missing", shown)) from exc
+        raise FileRefusalError(_say("said", "missing", shown)) from exc
     except OSError as exc:
         log.warning("a file could not be opened: %s", exc)
         why = "swapped" if exc.errno in _SWAPPED else "unopened"
-        raise FileRefusalError(_unread(why, shown)) from exc
+        raise FileRefusalError(_say("said", why, shown)) from exc
     try:
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
         fd = os.open(path.name, flags, dir_fd=folder)
     except FileNotFoundError as exc:
-        raise FileRefusalError(_unread("missing", shown)) from exc
+        raise FileRefusalError(_say("said", "missing", shown)) from exc
     except IsADirectoryError as exc:
         raise FileRefusalError(
-            _unread("folder", shown), note="Use list_dir to see inside it."
+            _say("said", "folder", shown), note=_say("said", "folder_note")
         ) from exc
     except OSError as exc:
         log.warning("a file could not be opened: %s", exc)
-        raise FileRefusalError(_unread("unopened", shown)) from exc
+        raise FileRefusalError(_say("said", "unopened", shown)) from exc
     finally:
         os.close(folder)
     info = os.fstat(fd)
     if stat.S_ISDIR(info.st_mode):
         os.close(fd)
-        raise FileRefusalError(_unread("folder", shown), note="Use list_dir to see inside it.")
+        raise FileRefusalError(_say("said", "folder", shown), note=_say("said", "folder_note"))
     if not stat.S_ISREG(info.st_mode):
         os.close(fd)
-        raise FileRefusalError(_unread("not_regular", shown))
+        raise FileRefusalError(_say("said", "not_regular", shown))
     if single and info.st_nlink > 1:
         os.close(fd)
-        raise FileRefusalError(_unread("linked", shown))
+        raise FileRefusalError(_say("said", "linked", shown))
     return fd, info
 
 
@@ -249,142 +249,9 @@ class _StopError(Exception):
         self.reason = reason
 
 
-@dataclass(slots=True)
-class _Group:
-    """A group of a regular expression as `_regex_problem` reads it."""
-
-    alts: list[str] = field(default_factory=list[str])  # each alternative's first character
-    open_repeat: bool = False  # holds a repeat that is open-ended or large
-    starting: bool = True  # the next thing read is the start of an alternative
-
-
-def _note(group: _Group, token: str) -> None:
-    """Record the first thing of an alternative: a plain character, or "*" for anything else."""
-    if group.starting:
-        group.alts.append(token)
-        group.starting = False
-
-
-def _repeat(pattern: str, at: int) -> tuple[int, bool] | None:
-    """Return the length of the repeat that starts at `at` and whether it is open-ended or large."""
-    char = pattern[at]
-    wide, length = char in "*+", 1
-    if char == "{":
-        found = _REPEAT_COUNT.match(pattern, at)
-        if found is None or not (found.group(1) or found.group(3)):
-            return None
-        low, comma, high = found.groups()
-        wide = (bool(comma) and (not high or int(high) > _WIDE_REPEAT)) or (
-            not comma and int(low) > _WIDE_REPEAT
-        )
-        length = found.end() - at
-    elif char != "?" and not wide:
-        return None
-    if pattern[at + length : at + length + 1] in {"?", "+"}:  # lazy or possessive
-        length += 1
-    return length, wide
-
-
-def _class_end(pattern: str, at: int) -> int:
-    """Return where the character class that starts at `at` ends."""
-    end = at + 1
-    if pattern[end : end + 1] == "^":
-        end += 1
-    if pattern[end : end + 1] == "]":
-        end += 1
-    while end < len(pattern) and pattern[end] != "]":
-        end += 2 if pattern[end] == "\\" else 1
-    return end + 1
-
-
-def _group_start(pattern: str, at: int) -> tuple[int, bool]:
-    """Return where the `(` at `at` ends and whether it opens a group (a flag does not)."""
-    if not pattern.startswith("(?", at):
-        return at + 1, True
-    kind, after = pattern[at + 2 : at + 3], pattern[at + 3 : at + 4]
-    if kind in {":", "=", "!", ">"}:
-        return at + 3, True
-    if kind == "<" and after in {"=", "!"}:
-        return at + 4, True
-    if kind == "<" or (kind == "P" and after == "<"):
-        return pattern.index(">", at) + 1, True
-    flags = re.compile(r"\(\?[aiLmsux-]+([:)])").match(pattern, at)
-    if flags is not None:
-        return flags.end(), flags.group(1) == ":"
-    # A conditional, `(?(1)yes|no)`, is a group whose condition ends here; a comment or a named
-    # back-reference is no group.
-    return pattern.index(")", at) + 1, kind == "("
-
-
-def _close(groups: list[_Group]) -> _Group | None:
-    """Close the innermost group and return it, or None for a `)` that closes none."""
-    if len(groups) == 1:
-        return None
-    done = groups.pop()
-    _note(done, "*")
-    groups[-1].open_repeat = groups[-1].open_repeat or done.open_repeat
-    return done
-
-
-def _regex_problem(pattern: str) -> str:
-    """Return why a regular expression is refused as too costly to run, or "" when it is fine.
-
-    Python's matcher backtracks, so a repeat inside a repeat (`(a+)+`), alternatives that start
-    alike inside a repeat (`(a|aa)*`), or several open-ended repeats on one line can take
-    longer than any search may. These are refused; a plain-text search has none of them.
-    The pattern has compiled already, so its brackets match.
-    """
-    groups = [_Group()]
-    closed: _Group | None = None  # the group just closed: a repeat after it applies to it
-    open_ended, at = 0, 0
-    while at < len(pattern):
-        char = pattern[at]
-        found = _repeat(pattern, at) if char in "*+?{" else None
-        if found is not None:
-            length, wide = found
-            if wide:
-                open_ended += 1
-                if closed is not None and (closed.open_repeat or _overlapping(closed)):
-                    return (
-                        "has a repeat inside a repeat, such as (a+)+, which can take forever "
-                        "to check. Say it more simply, or search for plain text"
-                    )
-                groups[-1].open_repeat = True
-            closed, at = None, at + length
-        elif char == "|":
-            _note(groups[-1], "*")
-            groups[-1].starting, closed, at = True, None, at + 1
-        elif char == ")":
-            closed, at = _close(groups), at + 1
-        elif char == "(":
-            _note(groups[-1], "*")
-            at, opens = _group_start(pattern, at)
-            if opens:
-                groups.append(_Group())
-            closed = None
-        else:
-            _note(groups[-1], char if char not in ".^$[\\" else "*")
-            closed = None
-            at = _class_end(pattern, at) if char == "[" else at + (2 if char == "\\" else 1)
-    if open_ended > MAX_OPEN_REPEATS:
-        return (
-            f"has more than {MAX_OPEN_REPEATS} open-ended repeats (* or +), which can take "
-            "forever to check. Say it more simply, or search for plain text"
-        )
-    return ""
-
-
-def _overlapping(group: _Group) -> bool:
-    """Return whether two alternatives of a group can start alike (an empty one always can)."""
-    starts = [alt.casefold() for alt in group.alts]
-    return len(starts) > 1 and (len(set(starts)) < len(starts) or "*" in starts)
-
-
-def _glob_problem(glob: str) -> str:
-    """Return why a file-name filter is refused, or "" when it is fine."""
-    if glob.startswith("/") or "\x00" in glob or ".." in glob.split("/"):
-        return "must be a name pattern such as *.py or src/*.py, with no .. and no leading /"
-    return ""
+def _bad_glob(glob: str) -> bool:
+    """Return whether a file-name filter could lead out of the folder searched."""
+    return glob.startswith("/") or "\x00" in glob or ".." in glob.split("/")
 
 
 def _glob_matches(glob: str, name: str, below: str) -> bool:
@@ -404,11 +271,10 @@ def _matcher(pattern: str, *, regex: bool, fold: bool) -> re.Pattern[str]:
     try:
         compiled = re.compile(pattern, flags)
     except (re.error, RecursionError, OverflowError) as exc:
-        msg = f"That is not a valid regular expression: {exc}."
+        msg = _say("searched", "invalid", why=exc)
         raise FileRefusalError(msg) from exc
-    if problem := _regex_problem(pattern):
-        msg = f"The pattern {problem}."
-        raise FileRefusalError(msg)
+    if problem := why_costly(pattern):
+        raise FileRefusalError(problem)
     return compiled
 
 
@@ -427,11 +293,13 @@ def _count(number: int, noun: str) -> str:
 
 def _stopped_words(reason: str) -> str:
     """Return how a search that was cut short says what cut it."""
-    return {
-        "files": f"after looking at {MAX_SEARCH_FILES} files",
-        "bytes": f"after reading {_size(MAX_SEARCH_BYTES)} of text",
-        "time": f"at its time limit of {SEARCH_SECONDS:g} seconds",
-    }[reason]
+    return _say(
+        "searched",
+        f"stop_{reason}",
+        count=MAX_SEARCH_FILES,
+        size=_size(MAX_SEARCH_BYTES),
+        seconds=f"{SEARCH_SECONDS:g}",
+    )
 
 
 def _snippet(line: str, start: int) -> str:
@@ -519,6 +387,13 @@ def _picture(path: Path, shown: str, data: bytes, info: os.stat_result) -> Resul
     return Result(said, Origin.FILE, look=look)
 
 
+def _leads_to_folder(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_dir()
+    except OSError:  # such as a link to itself
+        return False
+
+
 class FileOps:
     """`list_dir`, `read_file`, `search_files` and `write_file` within a `Boundary`.
 
@@ -567,7 +442,7 @@ class FileOps:
                     return picture
         text = preview_text(data, truncated=len(data) < info.st_size)
         if text is None:
-            msg = f"{shown} is not text ({_size(info.st_size)}), so it cannot be shown."
+            msg = _say("said", "not_text", shown, size=_size(info.st_size))
             raise FileRefusalError(msg)
         lines = text.splitlines(keepends=True)
         span, body, more = self._part(
@@ -576,12 +451,19 @@ class FileOps:
             max(1, int(args.get("from_char", 1))),
             shown,
         )
-        head = f"File {path.name} ({_size(info.st_size)}, changed {_when(info.st_mtime)}, {span}):"
+        head = _say(
+            "said",
+            "head",
+            name=path.name,
+            size=_size(info.st_size),
+            when=_when(info.st_mtime),
+            span=span,
+        )
         note = ""
         if more:
-            note = f"More follows: call read_file again with {more}."
+            note = _say("said", "more", more=more)
         elif len(data) >= MAX_READ_BYTES and info.st_size > MAX_READ_BYTES:
-            note = f"Only the first {_size(MAX_READ_BYTES)} can be read."
+            note = _say("said", "read_limit", size=_size(MAX_READ_BYTES))
         return self._reports.page(path, head, body, note)
 
     def _part(self, lines: list[str], first: int, column: int, shown: str) -> tuple[str, str, str]:
@@ -592,13 +474,13 @@ class FileOps:
         """
         total = len(lines)
         if total and first > total:
-            msg = f"{shown} has only {total} lines."
+            msg = _say("said", "few_lines", shown, total=total)
             raise FileRefusalError(msg)
         pending = lines[first - 1 :]
         length = len(_content(pending[0])) if pending else 0
         if column > 1:
             if column > length:
-                msg = f"Line {first} of {shown} has only {length} characters."
+                msg = _say("said", "few_characters", shown, line=first, total=length)
                 raise FileRefusalError(msg)
             pending[0] = pending[0][column - 1 :]
         room = self._room(shown)
@@ -606,7 +488,15 @@ class FileOps:
             # A line longer than a whole result: this piece of it, and where the next one starts.
             piece = cut_inert(pending[0], room)
             end = column - 1 + len(piece)
-            span = f"line {first} of {total}, characters {column} to {end} of {length}"
+            span = _say(
+                "said",
+                "span_piece",
+                line=first,
+                total=total,
+                first=column,
+                last=end,
+                length=length,
+            )
             return span, piece, f"from_line={first}, from_char={end + 1}"
         body, used, last = "", 0, first - 1
         for line in pending:
@@ -615,9 +505,8 @@ class FileOps:
             body += line
             used += inert_chars(line)
             last += 1
-        span = f"lines {first} to {last} of {total}" if total else "empty"
-        if column > 1:
-            span = f"lines {first} (from character {column}) to {last} of {total}"
+        which = "span_empty" if not total else "span_from" if column > 1 else "span"
+        span = _say("said", which, first=first, column=column, last=last, total=total)
         return span, body, f"from_line={last + 1}" if last < total else ""
 
     def list_dir(self, args: dict[str, Any]) -> Result:
@@ -629,7 +518,7 @@ class FileOps:
         path = self._boundary.readable(str(args["path"]), folder=True)
         shown = self._boundary.show(path)
         if not path.is_dir():
-            msg = f"{shown} is not a folder." if path.exists() else f"There's no folder {shown}."
+            msg = _say("listed", "not_folder" if path.exists() else "no_folder", shown)
             raise FileRefusalError(msg)
         hidden = args.get("hidden") is True
         pattern = str(args.get("pattern", "")).casefold()
@@ -637,11 +526,8 @@ class FileOps:
             folder = open_folder(path)
         except OSError as exc:
             log.warning("a folder could not be listed: %s", exc)
-            msg = (
-                f"The way to {shown} changed (a folder became a link), so it was not listed."
-                if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError)
-                else f"{shown} could not be listed."
-            )
+            changed = exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError)
+            msg = _say("listed", "swapped" if changed else "unopened", shown)
             raise FileRefusalError(msg) from exc
         try:  # an entry reads its details through the folder's descriptor, so it stays open
             rows, more = self._rows(folder, path, shown, hidden=hidden, pattern=pattern)
@@ -649,12 +535,12 @@ class FileOps:
             os.close(folder)
         rows.sort(key=lambda row: (not row[0], row[1].casefold()))
         room = max(MIN_ROOM, self._room(shown) - inert_chars(pattern))
-        what = (
-            f"more than {len(rows)} items"
-            if more
-            else f"{len(rows)} item{'' if len(rows) == 1 else 's'}"
+        what = _say(
+            "listed", "over" if more else "one" if len(rows) == 1 else "many", count=len(rows)
         )
-        text = f"Folder {shown} ({what}{', matching ' + pattern if pattern else ''}):"
+        if pattern:
+            what = _say("listed", "matching", what=what, pattern=pattern)
+        text = _say("listed", "head", shown, what=what)
         return self._reports.directory(path, text, rows, room, more=more)
 
     def _rows(
@@ -670,7 +556,7 @@ class FileOps:
                 entries = list(itertools.islice(found, MAX_SCANNED + 1))
         except OSError as exc:
             log.warning("a folder could not be listed: %s", exc)
-            msg = f"{shown} could not be listed."
+            msg = _say("listed", "unopened", shown)
             raise FileRefusalError(msg) from exc
         rows: list[tuple[bool, str, str]] = []
         for entry in entries[:MAX_SCANNED]:
@@ -680,7 +566,7 @@ class FileOps:
                 continue
             real = Path(os.path.realpath(path / entry.name))
             if self._boundary.secret(real) or self._boundary.hidden_closed(
-                real, folder=entry.is_dir()
+                real, folder=_leads_to_folder(entry)
             ):
                 continue
             rows.append(self._row(entry))
@@ -688,8 +574,8 @@ class FileOps:
 
     @staticmethod
     def _row(entry: os.DirEntry[str]) -> tuple[bool, str, str]:
+        folder = _leads_to_folder(entry)
         try:
-            folder = entry.is_dir()
             info = entry.stat(follow_symlinks=False)
         except OSError:
             return False, entry.name, f"- {entry.name} (unreadable)"
@@ -716,12 +602,10 @@ class FileOps:
                 there is nothing to look for.
         """
         pattern, name_filter = str(args.get("pattern", "")), str(args.get("glob", "")).strip()
-        if name_filter and (problem := _glob_problem(name_filter)):
-            msg = f"The glob {problem}."
-            raise FileRefusalError(msg)
+        if name_filter and _bad_glob(name_filter):
+            raise FileRefusalError(_say("searched", "bad_glob"))
         if not pattern and not name_filter:
-            msg = "Give a pattern to look for, a glob for file names, or both."
-            raise FileRefusalError(msg)
+            raise FileRefusalError(_say("searched", "nothing_asked"))
         regex = args.get("regex") is True
         matcher = (
             _matcher(pattern, regex=regex, fold=args.get("case_insensitive") is True)
@@ -731,7 +615,7 @@ class FileOps:
         path = self._boundary.readable(str(args["path"]), folder=True)
         shown = self._boundary.show(path)
         if not path.exists():
-            msg = f"There's no folder or file {shown}."
+            msg = _say("searched", "missing", shown)
             raise FileRefusalError(msg)
         scan = _Search(
             matcher,
@@ -753,7 +637,7 @@ class FileOps:
             stopped = stop.reason
         except OSError as exc:  # the matcher child could not start
             log.warning("the regular expression matcher could not start: %s", exc)
-            msg = "a regular expression cannot be searched here."
+            msg = _say("searched", "no_matcher")
             raise FileRefusalError(msg) from exc
         finally:
             if scan.worker is not None:
@@ -771,11 +655,8 @@ class FileOps:
             folder = open_folder(path.parent if single else path)
         except OSError as exc:
             log.warning("a folder could not be searched: %s", exc)
-            msg = (
-                f"The way to {shown} changed (a folder became a link), so it was not searched."
-                if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError)
-                else f"{shown} could not be searched."
-            )
+            changed = exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError)
+            msg = _say("searched", "swapped" if changed else "unopened", shown)
             raise FileRefusalError(msg) from exc
         try:
             if single:
@@ -871,7 +752,8 @@ class FileOps:
         """Return a text file's bytes, or None when it is not to be searched.
 
         It is opened by name from the open folder without following a link or blocking on a pipe;
-        what is opened must be a regular file, with one name when under home (as `read_file`).
+        what is opened must be a regular file, with one name where
+        `read_file` asks for that (`_single`).
 
         Raises:
             _StopError: reading it would pass the most a search reads.
@@ -884,9 +766,7 @@ class FileOps:
             return None
         try:
             info = os.fstat(file)
-            if not stat.S_ISREG(info.st_mode) or (
-                info.st_nlink > 1 and path.is_relative_to(self._boundary.home)
-            ):
+            if not stat.S_ISREG(info.st_mode) or (info.st_nlink > 1 and self._single(path)):
                 return None
             if info.st_size > MAX_SEARCH_FILE:
                 scan.too_big += 1
@@ -992,30 +872,29 @@ class FileOps:
     def _found(self, scan: _Search, shown: str, pattern: str, stopped: str) -> Result:
         """Return the result's data, and Jarvis's own note on what was left out and why."""
         looked = _snippet(pattern, 0)[:60]
-        what = f'"{looked}"' if pattern else f"files named {_snippet(scan.glob, 0)}"
-        where = f"{what} in {shown}"
-        seen = f"looked at {_count(scan.files, 'file')}"
+        glob = _snippet(scan.glob, 0)
+        which = "pattern" if pattern else "names"
+        what = {
+            "where": _say("searched", which, shown, pattern=looked, glob=glob),
+            "looked": _say("searched", "looked", files=_count(scan.files, "file")),
+            "files": _count(scan.hits, "file"),
+        }
         if not scan.out:
-            head = f"No matches for {where} ({seen})."
-        elif scan.mode == "content" and pattern:
-            head = (
-                f"{_count(scan.hits, 'matching line')} in {_count(scan.matched_files, 'file')} "
-                f"for {where} ({seen}):"
-            )
+            head = _say("searched", "none", **what)
+        elif not pattern:
+            head = _say("searched", "files_named", shown, glob=glob, **what)
+        elif scan.mode == "content":
+            what["files"] = _count(scan.matched_files, "file")
+            head = _say("searched", "lines", lines=_count(scan.hits, "matching line"), **what)
         else:
-            per = " (matching lines of each)" if scan.mode == "count" and pattern else ""
-            by = f"for {where}" if pattern else f"named {_snippet(scan.glob, 0)} in {shown}"
-            head = f"{_count(scan.hits, 'file')}{per} {by} ({seen}):"
+            head = _say("searched", "counts_for" if scan.mode == "count" else "files_for", **what)
         notes: list[str] = []
         if stopped == "more":
-            notes.append("More matches exist: narrow the pattern, glob or folder, or raise limit.")
+            notes.append(_say("searched", "more"))
         elif stopped:
-            notes.append(
-                f"The search stopped {_stopped_words(stopped)}, so the rest was not searched. "
-                "Narrow the folder or glob."
-            )
+            notes.append(_say("searched", "stopped", why=_stopped_words(stopped)))
         if scan.too_big:
-            notes.append(f"{_count(scan.too_big, 'file')} too big to search passed over.")
+            notes.append(_say("searched", "too_big", files=_count(scan.too_big, "file")))
         room = max(
             MIN_ROOM,
             self._room(shown) - inert_chars(head) - 60,
@@ -1049,13 +928,13 @@ class FileOps:
         mode = str(args.get("mode", "create"))
         shown = self._boundary.show(path)
         if path.exists() and not path.is_file():
-            msg = f"{shown} is not a regular file, so it was not written."
+            msg = _say("written", "not_regular", shown)
             raise FileRefusalError(msg)
         if mode == "create" and path.exists():
-            msg = f"{shown} already exists."
-            raise FileRefusalError(msg, note="Ask the owner whether to replace it or add to it.")
+            msg = _say("written", "exists", shown)
+            raise FileRefusalError(msg, note=_say("written", "exists_note"))
         if path.exists() and not _writable(path.stat(follow_symlinks=False)):
-            msg = f"{shown} is read-only, so it was not changed."
+            msg = _say("written", "read_only", shown)
             raise FileRefusalError(msg)
         new_folders = 0
         while not path.parents[new_folders].exists():
@@ -1085,11 +964,11 @@ class FileOps:
                 info = os.lstat(given)
             except OSError as exc:
                 log.warning("the workspace cannot be read: %s", exc)
-                problem = "cannot be read"
+                problem = _say("workspace", "unread")
             else:
                 judged = (info.st_dev, info.st_ino)
         if problem:
-            msg = f"The workspace {problem}, so {shown} was not written."
+            msg = _say("written", "workspace", shown, why=problem)
             raise FileRefusalError(msg)
 
         def vet(fd: int) -> None:
@@ -1100,12 +979,12 @@ class FileOps:
             """
             info = os.fstat(fd)
             reason = (
-                "is not the folder it was a moment ago"
+                _say("workspace", "another")
                 if (info.st_dev, info.st_ino) != judged
                 else folder_problem(info)
             )
             if reason:
-                msg = f"The workspace {reason}, so {shown} was not written."
+                msg = _say("written", "workspace", shown, why=reason)
                 raise FileRefusalError(msg)
 
         return len(boundary.workspace.parts) - 2, vet
@@ -1155,7 +1034,7 @@ class FileOps:
         path = Path(str(args["path"]))
         again = self._boundary.writable(str(path))
         shown = self._boundary.show(path)
-        changed = f"{shown} changed just before the write, so it was not written."
+        changed = _say("written", "changed", shown)
         if again != path:
             raise FileRefusalError(changed)
         vet = self._ready_workspace(path, shown)
@@ -1168,7 +1047,7 @@ class FileOps:
             if exc.errno in _SWAPPED or isinstance(exc, FileNotFoundError):
                 raise FileRefusalError(changed) from exc
             log.warning("a file could not be written: %s", exc)
-            msg = f"{shown} could not be written."
+            msg = _say("written", "failed", shown)
             raise FileRefusalError(msg) from exc
         target = _Target(
             folder,
@@ -1181,24 +1060,19 @@ class FileOps:
             content = _in_full(target, path, mode, content, args)
             _write(target, content.encode("utf-8"), "replace" if mode == "edit" else mode)
         except FileExistsError as exc:
-            msg = f"{shown} already exists."
-            raise FileRefusalError(
-                msg, note="Ask the owner whether to replace it or add to it."
-            ) from exc
+            msg = _say("written", "exists", shown)
+            raise FileRefusalError(msg, note=_say("written", "exists_note")) from exc
         except FileRefusalError:
             raise
         except OSError as exc:
             log.warning("a file could not be written: %s", exc)
-            msg = f"{shown} could not be written."
+            msg = _say("written", "failed", shown)
             raise FileRefusalError(msg) from exc
         finally:
             os.close(folder)
         sentence = _written(mode, shown, content, args)
         # The full path and its link for the model, which otherwise guesses what "~" is.
-        where = (
-            f"Its full path is {path}; as a link: {path.as_uri()}. "
-            "For tools only: never read it out."
-        )
+        where = _say("written", "where", str(path), link=path.as_uri())
         return Result(sentence, spoken=sentence, note=where)
 
     # --- the operations -----------------------------------------------------------------------
@@ -1463,8 +1337,8 @@ def _written(mode: str, shown: str, content: str, args: dict[str, Any]) -> str:
     """Return the sentence that says what a write did, the file by its name."""
     del content, args
     name = shown.rsplit("/", 1)[-1]
-    done = {"edit": "Changed", "replace": "Replaced", "append": "Added to"}.get(mode, "Created")
-    return f"{done} {name}."
+    done = {"edit": "edited", "replace": "replaced", "append": "appended"}.get(mode, "created")
+    return _say("written", done, name=name)
 
 
 def _bind_old(bound: dict[str, Any], path: Path, shown: str, *, single: bool) -> None:
@@ -1476,18 +1350,18 @@ def _bind_old(bound: dict[str, Any], path: Path, shown: str, *, single: bool) ->
     """
     try:
         old = path.stat(follow_symlinks=False)
-    except FileNotFoundError:
+    except FileNotFoundError, NotADirectoryError:
         bound["old_size"] = bound["old_file"] = None
     else:
         if single and old.st_nlink > 1:
-            msg = f"{shown} has another name on disk (a hard link), so it was not written."
+            msg = _say("written", "linked", shown)
             raise FileRefusalError(msg)
         bound["old_size"], bound["old_file"] = old.st_size, _identity(old)
     if bound["mode"] != "edit":
         return
     if bound["old_size"] is None:
-        msg = f"There is no file at {shown} to change."
-        raise FileRefusalError(msg, note="Create it instead.")
+        msg = _say("written", "nothing_to_edit", shown)
+        raise FileRefusalError(msg, note=_say("written", "nothing_to_edit_note"))
     _edited(_read_text(path, shown, single=single), bound, shown)
 
 
@@ -1515,24 +1389,24 @@ def _read_text(
         )
     except OSError as exc:
         log.warning("a file could not be read: %s", exc)
-        msg = f"{shown} could not be read."
+        msg = _say("written", "unread", shown)
         raise FileRefusalError(msg) from exc
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or (folder is not None and _state(info) != named):
-            msg = f"{shown} changed just before the write, so it was not written."
+            msg = _say("written", "changed", shown)
             raise FileRefusalError(msg)
         if single and info.st_nlink > 1:
-            msg = f"{shown} has another name on disk (a hard link), so it was not written."
+            msg = _say("written", "linked", shown)
             raise FileRefusalError(msg)
         if info.st_size > MAX_READ_BYTES:
-            msg = f"{shown} is too long to edit in place; replace it instead."
+            msg = _say("written", "too_long", shown)
             raise FileRefusalError(msg)
         data = handle.read(MAX_READ_BYTES + 1)
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        msg = f"{shown} is not UTF-8 text, so it was not edited."
+        msg = _say("written", "not_utf8", shown)
         raise FileRefusalError(msg) from exc
 
 
@@ -1548,14 +1422,14 @@ def _edited(text: str, args: dict[str, Any], shown: str) -> str:
     """
     find, new = str(args.get("find", "")), str(args.get("content", ""))
     if not find:
-        msg = "An edit needs find: the exact text to change."
+        msg = _say("written", "no_find")
         raise PassageError(msg)
     first = text.find(find)
     if first < 0:
-        msg = f"{shown} does not contain that text; read it again and copy the passage exactly."
+        msg = _say("written", "not_found", shown)
         raise PassageError(msg)
     if text.find(find, first + 1) >= 0:
-        msg = f"{shown} contains that text at least 2 times; give more of the lines around it."
+        msg = _say("written", "not_once", shown)
         raise PassageError(msg)
     return text.replace(find, new, 1)
 
@@ -1574,10 +1448,10 @@ def _check_replaced(target: _Target) -> os.stat_result | None:
         info = None
     found = None if info is None else _state(info)
     if (info is not None and not stat.S_ISREG(info.st_mode)) or found != target.old:
-        msg = f"{target.shown} changed just before the write, so it was not written."
+        msg = _say("written", "changed", target.shown)
         raise FileRefusalError(msg)
     if target.single and info is not None and info.st_nlink > 1:
-        msg = f"{target.shown} has another name on disk (a hard link), so it was not written."
+        msg = _say("written", "linked", target.shown)
         raise FileRefusalError(msg)
     return info
 

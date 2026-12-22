@@ -221,7 +221,7 @@ See [PC operations](reference/pc-tools.md).
 | `pc/volume.py` | `pc_volume`: the default output's volume. | Change one program's volume. |
 | `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
 | `pc/media.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
-| `pc/regexwork.py` | Regular expressions for `search_files`, matched in a child process by a deadline. | Read a file or take other input. |
+| `pc/regexwork.py`, `pc/regexcost.py` | `search_files`' expressions: matched in a child by a deadline, or refused. | Read a file. |
 
 ### Support
 

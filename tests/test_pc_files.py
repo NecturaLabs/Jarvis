@@ -23,6 +23,7 @@ from jarvis.policy import Origin
 from jarvis_host.pc import files as files_module
 from jarvis_host.pc import regexwork
 from jarvis_host.pc.files import Boundary, FileOps, FileRefusalError
+from jarvis_host.pc.regexcost import why_costly
 
 # The roots Jarvis shipped before the whole PC became the default: most tests below are about a
 # narrow boundary, so they name it; `FilesConfig()` itself is held to "/" by its own tests.
@@ -1204,6 +1205,24 @@ def test_a_file_is_writable_by_the_bit_that_applies_to_this_user(
 # --- edit: one passage changed in place --------------------------------------------------------
 
 
+def test_a_folder_with_a_link_to_itself_is_listed(home: Path) -> None:
+    (home / "Documents" / "loop").symlink_to("loop")
+
+    assert "- loop (link)" in _list(_ops(home), "~/Documents")
+
+
+@pytest.mark.parametrize("mode", ["create", "replace", "append", "edit"])
+def test_a_path_through_a_file_is_refused_in_words(home: Path, mode: str) -> None:
+    op = _op(_ops(home), "write_file")
+    args = {"path": "~/Documents/todo.md/new.md", "content": "x", "mode": mode, "find": "a"}
+
+    prepare = op.prepare
+    assert prepare is not None
+
+    with pytest.raises(OperationError, match=r"changed just before|no file at"):
+        op.run(prepare(validate_args(op, args)))
+
+
 def _edit(ops: FileOps, path: str, find: str, content: str) -> str:
     op = _op(ops, "write_file")
     args = validate_args(op, {"path": path, "find": find, "content": content, "mode": "edit"})
@@ -1882,11 +1901,25 @@ def test_a_regular_expression_looks_only_at_the_start_of_a_long_line(tree: Path)
 
 def test_a_conditional_group_is_read_not_tripped_over() -> None:
     """Regression: `(?(1)a|b)` was not seen as a group, so its `)` popped the root and raised."""
-    problem = files_module._regex_problem  # the check itself
+    assert not why_costly("(x)?(?(1)a|b)")
+    assert not why_costly("(?P<n>x)?(?(n)a|b)")
+    assert why_costly("(x)?(?(1)a+|b)+")
 
-    assert not problem("(x)?(?(1)a|b)")
-    assert not problem("(?P<n>x)?(?(n)a|b)")
-    assert problem("(x)?(?(1)a+|b)+")
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["(?x)(a+) +", "(?x)(a+) # again\n+", "(?x: (a+) )+", "(a+)(?#again)+", "(?x)(a|a )+"],
+)
+def test_a_costly_repeat_does_not_hide_behind_a_space_or_a_comment(pattern: str) -> None:
+    assert why_costly(pattern)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["((?#c)a|(?#d)b)+", "(?x)( a | b )+", "(?x)abc # a* b* c* d*", "(?x-i:a)(?-x:b | c)+"],
+)
+def test_a_space_or_a_comment_that_says_nothing_costs_nothing(pattern: str) -> None:
+    assert not why_costly(pattern)
 
 
 def test_a_comment_with_a_stray_bracket_does_not_stop_a_search(tree: Path) -> None:

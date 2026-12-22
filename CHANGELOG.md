@@ -1254,6 +1254,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis takes two more kinds of shell command as serious: one that Python starts with `-m` and no space after it, as in
   `python -mpdm run sudo reboot`, and one of Jarvis's own that `xargs` starts. A command with many `env` in a row or
   deep nesting no longer takes long to judge or fails: Jarvis takes it as serious.
+- A search refuses a regular expression that could take forever also when a space or a comment stands before the repeat.
+  A comment alone no longer gets one refused.
+- Jarvis says what is wrong when you change a file by a path that leads through another file, and lists a folder that
+  holds a link to itself. Before, both ended in an error without a reason.
 - Words you say over an answer that Jarvis gave on the last step of a request, or after its time ran out, are answered.
   Before, that request never ended.
 - Jarvis Web always says that a file is too large when it is. Before, it could report another error, depending on timing.
@@ -1919,6 +1923,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A command that still runs in the background can no longer make the next `run_command` open another folder of yours, by
   putting a link where a project inside its own was, or where a tool folder of `[coding.shell] tool_paths` was. This
   needs bubblewrap 0.10 or later; an older one runs nothing.
+- A search no longer shows lines of a file in your workspace that has a second name elsewhere on the disk, when the
+  workspace is outside your home folder. Reading or changing such a file was refused already.
 - The CLI no longer deletes a remote file, changes a site or plays music under a name that only a web page or another
   outside text gave, not even after a yes. Say the name yourself and it does. Jarvis on the PC already worked this way.
 - The CLI saves no note from a request with a picture unless you wrote the note's words yourself, because the words in a

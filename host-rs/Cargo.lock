@@ -872,6 +872,7 @@ dependencies = [
  "jarvis-program",
  "jarvis-system",
  "jarvis-tools-media",
+ "jarvis-tools-pc",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
  "rustls",
@@ -898,8 +899,11 @@ name = "jarvis-tools-pc"
 version = "0.1.0"
 dependencies = [
  "caseless",
+ "fancy-regex",
+ "jarvis-system",
  "jarvis-tools-web",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "unicode-properties",
