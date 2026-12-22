@@ -73,12 +73,13 @@ def state(host_namespace: None) -> Path:
 
 
 def _ask(environment: Path, *words: str | bytes, **env: str) -> subprocess.CompletedProcess[str]:
+    """Ask the program, always in this test's own folders and never in those of the user."""
     done = subprocess.run(
         [NAMED, "command", environment, *words],
         capture_output=True,
         text=True,
         errors="surrogateescape",
-        env=env,
+        env=dict(os.environ) | env,
         check=False,
         timeout=20,
     )
@@ -164,7 +165,7 @@ def test_a_program_of_other_sources_leaves_all_to_python(environment: Path) -> N
 def test_without_any_python_the_reason_is_said(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 
-    done = _ask(environment, "status")
+    done = _ask(environment, "pause")  # one that Python always answers
 
     assert done.returncode == 127
     assert "cannot be started" in done.stderr
@@ -174,7 +175,7 @@ def _same(
     environment: Path, capsys: pytest.CaptureFixture[str], *words: str, **env: str
 ) -> subprocess.CompletedProcess[str]:
     """Ask both, and return the answer they agree on. The stand-in for Python would end with 7."""
-    got = _ask(environment, *words, **(dict(os.environ) | env))
+    got = _ask(environment, *words, **env)
     with pytest.MonkeyPatch.context() as patch:
         for name, value in env.items():
             patch.setenv(name, value)
@@ -293,7 +294,7 @@ def test_python_reads_the_log_lines_it_reads_differently(
 ) -> None:
     (logs / str(NOW.date()) / "run-2.jsonl").write_text(f"{line}\n", encoding="utf-8")
 
-    assert _ask(environment, "logs", "--files", **os.environ).returncode == 7
+    assert _ask(environment, "logs", "--files").returncode == 7
 
 
 @pytest.mark.parametrize(
@@ -316,13 +317,13 @@ def test_python_does_what_the_program_does_not_read(
 ) -> None:
     assert logs.is_dir()
 
-    assert _ask(environment, *words, **os.environ).returncode == 7
+    assert _ask(environment, *words).returncode == 7
 
 
 def test_the_sandbox_is_left_to_python(environment: Path, logs: Path) -> None:
     (logs.parent / "profile").write_text("sandbox\n", encoding="utf-8")
 
-    assert _ask(environment, "logs", "--files", **os.environ).returncode == 7
+    assert _ask(environment, "logs", "--files").returncode == 7
 
 
 UNIT = {"_SYSTEMD_USER_UNIT": services.JARVIS_UNIT, "PRIORITY": "6"}
@@ -583,7 +584,7 @@ def test_a_running_service_says_the_same_through_both(
 )
 def test_python_tells_of_a_service_that_answers_otherwise(environment: Path, reply: bytes) -> None:
     with _service(reply):
-        assert _ask(environment, "status", **os.environ).returncode == 7
+        assert _ask(environment, "status").returncode == 7
 
 
 @pytest.mark.usefixtures("state")
@@ -595,7 +596,7 @@ def test_python_reads_other_settings_for_the_status(environment: Path, settings:
     (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
 
     with _service(json.dumps(STATUS).encode() + b"\n"):
-        assert _ask(environment, "status", **os.environ).returncode == 7
+        assert _ask(environment, "status").returncode == 7
 
 
 @pytest.mark.usefixtures("state")
@@ -603,7 +604,7 @@ def test_a_service_that_answers_slowly_is_left_to_python_soon(environment: Path)
     """Python waits for it again, and longer, so a wait here comes on top."""
     with _service(json.dumps(STATUS).encode() + b"\n", pause=0.05):  # 6 s and more in all
         began = time.monotonic()
-        assert _ask(environment, "status", **os.environ).returncode == 7
+        assert _ask(environment, "status").returncode == 7
         assert time.monotonic() - began < 3
 
 
@@ -706,7 +707,7 @@ def test_a_key_that_others_can_read_is_left_to_python(
 ) -> None:
     (state / "strata.env").chmod(0o644)
 
-    assert _ask(environment, "status", **os.environ).returncode == 7
+    assert _ask(environment, "status").returncode == 7
     assert not model_server.asked
 
 
