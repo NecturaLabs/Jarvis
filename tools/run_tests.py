@@ -8,11 +8,16 @@ Without extra dependencies, this splits test files into size-balanced buckets ac
 runs each shard in its own process with audio cut, and combines per-shard coverage files into
 the repository's `.coverage` database so `coverage report` and `tools/check_coverage.py` work
 unchanged.
+
+Runs of several shards take turns on a computer, whichever checkout they are started in: side by
+side they are slower than one after the other, and they fill the disk's queue and the memory.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import operator
 import os
 import subprocess
@@ -25,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
 
 TESTS_DIR = Path("tests")
 DEFAULT_MAX_WORKERS = 8
@@ -171,6 +176,24 @@ def combine_coverage(root: Path, base_tmp: Path, workers: int) -> int:
     return combine.returncode
 
 
+@contextlib.contextmanager
+def turn(lock: Path) -> Generator[None]:
+    """Hold `lock`, once every run that has it is over. It ends with this process, too."""
+    with lock.open("ab") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("run_tests: waiting for another test run to end.", file=sys.stderr, flush=True)
+            fcntl.flock(held, fcntl.LOCK_EX)
+        yield
+
+
+def _turn_file() -> Path:
+    """Return a file of this user that is the same whatever `TMPDIR` says."""
+    folder = os.environ.get("XDG_RUNTIME_DIR")
+    return Path(folder or os.sep + "tmp") / f"jarvis-tests-{os.getuid()}.lock"
+
+
 def _default_workers() -> int:
     cpus = os.cpu_count() or 1
     if os.environ.get("CI"):
@@ -223,6 +246,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.coverage and (root / ".coverage").exists():
         (root / ".coverage").unlink()
 
+    with turn(_turn_file()) if len(shards) > 1 else contextlib.nullcontext():
+        return _run(shards, root, args, extra)
+
+
+def _run(
+    shards: Sequence[Sequence[Path]], root: Path, args: argparse.Namespace, extra: Sequence[str]
+) -> int:
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="jrt-", dir=_short_temp_parent()) as tmp:
         base_tmp = Path(tmp)
@@ -243,7 +273,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     wall = time.monotonic() - started
     print(
-        f"run_tests: {len(files)} files across {len(shards)} shards in {wall:.1f}s",
+        f"run_tests: {sum(map(len, shards))} files across {len(shards)} shards in {wall:.1f}s",
         file=sys.stderr,
     )
     failed = [r for r in results if r[1] not in OK_EXITS]

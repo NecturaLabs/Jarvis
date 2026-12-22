@@ -1,5 +1,6 @@
-"""The CI partitions cover the same files as an unpartitioned test run."""
+"""The CI partitions cover the files of an unpartitioned test run, and whole runs take turns."""
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -27,3 +28,41 @@ def test_invalid_or_empty_partitions_are_refused(index: int, total: int) -> None
 
 def test_coverage_requires_data_from_every_worker(tmp_path: Path) -> None:
     assert run_tests.combine_coverage(tmp_path, tmp_path, 2) != 0
+
+
+def test_a_run_waits_for_the_one_before_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lock, began = tmp_path / "lock", threading.Event()
+
+    def second() -> None:
+        with run_tests.turn(lock):
+            began.set()
+
+    with run_tests.turn(lock):
+        waiting = threading.Thread(target=second)
+        waiting.start()
+        assert not began.wait(0.3)
+    waiting.join(10)
+    assert began.is_set()
+    assert capsys.readouterr().err == "run_tests: waiting for another test run to end.\n"
+
+
+def test_checkouts_share_one_turn_whatever_their_temporary_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    taken: list[Path] = []
+    real = run_tests.turn
+    monkeypatch.setattr(run_tests, "turn", lambda lock: taken.append(lock) or real(lock))
+    monkeypatch.setattr(run_tests, "_run_shard", lambda idx, _shard, _cfg: (idx, 0, 0.0, ""))
+    (tmp_path / "tests").mkdir()
+    for name in ("test_a.py", "test_b.py"):
+        (tmp_path / "tests" / name).write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    for folder in ("one", "two"):
+        (tmp_path / folder).mkdir()
+        monkeypatch.setenv("TMPDIR", str(tmp_path / folder))
+        assert run_tests.main(["--workers", "2"]) == 0
+    assert run_tests.main(["--workers", "2", "tests/test_a.py"]) == 0  # one process waits for none
+    assert len(taken) == 2
+    assert taken[0] == taken[1]
