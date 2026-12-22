@@ -117,7 +117,13 @@ def _of_packages(venv: Path) -> set[str]:
     A list that cannot be read raises `OSError` or `ValueError`.
     """
     found: set[str] = set()
-    for listed in venv.glob("lib/python3*/site-packages/*.dist-info/RECORD"):
+    lists = [
+        folder / "RECORD"
+        for packages in venv.glob("lib/python3*/site-packages")
+        for folder in packages.iterdir()  # `glob` says nothing of a folder it may not read
+        if folder.name.endswith(".dist-info") and (folder / "RECORD").exists()
+    ]
+    for listed in lists:
         packages = listed.parent.parent.relative_to(venv)
         with listed.open(encoding="utf-8", newline="") as rows:
             found.update(os.path.normpath(packages / row[0]) for row in csv.reader(rows) if row)

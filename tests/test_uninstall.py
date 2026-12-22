@@ -345,6 +345,10 @@ def test_an_environment_that_cannot_be_looked_through_stays(
     home = Install()
     folder = home.venv / shut
     folder.mkdir(exist_ok=True)
+    # A package's file that is seen before any folder is: it is not taken for somebody else's.
+    _touch(home.venv / "tool")
+    with (home.packages / "jarvis_host-1.dist-info" / "RECORD").open("a") as listed:
+        listed.write("../../../tool,,\n")
     before = _content(home.venv)
     folder.chmod(0)
     try:
