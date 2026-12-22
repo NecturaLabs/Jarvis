@@ -151,8 +151,9 @@ class CommandNetwork:
         if self.judge is None:
             return ""
         with self._lock:
-            known = self._judged.get((host, command))
-            asked = known or self._judged.setdefault((host, command), _Judged(refused=UNCHECKED))
+            about = (host.removeprefix("www."), command)
+            known = self._judged.get(about)
+            asked = known or self._judged.setdefault(about, _Judged(refused=UNCHECKED))
         if known is None:
             try:
                 asked.refused = self.judge.contact(host, command)

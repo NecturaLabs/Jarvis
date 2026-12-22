@@ -603,11 +603,14 @@ def test_a_drained_restart_resumes_the_run_and_a_follow_replays_across_the_gap(
 
 
 @pytest.mark.parametrize("still", [True, False])
-def test_a_run_goes_on_as_the_owners_only_while_the_account_is(tmp_path: Path, still: bool) -> None:
+@pytest.mark.parametrize("began", [True, False])
+def test_a_run_goes_on_as_the_owners_only_while_the_account_is(
+    tmp_path: Path, began: bool, still: bool
+) -> None:
     first, sandbox = _open()
     sandbox.snapshot = _snapshot()
     first.start_run(
-        _chats(tmp_path, "mine"), None, "Do the long thing.", request="a" * 32, web_owner=True
+        _chats(tmp_path, "mine"), None, "Do the long thing.", request="a" * 32, web_owner=began
     )
     assert sandbox.started.wait(5)
     assert first.drain(wait_s=10) == 1
@@ -620,7 +623,7 @@ def test_a_run_goes_on_as_the_owners_only_while_the_account_is(tmp_path: Path, s
     sandbox2.gate.set()
     assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 1
     _until(lambda: second.run_of("mine") is None, "the resumed run ending")
-    assert (sandbox.owners, sandbox2.owners) == ([True], [still])
+    assert (sandbox.owners, sandbox2.owners) == ([began], [began and still])
 
 
 def test_the_resumed_runs_events_continue_the_numbering_with_a_resumed_event(

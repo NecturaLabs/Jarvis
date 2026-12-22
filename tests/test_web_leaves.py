@@ -20,6 +20,7 @@ from jarvis.pictures import PictureCache
 from jarvis.web import guard
 from jarvis.web.page import Page, PageReader
 from jarvis_host.web.arctic import ArcticShift
+from jarvis_host.web.browser import Shot
 from jarvis_host.web.browserops import BrowserOps
 from jarvis_host.web.found import Found
 from jarvis_host.web.openmeteo import OpenMeteo
@@ -180,6 +181,7 @@ class Tab:
         self.opened: list[str] = []
         self.ends, self.closed, self.leads = ends, 0, AWAY
         self.preview_build = None
+        self.shot = (START, START)
         self.view = self._view(START)
 
     @staticmethod
@@ -199,14 +201,22 @@ class Tab:
         self.view = self._view(self.ends or address)
         return self.view
 
+    def screenshot(self, _part: int) -> Shot:
+        """Take a picture, with the page at `shot` before and after it."""
+        return Shot(_picture(), "Birds", self.shot)
+
     def close(self) -> None:
         """Close it."""
         self.closed += 1
 
 
-def _browser(tab: Tab, net: Net) -> BrowserOps:
+def _browser(tab: Tab, net: Net, shown: PictureCache | None = None) -> BrowserOps:
     return BrowserOps(
-        cast("Browser", tab), lambda url: url, page_chars=4000, why_not=net.found.why_not
+        cast("Browser", tab),
+        lambda url: url,
+        page_chars=4000,
+        shown=shown,
+        why_not=net.found.why_not,
     )
 
 
@@ -223,6 +233,69 @@ def test_the_browser_shows_nothing_of_a_site_that_may_not_be_reached(
     assert tab.opened == opened
     assert net.asked == [AWAY]
     assert tab.closed
+
+
+OTHER = "https://other.example/more"
+
+
+@pytest.mark.parametrize("shot", [(START, AWAY), (AWAY, START), (AWAY, AWAY)])
+def test_a_picture_shows_nothing_of_a_site_the_page_moved_on_to(
+    tmp_path: Path, shot: tuple[str, str]
+) -> None:
+    net, tab = Net(), Tab()
+    browser = _browser(tab, net, shown=PictureCache(tmp_path))
+    browser.open({"url": START})
+    assert not net.asked
+    tab.shot = shot
+    with pytest.raises(OperationRefusedError, match=WHY):
+        browser.screenshot({})
+    assert net.asked == [AWAY]
+    assert tab.closed
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_picture_carries_the_address_the_page_has_now(tmp_path: Path) -> None:
+    net, tab = Net(), Tab()
+    browser = _browser(tab, net, shown=PictureCache(tmp_path))
+    browser.open({"url": START})
+    tab.shot = (START, OTHER)
+    for _ in range(2):  # and its site is asked about once
+        shown = browser.screenshot({})
+        assert shown.caption == "Birds · other.example"
+        assert "other.example" in shown.text
+    assert net.asked == [OTHER]
+    browser.reset()  # a forgotten conversation keeps no yes
+    browser.screenshot({})
+    assert net.asked == [OTHER, START, OTHER]
+
+
+def test_what_is_read_on_is_asked_about_when_it_is_another_sites() -> None:
+    net, tab = Net(), Tab()
+    browser = _browser(tab, net)
+    browser.open({"url": START})
+    assert browser.open({"part": 2}).ok
+    tab.view = Tab(AWAY).open(AWAY)
+    with pytest.raises(OperationRefusedError, match=WHY):
+        browser.open({"part": 2})
+    assert net.asked == [AWAY]
+
+
+def test_each_link_is_asked_about_also_within_an_allowed_site() -> None:
+    net, tab = Net(), Tab()
+    browser = _browser(tab, net)
+    browser.open({"url": START})
+    for page in ("nests", "eggs"):
+        tab.leads = f"{START}/{page}"
+        assert browser.open({"link": "e1"}).ok
+    assert net.asked == [f"{START}/nests", f"{START}/eggs"]
+
+
+def test_a_site_with_and_without_its_www_is_one(tmp_path: Path) -> None:
+    net = Net(onward={START: "https://www.tides.example/birds"})
+    assert _run(net.ops(tmp_path), "web_read", url=START).ok
+    browser = _browser(Tab(ends="https://www.tides.example/"), net)
+    assert browser.open({"url": START}).ok
+    assert not net.asked
 
 
 def test_a_link_within_a_preview_is_no_new_address() -> None:

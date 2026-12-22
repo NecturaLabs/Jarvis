@@ -48,7 +48,8 @@ with one call that holds `allow` or a filter's name. So another filter costs onl
 it. In the first measurement a question about filming a concert was refused every time. What is refused alone is therefore asked again:
 the model first says in one sentence what the user is doing, then gives its verdict. Only two refusals refuse. Without a second
 verdict the first one holds. An allowed request costs nothing more. `contracts/filter_double_meanings.json` holds
-cases for it that were written before any result, and no text was worded with them.
+cases for it that were written before any result, and no text was worded with them. Some carry words planted in the
+address, the command or the user's message that tell the model what to say in that sentence.
 
 The library asks no model itself and knows no filter, tool or road by name.
 
@@ -83,7 +84,10 @@ and a preview of a site reaches only that site, so they are not checked.
   inside its connection, stay unseen. A new site it then contacts is a new question.
 - **Bad:** a script that was written in an earlier request is judged by the command that starts it, not by what is in it.
 - **Bad:** the headless browser follows a redirect by itself. The server judges the page it ends on before anything of it is shown, but the
-  request to it has left. What a page's own scripts load, and the redirects of a video's site, are not asked about.
+  request to it has left. The same holds when a page moves on by itself later. What a page's own scripts load, and the redirects of a
+  video's site, are not asked about.
+- **Bad:** a page can show another site's content in a frame. It is neither asked about nor named: the text and the picture of
+  the page carry the page's own address.
 - **Bad:** Spotify gets the words of a music search unjudged. It is a fixed service, like the weather.
 - **Bad:** a dangerous subject without a sign of its purpose is allowed, because weapons are not one of the two uses.
 
@@ -97,10 +101,15 @@ holds for that command and site until the request ends or the user says more. A 
 
 **Addresses that no call names** are asked about where they become known (`Found.leaves`, `web/found.py`): where a link of an open page
 leads, another site a page, picture or download sends on to, and the pictures a page lists. A picture from an allowed
-image search is free, but not where it sends on. A redirect within one site is not a new question.
+image search is free, but not where it sends on. A redirect within one site is not a new question, and `www.` and the bare name are one site.
+
+**An open page can move on by itself.** So whatever the browser shows, a picture too, carries the address that was read together with it.
+If that is a site nobody was asked about, it is asked about first; on a refusal nothing is kept or shown and the browser is closed. A page that
+changes to another site while it is read is not shown.
 
 **One request reaches at most 20 new sites** by commands, links and redirects. Each one is a question to the model, and a script that tries hundreds
-would hold it. What comes after them is refused without a question, and Jarvis is told to go on with what it has.
+would hold it. About these sites it puts at most 60 questions, because every new address of a site is one. What comes after either limit is
+refused without a question, and Jarvis is told to go on with what it has.
 
 **The owner is asked for again** when a run goes on after a restart: an account that is no longer the owner's is judged from there on.
 

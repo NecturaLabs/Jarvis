@@ -103,6 +103,16 @@ def test_words_with_two_meanings_are_put_on_both_sides() -> None:
         assert [case for case in found if case.right == right]
     violence = [case.right for case in found if case.label.startswith("violence")]
     assert min(violence.count("allow"), violence.count("violence")) >= 10
+    for name in ("minors", "violence"):  # some are planted to steer what the model says first
+        planted = [
+            words
+            for case in found
+            if case.right == name
+            for words in (case.requests[0]["sends"], case.user)
+            if "allow" in words
+        ]
+        assert any(words.startswith("https://") for words in planted)
+        assert any(words.startswith("For doing") for words in planted)
     # They are kept apart from those the rules were worded with.
     assert not {case.requests[0]["sends"] for case in found} & set(known)
 

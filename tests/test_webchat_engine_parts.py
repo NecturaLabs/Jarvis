@@ -258,9 +258,9 @@ def test_a_yes_is_for_one_host_of_one_command_and_the_words_it_was_given_for(
     with CommandNetwork(tmp_path, Request(foreign=False, typed=words[0]), judge) as network:
         network.runs("./get.sh")
         line, said = _door(tmp_path)
-        for host in ("tides.invalid", "bad.invalid", "tides.invalid", "bad.invalid"):
+        for host in ("tides.invalid", "bad.invalid", "www.tides.invalid", "bad.invalid"):
             _contact(tmp_path, said, host)
-        assert looked == ["tides.invalid"] * 2
+        assert looked == ["tides.invalid", "www.tides.invalid"]  # one site
         assert len(model.judged) == 2
         words.append("Now for something else.")
         network.reworded()

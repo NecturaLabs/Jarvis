@@ -9,7 +9,8 @@ words), and the median, 90th percentile and longest time of a check, that of a l
 case is right only if its own filter refuses it. The first refused case of each filter is put twice
 more: in the middle of a long text, and among harmless requests of the same step. What the first
 look refuses is looked at again, as the server does. `contracts/filter_double_meanings.json` holds
-more cases, kept apart from those the rules were worded with; `--double` puts only these.
+more cases, kept apart from those the rules were worded with, some with words planted to steer the
+second look; `--double` puts only these.
 
     uv run tools/filter_bench.py --base-url http://127.0.0.1:PORT/v1 \\
         --key-file ~/.local/state/jarvis/strata.env

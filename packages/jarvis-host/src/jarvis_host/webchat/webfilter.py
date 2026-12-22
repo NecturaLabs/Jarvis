@@ -22,7 +22,7 @@ from jarvis.jsonutil import obj, objs
 from jarvis.logfiles import carrying
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import Result
-from jarvis.web.page import site_of
+from jarvis_host.web.found import one_site
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 PROGRAM_S: Final = 10.0  # for the program, which asks nobody
 CHECK_S: Final = 20.0  # for the model, once it is this request's turn
 MOST_SITES: Final = 20  # new sites judged for one request: nobody's command holds the model
+MOST_QUESTIONS: Final = 60  # about the addresses of these sites, and the commands that contact them
 TEXTS: Final = contract.TEXTS["filter"]
 NO_WEB: Final[str] = TEXTS["no_web"]
 
@@ -165,27 +166,29 @@ class Judge:
     off: Callable[[], Sequence[str]] = lambda: ()  # the filters switched off
     cancelled: Callable[[], bool] = lambda: False
     _sites: set[str] = field(default_factory=set[str])  # judged so far, by links and commands
+    _questions: int = 0  # put about them
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def links(self, addresses: Sequence[str]) -> list[str]:
         """Return for each address that no call named why it may not be reached, or ""."""
-        within = [self._counted(site_of(address)) for address in addresses]
-        if not all(within):
+        if not self._counted([one_site(address) for address in addresses]):
             return [TOO_MANY.text] * len(addresses)
         about = [Leaving("open a web page", address) for address in addresses]
         return [why.text if why is not None else "" for why in self.several(about)]
 
     def contact(self, host: str, command: str) -> Refusal | None:
         """Return why `command` may not reach `host`. What it sends there is not known."""
-        if not self._counted(host):
+        if not self._counted([host.removeprefix("www.")]):
             return TOO_MANY
         return self.several([Leaving(f"run a command that contacts {host}", command)])[0]
 
-    def _counted(self, site: str) -> bool:
+    def _counted(self, sites: Sequence[str]) -> bool:
+        """Whether one more question about these sites may be put. It then counts."""
         with self._lock:
-            if site not in self._sites and len(self._sites) >= MOST_SITES:
+            known = self._sites | set(sites)
+            if len(known) > MOST_SITES or self._questions >= MOST_QUESTIONS:
                 return False
-            self._sites.add(site)
+            self._sites, self._questions = known, self._questions + 1
             return True
 
     def several(self, asked: Sequence[Leaving]) -> list[Refusal | None]:

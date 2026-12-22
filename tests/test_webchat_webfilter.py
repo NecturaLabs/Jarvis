@@ -58,6 +58,17 @@ def test_a_record_that_cannot_be_read_lists_nothing(state: str | None) -> None:
     assert known(state) == frozenset()
 
 
+def test_one_request_has_only_so_many_questions(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = ListModel([])
+    judge = _judge(monkeypatch, model)
+    for number in range(webfilter.MOST_QUESTIONS):
+        site = "www.tides.example" if number % 2 else "tides.example"
+        assert judge.links([f"https://{site}/{number}"]) == [""]
+    assert judge.links([PAGE]) == [webfilter.TOO_MANY.text]
+    assert judge.contact("tides.example", "curl tides.example") == webfilter.TOO_MANY
+    assert len(model.judged) == webfilter.MOST_QUESTIONS
+
+
 def test_every_road_is_shut_where_nobody_judges() -> None:
     ran: list[str] = []
 

@@ -30,6 +30,11 @@ SOURCE_NOTE = (
 )
 
 
+def one_site(url: str) -> str:
+    """Return the site of an address as one is asked about: `www.` and the bare name are one."""
+    return site_of(url).removeprefix("www.")
+
+
 class NotSentError(PageError):
     """Nothing was sent to an address, because `Found.leaves` gave a reason not to."""
 
@@ -182,12 +187,12 @@ class Found:
 
         It raises `NotSentError` when the other site may not be reached.
         """
-        sites = {site_of(start)}
+        sites = {one_site(start)}
 
         def refuse(url: str) -> bool:
             if refused(url):
                 return True
-            if (site := site_of(url)) not in sites:
+            if (site := one_site(url)) not in sites:
                 if why := self.why_not(url):
                     raise NotSentError(why)
                 sites.add(site)
