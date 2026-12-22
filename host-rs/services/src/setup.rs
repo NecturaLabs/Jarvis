@@ -6,7 +6,7 @@ use std::{
 };
 
 use jarvis_settings::{
-    folders::{expanded, pure},
+    folders::{expanded, pure, real},
     is_private_address, is_this_computer, parse,
     words::strip,
 };
@@ -216,19 +216,31 @@ impl Setup<'_> {
 
     /// A path as it is from every folder. An empty one unsets the key.
     fn whole(&self, path: &str) -> Result<Value, Stop> {
-        let path = pure(path);
-        if path == "." {
+        if path.is_empty() {
             return Ok(Value::Null);
         }
+        let path = pure(path);
         let long = expanded(&path, &self.place.folders.home);
         let long = long.and_then(|long| long.into_os_string().into_string().ok());
         let Some(long) = long else {
             return Err(Stop::Refused(said("setup_no_user", &[("path", path)])));
         };
-        Ok(match long.starts_with('/') {
-            true => pure(&long).into(),
-            false => pure(&format!("{}/{long}", self.here)).into(),
-        })
+        let long = match long.starts_with('/') {
+            true => pure(&long),
+            false => pure(&format!("{}/{long}", self.here)),
+        };
+        // What `..` leaves depends on the links before it, so those are followed; no others are.
+        let up = match long.strip_suffix("/..") {
+            Some(_) => Some((long.as_str(), "")),
+            None => long
+                .rfind("/../")
+                .map(|at| (&long[..at + 3], &long[at + 4..])),
+        };
+        let Some((before, after)) = up else {
+            return Ok(long.into());
+        };
+        let whole = real(Path::new(before)).join(after);
+        Ok(pure(&whole.to_string_lossy()).into())
     }
 
     fn of_role(&self, asked: &Asked, role: Role, old: &Strata) -> Result<Vec<Change>, Stop> {

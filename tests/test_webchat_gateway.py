@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from email.message import Message
 from http import HTTPStatus
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, cast, override
 
@@ -51,7 +52,6 @@ from jarvis_host.webchat.usage import Spent, UsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from pathlib import Path
 
     from jarvis_host.webchat.workspace_api import Answer
 
@@ -790,6 +790,35 @@ def test_a_call_shows_the_model_only_pictures_it_holds(served: Served, content: 
         messages = [said_before, {"role": "assistant", "content": None}]
         assert cli.post(COMPLETIONS, json={"messages": messages}).status_code == 200
     assert served.strata.body()["messages"] == messages
+
+
+CASES = Path(__file__).parents[1] / "contracts/cases/model_calls.json"
+
+
+@pytest.mark.parametrize(
+    "case", [pytest.param(case, id=case["why"]) for case in json.loads(CASES.read_text("utf-8"))]
+)
+def test_a_call_goes_on_as_the_shared_cases_say(served: Served, case: dict[str, Any]) -> None:
+    limits = LIMITS.model_copy(update={"reply_tokens": 1000})
+    gateway = Gateway(served.site.computers(), served.usage(), served.site.chat, limits)
+    sent = gateway.prepared(case["call"])
+    if sent is not None:
+        assert sent.pop("model") == "owner-model"
+    if "reasoning_effort" in case["call"] and sent is not None:
+        sent["reasoning_effort"] = case["sent"]["reasoning_effort"]  # the model's word for it
+    assert sent == case["sent"]
+
+
+def test_a_call_that_nests_too_deep_is_told_so(served: Served) -> None:
+    deep = "[" * 200_000 + "]" * 200_000
+    with served.computer().http() as cli:
+        answer = cli.post(
+            COMPLETIONS,
+            content=f'{{"messages": {deep}}}',
+            headers={"Content-Type": "application/json"},
+        )
+    assert answer.status_code == 400
+    assert answer.json()["error"]["message"] == "Send a chat completion."
 
 
 def test_a_call_sets_nothing_of_the_model_server_itself(served: Served) -> None:

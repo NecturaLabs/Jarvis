@@ -96,6 +96,7 @@ verified email can admit the matching Google account.
 
 Add `--owner` to grant the owner role to the approved provider's profile. Revoke with
 `jarvisctl webchat revoke --state-dir DIR ACCOUNT` (Discord ID or Google email). Revocation ends affected sessions.
+What the account shared, documents and sites, is offline until one of its sign-ins is approved again.
 An independent approval can still admit the user again.
 
 To work on Jarvis without anyone using it, close Jarvis Web to everyone but its owners:
@@ -230,7 +231,7 @@ on every call that the account is still approved, has accepted the current terms
 The call waits in the model's line like a web chat request; a second call from the same account
 while one runs gets 409 with Retry-After. The server sends it to Strata with the owner's model and
 key, maps the client’s effort to the served model’s [effort levels](models.md),
-drops `n` and every `strata_*` field, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
+passes on only the fields listed in `contracts/limits.json`, refuses a picture named by a path or an address, and caps the reply at `[testers] reply_tokens`. The gateway
 keeps no conversation text: it records each call's token counts, in usage.sqlite3 in the state
 directory, against the account's usage limits, which the web chat shares. Over a limit the call
 gets 429 with the time it resets, and the web chat refuses a message with the same words.

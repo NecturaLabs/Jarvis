@@ -1,9 +1,10 @@
 """The record of what the installer, `jarvisctl setup` and `jarvisctl update --auto on` created.
 
-`jarvisctl uninstall` removes what this record lists and nothing else (ADR 0019): the user units by
-name, the environment the installer synced, the `jarvisctl` command link it made in `~/.local/bin`
-and the model folders Jarvis made. The record is a private file in the state folder; an install
-from before it has none, and `jarvisctl uninstall` then falls back on the known names.
+`jarvisctl uninstall` goes by this record (ADR 0019): it removes the user units by name, the
+environment the installer synced and the `jarvisctl` command link it made in `~/.local/bin`. The
+model folders Jarvis made are listed too, and stay. The record is a private file in the state
+folder; an install from before it has none, and `jarvisctl uninstall` then falls back on the known
+names.
 """
 
 import json

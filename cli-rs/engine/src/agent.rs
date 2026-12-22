@@ -249,7 +249,12 @@ impl<H: Host> Runtime<H> {
             .settings()
             .memory_tokens
             .unwrap_or_else(|| self.context.saturating_sub(12000.min(self.context / 2)))
-            .min(self.context)
+            .min((self.context as f64 / self.token_ratio().unwrap_or(1.).min(1.)) as usize)
+    }
+    /// How many tokens the server counted in this chat for each one estimated here.
+    pub(crate) fn token_ratio(&self) -> Option<f64> {
+        let ratio = self.host.conversation().meta["token_ratio"].as_f64()?;
+        Some(ratio.clamp(0.65, 4.2))
     }
     /// How many earlier exchanges this chat has no room for.
     fn left_out(&self) -> usize {
@@ -265,9 +270,7 @@ impl<H: Host> Runtime<H> {
     pub fn context_estimate(&self) -> ContextEstimate {
         let schemas = self.schemas(&[]);
         // The model server's own count, once known, so the figure does not jump when a task ends.
-        let ratio = self.host.conversation().meta["token_ratio"]
-            .as_f64()
-            .unwrap_or(1.);
+        let ratio = self.token_ratio().unwrap_or(1.);
         let counted = |estimate: usize| (estimate as f64 * ratio).ceil() as usize;
         let fixed = counted(
             (self.system_prompt().chars().count() + json!(schemas).to_string().chars().count())

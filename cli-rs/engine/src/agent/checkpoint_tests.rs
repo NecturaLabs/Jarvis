@@ -751,6 +751,34 @@ fn exchanges_the_chat_has_no_room_for_are_summarized_or_said_to_be_left_out() {
 }
 
 #[test]
+fn a_request_begins_with_what_the_chat_learned_of_the_servers_count() {
+    let asked = |ratio: Option<f64>, memory: usize| {
+        let (mut rt, world) = chat(vec![say("Done.")]);
+        rt.host.settings.compact_percent = 100; // nobody waits for a summary
+        rt.context = 32_768;
+        rt.host.settings.reply_tokens = 1024;
+        rt.host.settings.thinking_tokens = 256;
+        rt.host.settings.memory_tokens = Some(memory);
+        for n in 0..26 {
+            let reply = format!("Reply {n}. {}", "tide ".repeat(800));
+            rt.host.conv.append("Tell me", &reply, vec![], "", "", 0.);
+        }
+        if let Some(ratio) = ratio {
+            rt.host.conv.meta["token_ratio"] = json!(ratio);
+        }
+        let mut ui = person(|_| "once");
+        rt.turn("Go on", &AtomicBool::new(false), &mut ui).unwrap();
+        world.asked.borrow().last().unwrap()["messages"].to_string()
+    };
+    // Every exchange fits what the server counts, though not what three characters a token say.
+    let whole = asked(Some(0.7), 45_000);
+    assert!(whole.contains("Reply 0.") && !whole.contains("excerpts only"));
+    assert!(asked(None, 45_000).contains("excerpts only"));
+    // The chat's own limit still holds.
+    assert!(asked(Some(0.7), 20_000).contains("excerpts only"));
+}
+
+#[test]
 fn every_note_of_the_engine_is_known_again() {
     let asked = "Plant the garden. Run no commands.";
     let list = notes::list("- [x] Dig\n- [>] Plant\n- [ ] Water");

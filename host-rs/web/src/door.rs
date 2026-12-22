@@ -214,15 +214,18 @@ impl Door {
         match api.takes(wanted, length).await {
             Ok(place) => Ok(place),
             Err(None) => Err(Answered::HandOn),
-            Err(Some(refused)) => {
-                let (said, account) = *refused;
-                let request = told.named(wanted).0;
-                told::refused(request, Some(&account), "large-body", "no-room");
-                told.account = account;
-                told.answered(wanted, said.status);
-                Err(Answered::Reply(self.reply(wanted, said)))
-            }
+            Err(Some(account)) => Err(Answered::Reply(self.no_room(wanted, account, told))),
         }
+    }
+
+    /// The answer when there is no room for the body of a request, or for the rest of it.
+    pub fn no_room(&self, wanted: &Wanted, account: String, told: &mut Told) -> Reply {
+        let request = told.named(wanted).0;
+        told::refused(request, Some(&account), "large-body", "no-room");
+        told.account = account;
+        let said = api::gateway::no_room(&wanted.path);
+        told.answered(wanted, said.status);
+        self.reply(wanted, said)
     }
 
     /// The answer to a client that is too slow with its body.

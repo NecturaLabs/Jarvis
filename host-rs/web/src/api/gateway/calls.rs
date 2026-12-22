@@ -4,6 +4,7 @@
 
 use std::{
     collections::BTreeMap,
+    ops::Range,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -13,10 +14,8 @@ use std::{
 
 use bytes::{Buf as _, Bytes, BytesMut};
 use http::{Method, StatusCode};
-use jarvis_program::{
-    log::{Event, Level, Outcome},
-    pyjson,
-};
+use jarvis_contracts::LIMITS;
+use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Value, json, value::RawValue};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -26,10 +25,14 @@ use tokio::{
 
 use super::{
     NO_CALL, TEXTS, failure,
+    messages::put_messages,
     model::{Model, Reply, Trouble},
 };
 use crate::{
-    api::{Answer, Api, Content, Halt, Said},
+    api::{
+        Answer, Api, Content, Halt, LARGEST_BODY, Said,
+        known::{Known, length_in_python, nests_deeper},
+    },
     door::Wanted,
     link::Question,
     store::{
@@ -47,6 +50,9 @@ const STALL: Duration = Duration::from_secs(30);
 const LETTERS_A_TOKEN: usize = 4;
 /// What a computer is told the model is called.
 const MODEL: &str = "\"jarvis\"";
+const FIELDS: [&str; 18] = LIMITS.at("model_call").at("fields").list();
+const TEMPLATE_FIELDS: [&str; 1] = LIMITS.at("model_call").at("template_fields").list();
+const DEEPEST: usize = LIMITS.at("model_call").at("nesting").whole();
 const LONGEST_EFFORT: usize = 64;
 /// Whose answers a computer may see as they are: a request the model server refused, such as a
 /// prompt that is too long, and a model that still loads.
@@ -86,10 +92,23 @@ pub struct Call {
     sent: String,
     effort: Option<String>,
     streams: bool,
-    body: Bytes,
+    /// Where its messages are in `sent`.
+    messages: Range<usize>,
 }
 
 type Fields<'a> = BTreeMap<String, &'a RawValue>;
+
+/// Of what a call sets for the chat template, what it may.
+fn for_the_template(raw: &RawValue) -> String {
+    let mut chosen = "{".to_owned();
+    let fields = Known::read(raw.get().as_bytes(), &TEMPLATE_FIELDS);
+    for (name, value) in fields.map_or_else(|_| Vec::new(), |known| known.fields) {
+        if matches!(value.get(), "true" | "false") {
+            put(&mut chosen, name, value.get());
+        }
+    }
+    chosen + "}"
+}
 
 fn read<T: serde::de::DeserializeOwned>(raw: Option<&&RawValue>) -> Option<T> {
     serde_json::from_str(raw?.get()).ok()
@@ -102,25 +121,29 @@ fn is_filled(raw: Option<&&RawValue>) -> bool {
 }
 
 impl Call {
-    /// The call without what a computer may not choose: a pinned prefix, several answers, a reply
-    /// longer than `most` tokens. `None` when it is no chat completion.
-    pub fn read(body: Bytes, most: i64) -> serde_json::Result<Option<Self>> {
-        let mut fields: Fields<'_> = serde_json::from_slice(&body)?;
-        if !is_filled(fields.get("messages")) {
+    /// The call with what a computer may choose, and a reply of `most` tokens at the longest. `None`
+    /// when it is no chat completion, or holds what the model server might open.
+    pub fn read(body: &[u8], most: i64) -> serde_json::Result<Option<Self>> {
+        if nests_deeper(body, DEEPEST) {
             return Ok(None);
         }
-        for dropped in ["strata_prefix", "n", "model", "stream_options"] {
-            fields.remove(dropped);
-        }
-        let effort: Option<String> = read(fields.get("reasoning_effort"));
-        if effort.is_some() {
-            fields.remove("reasoning_effort");
-        }
-        let streams = read(fields.get("stream")) == Some(true);
+        let mut fields = Known::read(body, &FIELDS)?;
         let mut sent = String::with_capacity(body.len() + 256);
-        sent.push('{');
+        sent.push_str("{\"messages\":[");
+        let start = sent.len() - 1;
+        let messages = fields.take("messages");
+        if !messages.is_some_and(|messages| put_messages(&mut sent, messages)) {
+            return Ok(None);
+        }
+        sent.push(']');
+        let messages = start..sent.len();
+        let effort: Option<String> = read(fields.get("reasoning_effort").as_ref());
+        if effort.is_some() {
+            fields.take("reasoning_effort");
+        }
+        let streams = read(fields.get("stream").as_ref()) == Some(true);
         for name in ["max_tokens", "max_completion_tokens"] {
-            let asked = fields.remove(name);
+            let asked = fields.take(name);
             let few = read::<Value>(asked.as_ref()).and_then(|asked| asked.as_i64());
             let few = few.filter(|asked| (1..most).contains(asked));
             if few.is_some() || name == "max_tokens" || asked.is_some() {
@@ -130,14 +153,18 @@ impl Call {
         if streams {
             put(&mut sent, "stream_options", r#"{"include_usage":true}"#);
         }
-        for (name, value) in fields {
-            put(&mut sent, &name, value.get());
+        for (name, value) in fields.fields {
+            if name == "chat_template_kwargs" && value.get() != "null" {
+                put(&mut sent, name, &for_the_template(value));
+            } else {
+                put(&mut sent, name, value.get());
+            }
         }
         Ok(Some(Self {
             sent,
+            messages,
             effort,
             streams,
-            body,
         }))
     }
 
@@ -160,12 +187,7 @@ impl Call {
 
     /// What it cost when nobody said: by the size of its messages, and the pieces of the reply.
     fn guess(&self, pieces: i64) -> Spent {
-        let fields: Option<Fields<'_>> = serde_json::from_slice(&self.body).ok();
-        let messages = fields.as_ref().and_then(|fields| fields.get("messages"));
-        let size = messages.map_or(0, |raw| {
-            let read: Option<Value> = serde_json::from_str(raw.get()).ok();
-            read.map_or(raw.get().len(), |read| pyjson::dumps(&read).len())
-        });
+        let size = length_in_python(&self.sent[self.messages.clone()]);
         Spent {
             prompt: i64::try_from(size.div_ceil(LETTERS_A_TOKEN)).unwrap_or(i64::MAX),
             completion: pieces,
@@ -175,8 +197,8 @@ impl Call {
 }
 
 /// Adds a field to a JSON object that has no end yet.
-fn put(object: &mut String, name: &str, value: &str) {
-    if object.len() > 1 {
+pub fn put(object: &mut String, name: &str, value: &str) {
+    if !object.ends_with('{') {
         object.push(',');
     }
     object.push_str(&json!(name).to_string());
@@ -230,6 +252,8 @@ impl Told {
 enum Ended {
     /// The computer left before anything was sent to the model server.
     Left,
+    /// What it cost could not be kept, so its answer is not given.
+    Uncounted,
     /// It was given as a whole, or refused.
     Told(Said, Option<Spent>),
     /// It was streamed, as far as `whole` says.
@@ -260,7 +284,11 @@ impl Api {
             _ => return (Err(Halt::HandOn), String::new()),
         };
         let account = caller.computer.profile.clone();
-        let call = match Call::read(body, self.usage.limits.reply_tokens) {
+        let read = Call::read(&body, self.usage.limits.reply_tokens);
+        let is_large = body.len() > LARGEST_BODY;
+        drop(body); // what goes on is a copy, and its place is free for another
+        let call = match read {
+            Err(_) if is_large => return (Ok(no_call(&caller)), account),
             // What this program cannot read may still be JSON to Python.
             Err(_) => return (Err(Halt::HandOn), account),
             Ok(None) => return (Ok(no_call(&caller)), account),
@@ -376,6 +404,10 @@ impl Api {
                 out.whole(said).await;
             }
             Ended::Left => out.end(false).await,
+            Ended::Uncounted => {
+                told.outcome = Outcome::Failed;
+                out.end(false).await;
+            }
             Ended::Streamed { whole, gone, spent } => {
                 if !whole && !gone {
                     failure(&caller.request, &caller.computer.profile, None);
@@ -439,7 +471,9 @@ impl Api {
         let usage = fields.as_ref().and_then(|fields| fields.get("usage"));
         let usage = read::<Value>(usage).filter(|usage| !usage.is_null());
         let spent = usage.map_or_else(|| call.guess(0), |usage| Spent::read(&usage));
-        self.count(caller, spent).await;
+        if !self.count(caller, spent).await {
+            return Ended::Uncounted;
+        }
         let body = match &fields {
             Some(fields) => unnamed(fields).into(),
             None => Bytes::from(content.clone()),
@@ -461,7 +495,7 @@ impl Api {
         let mut spent = None;
         let mut pieces = 0;
         let mut left = BytesMut::new();
-        let (whole, gone) = loop {
+        let (whole, gone) = 'answer: loop {
             let piece = tokio::select! {
                 piece = reply.piece() => piece,
                 () = out.gone() => break (false, true),
@@ -490,8 +524,11 @@ impl Api {
                 pieces += i64::from(is_piece);
                 if let (Some(cost), None) = (cost, spent) {
                     // Before the line that says so goes on, so that no call outruns its count.
-                    self.count(caller, cost).await;
+                    let is_kept = self.count(caller, cost).await;
                     spent = Some(cost);
+                    if !is_kept {
+                        break 'answer (false, false);
+                    }
                 }
                 out.line(line);
             }
@@ -516,14 +553,16 @@ impl Api {
         Ended::Streamed { whole, gone, spent }
     }
 
-    /// Charges an account for a call.
-    async fn count(self: &Arc<Self>, caller: &Caller, spent: Spent) {
+    /// Charges an account for a call. False when that could not be kept: then the rest of the answer
+    /// is not given, as in the Python server, or calls would be free for as long as it lasts.
+    async fn count(self: &Arc<Self>, caller: &Caller, spent: Spent) -> bool {
         let (api, computer) = (Arc::clone(self), caller.computer.clone());
         let counted = spawn_blocking(move || {
             let Holder { id, profile } = &computer;
             api.usage.record(profile, spent, id, "cli")
         });
-        if !matches!(counted.await, Ok(Ok(()))) {
+        let is_kept = matches!(counted.await, Ok(Ok(())));
+        if !is_kept {
             Event::new(Level::Error, "web.refused", "A call was not counted")
                 .request(&caller.request)
                 .code("account", &caller.computer.profile)
@@ -532,6 +571,7 @@ impl Api {
                 .outcome(Outcome::Failed)
                 .write();
         }
+        is_kept
     }
 }
 
@@ -695,6 +735,29 @@ impl Exchange for Http {
         // Without its last word the reply is cut short.
         if whole {
             self.send(Bytes::new()).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_goes_on_as_the_shared_cases_say() {
+        let cases = include_str!("../../../../../contracts/cases/model_calls.json");
+        let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
+        for case in cases {
+            let call = Call::read(case["call"].to_string().as_bytes(), 1000).unwrap();
+            let sent = call.map_or(Value::Null, |call| {
+                let effort = call.effort.clone();
+                let sent = call.to("the owner's", effort.as_deref());
+                let mut sent: Value = serde_json::from_slice(&sent).unwrap();
+                let model = sent.as_object_mut().unwrap().remove("model");
+                assert_eq!(model, Some(json!("the owner's")));
+                sent
+            });
+            assert_eq!(sent, case["sent"], "{}", case["why"]);
         }
     }
 }

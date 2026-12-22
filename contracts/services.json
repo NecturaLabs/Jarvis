@@ -224,27 +224,6 @@
     "on_the_client": "On the Jarvis client:",
     "on_the_client_replace": "On the Jarvis client (replace <ssh-target> with the backend's SSH destination):",
     "client_command": "ssh -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:{host}:{port} -- {target} && ssh -T -- {target} {show_key} | jarvisctl setup --remote http://127.0.0.1:18080 --enable",
-    "far_not_private": "strata.url's host resolves outside your own machine or private network",
-    "gone_by_record": "Going by Jarvis's install record.",
-    "gone_by_name": "No install record (an older install): going by the names Jarvis installs under.",
-    "gone_units": "Stops and disables these user units:",
-    "gone_nothing": "Nothing of Jarvis is installed here; nothing was removed.",
-    "gone_ask": "uninstall asks for a typed yes at a terminal; add --yes to go on without it",
-    "gone_question": "Type \"{word}\" to uninstall: ",
-    "gone_unstopped": "systemd could not stop it; nothing was removed",
-    "gone_no_settings": "the config cannot be read ({why}): the default model folder is assumed",
-    "gone_other_unit": "the install record names {unit}, not a unit Jarvis writes: left alone",
-    "gone_no_venv": "{path} is not a Python environment the installer made: left alone",
-    "gone_runs_from": "this command runs from {path}, which the installer did not make: kept",
-    "gone_link_of_user": "{path} links to Jarvis, but the installer did not make it: delete it yourself",
-    "gone_link_elsewhere": "{path} no longer links to Jarvis's environment: left alone",
-    "gone_shared_models": "{path} is a folder of your own: only Jarvis's model folders in it go",
-    "gone_no_record": "{why}; the known names are used instead",
-    "keeps_config": "your config; --remove-config removes it",
-    "keeps_state": "memory, transcripts, the audit log and keys; --remove-data removes them",
-    "keeps_models": "model and voice files; --remove-models removes them",
-    "keeps_unknown": "which models in it are your own cannot be told, so all of it stays",
-    "keeps_workspace": "the workspace, your files; Jarvis never removes it",
-    "keeps_checkout": "the source checkout; delete it yourself when done with it"
+    "far_not_private": "strata.url's host resolves outside your own machine or private network"
   }
 }

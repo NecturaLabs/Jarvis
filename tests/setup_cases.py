@@ -12,16 +12,17 @@ import json
 import re
 import stat
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import lifecycle_cases
 import services_cases
 
 from jarvis import addresses
-from jarvis_host.cli import setup
+from jarvis_host.cli import parser, setup
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import pytest
     from services_cases import Case
 
@@ -75,7 +76,9 @@ _KEY = re.compile(r"(?<=STRATA_API_KEY=)[\w-]{43}\n")
 
 def _args(home: Path, case: Case) -> argparse.Namespace:
     asked = json.loads(json.dumps(case["asked"]).replace(services_cases.HOME, str(home)))
-    given = {key: Path(value) if key in PATHS else value for key, value in asked.items()}
+    given = {
+        key: parser.TYPES["path"](value) if key in PATHS else value for key, value in asked.items()
+    }
     return argparse.Namespace(**OPTIONS | given)
 
 

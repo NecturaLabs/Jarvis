@@ -65,10 +65,16 @@ def _whole(path: Path) -> Path:
     Raises:
         ConfigError: it starts with `~name`, and there is no such user.
     """
+    if path == Path():
+        return path
     try:
-        return path if path == Path() else path.expanduser().absolute()
+        parts = path.expanduser().absolute().parts
     except RuntimeError as exc:
         raise config.ConfigError(said("setup_no_user", path=path)) from exc
+    # What `..` leaves depends on the links before it, so those are followed; no others are.
+    ups = [at for at, part in enumerate(parts, 1) if part == ".."]
+    at = ups[-1] if ups else 0
+    return Path(*parts[:at]).resolve().joinpath(*parts[at:]) if at else Path(*parts)
 
 
 def _setup_mode(args: argparse.Namespace, current: config.StrataConfig) -> str:
@@ -139,6 +145,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
+    if data_dir == Path():
+        data_dir = paths.default_data_dir()
     spotify = current.spotify.model_copy(
         update={"client_id": args.spotify_client_id} if args.spotify_client_id is not None else {}
     )

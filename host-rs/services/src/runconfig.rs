@@ -84,32 +84,21 @@ impl RunConfig {
         self.value_of("--expert-cache") == Some("auto")
     }
 
-    /// The files and folders it names: the model and all it is served with.
-    pub fn named_files(&self) -> Vec<String> {
+    /// The files it names that are not there: a disk that is not mounted, or a move.
+    pub fn missing_files(&self) -> Vec<String> {
         let mut named: Vec<String> = self.picture_reader().into_iter().collect();
         let mut scaled = false;
         for arg in &self.args {
-            let (flag, value) = match arg.split_once('=') {
-                Some((flag, value)) if flag.starts_with("--") => (flag, value),
-                _ => ("", arg.as_str()),
-            };
-            if scaled || flag == "--control-vector-scaled" {
-                named.extend(value.split(',').map(|part| split_scale(part).0.to_owned()));
+            if scaled {
+                named.extend(arg.split(',').map(|part| split_scale(part).0.to_owned()));
             } else {
-                named.push(value.to_owned());
+                named.push(arg.clone());
             }
             scaled = arg == "--control-vector-scaled";
         }
-        named.retain(|file| file.starts_with('/'));
-        let named: BTreeSet<_> = named.into_iter().collect();
-        named.into_iter().collect()
-    }
-
-    /// Those of them that are not there: a disk that is not mounted, or a move.
-    pub fn missing_files(&self) -> Vec<String> {
-        let mut named = self.named_files();
-        named.retain(|file| !Path::new(file).exists());
-        named
+        let gone = |file: &String| file.starts_with('/') && !Path::new(file).exists();
+        let gone: BTreeSet<_> = named.into_iter().filter(gone).collect();
+        gone.into_iter().collect()
     }
 }
 
