@@ -920,7 +920,7 @@ def test_an_update_with_nothing_to_pull_builds_what_is_missing(
     ("way", "why"),
     [
         ("exit", "cargo build failed"),
-        ("nothing", "cargo built no current jarvis-tools and jarvis-web"),
+        ("nothing", "cargo built no current jarvis-engine and jarvis-tools and jarvis-web"),
         ("error", "ran too long"),
         ("stopped", "interrupted"),
         ("worker", "the updated Jarvis could not check them"),

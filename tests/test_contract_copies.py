@@ -53,6 +53,7 @@ OWN_NUMBERS = {
     "spotify/ops.py:MAX_SPOKEN_NAME": "a playlist's name when spoken",
     "update.py:WAIT_S": "the wait for a service",
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
+    "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",
 }
 
 _STRINGS = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')

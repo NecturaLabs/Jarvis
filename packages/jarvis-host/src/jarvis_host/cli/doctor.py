@@ -737,6 +737,21 @@ def web_program_check(cfg: config.Config) -> _Checks:
     return _program_check("Jarvis Web's Rust program", path, front.problem(path))
 
 
+def engine_program_check(cfg: config.Config) -> _Checks:
+    """Say whom the Rust engine answers in Jarvis Web, and whether it can (ADR 0073)."""
+    listed = len(cfg.webchat.engine_accounts)
+    if cfg.webchat.engine != "rust" and not listed:
+        return [], []
+    from jarvis_host.webchat import engine  # ruff: ignore[import-outside-top-level] - as above
+
+    who = "all accounts" if cfg.webchat.engine == "rust" else f"{listed} of the accounts"
+    if cfg.webchat.engine == "rust" and listed:
+        who = f"all accounts but {listed}"
+    path = engine.program(cfg.webchat)
+    what = f"the Rust engine for {who} in Jarvis Web"
+    return _program_check(what, path, engine.problem(path))
+
+
 def tools_program_check(cfg: config.Config) -> _Checks:
     """Say whether the program that is to run the web tools can (ADR 0072), if one is."""
     if cfg.tools.web != "rust":
@@ -767,7 +782,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     cfg = load_config()
     checks, notes = essential_checks(cfg)
     checks.append(privacy.doctor_check())
-    programs = (web_program_check(cfg), tools_program_check(cfg))
+    programs = (web_program_check(cfg), engine_program_check(cfg), tools_program_check(cfg))
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)
     if cfg.strata.mode != "backend":

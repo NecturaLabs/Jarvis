@@ -78,6 +78,9 @@ impl Local {
             return None;
         }
         let command = name == "run_command";
+        if command && self.commands_checked {
+            return None;
+        }
         let target = args[if command { "command" } else { "path" }].as_str()?;
         let parts = pieces(target, &self.turn.owner);
         if parts.is_empty() {

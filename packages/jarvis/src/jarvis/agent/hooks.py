@@ -9,7 +9,7 @@ from jarvis import shortcuts
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
     from contextlib import AbstractContextManager
 
     from jarvis.operations import Notice, Operation, Sound
@@ -217,7 +217,11 @@ class Hooks:
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
     """Return the arguments as the audit log keeps them: an operation's `hashed` ones as digests."""
-    hashed = op.hashed if op is not None else frozenset[str]()
+    return with_digests(args, op.hashed if op is not None else ())
+
+
+def with_digests(args: Mapping[str, Any], hashed: Collection[str]) -> dict[str, Any]:
+    """Return the arguments with a digest and a length in place of each one named in `hashed`."""
     return {
         key: {"sha256": hashlib.sha256(str(value).encode()).hexdigest(), "chars": len(str(value))}
         if key in hashed

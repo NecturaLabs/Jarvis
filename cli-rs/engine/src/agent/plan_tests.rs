@@ -622,6 +622,16 @@ fn searching_after_a_partial_read_or_revision_change_can_still_add_evidence() {
 }
 
 #[test]
+fn a_different_search_that_finds_nothing_is_progress_and_the_same_one_is_not() {
+    let mut turn = Turn::default();
+    let nothing = json!({"ok":true,"path":"","entries":[],"text":"No entries."});
+    for query in ["tides", "moon", "harbour"] {
+        assert!(!turn.stagnant("search_files", &json!({"query":query}), &nothing));
+    }
+    assert!(turn.stagnant("search_files", &json!({"query":"moon"}), &nothing));
+}
+
+#[test]
 fn web_lookup_stagnation_tracks_failures_and_repeated_results() {
     let mut turn = Turn::default();
     let failed = json!({"ok":false,"started":true,"reason":"failed","text":"Could not open"});
