@@ -13,9 +13,8 @@ the owner's user, inside `bwrap` (bubblewrap) inside the same limited user scope
   it, git's own executable configuration is read-only: the repository's `config` and
   `config.worktree`, its `hooks` and `info` (and the same for its submodules and worktrees), so a
   command can commit and fetch but cannot plant a hook, an alias or `core.fsmonitor` for the
-  owner's next `git status` outside the sandbox. It can still lead git
-  to configuration of its own: with a repository it makes, with the `.git` file of a submodule or
-  worktree inside the project, or with a new `.git/commondir`;
+  owner's next `git status` outside the sandbox. When it has ended, whatever new git would get to
+  from there is looked at too (`jarvis_host.pc.gitguard`);
 - it reaches the network, so `bun add` and `git clone` work, but connects only to TCP ports 53, 80
   and 443 (Landlock, applied by the system's `python3` before the command starts), so it cannot
   open a TCP connection to this PC's own services on other ports (T3 Code, a browser's debugging
@@ -34,13 +33,13 @@ other programs' words, kept as data (`Origin.SHELL`).
 
 import contextlib
 import errno
+import functools
 import logging
 import math
-import os
 import secrets
-import stat
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
 
 from jarvis import wording
 from jarvis.operations import (
@@ -57,6 +56,8 @@ from jarvis.operations import (
 from jarvis.policy import ON_THE_PC, Origin
 from jarvis_host.pc.background import Background, Process, free_port
 from jarvis_host.pc.files import FileRefusalError, open_folder
+from jarvis_host.pc.gitguard import GitGuard, Opened
+from jarvis_host.pc.gitlook import look_in_sandbox
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.pc.serious import serious_command
 from jarvis_host.pc.shell import (
@@ -66,6 +67,7 @@ from jarvis_host.pc.shell import (
     SETPRIV,
     SYSTEMD_RUN,
     OpenRunner,
+    StillRunningError,
     end_scope,
     run_in_scope,
     start_in_scope,
@@ -74,8 +76,11 @@ from jarvis_host.pc.shell import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
+    from jarvis.audit import AuditLog
     from jarvis.config import CodingShellConfig
     from jarvis_host.pc.files import Boundary
+    from jarvis_host.pc.gitlook import Look
+    from jarvis_host.pc.shell import Ran
 
 log = logging.getLogger(__name__)
 
@@ -99,9 +104,6 @@ OWN_TEXT = frozenset(
     {origin.value for origin in ON_THE_PC}
     | {REMEMBERED_OWN, REMEMBERED_LISTING, REMEMBERED_PRIVATE}
 )
-# What in a git folder can make git run a program: read-only inside the sandbox.
-GIT_FILES = ("config", "config.worktree")
-GIT_FOLDERS = ("hooks", "info")
 MOST_LINKS = 40  # on one path, as in Linux itself
 # Run inside the sandbox by the system's python3 (no site, no Jarvis), before the command: a
 # Landlock domain that allows TCP connects only to `NET_PORTS` and keeps abstract Unix sockets
@@ -146,10 +148,13 @@ class CodingShell:
         bwrap: str = BWRAP,
         background: Background | None = None,
         starter: Callable[[list[str], tuple[int, ...]], Process] | None = None,
+        audit: AuditLog | None = None,
+        look: Look = look_in_sandbox,
     ) -> None:
         """Run commands as `config` limits them, within `boundary`, keeping `max_chars` of output.
 
-        `author` names the commits a command makes (`git commit`).
+        `author` names the commits a command makes (`git commit`). `audit` is told what a command
+        left for git and Jarvis changed; `look` asks git what it would start.
         """
         super().__init__()
         self._config = config
@@ -160,6 +165,7 @@ class CodingShell:
         self._bwrap = bwrap
         self.background = background or Background(end_scope)
         self._starter = starter or start_in_scope
+        self._git = GitGuard(audit, look)
 
     def tools(self) -> list[Path]:
         """Return the tool folders that exist, as named, for the sandbox's `PATH`."""
@@ -218,7 +224,7 @@ class CodingShell:
         Raises:
             OperationError: a link, or nothing, stands now where the folder was checked.
         """
-        with _Opened() as opened:
+        with Opened() as opened:
             try:
                 project = opened.keep(open_folder(folder))
             except (FileNotFoundError, NotADirectoryError) as exc:
@@ -227,12 +233,12 @@ class CodingShell:
                 raise OperationError(CHANGED if exc.errno == errno.ELOOP else NOT_STARTED) from exc
             mounts = [
                 *opened.mount("--bind-fd", project, folder),
-                *_git_guard(folder, project, opened),
+                *self._git.begin(unit, folder, project, opened),
             ]
             tools = self._tool_mounts(opened)
             yield self._argv(command, folder, unit, tools, mounts, port), tuple(opened.given)
 
-    def _tool_mounts(self, opened: _Opened) -> dict[Path, list[str]]:
+    def _tool_mounts(self, opened: Opened) -> dict[Path, list[str]]:
         """Return the mount of each tool folder, opened; one that led through a planted link is not.
 
         Raises:
@@ -407,6 +413,7 @@ class CodingShell:
         Raises:
             OperationError: the request is not the owner's, the folder changed or is not
                 allowed, or the command could not start.
+            StillRunningError: it was stopped, and something of it may still run.
         """
         self._owner_request(args)
         folder = Path(str(args["folder"]))
@@ -415,17 +422,33 @@ class CodingShell:
         command = str(args["command"])
         unit = f"jarvis-coding-{secrets.token_hex(6)}"
         if args.get("background"):
-            return self._start_background(command, folder, unit)
+            return self._and_git(self._start_background(command, folder, unit))
+        gone = True  # as when it never started, or was stopped
         try:
             with self.command_line(command, folder, unit) as (argv, files):
                 ran = self._runner(
                     argv, unit, self._config.timeout_s, self._max_chars * 4, pass_fds=files
                 )
+            gone = ran.ended
+        except StillRunningError:
+            gone = False
+            raise
         except OSError as exc:
             log.warning("the command could not be started: %s", exc)
             raise OperationError(NOT_STARTED) from exc
+        finally:
+            self._git.end(unit, gone=gone)
+        said = self._git.said()
+        return _with_notes(self._result(ran, unit, len(said)), said)
+
+    def _and_git(self, result: Result) -> Result:
+        """Add what the guard of git's folders changed after a command, this one or one before."""
+        return _with_notes(result, self._git.said())
+
+    def _result(self, ran: Ran, unit: str, taken: int = 0) -> Result:
+        """Say how a command ended, and what it printed, with `taken` characters kept free."""
         output = ran.output
-        kept = cut_inert(output, max(self._max_chars // 2, self._max_chars - HEADROOM))
+        kept = cut_inert(output, max(self._max_chars // 2, self._max_chars - HEADROOM - taken))
         if kept != output:
             output = f"{kept}\n[output cut at {len(kept)} characters]"
         if not ran.ended:
@@ -480,13 +503,18 @@ class CodingShell:
                 ok=False,
             )
         port = free_port()
+        process = None
         try:
             with self.command_line(command, folder, unit, port=port) as (argv, files):
                 process = self._starter(argv, files)
         except OSError as exc:
             log.warning("the background command could not be started: %s", exc)
             raise OperationError(NOT_STARTED) from exc
-        job = self.background.start(process, unit, command, folder, port)
+        finally:
+            if process is None:
+                self._git.end(unit, gone=True)
+        after = functools.partial(self._git.end, unit)
+        job = self.background.start(process, unit, command, folder, port, after)
         self.background.settle(job)
         output = cut_inert(self.background.output(job), self._max_chars // 2)
         if job.ended:
@@ -519,7 +547,9 @@ class CodingShell:
                 ),
                 ok=False,
             )
-        return Result(f"Stopped background command {job.id} ({job.command[:60]}).", acted=True)
+        return self._and_git(
+            Result(f"Stopped background command {job.id} ({job.command[:60]}).", acted=True)
+        )
 
     def reset(self) -> None:
         """End every background command: the conversation they served is gone."""
@@ -601,119 +631,14 @@ class CodingShell:
         ]
 
 
-class _Opened:
-    """Files and folders opened for bwrap, never through a link, and closed together."""
+def _with_notes(result: Result, said: str) -> Result:
+    """Put what the guard said after a result's first line: a long output is cut at its end.
 
-    def __init__(self) -> None:
-        """Start with none."""
-        super().__init__()
-        self._all: list[int] = []
-        # What bwrap mounts, and closes. Any other would stay open in the command, which could
-        # reach around the read-only parts through it.
-        self.given: list[int] = []
-
-    def __enter__(self) -> Self:
-        """Give itself."""
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        """Close all: bwrap has its own by now."""
-        for fd in self._all:
-            os.close(fd)
-
-    def keep(self, fd: int) -> int:
-        """Close `fd` with the others."""
-        self._all.append(fd)
-        return fd
-
-    def mount(self, how: str, fd: int, path: Path) -> list[str]:
-        """Give `fd` to bwrap, to be mounted at `path`."""
-        self.given.append(fd)
-        return [how, str(fd), str(path)]
-
-    def inner(self, name: str, at: int, *, kind: Callable[[int], bool]) -> int | None:
-        """Open `name` in the open folder `at`; None when it is missing or not of this `kind`."""
-        try:
-            # It is only named to bwrap: a pipe is not waited for, and a link is itself.
-            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
-        except FileNotFoundError:
-            return None
-        if not kind(os.fstat(fd).st_mode):
-            os.close(fd)
-            return None
-        return self.keep(fd)
-
-
-def _git_guard(folder: Path, project: int, opened: _Opened) -> list[str]:
-    """Return bwrap's mounts that keep git's executable configuration in `folder` read-only.
-
-    The project's `.git` folder is bound onto itself, so it cannot be renamed or replaced, and
-    its `config`, `config.worktree`, `hooks` and `info` are bound read-only over it; the same for
-    each submodule's and worktree's git folder. A `hooks` or `info` folder that is missing gets
-    an empty read-only one, so a command cannot make it. Objects, refs and the index stay
-    writable: commits and fetches work.
+    It names files that a command named, so it is a command's text.
     """
-    top = folder / ".git"
-    git = opened.inner(".git", project, kind=stat.S_ISDIR)
-    if git is None:
-        return []  # none, or a worktree's `.git` file pointing outside the project
-    mounts = opened.mount("--bind-fd", git, top)
-    for path, gitdir in [(top, git), *_inner_git_dirs(top, git, opened)]:
-        for name in GIT_FILES:
-            file = opened.inner(name, gitdir, kind=stat.S_ISREG)
-            if file is not None:
-                mounts += opened.mount("--ro-bind-fd", file, path / name)
-        for name in GIT_FOLDERS:
-            inner = opened.inner(name, gitdir, kind=stat.S_ISDIR)
-            if inner is not None:
-                mounts += opened.mount("--ro-bind-fd", inner, path / name)
-            elif gitdir == git and not _is_there(name, git):
-                mounts += ["--tmpfs", str(path / name), "--remount-ro", str(path / name)]
-    return mounts
-
-
-def _is_there(name: str, at: int) -> bool:
-    try:
-        os.stat(name, dir_fd=at, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    return True
-
-
-def _inner_git_dirs(path: Path, gitdir: int, opened: _Opened) -> list[tuple[Path, int]]:
-    """Return the git folders inside `gitdir`: its worktrees' and its submodules' at any depth."""
-    found: list[tuple[Path, int]] = []
-    worktrees = opened.inner("worktrees", gitdir, kind=stat.S_ISDIR)
-    if worktrees is not None:
-        found += [
-            (path / "worktrees" / name, inner)
-            for name, inner in _folders(worktrees, opened)
-            if _is_git_dir(inner)
-        ]
-    modules = opened.inner("modules", gitdir, kind=stat.S_ISDIR)
-    # A submodule's name may hold slashes: modules/a/b.
-    waiting = [] if modules is None else [(path / "modules", modules)]
-    while waiting:
-        above, holder = waiting.pop()
-        for name, inner in _folders(holder, opened):
-            if _is_git_dir(inner):
-                found += [(above / name, inner), *_inner_git_dirs(above / name, inner, opened)]
-            else:
-                waiting.append((above / name, inner))
-    return found
-
-
-def _folders(at: int, opened: _Opened) -> list[tuple[str, int]]:
-    """Open every folder in the open folder `at`."""
-    names = sorted(entry.name for entry in Path(f"/proc/self/fd/{at}").iterdir())
-    inner = ((name, opened.inner(name, at, kind=stat.S_ISDIR)) for name in names)
-    return [(name, fd) for name, fd in inner if fd is not None]
-
-
-def _is_git_dir(at: int) -> bool:
-    """Return whether git takes the open folder `at` for one of its own: `HEAD` may be a link."""
-    try:
-        head = os.stat("HEAD", dir_fd=at, follow_symlinks=False).st_mode
-    except FileNotFoundError:
-        return False
-    return stat.S_ISREG(head) or stat.S_ISLNK(head)
+    if not said:
+        return result
+    head, _, rest = result.text.partition("\n")
+    return replace(
+        result, text="\n".join([head, said, *([rest] if rest else [])]), origin=Origin.SHELL
+    )

@@ -325,3 +325,39 @@ The places a serious call is refused (heard in PC audio, just after PC audio, sc
 microphone request made while another program plays audio, or that cannot be told, when PC audio is not
 listened to, so no echo check ran (#114; [ADR 0041](0041-nothing-asks-before-an-action.md), amendment of
 the same date). It is refused with the reason `serious, other audio unchecked`, as a statement, never a question.
+
+## Amendment (2026-12-22): what a command leaves for git is looked at
+
+The read-only mounts keep a command from changing the settings and hooks that a project has. They cannot stop it from
+making new ones that git gets to from the project. Tried with git 2.56, each of these ran a program of the command's
+choice at the owner's next `git status`: a new `.git/commondir`; the `.git` file of a submodule pointed elsewhere,
+replaced by a folder or by a link; and a repository that the command made and added to the index.
+
+- Before and after a command, git itself says what it would start: `git status` and `git diff` run in a sandbox
+  (`pc/gitlook.py`) without a network, where every write is thrown away and only git's own programs and `grep` can be
+  started: no file of the project and no shell, which would read one. The sandbox shows the repository the project is in,
+  the owner's own git settings and the libraries of these programs. Git's own trace (`GIT_TRACE2_EVENT`) names each
+  program and the repository that starts it. What git would start only since the command is planted, unless the owner's
+  settings for every repository name it. `pc/gitguard.py` then puts back what was there or renames what led there, asks
+  git again, and says so in the command's result and the audit log.
+- What would start a program later counts too: a filter or a pager in a repository's settings, a `post-index-change`
+  hook, and a repository that takes its files or settings from outside the project.
+- When git cannot be asked (it is missing, fails, or takes over 20 seconds), nothing is refused or changed. The result
+  and the logs say that it was not checked. A command can bring that about, and what it planted then stays.
+- Both looks together took 21 ms in a small repository, 35 ms with a submodule and 40 to 47 ms in Jarvis's own, on a busy
+  PC.
+  About 30,000 files, or eleven submodules, take some 140 ms.
+- The owner's settings for every repository may lie in the project, as in a repository of dotfiles. What was in them is
+  the owner's in each new repository too. A new program in them, or a link in their place, is put back as well.
+- Rejected: following git's rules in Jarvis's own code, with a list of harmless settings. Two reviews found over a
+  dozen ways around it, and it took ordinary clones and the owner's own changes for planted ones. Rejected: a systemd
+  scope for each look, as for the command, since it adds 30 ms; that no program but git can start there is stricter.
+  Rejected: an empty file mounted over a missing `commondir`, since git then finds no repository at all. Rejected: every
+  new repository refused, since `git clone` and `git submodule add` are ordinary work.
+- **Left open.** A repository in the project that no index names, and what git's other commands start (commit hooks,
+  aliases, an editor): both count once someone uses git in a repository that a command made. A program among the
+  project's files that the owner's settings name, whose text a command can change. A background command can change git's
+  folders while it runs; they are looked at when it ends and before the next command. Nothing looks when Jarvis itself
+  is killed first. What is changed as a session closes is only in the logs and the audit log. A change of the owner's own that has git start a new program, made while a command runs, cannot be
+  told from the command's: it is put back, and the result says so. A background command can run for hours, so this can
+  undo a `git-crypt unlock`: git would then commit files that it should encrypt as they are.

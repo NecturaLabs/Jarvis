@@ -98,7 +98,8 @@ SUBPROCESS_FILES = {
     "jarvis_host/pc/shell.py": "`pc_shell`, the opt-in shell ADR 0002 allows (#19): "
     "`systemd-run --user --scope` with fixed limits and `setpriv --no-new-privs`, and "
     "`systemctl --user stop` of that scope; `run_command` (`pc/coding_shell.py`) runs through "
-    "it too, inside `bwrap` (ADR 0033)",
+    "it too, inside `bwrap` (ADR 0033); and `bwrap` alone, offline and with every write thrown "
+    "away, for git to say what it would start after such a command (`pc/gitlook.py`)",
     "jarvis_host/pc/power.py": "`systemd-run --user --on-active` of `systemctl "
     "suspend|reboot|poweroff` or `uwsm stop`, and `systemctl --user stop` of that timer, fixed "
     "argument lists, for `pc_power`, serious, refused unless the owner asked (ADR 0033, ADR 0041, "

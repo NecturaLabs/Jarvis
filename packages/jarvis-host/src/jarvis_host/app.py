@@ -888,6 +888,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     reported_model: str | None = None,
     web_turn: bool = False,
     reloads: bool = True,
+    audit: AuditLog | None = None,
 ) -> Registry:
     """Return the operations for a channel, sized to its limits.
 
@@ -933,16 +934,15 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         web_turn=web_turn,
     )
     speech_voice = None if channel != "voice" or voice_control is None else voice_control.setting
-    shell = (
-        CodingShell(
+    shell = None
+    if coding and channel == "chat":
+        shell = CodingShell(
             config.coding.shell,
             files_boundary(config),
             max_chars=limits.tool_text_chars,
             author=config.persona.name,
+            audit=audit,
         )
-        if coding and channel == "chat"
-        else None
-    )
     ops = [
         *spotify,
         *additional,
@@ -1254,6 +1254,7 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
     additional: Sequence[Operation] = (),
     reported_model: str | None = None,
     reloads: bool = True,
+    audit: AuditLog | None = None,
 ) -> Registry:
     """Return the operations an agent offers in a mode, without what is switched off.
 
@@ -1299,6 +1300,7 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
         reported_model=reported_model,
         web_turn=via == "web",
         reloads=reloads,
+        audit=audit,
         off=off,  # a tool switched off is not offered at all, nor counted in the router's groups
     )
 
@@ -1504,6 +1506,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             additional=(*additional, *(coding_only if coding else ())),
             reported_model=reported_model,
             reloads=not own_mode,
+            audit=audit,
         )
         registry = hearing.gate_pc_tools(registry, pc_enabled)
         if via == "web" and web_registry is not None:

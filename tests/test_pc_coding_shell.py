@@ -33,6 +33,7 @@ from jarvis_host.pc.coding_shell import (
     CodingShell,
 )
 from jarvis_host.pc.files import Boundary
+from jarvis_host.pc.gitlook import NEXT
 from jarvis_host.pc.shell import SETPRIV, SYSTEMD_RUN, Ran, run_in_scope
 
 
@@ -73,6 +74,13 @@ def home(tmp_path: Path) -> Path:
     return made
 
 
+def _nothing_seen(project: Path, args: list[str]) -> str:
+    """Stand in for the look at what git would start: these folders have no repository."""
+    del project
+    above = len(args) - args.index("--") - 1
+    return NEXT * (3 * (args.index("--") + above) + 1) + "asked\n\nover\n"
+
+
 def _shell(home: Path, runner: FakeRunner, **config: object) -> CodingShell:
     files = FilesConfig(read_roots=[str(home)], write_roots=[str(home / "Projects")])
     boundary = Boundary.of(files, home, workspace=False)
@@ -81,7 +89,14 @@ def _shell(home: Path, runner: FakeRunner, **config: object) -> CodingShell:
     )
     bwrap = home / "bwrap"
     bwrap.write_text("", encoding="utf-8")
-    return CodingShell(settings, boundary, max_chars=4000, runner=runner, bwrap=str(bwrap))
+    return CodingShell(
+        settings,
+        boundary,
+        max_chars=4000,
+        runner=runner,
+        bwrap=str(bwrap),
+        look=_nothing_seen,
+    )
 
 
 def _run(shell: CodingShell, command: str, folder: str) -> Result:
@@ -535,6 +550,31 @@ def test_real_git_config_and_hooks_cannot_be_changed_in_the_sandbox(tmp_path: Pa
     assert "fsmonitor" not in (project / ".git" / "config").read_text(encoding="utf-8")
 
 
+@pytest.mark.local
+def test_a_real_command_cannot_leave_git_a_program_to_run(tmp_path: Path) -> None:
+    project = tmp_path / "Projects" / "game"
+    project.mkdir(parents=True)
+    files = FilesConfig(read_roots=[str(tmp_path)], write_roots=[str(tmp_path / "Projects")])
+    shell = CodingShell(
+        CodingShellConfig(tool_paths=[]),
+        Boundary.of(files, tmp_path, workspace=False),
+        max_chars=4000,
+    )
+    assert _run(shell, "git init -q", str(project)).ok
+    command = (
+        "git init -q ev && cd ev && git commit -q --allow-empty -m e && cd .. && git add ev && "
+        "git -C ev config core.fsmonitor 'touch planted' && echo '../ev/.git' > .git/commondir"
+    )
+
+    result = _run(shell, command, str(project))
+
+    assert "at ev/.git, git would" in result.text, result.text
+    assert "at .git/commondir, git would" in result.text
+    assert not (project / ".git" / "commondir").exists()
+    assert not (project / "ev" / ".git").exists()
+    assert "Jarvis" not in _run(shell, "git status", str(project)).text
+
+
 def test_a_command_in_a_write_root_itself_is_told_to_use_a_project_folder_inside_it(
     home: Path,
 ) -> None:
@@ -656,6 +696,7 @@ def _background_shell(
         bwrap=str(bwrap),
         background=Background(scopes.end, scopes.listeners),
         starter=start,
+        look=_nothing_seen,
     )
     return shell, started
 

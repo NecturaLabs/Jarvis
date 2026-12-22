@@ -71,6 +71,10 @@ class Ran:
     ended: bool = True
 
 
+class StillRunningError(OperationStoppedError):
+    """The request was stopped, and the end of the command's scope could not be seen."""
+
+
 class Runner(Protocol):
     """Runs an argument list under a named scope, for at most `timeout_s`."""
 
@@ -101,6 +105,38 @@ def launcher_environment() -> dict[str, str]:
     return {"PATH": PATH} | {key: os.environ[key] for key in keep if key in os.environ}
 
 
+def run_in_namespace(argv: list[str], timeout_s: float, keep: int) -> str:
+    """Run a sandbox that ends with all in it when its first process does, and give what it said.
+
+    It starts at once, without a scope of its own: `argv` is `bwrap` with a process namespace, no
+    network and limits it sets itself. It ends after `timeout_s`, or once it said more than `keep`;
+    what it said until then is given. `OSError` passes through when it cannot be started.
+    """
+    import subprocess  # ruff: ignore[import-outside-top-level] - as in `run_in_scope`
+
+    with subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env={"PATH": PATH},
+    ) as process:
+        late = threading.Timer(timeout_s, process.kill)
+        late.name = "jarvis-namespace-late"
+        late.daemon = True
+        late.start()
+        try:
+            said = b"" if process.stdout is None else process.stdout.read(keep + 1)
+            if len(said) > keep:
+                process.kill()
+        except BaseException:
+            process.kill()  # else its end would be waited for
+            raise
+        finally:
+            late.cancel()
+    return os.fsdecode(said)
+
+
 def run_in_scope(
     argv: list[str], unit: str, timeout_s: float, keep: int, *, pass_fds: tuple[int, ...] = ()
 ) -> Ran:
@@ -116,6 +152,7 @@ def run_in_scope(
 
     Raises:
         OperationStoppedError: the request was stopped while the command ran.
+        StillRunningError: it was, and the end of all it started could not be seen.
     """
     import subprocess  # ruff: ignore[import-outside-top-level] - only a command run needs it; building the app must not load it
 
@@ -157,6 +194,9 @@ def run_in_scope(
         reader.join(STOP_WAIT_S)
         if not reader.is_alive() and process.stdout is not None:
             process.stdout.close()
+    if stopped and not ended:
+        msg = "the command was stopped with the request; something it started may still be running"
+        raise StillRunningError(msg)
     if stopped:
         raise OperationStoppedError(contract.MEDIA["said"]["watch"]["stopped"])
     return Ran(status, bytes(kept).decode(errors="replace"), ended)

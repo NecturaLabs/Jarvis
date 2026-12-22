@@ -182,6 +182,10 @@ class _NormalSession:
         """Start the conversation afresh (`/clear`)."""
         self._agent.forget()
 
+    def release(self) -> None:
+        """End what the agent keeps running, such as a dev server."""
+        self._agent.release_operations()
+
 
 class _CodingSession:
     """An agent whose first request waits for the coding model, and says how that went."""
@@ -229,6 +233,10 @@ class _CodingSession:
         """Start the conversation afresh (`/clear`)."""
         self._agent.forget()
 
+    def release(self) -> None:
+        """End what the agent keeps running, such as a dev server."""
+        self._agent.release_operations()
+
     def handle(self, text: str, hooks: Hooks, *, pictures: Sequence[Picture] = ()) -> str:
         """Answer `text` on the coding model; a switch that failed is the answer instead."""
         cfg, line = self._first.ready(hooks)
@@ -241,6 +249,7 @@ class _CodingSession:
                 return str(exc)
             agent = jarvis.agent
             agent.memory.adopt(self._agent.memory)
+            self._agent.release_operations()  # nobody could stop its commands any more
             self._agent, self._config = agent, cfg
             self._todos = jarvis.todos
             if self._todos is not None:

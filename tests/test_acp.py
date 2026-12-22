@@ -631,6 +631,39 @@ def test_closing_the_input_stops_a_request_in_flight() -> None:
     assert stopped.is_set()
 
 
+class ServingAgent(FakeAgent):
+    """An agent with something running for its conversation."""
+
+    def __init__(self) -> None:
+        super().__init__(lambda _t, _h, _p: "ok")
+        self.released = 0
+
+    def release(self) -> None:
+        self.released += 1
+
+
+@pytest.mark.parametrize("how", ["session/close", "one session too many", "end of input"])
+def test_what_a_session_keeps_running_ends_with_it(
+    monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Regression: a dev server's end was left to the system, so nobody looked at its folder."""
+    monkeypatch.setattr(acp, "MAX_SESSIONS", 1)
+    agent = ServingAgent()
+    client = Client(agent)
+    session = client.start()
+    if how == "session/close":
+        client.ask("session/close", {"sessionId": session})
+        until(lambda: agent.released == 1, "it was told")
+    elif how == "one session too many":
+        client.ask("session/new", {"cwd": "/", "mcpServers": []})
+        until(lambda: agent.released == 1, "it was told")
+    else:
+        assert agent.released == 0
+    client.close()
+
+    assert agent.released == (2 if how == "one session too many" else 1)  # one agent for both
+
+
 # Announcements
 
 

@@ -29,6 +29,7 @@ log = logging.getLogger(__name__)
 
 WATCH_S = 2.0  # how often a background command's listening sockets are checked
 START_WAIT_S = 8.0  # how long a start waits for the command to listen or end
+OVER_WAIT_S = 30.0  # how long a start waits for the end of a command that was ended at once
 MAX_OUTPUT_BYTES = 64_000  # what is kept of a background command's first output
 _LOOPBACK = frozenset({"127.0.0.1", "::1"})
 _LISTEN = "0A"  # the state of a listening socket in /proc/net/tcp
@@ -113,7 +114,9 @@ class Job:
     started: float
     process: Process | None = None
     output: bytearray = field(default_factory=bytearray)
+    after: Callable[..., None] | None = None  # told once when it has ended, whether it is `gone`
     ended: str = ""  # why it ended; empty while it runs
+    over: threading.Event = field(default_factory=threading.Event)  # set once all that is done
 
 
 class Background:
@@ -138,31 +141,55 @@ class Background:
         with self._lock:
             return [job for job in self._jobs.values() if not job.ended]
 
-    def start(self, process: Process, unit: str, command: str, folder: Path, port: int) -> Job:
-        """Record a started command, keep its output, and watch it until it ends."""
+    def start(  # ruff: ignore[too-many-parameters, too-many-positional-parameters] - one command's own parts
+        self,
+        process: Process,
+        unit: str,
+        command: str,
+        folder: Path,
+        port: int,
+        after: Callable[..., None] | None = None,
+    ) -> Job:
+        """Record a started command, keep its output, and watch it until it ends.
+
+        `after` is called then, once its processes are dead, with whether they were seen `gone`.
+
+        Raises:
+            RuntimeError: there are too many threads to watch it, so it was ended.
+        """
         job = Job(
-            secrets.token_hex(3), unit, process.pid, command, folder, port, self._clock(), process
+            id=secrets.token_hex(3),
+            unit=unit,
+            pid=process.pid,
+            command=command,
+            folder=folder,
+            port=port,
+            started=self._clock(),
+            process=process,
+            after=after,
         )
         with self._lock:
             self._jobs[job.id] = job
-        threading.Thread(
-            target=logfiles.carrying(self._drain),
-            args=(job,),
-            name="jarvis-background-output",
-            daemon=True,
-        ).start()
-        threading.Thread(
-            target=logfiles.carrying(self._watch),
-            args=(job,),
-            name="jarvis-background-watch",
-            daemon=True,
-        ).start()
+        try:
+            for name, work in (("output", self._drain), ("watch", self._watch)):
+                threading.Thread(
+                    target=logfiles.carrying(work),
+                    args=(job,),
+                    name=f"jarvis-background-{name}",
+                    daemon=True,
+                ).start()
+        except RuntimeError:  # no more threads: nobody would see it end
+            self._ended(job, "it could not be watched")
+            raise
         return job
 
     def settle(self, job: Job, wait_s: float = START_WAIT_S) -> None:
         """Wait until `job` listens on a port, ends, or `wait_s` passes."""
         deadline = self._clock() + wait_s
-        while self._clock() < deadline and not job.ended:
+        while self._clock() < deadline:
+            if job.ended:
+                job.over.wait(OVER_WAIT_S)
+                return
             if job.process is not None and job.process.poll() is not None:
                 self._ended(job, f"it ended with exit status {job.process.returncode}")
                 return
@@ -193,19 +220,28 @@ class Background:
         """End every background command (the conversation or coding mode ended)."""
         for job in self.running():
             self._ended(job, why)
+        with self._lock:
+            jobs = list(self._jobs.values())
+        for job in jobs:  # one that another thread saw end may still be looked at
+            job.over.wait(OVER_WAIT_S)
 
     def _ended(self, job: Job, why: str) -> None:
         with self._lock:
             if job.ended:
                 return
             job.ended = why
-        gone = self._end_scope(job.unit)
-        if job.process is not None:
-            if job.process.poll() is None:
-                job.process.kill()
-            job.process.wait()
-        if not gone:
-            log.warning("the background scope %s could not be seen ended", job.unit)
+        try:
+            gone = self._end_scope(job.unit)
+            if job.process is not None:
+                if job.process.poll() is None:
+                    job.process.kill()
+                job.process.wait()
+            if not gone:
+                log.warning("the background scope %s could not be seen ended", job.unit)
+            if job.after is not None:
+                job.after(gone=gone)
+        finally:
+            job.over.set()
 
     def _safe_listeners(self, job: Job) -> set[tuple[str, int]]:
         try:

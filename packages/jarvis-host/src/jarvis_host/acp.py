@@ -187,6 +187,15 @@ class Forgets(Protocol):
         ...
 
 
+@runtime_checkable
+class Releases(Protocol):
+    """An agent that keeps something running for its conversation, such as a dev server."""
+
+    def release(self) -> None:
+        """End what it started: the session is over."""
+        ...
+
+
 CLEAR = "/clear"
 COMMANDS = [{"name": "clear", "description": "Forget this conversation and start afresh"}]
 CLEARED = "Started afresh: I've forgotten this conversation."
@@ -401,6 +410,8 @@ class AcpServer:
         deadline = time.monotonic() + CLOSE_WAIT_S  # one for all of them, not one each
         for thread in threads:
             thread.join(max(0.0, deadline - time.monotonic()))
+        for session in list(self._sessions.values()):
+            self._let_go(session, max(0.0, deadline - time.monotonic()))
 
     def _spawn(self, target: Callable[..., None], *args: object, name: str) -> None:
         thread = threading.Thread(target=target, args=args, name=name, daemon=True)
@@ -918,6 +929,7 @@ class AcpServer:
                     with self._write_lock:
                         session.closed = True
                     del self._sessions[session.id]
+                    self._spawn(self._let_go, session, name="acp-release")
                     return
         raise _Rpc(INTERNAL_ERROR, f"at most {MAX_SESSIONS} sessions at once, all busy")
 
@@ -925,7 +937,17 @@ class AcpServer:
         session = self._session(params)
         self._cancel(session, close=True)
         self._sessions.pop(session.id, None)
+        self._spawn(self._let_go, session, name="acp-release")
         return {}
+
+    @staticmethod
+    def _let_go(session: _Session, wait_s: float = CANCEL_WAIT_S) -> None:
+        """End what a session's agents keep running, once nobody can ask for it any more."""
+        if (run := session.run) is not None:  # it was told to stop, and may start something still
+            run.finished.wait(wait_s)
+        for agent in {id(one): one for one in (session.agent, *session.agents.values())}.values():
+            if isinstance(agent, Releases):
+                agent.release()
 
     def _session(self, params: dict[str, Any]) -> _Session:
         found = self._sessions.get(str(params.get("sessionId")))

@@ -1247,6 +1247,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - `jarvisctl update --apply` no longer reports that the voice service is not answering when it is, and no longer takes a
   good update back for it. Its last check looked in the terminal client's folder instead of the server's.
+- After a command that Jarvis ran in a project for you, it looks for what would have your next `git status` or `git diff`
+  there start a program that the command chose. Git itself says what it would start, before and after. Jarvis puts back
+  or renames what is new, and says so, also when it could not look. That includes a change of your own if you make it
+  while a command runs. Git's other commands, such as a commit in a repository that a command made, are not covered.
+- A coding app that closes a Jarvis session, or ends Jarvis, also ends the servers that session kept running.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
   words about maintenance.
 - When the model stops answering after Jarvis already did something, Jarvis Web says what was done and that it is
