@@ -24,19 +24,19 @@ def whole_path(value: str) -> str:
 
 
 class WebchatConfig(BaseModel):
-    """With `rust` the program `jarvis-web` holds the address, before the Python server.
+    """With `server = "rust"` the program `jarvis-web` holds the address, before the Python server.
 
     Empty `program`: the one built in the checkout's `host-rs/`.
 
-    `engine` is what answers a request: the Python worker or the Rust engine. The accounts in
+    `engine` is what answers a request: the Rust engine or the Python worker. The accounts in
     `engine_accounts` (a Google email or Discord ID, as for a tier) get the other one. Empty
     `engine_program`: the one built in the checkout's `cli-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    server: Literal["python", "rust"] = "python"
+    server: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
-    engine: Literal["python", "rust"] = "python"
+    engine: Literal["python", "rust"] = "rust"
     engine_accounts: list[str] = Field(default_factory=list)
     engine_program: Annotated[str, AfterValidator(whole_path)] = ""

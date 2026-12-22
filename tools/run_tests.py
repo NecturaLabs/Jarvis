@@ -20,6 +20,7 @@ import contextlib
 import fcntl
 import operator
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,8 @@ DEFAULT_MAX_WORKERS = 8
 PYTEST_EMPTY_EXIT = 5
 OK_EXITS = frozenset({0, PYTEST_EMPTY_EXIT})
 MAX_SAFE_TMP_LEN = 32
+FOLDER = "jrt-"
+IN_USE = "in-use"  # in a run's folder: the file its run and their shards hold locked
 # Heavy suites whose runtime per byte exceeds average; weighting keeps shards balanced.
 HEAVY_WEIGHTS = {
     "tests/test_product_rules.py": 8,
@@ -55,6 +58,7 @@ class _RunConfig:
     coverage: bool
     durations: int
     extra: tuple[str, ...]
+    in_use: int
 
 
 def _discover_files(root: Path, requested: Sequence[str]) -> list[Path]:
@@ -95,13 +99,34 @@ def partition_files(root: Path, files: Sequence[Path], index: int, total: int) -
     return _shard_files(root, files, total)[index - 1]
 
 
-def _short_temp_parent() -> str | None:
+def _short_temp_parent() -> Path:
     """Prefer a short temp root so Unix domain sockets in tests stay under the 107-byte limit."""
-    current = tempfile.gettempdir()
-    if len(current) <= MAX_SAFE_TMP_LEN:
-        return None
+    current = Path(tempfile.gettempdir())
     fallback = Path(os.sep, "tmp")
-    return str(fallback) if fallback.is_dir() else None
+    return fallback if len(str(current)) > MAX_SAFE_TMP_LEN and fallback.is_dir() else current
+
+
+def _remove_left_folders(parent: Path) -> None:
+    """Remove the folders of runs that were killed: a whole run's files can fill a small `/tmp`."""
+    for lock in parent.glob(f"{FOLDER}*/{IN_USE}"):
+        with contextlib.suppress(OSError), lock.open("rb") as held:  # locked, or another user's
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.rmtree(lock.parent, ignore_errors=True)
+
+
+@contextlib.contextmanager
+def run_folder(parent: Path) -> Generator[tuple[Path, int]]:
+    """Make a run's folder and yield it with the lock that says it is in use; remove it after.
+
+    The shards hold the lock too, so a folder is only free once the last of them is gone.
+    """
+    _remove_left_folders(parent)
+    with tempfile.TemporaryDirectory(prefix=FOLDER, dir=parent) as name:
+        folder = Path(name)
+        with (folder / "new").open("wb") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            (folder / "new").rename(folder / IN_USE)  # never there without its lock
+            yield folder, held.fileno()
 
 
 def _run_shard(idx: int, shard: Sequence[Path], cfg: _RunConfig) -> tuple[int, int, float, str]:
@@ -132,6 +157,7 @@ def _run_shard(idx: int, shard: Sequence[Path], cfg: _RunConfig) -> tuple[int, i
         stderr=subprocess.STDOUT,
         text=True,
         check=False,
+        pass_fds=(cfg.in_use,),
     )
     return idx, proc.returncode, time.monotonic() - started, proc.stdout
 
@@ -254,14 +280,14 @@ def _run(
     shards: Sequence[Sequence[Path]], root: Path, args: argparse.Namespace, extra: Sequence[str]
 ) -> int:
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="jrt-", dir=_short_temp_parent()) as tmp:
-        base_tmp = Path(tmp)
+    with run_folder(_short_temp_parent()) as (base_tmp, in_use):
         cfg = _RunConfig(
             root=root,
             base_tmp=base_tmp,
             coverage=args.coverage,
             durations=args.durations,
             extra=tuple(extra),
+            in_use=in_use,
         )
         results = _execute_shards(shards, cfg)
         for idx, code, _secs, out in results:

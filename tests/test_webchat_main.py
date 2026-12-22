@@ -60,16 +60,17 @@ def test_going_back_leaves_the_engine_only_what_it_had_begun(
 
     def chosen(**settings: Any) -> Any:  # ruff: ignore[any-type] - settings, and what they choose
         named = config.WebchatConfig(engine_program=str(tmp_path / "jarvis-engine"), **settings)
-        return entry.with_engine(worker, named, store)
+        return entry.with_engine(worker, named, store, config.ToolsConfig())
 
-    monkeypatch.setattr(entry.engine, "problem", lambda _path: "")
-    back = chosen()
+    monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "")
+    back = chosen(engine="python")
     assert back.takes("p1", None, cut)
     assert not back.takes("p1", None, None)
-    assert chosen(engine_accounts=["ada"]).takes("p2", None, None)
-    monkeypatch.setattr(entry.engine, "problem", lambda _path: "it is missing")
+    assert chosen(engine="python", engine_accounts=["ada"]).takes("p2", None, None)
+    assert chosen().takes("p1", None, None)
+    monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "it is missing")
+    assert chosen(engine="python") is worker
     assert chosen() is worker
-    assert chosen(engine="rust") is worker
 
 
 def test_a_start_takes_up_the_runs_the_last_stop_set_aside(tmp_path: Path) -> None:
@@ -145,6 +146,7 @@ def test_invalid_gateway_startup_is_refused(
 def test_preview_wires_unlimited_account_and_usage_recording(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    config.save(Config(webchat=config.WebchatConfig(server="python")))  # it is stood in for below
     sites: list[entry.Site] = []
     monkeypatch.setattr(entry.services, "read_key", lambda _: "test")
     monkeypatch.setattr(entry.services, "reads_pictures", lambda _: False)
@@ -239,7 +241,8 @@ def test_the_server_goes_on_without_systemd(monkeypatch: pytest.MonkeyPatch) -> 
 def test_a_started_server_asks_for_the_speech_process(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    config.save(_speech(process=True))
+    alone = config.WebchatConfig(server="python")  # the server that is stood in for below
+    config.save(_speech(process=True).model_copy(update={"webchat": alone}))
     scope = _Scope(monkeypatch)
     running: list[bool] = []
     monkeypatch.setattr(entry.services, "read_key", lambda _: "test")

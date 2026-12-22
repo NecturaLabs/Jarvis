@@ -1,0 +1,10 @@
+{
+  "said": {
+    "missing": "There's no file at {path}.",
+    "folder": "{path} is a folder.",
+    "swapped": "The way to {path} changed (a folder became a link), so it was not read.",
+    "unopened": "{path} could not be opened.",
+    "not_regular": "{path} is not a regular file, so it was not read.",
+    "linked": "{path} has another name on disk (a hard link), so it was not read."
+  }
+}

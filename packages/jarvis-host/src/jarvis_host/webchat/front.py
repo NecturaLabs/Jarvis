@@ -301,6 +301,7 @@ ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "stop_profiles": _stop_profiles,
     "chats": _chats,
     "chat": _chat,
+    "workspaces": lambda site, _question: site.chat.sandbox is not None,
     "workspace": _workspace,
     "holds": lambda site, question: site.chat.holds(str(question["profile"])),
     "drop_queues": _drop_queues,

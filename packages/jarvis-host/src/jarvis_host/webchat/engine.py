@@ -15,7 +15,6 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import config, logfiles
@@ -26,8 +25,9 @@ from jarvis.operations import Request
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import PICTURES, Transcript, index_note
-from jarvis_host import hostprogram
+from jarvis_host import hostprogram, toolprogram
 from jarvis_host.childlog import ChildLog
+from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
 from jarvis_host.webchat import toolhost
 from jarvis_host.webchat.engine_chat import chat_data, marks
@@ -35,8 +35,9 @@ from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
 from jarvis_host.webchat.engine_sandbox import prepared
 from jarvis_host.webchat.engine_scope import Lookups, RequestLimits
+from jarvis_host.webchat.engine_shut import Shut
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
-from jarvis_host.webchat.engine_turn import HERE, LONGEST_LINE, EngineLines, Kept
+from jarvis_host.webchat.engine_turn import HERE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
 from jarvis_host.webchat.profile import settings
 from jarvis_host.webchat.profilefiles import checked, held
@@ -70,8 +71,8 @@ from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
+    from pathlib import Path
 
-    from jarvis.config_webchat import WebchatConfig
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
     from jarvis_host.webchat.sandbox import Process
@@ -83,23 +84,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-PROTOCOL: Final = 1  # `VERSION` in cli-rs/process/src/messages.rs
-NAME: Final = "jarvis-engine"
-BUILT = hostprogram.BUILT / NAME
 NO_LIMIT_S: Final = 86_400.0  # the most the engine takes
 STOP_S: Final = 3.0  # the engine ends its commands and says what was done
 END_S: Final = 2.0
 SITES: Final = "site_manage"
-
-
-def program(settings: WebchatConfig) -> Path:
-    """Return the engine to start: the one named in the settings, or the checkout's own build."""
-    return Path(settings.engine_program).expanduser() if settings.engine_program else BUILT
-
-
-def problem(path: Path) -> str:
-    """Return why the engine at `path` cannot be used, or "" when it can."""
-    return hostprogram.problem(path, NAME, PROTOCOL)
 
 
 def settings_of(profile: Path) -> config.Config:
@@ -122,13 +110,6 @@ def earlier(profile: Path, session: str) -> str:
     return index_note(checked(profile, transcript_folder(profile)), session).for_web().text
 
 
-def timezone() -> str:
-    """Return the name of this PC's time zone: the sandbox's own clock is in UTC."""
-    with contextlib.suppress(OSError, ValueError):
-        return str(Path("/etc/localtime").resolve().relative_to("/usr/share/zoneinfo"))
-    return "UTC"
-
-
 @dataclass(frozen=True, slots=True)
 class EngineSandbox:
     """Answers with the engine or, by the settings, with the Python worker of `python`."""
@@ -138,6 +119,7 @@ class EngineSandbox:
     engine: str = "rust"  # what answers a profile, or "python"
     others: frozenset[str] = frozenset()  # the profiles the other one answers
     known: Described = field(default_factory=Described)
+    tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
 
     @property
     def workspaces(self) -> Workspaces:
@@ -173,9 +155,7 @@ class EngineSandbox:
         window: int | None = None,
     ) -> str:
         """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        if not self.takes(profile.name, web_turn, resume) or (
-            resume is None and settings_of(profile).files.deny  # only the worker keeps those shut
-        ):
+        if not self.takes(profile.name, web_turn, resume):
             return self.python.reply(
                 profile, model, history, words,
                 cancelled=cancelled, draft=draft, session=session, vision=vision,
@@ -208,6 +188,19 @@ class EngineSandbox:
             turns=turns,
             model_wait=model_wait,
         )
+
+    def tool_program(self) -> Path | None:
+        """Return the program for the web look-ups, or None when Python makes them.
+
+        It is checked here, for its sandbox has no sources to compare it with.
+        """
+        if self.tools.web != "rust":
+            return None
+        path = toolprogram.chosen(self.tools)
+        if why := toolprogram.problem(path):
+            log.warning("Python makes the web look-ups: %s.", hostprogram.nameless(why, path))
+            return None
+        return path
 
     def described(self, tools: HostTools, profile: Path) -> dict[str, Any]:
         """Return the instructions and tools of a request, from the profile's own Jarvis."""
@@ -259,7 +252,7 @@ class EngineSandbox:
         prior = turn.prior_summary if turn is not None else None
         run.window = window or config.Config().strata.context
         run.session, run.words, run.effort = session, words, effort
-        run.lookups = Lookups(budgets.max_lookups, budgets.thorough_lookups)
+        run.lookups = Lookups.of(budgets, run.window)
         folded = prior.get("folded") if isinstance(prior, dict) else 0
         unfolded = history[folded * 2 :] if type(folded) is int and folded > 0 else history
         waiting = run.steers if run.resume is not None and not run.resumed() else []
@@ -270,7 +263,7 @@ class EngineSandbox:
             **({"log_request": known} if (known := logfiles.current().get("request")) else {}),
             "session": session or run.id,
             "parts": [{"text": text, "origin": "user"} for text in (words, *waiting)],
-            "pictures": [toolhost.data_url(picture) for picture in run.pictures],
+            "pictures": [data_url(picture) for picture in run.pictures],
             "checks": True,
             "mode": "yolo",
             "effort": starts_at,
@@ -297,6 +290,8 @@ class EngineSandbox:
                     ),
                     max_steps=budgets.max_steps,
                     max_tool_calls=budgets.max_tool_calls,
+                    no_progress_calls=budgets.no_progress_calls,
+                    tool_text_chars=budgets.tool_text_chars,
                     memory_tokens=budgets.memory_tokens,
                     max_seconds=budgets.max_seconds or NO_LIMIT_S,
                     compact_percent=budgets.auto_compact_percent,
@@ -425,11 +420,13 @@ class _Run:
         request = Request(
             foreign=False, typed=self.words, steered=self.steers, cancelled=self.cancelled
         )
+        shut = Shut.of(settings_of(self.profile).files.deny, workspace)
+        start["shut"] = shut.told()
         wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
         with (
             contextlib.closing(_Wake(wake)) as bell,
             self._records() as kept,
-            prepared(self.sandbox.program, self.profile, workspace) as ready,
+            prepared(self.sandbox.program, self.profile, workspace, shut) as ready,
             CommandNetwork(ready.shared, request),
             ChildLog(NAME, trusted=False, labels=logfiles.current()) as said,
             open_sandbox(ready.command, said, ready.keep) as process,
@@ -467,6 +464,7 @@ class _Run:
                 steers=self.steers,
                 chat=self.chat,
                 lookups=self.lookups,
+                commands=ready.commands,
             )
             for mark in marks(self.chat):
                 request.saw(mark)
@@ -541,7 +539,11 @@ class _Run:
         browser = find_agent_browser(python.agent_browser)
         tools = HostTools(
             lambda: worker_command(
-                self.profile, workspace, agent_browser=browser, module=toolhost.__name__
+                self.profile,
+                workspace,
+                agent_browser=browser,
+                module=toolhost.__name__,
+                tool_program=self.sandbox.tool_program(),
             ),
             {
                 "spotify": python.spotify_client_id,
@@ -614,6 +616,8 @@ class _Run:
         site = (staged or pages or lines.seen.get("built") is True) and (
             SITES in tools.names and lines.outcome == "completed"
         )
+        if staged and not site:  # the request failed, so nobody can say that the site is done
+            reply += INCOMPLETE
         if not site and lines.asked.isdisjoint(WRITERS | CHECKS):
             return lines.receipts.told(reply), None
         try:

@@ -105,8 +105,7 @@ MIN_CHOICES = 2  # an `any_of` lists at least two calls
 EXIT_REFUSED = 2
 EXIT_ERRORS = 3
 WARM_UP = "How many days are there in a leap year?"  # sent first, so the server holds the prompt
-# Off in every variant: a mode switch needs the mode machinery, a hand-off needs a chat window.
-LEFT_OUT = ("switch_model", "chat_hand_off")
+LEFT_OUT = ("switch_model",)  # off in every variant: a mode switch needs the mode machinery
 # Omarchy's guides as this benchmark offers them, the same on every machine.
 GUIDES = (
     OsSkill(

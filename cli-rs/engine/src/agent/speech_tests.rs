@@ -31,6 +31,7 @@ fn write(speech: &mut Speech, text: &str, size: usize, ear: &mut Ear) {
         guard: &guard,
         earlier: "",
         guesses: None,
+        unlooked: Default::default(),
         replies: true,
     };
     let chars: Vec<char> = text.chars().collect();
@@ -148,7 +149,9 @@ fn another_process_goes_on_from_what_was_said_since_the_checkpoint() {
             typed: "Tell me",
             references: &[],
             beside: "",
+            overheard: None,
             submission: Submission::default(),
+            ran: None,
         };
         let since = Since {
             said: said.iter().map(|text| (*text).to_owned()).collect(),
@@ -238,8 +241,12 @@ impl Interaction for Over {
             vec![]
         }
     }
-    fn heard_out(&mut self) {
+    fn steering(&self) -> bool {
+        self.1 == 1 && !self.0.is_empty()
+    }
+    fn heard_out(&mut self) -> Option<String> {
         self.1 += 1;
+        None
     }
 }
 
@@ -256,8 +263,8 @@ fn a_restart_after_words_over_an_answer_keeps_the_words_and_no_quote() {
         (rt, world)
     };
     let steer = Steer {
-        text: "And low tide?".into(),
         heard: "It turns".into(),
+        .."And low tide?".into()
     };
     let go = AtomicBool::new(false);
     let (mut rt, world) = speaking(script());
@@ -284,7 +291,9 @@ fn a_restart_after_words_over_an_answer_keeps_the_words_and_no_quote() {
             typed: "High tide?",
             references: &[],
             beside: "",
+            overheard: None,
             submission: Submission::default(),
+            ran: None,
         };
         let since = Since {
             steers: vec!["And low tide?".into()],
@@ -346,6 +355,9 @@ fn a_stop_while_the_message_comes_again_keeps_what_was_heard() {
     assert_eq!(speech.so_far(), "It is five.");
     write(&mut speech, "It is", 3, &mut ear);
     assert_eq!(speech.so_far(), "It is five.");
+    // Where the second one says something else, both were heard.
+    write(&mut speech, " six. No", 3, &mut ear);
+    assert_eq!(speech.so_far(), "It is five. It is six.");
     speech.stop(&mut ear);
     assert_eq!(speech.so_far(), "");
 }
@@ -367,6 +379,8 @@ fn a_long_answer_costs_no_more_time_than_a_short_one() {
     };
     // No mark ends a clause or a sentence, or the model loops.
     let endless = [
+        ("", "word ", 0),
+        ("", " ", 0),
         ("Here you go, this is it. ", "word ", 1),
         ("Here - ", "word ", 0),
         ("Here (", "a, ", 0),
@@ -408,7 +422,9 @@ fn a_changed_checkpoint_puts_no_words_in_a_stopped_answer() {
             typed: "Tell me",
             references: &[],
             beside: "",
+            overheard: None,
             submission: Submission::default(),
+            ran: None,
         };
         let stop = AtomicBool::new(true);
         let ended = rt.resume(state, Since::default(), asked, &stop, &mut Ear::default());

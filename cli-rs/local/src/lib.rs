@@ -6,6 +6,7 @@ mod calc;
 mod checks;
 #[cfg(target_os = "linux")]
 pub mod confined;
+mod encoding;
 mod files;
 mod find;
 mod instructions;
@@ -16,19 +17,22 @@ mod process;
 mod provenance;
 mod recovery;
 mod scratch;
+mod shut;
 mod storage;
 mod trust;
 
 pub use args::TOOLS;
+pub use calc::Sources as Numbers;
 pub use jarvis_secrets::credential_input;
 pub use notes::{note_block, outside_note};
-pub use provenance::from_outside;
+pub use provenance::{from_outside, owned, owns_effect, repeats};
 pub use trust::{
     canonical as project_path, display_folder, is_trusted, trust, trusted_paths, untrust,
 };
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+pub use shut::Shut;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -42,6 +46,8 @@ use storage::{Dir, Identity};
 static AUDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const LIMIT: usize = 256 * 1024;
+/// The longest file that is changed where nobody has to look the change over.
+const EDIT: usize = 4 * 1024 * 1024;
 const SCAN: usize = 16 * 1024 * 1024;
 
 fn digest(data: impl AsRef<[u8]>) -> String {
@@ -201,8 +207,10 @@ struct Turn {
     entries: HashMap<String, String>,
     created: HashMap<String, String>,
     refused: HashSet<String>,
-    /// Files whose replacement by a much shorter text was questioned once.
-    shrunk: HashSet<String>,
+    /// Files whose replacement by a much shorter text was questioned, and in which message.
+    shrunk: HashMap<String, u64>,
+    /// The replacements that were questioned, each by its file, and in which message.
+    reviews: HashMap<String, (String, u64)>,
     edit_denied: bool,
     command_stop: bool,
     seen: HashMap<String, u64>,
@@ -240,6 +248,12 @@ pub struct Local {
     pub reach: confined::Reach,
     /// Another program decides on each command, by what the user asked for and the hosts it reaches.
     pub commands_checked: bool,
+    /// Works as in Jarvis Web, where nobody sees a change before it is made: reading a part of a
+    /// file is enough to change that part. Replacing a whole file takes having read all of it, and
+    /// is questioned once.
+    pub hosted: bool,
+    /// Files and folders that none of its tools reads, lists or changes.
+    pub shut: shut::Shut,
     /// Where the user is, for the times that a listing tells.
     pub zone: jiff::tz::TimeZone,
     timeout: Duration,
@@ -275,6 +289,8 @@ impl Local {
             #[cfg(target_os = "linux")]
             reach: confined::Reach::default(),
             commands_checked: false,
+            hosted: false,
+            shut: shut::Shut::default(),
             zone: jiff::tz::TimeZone::system(),
             root,
             project,
@@ -430,8 +446,9 @@ impl Local {
         self.turn.owner.push_str(text);
         self.turn.numbers.add(text);
     }
-    pub fn remember_numbers(&mut self, text: &str) {
-        self.turn.numbers.add(text);
+    /// The numbers that somebody gave the model in this request.
+    pub fn numbers(&mut self) -> &mut Numbers {
+        &mut self.turn.numbers
     }
     pub fn commands_blocked(&self) -> bool {
         self.turn.edit_denied || self.turn.command_stop
@@ -608,7 +625,7 @@ impl Local {
         }
         for text in outside {
             if !self.turn.outside.contains(text) {
-                self.turn.numbers.add(text);
+                self.turn.numbers.found(text);
                 self.turn.outside.insert(text.clone());
             }
         }
@@ -627,7 +644,7 @@ impl Local {
             && let Some(text) = out["text"].as_str()
             && !text.is_empty()
         {
-            self.turn.numbers.add(text);
+            self.turn.numbers.found(text);
             self.turn.outside.insert(text.to_owned());
         }
         let outcome = out["category"].as_str().unwrap_or("ok").to_owned();

@@ -35,14 +35,13 @@ curl --http3-only --cacert /path/to/preview-state/tls/cert.pem \
 ### The Rust front
 
 Jarvis Web's server is moving to Rust one group of addresses at a time
-([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` can hold the address
-today. It serves the page's files and `/api/status`. It signs people and their computers in and out,
-and answers for their settings, devices and usage and for the owner's access and accounts pages. It lists and
-opens saved chats, and renames and deletes them. It lists, reads, changes and downloads the files of a
-workspace, for the page and for the terminal client, whose model
-calls it passes to a model server on this PC. Every other request goes to the Python server, and so does
-one it cannot read with certainty. Build it in the checkout, then set `server = "rust"` under `[webchat]` in the
-[configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and start the server as before:
+([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
+page's files and `/api/status`. It signs people and their computers in and out, and answers for their
+settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
+renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
+for the terminal client, whose model calls it passes to a model server on this PC. Every other request goes to the
+Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
+you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
@@ -50,26 +49,26 @@ cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir h
 
 `jarvisctl webchat serve` starts the program itself and ends it. The one built in the checkout is used only while
 it matches the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)):
-`jarvisctl update --apply` builds it again, and after a `git pull` you run the command above and restart the
+`jarvisctl update --apply` brings a new one, also after a `git pull`, or you run the command above. Then restart the
 server. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
 meanwhile wait. After five crashes in a minute, or without a usable program, the Python server
-serves the address alone. The log names each of these. To go back, set `server = "python"` and restart
-the server.
+serves the address alone. The log names each of these. To have it serve alone always, set `server = "python"` under
+`[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and restart the server.
 
 ### The Rust engine
 
-A request is answered by a Python worker or by the Rust engine, the agent of the terminal client
-([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). The engine reads, writes, searches and runs commands itself, and the profile's
-other tools run beside it in the worker's sandbox. Its replies are not measured on the served model yet, so keep
-it to a test account. Build it in the checkout, name the
-account in `engine_accounts` under `[webchat]` and restart the server:
+The Rust engine, the agent of the terminal client, answers the requests
+([ADR 0073](adr/0073-jarvis-web-on-the-rust-engine.md)). It reads, writes, searches and runs commands itself, and the profile's
+other tools run beside it in a sandbox of their own. `jarvisctl update --apply` brings it, or you build it in the checkout:
 
 ~~~sh
-cargo build --release --locked --manifest-path host-rs/Cargo.toml
+cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
 ~~~
 
-`jarvisctl doctor` checks the program and says whom it answers. To go back, empty the list and restart. Chats
-go on with either, and a request that the restart cut is finished by the program that began it.
+`jarvisctl doctor` checks the program and says whom it answers. Without a usable one a Python worker answers, and the
+log says why. To have the worker answer always, set `engine = "python"` under `[webchat]` and restart the server. For
+single accounts, name them in `engine_accounts`. Chats go on with either, and a request that the restart cut is
+finished by the program that began it.
 
 ### Discord sign-in
 
@@ -495,7 +494,10 @@ click-to-enlarge lightbox. The preview accepts UTF-8 and UTF-16 files with a byt
 mark. Use Download for other formats. The Files tab also supports revision-checked editing of UTF-8 text. Appending preserves a UTF-16 file's byte order and refuses files detected as binary.
 
 Jarvis can read, search and edit any file in the workspace, whatever its name: `password-reset.tsx`,
-`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. A preview and a hosted
+`secrets.py`, `.env` or `.npmrc`. Only the owner's `files.deny` closes a name. With the Rust engine,
+commands cannot read what it closes either, if it was there when the request began. When more than 500 files and
+folders match, no command runs. An entry that is a path follows that path only: a command that moves a folder above it
+takes the file out of the rule, so prefer a name. A preview and a hosted
 site never serve credential files (`.env`, `.npmrc`, `.netrc`, private keys, `.ssh`, `.git`, and data
 files such as `secrets.yaml`),
 and a site that links to one does not publish.

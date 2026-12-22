@@ -11,9 +11,11 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from jarvis.config import ModelConfig
+from jarvis.config import ModelConfig, ToolsConfig
 from jarvis.model import ModelCancelledError, StrataModel
-from jarvis_host.webchat.engine import BUILT, EngineSandbox, problem
+from jarvis_host import toolprogram
+from jarvis_host.enginelink import BUILT, problem
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox, worker_command
 from jarvis_host.webchat.shell import BWRAP
 
@@ -23,6 +25,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.workspaces import Workspaces
 
 PROGRAM = Path(os.environ.get("JARVIS_ENGINE_PROGRAM", BUILT))
+TOOLS = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", toolprogram.BUILT))
 
 
 @cache
@@ -47,6 +50,14 @@ def require_sandbox(*, engine: bool = True) -> None:
         if os.environ.get("JARVIS_NEEDS_SANDBOX"):
             pytest.fail(why)
         pytest.skip(why)
+
+
+def require_tools() -> None:
+    """Skip where the tool program is not built, unless this run is to test it."""
+    if why := toolprogram.problem(TOOLS):
+        if os.environ.get("JARVIS_NEEDS_SANDBOX"):
+            pytest.fail(why)
+        pytest.skip(f"build the tool program first: {why}")
 
 
 def said(text: str) -> dict[str, Any]:
@@ -120,14 +131,20 @@ class Folders:
 
 
 def engine_sandbox(
-    root: Path, monkeypatch: pytest.MonkeyPatch, *, engine: bool = True
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    engine: bool = True,
+    search_url: str = "",
+    tools: ToolsConfig | None = None,
 ) -> EngineSandbox:
     """An `EngineSandbox` whose every request the engine answers.
 
     Without `engine` none has to be built: the test has the Python worker answer.
 
-    A small script stands for the browser of its tools. Its sandbox is the real one, without the
-    systemd scope around it that only limits memory.
+    `search_url` and `tools` are the server's own settings. A small script stands for the browser
+    of its tools. Its sandbox is the real one, without the systemd scope around it that only limits
+    memory.
     """
     require_sandbox(engine=engine)
     monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
@@ -139,7 +156,8 @@ def engine_sandbox(
     monkeypatch.setattr("jarvis_host.webchat.engine.worker_command", without_scope)
     folders = cast("Workspaces", Folders(root / "workspaces"))
     browser = Path(__file__).with_name("webchat_browser.py")
-    return EngineSandbox(Sandbox(folders, agent_browser=browser), PROGRAM)
+    python = Sandbox(folders, agent_browser=browser, search_url=search_url)
+    return EngineSandbox(python, PROGRAM, tools=tools or ToolsConfig.without_program())
 
 
 def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel:

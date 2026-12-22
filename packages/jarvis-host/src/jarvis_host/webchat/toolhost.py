@@ -9,10 +9,13 @@ One JSON object per line. The server sends the set-up first, then `{"call": {...
 `{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
 for all. This program writes `ready`, `result`, `finished`, the questions `scope` and `verify`, and
 the worker's own lines `alive`, `watch` and `shown_image`.
+
+Calls run in the order they come, one at a time. Only neighbouring look-ups run side by side, as
+they do in the Python agent.
 """
 
-import base64
 import contextlib
+import contextvars
 import json
 import math
 import queue
@@ -20,21 +23,22 @@ import re
 import sys
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
 from jarvis import config
 from jarvis.agent.calls import think_harder
-from jarvis.agent.constants import THINK_HARDER
-from jarvis.agent.failures import failure
-from jarvis.agent.hooks import audit_args
+from jarvis.agent.constants import MAX_SIDE_BY_SIDE, THINK_HARDER
 from jarvis.agent.limits import Limits
 from jarvis.agent.longrun import heard_again, take_in
+from jarvis.failures import audit_args, failure
 from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.operations import ArgumentError, Request, Result, request_scope, validate_args
 from jarvis.policy import Origin, Verdict, action_hash, decide
+from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
 from jarvis_host.webchat import download, shell, worker
@@ -42,6 +46,7 @@ from jarvis_host.webchat.engine_scope import STOPPED
 from jarvis_host.webchat.engine_tools import failed
 from jarvis_host.webchat.proof import UNFINISHED, WRITERS, Proof
 from jarvis_host.webchat.reply_images import ShownImages
+from jarvis_host.webchat.sandbox import TOOL_PROGRAM
 from jarvis_host.webchat.site_tools import SiteTools
 from jarvis_host.webchat.videos import VideoRelay
 from jarvis_host.webchat.web_state import restore_web_state, snapshot_web_state
@@ -51,7 +56,6 @@ if TYPE_CHECKING:
 
     from jarvis.model import Thinking
     from jarvis.operations import Operation, Registry
-    from jarvis.pictures import Picture
     from jarvis_host.app import Jarvis
     from jarvis_host.web.found import Found
 
@@ -90,22 +94,36 @@ ORIGINS = {
 NO_LIMIT_S = 86_400.0
 
 
+@dataclass(frozen=True, slots=True)
+class Timed:
+    """A call and when its time is up."""
+
+    call: str = ""
+    ends: float = math.inf
+
+
+# The look-up that runs in this context, beside others.
+_BESIDE: contextvars.ContextVar[Timed | None] = contextvars.ContextVar("beside", default=None)
+
+
 @dataclass(slots=True)
 class Clock:
-    """How long the current call may take, and whether it or the request was stopped."""
+    """How long a call may take, and whether it or the request was stopped."""
 
-    ends: float = math.inf
+    alone: Timed = field(default_factory=Timed)  # the call that runs by itself
     stopped: threading.Event = field(default_factory=threading.Event)
     withdrawn: set[str] = field(default_factory=set[str])  # calls, also ones not begun yet
-    call: str = ""
+
+    def _now(self) -> Timed:
+        return _BESIDE.get() or self.alone
 
     def over(self) -> bool:
-        """Whether the current call must end, by itself or with the request."""
-        return self.stopped.is_set() or self.call in self.withdrawn
+        """Whether the call that asks must end, by itself or with the request."""
+        return self.stopped.is_set() or self._now().call in self.withdrawn
 
     def left(self) -> float:
-        """Return the seconds the current call still has."""
-        return self.ends - time.monotonic()
+        """Return the seconds the call that asks still has."""
+        return self._now().ends - time.monotonic()
 
 
 def origin_of(op: Operation) -> str:
@@ -117,32 +135,19 @@ def origin_of(op: Operation) -> str:
 
 
 def definition(op: Operation) -> dict[str, object]:
-    """Return what the engine must know of an operation: the fields of its own catalogue."""
-    return {
-        "schema": {
-            "type": "function",
-            "function": {
-                "name": RENAMED.get(op.name, op.name),
-                "description": _OTHER_NAMES.sub(lambda m: RENAMED[m[0]], op.description),
-                "parameters": op.parameters,
-            },
-        },
-        "group": "preview" if op.name.startswith("browser_") else "core",
-        "effect": op.side_effect,
-        "targets": sorted(op.target_args),
-        "verbatim": sorted(op.verbatim),
-        "origin": origin_of(op),
-    }
-
-
-def data_url(picture: Picture) -> str:
-    """Return a picture as the engine and the model take it."""
-    return f"data:{picture.mime};base64,{base64.b64encode(picture.data).decode('ascii')}"
+    """Return what the engine must know of an operation, under the name the engine has for it."""
+    group = "preview" if op.name.startswith("browser_") else "core"
+    said = replace(
+        op,
+        name=RENAMED.get(op.name, op.name),
+        description=_OTHER_NAMES.sub(lambda m: RENAMED[m[0]], op.description),
+    )
+    return {**enginelink.definition(said, origin_of(op), group), "concurrent": op.concurrent}
 
 
 @dataclass(slots=True)
 class ToolHost:
-    """The profile's operations, run one call at a time as the server asks."""
+    """The profile's operations, run as the server asks. `lock` is over all but a call's work."""
 
     jarvis: Jarvis
     registry: Registry  # the web chat's operations, with the web's own guards around them
@@ -157,6 +162,12 @@ class ToolHost:
     introduced: set[str] = field(default_factory=set[str])
     limits: Limits = field(default_factory=Limits)  # how hard the model may think
     thinking: Thinking | None = None
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def beside(self, given: str) -> bool:
+        """Whether a call of this tool may run beside its neighbours."""
+        op = self.registry.get(NAMES.get(given, given))
+        return op is not None and op.concurrent and op.name not in ENGINES
 
     def described(self) -> dict[str, object]:
         """Return the instructions and tools of a request, for the server to give the engine."""
@@ -201,17 +212,26 @@ class ToolHost:
         """Run one call and return its result; what goes wrong is a result too."""
         name = NAMES.get(given, given)
         op = None if name in ENGINES else self.registry.get(name)
+        with self.lock:
+            admitted = self._admitted(name, op, raw)
+        result = admitted if isinstance(admitted, Result) else self._run(*admitted)
+        with self.lock:
+            return self._answer(result, op)
+
+    def _admitted(
+        self, name: str, op: Operation | None, raw: object
+    ) -> tuple[Operation, dict[str, Any]] | Result:
+        """Return what runs, with its arguments, or why nothing does."""
         if op is None or decide(op, name, self.classes).verdict is not Verdict.RUN:
             self.jarvis.audit.record("tool_denied", op=name[:80], reason="not offered")
-            return self._answer(Result("Not run: there is no such tool.", ok=False), op)
+            return Result("Not run: there is no such tool.", ok=False)
         try:
             args = validate_args(op, raw)
         except ArgumentError as exc:
             self.jarvis.audit.record("tool_rejected", op=name, reason=str(exc))
-            return self._answer(Result(f"Not run: {exc}", ok=False, category="invalid"), op)
-        if (refused := self.jarvis.agent.outside_refused(op, args, self.request)) is not None:
-            return self._answer(refused, op)
-        return self._answer(self._run(op, args), op)
+            return Result(f"Not run: {exc}", ok=False, category="invalid")
+        refused = self.jarvis.agent.outside_refused(op, args, self.request)
+        return (op, args) if refused is None else refused
 
     def _run(self, op: Operation, args: dict[str, Any]) -> Result:
         audit, digest = self.jarvis.audit, action_hash(op.name, args)
@@ -240,7 +260,8 @@ class ToolHost:
             "caption": result.caption,
         }
         audit.record("tool_result", op=op.name, action=digest, ok=result.ok)
-        self.shown.record(entry)
+        with self.lock:
+            self.shown.record(entry)
         if op.name != THINK_HARDER:
             return result
         result, harder = think_harder(result, self.thinking, self.limits.raised)
@@ -255,22 +276,9 @@ class ToolHost:
         if op is not None and result.ok and op.first_note and op.name not in self.introduced:
             self.introduced.add(op.name)
             notes.append(op.first_note)
-        looks = (*((result.look,) if result.look is not None else ()), *result.looks)
         if result.delivered is not None:
             result.delivered(result.text)
-        return {
-            "ok": result.ok,
-            "text": result.text,
-            "origin": "own" if result.origin is Origin.TOOL_STATUS else result.origin.value,
-            "note": "\n".join(notes),
-            **({"reason": result.category} if result.category and not result.ok else {}),
-            "acted": result.acted or (result.ok and op is not None and op.side_effect),
-            "uncertain": result.uncertain,
-            "truncated": result.truncated,
-            **({"effort": result.effort} if result.effort else {}),
-            "pictures": [data_url(look) for look in looks],
-            "web_state": snapshot_web_state(self.found),
-        }
+        return enginelink.told(result, op, notes)
 
 
 @dataclass(slots=True)
@@ -333,6 +341,19 @@ def _scope(proof: Proof, inbox: Inbox) -> Callable[[Request], str]:
     return decide
 
 
+def program() -> config.ToolsConfig | None:
+    """Return what the Rust tool program does here, or None when this sandbox has none.
+
+    Spotify stays with Python: the program may be saving a renewed login, and with this sandbox it
+    would end in the middle of that.
+    """
+    if not Path(TOOL_PROGRAM).is_file():
+        return None
+    return config.ToolsConfig.without_program().model_copy(
+        update={"web": "rust", "program": TOOL_PROGRAM}
+    )
+
+
 def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     """Build the profile's operations for one request, as the Python worker does."""
     cfg = worker.web_config(
@@ -343,6 +364,7 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
         limits=first.get("limits"),
         window=worker.served_window(first.get("window")),
         effort=str(first.get("effort", "")),
+        tools=program(),
     )
     proof = Proof(
         files_boundary(cfg),
@@ -400,6 +422,68 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     )
 
 
+@dataclass(slots=True)
+class Calls:
+    """Runs what the server asks for, and says what came of it."""
+
+    host: ToolHost
+    request: Request
+    clock: Clock
+    emit: Callable[[dict[str, object]], None]
+    pool: ThreadPoolExecutor
+    wake: Callable[[], None]  # ends the wait for the next message
+    _marks: dict[str, Any] = field(default_factory=dict[str, Any])  # as last noted
+    _under_way: set[Future[None]] = field(default_factory=set[Future[None]])
+
+    def settle(self) -> None:
+        """Wait for the look-ups under way.
+
+        What they raised, which is no tool's failure, is raised here.
+        """
+        ended, self._under_way = wait(self._under_way).done, set()
+        for one in ended:
+            one.result()
+
+    def run(self, call: dict[str, Any]) -> None:
+        """Run a call after those before it, or begin a look-up beside its neighbours."""
+        beside = self.host.beside(str(call.get("name", "")))
+        heard, marks = objs(call.get("heard")), obj(call.get("marks"))
+        if not beside or heard or marks != self._marks:  # a look-up under way may be reading them
+            self.settle()
+        for text in heard:
+            take_in(self.request, heard_again(text))
+        if marks != self._marks:
+            _marked(self.request, marks)
+            self._marks = marks
+        seconds = call.get("seconds")
+        left = float(seconds) if isinstance(seconds, int | float) else NO_LIMIT_S
+        timed = Timed(str(call.get("id", "")), time.monotonic() + left)
+        if beside:
+            context = contextvars.copy_context()
+            context.run(_BESIDE.set, timed)
+            look_up = self.pool.submit(context.run, self._answered, call)
+            self._under_way.add(look_up)
+            look_up.add_done_callback(self._failed)
+            return
+        self.clock.alone = timed
+        self._answered(call)
+
+    def _failed(self, look_up: Future[None]) -> None:
+        """End the program if a look-up has no result to tell, as a fault in any call does."""
+        if look_up.exception() is not None:
+            self.clock.stopped.set()
+            self.wake()
+
+    def _answered(self, call: dict[str, Any]) -> None:
+        if self.clock.over():  # while it waited its turn
+            result = failed(STOPPED, started=False, reason="cancelled")
+        else:
+            result = self.host.call(str(call.get("name", "")), call.get("args"))
+        with self.host.lock:  # the server keeps the state it is told last
+            state = snapshot_web_state(self.host.found)
+            self.emit({"result": {"id": call.get("id"), **result, "web_state": state}})
+
+
 def _marked(request: Request, marks: Mapping[str, object]) -> None:
     """Note what the server knows of outside text in the request, also of its earlier turns."""
     outside, first, lost = (
@@ -419,37 +503,32 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
     videos = VideoRelay()
     watch.RELAY = videos.watch
     inbox = Inbox(clock, videos).listen()
-    with request_scope(
-        foreign=False,
-        words=str(first.get("words", "")),
-        time_left=clock.left,
-        cancelled=clock.over,
-    ) as request:
+    with (
+        request_scope(
+            foreign=False,
+            words=str(first.get("words", "")),
+            time_left=clock.left,
+            cancelled=clock.over,
+        ) as request,
+        ThreadPoolExecutor(MAX_SIDE_BY_SIDE, thread_name_prefix="jarvis-lookup") as pool,
+    ):
         host = set_up(first, request, inbox)
+        calls = Calls(host, request, clock, emit, pool, wake=lambda: inbox.calls.put(None))
         emit({"ready": host.described() if first.get("describe") is True else {}})
         try:
             while (message := inbox.calls.get()) is not None:
+                if "call" in message:
+                    calls.run(obj(message["call"]))
+                    continue
+                calls.settle()
                 if isinstance(words := message.get("words"), str):
                     request.added(words)
                     host.proof.event({"event": "steered"}, 0)
-                    continue
-                if "finish" in message:
+                elif "finish" in message:
                     emit({"finished": host.finish(message)})
-                    continue
-                call = obj(message.get("call"))
-                for heard in objs(call.get("heard")):
-                    take_in(request, heard_again(heard))
-                _marked(request, obj(call.get("marks")))
-                seconds = call.get("seconds")
-                left = float(seconds) if isinstance(seconds, int | float) else NO_LIMIT_S
-                clock.ends = time.monotonic() + left
-                clock.call = str(call.get("id", ""))
-                if clock.over():  # while it waited its turn
-                    result = failed(STOPPED, started=False, reason="cancelled")
-                else:
-                    result = host.call(str(call.get("name", "")), call.get("args"))
-                emit({"result": {"id": call.get("id"), **result}})
+            calls.settle()
         finally:
+            pool.shutdown()  # nothing may still use what is released now
             host.jarvis.agent.release_operations()
 
 

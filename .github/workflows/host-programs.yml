@@ -23,6 +23,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
+      - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "cli-rs/Cargo.*"
@@ -34,14 +35,17 @@ on:
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/spotify_*.json"
+      - "contracts/cases/media.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
+      - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
+      - "tests/test_*media*.py"
       - "tests/test_web*.py"
       - "tests/webchat_*.py"
       - ".github/workflows/host-programs.yml"
@@ -54,6 +58,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
+      - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "cli-rs/Cargo.*"
@@ -65,14 +70,17 @@ on:
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/spotify_*.json"
+      - "contracts/cases/media.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
+      - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "tests/front_*.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
+      - "tests/test_*media*.py"
       - "tests/test_web*.py"
       - "tests/webchat_*.py"
       - ".github/workflows/host-programs.yml"
@@ -80,8 +88,9 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push leaves the run of the one before: a commit lands on its own result.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
@@ -110,8 +119,8 @@ jobs:
           cargo test --locked
           cargo build --release --locked --bins --examples
           mkdir dist
-          cp target/release/jarvis-{engine,tools,web} dist/
-          (cd dist && sha256sum jarvis-* | tee sha256.txt)
+          cp target/release/jarvis-{engine,tools,web} target/release/jarvisctl dist/
+          (cd dist && sha256sum jarvis* | tee sha256.txt)
           dist/jarvis-engine --version
 
       - name: Install uv and Python
@@ -156,6 +165,15 @@ jobs:
           uv run --no-sync pytest -q -p rust_spotify_plugin -m "not local" \
             tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
           uv run --no-sync pytest -q tests/test_spotify_program.py
+
+      - name: The video tools' tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_media_plugin -m "not local" \
+            tests/test_media_download.py tests/test_media_watch.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -206,7 +224,7 @@ jobs:
           rustup override set 1.100.1
           cargo clippy --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process --all-targets -- -D warnings
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
-          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py
           EOF

@@ -563,7 +563,7 @@ def test_remote_metadata_sets_limits_picture_support_and_about(
         return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}}]})
 
     _fake_strata(monkeypatch, httpx.MockTransport(respond))
-    built = app.build(cfg, via="chat", units=cli.StrataUnits())
+    built = app.build(cfg, via="acp", units=cli.StrataUnits())
     assert built.modes is not None
     for mode in ("normal", "coding"):
         setup = built.modes.setup(mode)
@@ -853,6 +853,7 @@ def test_the_update_health_step_writes_only_the_files_of_its_role(
     else:
         settings["run_config"] = engine_run_config(home)
     config.save(config.Config(strata=config.StrataConfig.model_validate(settings)))
+    monkeypatch.chdir(home)  # a checkout without Rust programs
     monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
     monkeypatch.setattr(cli_doctor, "essential_checks", _no_checks)
     cli.finish_update()

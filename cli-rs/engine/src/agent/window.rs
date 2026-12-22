@@ -235,7 +235,9 @@ impl Window {
         };
         let safe = inert(&combined);
         // Never as the model's own words: it then wrote its next answers in the same form.
-        let mut notes = vec![json!({"role":"user","content":notes::handed_on(&safe)})];
+        let mut notes = vec![
+            json!({"role":"user","content":notes::handed_on(&safe, rt.host.available("run_command"))}),
+        ];
         notes.extend(
             self.steers
                 .iter()
@@ -333,7 +335,7 @@ impl Window {
         if !continuation.is_empty() {
             offered = &[];
             suffix.push(json!({"role":"assistant","content":continuation}));
-            suffix.push(json!({"role":"user","content":"Continue the answer exactly where it ended. Do not repeat earlier text or actions."}));
+            suffix.push(json!({"role":"user","content":"Continue the answer exactly where it ended, even in the middle of a word, a list or a table. Do not repeat earlier text or actions."}));
         }
         // Three characters per token. Fixed prompt and prior history count too.
         let fixed = Self::fixed(header, offered) + message_chars(&suffix);
@@ -377,7 +379,12 @@ impl Window {
         let mut prompt = vec![header[0].clone()];
         prompt.extend(history);
         prompt.push(header[1].clone());
-        for msg in fitted {
+        for mut msg in fitted {
+            if msg["role"] == "user"
+                && let Some(text) = msg["content"].as_str()
+            {
+                msg["content"] = json!(notes::named_note(text, &rt.abilities.person));
+            }
             if msg["role"] == "user"
                 && let Some(prev) = prompt.last_mut().filter(|v| v["role"] == "user")
                 && let Some(text) = msg["content"].as_str()
@@ -400,7 +407,10 @@ impl Window {
         let used = (self.sent as f64 * self.ratio()).ceil() as usize;
         ensure!(
             used + 64 <= rt.context,
-            "This request exceeds the context window. Shorten it or choose a larger model."
+            Ended {
+                code: "context_full",
+                text: "This request exceeds the context window. Shorten it or choose a larger model."
+            }
         );
         let streams = rt.abilities.streams || rt.abilities.speaks;
         let mut body = rt.request(&prompt, offered, streams);

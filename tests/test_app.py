@@ -988,27 +988,26 @@ def test_an_acp_session_is_a_chat_of_its_own_that_shows_no_pictures_and_keeps_no
     config = Config(spotify=SpotifyConfig(client_id="id"))
 
     acp = build(config, via="acp", session="s1").agent
-    chat = build(config, via="chat", session="s2").agent
+    registry = channel_registry(config, [], channel_limits(config, "chat"), "chat")
+    chat = system_prompt(config, "chat", registry=registry)
 
     names = acp._registry.names()  # what the model is given
     # The chat's written style, without the picture rule: an ACP client is not offered the tools.
     picture_rule = [
-        line for line in chat._system.splitlines() if "image_search" in line
+        line for line in chat.splitlines() if "image_search" in line
     ]  # what the model is told
     assert len(picture_rule) == 1
     assert "image_search" not in acp._system  # what the model is told
     acp_lines = acp._system.splitlines()  # what the model is told
     assert "The owner types to you in a coding app's thread; replies show as Markdown." in acp_lines
     assert "The owner types to you in a chat window; replies show as Markdown." in (
-        chat._system.splitlines()  # what the model is told
+        chat.splitlines()  # what the model is told
     )
     assert not [line for line in acp_lines if line.startswith("  name it, don't describe it")]
     assert acp._memory_file is None  # one conversation per session
-    assert chat._memory_file is None  # one conversation with the voice
-    assert chat._shared is not None  # ADR 0035
-    assert chat._shared.path == paths.conversation_file()  # ADR 0035
+    assert acp._shared is None  # ADR 0035
     assert not {"sing", "show_image", "image_search"} & set(names)
-    assert {"show_image", "image_search"} <= set(chat._registry.names())  # the chat keeps them
+    assert {"show_image", "image_search"} <= set(registry.names())  # the chat channel has them
 
 
 def test_a_fixed_coding_agent_is_the_coding_chat_and_leaves_the_mode_file_alone() -> None:
@@ -1355,7 +1354,13 @@ def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch()
     assert build(config).watch is not None
     assert build(config, via=VOICE_VIA).watch is not None  # as `jarvisctl run` builds it
     assert build(config, via="ask").watch is None
-    assert build(config, via="chat").watch is None
+    assert build(config, via="acp").watch is None
+
+
+def test_a_setting_that_switched_off_the_old_chat_windows_picker_still_loads() -> None:
+    config = Config.model_validate({"boundaries": {"classes": {"ask_owner": "deny"}}})
+
+    assert unknown_overrides(config, []) == []
 
 
 def test_a_setting_for_a_watch_tool_is_known_where_the_chat_does_not_offer_it() -> None:
@@ -1364,7 +1369,7 @@ def test_a_setting_for_a_watch_tool_is_known_where_the_chat_does_not_offer_it() 
     assert unknown_overrides(config, []) == []
 
 
-@pytest.mark.parametrize("via", [VOICE_VIA, "chat"])
+@pytest.mark.parametrize("via", [VOICE_VIA, "acp"])
 def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
@@ -1384,7 +1389,7 @@ def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     assert channel_registry(config, [], limits, channel).get("remember") is not None
 
 
-@pytest.mark.parametrize("via", [VOICE_VIA, "chat"])
+@pytest.mark.parametrize("via", [VOICE_VIA, "acp"])
 def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
@@ -1405,7 +1410,7 @@ def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     assert f'<data origin="saved_memory">- [1] {time.strftime("%Y-%m-%d")}: {fact}</data>' in listed
 
 
-@pytest.mark.parametrize("via", [VOICE_VIA, "chat", "ask", "acp"])
+@pytest.mark.parametrize("via", [VOICE_VIA, "ask", "acp"])
 def test_the_built_agent_recalls_what_bears_on_the_owners_request(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
@@ -1576,7 +1581,7 @@ def test_a_browser_persona_is_a_description_under_the_rules() -> None:
     persona = PersonaConfig(name="Friday", personality="a quick-witted helper")
 
     web = system_prompt(Config(persona=persona), "chat", via="web")
-    desktop = system_prompt(Config(persona=persona), "chat", via="chat")
+    desktop = system_prompt(Config(persona=persona), "chat")
 
     assert web.startswith("You are Friday. You run on the Jarvis server")
     assert "The user describes how you come across: a quick-witted helper." in web
@@ -1604,7 +1609,7 @@ def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
     # Web chat never sings, and a rule there about not singing made the model tell people asking
     # for a song's lyrics that it can't sing.
     web = system_prompt(Config(), "chat", via="web")
-    desktop = system_prompt(Config(), "chat", via="chat")
+    desktop = system_prompt(Config(), "chat")
 
     assert not re.search(r"\bsing", web, re.IGNORECASE)
     assert "sing" in UNAVAILABLE  # nor is the tool offered there
@@ -1786,7 +1791,7 @@ def test_the_audit_log_keeps_words_as_the_privacy_setting_says(
         privacy=PrivacyConfig(audit_text=words),  # "full" or "digest"
     )
 
-    jarvis = build(config, via="chat", session="s1")
+    jarvis = build(config, via="acp", session="s1")
     jarvis.audit.record("request", text="remember the milk")
 
     log = paths.audit_file().read_text(encoding="ascii")
@@ -1803,7 +1808,7 @@ def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
     Transcript(paths.transcripts_dir(), "chat").user(
         earlier, "x", origin="owner_speech", words="plan the garden beds"
     )
-    jarvis = build(Config(), via="chat")
+    jarvis = build(Config(), via="acp")
     model = ScriptedModel([say("Done.")])
     monkeypatch.setattr(jarvis.agent, "_model", model)
 

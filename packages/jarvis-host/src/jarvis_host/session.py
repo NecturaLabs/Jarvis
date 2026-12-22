@@ -1,7 +1,7 @@
-"""The one conversation the voice service and the chat window keep together (`[channels] shared`).
+"""The one conversation a channel keeps in a file, so another can share it (`[channels] shared`).
 
-Speaking to Jarvis is like dictating into its chat: one session, one transcript (ADR 0035). Both
-the voice service and the chat window keep that conversation in one private file
+The voice service keeps its conversation so, and the old chat window shared it (ADR 0035). Whoever
+shares it keeps that conversation in one private file
 (`~/.local/state/jarvis/conversation.json`, 0600, with a lock file beside it): every request the
 owner makes of either, its reply, the work behind it and the summary of older turns. Before an
 owner's request, an agent reads the file again when the other wrote it since (`pull`); after, it
@@ -199,7 +199,7 @@ class Session:
         try:
             shared.read(self._path)
         except FileNotFoundError:
-            pass  # forgotten (`chat.resume = false`), or nothing said yet: an empty conversation
+            pass  # forgotten, or nothing said yet: an empty conversation
         except DAMAGED as exc:
             log.warning("the shared conversation could not be read (%s); writing this side's", exc)
             set_aside(self._path)

@@ -44,7 +44,7 @@ use crate::{
         usage::Usage,
     },
     told::SignIn,
-    workspace::LARGEST_PREVIEW,
+    workspace::{LARGEST_PREVIEW, download::Walks},
 };
 use oauth::{Exchange, Google};
 use room::{Patience, Place, Room};
@@ -375,6 +375,7 @@ pub struct Api {
     room: Arc<Room>,
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
+    walks: Walks,
     /// Whether accounts have workspaces, once that was asked.
     has_workspaces: AtomicBool,
 }
@@ -422,11 +423,12 @@ impl Api {
             under_way: Semaphore::new(most),
             room: Arc::default(),
             downloads: Arc::new(Semaphore::new(most)),
+            walks: Walks::default(),
             has_workspaces: AtomicBool::new(false),
         })
     }
 
-    /// Room for a body this large, or any of a computer: only for someone who is signed in, and
+    /// Room for a body this large, or any of a computer: only for someone who may use the site now, and
     /// while there is some. The Python server says what is wrong otherwise.
     pub async fn takes(self: &Arc<Self>, wanted: &Wanted, length: usize) -> Option<Place> {
         let is_from_computer = gateway::is_of_it(&wanted.path);
@@ -441,7 +443,11 @@ impl Api {
                 api.may_use(&call.bearer).ok()??
             } else {
                 let session = cookie(call.cookies.as_deref()?, SESSION_COOKIE, wanted.secure);
-                api.access.session(&hashed(session)).ok()??.profile
+                let user = api.with_provider(api.access.session(&hashed(session)).ok()?)?;
+                if api.refusal(&user).ok()?.is_some() {
+                    return None;
+                }
+                user.profile
             };
             if is_small {
                 return Some(Place::default());
@@ -512,14 +518,10 @@ impl Api {
                 let Some(user) = self.identity(&asked)? else {
                     return Ok(Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST));
                 };
-                if !self.consent.accepted(&user.profile)? {
-                    let terms = json!({"error": TERMS_FIRST, "terms": true});
-                    return Ok(Said::json(StatusCode::FORBIDDEN, &terms));
+                match self.refusal(&user)? {
+                    Some(refused) => Ok(refused),
+                    None => answer(self, &asked, &user),
                 }
-                if self.turns_away(&user.profile)? {
-                    return Ok(closed());
-                }
-                answer(self, &asked, &user)
             }
         }
     }
@@ -534,7 +536,20 @@ impl Api {
         if let Some(user) = &user {
             asked.account.get_or_init(|| user.profile.clone());
         }
-        Ok(user.filter(|user| self.provider(user.provider()).is_some()))
+        Ok(self.with_provider(user))
+    }
+
+    fn with_provider(&self, user: Option<Identity>) -> Option<Identity> {
+        user.filter(|user| self.provider(user.provider()).is_some())
+    }
+
+    /// Why someone who is signed in may not use the site now.
+    fn refusal(&self, user: &Identity) -> anyhow::Result<Option<Said>> {
+        if !self.consent.accepted(&user.profile)? {
+            let terms = json!({"error": TERMS_FIRST, "terms": true});
+            return Ok(Some(Said::json(StatusCode::FORBIDDEN, &terms)));
+        }
+        Ok(self.turns_away(&user.profile)?.then(closed))
     }
 
     /// Whether an account is refused because the site is closed for maintenance.

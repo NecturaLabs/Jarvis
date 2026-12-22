@@ -1,5 +1,5 @@
 //! One catalog for discovery, model schema selection and dispatch checks.
-use crate::{Abilities, Given, Settings};
+use crate::{Abilities, Given, Settings, given::KEPT};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
@@ -16,23 +16,44 @@ pub fn lookup(name: &str) -> Option<&'static Value> {
 /// their arguments, that is every text that is neither a choice from a list nor the work itself,
 /// such as what a file holds.
 pub fn targets<'a>(spec: &Value, args: &'a Value) -> Vec<&'a str> {
-    let listed = |key: &str, name: &str| {
-        let names = spec[key].as_array();
-        names.is_some_and(|names| names.iter().any(|known| known == name))
-    };
     let fields = &spec["schema"]["function"]["parameters"]["properties"];
     let mut out = vec![];
     for (name, value) in args.as_object().into_iter().flatten() {
-        let counts = if spec["targets"].is_array() {
-            listed("targets", name)
-        } else {
-            !listed("verbatim", name)
-        };
-        if counts {
+        if names_target(spec, name) {
             free_text(&fields[name], value, &mut out);
         }
     }
     out
+}
+/// Whether any argument of a tool can name what it acts on.
+pub fn targeted(spec: &Value) -> bool {
+    let fields = &spec["schema"]["function"]["parameters"]["properties"];
+    let mut fields = fields.as_object().into_iter().flatten();
+    fields.any(|(name, field)| names_target(spec, name) && holds_text(field))
+}
+fn names_target(spec: &Value, name: &str) -> bool {
+    let listed = |key: &str| {
+        let names = spec[key].as_array();
+        names.is_some_and(|names| names.iter().any(|known| known == name))
+    };
+    if spec["targets"].is_array() {
+        listed("targets")
+    } else {
+        !listed("verbatim")
+    }
+}
+/// Whether a value of this field can hold what `free_text` finds in it.
+fn holds_text(field: &Value) -> bool {
+    match field["type"].as_str() {
+        Some("string") => field["enum"].is_null(),
+        Some("array") => holds_text(&field["items"]),
+        Some("object") => {
+            let mut fields = field["properties"].as_object().into_iter().flatten();
+            fields.any(|(_, field)| holds_text(field))
+        }
+        Some(_) => false,
+        None => field["type"].is_array() && field["enum"].is_null(),
+    }
 }
 fn free_text<'a>(field: &Value, value: &'a Value, out: &mut Vec<&'a str>) {
     match value {
@@ -229,11 +250,14 @@ pub fn schemas(
         if matches!(mode, "plan" | "read_only") && tool["effect"] == true {
             continue;
         }
+        // A tool that the other side defines needs nothing here, whatever its name is.
+        let own = given.defined(name).is_none();
         // Its notes reach every later chat, so only the user's own chat can add one.
-        if name == "remember" && !abilities.saves_notes {
+        if own && name == KEPT && !abilities.saves_notes {
             continue;
         }
-        if !access
+        if own
+            && !access
             && matches!(
                 name,
                 "list_files"
@@ -246,8 +270,6 @@ pub fn schemas(
         {
             continue;
         }
-        // A tool that the other side defines needs nothing here, whatever its name is.
-        let own = given.defined(name).is_none();
         if own
             && media(name)
             && (!preview

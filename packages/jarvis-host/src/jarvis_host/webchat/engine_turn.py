@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING, Any, Final
 
 from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
 from jarvis.agent.content import ON_THE_PC_VALUES
-from jarvis.agent.hooks import CallShown, Progress, with_digests
+from jarvis.agent.hooks import CallShown, Progress
 from jarvis.agent.longrun import heard_again, heard_row, take_in
+from jarvis.failures import with_digests
 from jarvis.jsonutil import obj, objs
 from jarvis.logfiles import carrying
 from jarvis.memory import PRIVATE_ORIGINS, origin_name
@@ -41,6 +42,7 @@ from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_receipts import Receipts
 from jarvis_host.webchat.engine_scope import ACTION_LIMIT, STOPPED, WORKSPACE, Lookups
+from jarvis_host.webchat.engine_shut import UNMASKED
 from jarvis_host.webchat.engine_tools import MOST_WAITING, failed
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
@@ -66,7 +68,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-LONGEST_LINE: Final = 34 * 1024 * 1024  # a checkpoint may be 32 MiB
 PROGRESS_S: Final = 0.2
 LONGEST_KEY: Final = 64
 # The engine's name of a tool, where the page and the chat's steps know it by another.
@@ -164,6 +165,16 @@ class Kept:
             if not self.ended:
                 self.audit.record("lookups_capped", op=op[:80], lookups=lookups)
 
+    def deepened(self, lookups: Lookups) -> None:
+        """Note that the request gets what a thorough look needs, as the Python agent does."""
+        with self._lock:
+            if not self.ended:
+                self.audit.record(
+                    "research_deepened",
+                    lookups=lookups.deep,
+                    more_seconds=lookups.more.get("seconds", 0),
+                )
+
     def end(self) -> None:
         """Let no check that is still under way write here: the folders are about to be closed."""
         with self._lock:
@@ -196,6 +207,7 @@ class EngineLines:
     done: dict[str, object] = field(default_factory=dict[str, object])  # for the chat
     asked: set[str] = field(default_factory=set[str])  # the names of the tools that ran there
     lookups: Lookups = field(default_factory=Lookups)
+    commands: bool = True  # whether one can be kept from what the user shut
     steps: OperationSteps = field(default_factory=OperationSteps)
     receipts: Receipts = field(default_factory=Receipts)
     _sent: list[str] = field(default_factory=list[str])  # steers sent, by their place
@@ -438,6 +450,8 @@ class EngineLines:
         """Return the answer to a check: a yes only once the action has its place."""
         if name not in _CHECKED:  # a name of the sandbox's choosing reaches no log
             return {"ok": False, "text": UNCHECKED, "reason": "incomplete"}
+        if name == "run_command" and not self.commands:
+            return {"ok": False, "text": UNMASKED, "reason": "blocked"}
         if self.lookups.spent():  # the model need not read the user's words for this
             text, reason = self._barred(name, acting=False)
             return {"ok": False, "text": text, "reason": reason}
@@ -449,7 +463,8 @@ class EngineLines:
 
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
         self._tell({"web_state": result.pop("web_state", None)})
-        began = self._open.pop(question, "")
+        result.pop("more", None)  # only this server grants it
+        began, granted = self._open.pop(question, ""), dict[str, object]()
         origin = self._from[call] = str(result.get("origin", ""))
         if origin != "own":
             origin = self._from[call] = origin if origin in ORIGINS else Origin.WEB.value
@@ -459,7 +474,10 @@ class EngineLines:
             self._saw(Heard(origin, str(result.get("text", ""))))
         if origin == Origin.WEB and result.get("ok") is True and began not in self.tools.acting:
             name, args = self._calls.get(call, ("", {}))
-            self.lookups.ended(args if name == began else {})
+            if self.lookups.ended(args if name == began else {}):
+                self.kept.deepened(self.lookups)
+                granted = {"more": dict(self.lookups.more)}
+        result |= granted
         if self._checkpoint is not None:  # a restart from now on finds it
             if call:
                 obj(self._checkpoint["finished"])[call] = result

@@ -15,6 +15,7 @@ mod forecast;
 pub mod guard;
 pub mod page;
 mod places;
+pub mod proxy;
 mod search;
 pub mod service;
 pub mod text;

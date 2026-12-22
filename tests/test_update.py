@@ -3,14 +3,26 @@
 import json
 import subprocess
 import sys
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import pytest
+from program_site import NAMES, Site, write_programs, write_sources
 from strata_fixture import engine_run_config
 
 from jarvis import config, paths
 from jarvis.audit import AuditLog
-from jarvis_host import cli, hostprogram, installed, modes, ramguard, services, update
+from jarvis_host import (
+    cli,
+    control,
+    hostprogram,
+    installed,
+    modes,
+    programbuilds,
+    ramguard,
+    services,
+    update,
+)
+from jarvis_host import paths as host_paths
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import entry as cli_entry
 
@@ -60,57 +72,35 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git: Path) -> tupl
     return remote, local, previous
 
 
-class _Cargo:
-    """Cargo as the update starts it: how it was called, and what it does."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.calls: list[tuple[str, ...]] = []
-        self.code = 0
-        self.builds = True
-        self.worker_fails = False
-        self.error: BaseException | None = None
-
-    def build(self, args: tuple[str, ...], root: Path) -> update.Finished:
-        self.calls.append(args)
-        if self.error is not None:
-            raise self.error
-        if self.builds:
-            sources = hostprogram.digest(root)
-            for name in hostprogram.NAMES:
-                path = root / "host-rs" / "target" / "release" / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(
-                    f"#!/bin/sh\necho {name} 0 protocol 1 sources {sources}\n", encoding="utf-8"
-                )
-                path.chmod(0o755)
-        return subprocess.CompletedProcess(args, self.code, "", "error: it does not compile\n")
+@pytest.fixture
+def site(tmp_path: Path) -> Site:
+    """Return where the Rust programs come from; nothing is published yet."""
+    return Site(tmp_path)
 
 
 @pytest.fixture
-def cargo() -> _Cargo:
-    return _Cargo()
-
-
-@pytest.fixture
-def called(monkeypatch: pytest.MonkeyPatch, cargo: _Cargo) -> list[tuple[str, ...]]:
+def called(monkeypatch: pytest.MonkeyPatch, site: Site) -> list[tuple[str, ...]]:
     calls: list[tuple[str, ...]] = []
     original = update._run  # keep real Git within the fixture
 
     def fake(
         args: tuple[str, ...], *, cwd: Path, timeout: float, show: bool = False
     ) -> update.Finished:
+        if any(word in args for word in site.broken):
+            site.broken.clear()
+            return subprocess.CompletedProcess(args, 1, "", "")
         if args[0] == "git":
             return original(args, cwd=cwd, timeout=timeout, show=show)
-        if "programs" in args and not cargo.worker_fails:  # which runs in the updated Jarvis
-            launch = cast("Any", None)  # `fake` stands before it
+        if "programs" in args:  # which runs in the updated Jarvis
+            launch = cli.launch_for_update  # for Git; `fake` stands before it for the others
             audit = AuditLog(paths.audit_file())
-            update.build_host_programs(cwd, launch, audit, quiet="--quiet" in args)
-            return subprocess.CompletedProcess(args, 0, "", "")
-        if "programs" in args:
-            return subprocess.CompletedProcess(args, 1, "", "")
-        if "build" in args:
-            return cargo.build(args, cwd)
+            found = update.finish_host_programs(cwd, launch, audit, quiet="--quiet" in args)
+            return subprocess.CompletedProcess(args, int(not found), "", "")
+        if site.slow and args[0].endswith(site.slow):
+            msg = f"{site.slow} ran too long"
+            raise update.UpdateError(msg)
+        if args[0] == "nice" or args[0].endswith(("/curl", "/gh")):
+            return site.answer(args)
         calls.append(args)
         return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -304,9 +294,35 @@ def test_an_update_whose_services_do_not_load_is_not_healthy(
         cli.finish_update()
 
 
+def test_an_updates_own_process_reads_the_hosts_files_not_the_clients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `python -c` starts it, so nothing before it chose between `jarvis-host` and `jarvis`: it said
+    # that a voice service that was up did not answer, and the update went back.
+    asked: list[Path] = []
+
+    def answer(_command: str, **_more: object) -> dict[str, object]:
+        asked.append(control.socket_path())
+        return {"ok": True}
+
+    paths.select_app(paths.USER_APP)  # what a new process begins with
+    host = host_paths.host_config_dir() / "config.toml"
+    host.parent.mkdir(parents=True)
+    host.write_text('[persona]\nname = "Host"\n', encoding="utf-8")
+    read: list[str] = []
+    monkeypatch.setattr(cli_doctor, "_write_migrated", lambda cfg: read.append(cfg.persona.name))
+    monkeypatch.setattr(control, "send", answer)
+    monkeypatch.setattr(sys, "argv", ["-c", "ready", "voice"])
+
+    assert cli.finish_update() == 0
+
+    assert read == ["Host"]
+    assert [path.parent.name for path in asked] == [paths.HOST_APP]
+
+
 @pytest.mark.parametrize(("phase", "written"), [("health", False), ("ready", True)])
 def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
-    monkeypatch: pytest.MonkeyPatch, phase: str, written: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, written: bool
 ) -> None:
     # The version that ran before reads only its own schema, and its rollback cannot put the file
     # back: the new version writes it as the update's last step, never before (C-03).
@@ -315,6 +331,7 @@ def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(old, encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["jarvis", phase])
+    monkeypatch.chdir(tmp_path)  # a checkout without Rust programs
 
     def no_checks(_cfg: config.Config) -> tuple[list[object], list[str]]:
         return [], []
@@ -855,130 +872,265 @@ pytestmark = pytest.mark.usefixtures("host_namespace")
 # --- the Rust programs ----------------------------------------------------------------------------
 
 
+class _Programs:
+    """An installed checkout that runs its programs, and a release of other ones, not pulled yet."""
+
+    def __init__(self, remote: Path, local: Path, site: Site) -> None:
+        super().__init__()
+        self.remote, self.local, self.site = remote, local, site
+        self.old = self._release("programs")
+        _git(local, "pull", "--ff-only")
+        write_programs(local / "host-rs" / "target" / "release", self.old)
+        self.new = self._release("other programs")
+
+    def _release(self, change: str) -> str:
+        write_sources(self.remote, change)
+        _git(self.remote, "add", "host-rs", "cli-rs", "contracts", "LICENSE")
+        _commit(self.remote, change)
+        return hostprogram.digest(self.remote)
+
+    def head(self) -> str:
+        return _git(self.local, "log", "-1", "--format=%s")
+
+    def runs(self) -> set[str]:
+        release = self.local / "host-rs" / "target" / "release"
+        return {hostprogram.built_from(release / name) for name in NAMES}
+
+
 @pytest.fixture
 def programs(
-    checkout: tuple[Path, Path, str],
-    called: list[tuple[str, ...]],
-    cargo: _Cargo,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> _Cargo:
-    """Give the release sources of the programs, not pulled yet, and the computer a Cargo."""
-    remote, _, _ = checkout
-    del called  # which starts `cargo`
-    for name in hostprogram.SOURCES:
-        path = remote / name if "Cargo" in name else remote / name / "a"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
-    (remote / "host-rs" / ".gitignore").write_text("target/\n", encoding="utf-8")
-    _git(remote, "add", "host-rs", "cli-rs", "contracts")
-    _commit(remote, "with programs")
+    checkout: tuple[Path, Path, str], called: list[tuple[str, ...]], site: Site
+) -> _Programs:
+    remote, local, _ = checkout
+    del called  # which asks `site`
+    return _Programs(remote, local, site)
+
+
+def _with_cargo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     program = tmp_path / "cargo"
     program.touch(0o755)
-
-    def which(command: str) -> str:
-        return str(program) if command == "cargo" else f"/usr/bin/{command}"
-
-    monkeypatch.setattr(update.shutil, "which", which)
-    return cargo
+    monkeypatch.setattr(programbuilds, "cargo", lambda: str(program))
 
 
-def test_an_update_builds_the_programs_and_says_so(
-    checkout: tuple[Path, Path, str], programs: _Cargo, capsys: pytest.CaptureFixture[str]
+def test_an_update_brings_the_published_programs(
+    programs: _Programs, called: list[tuple[str, ...]], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _, local, _ = checkout
+    programs.site.publish(programs.remote)
     assert cli.main(["update"]) == 0
-    assert not programs.calls
+    assert not programs.site.calls
     capsys.readouterr()
 
     assert cli.main(["update", "--apply"]) == 0
 
     said = capsys.readouterr().out
-    assert said.index("updated ") < said.index("building the Rust programs")
-    assert "built the Rust programs" in said
-    (args,) = programs.calls
-    assert args[:3] == ("nice", "-n", "19")
-    assert "--locked" in args
-    assert args[-1] == str(local / "host-rs" / "target")
-    assert not hostprogram.outdated(local)
+    assert said.index("getting the Rust programs") < said.index("updated ")
+    assert programs.head() == "other programs"
+    assert programs.runs() == {programs.new}
+    assert programs.site.names() == ["curl", "curl", "curl", "gh"]
+    assert _results() == ["available", "applied"]
 
+    called.clear()
     assert cli.main(["update", "--apply"]) == 0
     assert "Rust" not in capsys.readouterr().out
-    assert len(programs.calls) == 1
+    assert len(programs.site.calls) == 4
 
 
-def test_an_update_with_nothing_to_pull_builds_what_is_missing(
-    checkout: tuple[Path, Path, str], programs: _Cargo
+def test_without_a_build_and_cargo_nothing_is_touched(
+    programs: _Programs, called: list[tuple[str, ...]], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _, local, _ = checkout
-    _git(local, "pull", "--ff-only")
+    for quiet in ([], ["--quiet"]):  # as the daily one does
+        assert cli.main(["update", "--apply", *quiet]) == 1
+        said = capsys.readouterr().err
+        assert "Jarvis was not updated: no build of the Rust programs" in said
+        assert "there is no Cargo" in said
+
+    assert programs.head() == "programs"
+    assert programs.runs() == {programs.old}
+    assert not [args for args in called if "sync" in args or "systemctl" in args[0]]
+    assert _results() == ["missing", "refused"] * 2  # the programs, and the update
+
+
+def test_with_cargo_the_programs_are_built_before_the_update(
+    programs: _Programs,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _with_cargo(monkeypatch, tmp_path)
     assert cli.main(["update", "--apply"]) == 0
-    assert len(programs.calls) == 1
+    said = capsys.readouterr().out
+    assert said.index("Building them with Cargo") < said.index("updated ")
+    assert programs.runs() == {programs.new}
+
+
+@pytest.mark.parametrize("slow", ["curl", "gh"])
+def test_a_check_that_never_ends_leaves_the_work_to_cargo(
+    programs: _Programs, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, slow: str
+) -> None:
+    _with_cargo(monkeypatch, tmp_path)
+    programs.site.publish(programs.remote)
+    programs.site.slow = slow
+    assert cli.main(["update", "--apply"]) == 0
+    assert programs.site.names()[-1] == "cargo"
+    assert programs.runs() == {programs.new}
+
+
+@pytest.mark.parametrize("fails", ["sync", "health"])
+def test_a_rolled_back_update_runs_the_programs_of_before(
+    programs: _Programs, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    programs.site.publish(programs.remote)
+    programs.site.broken.append(fails)
+    used: list[str] = []
+    use = programbuilds.use
+
+    def watched(root: Path, digest: str, before: str) -> None:
+        use(root, digest, before)
+        used.append(digest)
+
+    monkeypatch.setattr(programbuilds, "use", watched)
+
+    assert cli.main(["update", "--apply"]) == 1
+
+    assert used == [programs.new, programs.old]
+    assert programs.head() == "programs"
+    assert programs.runs() == {programs.old}
+    assert _results() == ["rolled back"]
+    programs.site.calls.clear()
+    assert cli.main(["update", "--apply"]) == 0  # the new ones were kept
+    assert programs.runs() == {programs.new}
+    assert not programs.site.calls
+
+
+def test_programs_that_cannot_be_put_in_place_roll_the_update_back(
+    programs: _Programs, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    programs.site.publish(programs.remote)
+
+    def full(_path: Path, _to: Path) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(programbuilds, "_link", full)
+    assert cli.main(["update", "--apply"]) == 1
+    assert "No space left" in capsys.readouterr().err
+    assert programs.head() == "programs"
+    assert programs.runs() == {programs.old}
+
+
+def test_a_checkout_pulled_by_hand_gets_its_programs(
+    programs: _Programs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _git(programs.local, "pull", "--ff-only")
+    assert cli.main(["update", "--apply"]) == 1
+    assert "are not the ones this version needs: no build" in capsys.readouterr().err
+    assert _results() == ["up to date", "missing"]
+
+    programs.site.publish(programs.remote)
+    assert cli.main(["update", "--apply"]) == 0
+    assert "the Rust programs are ready" in capsys.readouterr().out
+    assert programs.runs() == {programs.new}
+
+
+@pytest.mark.parametrize("error", [update.UpdateError("ran too long"), KeyboardInterrupt()])
+def test_a_check_of_the_programs_that_breaks_off_is_said(
+    programs: _Programs,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: BaseException,
+) -> None:
+    programs.site.publish(programs.remote)
+
+    def ends(*_args: object, **_more: object) -> bool:
+        raise error
+
+    monkeypatch.setattr(update, "finish_host_programs", ends)
+    assert cli.main(["update", "--apply"]) == 1
+    assert (str(error) or "interrupted") in capsys.readouterr().err
+    assert _results() == ["applied", "missing"]
 
 
 @pytest.mark.parametrize(
-    ("way", "why"),
-    [
-        ("exit", "cargo build failed"),
-        ("nothing", "cargo built no current jarvis-engine and jarvis-tools and jarvis-web"),
-        ("error", "ran too long"),
-        ("stopped", "interrupted"),
-        ("worker", "the updated Jarvis could not check them"),
-    ],
+    ("published", "with_cargo", "code"), [(True, False, 0), (False, True, 0), (False, False, 1)]
 )
-def test_a_build_that_fails_fails_no_update(
-    checkout: tuple[Path, Path, str],
-    programs: _Cargo,
-    capsys: pytest.CaptureFixture[str],
-    way: str,
-    why: str,
+def test_an_older_jarvis_goes_back_when_the_programs_cannot_be_had(
+    programs: _Programs,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    published: bool,
+    with_cargo: bool,
+    code: int,
 ) -> None:
-    remote, local, _ = checkout
-    programs.builds = False
-    programs.code = int(way == "exit")
-    errors = {"error": update.UpdateError("ran too long"), "stopped": KeyboardInterrupt()}
-    programs.error = errors.get(way)
-    programs.worker_fails = way == "worker"
-
-    assert cli.main(["update", "--apply"]) == 0
-
-    said = capsys.readouterr().err
-    assert f"not built ({why})" in said
-    assert "Python does their work" in said
-    assert ("it does not compile" in said) == (way == "exit")
-    assert _git(local, "rev-parse", "HEAD") == _git(remote, "rev-parse", "HEAD")
-    assert _results() == ["applied", "not built"]
+    """One from before ADR 0077 pulls first, then runs this version's `health` for a minute."""
+    _git(programs.local, "pull", "--ff-only")
+    if published:
+        programs.site.publish(programs.remote)
+    if with_cargo:
+        _with_cargo(monkeypatch, tmp_path)
+    launch = cli.launch_for_update  # for Git; the others come from `site`
+    audit = AuditLog(paths.audit_file())
+    found = update.finish_host_programs(programs.local, launch, audit, quiet=True, hurry=True)
+    assert found is not bool(code)
+    assert "cargo" not in programs.site.names()
+    assert (programs.runs() == {programs.new}) is published
 
 
-def test_the_updated_jarvis_builds_its_own_programs(
+def test_a_refused_build_is_in_the_audit_log_also_when_quiet(
+    programs: _Programs,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _with_cargo(monkeypatch, tmp_path)
+    programs.site.publish(programs.remote, **{"--source-ref": "refs/heads/x"})
+    assert cli.main(["update", "--apply", "--quiet"]) == 0
+    assert "the published build was refused" in capsys.readouterr().err
+    assert _results() == ["refused", "applied"]
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_the_health_check_fails_without_the_programs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, there: bool
+) -> None:
+    """This is where an update by a Jarvis from before ADR 0077 learns of them."""
+    asked: list[tuple[Path, bool]] = []
+
+    def finish(root: Path, *_args: object, hurry: bool, **_more: object) -> bool:
+        asked.append((root, hurry))
+        return there
+
+    def no_checks(_cfg: config.Config) -> tuple[list[object], list[str]]:
+        return [], []
+
+    def nothing(_cfg: config.Config) -> None:
+        return None
+
+    monkeypatch.setattr(update, "finish_host_programs", finish)
+    monkeypatch.setattr(cli_doctor, "essential_checks", no_checks)
+    monkeypatch.setattr(cli_doctor, "_write_service_files", nothing)
+    monkeypatch.setattr(sys, "argv", ["-c", "health"])
+    monkeypatch.chdir(tmp_path)
+    assert cli.finish_update() == int(not there)
+    assert asked == [(tmp_path, True)]
+
+
+def test_the_updated_jarvis_checks_its_own_programs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked: list[tuple[Path, bool]] = []
 
-    def build(root: Path, launch: update.Launch, audit: AuditLog, *, quiet: bool) -> None:
+    def finish(
+        root: Path, launch: update.Launch, audit: AuditLog, *, quiet: bool, hurry: bool
+    ) -> bool:
         assert callable(launch)
-        audit.record("host-programs", result="built")
+        assert not hurry
+        audit.record("host-programs", result="ready")
         asked.append((root, quiet))
+        return not quiet
 
-    monkeypatch.setattr(update, "build_host_programs", build)
+    monkeypatch.setattr(update, "finish_host_programs", finish)
     monkeypatch.chdir(tmp_path)
-    for more in ([], ["--quiet"]):
+    for more, code in (([], 0), (["--quiet"], 1)):
         monkeypatch.setattr(sys, "argv", ["-c", "programs", *more])
-        assert cli.finish_update() == 0
+        assert cli.finish_update() == code
     assert asked == [(tmp_path, False), (tmp_path, True)]
-
-
-def test_without_cargo_an_update_says_who_does_the_work(
-    programs: _Cargo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    which = update.shutil.which
-
-    def without(command: str) -> str | None:
-        return None if command == "cargo" else which(command)
-
-    monkeypatch.setattr(update.shutil, "which", without)
-    assert cli.main(["update", "--apply"]) == 0
-    assert "there is no cargo. Python does their work." in capsys.readouterr().out
-    assert cli.main(["update", "--apply", "--quiet"]) == 0  # as the daily one does
-    assert not capsys.readouterr().out
-    assert not programs.calls

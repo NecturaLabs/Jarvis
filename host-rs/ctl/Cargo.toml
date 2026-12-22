@@ -1,0 +1,26 @@
+[package]
+name = "jarvis-ctl"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "jarvisctl, the command of the Jarvis host"
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "jarvisctl"
+path = "src/main.rs"
+
+[dependencies]
+jarvis-program = { path = "../program" }
+jarvis-settings = { path = "../settings" }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[build-dependencies]
+jarvis-program = { path = "../program" }

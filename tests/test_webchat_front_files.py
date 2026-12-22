@@ -45,7 +45,7 @@ from front_sides import (
 from waiting import wait_until
 
 from jarvis import logfiles
-from jarvis_host.webchat import workspace_api
+from jarvis_host.webchat import maintenance, workspace_api
 from jarvis_host.webchat.server import MAX_BODY, MAX_DOCUMENT_BODY, MAX_EDIT_BODY
 from jarvis_host.webchat.workspaces import file_revision
 
@@ -510,8 +510,15 @@ def test_the_hour_has_a_limit_on_both(
 
 def test_a_large_body_is_read_for_an_account_alone(sides: tuple[Side, Side]) -> None:
     large = {"path": "made", "content": "x" * MAX_BODY}
-    asked = alike_on_both(sides, "a stranger", change("create", large, ""), handed_on=True)
-    assert " 401 " in asked
+    for who, status in (("", " 401 "), ("second", " 403 ")):  # who has not accepted the terms
+        create = change("create", large, who)
+        assert status in alike_on_both(sides, f"create as {who}", create, handed_on=True)
+    for side in sides:
+        maintenance.switch(side.site.root, closed=True)
+    create = change("create", large)
+    assert " 503 " in alike_on_both(sides, "create while closed", create, handed_on=True)
+    for side in sides:
+        maintenance.switch(side.site.root, closed=False)
     for name, most in (("save", MAX_EDIT_BODY), ("create", MAX_DOCUMENT_BODY)):
         head = f"Content-Type: application/json\r\nContent-Length: {most + 1}\r\n"
         step = post(f"/api/files/{name}", "{}", "tester")

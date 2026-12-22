@@ -51,6 +51,98 @@ fn whatever_the_last_step_brings_the_request_ends_with_an_answer() {
 }
 
 #[test]
+fn a_thorough_look_gets_time_steps_and_calls_on_top() {
+    let limits = steps::Limits {
+        unlimited: false,
+        time: Some(Duration::from_secs(60)),
+        steps: 2,
+        calls: 3,
+        lookups: 0,
+    };
+    assert!(limits.last(1));
+    let mut all = steps::More::default();
+    for more in [
+        json!({"seconds":30,"steps":5,"calls":5}),
+        json!({"seconds":-1}),
+    ] {
+        all.allow(&more);
+        // Kept with the request, so a restart takes nothing of it away.
+        all = serde_json::from_value(serde_json::to_value(all).unwrap()).unwrap();
+        let limits = limits.with(&all);
+        assert_eq!(limits.time, Some(Duration::from_secs(90)));
+        assert_eq!((limits.steps, limits.calls), (7, 8));
+        assert!(!limits.last(1) && limits.last(6));
+    }
+}
+
+#[test]
+fn answers_that_bring_nothing_new_end_the_request_only_where_that_is_set() {
+    let failing = |n: usize| calls(&[("run_command", json!({"command":format!("make t{n}")}))]);
+    for (most, asked) in [(Some(4), 5), (None, 7)] {
+        let mut script: Vec<_> = (0..6).map(failing).collect();
+        script.push(say("Nothing is there."));
+        if most.is_some() {
+            script[4] = say("Nothing is there.");
+        }
+        let (mut rt, world) = limited(script, 50, 50);
+        rt.host.settings.idle_answers = most;
+        rt.host.runs = Box::new(
+            |_, _, _| json!({"ok":false,"text":"exit 2","started":true,"reason":"failed","exit_code":2}),
+        );
+        assert_eq!(ask(&mut rt), "Nothing is there.");
+        assert_eq!(world.asked.borrow().len(), asked);
+        let told = world.asked.borrow().last().unwrap().to_string();
+        assert_eq!(
+            told.contains("last 4 model calls made nothing new"),
+            most.is_some()
+        );
+    }
+}
+
+#[test]
+fn calls_that_only_take_turns_are_no_progress() {
+    let turns = ["git status", "ls"]; // each may be run again once the other has run
+    let run = |n: usize| calls(&[("run_command", json!({"command":turns[n % 2]}))]);
+    let quiet = calls(&[("no_action", json!({"reply":"Hm."})), read(9)]);
+    let mut script: Vec<_> = (0..6).map(run).collect();
+    script.push(quiet);
+    let (mut rt, world) = limited(script, 50, 50);
+    rt.host.settings.idle_answers = Some(4);
+    let said = ask(&mut rt);
+    assert!(
+        said.starts_with("I stopped because my last steps made nothing new."),
+        "{said}"
+    );
+    assert_eq!(world.asked.borrow().len(), 7);
+    assert!(
+        world.asked.borrow()[6]
+            .to_string()
+            .contains("last 4 model calls made nothing new")
+    );
+}
+
+#[test]
+fn a_command_tells_no_more_than_a_result_may() {
+    let run = calls(&[("run_command", json!({"command":"cat tides"}))]);
+    for (room, most) in [(3000, 3200), (20_000, COMMAND_CHARS + 200)] {
+        let (mut rt, world) = limited(vec![run.clone(), say("Read it.")], 50, 50);
+        rt.host.settings.result_chars = room;
+        rt.host.runs = Box::new(|_, _, _| {
+            let text = "tide ".repeat(4000);
+            json!({"ok":true,"text":text,"model_text":text,"started":true})
+        });
+        ask(&mut rt);
+        let asked = world.asked.borrow();
+        let told = asked[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count();
+        assert!((most - 300..most).contains(&told), "{told}");
+    }
+}
+
+#[test]
 fn a_call_that_came_too_late_leaves_a_receipt() {
     let script = vec![calls(&[read(1)]), calls(&[read(2), read(3)])];
     let (mut rt, _) = limited(script, 2, 50);
@@ -113,7 +205,9 @@ fn again(rt: &mut Runtime<Fake>, state: Value) -> Result<String> {
         typed: "Read it",
         references: &[],
         beside: "",
+        overheard: None,
         submission: Submission::default(),
+        ran: None,
     };
     let go = AtomicBool::new(false);
     rt.resume(state, Since::default(), asked, &go, &mut person(|_| "once"))
@@ -262,6 +356,24 @@ fn the_tests_of_a_defined_command_count() {
     });
     assert_eq!(ask(&mut rt), "All tests passed.");
     assert_eq!(rt.proof["tested"], true);
+}
+
+#[test]
+fn code_is_sent_to_a_linter_only_where_the_ability_says_so() {
+    for lints in [true, false] {
+        let write = json!({"path":"price.py","mode":"create","content":"total = 3\n"});
+        let written = calls(&[("write_file", write)]);
+        let (mut rt, world) = chat(vec![written, say("Saved."), say("Saved, not linted.")]);
+        define(&mut rt, "write_file", "file");
+        rt.abilities.lints = lints;
+        ask(&mut rt);
+        let asked = json!(world.asked.borrow().last()).to_string();
+        assert_eq!(
+            asked.contains("no linter has passed on it"),
+            lints,
+            "{asked}"
+        );
+    }
 }
 
 /// Adds these words at the first step.

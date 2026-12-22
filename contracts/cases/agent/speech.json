@@ -968,6 +968,58 @@
     }
   },
   {
+    "name": "words over the last step's answer while it is written may be acted on",
+    "request": "When is high tide?",
+    "tools": [
+      "look_up",
+      "send"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "tide"
+        }
+      },
+      {
+        "over": "It turns at nine. The wind",
+        "says": 1,
+        "steer": "Send it to the harbour",
+        "heard": "It turns at nine."
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "harbour"
+        }
+      },
+      "I sent it."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      },
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up",
+        "send"
+      ],
+      "said": [
+        "It turns at nine.",
+        "I sent it."
+      ],
+      "answer": "I sent it."
+    },
+    "speaks": true,
+    "limits": {
+      "max_steps": 2
+    }
+  },
+  {
     "name": "a call written as text is never said",
     "request": "When is high tide?",
     "tools": [

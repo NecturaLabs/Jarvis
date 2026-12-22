@@ -1,23 +1,13 @@
 //! What goes to the log: requests that failed, by route and code. Never a text, a name or a token.
 
 use crate::net::Lost;
-use jarvis_program::log::{Event, Level, Outcome};
-
-tokio::task_local! {
-    static REQUEST: String;
-}
-
-/// Does `work` for the request that the log calls `request`.
-pub async fn within<T>(request: &str, work: impl Future<Output = T>) -> T {
-    REQUEST.scope(request.to_owned(), work).await
-}
+use jarvis_program::{
+    log::{Event, Level, Outcome},
+    request,
+};
 
 fn line(name: &'static str, message: &'static str) -> Event {
-    let event = Event::new(Level::Warning, name, message);
-    match REQUEST.try_with(Clone::clone) {
-        Ok(request) => event.request(&request),
-        Err(_) => event,
-    }
+    request::event(Level::Warning, name, message)
 }
 
 fn failed(method: &http::Method, path: &str) -> Event {

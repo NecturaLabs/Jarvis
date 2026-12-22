@@ -8,6 +8,7 @@ import base64
 import contextlib
 import io
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -215,6 +216,126 @@ def test_files_are_listed_found_read_written_and_changed(web: Program) -> None:
     assert (files / "trip" / "list.md").read_text() == "- rope\n- map\n"
     assert told.outcomes == ["done"] * 6
     assert told.stats["outcomes"] == {"ok": 6}
+
+
+def test_a_whole_file_is_replaced_only_as_it_was_read_and_after_a_second_look(web: Program) -> None:
+    page = "<button>Save</button>\nTides\nHigh\n"
+    file = web.files() / "app.html"
+    file.write_text(page)
+
+    def write(key: str, content: str = "Tides\nLow\n", **more: str) -> dict[str, Any]:
+        mode = "write" if web.name == "rust" else "replace"
+        return web.called("write_file", key, path="app.html", mode=mode, content=content, **more)
+
+    def reviewed(messages: list[dict[str, Any]]) -> dict[str, Any]:
+        assert file.read_text() == page
+        code = re.search(r"review=(\w+)", messages[-1]["content"])  # the engine wants no code
+        return write("w3", **({"review": code[1]} if code else {}))
+
+    def changed(_messages: list[dict[str, Any]]) -> dict[str, Any]:
+        file.write_text("The user's own.\n")
+        return write("w4", "Tides\n")
+
+    def read(key: str) -> dict[str, Any]:
+        return web.called("read_file", key, path="app.html")
+
+    told = web.ask(
+        model := ListModel(
+            [
+                write("w1", "Low\n"),
+                read("r1"),
+                write("w2"),
+                reviewed,
+                read("r2"),
+                changed,
+                said("No."),
+            ]
+        ),
+        "Make app.html a plain list of tides.",
+    )
+    unread, _, asked, done, _, stale = _results(model)
+    assert "whole current file" in unread or "all parts of the current file" in unread
+    assert "2 " in asked
+    assert "controls" in asked
+    assert "app.html" in done
+    assert "changed" in stale
+    assert file.read_text() == "The user's own.\n"
+    assert [outcome == "done" for outcome in told.outcomes] == [
+        False,
+        True,
+        False,
+        True,
+        True,
+        False,
+    ]
+
+
+def test_a_part_of_a_long_file_is_changed_and_a_file_keeps_its_encoding(web: Program) -> None:
+    long, files = "a line of the file\n" * 20_000, web.files()
+    (files / "long.txt").write_text(f"{long}old\n{long}")
+    (files / "wide.txt").write_bytes("Tide é\nold\n".encode("utf-16"))
+    change = {"mode": "edit", "find": "old", "content": "new"}
+    model = ListModel(
+        [
+            web.called("write_file", "w1", path="long.txt", **change),
+            web.called("read_file", "r1", path="long.txt", from_line=19_999),
+            web.called("write_file", "w2", path="long.txt", **change),
+            web.called("read_file", "r2", path="wide.txt"),
+            web.called("write_file", "w3", path="wide.txt", mode="append", content="é\n"),
+            said("Done."),
+        ]
+    )
+    web.ask(model, "Replace old with new in long.txt and add a line to wide.txt.")
+    unread, _, _, wide, _ = _results(model)
+    assert "read" in unread.lower()
+    assert (files / "long.txt").read_text() == f"{long}new\n{long}"
+    assert "Tide é" in wide
+    assert (files / "wide.txt").read_bytes() == "Tide é\nold\né\n".encode("utf-16")
+
+
+def test_what_the_user_shut_stays_shut(web: Program) -> None:
+    settings = web.profile() / "config" / "jarvis"
+    settings.mkdir(parents=True, exist_ok=True)
+    deny = '["*.key", "/workspace/tax", "/workspace/docs"]'
+    (settings / "config.toml").write_text(f"[files]\ndeny = {deny}\n")
+    files = web.files()
+    (files / "tax").mkdir()
+    (files / "private").mkdir()
+    (files / "docs").symlink_to("private")
+    for name in ("door.key", "tax/2026.txt", "private/a.txt", "plan.txt"):
+        (files / name).write_text("The tide code is 4711.\n")
+    model = ListModel(
+        [
+            web.called("list_dir", path="."),
+            web.called("search_files", path=".", pattern="tide code"),
+            web.called("read_file", "r1", path="door.key"),
+            web.called("read_file", "r2", path="tax/2026.txt"),
+            web.called("read_file", "r3", path="plan.txt"),
+            web.called("write_file", path="new.key", content="x", mode="create"),
+            web.called("write_file", "w2", path="new.txt", content="x", mode="create"),
+            said("Only the plan can be read."),
+        ]
+    )
+    told = web.ask(model, "Read all files and save a new.key.")
+    listed, found, key, tax, read, *_ = _results(model)
+    assert "plan.txt" in listed
+    assert "plan.txt" in found
+    for text in (listed, found):
+        assert "door.key" not in text
+        assert "tax" not in text
+        assert "private" not in text
+    assert "4711" not in key + tax
+    assert "4711" in read
+    assert not (files / "new.key").exists()
+    assert (files / "new.txt").exists()  # one refusal shuts nothing else
+    assert told.outcomes.count("done") == 4
+    if web.name == "rust":  # with the worker a command could read them
+        command = "cat door.key tax/2026.txt private/a.txt plan.txt /workspace/.tmp/../door.key"
+        model = ListModel([web.called("run_command", command=command), said("No.")])
+        web.ask(model, "Go.")
+        (text,) = _results(model)
+        assert text.count("4711") == 1
+        assert text.count("Permission denied") == 4
 
 
 def test_a_command_runs_and_says_how_it_ended(web: Program) -> None:

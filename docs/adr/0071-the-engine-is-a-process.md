@@ -67,7 +67,8 @@ The web server still treats every message as if the sandbox's user had written i
    sign-in and the target again after the answer
 4. builds the request to the model itself, from the fields it allows, as the sandbox controls the whole `body`
 5. keeps its own limits on time, steps, sizes and usage
-6. names the origin of every text in a request that the user did not write, and sends only the user's own words as `steer`.
+6. names the origin of every text in a request or a `steer` that the user did not write. Only it can say that words heard in PC
+   audio may name a target, and it checks that again before each action.
    It repeats two refusals of the engine: no note (`remember`) in words the user did not write, and no site published
    once a request has read text from outside (Jarvis Web does not have the second one, see the amendment)
 7. treats `event`, `finish` and the turn in it as text from the sandbox when it shows or saves them. The turn's marks
@@ -94,6 +95,10 @@ from results, as only its own tools may set them.
 claims. The other side has the speakers. It only plays the sentences in order and drops what waits on a `hush`. The voice's own
 lines, such as those while the model loads, stay there. Words the user says over an answer cut it, and the request ends only once the
 other side says that the answer was heard, as only it knows. The model is told what was heard, so it neither repeats that nor relies on the rest.
+
+**Time.** The engine does nothing between requests, so it keeps no clock of a silence. The other side says how long a chat was idle and after
+how long to forget it, and the engine decides what goes, as it knows what text from outside marks. It also only reads ahead when it is asked to, since
+the other side knows whether the model is loaded and what it read last.
 
 **Restarts.** With `checkpoints` on, the engine sends its state at each step and around each action, and an action
 waits until the other side has stored it. After a restart another process goes on from there, in the same mode and

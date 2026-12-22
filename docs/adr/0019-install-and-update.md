@@ -1,6 +1,6 @@
 # ADR: How Jarvis installs and updates from a release branch
 
-**Status:** accepted (2026-11-26); amended 2026-12-03 (below): uninstall removes what install and setup recorded; amended 2026-12-22 (below): updates follow `dev`
+**Status:** accepted (2026-11-26); amended 2026-12-03 (below): uninstall removes what install and setup recorded; amended 2026-12-22 (below): updates follow `dev`; amended by [ADR 0077](0077-builds-of-the-rust-programs.md): an update brings checked builds of the Rust programs
 **Date:** 2026-11-26
 
 ## Context and problem statement

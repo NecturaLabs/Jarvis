@@ -60,7 +60,7 @@ impl Log {
             (Some("stopped"), _) => (Level::Info, Outcome::Stopped),
             (_, "ended") => (Level::Info, Outcome::Cut),
             (_, "revoked") => (Level::Info, Outcome::Refused),
-            (_, "no_answer") => (Level::Warning, Outcome::Timeout),
+            (_, "no_answer" | "timed_out") => (Level::Warning, Outcome::Timeout),
             _ => (Level::Warning, Outcome::Failed),
         };
         let mut event = self
@@ -68,6 +68,9 @@ impl Log {
             .outcome(outcome);
         if finish["outcome"] == "failed" {
             event = event.error(if code.is_empty() { "other" } else { code });
+        }
+        if let Some(turns) = finish["forgotten"]["turns"].as_array() {
+            event = event.count("forgotten", turns.len() as u64);
         }
         let request = std::mem::take(&mut *self.now());
         event
@@ -122,6 +125,13 @@ impl Log {
             }
         }
         event.write();
+    }
+
+    /// The engine applied a rule of its own, such as leaving out a line about the work.
+    pub fn step(&self, what: &str) {
+        self.line(Level::Info, "agent.noted", "The agent noted a step")
+            .code("what", what)
+            .write();
     }
 
     /// The user took so long to say yes or no.

@@ -165,6 +165,8 @@ pub enum Question<'a> {
         chat: &'a str,
         cold: Option<&'a str>,
     },
+    /// Whether accounts have workspaces. The model server is not asked for that.
+    Workspaces,
     /// Where an account's workspace is, and how much is in it when that `counts`.
     Workspace { profile: &'a str, counts: bool },
     /// Where it is, to change it: asked with a socket, which `Link::hold` explains.

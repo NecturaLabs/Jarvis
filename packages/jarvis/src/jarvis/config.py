@@ -35,12 +35,7 @@ from jarvis.addresses import (
 )
 from jarvis.bounds import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.config_merge import changed_since, merge_toml
-from jarvis.config_testers import (
-    TestersConfig,
-    check_client_temp_dir,
-    check_ptt_key,
-    normalize_server_url,
-)
+from jarvis.config_testers import TestersConfig
 from jarvis.config_tools import ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.filedefaults import (
@@ -70,7 +65,6 @@ PC_AUDIO_SETTING = "audio.listen_to_pc"
 MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
 OpClassName = Literal["safe", "deny"]
 
-type TimeFormat = Literal["12h", "24h"]
 type Effort = Literal["none", "low", "medium", "high"]
 # What later requests keep of one: its request, reply, actions and look-ups, or also its work.
 type MemoryDetail = Literal["condensed", "full"]
@@ -203,24 +197,8 @@ class ChatConfig(AgentConfig):
     thinking_tokens: int = Field(default=1024, ge=32, le=32768)
     thinking_raised_tokens: int = Field(default=4096, ge=32, le=32768)
     browser: bool = True
-    resume: bool = True  # open the chat on the conversation it had last time
-    verbosity: Literal["replies", "steps", "everything"] = "steps"
-    toolbar: bool = True  # the line of PC load, model and context under the input
-    # Coding mode's footer names the repository the chat was opened in, its test count and
-    # its branch's CI state, read with `git` and `gh` (GitHub is asked once a minute).
-    project_line: bool = True
-    time_format: TimeFormat = "12h"
-    # What Enter does while a request runs: steer it (the words join it before the model's next
-    # call) or queue them as the next request.
-    while_working: Literal["steer", "queue"] = "steer"
     # How replies are written: brief, as the request needs, or explained in full (the prompt).
     response_format: Literal["concise", "normal", "verbose"] = "concise"
-    reply_text: Literal["animated", "instant"] = "animated"  # typed out, or each piece at once
-    # How long a question the model put to the owner (`ask_owner`) waits for an answer before it
-    # closes and the model goes on with the safest course that needs no answer, and how long a
-    # yes or no about an action waits before it is a no; 0 waits forever.
-    ask_timeout_s: float = Field(default=300.0, ge=0, le=86400)
-    history_size: int = Field(default=1000, ge=0, le=100000)  # typed lines ↑ brings back
     # Chat conversations kept in the archive for /resume and reading back; 0 keeps none.
     archive_keep: int = Field(default=50, ge=0, le=1000)
 
@@ -540,7 +518,6 @@ class AudioConfig(_Section):
     listen_to_pc: bool = False
     pc_audio_apps: list[str] = Field(default_factory=lambda: ["discord"])
     pc_audio_name: str = Field(default="", max_length=40)  # what the voice calls PC audio's caller
-    pc_audio_cooldown_s: float = Field(default=5.0, ge=0, le=600)  # legacy: old configs still load
     pc_audio_recall_s: float = Field(default=10.0, ge=0, le=60)  # 0, or 3 to 60: RAM only
 
     @model_validator(mode="after")
@@ -769,10 +746,10 @@ class ClockConfig(_Section):
 
 
 class ChannelsConfig(_Section):
-    """How the voice service and the chat window go together (ADR 0030, ADR 0035)."""
+    """The conversation the voice service keeps (ADR 0035)."""
 
-    # One session: the voice and the chat keep one conversation file, with no idle reset, and the
-    # chat window shows spoken requests and their replies. False keeps them apart (ADR 0028).
+    # One session, kept in a file with no idle reset, as once shared with the old chat window.
+    # False keeps it in memory only, and `agent.memory_idle_s` forgets it.
     shared: bool = True
     # Seconds the shared session may go unused before the turns that hold outside text (a page, a
     # search, a file) and a summary written from them are dropped, so their mark ends; the
@@ -1263,26 +1240,6 @@ class PluginsConfig(_Section):
     cooldown_days: int = Field(default=7, ge=0, le=90)
 
 
-def _check_client_server(value: str) -> str:
-    cleaned = value.strip().rstrip("/")
-    if not cleaned:
-        return ""
-    no_control(cleaned)
-    return normalize_server_url(cleaned)
-
-
-class ClientConfig(_Section):
-    """Settings for the cross-platform `jarvis` user CLI and inline TUI (ADR 0062)."""
-
-    server_url: Annotated[str, AfterValidator(_check_client_server)] = ""
-    ptt_key: Annotated[str, AfterValidator(check_ptt_key)] = "c-g"
-    wake_enabled: bool = False
-    speak_replies: bool = False
-    effort: Effort = "high"
-    temp_dir: Annotated[str, AfterValidator(check_client_temp_dir)] = ""
-    background_checks: bool = Field(default=True, strict=True)
-
-
 class Config(_Section):
     """The whole file."""
 
@@ -1318,7 +1275,6 @@ class Config(_Section):
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     plugins: PluginsConfig = Field(default_factory=PluginsConfig)
     testers: TestersConfig = Field(default_factory=TestersConfig)
-    client: ClientConfig = Field(default_factory=ClientConfig)
 
     @model_validator(mode="after")
     def _model_endpoint(self) -> Self:
@@ -1353,15 +1309,25 @@ class ConfigError(Exception):
 def load(path: Path | None = None, *, links: bool = True) -> Config:
     """Read and validate the config; a missing file gives the defaults, a link is read with `links`.
 
-    Raises:
-        ConfigError: the file is not valid TOML, has an unknown or newer schema version or fails
-            validation.
+    A file that is not valid is a `ConfigError`, as `parse` says.
     """
     path = path or paths.config_file()
     try:
-        raw = tomllib.loads(read_text(path, links=links))
+        text = read_text(path, links=links)
     except FileNotFoundError:
         return Config()
+    return parse(text, path)
+
+
+def parse(text: str, path: Path) -> Config:
+    """Return the config `text` says; `path` is the file named in an error.
+
+    Raises:
+        ConfigError: it is not valid TOML, has an unknown or newer schema version or fails
+            validation.
+    """
+    try:
+        raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         msg = f"{path}: {exc}"
         raise ConfigError(msg) from exc
@@ -1432,7 +1398,7 @@ def dumps(config: Config, text: str = "") -> str:
     doc = tomlkit.parse(text) if text.strip() else tomlkit.document()
     if "schema_version" not in doc:
         doc["schema_version"] = SCHEMA_VERSION
-    merge_toml(doc, config, Config(), keep=frozenset({"schema_version"}))
+    merge_toml(doc, config, Config(), keep=frozenset({"schema_version", *config_migrate.NOT_READ}))
     return tomlkit.dumps(doc)
 
 

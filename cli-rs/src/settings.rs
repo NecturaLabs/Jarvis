@@ -42,6 +42,9 @@ impl Profile {
             max_tool_calls: self
                 .number("chat", "max_tool_calls", built_in.max_tool_calls)
                 .min(200),
+            max_lookups: built_in.max_lookups,
+            idle_answers: built_in.idle_answers,
+            result_chars: built_in.result_chars,
             compact_percent: self.number("chat", "auto_compact_percent", built_in.compact_percent),
             memory_tokens: self
                 .setting("chat", "memory_tokens")

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis.agent.constants import MAX_SECONDS, NO_ACTION
 from jarvis.agent.content import without_pictures
+from jarvis.contract import TEXTS
 from jarvis.jsonutil import obj, objs
 from jarvis.logfiles import carrying
 from jarvis.memory import PRIVATE_ORIGINS, answered_calls
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     from jarvis.agent.hooks import Hooks
     from jarvis.agent.stream import ReplyStream
     from jarvis.model import Thinking
-    from jarvis.operations import Operation, Request
+    from jarvis.operations import Request
 
 log = logging.getLogger(__name__)
 
@@ -280,18 +281,7 @@ class TurnState:
         self.seen.discard(key)
 
 
-@dataclass(frozen=True, slots=True)
-class ApprovedCall:
-    """A call the policy allowed and the owner approved where asked: only its run is left."""
-
-    op: Operation
-    args: dict[str, Any]
-    digest: str
-
-
-REPEATED = Result(
-    "Not run: this exact call was already made in this request. Use its result above.", ok=False
-)
+REPEATED = Result(TEXTS["request"]["repeated"], ok=False)
 REMEMBERED = Result(
     "Not run: this exact call was made in an earlier request of this conversation, and its result "
     "is above. Answer from it. Only if a fresh result is needed (the owner asked to check again), "

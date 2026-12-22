@@ -1,0 +1,918 @@
+[
+  {
+    "expression": "48 * 31",
+    "answer": "1488"
+  },
+  {
+    "expression": "30 / 120 * 100",
+    "answer": "25"
+  },
+  {
+    "expression": "15% * 80",
+    "answer": "12"
+  },
+  {
+    "expression": "200 * (1 + 7.5%)",
+    "answer": "215"
+  },
+  {
+    "expression": "0.1 + 0.2",
+    "answer": "0.3"
+  },
+  {
+    "expression": "7 / 2",
+    "answer": "3.5"
+  },
+  {
+    "expression": "1 / 3",
+    "answer": "0.3333333333"
+  },
+  {
+    "expression": "2 ** 10",
+    "answer": "1024"
+  },
+  {
+    "expression": "2 ^ 10",
+    "answer": "1024"
+  },
+  {
+    "expression": "-3 + +4",
+    "answer": "1"
+  },
+  {
+    "expression": "17 // 5",
+    "answer": "3"
+  },
+  {
+    "expression": "17 mod 5",
+    "answer": "2"
+  },
+  {
+    "expression": "17 % 5",
+    "answer": "2"
+  },
+  {
+    "expression": "(3 + 4) * 2",
+    "answer": "14"
+  },
+  {
+    "expression": "3 + 4 * 2",
+    "answer": "11"
+  },
+  {
+    "expression": "max(5,100)",
+    "answer": "100"
+  },
+  {
+    "expression": "log(1000,10)",
+    "answer": "3"
+  },
+  {
+    "expression": "log(10 ** 400, 10)",
+    "answer": "400"
+  },
+  {
+    "expression": "7 % -3",
+    "answer": "-2"
+  },
+  {
+    "expression": "80 * 15% + 80",
+    "answer": "92"
+  },
+  {
+    "expression": "100 - 20% - 5",
+    "answer": "94.8"
+  },
+  {
+    "expression": "15% + 5%",
+    "answer": "0.2"
+  },
+  {
+    "expression": "50% + 10",
+    "answer": "10.5"
+  },
+  {
+    "expression": "200 * 10% - 5",
+    "answer": "15"
+  },
+  {
+    "expression": "17 % + 5",
+    "answer": "2"
+  },
+  {
+    "expression": "17%5",
+    "answer": "2"
+  },
+  {
+    "expression": "17%(2 + 3)",
+    "answer": "2"
+  },
+  {
+    "expression": "(7 // 2)!",
+    "answer": "6"
+  },
+  {
+    "expression": "factorial(7 // 2)",
+    "answer": "6"
+  },
+  {
+    "expression": "round(2.567, 4 // 2)",
+    "answer": "2.57"
+  },
+  {
+    "expression": "10**18 // 7",
+    "answer": "142857142857142857"
+  },
+  {
+    "expression": "(10**18 + 1) // 1",
+    "answer": "1000000000000000001"
+  },
+  {
+    "expression": "7.5 // 2",
+    "answer": "3"
+  },
+  {
+    "expression": "10 ** 5000 / 10 ** 4999",
+    "answer": "10"
+  },
+  {
+    "expression": "1e3 + 1",
+    "answer": "1001"
+  },
+  {
+    "expression": "sqrt(144)",
+    "answer": "12"
+  },
+  {
+    "expression": "sqrt(2)",
+    "answer": "1.414213562"
+  },
+  {
+    "expression": "abs(-5)",
+    "answer": "5"
+  },
+  {
+    "expression": "round(2.567, 2)",
+    "answer": "2.57"
+  },
+  {
+    "expression": "floor(2.7) + ceil(2.1)",
+    "answer": "5"
+  },
+  {
+    "expression": "log10(1000)",
+    "answer": "3"
+  },
+  {
+    "expression": "log(8, 2)",
+    "answer": "3"
+  },
+  {
+    "expression": "ln(e)",
+    "answer": "1"
+  },
+  {
+    "expression": "log(100)",
+    "answer": "2"
+  },
+  {
+    "expression": "pi * 2",
+    "answer": "6.283185307"
+  },
+  {
+    "expression": "max(3, 9, 4) - min(3, 9, 4)",
+    "answer": "6"
+  },
+  {
+    "expression": "10!",
+    "answer": "3628800"
+  },
+  {
+    "expression": "factorial(5)",
+    "answer": "120"
+  },
+  {
+    "expression": "2 \u00d7 3 \u00f7 4 \u2212 1",
+    "answer": "0.5"
+  },
+  {
+    "expression": "1 / 3 * 3",
+    "answer": "1"
+  },
+  {
+    "expression": "123456789 * 987654321",
+    "answer": "121932631112635269"
+  },
+  {
+    "expression": "round(2.5)",
+    "answer": "3"
+  },
+  {
+    "expression": "round(-2.5)",
+    "answer": "-3"
+  },
+  {
+    "expression": "round(0.125, 2)",
+    "answer": "0.13"
+  },
+  {
+    "expression": "round(cos(0) * 0.5)",
+    "answer": "1"
+  },
+  {
+    "expression": "cos(pi) ** 2",
+    "answer": "1"
+  },
+  {
+    "expression": "(sin(4) * 2) ** 2",
+    "answer": "2.291000068"
+  },
+  {
+    "expression": "cos(pi) ** 3",
+    "answer": "-1"
+  },
+  {
+    "expression": "-7 // 2",
+    "answer": "-4"
+  },
+  {
+    "expression": "floor(-2.5) + ceil(-2.5)",
+    "answer": "-5"
+  },
+  {
+    "expression": "log2(8) + log2(0.5)",
+    "answer": "2"
+  },
+  {
+    "expression": "log(8, 2.5)",
+    "answer": "2.269412392"
+  },
+  {
+    "expression": "2 ** 0.5",
+    "answer": "1.414213562"
+  },
+  {
+    "expression": "__import__('os').system('true')",
+    "answer": null
+  },
+  {
+    "expression": "open('/etc/passwd')",
+    "answer": null
+  },
+  {
+    "expression": "x + 1",
+    "answer": null
+  },
+  {
+    "expression": "(1).__class__",
+    "answer": null
+  },
+  {
+    "expression": "[1, 2]",
+    "answer": null
+  },
+  {
+    "expression": "'a' * 3",
+    "answer": null
+  },
+  {
+    "expression": "lambda: 1",
+    "answer": null
+  },
+  {
+    "expression": "1 if 1 else 2",
+    "answer": null
+  },
+  {
+    "expression": "1 < 2",
+    "answer": null
+  },
+  {
+    "expression": "sqrt",
+    "answer": null
+  },
+  {
+    "expression": "sqrt(x=4)",
+    "answer": null
+  },
+  {
+    "expression": "sqrt(*[4])",
+    "answer": null
+  },
+  {
+    "expression": "foo(1)",
+    "answer": null
+  },
+  {
+    "expression": "acos(0.5)",
+    "answer": null
+  },
+  {
+    "expression": "2 @ 3",
+    "answer": null
+  },
+  {
+    "expression": "1 +",
+    "answer": null
+  },
+  {
+    "expression": "eval('1')",
+    "answer": null
+  },
+  {
+    "expression": "1; 2",
+    "answer": null
+  },
+  {
+    "expression": "",
+    "answer": null
+  },
+  {
+    "expression": "   ",
+    "answer": null
+  },
+  {
+    "expression": "1 / 0",
+    "answer": null
+  },
+  {
+    "expression": "5 mod 0",
+    "answer": null
+  },
+  {
+    "expression": "sqrt(-1)",
+    "answer": null
+  },
+  {
+    "expression": "log(0)",
+    "answer": null
+  },
+  {
+    "expression": "(-8) ** 0.5",
+    "answer": null
+  },
+  {
+    "expression": "2.5!",
+    "answer": null
+  },
+  {
+    "expression": "(-1)!",
+    "answer": null
+  },
+  {
+    "expression": "log(-1)",
+    "answer": null
+  },
+  {
+    "expression": "log(-2.5, 3)",
+    "answer": null
+  },
+  {
+    "expression": "0 ** -1",
+    "answer": null
+  },
+  {
+    "expression": "(-8) ** (1/3)",
+    "answer": null
+  },
+  {
+    "expression": "factorial(2.5)",
+    "answer": null
+  },
+  {
+    "expression": "round(1.25, 0.5)",
+    "answer": null
+  },
+  {
+    "expression": "round(2.5, 11)",
+    "answer": null
+  },
+  {
+    "expression": "min()",
+    "answer": null
+  },
+  {
+    "expression": "sqrt(1, 2)",
+    "answer": null
+  },
+  {
+    "expression": "!3",
+    "answer": null
+  },
+  {
+    "expression": "9 ** 9 ** 9",
+    "answer": null
+  },
+  {
+    "expression": "10 ** 100000",
+    "answer": null
+  },
+  {
+    "expression": "2 ** 2 ** 2 ** 2 ** 2",
+    "answer": null
+  },
+  {
+    "expression": "100000!",
+    "answer": null
+  },
+  {
+    "expression": "factorial(10 ** 9)",
+    "answer": null
+  },
+  {
+    "expression": "exp(1000)",
+    "answer": null
+  },
+  {
+    "expression": "2.0 ** 10000.5",
+    "answer": null
+  },
+  {
+    "expression": "10 ** -10001",
+    "answer": null
+  },
+  {
+    "expression": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+    "answer": null
+  },
+  {
+    "expression": "1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1",
+    "answer": null
+  },
+  {
+    "expression": "1,234 + 1",
+    "answer": null
+  },
+  {
+    "expression": "1,000",
+    "answer": null
+  },
+  {
+    "expression": "3 * 10 ** 5000",
+    "answer": "3e+5000"
+  },
+  {
+    "expression": "10 ** 400 / 3",
+    "answer": "3.333333333e+399"
+  },
+  {
+    "expression": "1e400",
+    "answer": null
+  },
+  {
+    "expression": "sqrt(2 * 10 ** 700)",
+    "answer": null
+  },
+  {
+    "expression": "1234567.25 * 2",
+    "answer": "2469134.5"
+  },
+  {
+    "expression": "-1000000",
+    "answer": "-1000000"
+  },
+  {
+    "expression": "999",
+    "answer": "999"
+  },
+  {
+    "expression": "10 ** 30",
+    "answer": "1e+30"
+  },
+  {
+    "expression": "1234567",
+    "answer": "1234567"
+  },
+  {
+    "expression": "min(1,000, 2,500)",
+    "answer": null
+  },
+  {
+    "expression": "000 + 1",
+    "answer": null
+  },
+  {
+    "expression": "max(00, 5)",
+    "answer": null
+  },
+  {
+    "expression": "sqrt(9)!",
+    "answer": "6"
+  },
+  {
+    "expression": "abs(-3)!",
+    "answer": "6"
+  },
+  {
+    "expression": "round(3.2)! + 1",
+    "answer": "7"
+  },
+  {
+    "expression": "2 * max(1, 3)!",
+    "answer": "12"
+  },
+  {
+    "expression": "1,000 + 5",
+    "answer": null
+  },
+  {
+    "expression": "2 +",
+    "answer": null
+  },
+  {
+    "expression": "123456789012345678.5 - 123456789012345678",
+    "answer": "0.5"
+  },
+  {
+    "expression": "1.00000000000000000001 - 1",
+    "answer": "1e-20"
+  },
+  {
+    "expression": "0.1234567890123456789 * 10**19",
+    "answer": "1234567890123456789"
+  },
+  {
+    "expression": "1e-400 * 10**400",
+    "answer": "1"
+  },
+  {
+    "expression": "1e-400",
+    "answer": "1e-400"
+  },
+  {
+    "expression": "1_000.5 * 2",
+    "answer": "2001"
+  },
+  {
+    "expression": "1.e2 + .5",
+    "answer": "100.5"
+  },
+  {
+    "expression": "1e999999999",
+    "answer": null
+  },
+  {
+    "expression": "1e-999999999",
+    "answer": null
+  },
+  {
+    "expression": "5e-20000",
+    "answer": null
+  },
+  {
+    "expression": "sin(pi)",
+    "answer": "0"
+  },
+  {
+    "expression": "cos(radians(90))",
+    "answer": "0"
+  },
+  {
+    "expression": "sin(radians(180))",
+    "answer": "0"
+  },
+  {
+    "expression": "sin(radians(90))",
+    "answer": "1"
+  },
+  {
+    "expression": "tan(pi / 4)",
+    "answer": "1"
+  },
+  {
+    "expression": "tan(pi)",
+    "answer": "0"
+  },
+  {
+    "expression": "sin(radians(30))",
+    "answer": "0.5"
+  },
+  {
+    "expression": "sin(pi) * 10 ** 10",
+    "answer": "0"
+  },
+  {
+    "expression": "sin(1e-16)",
+    "answer": "1e-16"
+  },
+  {
+    "expression": "sin(1e15)",
+    "answer": "0.8582727932"
+  },
+  {
+    "expression": "tan(radians(90))",
+    "answer": null
+  },
+  {
+    "expression": "tan(pi / 2)",
+    "answer": null
+  },
+  {
+    "expression": "tan(radians(270))",
+    "answer": null
+  },
+  {
+    "expression": "17 mod sqrt(4)",
+    "answer": "1"
+  },
+  {
+    "expression": "17 mod e",
+    "answer": "0.6903090292"
+  },
+  {
+    "expression": "17 % pi",
+    "answer": "1.292036732"
+  },
+  {
+    "expression": "17 %pi",
+    "answer": "1.292036732"
+  },
+  {
+    "expression": "17%sqrt(4)",
+    "answer": "1"
+  },
+  {
+    "expression": ".5% * 80",
+    "answer": "0.4"
+  },
+  {
+    "expression": "7 %-3",
+    "answer": "-2"
+  },
+  {
+    "expression": "7% -3",
+    "answer": "-2.93"
+  },
+  {
+    "expression": "7%-3",
+    "answer": null
+  },
+  {
+    "expression": "20%-5",
+    "answer": null
+  },
+  {
+    "expression": "7%-(1 + 1)",
+    "answer": null
+  },
+  {
+    "expression": "7%-pi",
+    "answer": null
+  },
+  {
+    "expression": "10 mod 4%-3",
+    "answer": null
+  },
+  {
+    "expression": "0.25 * 8",
+    "answer": "2"
+  },
+  {
+    "expression": "1.50 + 2",
+    "answer": "3.5"
+  },
+  {
+    "expression": "1000 / 8",
+    "answer": "125"
+  },
+  {
+    "expression": "250 + 3600",
+    "answer": "3850"
+  },
+  {
+    "expression": "365 * 24",
+    "answer": "8760"
+  },
+  {
+    "expression": "1024 + 1",
+    "answer": "1025"
+  },
+  {
+    "expression": "12345 + 1",
+    "answer": "12346"
+  },
+  {
+    "expression": "0.125 * 2",
+    "answer": "0.25"
+  },
+  {
+    "expression": "2 ** 100",
+    "answer": "1.2676506e+30"
+  },
+  {
+    "expression": "1 / 10 ** 12",
+    "answer": "1e-12"
+  },
+  {
+    "expression": "log(5, 1 + 1/10**30)",
+    "answer": "1.609437912e+30"
+  },
+  {
+    "expression": "5!!",
+    "answer": null
+  },
+  {
+    "expression": "log(5, 1 + 1/10**400)",
+    "answer": null
+  },
+  {
+    "expression": "7 mod 3",
+    "answer": "1"
+  },
+  {
+    "expression": "1 / sin(pi)",
+    "answer": null
+  },
+  {
+    "expression": "0xFF + 1",
+    "answer": "256"
+  },
+  {
+    "expression": "1_234 * 2",
+    "answer": "2468"
+  },
+  {
+    "expression": "0b101 + 0o17",
+    "answer": "20"
+  },
+  {
+    "expression": ".5 + .25",
+    "answer": "0.75"
+  },
+  {
+    "expression": "5 - -3",
+    "answer": "8"
+  },
+  {
+    "expression": "2**-2",
+    "answer": "0.25"
+  },
+  {
+    "expression": "((((1))))",
+    "answer": "1"
+  },
+  {
+    "expression": "tan(pi/4)",
+    "answer": "1"
+  },
+  {
+    "expression": "degrees(pi)",
+    "answer": "180"
+  },
+  {
+    "expression": "radians(180)",
+    "answer": "3.141592654"
+  },
+  {
+    "expression": "max(1)",
+    "answer": "1"
+  },
+  {
+    "expression": "1e-5*1e5",
+    "answer": "1"
+  },
+  {
+    "expression": "100!/98!",
+    "answer": "9900"
+  },
+  {
+    "expression": "12%*50%",
+    "answer": "0.06"
+  },
+  {
+    "expression": "sqrt(1/4)",
+    "answer": "0.5"
+  },
+  {
+    "expression": "log(0.001)",
+    "answer": "-3"
+  },
+  {
+    "expression": "exp(0)",
+    "answer": "1"
+  },
+  {
+    "expression": "asin(1)",
+    "answer": null
+  },
+  {
+    "expression": "1 000 + 1",
+    "answer": null
+  },
+  {
+    "expression": "3(4)",
+    "answer": null
+  },
+  {
+    "expression": "2pi",
+    "answer": null
+  },
+  {
+    "expression": "\u00bd",
+    "answer": null
+  },
+  {
+    "expression": "5 +% 3",
+    "answer": null
+  },
+  {
+    "expression": "365",
+    "answer": "365"
+  },
+  {
+    "expression": "12345",
+    "answer": "12345"
+  },
+  {
+    "expression": "1_234",
+    "answer": "1234"
+  },
+  {
+    "expression": "12_345_678",
+    "answer": "12345678"
+  },
+  {
+    "expression": "0xFF",
+    "answer": "255"
+  },
+  {
+    "expression": "0XfF",
+    "answer": "255"
+  },
+  {
+    "expression": "0xAB_CD",
+    "answer": "43981"
+  },
+  {
+    "expression": "0x_ff",
+    "answer": "255"
+  },
+  {
+    "expression": "0b1111_1111",
+    "answer": "255"
+  },
+  {
+    "expression": "0B1_0101_0101",
+    "answer": "341"
+  },
+  {
+    "expression": "0o3_77",
+    "answer": "255"
+  },
+  {
+    "expression": "0O377",
+    "answer": "255"
+  },
+  {
+    "expression": "125.e1",
+    "answer": "1250"
+  },
+  {
+    "expression": "125.",
+    "answer": "125"
+  },
+  {
+    "expression": "1_25.0_5",
+    "answer": "125.05"
+  },
+  {
+    "expression": "3.14159",
+    "answer": "3.14159"
+  },
+  {
+    "expression": ".125",
+    "answer": "0.125"
+  },
+  {
+    "expression": "0.125",
+    "answer": "0.125"
+  },
+  {
+    "expression": "0_0.125",
+    "answer": "0.125"
+  },
+  {
+    "expression": "1.234E5",
+    "answer": "123400"
+  },
+  {
+    "expression": "1.2345e4",
+    "answer": "12345"
+  },
+  {
+    "expression": "1.25e1_0",
+    "answer": "12500000000"
+  },
+  {
+    "expression": ".125e1_0",
+    "answer": "1250000000"
+  },
+  {
+    "expression": "12345e-2",
+    "answer": "123.45"
+  },
+  {
+    "expression": "1_0.2_5e1_0",
+    "answer": "102500000000"
+  }
+]

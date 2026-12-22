@@ -8,8 +8,6 @@ from jarvis.agent.base import AgentBase
 from jarvis.agent.claims import newest_fit, whole_sentences
 from jarvis.agent.constants import (
     CLAIM_TRIES,
-    HAND_OFF,
-    MAX_AUDIT_TEXT,
     MAX_LOOKED,
     PICTURES_OFF,
     PRIME_S,
@@ -20,6 +18,7 @@ from jarvis.agent.constants import (
 )
 from jarvis.agent.content import message_text
 from jarvis.agent.digest import is_summary, rendered, result_limit, summary_tokens
+from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.memory import SHED_TO, Conversation, Turn, fold_view, view_of
 from jarvis.model import ModelCancelledError, Thinking
 from jarvis.operations import REMEMBERED, Result
@@ -640,14 +639,6 @@ class AgentMemory(AgentBase):
         self._call.add(kept)
         self._call.drop_to_fit()
         return kept
-
-    def _leave_hand_off(self, kept: Turn, turn: TurnState) -> None:
-        """Drop the voice's turn that handed words to the chat, which keeps them as said aloud."""
-        if self._shared is None or f"{HAND_OFF} -> ok" not in turn.actions:
-            return
-        if any(t is kept for t in self._memory.turns):
-            self._memory.turns = [t for t in self._memory.turns if t is not kept]
-            self._save_memory()
 
 
 def summary_chunks(turns: list[str], limit: int) -> list[str]:

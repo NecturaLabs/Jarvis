@@ -40,6 +40,7 @@ pub fn abilities(channel: &str) -> Abilities {
     let all = Abilities {
         channel: channel.into(),
         os: std::env::consts::OS.into(),
+        lints: true,
         outside: "web".into(),
         ..Abilities::default()
     };
@@ -580,6 +581,7 @@ pub mod tests {
             outside,
             reviewed: false,
             automatic: false,
+            early: false,
         };
         let go = AtomicBool::new(false);
         for (why, end) in ENDS {
@@ -645,6 +647,7 @@ pub mod tests {
                 outside: &[],
                 reviewed: false,
                 automatic: false,
+                early: false,
             };
             let mut asked = 0;
             rt.host.execute(call, &go, &mut |_| {

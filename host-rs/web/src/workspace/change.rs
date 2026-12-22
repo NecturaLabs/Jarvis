@@ -290,7 +290,7 @@ pub fn delete(
 
 /// How deep a folder this program deletes may go. Each level takes a descriptor and some of the
 /// stack, and a worker can make any number of them.
-const DEEPEST: usize = 500;
+const DEEPEST: usize = 128;
 
 /// Whether a folder goes deeper than that. It is the Python server's to delete then, whole.
 fn is_too_deep(above: &Inside, name: &[u8], left: usize) -> Done<bool> {
@@ -298,9 +298,15 @@ fn is_too_deep(above: &Inside, name: &[u8], left: usize) -> Done<bool> {
         return Ok(true);
     };
     let folder = above.step(name)?;
+    let mut below = Vec::new(); // gathered first: reading the names takes a second descriptor
     for name in folder.names()? {
         let name = name?;
-        if kind(&folder.info(&name)?) == FileType::Directory && is_too_deep(&folder, &name, left)? {
+        if kind(&folder.info(&name)?) == FileType::Directory {
+            below.push(name);
+        }
+    }
+    for name in below {
+        if is_too_deep(&folder, &name, left)? {
             return Ok(true);
         }
     }
@@ -321,4 +327,23 @@ fn remove_all(above: &Inside, name: &[u8], left: usize) -> Done<()> {
     }
     above.remove_with(name, AtFlags::REMOVEDIR)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_goes_very_deep_is_left_whole() {
+        let name = format!("jarvis-web-{}", crate::store::token().unwrap());
+        let folder = std::env::temp_dir().join(name);
+        for (depth, ended) in [(DEEPEST, None), (DEEPEST + 1, Some(Wrong::Unsure))] {
+            std::fs::create_dir_all(folder.join("deep").join("d/".repeat(depth - 1))).unwrap();
+            let root = Inside::root(&folder).unwrap();
+            let done = delete(&root, "deep", true, None);
+            assert_eq!(done.err(), ended);
+            assert_eq!(folder.join("deep").exists(), depth > DEEPEST);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

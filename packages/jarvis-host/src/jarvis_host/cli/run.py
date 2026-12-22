@@ -37,13 +37,14 @@ from jarvis_host.cli.units import (
     systemctl,
 )
 from jarvis_host.logsetup import log_start, setup_logging
-from jarvis_host.media import download
+from jarvis_host.media import rustmedia
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.persona import PersonaStore
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.schedule import JobStore
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis_host.settingscheck import compare_in_background
 from jarvis_host.sing.handover import SongQueue, sweep
 
 if TYPE_CHECKING:
@@ -735,6 +736,7 @@ def cmd_run(_args: argparse.Namespace) -> int:
     began = time.perf_counter()
     stratalog.move_when_full()
     log_start()
+    compare_in_background()
     try:
         return _run_voice_service()
     finally:
@@ -873,7 +875,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
     jobs = JobStore(paths.schedule_file())
     notices = _Notices()
-    download.SHARED.speak_with(notices.put)  # a download's end is said like the service's notices
+    # A download's end is said like the service's notices.
+    rustmedia.downloads(cfg.tools).speak_with(notices.put)
     sweep()  # song files a chat left behind when it died mid-handover
     # songs a chat window hands over (`control`'s `play_song`)
     songs = SongQueue(audit=jarvis.audit)

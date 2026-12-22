@@ -1,7 +1,8 @@
-"""How this process starts the Rust programs of `host-rs/` (ADR 0070, 0072, 0073, 0075).
+"""How this process starts the Rust programs of `host-rs/` (ADR 0070, 0072, 0073, 0075-0077).
 
 A program gets nothing of this process but one end of a private pair of sockets, as its standard
-input. When either end closes, the other reads its end, so neither outlives the other.
+input (for the engine its standard output, too), and the way to the user's systemd if it starts
+programs itself. When either end closes, the other reads its end, so neither outlives the other.
 
 A program carries a digest of the sources it was built from. One that lies in a checkout is used
 only while that checkout has the same sources, so that no older guard answers after an update.
@@ -11,11 +12,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import socket
 import subprocess
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Final
 
 from jarvis.logline import LEVELS
@@ -25,6 +28,39 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 type Process = subprocess.Popen[bytes]  # a program that was started
+
+
+@dataclass(frozen=True, slots=True)
+class Programs:
+    """What `contracts/programs.json` of one checkout says. `program/src/build.rs` reads it too."""
+
+    names: tuple[str, ...]
+    sources: tuple[str, ...]  # what every program is built from, seen from the checkout
+    left_out: frozenset[str]  # names below a source that no program is built from
+
+
+def programs(checkout: Path) -> Programs:
+    """Return which programs `checkout` builds and from what.
+
+    Raises:
+        OSError: the list is not there or cannot be read.
+    """
+    path = checkout / LIST
+    try:
+        said = json.loads(path.read_bytes())
+        names, sources, left_out = (
+            tuple(map(str, said[key])) for key in ("programs", "sources", "left_out")
+        )
+    except (ValueError, KeyError, TypeError) as exc:
+        msg = f"{path} does not say what the Rust programs are built from"
+        raise OSError(msg) from exc
+    # They become paths, and an update reads this list before it is the checkout's.
+    if any(name in {"", ".."} or PurePath(name).name != name for name in names) or any(
+        PurePath(source).is_absolute() or ".." in PurePath(source).parts for source in sources
+    ):
+        msg = f"{path} names a file outside the checkout"
+        raise OSError(msg)
+    return Programs(names, sources, frozenset(left_out))
 
 
 def checkout_above(module: Path) -> Path:
@@ -39,31 +75,13 @@ def checkout_above(module: Path) -> Path:
 
 CHECKOUT = checkout_above(Path(__file__))
 BUILT = CHECKOUT / "host-rs" / "target" / "release"
-NAMES: Final = ("jarvis-engine", "jarvis-tools", "jarvis-web")  # what `host-rs/` builds
-# What they are built from, seen from the checkout, and the names below that are left out. They are
-# `HOST` and `LEFT_OUT` in host-rs/program/src/build.rs.
-SOURCES: Final = (
-    "host-rs/Cargo.lock",
-    "host-rs/Cargo.toml",
-    "host-rs/engine",
-    "host-rs/program",
-    "host-rs/tools",
-    "host-rs/tools-spotify",
-    "host-rs/tools-web",
-    "host-rs/web",
-    "cli-rs/Cargo.toml",
-    "cli-rs/contracts",
-    "cli-rs/engine",
-    "cli-rs/local",
-    "cli-rs/log",
-    "cli-rs/process",
-    "cli-rs/secrets",
-    "contracts",
-)
+LIST: Final = "contracts/programs.json"  # what `host-rs/` builds, and from what
 MOST_LINKS: Final = 40  # on one path, as in Linux itself
-_LEFT_OUT: Final = frozenset({"README.md", "cases", "dist", "examples", "target", "tests"})
+SESSION: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")  # how to reach the user's systemd
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
+# Where the user's folders are: all of the environment that a program with a question gets.
+FOLDERS: Final = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
 
 
 def problem(path: Path, name: str, protocol: int) -> str:
@@ -90,9 +108,22 @@ def nameless(why: str, path: Path) -> str:
 
 
 def outdated(checkout: Path) -> list[str]:
-    """Return which programs of `checkout` are not built, or not from the sources it has."""
+    """Return which programs of `checkout` are not there, or not built from the sources it has.
+
+    A checkout from before the list of programs has none. Sources that cannot be read raise
+    `OSError`.
+    """
+    if not (checkout / LIST).is_file():
+        return []
     built = checkout / "host-rs" / "target" / "release"
-    return [name for name in NAMES if not _is_current(_version(built / name), checkout)]
+    now = digest(checkout)
+    return [name for name in programs(checkout).names if built_from(built / name) != now]
+
+
+def built_from(path: Path) -> str:
+    """Return the digest of the sources the program at `path` says it was built from, or ""."""
+    said = _version(path)
+    return said[5] if said[:1] == [path.name] and said[4:5] == ["sources"] and said[5:] else ""
 
 
 def checkouts_of(path: Path) -> list[Path]:
@@ -121,14 +152,15 @@ def _ways(path: Path) -> Iterator[Path]:
         way = Path(os.path.normpath(link.parent / link.readlink() / way.relative_to(link)))
 
 
-def digest(checkout: Path, roots: tuple[str, ...] = SOURCES) -> str:
-    """Return the digest of the files under `roots`, as the build of a program does.
+def digest(checkout: Path) -> str:
+    """Return the digest of the sources of the programs of `checkout`, as their build does.
 
     A file that cannot be read raises `OSError`.
     """
+    made = programs(checkout)
     found: dict[bytes, Path] = {}
-    for root in roots:
-        _find(checkout / root, root, found)
+    for source in made.sources:
+        _find(checkout / source, source, made.left_out, found)
     whole = hashlib.sha256()
     for name, path in sorted(found.items()):
         content = path.read_bytes()
@@ -137,13 +169,13 @@ def digest(checkout: Path, roots: tuple[str, ...] = SOURCES) -> str:
     return whole.hexdigest()
 
 
-def _find(path: Path, name: str, found: dict[bytes, Path]) -> None:
+def _find(path: Path, name: str, left_out: frozenset[str], found: dict[bytes, Path]) -> None:
     if not path.is_dir():
         found[os.fsencode(name)] = path
         return
     for inner in path.iterdir():
-        if not inner.name.startswith(".") and inner.name not in _LEFT_OUT:
-            _find(inner, f"{name}/{inner.name}", found)
+        if not inner.name.startswith(".") and inner.name not in left_out:
+            _find(inner, f"{name}/{inner.name}", left_out, found)
 
 
 def _version(path: Path) -> list[str]:
@@ -161,6 +193,31 @@ def _version(path: Path) -> list[str]:
         return []
 
 
+def answer(path: Path, args: tuple[str, ...], asked: str, within: float) -> str:
+    """Return what the program at `path` prints when it is given `asked`.
+
+    It is told where the user's folders are and nothing else.
+
+    Raises:
+        OSError: it cannot be started, fails or takes longer than `within` seconds.
+    """
+    try:
+        return subprocess.run(
+            [str(path), *args],
+            input=asked,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=within,
+            check=True,
+            env={name: os.environ[name] for name in FOLDERS if name in os.environ},
+            cwd="/",
+        ).stdout
+    except subprocess.SubprocessError as exc:
+        msg = f"{path.name} failed"
+        raise OSError(msg) from exc
+
+
 def _is_current(said: list[str], checkout: Path) -> bool:
     try:
         return said[4:6] == ["sources", digest(checkout)]
@@ -168,19 +225,24 @@ def _is_current(said: list[str], checkout: Path) -> bool:
         return False
 
 
-def start(path: Path, theirs: socket.socket) -> Process:
+def start(
+    path: Path, theirs: socket.socket, *, session: bool = False, answers: bool = False
+) -> Process:
     """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
 
-    A file that cannot be started raises `OSError`.
+    With `session` it can start scopes with the user's systemd (`SESSION`). With `answers` it writes
+    to its standard output, which is then the same socket. A file that cannot be started raises
+    `OSError`.
     """
+    env = {name: os.environ[name] for name in SESSION if session and name in os.environ}
     said = ChildLog(path.name, trusted=True)
     try:
         process = subprocess.Popen(
             [str(path)],
             stdin=theirs.fileno(),
-            stdout=subprocess.DEVNULL,
+            stdout=theirs.fileno() if answers else subprocess.DEVNULL,
             stderr=said.fileno(),
-            env={},
+            env=env,
             cwd="/",
         )
     except BaseException:

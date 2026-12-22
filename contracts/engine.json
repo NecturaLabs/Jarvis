@@ -54,7 +54,18 @@
                 "query"
               ],
               "verbatim": [],
-              "origin": "web"
+              "origin": "web",
+              "concurrent": true,
+              "narrated": true,
+              "partial": false,
+              "alone": null, "cut": null,
+              "by_effect": false, "checked": false, "clamped": [],
+              "later": {
+                "argument": "query",
+                "when": {
+                  "action": "do"
+                }
+              }
             }
           }
         ],
@@ -63,6 +74,7 @@
         "window": 32768
       },
       "optional": {
+        "prime": true,
         "log_request": "0f3c5a7e9b1d2f4a",
         "compact": "the harbour",
         "pictures": [
@@ -74,7 +86,8 @@
         "limits": {},
         "chat": {
           "data": {},
-          "meta": {}
+          "meta": {},
+          "idle_ms": 1000
         },
         "instructions": {
           "system": "You are Jarvis.",
@@ -89,6 +102,7 @@
             "Uses tabs"
           ]
         },
+        "shut": {"names": ["*.key"], "paths": ["/work/private"]},
         "timezone": "Europe/Paris",
         "resume": {
           "checkpoint": {},
@@ -101,7 +115,17 @@
             "It is five."
           ]
         },
-        "checks": true
+        "checks": true,
+        "ran": {
+          "name": "image_search",
+          "args": {
+            "query": "heron"
+          },
+          "result": {
+            "ok": true,
+            "text": "A heron"
+          }
+        }
       }
     },
     "model_delta": {
@@ -173,6 +197,17 @@
         "folder": "shop"
       }
     },
+    "cut_args": {
+      "required": {
+        "request": "r1",
+        "id": "q1"
+      },
+      "optional": {
+        "args": {
+          "query": "heron"
+        }
+      }
+    },
     "saved": {
       "required": {
         "request": "r1",
@@ -194,7 +229,9 @@
         "request": "r1",
         "id": "q1"
       },
-      "optional": {}
+      "optional": {
+        "stopped_at": "It is five."
+      }
     },
     "steer": {
       "required": {
@@ -203,7 +240,12 @@
         "text": "In blue"
       },
       "optional": {
-        "heard": "It is five."
+        "heard": "It is five.",
+        "origin": "pc_audio",
+        "note": "(Heard in a call.)",
+        "granted": true,
+        "typed": "Blue",
+        "outside": true
       }
     },
     "stop": {
@@ -260,6 +302,15 @@
         "id": "q1",
         "name": "write_file",
         "args": {}
+      },
+      "optional": {}
+    },
+    "cut_call": {
+      "required": {
+        "request": "r1",
+        "id": "q1",
+        "name": "image_search",
+        "arguments": "{\"query\": \"her"
       },
       "optional": {}
     },
@@ -343,6 +394,13 @@
       "optional": {
         "reply": "Hello",
         "compacted": true,
+        "primed": true,
+        "forgotten": {
+          "all": false,
+          "turns": [
+            0
+          ]
+        },
         "code": "limit",
         "error": "The daily limit is used up",
         "turn": {},

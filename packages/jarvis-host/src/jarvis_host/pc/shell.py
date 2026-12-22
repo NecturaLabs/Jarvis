@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Protocol
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -158,8 +158,7 @@ def run_in_scope(
         if not reader.is_alive() and process.stdout is not None:
             process.stdout.close()
     if stopped:
-        msg = "the command was stopped with the request; everything it started was ended"
-        raise OperationStoppedError(msg)
+        raise OperationStoppedError(contract.MEDIA["said"]["watch"]["stopped"])
     return Ran(status, bytes(kept).decode(errors="replace"), ended)
 
 

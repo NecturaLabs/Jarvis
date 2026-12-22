@@ -8,6 +8,7 @@ import socket
 import sqlite3
 import ssl
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from typing import TYPE_CHECKING, TypedDict, Unpack
@@ -440,6 +441,26 @@ def test_the_streams_of_a_connection_hold_few_large_bodies(
             client.sendall(connection.data_to_send())
             assert wait_until(lambda: len(handed_on) == 1), handed_on  # two fit
         running.shutdown()
+
+
+def test_an_accounts_page_and_computers_walk_one_folder_at_a_time(tmp_path: Path) -> None:
+    with serving(tmp_path / "state", rust=True) as side:
+        lend(side, tmp_path / "files")
+        sign_in(side, "tester")
+        for above in range(200):  # empty folders: long to walk, and nothing to send
+            folder = files_of(side) / "wide" / str(above)
+            folder.mkdir(parents=True)
+            for name in range(400):
+                (folder / str(name)).mkdir()
+        query = "download?path=wide&format=zip&check=1"
+        steps = [ask(WORKSPACE + query), get(f"/api/{query}", "tester")] * 16
+        assert all(" 200 " in words(side, step) for step in steps[:2])
+        with ThreadPoolExecutor(len(steps)) as several:
+            asked = [several.submit(side.send, step(side)) for step in steps]
+        said = {reply.result().partition(b"\r\n")[0] for reply in asked}
+        # Each waits for the others of its account for a while, and is then told to try again.
+        assert said == {b"HTTP/1.1 200 OK", b"HTTP/1.1 429 Too Many Requests"}
+        assert not side.handed_on
 
 
 def test_nothing_changes_while_a_request_of_the_account_runs(sides: tuple[Side, Side]) -> None:

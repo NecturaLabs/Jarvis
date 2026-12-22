@@ -416,7 +416,7 @@ def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) 
     earlier = {f for f in unproven_engines() - keep if f in present and f not in ran}
     unproven = keep | earlier
     _remember(frozenset(unproven))
-    cautious = {str(e.get("family")) for e in engines if e.get("folder") in unproven}
+    cautious = {_text(e.get("family")) for e in engines if e.get("folder") in unproven}
     root = services.strata_components(cfg)
     for engine in engines:
         folder = _text(engine.get("folder"))
@@ -424,10 +424,15 @@ def remove_old(cfg: Config, launch: Launch, keep: frozenset[str] = frozenset()) 
             continue
         if engine.get("active") or engine.get("running") or engine.get("pinned"):
             continue
-        if str(engine.get("family")) in cautious or _needed(cfg, root / "engine" / folder):
+        family = _text(engine.get("family"))
+        # An engine made for one kind of model is in a folder of that kind.
+        at = Path(_text(engine.get("path")) or root / "engine" / folder)
+        if family in cautious or _needed(cfg, at):
             continue
+        # Two families may have a folder of this name, and Strata takes the name of only some.
+        named = () if ":" in family else ("--family", family)
         code, out, err = _strata(
-            cfg, launch, "components", "remove", folder, "--json", timeout=REMOVE_S
+            cfg, launch, "components", "remove", folder, *named, "--json", timeout=REMOVE_S
         )
         try:
             _answer(code, out, err, f"components remove {folder}")

@@ -1,5 +1,5 @@
 [workspace]
-members = ["engine", "program", "tools", "tools-spotify", "tools-web", "web"]
+members = ["ctl", "engine", "program", "settings", "system", "tools", "tools-media", "tools-spotify", "tools-web", "web"]
 resolver = "3"
 
 [workspace.lints.rust]

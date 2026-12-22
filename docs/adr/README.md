@@ -27,14 +27,14 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0016](0016-headless-browser.md) | Give Jarvis a headless browser, fenced by a local proxy and a yes for every click and typing | accepted, amended by 0033; amended by 0041; amended by 0053; amended 2026-12-08 and 2026-12-09: `web_read` reads a page with no text or a 403 in the browser, amended 2026-12-14 for Web preview verification |
 | [0017](0017-coding-mode.md) | A coding mode with its own model on the one model server, switched by the owner or by the model with a typed tool | accepted; amended by 0051 (the web chat switches per chat) and 0052 (long runs) |
 | [0018](0018-sing-a-song-the-model-writes.md) | Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one | accepted; amended 2026-12-03: the chat sings through the voice service; amended 2026-12-08: SoulX-Singer is the singer |
-| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded; amended 2026-12-22: updates follow `dev` |
+| [0019](0019-install-and-update.md) | Install and update Jarvis from a release branch | accepted; amended 2026-12-03: uninstall removes what install and setup recorded; amended 2026-12-22: updates follow `dev`; amended by 0077 |
 | [0020](0020-model-on-another-machine.md) | Optionally serve Strata on another machine owned by the user, with the Jarvis client on the PC it controls | accepted; amended by 0061 |
 | [0021](0021-screen-watch.md) | Watch a window or the screen and say when something shows up, with one check by the same model that runs no call | accepted |
 | [0022](0022-tool-router.md) | Let the model route itself through tool groups, off by default until measured | accepted; follow-up (2026-12-01): any future routing keeps every schema in the prompt and restricts the choice at decode time |
 | [0023](0023-acp-front-end.md) | Serve Jarvis to coding apps over the Agent Client Protocol; consent stays Jarvis's own | accepted; amended by 0041 |
 | [0024](0024-owner-skills.md) | Read the owner's own skills from Jarvis's config folder | accepted |
 | [0025](0025-workspace-folder.md) | Give Jarvis a workspace folder it can always write in, where a new file needs no yes | accepted; amended by 0041 |
-| [0026](0026-ask-the-owner-never-consent.md) | Let the model put a choice to the owner in the chat, with a timer; an answer is never consent | accepted; amended by 0041; amended 2026-12-03: a marked question's answer carries the mark |
+| [0026](0026-ask-the-owner-never-consent.md) | Let the model put a choice to the owner in the chat, with a timer; an answer is never consent | accepted; amended by 0041; amended 2026-12-03: a marked question's answer carries the mark; amended 2026-12-22: `ask_owner` is gone |
 | [0027](0027-skill-plugins.md) | Use only the skills of plugins from Claude Code-format marketplaces, kept at their newest commit | accepted |
 | [0028](0028-voice-and-chat-as-two-channels.md) | Voice and chat as two cooperating channels: a spoken request is its own, and a typed tool hands the owner's words to the open chat | superseded by 0062 |
 | [0029](0029-refuse-a-load-that-does-not-fit.md) | Refuse to start or load the model when the memory available would be left below a margin | accepted |
@@ -78,9 +78,12 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0067](0067-the-workspace-is-the-limit.md) | The workspace is the limit in Jarvis Web (amends 0042 and 0066) | accepted |
 | [0068](0068-one-contract-folder.md) | Write what Rust, Python and the web page share once, in `contracts/` | accepted |
 | [0069](0069-one-speech-process.md) | Load the speech models once, in a process that voice and web share | accepted |
-| [0070](0070-the-web-server-moves-to-rust.md) | Move the web server to Rust one group of addresses at a time, behind a program that holds the address (amends 0048) | accepted |
+| [0070](0070-the-web-server-moves-to-rust.md) | Move the web server to Rust one group of addresses at a time, behind a program that holds the address (amends 0048) | accepted; amended by 0077 |
 | [0071](0071-the-engine-is-a-process.md) | The engine runs as a process that asks for everything it cannot do itself | proposed |
 | [0072](0072-the-web-tools-move-to-rust.md) | Move the web tools to Rust as a library, behind a program that Python asks | accepted |
 | [0073](0073-jarvis-web-on-the-rust-engine.md) | Answer Jarvis Web with the Rust engine, one account at a time (amends 0048) | proposed |
 | [0074](0074-one-log-format-for-every-program.md) | One log format for every program, without anybody's words | accepted |
 | [0075](0075-spotify-moves-to-rust.md) | Run each Spotify operation whole in Rust, on the login Python also uses | accepted |
+| [0076](0076-videos-move-to-rust.md) | Download and watch videos in Rust, with the sandbox and its proxy | accepted |
+| [0077](0077-builds-of-the-rust-programs.md) | Bring built Rust programs with an update, found by their sources and checked (amends 0070 and 0019) | accepted |
+| [0081](0081-one-definition-of-the-settings.md) | Write what each setting may be once, and read it in Rust | proposed |

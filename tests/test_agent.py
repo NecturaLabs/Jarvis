@@ -4283,7 +4283,7 @@ def test_pc_audio_just_before_a_request_asks_nothing(
 def test_an_operation_is_told_pc_audio_played_just_before_the_owners_request(
     overlap: bool | None,
 ) -> None:
-    # What passes the owner's words on (`chat_hand_off`) refuses such a request (#86).
+    # What passes the owner's words on to someone else refuses such a request (#86).
     seen: list[bool] = []
     counter = Counter()
 
@@ -5950,20 +5950,18 @@ def test_the_mark_of_a_stopped_request_copied_into_a_reply_is_never_said() -> No
 
 
 def test_a_call_to_an_operation_that_is_not_offered_now_is_not_run() -> None:
-    # AG-8: chat_hand_off is hidden while no chat is open; naming it must not run it.
+    # AG-8: an operation hidden for now must not run when the model names it.
     ran: list[str] = []
 
     def run(_args: dict[str, Any]) -> Result:
         ran.append("x")
         return Result("did it")
 
-    op = Operation(
-        "chat_hand_off", "x", {"type": "object", "properties": {}}, run, offered=lambda: False
-    )
-    model = ScriptedModel([_call("chat_hand_off"), _say("Done.")])
+    op = Operation("pass_on", "x", {"type": "object", "properties": {}}, run, offered=lambda: False)
+    model = ScriptedModel([_call("pass_on"), _say("Done.")])
     agent, audit = _agent(model, [op])
 
-    agent.handle("hand off", NO_HOOKS)
+    agent.handle("pass it on", NO_HOOKS)
 
     assert ran == []
     assert any(e["event"] == "tool_not_offered" for e in audit.events)
@@ -5972,30 +5970,28 @@ def test_a_call_to_an_operation_that_is_not_offered_now_is_not_run() -> None:
 
 
 def test_a_call_that_ran_is_an_action_even_if_it_stops_being_offered_while_it_runs() -> None:
-    # The chat window closing during a hand-off must not file the hand-off that ran as refused.
-    open_chat = [True]
+    # What a call needs going away while it runs must not file the call that ran as refused.
+    there = [True]
 
     def run(_args: dict[str, Any]) -> Result:
-        open_chat[0] = False
-        return Result("handed")
+        there[0] = False
+        return Result("passed on")
 
     op = Operation(
-        "chat_hand_off",
+        "pass_on",
         "x",
         {"type": "object", "properties": {}},
         run,
-        offered=lambda: open_chat[0],
+        offered=lambda: there[0],
     )
-    model = ScriptedModel(
-        [_call("chat_hand_off"), _say("Handed."), _call("no_action"), _say("Ok.")]
-    )
+    model = ScriptedModel([_call("pass_on"), _say("Passed on."), _call("no_action"), _say("Ok.")])
     agent, audit = _agent(model, [op])
 
-    agent.handle("hand off", NO_HOOKS)
+    agent.handle("pass it on", NO_HOOKS)
     agent.handle("thanks", NO_HOOKS)
 
     assert not any(e["event"] == "tool_not_offered" for e in audit.events)
-    assert model.seen[2][2]["content"].startswith("[actions taken: chat_hand_off -> ok]")
+    assert model.seen[2][2]["content"].startswith("[actions taken: pass_on -> ok]")
 
 
 # --- an outcome that is not known, and one that ran but did not finish (AG-3, AG-2, AG-7) ------

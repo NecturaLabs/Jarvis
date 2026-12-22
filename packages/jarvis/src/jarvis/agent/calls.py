@@ -14,7 +14,6 @@ from jarvis.agent.claims import asked_args, call_outcome
 from jarvis.agent.constants import (
     CANT_SEE,
     LOOKED_ENOUGH,
-    MAX_AUDIT_TEXT,
     MAX_LOOK_UPS_KEPT,
     MAX_SIDE_BY_SIDE,
     MAX_SOUND_PARTS,
@@ -22,7 +21,6 @@ from jarvis.agent.constants import (
     NO_SOUND,
     NOT_RUN_STEERED,
     PART_SECONDS,
-    PATH_ARG,
     PRINTS_PATHS,
     READ_FILE,
     SEEN_NEXT,
@@ -35,7 +33,9 @@ from jarvis.agent.endings import tally
 from jarvis.agent.gate import AgentGate
 from jarvis.agent.limits import call_name, tell_owner
 from jarvis.agent.narration import asks_thorough
-from jarvis.agent.turn import REPEATED, ApprovedCall, TurnState
+from jarvis.agent.turn import REPEATED, TurnState
+from jarvis.callgate import PATH_ARG, ApprovedCall
+from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.grounding import printed_paths, read_path
 from jarvis.jsonutil import obj
 from jarvis.memory import PRIVATE_ORIGINS
@@ -60,7 +60,7 @@ if TYPE_CHECKING:
 
 _UNKNOWN = "unknown operation"
 _NOT_LOOK_UPS = frozenset(
-    {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE, "ask_owner"}
+    {NO_ACTION, THINK_HARDER, SWITCH_MODEL, USE_TOOLS, "stay_quiet", TODO_WRITE}
 )
 _WAYS_TO_GO_ON = frozenset({THINK_HARDER, SWITCH_MODEL, USE_TOOLS})
 _WEB_LOOKUPS = frozenset({"web_search", "web_read", "reddit_search", "reddit_read"})
@@ -544,7 +544,7 @@ class AgentCalls(AgentGate):
             if isinstance(item, Result)
             else self._finished(
                 item,
-                self._attempt(caught[n].get, item.op, item.args, item.digest),
+                self._checks.attempt(caught[n].get, item.op, item.args, item.digest),
                 hooks,
                 seconds=caught[n].seconds if n in caught else None,
             )

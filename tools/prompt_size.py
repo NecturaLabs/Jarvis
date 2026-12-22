@@ -178,7 +178,7 @@ def registry_for(
         spotify,
         channel,
         coding=False,
-        via="chat" if written else None,
+        via="web" if written else None,
         can_switch=True,
         voice_control=None if written else VoiceControl(cfg.audio.voice, lambda _voice: None),
         watching=watching,

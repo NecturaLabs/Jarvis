@@ -21,6 +21,13 @@ from jarvis import contract
 
 log = logging.getLogger(__name__)
 
+
+def _note(name: str, /, **filled: str) -> str:
+    """Return what a step says it did, in the words Rust uses, too."""
+    words: str = contract.settings()["words"][name]
+    return words.format(**filled)
+
+
 type Table = MutableMapping[str, object]
 type Step = Callable[[Table], list[str]]
 
@@ -41,7 +48,7 @@ def _keep_consent_bypass(raw: Table) -> list[str]:
     if boundaries is None or "bypass_consent" in boundaries:
         return []
     boundaries["bypass_consent"] = True
-    return ["boundaries.bypass_consent = true written, as the old default had it"]
+    return [_note("consent_kept")]
 
 
 _ASKING_KEYS = {
@@ -71,7 +78,7 @@ def _drop_asking(raw: Table) -> list[str]:
         for key in keys:
             if key in table:
                 del cast("Table", table)[key]
-                notes.append(f"{section}.{key} removed: nothing asks before acting any more")
+                notes.append(_note("asking_dropped", key=f"{section}.{key}"))
     boundaries = raw.get("boundaries")
     classes = (
         cast("Table", boundaries).get("classes") if isinstance(boundaries, MutableMapping) else None
@@ -82,8 +89,7 @@ def _drop_asking(raw: Table) -> list[str]:
             name for name, cls in table.items() if isinstance(cls, str) and cls in _ASKING_CLASSES
         ]
         notes.extend(
-            f'boundaries.classes.{name} = "{table.pop(name)}" removed: it runs now'
-            for name in asking
+            _note("class_dropped", name=name, **{"class": str(table.pop(name))}) for name in asking
         )
     return notes
 
@@ -100,8 +106,8 @@ def _acknowledge(raw: Table) -> list[str]:
     table = cast("Table", audio)
     if table.pop("heard_cue") is False and "acknowledge" not in table:
         table["acknowledge"] = "off"
-        return ['audio.heard_cue = false is now audio.acknowledge = "off"']
-    return ['audio.heard_cue removed: audio.acknowledge sets it ("spoken" by default)']
+        return [_note("cue_off")]
+    return [_note("cue_dropped")]
 
 
 # STEPS[n] takes a file at schema_version n + 1 to n + 2.
@@ -111,7 +117,26 @@ FIRST_VERSION = 1  # every release wrote schema_version; a file without it was w
 
 # Keys this release no longer has, taken out without a step: section to keys. A file holding one
 # still loads, with a warning, until the next schema step drops it for good.
-RETIRED: dict[str, tuple[str, ...]] = {"model": ("max_tokens",)}  # now reply_tokens
+RETIRED: dict[str, tuple[str, ...]] = {
+    "model": ("max_tokens",),  # now reply_tokens
+    "chat": (  # of the old chat window; the terminal client reads its own file
+        "resume",
+        "verbosity",
+        "toolbar",
+        "project_line",
+        "time_format",
+        "while_working",
+        "reply_text",
+        "ask_timeout_s",
+        "history_size",
+    ),
+    "audio": ("pc_audio_cooldown_s",),  # requests queue instead
+}
+
+
+# Sections of the terminal client, in a file from before the host had a folder of its own. They are
+# not read here, and stay in the file.
+NOT_READ = ("client",)
 
 
 _WARNED: set[str] = set()
@@ -163,6 +188,8 @@ def migrate(raw: Table) -> Migration:
         done.notes.extend(step(raw))
     raw["schema_version"] = SCHEMA_VERSION
     done.notes.extend(_drop_retired(raw))
+    for section in NOT_READ:
+        raw.pop(section, None)
     return done
 
 
@@ -175,7 +202,7 @@ def _drop_retired(raw: Table) -> list[str]:
         for key in keys:
             if key in table:
                 del cast("Table", table)[key]
-                dropped.append(f"{section}.{key} is no longer read; remove it")
+                dropped.append(_note("retired", key=f"{section}.{key}"))
     for note in dropped:
         if note not in _WARNED:  # every load reads the file: say it once a process
             _WARNED.add(note)

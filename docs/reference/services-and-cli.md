@@ -153,7 +153,13 @@ The output omits prompts, answers and tool arguments.
 
 **Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
 
-**Must not.** Cut a request, overwrite checkout edits or start stopped services.
+**Must not.** Cut a request, overwrite checkout edits, start stopped services, or change anything before the new version's Rust programs are ready.
+
+### `programbuilds.py`
+
+**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
+
+**Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
 
 ### `strataupdate.py`
 
@@ -225,7 +231,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `session.py`
 
-**Owns.** `Session`: the one conversation the voice service and a chat window keep with `[channels] shared` ([ADR 0035](../adr/0035-one-session-for-voice-and-chat.md)), in `~/.local/state/jarvis/conversation.json` (0600, under a lock file). The file is condensed only to the larger of the two sides' budgets (each records its own, `budgets`); a side with less room reads its own view (`memory.view_of`: its own summary in `views`, then the turns after the one it covers) and summarizes only that (`Agent._fit_view`). An agent reads it again before an owner's request when the other side wrote it since (`Agent._take_shared`, by the save's revision), and writes it back after the request once what played of a spoken reply is known (`Agent._finish`, `_push`); when the other side wrote in between, its conversation is kept and this side's new turns go after it. Each turn records how it was asked and answered (`Turn.said`, `Turn.answered`), read as "(said aloud)" or "(typed in the chat)" and "(answered aloud)" or "(answered in the chat)", a chat reply as plain words for the voice (`memory.plain_words`). The session has no idle reset; forgetting replaces it for both (`Agent._replace_shared`). The voice's turn that handed words to the chat is not kept.
+**Owns.** `Session`: the conversation the voice service keeps with `[channels] shared`, written so that a second channel can share it, as the old chat window did ([ADR 0035](../adr/0035-one-session-for-voice-and-chat.md)), in `~/.local/state/jarvis/conversation.json` (0600, under a lock file). The file is condensed only to the larger of the two sides' budgets (each records its own, `budgets`); a side with less room reads its own view (`memory.view_of`: its own summary in `views`, then the turns after the one it covers) and summarizes only that (`Agent._fit_view`). An agent reads it again before an owner's request when the other side wrote it since (`Agent._take_shared`, by the save's revision), and writes it back after the request once what played of a spoken reply is known (`Agent._finish`, `_push`); when the other side wrote in between, its conversation is kept and this side's new turns go after it. Each turn records how it was asked and answered (`Turn.said`, `Turn.answered`), read as "(said aloud)" or "(typed in the chat)" and "(answered aloud)" or "(answered in the chat)", a chat reply as plain words for the voice (`memory.plain_words`). The session has no idle reset; forgetting replaces it for both (`Agent._replace_shared`). The voice's turn that handed words to the chat is not kept.
 
 **Must not.** Write anything of `jarvisctl -p` or ACP, or a request heard in PC audio as the owner's words. `expire(cutoff)` deletes the file, under the lock, when it was last written before the cutoff.
 
@@ -259,12 +265,6 @@ The output omits prompts, answers and tool arguments.
 
 **Must not.** Send a transcript anywhere; write through a link (`O_NOFOLLOW`); stop a request when it cannot write.
 
-### `handoff.py`
-
-**Owns.** `chat_hand_off` ([ADR 0028](../adr/0028-voice-and-chat-as-two-channels.md)): the voice agent's tool to pass the owner's own words of the request to the open chat, and the chat window's socket it goes over (`$XDG_RUNTIME_DIR/jarvis/chat/<session>.sock`, folders 0700, socket 0600, only the voice service process itself as peer, one JSON line each way). The tool takes no arguments and sends the request's own transcript; it is offered only while a window answers on a socket, refused for PC audio, scheduled requests, a request that read outside text or already tried an action, and a hand-off ends the request with one short spoken line.
-
-**Must not.** Send words the model wrote, or anything to a window of another user.
-
 ### `statusbell.py`
 
 **Owns.** `Bell` and `ring()`: the voice loop's state setter, `Controls`' pause and resume and the model client's loads and unload ring it; a status stream on the control socket listens (`Bell.listen`) and reads the status again. A ring calls each listener and returns; one that raises is skipped.
@@ -297,15 +297,9 @@ The output omits prompts, answers and tool arguments.
 
 ### `todos.py`
 
-**Owns.** `todo_write` and `TodoList`: the conversation's todo list (at most 20 tasks, one in progress), offered only to the chat window and `jarvisctl acp` (`app.SHOWS_TODOS`), cleared by the registry's resets (a new conversation), kept by `/compact`; the window subscribes to draw it, and an ACP session to send it as its plan (`acp.Planned`).
+**Owns.** `todo_write` and `TodoList`: the conversation's todo list (at most 20 tasks, one in progress), offered only to `jarvisctl acp` and the web chat (`app.SHOWS_TODOS`), cleared by the registry's resets (a new conversation), kept by `/compact`; an ACP session subscribes to send it as its plan (`acp.Planned`), and the web chat shows it above the reply.
 
 **Must not.** Reach the agent or the model, or keep a list of anything but the chat's.
-
-### `askowner.py`
-
-**Owns.** `ask_owner` ([ADR 0026](../adr/0026-ask-the-owner-never-consent.md)) and `Questions`, the one open question, its answer and its timer (`chat.ask_timeout_s`; a clock the window ticks). A pick or a timeout reaches the model as a `Notice` (`Hooks.notices`) or, with `wait`, as the tool's result, and nowhere else: never `Request.words`, and never as permission for an action (nothing asks for one, [ADR 0041](../adr/0041-nothing-asks-before-an-action.md)). A question written after the request read outside text keeps those origins (`Question.outside`, shown in the picker) and its `Notice` carries them (`Notice.outside`, origin `model`): the request the notice starts or joins holds that text, as the one that wrote the question did, whether the owner picked, the time ran out or the picker was closed; the owner's typed words (`Notice.words`) stay their own. A waiting call tells the request how long it waited (`Request.waited`), which the agent adds to the request's time.
-
-**Must not.** Stand as permission for an action, or add what it holds to the owner's own words.
 
 ### `model.py`
 

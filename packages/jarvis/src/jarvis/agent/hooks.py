@@ -1,6 +1,5 @@
 """What a front end gives one request (`Hooks`) and what it hears back during it."""
 
-import hashlib
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -9,10 +8,10 @@ from jarvis import shortcuts
 from jarvis.policy import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from contextlib import AbstractContextManager
 
-    from jarvis.operations import Notice, Operation, Sound
+    from jarvis.operations import Notice, Sound
 
 PROGRESS_EVERY_S = 0.5  # the most often the working line hears how an answer is going
 
@@ -126,7 +125,7 @@ class Hooks:
     said over it wait to steer the request (`steering`), and says True for the latter; the model
     then goes on in the same request. `notices` returns, taken
     the same way, words that are not the owner's typed ones: what they picked among options the
-    model wrote, or that a question of the model's went unanswered (`ask_owner`). They join the
+    model wrote, or that a question of the model's went unanswered. They join the
     request as Jarvis's own notes, never as the owner's words. `condensed` gets one line
     saying the remembered conversation was condensed to make room, after the reply (a window
     shows it; a voice need not say it). With `play`, a sound an operation made (a song) is
@@ -213,18 +212,3 @@ class Hooks:
     model_turn: Callable[[], AbstractContextManager[object]] | None = None
     checkpoint: Callable[[dict[str, object]], None] | None = None
     checkpoint_each_step: bool = False
-
-
-def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the arguments as the audit log keeps them: an operation's `hashed` ones as digests."""
-    return with_digests(args, op.hashed if op is not None else ())
-
-
-def with_digests(args: Mapping[str, Any], hashed: Collection[str]) -> dict[str, Any]:
-    """Return the arguments with a digest and a length in place of each one named in `hashed`."""
-    return {
-        key: {"sha256": hashlib.sha256(str(value).encode()).hexdigest(), "chars": len(str(value))}
-        if key in hashed
-        else value
-        for key, value in args.items()
-    }

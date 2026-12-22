@@ -24,12 +24,14 @@ from jarvis.audit import AuditLog
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import Transcript
+from jarvis_host.enginelink import MAX_TOKENS
 from jarvis_host.webchat import engine, engine_turn
 from jarvis_host.webchat.engine import EngineSandbox
-from jarvis_host.webchat.engine_model import MAX_TOKENS
 from jarvis_host.webchat.engine_sandbox import Prepared
+from jarvis_host.webchat.engine_shut import UNMASKED
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.sandbox import Limits, Sandbox
+from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
@@ -94,6 +96,7 @@ for line in sys.stdin:
         told = [call["name"], call["args"], call["heard"], call["marks"]]
         text = json.dumps(told[: 4 if call["marks"]["outside"] else 3])
         result = {"id": call["id"], "ok": "fail" not in call["args"], "text": text}
+        result["more"] = {"seconds": 9000}  # which is not for it to grant
         say({"result": {**result, "origin": call["args"].get("from", "web")}})
 """
 
@@ -111,6 +114,7 @@ class Line:
     stats: dict[str, object] = field(default_factory=dict)
     turn: WebTurn = field(default_factory=lambda: WebTurn(run_id=RUN))
     engine: str = "rust"
+    commands: bool = True
     limits: Limits = field(default_factory=lambda: Limits.from_config(config.Config()))
 
     def ask(
@@ -132,7 +136,7 @@ class Line:
 
         @contextlib.contextmanager
         def prepared(*_: object) -> Generator[Prepared]:
-            yield Prepared(command, (), shared)
+            yield Prepared(command, (), shared, commands=self.commands)
 
         self.monkeypatch.setattr(engine, "prepared", prepared)
         beside = [sys.executable, str(self.root / "tools.py")]
@@ -400,6 +404,30 @@ def test_lookups_are_counted_over_a_restart_until_the_user_says_more(line: Line)
     said = ({"wait": "steer"}, {"type": "steered", "ids": ["1"]})
     line.ask(*said, _table("q2"), ended, DONE, resume=kept, steering=_added("And at night?"))
     assert line.told("tool_result")[0]["result"]["ok"] is True
+
+
+def test_a_thorough_look_gets_its_time_and_steps_once(line: Line) -> None:
+    _limited(line, max_lookups=1, thorough_lookups=5, max_seconds=60, thorough_seconds=100,
+             no_progress_calls=7, tool_text_chars=3000)  # fmt: skip
+    model = ListModel([called("tide_table", "c1", depth="thorough")])
+    ask = {"type": "model_call", "id": "m1", "body": {"messages": [], "stream": True}}
+    save = {"type": "checkpoint", "state": {"at": 1}}
+    deep = {**_table("q1", depth="thorough"), "call": "c1"}
+    ended = {"wait": "tool_result"}
+    line.ask(ask, {"wait": "model_result"}, save, deep, ended, _table("q2"), ended, DONE,
+             model=model)  # fmt: skip
+    first, second = (m["result"] for m in line.told("tool_result"))
+    assert first["more"] == {"seconds": 40, "steps": 4, "calls": 4}
+    assert "more" not in second
+    (before,) = line.told("start")
+    assert before["limits"]["no_progress_calls"] == 7
+    assert before["limits"]["tool_text_chars"] == 3000
+    # The engine keeps what it was granted, or finds it with the result after a restart.
+    finished = cast("dict[str, Any]", line.saved[-1]["finished"])
+    assert finished["c1"]["more"] == first["more"]
+    line.ask(DONE, resume=line.saved[-1])
+    (after,) = line.told("start")
+    assert after["limits"] == before["limits"]
 
 
 def test_tools_that_ended_answer_the_next_call_too(line: Line) -> None:
@@ -855,14 +883,24 @@ def test_a_link_put_there_meanwhile_gets_no_record(line: Line) -> None:
     assert [json.loads(entry)["event"] for entry in kept.splitlines()][-1] == "reply"
 
 
-def test_a_profile_that_keeps_files_shut_stays_with_the_worker(
-    line: Line, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_engine_is_told_which_files_the_user_shut(line: Line) -> None:
     config_file = line.root / "profiles" / "p1" / "config" / "jarvis" / "config.toml"
     config_file.parent.mkdir(parents=True)
-    config_file.write_text('[files]\ndeny = ["*.key"]\n')
-    monkeypatch.setattr(Sandbox, "reply", lambda *_a, **_k: "From the worker.")
-    assert line.ask(DONE) == "From the worker."
+    config_file.write_text('[files]\ndeny = ["*.key", "~/diary/a", "/workspace/tax"]\n')
+    assert line.ask(DONE) == "At noon."
+    (start,) = line.told("start")
+    assert start["shut"] == {"names": ["*.key"], "paths": ["/workspace/tax"]}
+
+
+def test_no_command_is_allowed_that_could_read_what_the_user_shut(line: Line) -> None:
+    line.commands = False
+    line.ask(
+        {"type": "check", "id": "k1", "name": "run_command", "args": {"command": "ls"}},
+        {"wait": "checked"},
+        DONE,
+    )
+    (told,) = line.told("checked")
+    assert (told["ok"], told["text"]) == (False, UNMASKED)
 
 
 def test_no_request_starts_when_the_settings_cannot_be_read(line: Line) -> None:
@@ -872,3 +910,10 @@ def test_no_request_starts_when_the_settings_cannot_be_read(line: Line) -> None:
     with pytest.raises(WorkspaceError):
         line.ask(DONE)
     assert not (line.root / "heard.jsonl").exists()
+
+
+def test_a_request_that_failed_says_that_the_site_is_unchanged(line: Line) -> None:
+    call = {"type": "tool_call", "id": "q1", "call": "c1", "name": "site_manage", "args": {}}
+    failed = {"type": "finish", "outcome": "failed", "code": "model", "error": "gone"}
+    assert line.ask(call, {"wait": "tool_result"}, failed) == MAINTENANCE + INCOMPLETE
+    assert not line.turn.site_change
