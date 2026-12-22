@@ -86,7 +86,7 @@ From the engine:
 | `steered` | `ids` | The engine took in these words. With `checkpoints` it says so once a checkpoint holds them. What is not confirmed before `finish` was not read |
 | `heard_out` | `id` | With `speaks`: all of the answer was sent. Say when it was heard |
 | `event` | `event` | What to show: progress, calls (whole with the ability `steps`, see below), `draft`, whose `text` replaces the answer from position `from`, counted in Unicode characters, and what to say aloud (`speaks`, see below) |
-| `audit` | `event` | A decision or result, for the log |
+| `audit` | `event` | A decision or result, for the log. The other side keeps only the names and fields it knows (`DECISIONS` in `enginelink.py`) |
 | `checkpoint` | `state`, `id` | Store this to go on after a restart. With an `id` an action waits for `saved` |
 | `alive` | | Every ten seconds during a request |
 | `finish` | see below | The request ended |
