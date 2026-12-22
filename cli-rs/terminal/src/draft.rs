@@ -44,7 +44,28 @@ impl Draft {
         } else {
             None
         };
-        self.cursor = index;
+        self.cursor = if self.shell() { index.max(1) } else { index };
+    }
+
+    /// A leading `!` is the sign of shell mode. Nothing is typed before it.
+    pub fn shell(&self) -> bool {
+        self.text.starts_with('!')
+    }
+
+    /// Put another draft on its own line above this one, with its pasted text.
+    pub fn precede(&mut self, mut other: Self) {
+        if !self.text.is_empty() {
+            other.text.push('\n');
+        }
+        let shift = other.text.len();
+        other.text.push_str(&self.text);
+        other.markers.extend(self.markers.drain(..).map(|mut m| {
+            m.span = m.span.start + shift..m.span.end + shift;
+            m
+        }));
+        other.cursor = shift + self.cursor;
+        other.anchor = None;
+        *self = other;
     }
 
     pub fn prev(&self, by_word: bool) -> usize {
@@ -246,7 +267,8 @@ impl Draft {
 
     pub fn layout(&self, width: usize) -> Editor {
         let indent = if width > 2 { 2 } else { 0 };
-        let mut line = Row::new(if indent == 2 { "❯ " } else { "" }, Ink::Pink);
+        let sign = if self.shell() { "! " } else { "❯ " };
+        let mut line = Row::new(if indent == 2 { sign } else { "" }, Ink::Pink);
         let mut rows = vec![];
         let mut cursor = (0, indent);
         let mut positions = vec![];
@@ -257,7 +279,12 @@ impl Draft {
             .grapheme_indices(true)
             .chain(std::iter::once((self.text.len(), "")))
         {
-            let display = if g == "\t" { "    " } else { g };
+            let display = match g {
+                "\t" => "    ",
+                // Already shown as the sign.
+                "!" if i == 0 && indent == 2 => "",
+                _ => g,
+            };
             let display = if cells(display) > width - indent {
                 "�"
             } else {

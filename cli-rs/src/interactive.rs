@@ -563,7 +563,7 @@ fn handle_busy_slash(
             let (section, key, choices) = match cmd {
                 "/effort" => ("client", "effort", &["none", "low", "medium", "high"][..]),
                 "set:time_format" => ("chat", "time_format", &["12h", "24h"][..]),
-                "set:number_format" => ("chat", "number_format", &["comma", "dot"][..]),
+                "set:number_format" => ("chat", "number_format", &["comma", "dot", "none"][..]),
                 _ => ("chat", "while_working", &["steer", "queue"][..]),
             };
             if arg.is_empty() {
@@ -854,14 +854,15 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         ui.emit(json!({"type":"status","busy":true}));
     }
     let start = Instant::now();
-    let direct = kind == "submit" && text.starts_with('!');
-    let result = if direct {
+    let result = if command && text.starts_with('!') {
         rt.direct_command(text, &cancel, ui)
     } else {
         let submission = jarvis_media::submission(files).map_err(anyhow::Error::msg)?;
         rt.turn_parts(text, text, &[], submission, &cancel, ui)
+            .map(|reply| (reply, false))
     };
-    let reply = match result {
+    // A command that did not run has no reply, only its literal outcome.
+    let (reply, literal) = match result {
         Err(err)
             if cancel.load(Ordering::Acquire)
                 && (err.is::<agent::Cancelled>()
@@ -885,12 +886,12 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     let elapsed = start.elapsed();
     let mut event =
         json!({"type":"answer","text":reply,"elapsed":elapsed.as_secs_f64(),"blocked":blocked});
-    if direct {
+    if literal {
         event["literal"] = json!(true);
     }
     let timing = jarvis_terminal::reply_timing_with_estimate(&event, elapsed, rt.estimated_tps);
     event["timing"] = json!(timing);
-    if !direct
+    if !literal
         && rt.active()
         && let Some(uid) = rt
             .conv
@@ -917,7 +918,7 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     if let Err(e) = ui.voice.speak(rt, kind == "spoken", &reply, &cancel) {
         ui.notice(format!("Voice: {e}"));
     }
-    if !direct && !cancel.load(Ordering::Acquire) && rt.retitle(None, &cancel).is_some() {
+    if !literal && !cancel.load(Ordering::Acquire) && rt.retitle(None, &cancel).is_some() {
         ui.send_status(rt, false, StatusUpdate::Background);
     }
     Ok(())
@@ -1036,7 +1037,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             let choices = match cmd {
                 "/effort" => vec!["none", "low", "medium", "high"],
                 "set:time_format" => vec!["12h", "24h"],
-                "set:number_format" => vec!["comma", "dot"],
+                "set:number_format" => vec!["comma", "dot", "none"],
                 _ => vec!["steer", "queue"],
             };
             let choice = if arg.is_empty() {

@@ -47,7 +47,8 @@ Use `"queue"` to send the message on the next turn. Change this in `/config` und
 
 Under `[chat]`, `time_format = "12h"` shows local times like `2:15 AM`.
 Use `"24h"` for `02:15`. Change it in `/config` under **Time format**.
-**Number format** in `/config` shows numbers as `1,234.5` (`comma`, the default) or `1.234,5` (`dot`).
+**Number format** in `/config` shows numbers as `1,234.5` (`comma`, the default), `1.234,5` (`dot`)
+or `1234.5` (`none`).
 The CLI keeps this one in `cli.toml`, next to `config.toml`, because an older Jarvis on the
 same PC refuses a `config.toml` with settings it does not know.
 The CLI and Jarvis Web save their preferences separately.

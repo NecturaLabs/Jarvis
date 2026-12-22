@@ -176,7 +176,8 @@ fn request(name: &str, args: &Value) -> Result<Value> {
                     | "ArrowRight"
                     | "ArrowUp"
                     | "ArrowDown"
-            ) {
+            ) && !matches!(key.as_bytes(), [k] if k.is_ascii_alphanumeric())
+            {
                 return Err(INVALID);
             }
             Ok(json!(["press", key]))

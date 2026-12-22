@@ -54,16 +54,30 @@ Enter steers the current turn by default. Pick **Enter while working** in
 `/config` to queue the message instead. For text messages, Ctrl+S steers and Ctrl+Q queues regardless of the Enter setting.
 Once the answer starts appearing, new steers go to the front of the queue.
 A waiting message shows dimmed above the message box, below the task list, with
-when Jarvis will read it. Press Ctrl+P to edit, remove or send it now.
-Press Up in an empty prompt to edit a pending message.
+when Jarvis will read it. Press Up to take waiting messages back into the message box, one
+per line above anything you typed. Enter sends them again. Clear the box to drop them.
+A waiting command comes back alone, and only into an empty box.
+With nothing waiting, Up and Down step through your earlier input, also while Jarvis works.
+Ctrl+P picks a running background check to stop.
 
 Ctrl+Enter prioritizes one message. The others remain separate.
 A queued `/compact [focus]` runs after the current turn. Interrupt and compact
 stops the turn first. Jarvis waits for active tools to settle before moving on.
 Use Ctrl+X then Ctrl+S if your terminal sends plain Enter for Ctrl+Enter.
-Direct shell input and attachments require an idle prompt.
+Attachments require an idle prompt.
 The queue lasts for this session. Esc or Ctrl+C interrupts the current turn.
 Check for changes before retrying an interrupted command.
+
+### Shell mode
+
+Type `!` in an empty message box to run a shell command yourself. The lines around the box turn
+pink and the footer says `! for shell mode`. Backspace or Esc on the bare `!` leaves it.
+The conversation shows the command and its output, then Jarvis says what matters in it. Later
+requests can refer to the output. Jarvis treats it as outside text, so it cannot save a note or
+ask for a change by itself. The permission mode applies to these commands too.
+A command sent while Jarvis works waits until the reply ends.
+
+### The conversation
 
 A chevron marks your input and a dot marks the reply. Wrapped text, lists and
 code have a two-space indent. The local time appears once beside the reply statistics.
@@ -74,9 +88,11 @@ action count as one result. Jarvis still checks for failures, even on a second e
 During generation the terminal reports activity. Text appears once Jarvis has checked the answer
 and saved the turn. Long replies reflow on resize, including replies over 4,000 characters.
 Scrolling preserves your place even between paragraphs as a reply finishes.
+A button above the message box leads back down and counts the messages that arrived meanwhile.
 A blank line separates
-each answer from its elapsed time and
-tokens per second (TPS) when available. A tilde marks an estimate from the stream.
+each answer from its elapsed time in whole seconds and
+tokens per second (TPS) when available. The rate can be an estimate from the stream.
+A finished task list stays in the conversation above the answer.
 Use `/context` for the token count, model window, prompt and memory breakdown.
 
 Use `jarvis --effort high -p "question"` to choose effort for one request. The client
@@ -229,7 +245,7 @@ and its instructions. The remaining optional groups still use `use_tools`.
 A guide can inform a read-only plan even if a command or preview it describes
 is unavailable. Reading a guide grants no access to those tools.
 
-Jarvis can combine guides for repairs, design, rendered UI checks, linting,
+Jarvis can combine guides for repairs, design, games, rendered UI checks, linting,
 documentation and security. A repair to an upload handler calls for both
 `project_repair` and `security_guidance`. Editing a file alone does not imply
 a change to file handling. The client checks each call independently.

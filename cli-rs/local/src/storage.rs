@@ -346,7 +346,7 @@ impl Dir {
         if !meta.regular || !meta.single {
             return Err(invalid());
         }
-        file.try_lock().map_err(io::Error::from)?;
+        claim(&file)?;
         #[cfg(unix)]
         if meta.mode != 0o600 {
             at::fchmod(&file, Mode::from_raw_mode(0o600))?;
@@ -454,7 +454,23 @@ impl Dir {
 
     #[cfg(unix)]
     pub fn lock_project(&self) -> io::Result<()> {
-        self.file.try_lock().map_err(io::Error::from)
+        claim(&self.file)
+    }
+}
+
+/// Lock a file, or say `WouldBlock` when someone else holds it. A command being started shares
+/// every open file until it runs, so a lock just released can look held for an instant.
+pub(crate) fn claim(file: &File) -> io::Result<()> {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    loop {
+        match file.try_lock().map_err(io::Error::from) {
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock && std::time::Instant::now() < until =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(3));
+            }
+            result => return result,
+        }
     }
 }
 

@@ -24,9 +24,10 @@ fn previewed(name: &str, args: &Value) -> String {
     let text = |key: &str| args[key].as_str().unwrap_or_default();
     match (name, text("action")) {
         ("preview_open", _) => text("path").into(),
-        ("preview_inspect", _) => match text("requirement") {
-            "" => text("metric").into(),
-            wanted => wanted.into(),
+        ("preview_inspect", _) => match (text("requirement"), text("metric")) {
+            ("", "") => "check".into(),
+            ("", metric) => metric.into(),
+            (wanted, _) => wanted.into(),
         },
         ("preview_close", _) => "close".into(),
         (_, "key") => format!("press {}", text("key")),
@@ -53,6 +54,22 @@ fn page_state(detail: &str, numbers: &str) -> String {
         Some(n) if n + failed > 0 => format!("Page has {}", count(n + failed, "error", numbers)),
         Some(_) => "Page has no errors".into(),
         None => "Done".into(),
+    }
+}
+
+/// What a command the user typed printed. Success needs no exit code.
+pub(super) fn printed(result: &Value) -> String {
+    let text = result["text"].as_str().unwrap_or_default();
+    let Some(code) = result["exit_code"].as_i64() else {
+        return text.into();
+    };
+    // The first line repeats the exit code.
+    let output = text.split_once('\n').map_or("", |(_, rest)| rest);
+    match (code, output.trim().is_empty()) {
+        (0, true) => "(No output)".into(),
+        (0, false) => output.into(),
+        (_, true) => format!("Error: Exit code {code}"),
+        _ => format!("Error: Exit code {code}\n{output}"),
     }
 }
 
@@ -283,6 +300,13 @@ mod tests {
         );
         assert_eq!(event["input"], "dist");
         assert_eq!(event["summary"], "Page has 2 errors");
+        let event = shown(
+            "preview_inspect",
+            "ok",
+            json!({"handle":"0123456789abcdef"}),
+            json!({"text":page}),
+        );
+        assert_eq!(event["input"], "check");
     }
 
     #[test]

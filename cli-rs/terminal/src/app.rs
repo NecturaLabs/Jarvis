@@ -186,7 +186,7 @@ fn help_entries(data: &Value) -> Vec<(String, String)> {
     lines.push(("ENTER".into(), field(data, "while_working").into()));
     lines.push((
         "CTRL+S / CTRL+Q".into(),
-        "Steer or queue · Ctrl+P manages waiting items".into(),
+        "Steer or queue · Up takes waiting messages back".into(),
     ));
     lines.push((
         "CTRL+ENTER".into(),
@@ -354,7 +354,7 @@ impl Busy {
         if quiet < 10
             && let Some(rate) = self.rate()
         {
-            parts.push(format!("~{rate:.1} TPS"));
+            parts.push(format!("{} TPS", rate.round().max(1.)));
         }
         parts.join(" · ")
     }
@@ -467,6 +467,20 @@ impl App {
             self.history.end_group();
         }
         self.busy.get_or_insert_with(Busy::new)
+    }
+    /// The list leaves the screen with the work, so a finished one stays above the reply.
+    fn keep_finished_tasks(&mut self) {
+        if self.plan.is_empty() || self.plan.iter().any(|t| t.status != Status::Done) {
+            return;
+        }
+        let rows: Vec<_> = self
+            .plan
+            .iter()
+            .map(|t| json!([null, " ", t.line()]))
+            .collect();
+        let fold = rows.len();
+        self.history
+            .activity(&json!({"label":"Tasks","outcome":"ok","rows":rows,"fold":fold}));
     }
     fn finish(&mut self) {
         // A finished list has done its job. An unfinished one stays for the next request.
@@ -690,6 +704,7 @@ impl App {
                 } else {
                     clean(field(&event, "timing"))
                 };
+                self.keep_finished_tasks();
                 if event["literal"] == true {
                     self.history.output(text, stats);
                 } else {
@@ -725,20 +740,32 @@ impl App {
                 self.draft.insert(&clean(text));
                 self.edited();
             }
+            "shell_output" => self.history.output(text, String::new()),
             "accepted" => {
-                if let Some(i) = self.pending.items.iter().position(|p| {
-                    event["id"]
-                        .as_str()
-                        .map_or_else(|| p.draft.expand() == text, |id| p.id == id)
-                }) {
-                    let draft = self.pending.items.remove(i).draft;
+                let id = event["id"].as_str();
+                let queue = &mut self.pending;
+                let item = if let Some(i) = queue
+                    .items
+                    .iter()
+                    .position(|p| id.map_or_else(|| p.draft.expand() == text, |id| p.id == id))
+                {
+                    Some(queue.items.remove(i))
+                } else {
+                    let i = queue.left.iter().position(|p| Some(p.id.as_str()) == id);
+                    // Taken back a moment too late: it was sent, so the box must not send it again.
+                    if i.is_some() && self.draft.expand() == text {
+                        self.draft = Draft::default();
+                    }
+                    i.map(|i| queue.left.remove(i))
+                };
+                if let Some(pending::Pending { draft, .. }) = item {
                     let shown = masked(text);
                     let label = if shown == text {
                         draft.text.trim()
                     } else {
                         &shown
                     };
-                    if text.starts_with('/') {
+                    if text.starts_with(['/', '!']) {
                         self.history.push(Role::Command, label);
                     } else {
                         self.history.push(Role::Question, label);
@@ -819,7 +846,7 @@ impl App {
     fn suggest(&mut self) {
         self.suggestions.clear();
         self.selected = 0;
-        if self.dismissed || self.editing() || self.renaming {
+        if self.dismissed || self.renaming {
             return;
         }
         self.token = self.draft.token();
@@ -976,7 +1003,7 @@ impl App {
             self.say("Send attachments with a chat message.");
             return;
         }
-        if text.is_empty() && !attached {
+        if (text.is_empty() && !attached) || text.trim() == "!" {
             return;
         }
         if text == "/rename" {
@@ -1130,7 +1157,12 @@ impl App {
             return;
         }
         let now = kind == "interrupt";
-        if now
+        if self.shell_ready() {
+            // Only a finished reply makes way for a command, whichever key sent it.
+            let draft = std::mem::take(&mut self.draft);
+            self.enqueue(draft, "queue", false);
+            self.edited();
+        } else if now
             && self.draft.expand().split_whitespace().next() == Some("/compact")
             && !self.draft.has_media()
         {
@@ -1153,12 +1185,18 @@ impl App {
             self.prioritize(&item.id.clone());
         }
     }
+    fn shell_ready(&self) -> bool {
+        let text = self.draft.expand();
+        text.strip_prefix('!').is_some_and(|c| !c.trim().is_empty())
+            && !self.draft.has_media()
+            && !credential(&text)
+    }
+    pub fn shell_mode(&self) -> bool {
+        self.draft.shell() && !self.renaming
+    }
     pub fn follow_label(&self) -> String {
         if self.draft.has_media() {
             return "Attachment draft · send when idle".into();
-        }
-        if self.editing() {
-            return "Enter save · Esc cancel".into();
         }
         if self.draft.text.is_empty() {
             return String::new();
@@ -1187,7 +1225,11 @@ impl App {
                     }
                 };
             }
-            return "Shell command · send when idle".into();
+            return if self.shell_ready() {
+                "ENTER queue after turn".into()
+            } else {
+                String::new()
+            };
         }
         let mode = field(&self.data, "while_working");
         let other = if mode == "steer" {
@@ -1202,22 +1244,12 @@ impl App {
             return;
         }
         self.pointer = Default::default();
-        if self.editing() {
+        if !down && !self.recall.browsing() && self.take_back() {
             return;
         }
-        if !down && self.draft.text.is_empty() && !self.pending.items.is_empty() {
-            let i = self
-                .pending
-                .items
-                .iter()
-                .rposition(|p| p.steer)
-                .unwrap_or(self.pending.items.len() - 1);
-            self.edit_pending(i);
-        } else if self.busy.is_none() {
-            self.recall.browse(&mut self.draft, down);
-            // Keep Up/Down for recall, even when the recalled text is a slash command.
-            self.suggestions.clear();
-        }
+        self.recall.browse(&mut self.draft, down);
+        // Keep Up/Down for recall, even when the recalled text is a slash command.
+        self.suggestions.clear();
     }
     fn cancel(&mut self) {
         if let Some(b) = &mut self.busy
@@ -1322,6 +1354,9 @@ impl App {
                 if !self.suggestions.is_empty() {
                     self.dismissed = true;
                     self.suggestions.clear();
+                } else if self.draft.text == "!" {
+                    self.draft = Draft::default();
+                    self.edited();
                 } else if busy {
                     self.cancel();
                 } else if self.data["ptt_recording"] == true {

@@ -69,13 +69,25 @@ pub(crate) fn lock(path: &Path, shared: bool) -> Result<File> {
         .write(true)
         .create(!shared)
         .open(path)?;
-    let result = if shared {
-        f.try_lock_shared()
-    } else {
-        f.try_lock()
-    };
-    result.context("another Jarvis process is using this installation")?;
-    Ok(f)
+    // A program being started shares every open file until it runs, so a lock just released can
+    // look held for an instant.
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    loop {
+        let result = if shared {
+            f.try_lock_shared()
+        } else {
+            f.try_lock()
+        };
+        match result {
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(3));
+            }
+            result => {
+                result.context("another Jarvis process is using this installation")?;
+                return Ok(f);
+            }
+        }
+    }
 }
 
 pub(crate) fn atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {

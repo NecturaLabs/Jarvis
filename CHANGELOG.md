@@ -14,9 +14,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   progress line. Long commands fold to two lines and project paths are relative.
 - The CLI keeps an unfinished task list on screen between requests and when you
   resume a chat, and reminds Jarvis to update a list it has left unchanged.
-- `/config` in the CLI has a **Number format** setting: `1,234.5` or `1.234,5`. Token counts are written
+- `/config` in the CLI has a **Number format** setting: `1,234.5`, `1.234,5` or `1234.5`. Token counts are written
   in full with separators.
 - The CLI renames a chat when its topic changes. A name you chose stays.
+- `!` in the CLI's message box turns on a visible shell mode. Jarvis comments on the command's output and
+  can use it in later requests. A command sent while Jarvis works runs after the reply.
+- The CLI has a guide for building games, covering their look, feel, controls and what to check by playing.
+  Page previews can press letter and digit keys.
 - Tell the CLI to remember something and it keeps a note for every folder or for this project. It saves
   only your own words, shows each note as it saves it, and forgets one when you ask.
 - A message sent while the CLI works gets a short answer before the work continues.
@@ -96,7 +100,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   to manage messages and open Chat options for thinking effort and follow-up preferences.
 - The terminal shows the current phase, elapsed time, tool calls and available
   token estimates above the input. The footer shows how to complete partial commands.
-  Ctrl+P selects a pending item to edit, remove or send now. Enter queues `/compact`
+  Enter queues `/compact`
   and Ctrl+Enter interrupts and compacts first. Resource readings have equal gaps.
   Unlimited T0 windows show a standard empty bar when space permits.
 - On Linux, Send now can keep an isolated, preauthorized Python unit test
@@ -1071,6 +1075,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In the CLI, Up recalls earlier input while Jarvis works. Messages sent during the work are saved to that
+  history, and the same input twice in a row counts once.
+- In the CLI, Up takes waiting messages out of the queue and into the message box, where you can edit, resend
+  or clear them. It replaces the separate edit mode, which could not drop a queued command.
+- A finished task list stays in the CLI conversation above the answer. The finish line shows whole seconds
+  and a rounded TPS. Commands no longer show the step into the project folder.
+- **Jump to bottom** in the CLI is a button with its own backdrop and counts new messages. The Linux text
+  console and the old Windows console window get symbols their fonts have.
+- A CLI file change or update could be refused with a wrong reason when a program started at the same moment.
+- The CLI answers the earlier question as well when a message adds to it, and opens a page before it calls a
+  figure current.
 - The CLI summarized long work at about 71% of the context window. It now waits for the share set in
   `chat.auto_compact_percent`, 80% by default.
 - After a rebuild, the CLI refused to open the browser preview again and kept looking at the old page.

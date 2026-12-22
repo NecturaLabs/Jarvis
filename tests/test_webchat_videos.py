@@ -271,8 +271,11 @@ def test_a_turn_watches_a_bounded_number_of_videos(tmp_path: Path) -> None:
 
     for number in range(1, MAX_TURN_VIDEOS + 2):
         turn.asked({"id": number, "source": URL})
-        turn.end()
+        deadline = time.monotonic() + 10
+        while len(lines) < number and time.monotonic() < deadline:
+            time.sleep(0.005)  # `end` alone waits half a second, too short on a busy computer
 
+    turn.end()
     assert len(fake.asked) == MAX_TURN_VIDEOS
     assert lines[-1]["watched"]["id"] == MAX_TURN_VIDEOS + 1
     assert "at most" in lines[-1]["watched"]["error"]

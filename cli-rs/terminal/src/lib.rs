@@ -26,10 +26,10 @@ pub fn grouped(count: u64) -> String {
     out
 }
 
-/// Swap the comma and dot inside numbers when the user reads them the other way round. Give it
-/// only text the CLI wrote, never a path or a reply.
+/// Write the numbers in `text` the way the user reads them: comma and dot swapped, or no
+/// separator between thousands. Give it only text the CLI wrote, never a path or a reply.
 pub fn figures(text: &str, format: &str) -> String {
-    if format != "dot" {
+    if !matches!(format, "dot" | "none") {
         return text.into();
     }
     let chars: Vec<char> = text.chars().collect();
@@ -40,15 +40,14 @@ pub fn figures(text: &str, format: &str) -> String {
     chars
         .iter()
         .enumerate()
-        .map(|(i, &c)| match c {
-            ',' | '.' if digit(i.checked_sub(1)) && digit(Some(i + 1)) => {
-                if c == ',' {
-                    '.'
-                } else {
-                    ','
-                }
+        .filter_map(|(i, &c)| {
+            let inside = digit(i.checked_sub(1)) && digit(Some(i + 1));
+            match (c, format) {
+                (',', "none") if inside => None,
+                (',', "dot") if inside => Some('.'),
+                ('.', "dot") if inside => Some(','),
+                _ => Some(c),
             }
-            _ => c,
         })
         .collect()
 }
@@ -66,6 +65,8 @@ pub fn reply_timing_with_estimate(
 ) -> String {
     history::timing(event, elapsed, estimate)
 }
+#[cfg(test)]
+mod shell_tests;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -607,7 +608,7 @@ fn draw(
         write!(out, "{band}\x1b[2K")?;
     }
     for (index, span) in row.spans.iter().enumerate() {
-        let reverse = !color && live && span.ink == Ink::Selected;
+        let reverse = !color && live && matches!(span.ink, Ink::Selected | Ink::Button);
         if reverse {
             out.write_all(b"\x1b[7m")?;
         }
@@ -647,6 +648,9 @@ fn draw(
                 Ink::Selected if palette == Palette::Ansi => "7",
                 Ink::Selected if palette == Palette::TrueColor => "38;2;238;234;255;48;2;56;51;84",
                 Ink::Selected => "97;48;5;60",
+                Ink::Button if palette == Palette::Ansi => "7",
+                Ink::Button if palette == Palette::TrueColor => "48;2;49;50;68",
+                Ink::Button => "48;5;237",
             };
             write!(out, "\x1b[0m{band}\x1b[{style}m")?;
             if span.ink == Ink::Plain && !band.is_empty() {
@@ -661,7 +665,11 @@ fn draw(
         // Even future renderers cannot write a control from an untrusted string.
         let safe = clean(text);
         for part in safe.split(['\n', '\t']) {
-            out.write_all(part.as_bytes())?;
+            if text::plain_symbols() {
+                out.write_all(text::common(part).as_bytes())?;
+            } else {
+                out.write_all(part.as_bytes())?;
+            }
         }
         if !emphasis.is_empty() {
             out.write_all(b"\x1b[0m")?;

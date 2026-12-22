@@ -190,6 +190,52 @@ pub(crate) enum Ink {
     Name,
     Link,
     Selected,
+    /// A label to click, on its own backdrop.
+    Button,
+}
+
+/// Whether this terminal's own font lacks most symbols: the Linux text console and the old
+/// Windows console window. Other terminals borrow a missing one from another font.
+pub(crate) fn plain_symbols() -> bool {
+    static PLAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PLAIN.get_or_init(|| lacks_symbols(cfg!(windows), |name| std::env::var(name).ok()))
+}
+pub(crate) fn lacks_symbols(windows: bool, var: impl Fn(&str) -> Option<String>) -> bool {
+    let term = var("TERM").unwrap_or_default();
+    if !windows {
+        return term == "linux";
+    }
+    let known = [
+        "WT_SESSION",
+        "ConEmuTask",
+        "TERM_PROGRAM",
+        "TERMINAL_EMULATOR",
+    ];
+    known.iter().all(|name| var(name).is_none()) && !term.contains('-') && term != "alacritty"
+}
+/// The same text in symbols every console font has, one cell for one cell.
+pub(crate) fn common(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '❯' | '›' | '↪' => '>',
+            '●' | '✻' | '✽' | '✶' | '✢' => '*',
+            '⎿' | '╰' => '└',
+            '╭' => '┌',
+            '╮' => '┐',
+            '╯' => '┘',
+            '✓' | '☑' => '√',
+            '□' | '☐' => 'o',
+            '▁' => '_',
+            '▏' | '▎' | '▍' => '│',
+            '▋' | '▊' | '▉' => '█',
+            '↕' => '|',
+            '…' => '.',
+            '—' => '-',
+            '×' => 'x',
+            '�' => '?',
+            _ => c,
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

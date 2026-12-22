@@ -43,7 +43,11 @@ impl Recall {
             } else {
                 continue;
             };
-            if !large(text) && eligible(text) {
+            // Going back, the later of two equal entries was already kept.
+            if !large(text)
+                && eligible(text)
+                && recall.entries.front().is_none_or(|e| e.text != text)
+            {
                 let mut draft = Draft::default();
                 draft.insert(text);
                 recall.entries.push_front(draft);
@@ -57,6 +61,10 @@ impl Recall {
 
     pub fn edited(&mut self) {
         self.browsing = None;
+    }
+
+    pub fn browsing(&self) -> bool {
+        self.browsing.is_some()
     }
 
     pub fn browse(&mut self, draft: &mut Draft, down: bool) {
@@ -84,6 +92,9 @@ impl Recall {
         let save = self.persist && draft.text.trim() == text && !large(&draft.text);
         draft.move_to(draft.text.len(), false);
         self.edited();
+        if self.entries.back().is_some_and(|e| e.expand() == text) {
+            return None;
+        }
         self.entries.push_back(draft);
         if self.entries.len() > CAPACITY {
             self.entries.pop_front();

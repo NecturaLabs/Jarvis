@@ -2,6 +2,8 @@
 mod compaction;
 #[path = "../../tests/support/gateway.rs"]
 mod gateway;
+#[path = "shell_tests.rs"]
+mod shell;
 use super::*;
 use std::{fs, time::Duration};
 
@@ -747,7 +749,7 @@ fn mixed_results_and_stream_rate_follow_the_saved_turn_only() -> Result<()> {
     assert_eq!(replies.len(), 2);
     assert_eq!(replies[0]["blocked"], 1);
     let timing = field(replies[0], "timing");
-    for marker in ["1 action blocked", "s · ~", " TPS · ", ":"] {
+    for marker in ["1 action blocked", "s · ", " TPS · ", ":"] {
         assert!(timing.contains(marker), "{timing}");
     }
     assert_eq!(replies[1]["blocked"], 0);

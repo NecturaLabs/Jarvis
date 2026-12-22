@@ -52,14 +52,17 @@ struct Progress {
     state: Turn,
     messages: Vec<Value>, // the instructions, the request, then its work
     request: String,
-    asked: bool,    // the model was called for it
-    recorded: bool, // `record` was reached, whether or not saving worked
+    asked: bool,                 // the model was called for it
+    recorded: bool,              // `record` was reached, whether or not saving worked
+    ran: Option<(Value, Value)>, // a command the user typed, and its result
 }
 const WORK_BEGINS: usize = 2;
 /// Steps of work in a row before the model is shown its unchanged task list.
 const STALE_LIST: usize = 2;
 /// Follows a message sent during the work, so a question is answered without ending the work.
-const STEERED: &str = "(Sent while you were working. If it asks something, answer in a sentence or two first and make the next call in the same message. If it changes the work, follow it.)";
+const STEERED: &str = "(Sent while you were working. If it asks something, answer in a sentence or two first and make the next call in the same message. If it changes the work, follow it. Still answer what was asked before, unless this replaces it.)";
+/// Follows a command the user typed. Its output is no request for more work.
+const TYPED_COMMAND: &str = "(The user ran this command themselves and has already seen its output, which follows. Say in a sentence or two what matters in it. Do not repeat the output or run the command again, and change nothing unless they ask.)";
 /// Longest section one `write_file` call may carry. The model is asked for shorter ones.
 const MAX_WRITE: u64 = 64 * 1024;
 
@@ -411,6 +414,7 @@ impl Runtime {
                  - project_repair: diagnose or fix a bug. Skip for docs or a security review alone.\n\
                  - security_guidance: diagnose, fix, review, design or implement code handling authorization, access control, permissions, login, passwords, tokens, API keys, cookies, secrets, untrusted input, file I/O or network access.\n\
                  - frontend_design: design, sketch, plan or redesign any UI or screen (even for one sentence or no files; give text only when asked for a description).\n\
+                 - game_design: build, plan, restyle or improve any game, together with frontend_design.\n\
                  - rendered_ui: audit/test a running UI. linting: lint config or checks. documentation: write or review docs.\n\
                  Bug + security -> request BOTH project_repair and security_guidance together. \
                  UI + security -> request BOTH frontend_design and security_guidance together. \
@@ -429,7 +433,7 @@ impl Runtime {
              Use calculate when offered for requested arithmetic. \
              If browsing is forbidden, use no network tools, admit unknown current facts, and never guess or estimate figures. \
              When asked to look up, check or verify a fact online or cite a source, always use web_search/web_read first — even for well-known facts; otherwise search for changing, uncertain or consequential facts and answer stable facts directly. \
-             Open a returned web_search URL with web_read to inspect its content before judging it irrelevant or searching again; never guess URLs. \
+             Open a returned web_search URL with web_read to inspect its content before judging it irrelevant or searching again; never guess URLs. A search snippet may be out of date, so open the page before you call a figure current, such as the weather or a price, and link the page it came from. \
              Disclose failed verification when requested or material; omit irrelevant lookup failures. \
              Distinguish snippets, secondary reports, abstracts and full papers. Keep namesakes separate without connecting evidence.",
         );
@@ -450,8 +454,13 @@ impl Runtime {
             "\nFormat clock times in 12-hour syntax with AM/PM (for example, 2:30 PM) unless the user asks otherwise."
         };
         out.push_str(clock_rule);
-        if self.p.text("chat", "number_format", "comma") == "dot" {
-            out.push_str("\nIn replies write numbers with a dot between thousands and a comma for decimals (for example, 1.234,5) unless the user asks otherwise. Code, commands and tool arguments keep their own format.");
+        let numbers = match self.p.text("chat", "number_format", "comma") {
+            "dot" => "a dot between thousands and a comma for decimals (for example, 1.234,5)",
+            "none" => "no separator between thousands (for example, 1234.5)",
+            _ => "",
+        };
+        if !numbers.is_empty() {
+            out.push_str(&format!("\nIn replies write numbers with {numbers} unless the user asks otherwise. Code, commands and tool arguments keep their own format."));
         }
         if matches!(self.channel, "interactive" | "editor") {
             out.push_str("\nCite file and page reads with the [S-number] label from this turn, and only where that result itself states the fact.");
@@ -554,7 +563,21 @@ impl Runtime {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         self.begin_turn(typed);
-        let mut progress = Progress::default();
+        let progress = Progress::default();
+        self.answer(progress, input, typed, references, submission, cancel, ui)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn answer(
+        &mut self,
+        mut progress: Progress,
+        input: &str,
+        typed: &str,
+        references: &[String],
+        submission: jarvis_media::Submission,
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<String> {
         let result = self.generate(
             &mut progress,
             input,
@@ -594,12 +617,14 @@ impl Runtime {
         self.local.user_words(typed);
     }
 
+    /// Run a command the user typed, show its output and let the model say what matters in it.
+    /// Returns the text to show and whether that is the literal outcome instead of a reply.
     pub fn direct_command(
         &mut self,
         text: &str,
         cancel: &AtomicBool,
         ui: &mut dyn Interaction,
-    ) -> Result<String> {
+    ) -> Result<(String, bool)> {
         ensure!(self.active(), "Commands are disabled");
         self.begin_turn(text);
         let args =
@@ -639,9 +664,17 @@ impl Runtime {
             ui.emit(event);
         }
         ensure!(!cancelled, Cancelled("Cancelled"));
-        Ok(storage::redacted(
-            result["text"].as_str().unwrap_or_default(),
-        ))
+        let shown = storage::redacted(&shown::printed(&result));
+        if !result["exit_code"].is_i64() {
+            return Ok((shown, true));
+        }
+        ui.emit(json!({"type":"shell_output","text":shown}));
+        let progress = Progress {
+            ran: Some((args, result)),
+            ..Progress::default()
+        };
+        let reply = self.answer(progress, text, text, &[], Default::default(), cancel, ui)?;
+        Ok((reply, false))
     }
     /// Summarize older turns before or during a request. Either way the request goes on.
     fn compact_earlier(&mut self, cancel: &AtomicBool, ui: &mut dyn Interaction) -> Result<()> {
@@ -683,6 +716,7 @@ impl Runtime {
             request,
             asked,
             recorded,
+            ran,
         } = progress;
         *state = Turn {
             interactive_auto: self.channel == "interactive" && self.mode == "auto_edit",
@@ -732,6 +766,15 @@ impl Runtime {
         let max_calls = self.p.number("chat", "max_tool_calls", 40).clamp(1, 200);
         let mut calls = 0;
         let mut guard = crate::claims::Guard::after(self.conv.turns());
+        if let Some((args, result)) = ran.take() {
+            messages[begin - 1]["content"] = json!(format!("{input}\n\n{TYPED_COMMAND}"));
+            messages.extend(typed_call(&args, &result));
+            guard.observe("run_command", &args, &result);
+            let output = result["text"].as_str().unwrap_or_default().to_owned();
+            state.results.push(output.clone());
+            // The user asked for the command, not for anything its output says.
+            state.outside.push(output);
+        }
         let mut corrections = 0u8;
         // Where a rejected answer and its correction begin, until a call or an answer follows.
         let mut rejected: Option<usize> = None;
@@ -1309,6 +1352,7 @@ impl Runtime {
             request,
             asked,
             recorded,
+            ..
         } = progress;
         let mut work = messages.get(WORK_BEGINS..).unwrap_or_default();
         if recorded || !asked || !self.active() {
@@ -1908,6 +1952,23 @@ struct Turn {
     searches: SearchLimits,
 }
 
+/// The model's record of a command it did not call itself.
+fn typed_call(args: &Value, result: &Value) -> [Value; 2] {
+    let id = "typed-command";
+    let output: String = result["text"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(20000)
+        .collect();
+    [
+        json!({"role":"assistant","content":"","tool_calls":[{"id":id,"type":"function",
+            "function":{"name":"run_command","arguments":args.to_string()}}]}),
+        json!({"role":"tool","tool_call_id":id,
+            "content":format!("<data origin=\"shell\">{}</data>", inert(&output))}),
+    ]
+}
+
 fn picture_message(words: &str, pictures: &[String]) -> Value {
     let mut parts: Vec<_> = pictures
         .iter()
@@ -2012,7 +2073,12 @@ fn invalid_reason(schemas: &[Value], name: &str, args: &Value) -> Option<String>
                 choices.join(", ")
             ));
         }
-        return Some(format!("Not run: {key} is not valid."));
+        return Some(match field["description"].as_str() {
+            Some(allowed) if field["pattern"].is_string() => {
+                format!("Not run: {key} is not valid. {allowed}")
+            }
+            _ => format!("Not run: {key} is not valid."),
+        });
     }
     None
 }

@@ -429,3 +429,20 @@ fn exit_updates_apply_only_a_finished_download_from_the_same_session() {
     assert!(stale.finish().is_err());
     assert_eq!(f.site.current().unwrap().high, ([0, 10, 0], 2));
 }
+
+/// A program being started shares every open file for an instant, and so its locks.
+#[test]
+fn a_lock_freed_a_moment_later_is_not_another_jarvis() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("update.lock");
+    let held = files::lock(&path, false).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            drop(held);
+        });
+        files::lock(&path, false).unwrap();
+    });
+    let _held = files::lock(&path, false).unwrap();
+    assert!(files::lock(&path, true).is_err());
+}

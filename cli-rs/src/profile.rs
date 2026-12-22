@@ -306,7 +306,7 @@ fn with_numbers(mut settings: DocumentMut, dir: &ProfileDir) -> DocumentMut {
     if let Some(format) = own
         .as_ref()
         .and_then(|own| own.get("number_format")?.as_str())
-        .filter(|s| matches!(*s, "comma" | "dot"))
+        .filter(|s| matches!(*s, "comma" | "dot" | "none"))
     {
         if !settings.contains_key("chat") {
             settings["chat"] = Item::Table(Table::new());

@@ -28,6 +28,7 @@ NATIVE = {
     "frontend_design": (
         "Design new interfaces or redesign existing layouts. Exclude focused repairs."
     ),
+    "game_design": "Build, design or improve a game.",
     "rendered_ui": "Check a running page visually or test interactions.",
     "documentation": "Write or review project documentation.",
     "linting": "Run or plan lint and formatting checks.",

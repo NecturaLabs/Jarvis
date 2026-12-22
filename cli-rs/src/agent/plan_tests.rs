@@ -276,6 +276,7 @@ fn direct_guides_require_both_permissions_and_project_access_in_every_mode() {
                 for id in [
                     "project_repair",
                     "frontend_design",
+                    "game_design",
                     "rendered_ui",
                     "security_guidance",
                     "linting",

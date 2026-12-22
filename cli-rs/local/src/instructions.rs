@@ -55,6 +55,7 @@ pub fn read(args: &Value, budget: usize) -> Result<Value> {
                 .1
         }
         Some("frontend_design") => include_str!("../guides/frontend_design.md"),
+        Some("game_design") => include_str!("../guides/game_design.md"),
         Some("linting") => include_str!("../guides/linting.md"),
         Some("documentation") => include_str!("../guides/documentation.md"),
         Some("rendered_ui") => include_str!("../guides/rendered_ui.md"),

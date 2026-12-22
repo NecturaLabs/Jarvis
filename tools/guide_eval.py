@@ -76,6 +76,7 @@ HEADINGS = {
     "frontend_design": "Design for a specific reader",
     "documentation": "Start with the reader's goal",
     "linting": "Check the project's own instructions",
+    "game_design": "Make the first version look and play like a finished commercial game",
     "rendered_ui": "For compiled projects",
 }
 
@@ -103,7 +104,14 @@ def native_text(name: str, target: str = "web") -> str:
     if name == "security_guidance":
         security = root / "packages/jarvis/src/jarvis/prompts/skills/security-guidance.md"
         return security.read_text(encoding="utf-8").split("\n---\n", 1)[1].rstrip()
-    if name not in {"linting", "documentation", "frontend_design", "rendered_ui", "project_repair"}:
+    if name not in {
+        "linting",
+        "documentation",
+        "frontend_design",
+        "game_design",
+        "rendered_ui",
+        "project_repair",
+    }:
         return ""
     parts = [name]
     if name == "frontend_design":

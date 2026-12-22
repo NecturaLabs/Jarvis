@@ -9,28 +9,14 @@ pub(super) struct Pending {
     pub draft: Draft,
 }
 
-#[derive(Clone, PartialEq)]
-enum Selection {
-    Item(String),
-    Job(String),
-}
-
 #[derive(Default)]
 pub(super) struct Queue {
     pub items: Vec<Pending>,
     serial: u64,
-    selected: Option<Selection>,
+    /// Left the queue without word yet of whether Jarvis read them.
+    pub left: Vec<Pending>,
+    selected: Option<String>,
     jobs: Vec<(String, String)>,
-    editing: Option<(String, Draft)>,
-}
-
-impl Queue {
-    fn selections(&self) -> impl Iterator<Item = Selection> + '_ {
-        self.items
-            .iter()
-            .map(|p| Selection::Item(p.id.clone()))
-            .chain(self.jobs.iter().map(|(id, _)| Selection::Job(id.clone())))
-    }
 }
 
 impl App {
@@ -67,7 +53,7 @@ impl App {
         let text = draft.expand();
         let kind = match text.split_whitespace().next() {
             Some("/compact") => "compact",
-            Some(cmd) if cmd.starts_with('/') => "command",
+            Some(cmd) if cmd.starts_with(['/', '!']) => "command",
             _ => "message",
         };
         self.pending.serial += 1;
@@ -127,123 +113,91 @@ impl App {
                 draft,
             });
         }
-        self.pending.items = items;
-    }
-
-    fn restore_draft(&mut self) {
-        if let Some((_, draft)) = self.pending.editing.take() {
-            self.draft = draft;
-            self.edited();
+        // The shorter queue arrives before the event that says what was read.
+        let before = std::mem::replace(&mut self.pending.items, items);
+        let queue = &mut self.pending;
+        for old in before {
+            if queue.items.iter().all(|p| p.id != old.id) {
+                queue.left.push(old);
+            }
         }
+        let extra = queue.left.len().saturating_sub(16);
+        queue.left.drain(..extra);
     }
 
     pub(super) fn clear_pending(&mut self) {
-        self.restore_draft();
         self.pending.items.clear();
+        self.pending.left.clear();
         self.pending.jobs.clear();
         self.pending.selected = None;
     }
 
-    pub(super) fn edit_pending(&mut self, i: usize) {
-        let item = &self.pending.items[i];
-        let saved = std::mem::replace(&mut self.draft, item.draft.clone());
-        self.pending.editing = Some((item.id.clone(), saved));
-        self.pending.selected = None;
-        self.edited();
-    }
-
-    pub(super) fn editing(&self) -> bool {
-        self.pending.editing.is_some()
-    }
-
-    fn save_pending(&mut self, id: String) {
-        let Some(item) = self.pending.items.iter().find(|p| p.id == id) else {
-            self.say("That item left the queue. Esc returns to your draft.");
-            return;
+    /// Move what waits back into the message box, to edit, send again or clear. Commands run
+    /// on their own, so one comes back alone and only into an empty box.
+    pub(super) fn take_back(&mut self) -> bool {
+        let messages = self.pending.items.iter().any(|p| p.kind == "message");
+        let taken: Vec<_> = if messages {
+            let items = std::mem::take(&mut self.pending.items);
+            let (taken, rest) = items.into_iter().partition(|p| p.kind == "message");
+            self.pending.items = rest;
+            taken
+        } else if self.draft.text.is_empty() {
+            self.pending.items.pop().into_iter().collect()
+        } else {
+            vec![]
         };
-        let text = self.draft.expand();
-        let valid = match item.kind.as_str() {
-            "compact" => text.split_whitespace().next() == Some("/compact"),
-            "command" => {
-                text.split_whitespace().next() == item.draft.expand().split_whitespace().next()
-            }
-            _ => self.can_follow(),
-        };
-        if !valid || self.draft.has_media() || credential(&text) {
-            self.say("Keep the same kind of entry. Esc cancels the edit.");
-            return;
+        for item in taken.iter().rev() {
+            self.draft.precede(item.draft.clone());
         }
-        self.send(
-            json!({"type":"queue_edit","id":id,"session_id":self.data["session_id"],"text":text}),
-        );
-        self.restore_draft();
+        if !messages && !taken.is_empty() {
+            self.draft.move_to(self.draft.text.len(), false);
+        }
+        for item in &taken {
+            self.send(json!({"type":"recall","id":item.id,"session_id":self.data["session_id"]}));
+        }
+        if taken.is_empty() {
+            return false;
+        }
+        // Jarvis may have read one just before. Its acceptance then finds it here.
+        self.pending.left.extend(taken);
+        self.edited();
+        // The box holds a waiting command, not one being typed.
+        self.suggestions.clear();
+        true
     }
 
     pub(super) fn prioritize(&mut self, id: &str) {
         self.send(json!({"type":"send_now","id":id,"session_id":self.data["session_id"]}));
     }
 
+    /// Ctrl+P picks a running check to stop.
     pub(super) fn queue_key(&mut self, key: KeyEvent) -> bool {
-        let ctrl = key.modifiers == M::CONTROL;
-        if let Some((id, _)) = &self.pending.editing {
-            match key.code {
-                K::Esc => self.restore_draft(),
-                K::Enter if key.modifiers.is_empty() || ctrl => self.save_pending(id.clone()),
-                K::Char('s' | 'q') if ctrl => self.save_pending(id.clone()),
-                K::BackTab | K::Tab => {}
-                K::Char('d' | 'p' | 'x') if ctrl => {}
-                _ => return false,
-            }
-            return true;
-        }
-        let queue = &self.pending;
-        if ctrl && key.code == K::Char('p') {
-            self.pending.selected = if self.pending.selected.is_some() {
-                None
-            } else {
-                queue.selections().next()
+        let jobs = &self.pending.jobs;
+        if key.modifiers == M::CONTROL && key.code == K::Char('p') {
+            self.pending.selected = match self.pending.selected {
+                None => jobs.first().map(|j| j.0.clone()),
+                Some(_) => None,
             };
             return true;
         }
         let Some(selected) = self.pending.selected.clone() else {
             return false;
         };
-        let found = queue.selections().position(|p| p == selected);
-        let Some(i) = found else {
+        let Some(i) = jobs.iter().position(|j| j.0 == selected) else {
             self.pending.selected = None;
-            self.say("That item left the queue.");
-            return true;
+            return false;
         };
-        self.pending.selected = None;
-        let len = self.pending.items.len() + self.pending.jobs.len();
-        if matches!(key.code, K::Up | K::Down) {
-            let next = if key.code == K::Up {
-                i + len - 1
-            } else {
-                i + 1
-            };
-            let selection = self.pending.selections().nth(next % len);
-            self.pending.selected = selection;
-            return true;
-        }
-        let id = match selected {
-            Selection::Job(id) => {
-                if key.code == K::Delete {
-                    self.send(
-                        json!({"type":"job_stop","id":id,"session_id":self.data["session_id"]}),
-                    );
-                }
-                return true;
-            }
-            Selection::Item(id) => id,
+        let len = jobs.len();
+        self.pending.selected = match key.code {
+            K::Up => Some(jobs[(i + len - 1) % len].0.clone()),
+            K::Down => Some(jobs[(i + 1) % len].0.clone()),
+            _ => None,
         };
         match key.code {
-            K::Enter if ctrl => self.prioritize(&id),
-            K::Enter if key.modifiers.is_empty() => self.edit_pending(i),
-            K::Delete => {
-                self.send(json!({"type":"recall","id":id,"session_id":self.data["session_id"]}))
-            }
-            K::Esc => {}
+            K::Up | K::Down | K::Esc => {}
+            K::Delete => self.send(
+                json!({"type":"job_stop","id":selected,"session_id":self.data["session_id"]}),
+            ),
             _ => return false,
         }
         true
@@ -252,26 +206,22 @@ impl App {
     pub(crate) fn queue_rows(&self, width: usize, room: usize) -> Vec<Row> {
         let items = &self.pending.items;
         let total = items.len() + self.pending.jobs.len();
-        if total == 0 && !self.editing() || room == 0 {
+        if total == 0 || room == 0 {
             return vec![];
         }
         let mut rows = vec![];
         let focused = self
             .pending
-            .selections()
-            .position(|p| Some(&p) == self.pending.selected.as_ref());
-        let hint = if self.editing() {
-            "Editing · Enter save · Esc cancel"
-        } else if focused.is_some_and(|i| i >= items.len()) {
+            .jobs
+            .iter()
+            .position(|j| Some(&j.0) == self.pending.selected.as_ref())
+            .map(|i| i + items.len());
+        let hint = if focused.is_some() {
             "↕ · Del stop check · Esc back"
-        } else if focused.is_some() {
-            "↕ · Enter edit · Del remove · Ctrl+Enter now"
+        } else if items.is_empty() {
+            "Ctrl+P to stop a running check"
         } else {
-            if self.pending.jobs.is_empty() {
-                "Ctrl+P to edit, remove or send now"
-            } else {
-                "Ctrl+P to manage messages and running checks"
-            }
+            "Press up to edit queued messages"
         };
         let count = room.saturating_sub(1).min(3);
         let start = (focused.unwrap_or_default() + 1).saturating_sub(count);
@@ -286,18 +236,16 @@ impl App {
                 continue;
             };
             // The message looks as it will in the conversation, dimmed until Jarvis reads it.
-            let prefix = if selected || focused.is_none() {
-                "❯"
-            } else {
-                " "
-            };
             let when = if p.steer {
                 "  next step"
             } else {
                 "  after this reply"
             };
             let text = masked(&p.draft.text).replace(['\n', '\t'], " ");
-            let line = format!("{prefix} {text}");
+            let line = match text.strip_prefix('!') {
+                Some(command) => format!("! {}", command.trim_start()),
+                None => format!("❯ {text}"),
+            };
             let tail = if width >= 48 { when } else { "" };
             let mut row = Row::new(&fit(&line, width - cells(tail)), ink);
             row.push(tail, Ink::Muted);

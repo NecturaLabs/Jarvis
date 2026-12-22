@@ -119,6 +119,7 @@ fn only_trusted_current_build_can_verify_numbers() {
 #[test]
 fn bounded_actions_and_known_keys_only() {
     for (args, want) in [
+        (json!({"action":"key","key":"p"}), json!(["press", "p"])),
         (
             json!({"action":"wheel","dx":3000,"dy":-9000}),
             json!(["mouse", "wheel", "-2000", "2000"]),

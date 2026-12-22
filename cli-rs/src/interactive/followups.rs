@@ -16,7 +16,8 @@ impl Followups {
                 "message" => true,
                 "compact" => text.split_whitespace().next() == Some("/compact"),
                 "command" => {
-                    text.starts_with('/') && text.split_whitespace().next() != Some("/compact")
+                    text.starts_with(['/', '!'])
+                        && text.split_whitespace().next() != Some("/compact")
                 }
                 _ => false,
             }

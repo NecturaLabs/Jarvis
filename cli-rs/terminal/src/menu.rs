@@ -699,7 +699,11 @@ impl Config {
             "voice" if data["no_voice"] == true => vec![],
             "voice" => vec![("off", "Off"), ("on", "On")],
             "time_format" => vec![("12h", "12-hour"), ("24h", "24-hour")],
-            "number_format" => vec![("comma", "Comma (1,234.5)"), ("dot", "Dot (1.234,5)")],
+            "number_format" => vec![
+                ("comma", "Comma (1,234.5)"),
+                ("dot", "Dot (1.234,5)"),
+                ("none", "None (1234.5)"),
+            ],
             "while_working" => vec![
                 ("steer", "Steer this turn"),
                 ("queue", "Queue for the next turn"),

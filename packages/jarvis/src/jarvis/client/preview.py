@@ -438,21 +438,10 @@ class Previews:
             "ref": {"type": "string", "pattern": "@?e[0-9]{1,6}"},
             "key": {
                 "type": "string",
-                "enum": [
-                    "Tab",
-                    "Shift+Tab",
-                    "Enter",
-                    "Escape",
-                    "PageDown",
-                    "PageUp",
-                    "Space",
-                    "End",
-                    "Home",
-                    "ArrowLeft",
-                    "ArrowRight",
-                    "ArrowUp",
-                    "ArrowDown",
-                ],
+                "pattern": "Tab|Shift[+]Tab|Enter|Escape|PageDown|PageUp|Space|End|Home"
+                "|Arrow(Left|Right|Up|Down)|[A-Za-z0-9]",
+                "description": "One letter or digit, or Tab, Shift+Tab, Enter, Escape, PageDown, "
+                "PageUp, Space, End, Home, ArrowLeft, ArrowRight, ArrowUp or ArrowDown.",
             },
             "text": {"type": "string", "maxLength": 512},
             "dx": _DELTA,

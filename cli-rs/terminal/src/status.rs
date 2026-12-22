@@ -106,14 +106,14 @@ pub(crate) fn banner(data: &Value, w: usize) -> Vec<Row> {
     rows
 }
 
-pub(crate) fn title_rule(title: &str, w: usize) -> Row {
+pub(crate) fn title_rule(title: &str, w: usize, ink: Ink) -> Row {
     let title = fit(title, w.saturating_sub(12).min(40));
     if title.is_empty() {
-        return Row::new(&"─".repeat(w), Ink::Rule);
+        return Row::new(&"─".repeat(w), ink);
     }
-    let mut row = Row::new(&"─".repeat(w - cells(&title) - 4), Ink::Rule);
+    let mut row = Row::new(&"─".repeat(w - cells(&title) - 4), ink);
     row.push(&format!(" {title} "), Ink::Pink);
-    row.push("──", Ink::Rule);
+    row.push("──", ink);
     row
 }
 
@@ -288,10 +288,24 @@ fn append_meters(row: &mut Row, meters: &[Reading], mut room: usize) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn footer(data: &Value, w: usize, exit: bool, busy: Option<&str>) -> Row {
+    prompt_footer(data, w, exit, busy, false)
+}
+
+/// The footer, which names shell mode in place of the permission mode while it is on.
+pub(crate) fn prompt_footer(
+    data: &Value,
+    w: usize,
+    exit: bool,
+    busy: Option<&str>,
+    shell_mode: bool,
+) -> Row {
     let index = mode(data);
     let (_, name, _) = MODES[index];
+    let name = if shell_mode { "! for shell mode" } else { name };
     let mode_ink = match index {
+        _ if shell_mode => Ink::Pink,
         1 => Ink::Warn,
         2 => Ink::Good,
         3 | 4 => Ink::Danger,
@@ -311,7 +325,8 @@ pub(crate) fn footer(data: &Value, w: usize, exit: bool, busy: Option<&str>) -> 
         .first()
         .filter(|m| m.label == "CTX")
         .map_or(0, Reading::width);
-    let name = if index == 1 && cells(name) + usize::from(separate) + context > room {
+    let name = if index == 1 && !shell_mode && cells(name) + usize::from(separate) + context > room
+    {
         "Auto"
     } else {
         name
@@ -319,6 +334,7 @@ pub(crate) fn footer(data: &Value, w: usize, exit: bool, busy: Option<&str>) -> 
     let show_mode = take(&mut room, cells(name) + usize::from(separate));
     let mut n = usize::from(context > 0 && take(&mut room, context));
     let shell = data["shell_allowed"] == true
+        && !shell_mode
         && !matches!(index, 3 | 4)
         && show_mode
         && take(&mut room, cells(" · Shell allowed"));
@@ -338,7 +354,8 @@ pub(crate) fn footer(data: &Value, w: usize, exit: bool, busy: Option<&str>) -> 
     let mut row = Row::default();
     if show_mode {
         row.push(name, mode_ink);
-        if index != 5 && !interrupt && !exit && take(&mut room, " (SHIFT+TAB)".len()) {
+        if index != 5 && !shell_mode && !interrupt && !exit && take(&mut room, " (SHIFT+TAB)".len())
+        {
             row.push(" (", Ink::Muted);
             control(
                 &mut row,

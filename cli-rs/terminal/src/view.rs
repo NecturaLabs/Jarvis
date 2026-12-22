@@ -3,7 +3,7 @@ use crate::{
     draft::{Editor, Point},
     field,
     platform::{self, Local},
-    status::{banner, footer, title_rule},
+    status::{banner, prompt_footer, title_rule},
     text::{Ink, Row, cells, fit},
 };
 use crossterm::event::{
@@ -57,7 +57,7 @@ pub(crate) struct Frame {
     frame_id: u64,
     jump: Option<(usize, Range<usize>)>,
     editor: Editor,
-    input: Range<usize>,
+    pub input: Range<usize>,
     first: usize,
     toggles: Vec<Option<usize>>,
     menu: Range<usize>,
@@ -186,18 +186,26 @@ impl App {
         rows.extend(menu_rows);
         let notice = self.hint.as_ref().map_or("", |v| v.0.as_str());
         let mut jump = None;
+        let shell = self.shell_mode() && !panel;
+        let rule = if shell { Ink::Pink } else { Ink::Rule };
         if rules {
             let reading = self.history.reading() && !panel;
             let label = if reading {
+                let what = match self.history.unseen() {
+                    0 => "Jump to bottom".into(),
+                    1 => "1 new message".into(),
+                    n => format!("{n} new messages"),
+                };
                 if w < 30 {
-                    "Ctrl+End ↓"
+                    " Ctrl+End ↓ ".into()
                 } else {
-                    "Jump to bottom (Ctrl+End) ↓"
+                    format!(" {what} (Ctrl+End) ↓ ")
                 }
             } else {
-                notice
+                self.history.unseen();
+                notice.to_owned()
             };
-            let label = fit(label, w.saturating_sub(2));
+            let label = fit(&label, w.saturating_sub(2));
             let pad = if reading {
                 (w - cells(&label)) / 2
             } else {
@@ -208,7 +216,7 @@ impl App {
                 gap.push(&" ".repeat(pad), Ink::Plain);
                 if reading {
                     jump = Some((rows.len(), pad..pad + cells(&label)));
-                    gap.push(&label, Ink::Plain);
+                    gap.push(&label, Ink::Button);
                 } else {
                     gap.push(&label, Ink::Active);
                 }
@@ -221,7 +229,7 @@ impl App {
             } else {
                 field(&self.data, "title")
             };
-            rows.push(title_rule(title, w));
+            rows.push(title_rule(title, w, rule));
         }
         let input = rows.len()..rows.len() + count;
         for (index, line) in editor.rows.iter().enumerate().skip(first).take(count) {
@@ -249,7 +257,7 @@ impl App {
         }
 
         if rules {
-            rows.push(Row::new(&"─".repeat(w), Ink::Rule));
+            rows.push(Row::new(&"─".repeat(w), rule));
         }
         if bottom == 1 && self.renaming && !panel {
             rows.push(crate::menu::hints(
@@ -265,7 +273,13 @@ impl App {
             let footer = if !rules && !notice.is_empty() && !panel && label.is_none() {
                 Row::new(&fit(notice, w), Ink::Warn)
             } else {
-                footer(&self.data, w, self.exiting.is_some(), label.as_deref())
+                prompt_footer(
+                    &self.data,
+                    w,
+                    self.exiting.is_some(),
+                    label.as_deref(),
+                    shell,
+                )
             };
             rows.push(footer);
         }

@@ -211,6 +211,32 @@ For hosting, use serve_site with the index.html path first if available. Otherwi
 public assets only, 404 on missing files. Bind Bun.serve to 127.0.0.1 with port: 0 and
 read server.port. Honor an explicit port or report it busy. Stop only your own PID.
 Check the URL. Share it without opening a browser unless asked. Report untested states.""",
+    "game_design": """Make the first version look and play like a finished commercial game.
+Working rules alone are half of the job. Before coding, list what players of this genre expect:
+standard controls, helpers, scoring, difficulty and modes. A falling-block game, for example, needs
+a hold slot, several upcoming pieces, a clear landing shadow, a short delay before a piece locks,
+wall kicks and an even mix of pieces. Build every item on that list or leave it out of the report.
+
+Look: choose one theme and carry it through background, pieces, type and effects. Size the play
+field from the window height so it fills most of the screen on a desktop and a phone, with the
+title and status centered around it as one composition. Leave no large empty area and use no fixed
+page width. Give pieces depth with light and dark edges, shading or glow. Flat squares in default
+colors look unfinished. Keep the field calm so the action stands out. Draw on a canvas scaled by
+devicePixelRatio when many things move.
+
+Feel: answer every action at once with motion, and with sound where it fits. Ease moves, flash and
+shake lightly on impact, animate clears, hits, points and level changes. Generate short sounds with
+Web Audio after the first key press and offer a mute button. Keep reduced motion calm.
+
+Play: run the rules in fixed steps apart from drawing with requestAnimationFrame. Repeat held keys
+after a short delay, stop keys from scrolling the page and add touch controls. Pause when the
+window loses focus. Include a start screen, pause, game over with a quick restart and a saved best
+score. Start easy enough to learn and speed up in steps a player can feel.
+
+Before finishing, test the rules with a script. Then play in the preview: start, move, score, pause,
+lose and restart. Look at screenshots of the start screen, the middle of a game and game over at
+desktop and phone sizes. Compare them with a polished game of the same kind, name the three weakest
+points to yourself, fix them and look again. Report only features you saw working on the screen.""",
     "linting": """Check the project's own instructions, CI, manifests and lockfile for the
 actual commands. Prefer its existing check script, such as .lint/check.sh. For a Bun project
 with a lint script in package.json use bun run lint. Inspect the script before running it.

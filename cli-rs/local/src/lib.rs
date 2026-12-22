@@ -144,6 +144,9 @@ impl From<io::Error> for Error {
             io::ErrorKind::PermissionDenied => Self::invalid(NO_ACCESS),
             io::ErrorKind::Interrupted => Self::cancelled(),
             io::ErrorKind::AlreadyExists => Self::stale(),
+            io::ErrorKind::WouldBlock => {
+                Self::invalid("Another Jarvis is changing files here. Try again in a moment.")
+            }
             _ => Self::invalid(
                 "Choose an accessible, single-link regular file or directory within the size limit.",
             ),
@@ -309,6 +312,16 @@ impl Local {
             {
                 shown[key] = json!(self.label(&path));
             }
+        }
+        // Commands already start in the project folder.
+        if let Some((folder, rest)) = args["command"]
+            .as_str()
+            .and_then(|s| s.trim_start().strip_prefix("cd ")?.split_once("&&"))
+            && std::path::Path::new(folder.trim().trim_matches(['"', '\'']))
+                .components()
+                .eq(self.root.components())
+        {
+            shown["command"] = json!(rest.trim_start());
         }
         shown
     }
@@ -658,7 +671,7 @@ impl Local {
 
     fn audit(file: std::fs::File, receipt: &Value) -> io::Result<()> {
         let _guard = AUDIT.lock().map_err(|_| storage::invalid())?;
-        file.try_lock().map_err(io::Error::from)?;
+        storage::claim(&file)?;
         let mut lease = storage::Lease(file);
         let file = &mut lease.0;
         if !storage::inspect(file)?.single {

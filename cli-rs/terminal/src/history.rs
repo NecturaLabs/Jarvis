@@ -69,25 +69,15 @@ pub(crate) fn timing(event: &Value, elapsed: Duration, estimate: Option<f64>) ->
         return clean(given);
     }
     let secs = event["elapsed"].as_f64().unwrap_or(elapsed.as_secs_f64());
-    let ticks = (secs * 100.).round() as u64;
-    let hours = ticks / 360_000;
-    let minutes = (ticks % 360_000) / 6000;
     let mut text = match event["blocked"].as_u64().unwrap_or(0) {
         0 => "Done in ".to_owned(),
         1 => "1 action blocked · ".to_owned(),
         n => format!("{n} actions blocked · "),
     };
-    if hours > 0 {
-        text.push_str(&format!("{hours}h {minutes}m "));
-    } else if minutes > 0 {
-        text.push_str(&format!("{minutes}m "));
-    }
-    text.push_str(&format!("{}s", (ticks % 6000) as f64 / 100.));
+    text.push_str(&crate::app::format_elapsed((secs.round() as u64).max(1)));
     let rate = event["tps"].as_f64().filter(|r| *r > 0.);
     if let Some(n) = rate.or(estimate).filter(|r| r.is_finite() && *r > 0.) {
-        let prefix = if rate.is_some() { "" } else { "~" };
-        let precision = usize::from(n < 100.);
-        text.push_str(&format!(" · {prefix}{n:.precision$} TPS"));
+        text.push_str(&format!(" · {} TPS", n.round().max(1.)));
     }
     let now = jiff::Zoned::now();
     let label = event["clock"]
@@ -275,8 +265,10 @@ impl Block {
         let (body, marker, ink) = match self.role {
             Role::Question | Role::Command => {
                 let mut row = Row::default();
-                row.prose(&self.text, Ink::Plain);
-                (row, "❯ ", Ink::Pink)
+                let shell = self.text.strip_prefix('!');
+                let shell = shell.filter(|_| self.role == Role::Command);
+                row.prose(shell.map_or(&self.text, str::trim_start), Ink::Plain);
+                (row, if shell.is_some() { "! " } else { "❯ " }, Ink::Pink)
             }
             Role::Output => (crate::text::literal(&self.text), BRANCH, Ink::Muted),
             Role::Reply => (markdown(&self.text), "● ", Ink::Cyan),
@@ -363,6 +355,8 @@ pub(crate) struct History {
     pub numbers: String,
     laid_numbers: String,
     anchor: Option<(usize, usize)>,
+    /// Blocks there were when the user last saw the end.
+    seen: usize,
     scroll: isize,
     all_open: bool,
 }
@@ -614,6 +608,15 @@ impl History {
     }
     pub fn reading(&self) -> bool {
         self.anchor.is_some()
+    }
+    /// Messages that arrived since the user scrolled up.
+    pub fn unseen(&mut self) -> usize {
+        if !self.reading() {
+            self.seen = self.blocks.len();
+        }
+        let new = self.blocks.iter().skip(self.seen);
+        new.filter(|b| !matches!(b.role, Role::Tool | Role::Aside | Role::Output))
+            .count()
     }
     /// Reading back, or about to once the next page is laid out.
     pub fn away(&self) -> bool {

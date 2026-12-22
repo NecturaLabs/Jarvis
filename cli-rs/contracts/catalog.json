@@ -127,6 +127,7 @@
                 "enum": [
                   "project_repair",
                   "frontend_design",
+                  "game_design",
                   "linting",
                   "documentation",
                   "rendered_ui",
@@ -283,21 +284,8 @@
               },
               "key": {
                 "type": "string",
-                "enum": [
-                  "Tab",
-                  "Shift+Tab",
-                  "Enter",
-                  "Escape",
-                  "PageDown",
-                  "PageUp",
-                  "Space",
-                  "End",
-                  "Home",
-                  "ArrowLeft",
-                  "ArrowRight",
-                  "ArrowUp",
-                  "ArrowDown"
-                ]
+                "pattern": "Tab|Shift[+]Tab|Enter|Escape|PageDown|PageUp|Space|End|Home|Arrow(Left|Right|Up|Down)|[A-Za-z0-9]",
+                "description": "One letter or digit, or Tab, Shift+Tab, Enter, Escape, PageDown, PageUp, Space, End, Home, ArrowLeft, ArrowRight, ArrowUp or ArrowDown."
               },
               "text": {
                 "type": "string",

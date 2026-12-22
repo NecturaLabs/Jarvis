@@ -37,6 +37,21 @@ fn concurrent_first_open_has_one_lock_holder_and_only_busy_peers() {
     assert_eq!(dir.metadata("sessions.lock").unwrap().id, first.id);
 }
 
+/// A command being started shares every open file for an instant, and so its locks.
+#[test]
+fn a_lock_freed_a_moment_later_is_not_a_refusal() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = jarvis_local::ProfileDir::open(root.path(), false).unwrap();
+    let held = dir.lock_file("sessions.lock").unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            drop(held);
+        });
+        dir.lock_file("sessions.lock").unwrap();
+    });
+}
+
 struct Fixture {
     _tmp: TempDir,
     root: PathBuf,
@@ -380,6 +395,15 @@ fn shown_paths_leave_out_the_project_folder_only() {
     assert_eq!(shown(&f.root), ".");
     assert_eq!(shown(&f.other), json!(f.other));
     assert_eq!(shown("src/main.ts".as_ref()), "src/main.ts");
+    let shown = |command: String| l.shown_args(&json!({"command":command}))["command"].clone();
+    for folder in [
+        f.root.display().to_string(),
+        format!("'{}/'", f.root.display()),
+    ] {
+        assert_eq!(shown(format!("cd {folder} && make && ls")), "make && ls");
+    }
+    let elsewhere = format!("cd {} && ls", f.other.display());
+    assert_eq!(shown(elsewhere.clone()), elsewhere);
 }
 
 #[test]
@@ -800,6 +824,7 @@ fn bounded_output_and_timeout_keep_the_actual_terminal_status() {
     assert_eq!(l.recovery()["uncertain"], 1);
     // The model hears about it and works on.
     assert_eq!(r["ends"], false);
+    l.set_timeout(std::time::Duration::from_secs(30));
     let next = call(&mut l, "run_command", json!({"command":"echo still here"}));
     assert_eq!(next["ok"], true, "{next}");
 }
@@ -826,9 +851,12 @@ fn a_command_returns_when_it_is_over_and_its_server_runs_until_the_chat_closes()
             "{text}"
         );
         let beat = || fs::read_to_string(f.root.join(format!("beat{n}"))).unwrap_or_default();
-        let wait = || std::thread::sleep(std::time::Duration::from_millis(400));
+        // A busy computer can take a while to give the server its next turn.
         let first = beat();
-        wait();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while beat() == first && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         assert_ne!(first, beat(), "the server stopped with its command");
     }
     drop(l);

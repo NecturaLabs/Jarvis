@@ -26,6 +26,7 @@ RUST = {
         "file IO, network requests and access control."
     ),
     "frontend_design": "Design new interfaces and redesign UI layouts.",
+    "game_design": "Build, design or improve a game.",
     "rendered_ui": "Check a running interface in the browser.",
     "documentation": "Write and review documentation.",
     "linting": "Check formatting and lint configuration.",

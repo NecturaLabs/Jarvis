@@ -10,7 +10,7 @@ use crossterm::event::{
 use serde_json::json;
 use std::sync::mpsc::channel;
 
-fn start() -> (App, Receiver<Value>) {
+pub(super) fn start() -> (App, Receiver<Value>) {
     let (tx, rx) = channel();
     (
         App::new(
@@ -21,20 +21,20 @@ fn start() -> (App, Receiver<Value>) {
     )
 }
 
-fn key(app: &mut App, code: K) {
+pub(super) fn key(app: &mut App, code: K) {
     modified(app, code, M::NONE);
 }
-fn modified(app: &mut App, code: K, mods: M) {
+pub(super) fn modified(app: &mut App, code: K, mods: M) {
     app.key(KeyEvent::new(code, mods), 80, 10);
 }
-fn ctrl(app: &mut App, c: char) {
+pub(super) fn ctrl(app: &mut App, c: char) {
     modified(app, K::Char(c), M::CONTROL);
 }
-fn enter(app: &mut App, text: &str) {
+pub(super) fn enter(app: &mut App, text: &str) {
     app.paste(text);
     key(app, K::Enter);
 }
-fn screen(app: &mut App, w: usize, h: usize) -> Vec<String> {
+pub(super) fn screen(app: &mut App, w: usize, h: usize) -> Vec<String> {
     let frame = app.frame(w, h);
     assert_eq!(frame.rows.len(), h);
     if let Some((y, x)) = frame.cursor {
@@ -214,10 +214,7 @@ fn never_execute_commands_or_send_media_as_followups() {
     let (mut app, rx) = start();
     enter(&mut app, "task");
     rx.recv().unwrap();
-    for body in [
-        format!("!echo {}", "s".repeat(502)),
-        "sudo -S example".into(),
-    ] {
+    for body in ["!sudo -S example".to_owned(), "sudo -S example".into()] {
         app.paste(&body);
         ctrl(&mut app, 'q');
         ctrl(&mut app, 's');
@@ -245,20 +242,17 @@ fn never_execute_commands_or_send_media_as_followups() {
         .unwrap();
     assert!(page[at].contains("after this reply"));
     assert_eq!(page[at - 1].trim(), "");
-    assert!(page[at + 1].contains("Ctrl+P to edit, remove or send now"));
+    assert!(page[at + 1].contains("Press up to edit queued messages"));
     assert_eq!(page[at + 2].trim(), "");
     assert!(
         page[..at]
             .iter()
             .any(|row| row.contains("Working") || row.contains("Thinking"))
     );
-    // Editing is separate from removal and never submits a command.
+    // Up takes it out of the queue and never submits it.
     key(&mut app, K::Up);
-    assert!(rx.try_recv().is_err());
     assert_eq!(app.draft.expand(), "/clear");
-    key(&mut app, K::Esc);
-    ctrl(&mut app, 'p');
-    key(&mut app, K::Delete);
+    ctrl(&mut app, 'u');
     assert_eq!(
         rx.try_recv().unwrap(),
         json!({"type":"recall","id":"ui-1","session_id":"fixture"})
@@ -304,12 +298,13 @@ fn followup_queue_edit_and_interrupt_are_ordered() {
     ctrl(&mut app, 'q');
     assert_eq!(rx.recv().unwrap()["type"], "queue");
     key(&mut app, K::Up);
-    assert!(rx.try_recv().is_err());
+    assert_eq!(rx.try_recv().unwrap()["type"], "recall");
     assert_eq!(app.draft.text, "later");
+    app.draft.move_to(5, false);
     app.paste("!");
     ctrl(&mut app, 'q');
     let edit = rx.try_recv().unwrap();
-    assert_eq!(edit["type"], "queue_edit");
+    assert_eq!(edit["type"], "queue");
     assert_eq!(edit["text"], "later!");
     app.paste("now");
     ctrl(&mut app, 'x');
@@ -443,7 +438,7 @@ fn clock_and_rate_rounding_change_only_footer() {
         Duration::ZERO,
         None,
     );
-    assert_eq!(stats, "1 action blocked · 1m 0s · 48.5 TPS · 12:15");
+    assert_eq!(stats, "1 action blocked · 1m 0s · 49 TPS · 12:15");
 }
 
 #[test]
@@ -988,7 +983,7 @@ fn desktop_turn_spacing_and_settings_match_the_inline_client() {
     assert!(f.contains("high") && f.find("high").unwrap() < 45);
 }
 
-fn with_recall(entries: Value) -> (App, Receiver<Value>) {
+pub(super) fn with_recall(entries: Value) -> (App, Receiver<Value>) {
     let (tx, rx) = channel();
     (
         App::new(
@@ -1045,13 +1040,9 @@ fn persist_only_accepted_input_and_never_bodies_or_generated_commands() {
     assert_eq!(rx.try_recv().unwrap()["type"], "steer");
     assert!(rx.try_recv().is_err());
     key(&mut app, K::Up);
-    assert!(rx.try_recv().is_err());
+    assert_eq!(rx.try_recv().unwrap()["type"], "recall");
     ctrl(&mut app, 'u');
     assert!(app.draft.text.is_empty() && rx.try_recv().is_err());
-    key(&mut app, K::Esc);
-    ctrl(&mut app, 'p');
-    key(&mut app, K::Delete);
-    assert_eq!(rx.try_recv().unwrap()["type"], "recall");
     app.receive(json!({"type":"pending","items":[]}));
     enter(&mut app, "accepted");
     assert_eq!(rx.try_recv().unwrap()["type"], "steer");
@@ -1410,6 +1401,10 @@ fn numbers_follow_the_chosen_format() {
         crate::figures("Done. Next, 3:24", "dot"),
         "Done. Next, 3:24"
     );
+    assert_eq!(
+        crate::figures("~33,365 tokens · 80.6 TPS", "none"),
+        "~33365 tokens · 80.6 TPS"
+    );
     let (mut app, rx) = start();
     enter(&mut app, "Count them");
     app.receive(json!({"type":"progress","phase":"generating","estimated_tokens":33365}));
@@ -1459,7 +1454,7 @@ fn the_conversation_never_touches_what_surrounds_it() {
 }
 
 #[test]
-fn busy_edit_prefers_steers_and_keeps_other_items_visible() {
+fn waiting_messages_come_back_in_reading_order() {
     let (mut app, rx) = start();
     enter(&mut app, "first");
     enter(&mut app, "change-this");
@@ -1469,9 +1464,9 @@ fn busy_edit_prefers_steers_and_keeps_other_items_visible() {
     }
     assert!(screen(&mut app, 80, 22).join("").contains("change-this"));
     key(&mut app, K::Up);
-    assert_eq!(app.draft.text, "change-this");
-    assert_eq!(rx.try_iter().last().unwrap()["text"], "newest");
-    assert!(screen(&mut app, 80, 22).join("").contains("oldest"));
+    // In the order Jarvis would have read them.
+    assert_eq!(app.draft.text, "change-this\noldest\nnewest");
+    assert_eq!(rx.try_iter().filter(|e| e["type"] == "recall").count(), 3);
 }
 
 #[test]
@@ -2018,7 +2013,7 @@ fn timers_include_hours_for_long_turns() {
             Duration::ZERO,
             None
         ),
-        "Done in 1h 44m 1.5s · 14:05"
+        "Done in 1h 44m 2s · 14:05"
     );
     assert_eq!(
         timing(
@@ -2953,29 +2948,27 @@ fn busy_commands_and_duplicate_messages_keep_their_ids_and_draft() {
     let b = rx.try_recv().unwrap();
     assert_ne!(a["id"], b["id"]);
     app.paste("draft");
-    ctrl(&mut app, 'p');
-    key(&mut app, K::Down);
-    key(&mut app, K::Enter);
-    app.paste(" changed");
-    key(&mut app, K::Enter);
-    let edit = rx.try_recv().unwrap();
-    assert_eq!(
-        edit,
-        json!({"type":"queue_edit","id":a["id"],"session_id":"fixture","text":"same changed"})
+    // Both messages come back by their own IDs. The command keeps waiting.
+    key(&mut app, K::Up);
+    for sent in [&a, &b] {
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({"type":"recall","id":sent["id"],"session_id":"fixture"})
+        );
+    }
+    assert_eq!(app.draft.text, "same\nsame\ndraft");
+    assert!(
+        screen(&mut app, 80, 24)
+            .join("\n")
+            .contains("❯ /compact dates")
     );
-    assert_eq!(app.draft.text, "draft");
-    ctrl(&mut app, 'p');
-    key(&mut app, K::Delete);
-    assert_eq!(rx.try_recv().unwrap()["id"], compact["id"]);
-    app.receive(json!({"type":"pending","session_id":"fixture","items":[a,b]}));
-    ctrl(&mut app, 'p');
-    key(&mut app, K::Down);
+    app.draft = Draft::default();
+    app.receive(json!({"type":"pending","session_id":"fixture","items":[b,compact]}));
     modified(&mut app, K::Enter, M::CONTROL);
     assert_eq!(
         rx.try_recv().unwrap(),
         json!({"type":"send_now","id":b["id"],"session_id":"fixture"})
     );
-    assert_eq!(app.draft.text, "draft");
     assert!(rx.try_recv().is_err());
 }
 #[test]
@@ -3197,7 +3190,11 @@ fn the_task_list_stays_with_the_progress_line() {
     );
     app.receive(json!({"type":"plan","entries":[{"content":"Only job","status":"completed"}]}));
     app.receive(json!({"type":"answer","text":"Finished."}));
-    assert!(!text(&screen(&mut app, 80, 40)).contains("Only job"));
+    let body = text(&screen(&mut app, 80, 40));
+    assert!(
+        body.contains("● Tasks\n  ⎿  ✓ Only job\n\n● Finished."),
+        "{body}"
+    );
 }
 
 #[test]
