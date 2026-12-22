@@ -101,6 +101,10 @@ came first, `finish` says so instead, and nothing may take the request up again.
   schema it cannot check is refused. It cannot stand for `use_tools`, `todo_write` or `no_action`.
 - **A `description`** in a tool that runs `here` replaces the words of the catalog about it, which tell of the user's own
   computer. Its arguments and rules stay.
+- **`origin`** in the result of a defined tool replaces the one of its definition for this result. What counts as writing
+  files stays with the definition.
+- **`note`** in the result of a defined tool holds words of the other side for the model, up to 8,000 characters. They follow
+  the result, outside its data, and are never text from outside.
 - **`pictures`** in the result of a defined tool, as PNG, JPEG, WebP or GIF `data:` URLs, are shown to the model if the
   request has the ability `pictures` and `vision`, up to six in one step. They count as text from outside.
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).

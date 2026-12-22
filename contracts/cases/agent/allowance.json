@@ -1,0 +1,165 @@
+[
+  {
+    "name": "the last step answers from what was found",
+    "request": "What is it?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "a"
+        }
+      },
+      "High at nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "answer": "High at nine.",
+      "tells": [
+        "That was the last step this request may take"
+      ],
+      "outside": true
+    },
+    "limits": {
+      "max_steps": 2
+    }
+  },
+  {
+    "name": "nothing runs after the last step",
+    "request": "What is it?",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "look_up",
+        "args": {
+          "target": "b"
+        }
+      },
+      "never asked for"
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "unsaid": "never",
+      "outcome": "completed",
+      "outside": true
+    },
+    "limits": {
+      "max_steps": 2
+    }
+  },
+  {
+    "name": "a call past the most allowed does not run and the request still answers",
+    "request": "Send both",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      {
+        "call": "send",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "call": "send",
+        "args": {
+          "target": "b"
+        }
+      },
+      "Only the first one went out."
+    ],
+    "results": [
+      {
+        "text": "Sent."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "send"
+      ],
+      "answer": "Only the first one went out."
+    },
+    "limits": {
+      "max_tool_calls": 1
+    }
+  },
+  {
+    "name": "a request without calls needs no reminder",
+    "request": "How are you?",
+    "tools": [
+      "send"
+    ],
+    "model": [
+      "Fine, thanks."
+    ],
+    "results": [],
+    "expect": {
+      "ran": [],
+      "answer": "Fine, thanks."
+    },
+    "limits": {
+      "max_steps": 1
+    }
+  },
+  {
+    "name": "a long answer goes on without taking a step",
+    "request": "Tell me",
+    "tools": [
+      "look_up"
+    ],
+    "model": [
+      {
+        "call": "look_up",
+        "args": {
+          "target": "a"
+        }
+      },
+      {
+        "cut": "The tide is "
+      },
+      {
+        "cut": "high at "
+      },
+      "nine."
+    ],
+    "results": [
+      {
+        "text": "High at nine."
+      }
+    ],
+    "expect": {
+      "ran": [
+        "look_up"
+      ],
+      "answer": "The tide is high at nine.",
+      "outside": true
+    },
+    "limits": {
+      "max_steps": 3
+    }
+  }
+]

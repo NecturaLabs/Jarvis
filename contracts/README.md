@@ -16,7 +16,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |
 | `help.json` | The terminal client's commands, help text and settings names. |
 | `guides/` | `system.md`, the text the terminal client's prompt begins with, and the guides that both the client and the server give the model. |
-| `cases/` | Inputs with the answer each side that has the rule must give, for rules that more than one language has to run. |
+| `cases/` | Inputs with the answer each side that has the rule must give, for rules that more than one language has to run. `cases/agent/` holds whole requests: the replies of a scripted model and the results of its tools, then what must have run, what the user reads and what the chat keeps. Where Python still answers otherwise, `python` says how and which side wins. |
 
 How each side reads them:
 

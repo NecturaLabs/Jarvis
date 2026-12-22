@@ -202,6 +202,17 @@ impl Guard {
         }
     }
 
+    /// What to say when something was done and the model has no words for it. None when nothing was.
+    pub fn wordless(&self) -> Option<String> {
+        if self.port.is_some() || self.uncertain {
+            Some(self.fallback())
+        } else if !self.missed.is_empty() {
+            Some("Some actions failed or were refused, so part of this may be unfinished.".into())
+        } else {
+            (self.wins > 0).then(|| "Done.".into())
+        }
+    }
+
     fn with_site(&self, words: String) -> String {
         let Some(port) = self.port else { return words };
         let url = format!("http://127.0.0.1:{port}/");

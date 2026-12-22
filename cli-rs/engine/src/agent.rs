@@ -40,8 +40,8 @@ use dispatch::page_address;
 pub use receipts::display_outcome;
 use receipts::{denial, local_receipt, masked, public_receipt, tool_event, tool_receipt};
 use replies::{
-    ANSWER_RECORDED, Draft, TYPED_COMMAND, explicit_answer, guessed, measured_completion,
-    picture_message, second_try, typed_call,
+    ANSWER_RECORDED, Draft, MAX_PARTS, TYPED_COMMAND, explicit_answer, guessed, joined, looped_at,
+    measured_completion, picture_message, second_try, typed_call,
 };
 use state::Turn;
 use steps::Limits;
@@ -520,3 +520,5 @@ mod fake;
 mod plan_tests;
 #[cfg(test)]
 mod refusal_tests;
+#[cfg(test)]
+mod replies_tests;

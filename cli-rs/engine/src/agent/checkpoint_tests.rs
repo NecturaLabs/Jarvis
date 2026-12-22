@@ -121,8 +121,8 @@ fn a_restart_forgets_no_text_from_outside_and_no_limit() {
     let (mut rt, _) = with_checkpoints(vec![load, say("Too late.")]);
     rt.abilities.unlimited = false;
     rt.host.settings.max_steps = 2;
-    let failed = resume(&mut rt, state.clone(), &[]).unwrap_err();
-    assert_eq!(failed.to_string(), "Step limit reached");
+    let ended = resume(&mut rt, state.clone(), &[]).unwrap();
+    assert!(ended.starts_with("That needed more steps"), "{ended}");
     // So does the time it took.
     let mut late = state;
     late["elapsed_ms"] = json!(601_000);
@@ -157,8 +157,8 @@ fn a_restart_keeps_the_name_of_the_chat_and_counts_the_cut_call() {
     let (mut rt, world) = with_checkpoints(vec![make("b"), say("Done.")]);
     rt.abilities.unlimited = false;
     rt.host.settings.max_tool_calls = 2;
-    let failed = resume(&mut rt, state, &[]).unwrap_err();
-    assert_eq!(failed.to_string(), "Tool call limit reached");
+    resume(&mut rt, state, &[]).unwrap();
+    assert_eq!(rt.receipts.last().unwrap()["reason"], "limit");
     assert!(world.ran.borrow().is_empty());
     assert_eq!(rt.host.conv.meta["title"], "Garden plans");
 }
@@ -426,15 +426,16 @@ fn with_words(rt: &mut Runtime<Fake>, state: Value, cancel: bool) -> Result<Stri
 #[test]
 fn words_the_model_did_not_get_to_read_stay_in_the_chat() {
     let whole = "Write the plan\nIn blue";
-    // The user stops it, or it reaches a limit, before the model is asked again.
+    // The user stops it, or its time ends, before the model is asked again.
     let (mut rt, world) = with_checkpoints(vec![]);
     assert!(with_words(&mut rt, todays(), true).is_err());
     assert_eq!(turn(&world)["request"], whole);
     let (mut rt, world) = with_checkpoints(vec![]);
     rt.abilities.unlimited = false;
-    rt.host.settings.max_tool_calls = 1;
-    let failed = with_words(&mut rt, todays(), false).unwrap_err();
-    assert_eq!(failed.to_string(), "Tool call limit reached");
+    let mut late = todays();
+    late["elapsed_ms"] = json!(601_000);
+    let failed = with_words(&mut rt, late, false).unwrap_err();
+    assert_eq!(failed.to_string(), "Request timed out");
     assert_eq!(turn(&world)["request"], whole);
     // Otherwise the model reads them once, and the chat holds them once.
     let (mut rt, world) = with_checkpoints(vec![say("Fine.")]);

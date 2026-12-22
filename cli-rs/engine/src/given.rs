@@ -75,6 +75,13 @@ impl Given {
             .or_else(|| named(&self.reworded, name))
             .or_else(|| tools::lookup(name))
     }
+    /// Where the text of a defined tool's result comes from: what the result says itself, or else
+    /// the definition. What is no plain word is text from outside.
+    pub fn origin<'a>(&'a self, name: &str, result: &'a Value) -> Option<&'a str> {
+        let tool = self.defined(name)?;
+        let origin = result.get("origin").unwrap_or(&tool["origin"]);
+        Some(origin.as_str().filter(|text| word(text)).unwrap_or("web"))
+    }
     /// Whether a tool changes something.
     pub fn acts(&self, name: &str) -> bool {
         self.lookup(name).is_some_and(|tool| tool["effect"] == true)
@@ -103,10 +110,11 @@ fn named<'a>(tools: &'a [Value], name: &str) -> Option<&'a Value> {
         .find(|tool| tool["schema"]["function"]["name"] == name)
 }
 
+pub(crate) fn word(text: &str) -> bool {
+    (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
 fn entry(name: &str, definition: Definition) -> Result<Value, String> {
-    let word = |text: &str| {
-        (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-    };
     if !word(name) || OWN.contains(&name) {
         return Err("has a name it cannot have".into());
     }

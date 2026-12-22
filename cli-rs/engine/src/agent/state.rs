@@ -63,6 +63,9 @@ pub(super) struct Turn {
     pub(super) stop: Option<String>,
     pub(super) inspection_only: bool,
     pub(super) rejected_batches: u8,
+    /// No step or call is left for more work.
+    #[serde(default)]
+    pub(super) over: bool,
     pub(super) evidence: HashSet<String>,
     pub(super) inspection_keys: HashSet<String>,
     /// Previews and served sites, allowed again once the files may have changed.
@@ -230,7 +233,7 @@ impl Turn {
         }
     }
     pub(super) fn report_only(&self) -> bool {
-        self.rejected_batches >= 3
+        self.over || self.rejected_batches >= 3
     }
     pub(super) fn revisit(&mut self) {
         self.rejected_batches = 0;
