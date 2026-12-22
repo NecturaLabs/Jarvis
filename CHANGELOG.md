@@ -1245,6 +1245,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
+  name. An engine made for one kind of model is kept while the model's run config names a file in it.
 - `jarvisctl update --apply` no longer reports that the voice service is not answering when it is, and no longer takes a
   good update back for it. Its last check looked in the terminal client's folder instead of the server's.
 - Jarvis Web answers again when Spotify's operations run in Rust, which is the default. Every message ended in the
