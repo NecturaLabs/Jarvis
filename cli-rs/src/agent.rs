@@ -2744,7 +2744,9 @@ impl Turn {
                 let ran = command
                     .split(['&', '|', ';', '\n'])
                     .any(|part| LINTER.is_match(part) && !SETUP.is_match(part));
-                if ran {
+                if ran && result["category"] == "denied" {
+                    self.lint_asks = 3;
+                } else if ran {
                     self.lint_moved = true;
                     // After a pipe or a semicolon the exit code belongs to another program. Exit 3
                     // from the shared check script means it passed with a tool missing.
@@ -2888,8 +2890,9 @@ impl Turn {
             self.lint_moved = false;
             notes.push(
                 "(Automatic reminder, not from the user. Do not mention it.) You changed code in this request and no linter has passed on it since. \
-                 Run the project's formatter and automatic fixes first, then its linter and type check, without a pipe that hides the exit code. Fix every finding that is left at its cause, minor ones too, all in one step. If you started this project and it has no linter, \
-                 read the linting guide and add it. If the user forbade it or no linter can run, answer and say the code was not linted."
+                 If the user told you not to run commands or not to check it, run nothing: give your answer again and say the code was not linted. \
+                 Otherwise run the project's formatter and automatic fixes first, then its linter and type check, without a pipe that hides the exit code. Fix every finding that is left at its cause, minor ones too, all in one step. If you started this project and it has no linter, \
+                 read the linting guide and add it. If no linter can run, answer and say the code was not linted."
                     .to_owned(),
             );
         }
@@ -2903,7 +2906,7 @@ impl Turn {
                 "(Automatic reminder, not from the user. Do not mention it.) Audit your work before you answer, as a strict reviewer who did not write it. \
                  Read the user's request again and check each part of it against the files as they are now, not as you remember them. \
                  Look for wrong or missing behavior, unhandled errors, edge cases, security problems, code used nowhere, leftovers of yours, \
-                 rules without a test you saw fail first, and anything you are about to claim without having seen it work. Fix every finding in what you made, then run the checks again. \
+                 rules without a test you saw fail first, and anything you are about to claim without having seen it work. Fix every finding in what you made, then run the checks again, unless the user told you not to run commands. \
                  Problems in the user's own code outside this request you only mention. If you find nothing, answer."
                     .to_owned(),
             );

@@ -284,6 +284,29 @@ fn failing_lint_comes_back_while_work_continues_and_stops_after_three() {
 }
 
 #[test]
+fn the_lint_reminder_puts_the_user_first_and_ends_with_a_refusal() {
+    let mut turn = Turn::default();
+    turn.note_lint(
+        "write_file",
+        &json!({"path":"main.rs"}),
+        &json!({"ok":true}),
+    );
+    let mut messages = vec![];
+    assert!(turn.carry_on("Done", None, false, &mut messages));
+    let note = messages[1]["content"].as_str().unwrap();
+    let (first, rest) = note.split_once("Otherwise").unwrap();
+    assert!(first.contains("told you not to run commands"), "{note}");
+    assert!(!first.contains("formatter"), "{note}");
+    assert!(rest.contains("formatter"), "{note}");
+    turn.note_lint(
+        "run_command",
+        &json!({"command":"cargo clippy"}),
+        &json!({"ok":false,"started":false,"category":"denied"}),
+    );
+    assert!(!turn.carry_on("Done", None, false, &mut vec![]));
+}
+
+#[test]
 fn larger_code_work_is_audited_once_after_its_tasks() {
     let ok = json!({"ok":true});
     let mut turn = Turn::default();
