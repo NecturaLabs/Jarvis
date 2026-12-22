@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
+import first_audio
 import pytest
 from test_agent import stream_pieces
 from webchat_engine import PROGRAM, called, require_engine, said
@@ -20,7 +21,7 @@ from webchat_engine import PROGRAM, called, require_engine, said
 from jarvis import paths
 from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.claims import model_failure
-from jarvis.agent.constants import NO_ACTION, STOPPED_REPLY, TOO_LONG
+from jarvis.agent.constants import LOST, NO_ACTION, STOPPED_REPLY, TOO_LONG
 from jarvis.audit import AuditLog
 from jarvis.config import EFFORTS, AgentConfig, Config
 from jarvis.longterm.store import MemoryStore
@@ -33,7 +34,7 @@ from jarvis.secretfile import ensure_api_key
 from jarvis_host import app, modes
 from jarvis_host.app import no_action_operation, strata_key_file
 from jarvis_host.cli import doctor, frontends
-from jarvis_host.engineagent import LOST, EngineAgent
+from jarvis_host.engineagent import EngineAgent
 from jarvis_host.personaprompt import WEB_VIA
 from jarvis_host.router import use_tools_operation
 
@@ -618,3 +619,14 @@ def test_a_long_chat_is_read_once_in_a_small_window() -> None:
     assert len(model.asked) == rounds
     for before, after in itertools.pairwise(model.asked):
         assert after[: len(before)] == before
+
+
+def test_the_first_sentence_is_timed_on_the_engine() -> None:
+    model = Model([said("High at noon. Low at six."), said("In spring. And in autumn.")])
+
+    samples = first_audio.measure(
+        cast("Any", model), Config(), ["the tide?", "when is it highest?"], 1, engine=PROGRAM
+    )
+
+    assert [(sample.failed, sample.sentences) for sample in samples] == [(None, 2), (None, 2)]
+    assert all(sample.first_s is not None and sample.first_s < 5 for sample in samples)
