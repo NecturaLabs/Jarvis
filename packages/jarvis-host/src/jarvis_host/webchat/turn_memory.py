@@ -12,6 +12,7 @@ import time
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, cast
 
+from jarvis import contract
 from jarvis.agent.constants import STOPPED
 from jarvis.jsonutil import obj
 from jarvis.memory import STEERED, Conversation, Turn, origin_name, saved_turn
@@ -299,7 +300,7 @@ def _clean_rehydration(raw: dict[str, Any]) -> dict[str, Any]:
             {"status": str(row["status"]), "content": str(row["content"])[:200]}
             for row in todos[:40]
             if isinstance(row, dict)
-            and row.get("status") in {"pending", "in_progress", "completed"}
+            and row.get("status") in contract.CHOICES["todo_status"]
             and isinstance(row.get("content"), str)
             and row["content"].strip()
         ]

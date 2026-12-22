@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from jarvis import contract
 from jarvis.jsonutil import objs
 from jarvis.operations import Operation, OperationError, Result, one_line
 
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 NAME = "todo_write"
-MAX_ITEMS = 20
+MAX_ITEMS: int = contract.LIMITS["todo"]["items"]
 
 
 class Status(StrEnum):

@@ -16,7 +16,6 @@ from jarvis_host.webchat.usage import (
     UsageStore,
     clean_spent,
     in_words,
-    reset_words,
 )
 
 if TYPE_CHECKING:
@@ -119,9 +118,7 @@ def test_over_a_limit_the_call_is_refused_with_its_reset(tmp_path: Path, clock: 
     store.record("tester", Spent(prompt=200))
     used = store.usage("tester")
     assert used.blocking() == ("five", START + FIVE_HOURS)
-    assert used.refusal(clock.now, clock_time=False) == (
-        "You've reached your 5-hour limit. It resets in 5 h."
-    )
+    assert used.refusal(clock.now) == ("You've reached your 5-hour limit. It resets in 5 h.")
     for hour in range(1, 4):  # the week fills too: the later reset is the one given
         clock.now = START + hour * FIVE_HOURS
         store.record("tester", Spent(prompt=1000))
@@ -165,8 +162,6 @@ def test_a_wait_is_said_in_days_hours_and_minutes() -> None:
     assert in_words(30) == "1 min"
     assert in_words(72 * 60) == "1 h 12 min"
     assert in_words(3 * 86400 + 4 * 3600) == "3 d 4 h"
-    assert reset_words(START + 600, START, clock_time=False) == "in 10 min"
-    assert reset_words(START + 600, START).endswith(", in 10 min")
 
 
 def test_the_workers_token_report_is_checked_and_added_up() -> None:
@@ -186,14 +181,14 @@ def test_hourly_transfer_limits_window_reset_and_t0_unlimited(tmp_path: Path, cl
     store = UsageStore(tmp_path / "usage.sqlite3", limits, lambda p: p == "owner", clock)
 
     # Single transfer larger than limit is refused without starting the window
-    words, resets = store.charge_transfer("tester", "upload", 1500, clock_time=False)
+    words, resets = store.charge_transfer("tester", "upload", 1500)
     assert "larger than your hourly upload limit" in words
     assert resets is None
     assert store.usage("tester").upload.used == 0
 
     # Within limit starts the 1-hour window
     assert store.charge_transfer("tester", "upload", 700, source="cli") == ("", None)
-    words, resets = store.charge_transfer("tester", "upload", 400, clock_time=False)
+    words, resets = store.charge_transfer("tester", "upload", 400)
     assert "hourly upload limit" in words
     assert resets == START + HOUR
     assert store.usage("tester").upload.used == 700

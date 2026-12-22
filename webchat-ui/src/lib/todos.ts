@@ -1,14 +1,16 @@
+import { todo_status } from "@contracts/choices.json";
+import { todo as limits } from "@contracts/limits.json";
+import { valuesOf } from "@/lib/choices";
 import type { TodoItem } from "@/types";
 
-const MAX_TODOS = 50;
-const STATUSES = new Set<TodoItem["status"]>(["pending", "in_progress", "completed"]);
+const STATUSES = new Set<TodoItem["status"]>(valuesOf(todo_status));
 
 /** The rows of a `todos` event that can be shown: words, a known status, at most a phone's worth. */
 export function normalizeTodos(raw: unknown): TodoItem[] {
   if (!Array.isArray(raw)) return [];
   const rows: TodoItem[] = [];
   for (const row of raw) {
-    if (rows.length >= MAX_TODOS) break;
+    if (rows.length >= limits.items) break;
     if (typeof row !== "object" || row === null) continue;
     const { content, status, activeForm } = row as Record<string, unknown>;
     if (typeof content !== "string" || !content.trim()) continue;

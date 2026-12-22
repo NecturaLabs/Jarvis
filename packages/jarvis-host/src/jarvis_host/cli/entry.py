@@ -154,6 +154,7 @@ def _agent_voice(_args: argparse.Namespace) -> dict[str, object]:
         "voices": [
             {
                 "id": v.choice,
+                "name": v.name,
                 "accent": v.accent,
                 "gender": v.gender,
                 "grade": v.grade,

@@ -4,6 +4,14 @@ import type { TimeFormat } from "@/types";
 /** The clock the viewer chose in Settings; 12-hour unless they picked 24-hour. */
 export const TimeFormatContext = React.createContext<TimeFormat>("12h");
 
+/** A time of day in English: "6:45 AM", or "06:45" on a 24-hour clock. */
+export function clockTime(at: Date, clock: TimeFormat): string {
+  const day = clock === "24h";
+  return at.toLocaleTimeString("en-US", {
+    hour: day ? "2-digit" : "numeric", minute: "2-digit", hourCycle: day ? "h23" : "h12",
+  });
+}
+
 /**
  * When a message was sent, in the viewer's own locale on the clock they chose: "6:45 AM" today,
  * "Yesterday 6:45 AM", then "Dec 7, 6:45 AM" (with the year once it is not this one). The clock is

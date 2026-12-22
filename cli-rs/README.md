@@ -19,9 +19,11 @@ plain HTTP fixtures skip TLS setup entirely.
 
 ## Contract checks
 
-The binary embeds two files from `contracts/`. `catalog.json` holds the prompt and
-the tool descriptions, and `help.json` the help text and settings names. Edit them
-by hand. The catalog lists all optional services. A running client must also
+The client embeds the files in the repository's [`contracts/`](../contracts/README.md), which the
+server and the web page read, too. The crate `contracts` reads limits and lists from them
+while it compiles. `catalog.json` holds the tool descriptions, and `help.json` the help
+text and settings names. The prompt begins with `guides/system.md`. Edit them by hand.
+The catalog lists all optional services. A running client must also
 check availability, channel, trust and permission mode before dispatch.
 
 The **Native client** workflow builds standalone archives for Linux, macOS and Windows

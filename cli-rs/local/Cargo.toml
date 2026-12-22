@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+jarvis-contracts = { path = "../contracts" }
 getrandom = "0.4"
 num-bigint = "0.4"
 num-rational = "0.4"

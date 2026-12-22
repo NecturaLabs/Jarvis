@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from jarvis import config
+from jarvis import config, contract
 from jarvis.transcript import SESSION_ID
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, discard_pictures, image_id
 from jarvis_host.webchat.runs import ProfileLease, Run
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.store import Chats
 
-MAX_INPUT = 10_000
+MAX_INPUT: int = contract.LIMITS["message"]["characters"]
 
 
 def read_meta(file: Path) -> dict[str, object] | None:

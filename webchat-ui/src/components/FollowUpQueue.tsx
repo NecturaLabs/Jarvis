@@ -3,12 +3,11 @@ import { Check, ListPlus, CornerDownRight, Pause, PencilLine, X } from "lucide-r
 import {
   editOutcome, focusAfter, leftAlone, leftLine, queueAnnouncement, startedLine, type EditTrigger, type QueueIntent,
 } from "@/lib/queueEdit";
+import { MAX_MESSAGE_LEN } from "@/lib/api";
 import { pausedLine, queueHeading, queueLine } from "@/lib/runWords";
 import { cn } from "@/lib/utils";
 import type { QueueItem, QueueView } from "@/types";
 
-/** A queued message is as long as a sent one may be (the server's `MAX_INPUT`). */
-const MAX_WORDS = 10_000;
 
 interface FollowUpQueueProps {
   /** The open chat's queue as the server keeps it. */
@@ -339,7 +338,7 @@ function EditField({ index, original, onSave, onClose }: {
         rows={1}
         dir="auto"
         value={draft}
-        maxLength={MAX_WORDS}
+        maxLength={MAX_MESSAGE_LEN}
         readOnly={saving}
         aria-busy={saving || undefined}
         aria-label={`Edit queued message ${index}`}

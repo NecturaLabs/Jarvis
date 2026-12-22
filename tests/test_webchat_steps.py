@@ -551,7 +551,8 @@ def test_preview_addresses_stay_out_of_activity() -> None:
     assert row
     assert "127.0.0.1" not in str(row)
     assert "46570" not in str(row)
-    assert "/jarvis/shared" not in steps.mask("File /jarvis/shared/jarvis/module.py")
+    for path in ("/jarvis/packages/jarvis/src/module.py", "/jarvis/contracts/limits.json"):
+        assert steps.mask(f"File {path}").startswith("File [jarvis]/")
 
 
 def test_terminal_codes_follow_the_action_and_keep_existing_details() -> None:

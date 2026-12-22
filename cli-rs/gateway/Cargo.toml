@@ -10,6 +10,7 @@ publish = false
 voice = []
 
 [dependencies]
+jarvis-contracts = { path = "../contracts" }
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 jarvis-engine = { path = "../engine" }

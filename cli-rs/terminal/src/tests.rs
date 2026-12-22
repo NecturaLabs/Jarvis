@@ -2011,10 +2011,10 @@ fn sudo_program_flags_stay_visible_while_stdin_password_flags_are_masked() {
 
 #[test]
 fn timers_include_hours_for_long_turns() {
-    assert_eq!(app::format_elapsed(42), "42s");
-    assert_eq!(app::format_elapsed(65), "1m 5s");
-    assert_eq!(app::format_elapsed(3600), "1h 0m 0s");
-    assert_eq!(app::format_elapsed(6241), "1h 44m 1s");
+    assert_eq!(jarvis_contracts::words::duration(42), "42s");
+    assert_eq!(jarvis_contracts::words::duration(65), "1m 5s");
+    assert_eq!(jarvis_contracts::words::duration(3600), "1h 0m 0s");
+    assert_eq!(jarvis_contracts::words::duration(6241), "1h 44m 1s");
     assert_eq!(
         timing(
             &json!({"elapsed": 6241.5, "clock": "14:05"}),
@@ -2070,7 +2070,7 @@ fn polish_settings_focus_and_search() {
             rows.iter().any(|s| s.contains("Thinking effort")),
             "{rows:?}"
         );
-        assert!(rows.iter().any(|s| s.contains("high  Current")));
+        assert!(rows.iter().any(|s| s.contains("High  Current")));
         if h >= 12 {
             assert_eq!(rows[3], "▁".repeat(w));
         }
@@ -3135,6 +3135,20 @@ fn grouped_clarification_preserves_order_and_waits_for_the_last_answer() {
         menu::Picker::clarification("Which motion?\n\n1. Nod (Recommended)\n2. Wave\n3. Blink")
             .is_some()
     );
+    let shared: Value =
+        serde_json::from_str(include_str!("../../../contracts/cases/questions.json")).unwrap();
+    for case in shared.as_array().unwrap() {
+        let expected = case["questions"].as_array().unwrap();
+        let picker = menu::Picker::clarification(case["reply"].as_str().unwrap());
+        assert_eq!(picker.is_some(), !expected.is_empty(), "{case}");
+        let Some(mut picker) = picker else { continue };
+        for question in expected {
+            assert_eq!(picker.title, question[0]);
+            let (_own_answer, given) = picker.choices.split_last().unwrap();
+            assert_eq!(json!(given), question[1]);
+            picker.advance("Yes".into());
+        }
+    }
     // A question can follow a report. The report stays in the chat.
     for report in [
         "The board works.\n\nThe sound is open. Is it loud?\n\n",

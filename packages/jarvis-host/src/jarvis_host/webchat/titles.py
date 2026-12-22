@@ -7,6 +7,7 @@ import unicodedata
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
+from jarvis import contract
 from jarvis.redact import MARK, redact
 from jarvis_host.webchat.store import chat_id
 
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.store import Chats
 
 LOG = logging.getLogger(__name__)
-MAX_TITLE = 72
+MAX_TITLE: int = contract.LIMITS["chat"]["title_characters"]
 TITLE_WAIT_S = 18
 TITLE_TIMEOUT_S = 5
 TITLE_QUEUE_LIMIT = 12

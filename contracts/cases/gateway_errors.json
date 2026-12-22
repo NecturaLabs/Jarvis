@@ -1,0 +1,22 @@
+[
+  {"status": 404, "headers": {}, "body": {"error": {"message": "No such route.", "type": "not_found"}}, "code": "not_found", "message": "No such route.", "retry_s": null},
+  {"status": 400, "headers": {}, "body": {"error": {"message": "Send a chat completion.", "type": "invalid_request"}}, "code": "invalid_request", "message": "Send a chat completion.", "retry_s": null},
+  {"status": 401, "headers": {}, "body": {"error": {"message": "Sign in again with jarvis login.", "type": "invalid_token"}}, "code": "invalid_token", "message": "Sign in again with jarvis login.", "retry_s": null},
+  {"status": 403, "headers": {}, "body": {"error": {"message": "Accept the terms of use in the web chat first, then try again.", "type": "terms"}}, "code": "terms", "message": "Accept the terms of use in the web chat first, then try again.", "retry_s": null},
+  {"status": 403, "headers": {}, "body": {"error": {"message": "This account is paused.", "type": "paused"}}, "code": "paused", "message": "This account is paused.", "retry_s": null},
+  {"status": 429, "headers": {"Retry-After": "60"}, "body": {"error": {"message": "The 5-hour limit is used up.", "type": "usage_limit"}}, "code": "usage_limit", "message": "The 5-hour limit is used up.", "retry_s": null},
+  {"status": 409, "headers": {"Retry-After": "2", "Jarvis-Dispatch": "not-started"}, "body": {"error": {"message": "Another call from this account is still running.", "type": "busy"}}, "code": "busy", "message": "Another call from this account is still running.", "retry_s": 2},
+  {"status": 503, "headers": {"Retry-After": "2", "Jarvis-Dispatch": "not-started"}, "body": {"error": {"message": "The server is busy. Try again shortly.", "type": "busy"}}, "code": "busy", "message": "The server is busy. Try again shortly.", "retry_s": 2},
+  {"status": 503, "headers": {"Retry-After": "1"}, "body": {"error": {"message": "The server is busy. Try again shortly.", "type": "busy"}}, "code": "busy", "message": "The server is busy. Try again shortly.", "retry_s": null},
+  {"status": 502, "headers": {}, "body": {"error": {"message": "The model server is not answering.", "type": "upstream"}}, "code": "upstream", "message": "The model server is not answering.", "retry_s": null},
+  {"status": 503, "headers": {"Retry-After": "2", "Jarvis-Dispatch": "not-started"}, "body": {"error": {"message": "Could not connect to the model server.", "type": "upstream"}}, "code": "upstream", "message": "Could not connect to the model server.", "retry_s": 2},
+  {"status": 503, "headers": {"Retry-After": "60", "Jarvis-Dispatch": "not-started"}, "body": {"error": {"message": "Could not connect to the model server.", "type": "upstream"}}, "code": "upstream", "message": "Could not connect to the model server.", "retry_s": null},
+  {"status": 400, "headers": {}, "body": {"error": "authorization_pending"}, "code": "authorization_pending", "message": "Gateway returned HTTP 400.", "retry_s": null},
+  {"status": 429, "headers": {}, "body": {"error": "slow_down", "error_description": "Too many sign-ins are waiting. Try again in a minute."}, "code": "slow_down", "message": "Too many sign-ins are waiting. Try again in a minute.", "retry_s": null},
+  {"status": 400, "headers": {}, "body": {"error": "access_denied"}, "code": "access_denied", "message": "Sign-in was denied in the browser.", "retry_s": null},
+  {"status": 400, "headers": {}, "body": {"error": "expired_token"}, "code": "expired_token", "message": "Gateway returned HTTP 400.", "retry_s": null},
+  {"status": 400, "headers": {}, "body": {"error": "invalid_grant"}, "code": "invalid_grant", "message": "Gateway returned HTTP 400.", "retry_s": null},
+  {"status": 400, "headers": {}, "body": {"error": "unsupported_grant_type"}, "code": "unsupported_grant_type", "message": "Gateway returned HTTP 400.", "retry_s": null},
+  {"status": 409, "headers": {}, "body": {"error": "This file changed. Open it again."}, "code": "", "message": "This file changed. Open it again.", "retry_s": null},
+  {"status": 500, "headers": {}, "body": {}, "code": "", "message": "Gateway returned HTTP 500.", "retry_s": null}
+]

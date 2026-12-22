@@ -70,9 +70,3 @@ export function tabTitle({ base, stage, busy, unread }: {
   if (unread) return `${ENDED[unread]} · ${base}`;
   return base;
 }
-
-/** A token count short enough for a line: "950", "9.4k", "118k". */
-export function shortTokens(count: number): string {
-  if (count < 1000) return String(count);
-  return count < 10000 ? `${(count / 1000).toFixed(1)}k` : `${Math.round(count / 1000)}k`;
-}

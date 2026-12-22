@@ -3,14 +3,19 @@ import { formatDuration, replyLabels, type ReplyLanguage } from "@/lib/replyLang
 
 export function replyRate(tps?: number): string {
   if (tps === undefined || !Number.isFinite(tps) || tps <= 0) return "";
-  return `${tps >= 100 ? Math.round(tps) : tps.toFixed(1)}\u00a0TPS`;
+  return `${Math.max(1, Math.round(tps))}\u00a0TPS`;
+}
+
+/** How long a reply took, in whole seconds and at least one, as the terminal client counts it. */
+export function replyDuration(seconds: number, lang: ReplyLanguage): string {
+  return formatDuration(Math.max(1, Math.round(seconds)), lang);
 }
 
 export function formatReplyTiming(elapsed: number | undefined, tps?: number, lang: ReplyLanguage = "en"): string {
   if (elapsed === undefined || elapsed < 0) return "";
   if (!Number.isSafeInteger(Math.round(elapsed * 100))) return "";
 
-  const duration = replyLabels(lang).doneIn(formatDuration(elapsed, lang));
+  const duration = replyLabels(lang).doneIn(replyDuration(elapsed, lang));
   const rate = replyRate(tps);
   return rate ? `${duration} · ${rate}` : duration;
 }

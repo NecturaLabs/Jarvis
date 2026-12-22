@@ -1,3 +1,5 @@
+import { site_hours, site_visibility } from "@contracts/choices.json";
+import { site } from "@contracts/limits.json";
 import { useWorkspaceTime } from "@/lib/sentTime";
 import * as React from "react";
 import { ChevronDown, Copy, ExternalLink, Plus } from "lucide-react";
@@ -11,6 +13,7 @@ import { useLastShown, useReloadOnReturn } from "@/lib/refreshable";
 import { cn, keepUnits } from "@/lib/utils";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { API, call } from "@/lib/api";
+import { optionsOf } from "@/lib/choices";
 import { keepShape } from "@/lib/shape";
 import type { SiteItem, SiteReceipt, SiteVisibility, WorkspaceDirData } from "@/types";
 
@@ -27,14 +30,7 @@ interface SitesViewProps {
 
 const field = "jarvis-field w-full min-w-0 rounded-lg border px-3 min-h-11 text-base";
 const reason = (e: unknown) => e instanceof Error ? e.message : "Could not reach Sites.";
-const TTL_OPTIONS = [
-  { hours: 1, label: "1 hour" },
-  { hours: 6, label: "6 hours" },
-  { hours: 12, label: "12 hours" },
-  { hours: 24, label: "1 day" },
-  { hours: 48, label: "2 days" },
-  { hours: 72, label: "3 days" },
-];
+const TTL_OPTIONS = optionsOf(site_hours);
 
 export function SiteLink({url, visibility, manage}: {url: string; visibility: SiteVisibility; manage?: () => void}) {
   const [notice, setNotice] = React.useState("");
@@ -161,7 +157,7 @@ export function SiteRow({ item, open, busy, error, notice, onToggle, onSave, onR
   const dateFmt = useWorkspaceTime();
   const { state: copied, copy } = useCopy();
   const link = React.useRef<HTMLInputElement>(null);
-  const [hours, setHours] = React.useState(12);
+  const [hours, setHours] = React.useState(site.hours_default);
   const id = "manage-" + item.id;
   const shared = item.visibility === "public";
   const url = origin() + item.url;
@@ -171,7 +167,7 @@ export function SiteRow({ item, open, busy, error, notice, onToggle, onSave, onR
   const status = item.live ? (when ? `Online until ${when}` : "Online") : item.expired ? (when ? `Offline since ${when}` : "Offline") : "Needs an update from Files";
   const duration = (
     <select aria-label="Time online" value={hours} onChange={e => setHours(Number(e.target.value))} className="setting-select">
-      {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
+      {TTL_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
     </select>
   );
   const resume = () => onSave({ action: "resume", ttl_hours: hours });
@@ -208,7 +204,7 @@ export function SiteRow({ item, open, busy, error, notice, onToggle, onSave, onR
       <form className="setting-row" onSubmit={e => { e.preventDefault(); onSave({ title: new FormData(e.currentTarget).get("title") }); }}>
         <label htmlFor={id + "-title"} className="setting-name">Title</label>
         <div className="site-control">
-          <input key={item.title} id={id + "-title"} dir="auto" maxLength={200} name="title" required defaultValue={item.title} className="setting-select grow"/>
+          <input key={item.title} id={id + "-title"} dir="auto" maxLength={site.title_characters} name="title" required defaultValue={item.title} className="setting-select grow"/>
           <Button type="submit" variant="secondary" size="sm">Rename</Button>
         </div>
       </form>
@@ -250,13 +246,13 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
   const [path, setPath] = React.useState("");
   const [title, setTitle] = React.useState("");
   const [visibility, setVisibility] = React.useState<SiteVisibility>("private");
-  const [ttlHours, setTtlHours] = React.useState(12);
+  const [ttlHours, setTtlHours] = React.useState(site.hours_default);
   const [managing, setManaging] = React.useState("");
   const [errors, setErrors] = React.useState<Record<string,string>>({});
   const [notice, setNotice] = React.useState<{ id: string; text: string } | null>(null);
   const [review, setReview] = React.useState<{ site: SiteItem; stop: boolean } | null>(null);
   const [busy, setBusy] = React.useState("");
-  const dirty = creating && Boolean(path || title || visibility !== "private" || ttlHours !== 12);
+  const dirty = creating && Boolean(path || title || visibility !== "private" || ttlHours !== site.hours_default);
   React.useEffect(() => {
     onDirtyChange?.(dirty || Boolean(busy));
   }, [dirty, busy, onDirtyChange]);
@@ -298,7 +294,7 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
     setTitle("");
     setErrors(prev => ({ ...prev, new: "" }));
     setVisibility("private");
-    setTtlHours(12);
+    setTtlHours(site.hours_default);
     requestAnimationFrame(() => opener.current?.focus());
   }
 
@@ -362,19 +358,18 @@ export function SitesView({ actionHost, api, onDirtyChange, selected, onEdit }: 
           <FolderPicker api={api} path={path} change={setPath}/>
           <div className="setting-row">
             <label htmlFor="new-site-title" className="setting-name">Title (optional)</label>
-            <div className="site-control"><input id="new-site-title" name="title" dir="auto" maxLength={200} autoComplete="off" value={title} onChange={e => setTitle(e.target.value)} className="setting-select grow"/></div>
+            <div className="site-control"><input id="new-site-title" name="title" dir="auto" maxLength={site.title_characters} autoComplete="off" value={title} onChange={e => setTitle(e.target.value)} className="setting-select grow"/></div>
           </div>
           <div className="setting-row">
             <label htmlFor="new-site-audience" className="setting-name">Who can open it</label>
             <div className="site-control"><select id="new-site-audience" name="visibility" value={visibility} onChange={e => setVisibility(e.target.value as SiteVisibility)} className="setting-select">
-              <option value="private">Only you, while signed in</option>
-              <option value="public">Anyone with the link</option>
+              {optionsOf(site_visibility).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select></div>
           </div>
           <div className="setting-row">
             <label htmlFor="new-site-time" className="setting-name">Keep it online for</label>
             <div className="site-control"><select id="new-site-time" name="ttl_hours" value={ttlHours} onChange={e => setTtlHours(Number(e.target.value))} className="setting-select">
-              {TTL_OPTIONS.map(opt => <option key={opt.hours} value={opt.hours}>{opt.label}</option>)}
+              {TTL_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </select></div>
           </div>
         </fieldset>

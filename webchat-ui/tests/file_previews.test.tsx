@@ -46,6 +46,6 @@ test("folder rows show the count and combined contents, not the directory inode 
   expect(html).toContain("1 file<");
   expect(html).toContain("2 files");
   expect(html).toContain("512\u00a0B");
-  expect(html).toContain("8.0\u00a0KB");
+  expect(html).toContain("8.2\u00a0KB");
   expect(html).not.toContain("4.0\u00a0KB");
 });

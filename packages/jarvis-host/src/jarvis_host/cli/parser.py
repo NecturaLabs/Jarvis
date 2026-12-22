@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jarvis import __version__, cliout
+from jarvis import __version__, cliout, contract
 from jarvis.bounds import DEFAULT_LOG_RECORDS, MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis.longterm import arguments as memory_arguments
 from jarvis_host.choices import MODES, TOOL_SWITCHES, TRAIT_SEPARATOR, WAKE_SUFFIX
@@ -389,7 +389,7 @@ def _webchat_options(webchat: argparse.ArgumentParser) -> None:
 
     tier = sub.add_parser("tier", help="set an account's usage tier (T0..T3)", color=False)
     tier.add_argument("--state-dir", type=Path, required=True)
-    tier.add_argument("tier", choices=("T0", "T1", "T2", "T3"))
+    tier.add_argument("tier", choices=tuple(contract.CHOICES["usage_tier"]))
     tier.add_argument("account", help="Google email address or numeric Discord ID")
 
     usage = sub.add_parser("usage", help="show usage and cache hit rate", color=False)

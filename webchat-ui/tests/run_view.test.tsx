@@ -38,7 +38,7 @@ describe("a long step log", () => {
 
   test("the log's own lines read as lines, not steps", () => {
     const html = renderToStaticMarkup(<StepLog steps={[...calls(2), compactionNote(118_000, 22_000), resumedNote()]} />);
-    expect(html).toContain("Compacted 118k to 22k tokens");
+    expect(html).toContain("Compacted 118,000 to 22,000 tokens");
     expect(html).toContain("Resumed after a restart");
     expect(html.match(/class="step-note"/g)).toHaveLength(2);
   });

@@ -6,6 +6,7 @@ use crate::{
     sessions, storage,
 };
 use anyhow::{Context, Result, ensure};
+use jarvis_contracts::{EFFORTS, ERRORS, Json, LIMITS, is_effort};
 use jarvis_engine::{Interaction, conversation::id, inert};
 use serde_json::{Value, json};
 use std::{
@@ -24,6 +25,21 @@ type Decisions = Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>;
 type Writer = mpsc::Sender<Option<Value>>;
 const LOGIN_REQUIRED: &str = "Run jarvis login in a terminal, then start a new editor thread.";
 const MAX: usize = 1 << 20;
+const ERROR: Json = ERRORS.at("editor");
+const PARSE: i32 = ERROR.at("parse").code();
+const INVALID_REQUEST: i32 = ERROR.at("invalid_request").code();
+const UNKNOWN_METHOD: i32 = ERROR.at("unknown_method").code();
+const INVALID_PARAMS: i32 = ERROR.at("invalid_params").code();
+const INTERNAL: i32 = ERROR.at("internal").code();
+const LOGIN: i32 = ERROR.at("login_required").code();
+const NO_SESSION: i32 = ERROR.at("session_unavailable").code();
+const BUSY: i32 = ERROR.at("busy").code();
+const USAGE_LIMIT: i32 = ERROR.at("usage_limit").code();
+const NO_ANSWER: i32 = ERROR.at("no_answer").code();
+const GATEWAY_BUSY: i32 = ERROR.at("gateway_busy").code();
+const EDITOR: Json = LIMITS.at("editor");
+const MAX_SESSIONS: usize = EDITOR.at("sessions").whole();
+const MAX_PROMPT: usize = EDITOR.at("prompt_characters").whole();
 fn send(out: &Writer, mut frame: Value) {
     frame["jsonrpc"] = json!("2.0");
     let _ = out.send(Some(frame));
@@ -37,11 +53,11 @@ fn result(out: &Writer, key: &Value, value: Value) {
 fn missing(out: &Writer, key: &Value, sid: &str) {
     send(
         out,
-        json!({"id":key,"error":{"code":-32002,"message":"Session unavailable.","data":{"sessionId":sid}}}),
+        json!({"id":key,"error":{"code":NO_SESSION,"message":"Session unavailable.","data":{"sessionId":sid}}}),
     );
 }
 fn invalid(out: &Writer, key: &Value) {
-    error(out, key, -32602, "Invalid parameters.");
+    error(out, key, INVALID_PARAMS, "Invalid parameters.");
 }
 fn update(out: &Writer, sid: &str, data: Value) {
     send(
@@ -99,9 +115,9 @@ fn acp_mode(rt: &Runtime) -> &'static str {
     }
 }
 fn options(rt: &Runtime) -> Value {
-    let efforts: Vec<_> = ["none", "low", "medium", "high"]
-        .into_iter()
-        .map(|v| json!({"value":v,"name":format!("{}{}",v[..1].to_uppercase(),&v[1..])}))
+    let efforts: Vec<_> = EFFORTS
+        .iter()
+        .map(|(value, name)| json!({"value":value,"name":name}))
         .collect();
     let model = if rt.host.model.is_empty() {
         "jarvis"
@@ -191,7 +207,7 @@ fn prompt(rt: &Runtime, raw: &Value) -> Result<Prompt> {
     }
     let text = parts.join("\n").trim().to_owned();
     ensure!(
-        !text.is_empty() && text.chars().count() <= 128 * 1024 && !text.contains('\0'),
+        !text.is_empty() && text.chars().count() <= MAX_PROMPT && !text.contains('\0'),
         "Invalid prompt"
     );
     Ok(Prompt {
@@ -208,17 +224,17 @@ fn generation_failure(e: &anyhow::Error) -> (i32, &'static str) {
                 "invalid_token" | "invalid_grant" | "expired_token"
             )
         {
-            return (-32000, LOGIN_REQUIRED);
+            return (LOGIN, LOGIN_REQUIRED);
         }
         if f.status == 429 {
-            return (-32004, "The gateway usage or rate limit was reached.");
+            return (USAGE_LIMIT, "The gateway usage or rate limit was reached.");
         }
         if f.code == "busy" {
-            return (-32006, "The gateway is busy.");
+            return (GATEWAY_BUSY, "The gateway is busy.");
         }
     }
     (
-        -32005,
+        NO_ANSWER,
         "The gateway could not finish the reply. Check any completed actions.",
     )
 }
@@ -525,16 +541,17 @@ impl Server {
         } else {
             Some(params["sessionId"].as_str().context("Invalid ID")?)
         };
-        if self.sessions.len() >= 32 || sid.is_some_and(|s| self.sessions.contains_key(s)) {
-            error(&self.out, key, -32003, "This session is busy.");
+        if self.sessions.len() >= MAX_SESSIONS || sid.is_some_and(|s| self.sessions.contains_key(s))
+        {
+            error(&self.out, key, BUSY, "This session is busy.");
             return Ok(());
         }
         let Ok(p) = Profile::open() else {
-            error(&self.out, key, -32603, "Could not load client settings.");
+            error(&self.out, key, INTERNAL, "Could not load client settings.");
             return Ok(());
         };
         let Ok(g) = jarvis_gateway::Gateway::new(p.state.clone()) else {
-            error(&self.out, key, -32000, LOGIN_REQUIRED);
+            error(&self.out, key, LOGIN, LOGIN_REQUIRED);
             return Ok(());
         };
         let owner = g.account();
@@ -545,7 +562,7 @@ impl Server {
             if let Some(id) = sid {
                 missing(&self.out, key, id);
             } else {
-                error(&self.out, key, -32002, "Session unavailable.");
+                error(&self.out, key, NO_SESSION, "Session unavailable.");
             }
             return Ok(());
         };
@@ -589,7 +606,7 @@ impl Server {
                 if signed_in {
                     missing(&out, &request, &id);
                 } else {
-                    error(&out, &request, -32000, LOGIN_REQUIRED);
+                    error(&out, &request, LOGIN, LOGIN_REQUIRED);
                 }
             }
         }));
@@ -608,7 +625,7 @@ impl Server {
         if v["jsonrpc"] != "2.0"
             || (v.get("method").is_none() && v.get("result").is_none() && v.get("error").is_none())
         {
-            return error(&self.out, &Value::Null, -32600, "Invalid request");
+            return error(&self.out, &Value::Null, INVALID_REQUEST, "Invalid request");
         }
         if v.get("method").is_some() && v.get("id").is_none() && v["method"] != "session/cancel" {
             return;
@@ -620,7 +637,7 @@ impl Server {
                 || v.get("error").is_some()
                 || v.get("result").is_some())
         {
-            return error(&self.out, &Value::Null, -32600, "Invalid request");
+            return error(&self.out, &Value::Null, INVALID_REQUEST, "Invalid request");
         }
         let Some(method) = v["method"].as_str() else {
             if v["jsonrpc"] == "2.0"
@@ -664,7 +681,12 @@ impl Server {
             return;
         }
         if !self.initialized {
-            return error(&self.out, key, -32600, "Initialize the connection first.");
+            return error(
+                &self.out,
+                key,
+                INVALID_REQUEST,
+                "Initialize the connection first.",
+            );
         }
         if matches!(
             method,
@@ -698,7 +720,7 @@ impl Server {
                 | "session/set_config_option"
                 | "session/set_model"
         ) {
-            return error(&self.out, key, -32601, "Method not found");
+            return error(&self.out, key, UNKNOWN_METHOD, "Method not found");
         }
         let Some(sid) = params["sessionId"].as_str() else {
             if !key.is_null() {
@@ -733,13 +755,13 @@ impl Server {
             }
             _ => {
                 if session.busy.load(Ordering::Acquire) {
-                    return error(&self.out, key, -32003, "This session is busy.");
+                    return error(&self.out, key, BUSY, "This session is busy.");
                 }
                 let Some(runtime) = session.rt.get() else {
                     return missing(&self.out, key, sid);
                 };
                 let Ok(mut rt) = runtime.try_lock() else {
-                    return error(&self.out, key, -32003, "This session is busy.");
+                    return error(&self.out, key, BUSY, "This session is busy.");
                 };
                 if !rt.active() {
                     let signed_in = rt.host.gateway.active();
@@ -747,7 +769,7 @@ impl Server {
                     session.stop();
                     self.sessions.remove(sid);
                     if !signed_in {
-                        return error(&self.out, key, -32000, LOGIN_REQUIRED);
+                        return error(&self.out, key, LOGIN, LOGIN_REQUIRED);
                     }
                     return missing(&self.out, key, sid);
                 }
@@ -756,14 +778,14 @@ impl Server {
                     let value = &params[if legacy { "modelId" } else { "value" }];
                     if !legacy
                         && params["configId"] == "effort"
-                        && matches!(value.as_str(), Some("none" | "low" | "medium" | "high"))
+                        && value.as_str().is_some_and(is_effort)
                     {
                         let previous = rt.host.session.conv.meta["effort"].take();
                         rt.host.session.conv.meta["effort"] = value.clone();
                         let p = rt.host.p.clone();
                         if rt.host.session.save(&p).is_err() {
                             rt.host.session.conv.meta["effort"] = previous;
-                            return error(&self.out, key, -32603, "Could not save settings.");
+                            return error(&self.out, key, INTERNAL, "Could not save settings.");
                         }
                         rt.effort = value.as_str().unwrap().into();
                     } else if !legacy
@@ -775,7 +797,7 @@ impl Server {
                         let p = rt.host.p.clone();
                         if rt.host.session.save(&p).is_err() {
                             rt.host.session.conv.meta["mode"] = previous;
-                            return error(&self.out, key, -32603, "Could not save settings.");
+                            return error(&self.out, key, INTERNAL, "Could not save settings.");
                         }
                         let next_mode = if value == "planning" {
                             "plan"
@@ -799,7 +821,7 @@ impl Server {
                     return error(
                         &self.out,
                         key,
-                        -32602,
+                        INVALID_PARAMS,
                         "Use text and available file links inside the trusted project.",
                     );
                 };
@@ -916,7 +938,7 @@ fn read_frames(server: &mut Server, mut source: impl BufRead) -> io::Result<()> 
             if !data.ends_with(b"\n") {
                 source.skip_until(b'\n')?;
             }
-            error(&server.out, &Value::Null, -32700, "Invalid request");
+            error(&server.out, &Value::Null, PARSE, "Invalid request");
             continue;
         }
         if data.iter().all(u8::is_ascii_whitespace) {
@@ -924,8 +946,13 @@ fn read_frames(server: &mut Server, mut source: impl BufRead) -> io::Result<()> 
         }
         match serde_json::from_slice::<Value>(&data) {
             Ok(v) if v.is_object() => server.handle(v),
-            Ok(_) => error(&server.out, &Value::Null, -32600, "Invalid request"),
-            Err(_) => error(&server.out, &Value::Null, -32700, "Parse error"),
+            Ok(_) => error(
+                &server.out,
+                &Value::Null,
+                INVALID_REQUEST,
+                "Invalid request",
+            ),
+            Err(_) => error(&server.out, &Value::Null, PARSE, "Parse error"),
         }
     }
     Ok(())
@@ -949,6 +976,18 @@ fn model_label(id: &str, display: &str) -> String {
     let mut name = id.to_owned();
     name[..1].make_ascii_uppercase();
     name
+}
+
+#[test]
+fn models_are_named_as_on_the_server() {
+    let shared: Value =
+        serde_json::from_str(include_str!("../../contracts/cases/words.json")).unwrap();
+    for case in shared["model"].as_array().unwrap() {
+        let (id, label) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
+        // An id that names no family and version is shown itself.
+        let shown = model_label("other", id);
+        assert_eq!(shown, if label.is_empty() { "Other" } else { label });
+    }
 }
 
 #[test]

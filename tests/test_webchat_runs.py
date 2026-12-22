@@ -857,6 +857,7 @@ def test_a_stopped_request_keeps_steps_without_unchecked_words(
     assert "Checkers is older than" not in str(_events(run))
     assert answer.get("stopped") is True
     assert [s["action"] for s in answer.get("steps", [])] == ["search"]
+    assert [s["status"] for s in answer.get("steps", [])] == ["stopped"]
     # The next request reads it, told that the owner stopped it there.
     service.start_run(chats, run.chat, "Go on.", request="b" * 32)
     _until(lambda: service.run_of("mine") is None and len(sandbox.words) == 2)

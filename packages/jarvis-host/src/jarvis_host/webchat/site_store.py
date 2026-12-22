@@ -17,17 +17,19 @@ from dataclasses import dataclass
 from time import time
 from typing import TYPE_CHECKING
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
 
 SITE_ID = r"[A-Za-z0-9_-]{16,48}"
-VISIBILITY = frozenset({"public", "private"})
+VISIBILITY = frozenset(contract.CHOICES["site_visibility"])
 BAD_VISIBILITY = "Visibility must be public or private."
-DEFAULT_TTL_HOURS = 12
-MIN_TTL_HOURS = 1
-MAX_TTL_HOURS = 72
+DEFAULT_TTL_HOURS: int = contract.LIMITS["site"]["hours_default"]
+MIN_TTL_HOURS: int = contract.LIMITS["site"]["hours_min"]
+MAX_TTL_HOURS: int = contract.LIMITS["site"]["hours_max"]
 BAD_TTL = (
     f"Serving duration must be between {MIN_TTL_HOURS} and {MAX_TTL_HOURS} hours (3 days max)."
 )

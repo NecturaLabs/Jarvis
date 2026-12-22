@@ -76,7 +76,7 @@ test("speaker labels precede the bubbles and controls stay below the answer", as
   expect(preview).not.toContain("reply-body");
   expect(answer).toBeLessThan(controls);
   expect(controls).toBeLessThan(time);
-  expect(output).toContain("Done in 2.4s · 91.2\u00a0TPS");
+  expect(output).toContain("Done in 2s · 91\u00a0TPS");
   expect(output.match(/aria-label="Copy reply"/g)).toHaveLength(1);
   expect(output.match(/role="status"/g)).toHaveLength(1);
   // A reply loaded from history has no timing; its controls still sit after it.
@@ -134,7 +134,7 @@ test("the thinking and timing lines read in the reply's language, the request's 
   });
   expect(hebrew).toContain("חשב במשך 1.2 שניות");
   expect(hebrew).toContain('lang="he"');
-  expect(hebrew).toContain("לקח 2.4 שניות");
+  expect(hebrew).toContain("לקח שתי שניות");
   const thinking = await renderRow({ id: "r2", role: "assistant", turn: 1, content: "", streaming: true }, "מה השעה עכשיו?");
   expect(thinking).toContain("חושב…");
   expect(await renderRow({ id: "r3", role: "assistant", turn: 2, content: "", streaming: true }, "What time is it?"))
@@ -174,7 +174,7 @@ test("a completed reply shows its own clock and measured rate, even without dura
   const html = await renderRow({ ...reply, timings: { tps: 42.5 } });
   expect(html).toContain(`dateTime="${sent.toISOString()}"`);
   expect(html.indexOf("<time")).toBeGreaterThan(html.indexOf('aria-label="Reply actions"'));
-  expect(html).toContain("42.5\u00a0TPS");
+  expect(html).toContain("43\u00a0TPS");
   expect(html).not.toContain("Done in");
   const clockOnly = await renderRow(reply);
   expect(clockOnly).toContain("<time");
@@ -201,8 +201,8 @@ test("only the answer belongs in the reply's body, with controls outside and no 
   expect(complete).toMatch(/class="reply-metrics [^"]*overflow-x-auto/);
   expect(complete).not.toMatch(/class="reply-(?:footer|metrics) [^"]*flex-wrap/);
   expect(complete.indexOf("<time")).toBeGreaterThan(complete.indexOf("Dates use UTC."));
-  expect(complete.indexOf("42.5\u00a0TPS")).toBeGreaterThan(complete.indexOf("<time"));
-  expect(complete.indexOf("Thought for 3.5s")).toBeGreaterThan(complete.indexOf("42.5\u00a0TPS"));
+  expect(complete.indexOf("43\u00a0TPS")).toBeGreaterThan(complete.indexOf("<time"));
+  expect(complete.indexOf("Thought for 3.5s")).toBeGreaterThan(complete.indexOf("43\u00a0TPS"));
   expect(await renderRow({...message, streaming: true})).not.toContain("Thought for");
   expect(await renderRow({...message, steps: [{...message.steps![0], seconds: 0}]})).not.toContain("Thought");
   expect(html.indexOf("Dates use UTC.")).toBeGreaterThan(bubble);
@@ -222,7 +222,7 @@ test("only today's replies show thinking time, with a clock and no Today prefix"
   expect(today).not.toContain("Yesterday");
   const yesterday = await renderRow({ ...message, sent: midnight - 1 });
   expect(yesterday).toContain("Yesterday");
-  expect(yesterday).toContain("42.5\u00a0TPS");
+  expect(yesterday).toContain("43\u00a0TPS");
   expect(yesterday).not.toContain("Thought for");
   expect(await renderRow(message)).not.toContain("Thought for");
 });
