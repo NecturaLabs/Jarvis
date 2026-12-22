@@ -12,8 +12,7 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject
 
-from jarvis.client import document_create, forms, pdf
-from jarvis.client.recovery import Journal
+from jarvis.client import document_create, documents, forms, pdf
 from jarvis.operations import request_scope
 
 if TYPE_CHECKING:
@@ -78,7 +77,7 @@ def test_clean_pdf_contains_only_rendered_pages_and_returns_counts(
             b"\x0c",
         ]
     )
-    monkeypatch.setattr(pdf.gate, "pdf_filter", runner)
+    monkeypatch.setattr(pdf, "extract", runner)
     data, pages, counts = pdf.redact(source, {"phone"})
     assert pages == 1
     assert counts == {"phone": 1}
@@ -88,42 +87,24 @@ def test_clean_pdf_contains_only_rendered_pages_and_returns_counts(
     assert b"/Subtype /Image" in data
 
 
-@pytest.mark.parametrize("state", ["cancel", "changed", "untrusted", "denied", "symlink"])
-def test_pdf_approval_is_bound_to_a_single_source_and_new_destination(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    state: str,
+@pytest.mark.parametrize("state", ["denied", "symlink", "withdrawn"])
+def test_a_pdf_copy_needs_a_plain_source_and_a_permission_that_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
-
     source = tmp_path / "input.pdf"
     source.write_bytes(b"%PDF-source")
-    if state == "symlink":
-        (tmp_path / "alias.pdf").symlink_to(source)
-    access = pdf.gate.CommandGate()
-    access.journal = Journal(tmp_path, tmp_path / "state")
-
-    def approve(_: str) -> str:
-        if state == "changed":
-            source.write_bytes(b"%PDF-different")
-        if state == "untrusted":
-            access.allowed = lambda: False
-        return "n" if state == "cancel" else "y"
-
-    access.confirm_command = approve
+    (tmp_path / "alias.pdf").symlink_to(source)
+    save = Mock(return_value="Saved.")
     monkeypatch.setattr(pdf, "redact", Mock(return_value=(b"%PDF-output", 1, {"phone": 1})))
-    op = pdf.operation(tmp_path, access)
+    op = pdf.operation(tmp_path, documents.Workspace(lambda: state != "withdrawn", save))
+    args = {"path": "input.pdf", "output": "new.pdf", "fields": ["phone"]}
     with request_scope(foreign=False) as req:
         if state == "denied":
             req.blocked.add("write_file")
-        result = op.run(
-            {
-                "path": "alias.pdf" if state == "symlink" else "input.pdf",
-                "output": "new.pdf",
-                "fields": ["phone"],
-            }
-        )
-        assert not result.ok
-    assert not (tmp_path / "new.pdf").exists()
+        assert not op.run({**args, "path": "alias.pdf"} if state == "symlink" else args).ok
+    save.assert_not_called()
+    with request_scope(foreign=False):
+        assert op.run(args).ok is (state != "withdrawn")
 
 
 def test_pdf_editing_creates_real_fields_and_clears_default_and_appearance() -> None:
@@ -232,7 +213,7 @@ def test_pdf_disallows_images_misaligned_renders_and_residual_text(
     runner = Mock(
         side_effect=[images, layout([(10, 30, "212-555-0199")]), blank.getvalue(), b"retained"]
     )
-    monkeypatch.setattr(pdf.gate, "pdf_filter", runner)
+    monkeypatch.setattr(pdf, "extract", runner)
     with pytest.raises(ValueError, match=r"embedded images|coordinates|Unexpected text"):
         pdf.redact(b"%PDF-test", {"phone"})
 
@@ -241,8 +222,8 @@ def test_pdf_filter_uses_private_bounded_stdin_and_no_shell(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     run = Mock()
-    monkeypatch.setattr("jarvis.client.gate.subprocess.run", run)
-    assert pdf.gate.pdf_filter(b"private input", "render", 3) == b""
+    monkeypatch.setattr("jarvis.client.pdf.subprocess.run", run)
+    assert pdf.extract(b"private input", "render", 3) == b""
     argv = run.call_args.args[0]
     assert argv[0] == "/usr/bin/bwrap"
     assert "--unshare-all" in argv
@@ -254,4 +235,4 @@ def test_pdf_filter_uses_private_bounded_stdin_and_no_shell(
     assert not run.call_args.kwargs.get("shell")
     run.side_effect = subprocess.TimeoutExpired("reader", 18)
     with pytest.raises(ValueError, match="PDF processing failed"):
-        pdf.gate.pdf_filter(b"data", "text")
+        pdf.extract(b"data", "text")

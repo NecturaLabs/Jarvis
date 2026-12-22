@@ -12,9 +12,9 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/entry.py`
 
-**Owns.** The `jarvis` command: `main`, `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`).
+**Owns.** The `jarvisctl` command: `main`, `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`).
 
-**Must not.** Hold logic that tests need elsewhere; it only wires parts together. `cli/__init__.py` holds no code: it re-exports the public names, so `jarvis.cli` stays their import path.
+**Must not.** Hold logic that tests need elsewhere; it only wires parts together. `cli/__init__.py` holds no code: it re-exports the public names, so `jarvis_host.cli` stays their import path.
 
 ### `cli/common.py`
 
@@ -256,26 +256,6 @@ The output omits prompts, answers and tool arguments.
 **Owns.** `T3Push`: sends an announcement into T3 Code with T3 Code's own command line, so T3 Code shows it at once. For each project a session was opened in: `t3 thread list --project <folder> --json`, the newest thread that is not settled and whose provider is a Jarvis ACP provider (`providerInstances` of T3 Code's `settings.json` whose arguments are `acp` or `acp --coding` and whose program is named `jarvis`; `acp.t3_provider` only picks one of them), then `t3 thread send <thread> -` (a thread id must match `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`) with the words on standard input. The message is the mark `⟲ Jarvis: `, the words on one plain line (control characters dropped, at most 500 characters; a reminder on time loses its `Reminder: ` label, since the mark already says who is speaking, and a late one keeps its words: `announce.written`, which the chat window's announcement line and `jarvis acp`'s "Jarvis: <line>" use too) and a tag: a keyed hash of the announcement's number, time and words, with a key that is a private file in the state folder (made once under a regular lock file owned by the current user with mode 0600). `verified` accepts only a message with a valid tag. Two Jarvis processes send one announcement once (a claim file under a lock; a failed send gives its claim back, and one that did not answer in time keeps it, since it may have been delivered). Off unless `[acp] push_to_t3`. If the command, provider or thread is missing, the push is skipped. A command or T3 data directory lookup can report whether T3 Code appears installed without starting it.
 
 **Must not.** Start a program but `t3` with an argument list (no shell), send what is not an announcement, run `t3 thread start` or anything else, or read more of T3 Code's files than `settings.json`'s `providerInstances`.
-
-### `client/acp.py`
-
-The [CLI editor adapter](../testers.md#editor-sessions) uses one gateway-backed
-client runtime per open session. The stdio reader accepts newline-delimited ACP v1
-requests of up to 1,048,576 characters per line. It accepts up to 32 simultaneous sessions and one active
-prompt per session. A separate reader can interrupt a stalled gateway response.
-
-`session/new` needs an existing absolute folder. `session/load` replays retained
-requests and answers. `session/resume` restores context silently. Neither runs
-past tools. `session/close` cancels active work and releases the session.
-`session/set_config_option` accepts the CLI’s `effort` values. Each session uses
-the same model the gateway serves.
-
-Tool calls have paired IDs. Jarvis waits for `session/request_permission` for
-ordinary actions and uses form elicitation for mandatory replacement review.
-ACP text chunks append, so the adapter publishes only the checked final answer.
-A cancelled prompt returns `cancelled`. Sign-in failures use −32000, missing
-sessions −32002, overlapping turns −32003, usage limits −32004, generation
-failures −32005 and a busy gateway −32006.
 
 ### `acp.py` (host only)
 

@@ -1,15 +1,14 @@
 [project]
 name = "jarvis"
 version = "0.1.2"
-description = "Cross-platform Jarvis CLI: inline terminal agent, local workspace tools, gateway Spotify, and VAD-gated voice."
+description = "The parts of Jarvis its host shares: the agent, memory, settings and document tools."
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "NecturaLabs" }]
 requires-python = ">=3.14"
-keywords = ["ai-assistant", "cli", "tui", "voice", "local-llm"]
+keywords = ["ai-assistant", "voice", "local-llm"]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "Environment :: Console",
     "Intended Audience :: End Users/Desktop",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3 :: Only",
@@ -20,17 +19,11 @@ dependencies = [
     "httpx==0.29.0",
     "lxml==6.2.1",
     "pillow==13.0.0",
-    "prompt-toolkit==3.0.53",
     "pydantic==2.14.4",
     "pypdf==7.4.0",
-    "rich==15.0.0",
     "tomlkit==0.15.3",
     "wsproto==1.3.2",
 ]
-
-[project.optional-dependencies]
-audio = ["sounddevice==0.5.6"]
-wake = ["numpy==2.5.5", "onnxruntime==1.32.0"]
 
 [project.urls]
 Homepage = "https://github.com/NecturaLabs/Jarvis"
@@ -38,9 +31,6 @@ Documentation = "https://github.com/NecturaLabs/Jarvis/tree/dev/docs"
 Issues = "https://github.com/NecturaLabs/Jarvis/issues"
 Changelog = "https://github.com/NecturaLabs/Jarvis/blob/dev/CHANGELOG.md"
 Security = "https://github.com/NecturaLabs/Jarvis/security/policy"
-
-[project.scripts]
-jarvis = "jarvis.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]

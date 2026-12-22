@@ -1,6 +1,6 @@
 # ADR: Ship the terminal client as a native application
 
-**Status:** proposed
+**Status:** accepted; amended 2026-12-22 (below): the Python client is removed
 **Date:** 2026-12-16
 
 ## Context and problem statement
@@ -36,3 +36,16 @@ need measurements on each platform before switching the default.
 - [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md)
 - [ADR 0063](0063-stage-cli-updates.md)
 - [Native client](../../cli-rs/README.md)
+
+## Amendment (2026-12-22): the Python client is removed
+
+The native client is the one the web installer serves, and the owner retired the Python client. Its code,
+tests and wheel tools are gone, with the comparison between the two clients. `packages/jarvis` keeps what
+the host shares: the agent, memory, settings and the web chat's document tools. It has no command of its own.
+
+- `cli-rs/contracts/catalog.json` and `cli-rs/contracts/help.json` were written from the Python client. They
+  are now edited by hand.
+- `tests/test_native_client.py` checks that the client embeds and builds from its own folder only, holds no
+  wake model and offers no host command. This replaces the check of the wheel (ADR 0061).
+- The gateway's tests use a small client of their own, `tests/gateway_client.py`.
+- Sessions, settings and sign-ins that the Python client saved still open in the native client.

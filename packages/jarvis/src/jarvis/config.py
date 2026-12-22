@@ -33,9 +33,8 @@ from jarvis.addresses import (
     remote_url,
     speech_server_url,
 )
-from jarvis.client.creds import normalize_server_url
 from jarvis.config_merge import changed_since, merge_toml
-from jarvis.config_testers import TestersConfig, check_client_temp_dir
+from jarvis.config_testers import TestersConfig, check_client_temp_dir, normalize_server_url
 from jarvis.filedefaults import (
     DEFAULT_WORKSPACE,
     DESKTOP_SETTINGS,

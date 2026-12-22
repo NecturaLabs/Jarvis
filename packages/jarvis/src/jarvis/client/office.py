@@ -330,7 +330,7 @@ def excel(data: bytes, fields: set[str]) -> documents.Conversion:
     return output, units, counts
 
 
-def operations(root: Path, access: documents.Access) -> list[Operation]:
+def operations(root: Path, access: documents.Workspace) -> list[Operation]:
     """Expose two independent permission classes."""
     return [
         documents.operation(

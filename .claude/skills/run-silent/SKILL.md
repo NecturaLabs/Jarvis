@@ -34,8 +34,7 @@ maintainer's PC").
   `language add|remove` and `uninstall` still call `systemctl --user`, so do not run them even then.
 - For the inline client use `jarvis --no-voice` in a detached tmux session on a private socket.
   Isolate the config, state and cache. The client uses the configured gateway for prompts.
-  Use the pipe input and fake gateway in `tests/test_split_clients.py` and `tests/test_tester_cli.py`
-  to exercise the composer and approvals offline. Exit with `/exit`.
+  The tests in `cli-rs/tests/` run it against a fake gateway, offline. Exit with `/exit`.
 - `jarvis listen`, `jarvis --listen` and `/wake on` capture audio and send speech bursts for server-side
   wake detection. Push-to-talk sends the recorded clip. Use fake audio devices in tests.
 - Record the PID of anything you start in the background and stop only that PID. Never stop a process by name.

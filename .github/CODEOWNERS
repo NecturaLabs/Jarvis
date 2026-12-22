@@ -14,10 +14,7 @@
 /packages/jarvis/src/jarvis/artifacts.py       @Nectura
 /packages/jarvis/src/jarvis/operations.py      @Nectura
 /packages/jarvis/src/jarvis/agent/             @Nectura
-/packages/jarvis/src/jarvis/cli/               @Nectura
 /packages/jarvis/src/jarvis/client/            @Nectura
-/packages/jarvis/src/jarvis/tui/               @Nectura
-/packages/jarvis/src/jarvis/voice_client/      @Nectura
 /packages/jarvis/src/jarvis/shortcuts.py       @Nectura
 /packages/jarvis/src/jarvis/ratelimit.py       @Nectura
 /packages/jarvis/src/jarvis/audit.py           @Nectura

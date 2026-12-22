@@ -73,5 +73,5 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0062](0062-cli-split-inline-tui-and-server-side-wake.md) | Split the user CLI (`jarvis`) from the owner host (`jarvisctl`), replace Textual chat with an inline TUI, and keep wake models on the server (supersedes 0028, 0030, 0035; amends 0058, 0061) | accepted; amended 2026-12-14. Amended 2026-12-15 for CLI access across local drives. |
 | [0063](0063-stage-cli-updates.md) | Stage CLI updates before switching launches | proposed |
 | [0064](0064-cli-model-websocket.md) | Reuse an authenticated WebSocket for Python CLI and ACP model steps | proposed |
-| [0065](0065-native-client.md) | Build a native terminal client alongside the Python client | proposed |
+| [0065](0065-native-client.md) | Ship the terminal client as a native application, in place of the Python client | accepted; amended 2026-12-22 |
 | [0066](0066-web-workspace.md) | One Web workspace and verified site releases (amends 0042 and 0051) | proposed |

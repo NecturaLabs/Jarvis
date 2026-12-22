@@ -8,7 +8,7 @@ From this directory, run `cargo test --locked` and `cargo build --release --lock
 Run `target/release/jarvis-rs --agent server` to inspect the gateway for
 the next login. The Windows executable ends in `.exe`.
 
-The client shares settings with Python. Set absolute `XDG_CONFIG_HOME`,
+The client keeps its settings and state in the XDG folders. Set absolute `XDG_CONFIG_HOME`,
 `XDG_STATE_HOME` and `XDG_CACHE_HOME` paths to a disposable profile for testing.
 The process tests create their own profiles.
 
@@ -19,11 +19,9 @@ plain HTTP fixtures skip TLS setup entirely.
 
 ## Contract checks
 
-The native binary embeds the tool descriptions exported from the Python
-registry. The exporter runs only during development. From the repository
-root compare its output with the committed snapshot using
-`uv run python cli-rs/contracts/export.py | cmp - cli-rs/contracts/catalog.json`.
-The snapshot represents all optional services. A running client must also
+The binary embeds two files from `contracts/`. `catalog.json` holds the prompt and
+the tool descriptions, and `help.json` the help text and settings names. Edit them
+by hand. The catalog lists all optional services. A running client must also
 check availability, channel, trust and permission mode before dispatch.
 
 The **Native client** workflow builds standalone archives for Linux, macOS and Windows
@@ -40,9 +38,8 @@ have no live update site.
 
 Start in a disposable project and profile. With a configured gateway, interactive chat prompts for device sign-in on first use. Run `jarvis-rs login` to switch accounts,
 `jarvis-rs` for chat, `jarvis-rs -p "your request"` for a single turn or
-`jarvis-rs acp` from an editor. The client uses the gateway saved by
-the Python CLI. Settings, trust and sessions can be shared with that CLI.
-Do not run both clients against the same conversation at once.
+`jarvis-rs acp` from an editor. The client keeps the settings, trust and sessions of the
+retired Python CLI.
 
 The [terminal](terminal/README.md) keeps chat on a temporary screen and
 prints the transcript on exit. A line-based reader is also available.
@@ -84,12 +81,6 @@ and `cargo clippy --locked --workspace --all-targets --all-features -- -D warnin
 before submitting changes.
 
 ## Compatibility
-
-The [parity matrix](parity/MATRIX.md) names each comparison and tracks the
-checks still needed before changing the default. The [offline runner](parity/README.md)
-compares the two processes with the same input, including state and permissions.
-From the repository root, check for help changes with
-`uv run python cli-rs/contracts/export_help.py | cmp - cli-rs/contracts/help.json`.
 
 Memory listings use the local calendar date. The JSON fields `saved`,
 `changed` and `used` stay in UTC. The client and gateway use Jiff 1.1.1
@@ -175,5 +166,4 @@ tool names, outcomes and plan entries when full detail was enabled.
 
 A tool can replace or clear its task list. Items on that list grant no
 additional permissions. After a command ends the turn, the client stops
-the remaining actions in that batch. The [comparison index](parity/COVERAGE.md)
-tracks the tests and the remaining checks for these behaviors.
+the remaining actions in that batch.

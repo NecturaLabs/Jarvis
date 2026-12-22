@@ -27,6 +27,7 @@ total to a recorded ceiling.
     uv run python tools/prompt_size.py --channel voice --json
     uv run python tools/prompt_size.py --channel web --json  # assembled totals only
     uv run python tools/prompt_size.py --config my-config.toml --as-configured
+    uv run python tools/prompt_size.py --client  # the native CLI's embedded prompt and tools
 """
 
 import argparse
@@ -42,9 +43,7 @@ from unittest import mock
 
 import httpx
 from router_bench import (
-    CLIENT_MODES,
     Variant,
-    client_sample,
     isolated,
     offering_everything,
     settings_for,
@@ -70,6 +69,7 @@ if TYPE_CHECKING:
     from jarvis.operations import Registry
 
 CHANNELS: tuple[app.Channel, ...] = ("voice", "chat")
+CATALOG = Path(__file__).resolve().parent.parent / "cli-rs/contracts/catalog.json"
 EXIT_USAGE = 2
 
 
@@ -302,10 +302,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--client",
         action="store_true",
-        help="measure initial and optional CLI schemas by permission mode",
+        help="measure the prompt and the schemas the native CLI embeds, by tool group",
     )
     parser.add_argument("--json", action="store_true", help="print the sizes as JSON")
     return parser
+
+
+def client_sizes() -> dict[str, object]:
+    """Return the tokens of the native CLI's shared prompt and of each tool group's schemas."""
+    catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    groups: dict[str, list[object]] = {}
+    for tool in catalog["tools"]:
+        groups.setdefault(tool["group"], []).append(tool["schema"])
+    return {
+        "system": tokens(catalog["system"]),
+        "tools": len(catalog["tools"]),
+        "groups": {name: tokens(json.dumps(rows)) for name, rows in groups.items()},
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -317,20 +330,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"prompt_size: {exc}", file=sys.stderr)
         return EXIT_USAGE
     if args.client:
-        with tempfile.TemporaryDirectory() as folder:
-            sizes: dict[str, dict[str, object]] = {}
-            for mode in CLIENT_MODES:
-                sample = client_sample(Path(folder) / mode, mode)
-                system = tokens(sample["prompt"])
-                schemas = tokens(json.dumps(sample["tools"]))
-                sizes[mode] = {
-                    "system": system,
-                    "schemas": schemas,
-                    "first_call": system + schemas,
-                    "tools": len(sample["tools"]),
-                    "groups": {g: tokens(json.dumps(rows)) for g, rows in sample["groups"].items()},
-                }
-        print(json.dumps(sizes, indent=None if args.json else 2))
+        print(json.dumps(client_sizes(), indent=None if args.json else 2))
         return 0
     channels = args.channel or CHANNELS
     found = sizes_for(

@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import io
 import math
+import os
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from PIL import Image, ImageDraw
 
-from jarvis.client import documents, gate
+from jarvis.client import documents
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -23,7 +27,68 @@ _MAX_POINTS = 1440
 _MAX_PAGES = 10
 _MAX_AREA = 5000000
 _IMAGE_HEADER_ROWS = 2
+_BINARIES = ("bwrap", "prlimit", "pdftotext", "pdftoppm", "pdfimages")
+_FILTER_BYTES = 32 * 1024 * 1024
 type Box = tuple[float, float, float, float]
+
+
+def available() -> bool:
+    """The isolated PDF reader needs the local Linux Poppler tools."""
+    return sys.platform == "linux" and all(
+        os.access("/usr/bin/" + name, os.X_OK) for name in _BINARIES
+    )
+
+
+def extract(data: bytes, mode: str, page: int = 1) -> bytes:
+    """Read a single PDF over stdin in a private, offline namespace.
+
+    Raises:
+        ValueError: the reader failed or exceeded its limits.
+    """
+    sandbox_temp = "/tmp"  # ruff: ignore[hardcoded-temp-file] - private tmpfs in the sandbox
+    interval = ["-f", str(page), "-l", str(page)]
+    args = {
+        "images": ["pdfimages", "-list", "-"],
+        "layout": ["pdftotext", "-cropbox", "-tsv", "-", "-"],
+        "render": ["pdftoppm", "-cropbox", "-singlefile", *interval, "-r", "216", "-png", "-"],
+        "text": ["pdftotext", "-", "-"],
+    }[mode]
+    namespace = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
+    namespace.extend(["--ro-bind", "/usr", "/usr", "--ro-bind", "/etc/fonts", "/etc/fonts"])
+    for lib in ("/lib", "/lib64"):
+        namespace.extend(["--symlink", "usr/lib", lib])
+    namespace.extend(["--proc", "/proc", "--dev", "/dev"])
+    limits = ["/usr/bin/prlimit", "--as=805306368", "--cpu=12", f"--fsize={_FILTER_BYTES}"]
+    cmd = [
+        *namespace,
+        "--tmpfs",
+        sandbox_temp,
+        "--chdir",
+        sandbox_temp,
+        *limits,
+        "--",
+        "/usr/bin/" + args[0],
+        *args[1:],
+    ]
+    with tempfile.TemporaryFile() as out:
+        try:
+            subprocess.run(
+                cmd,
+                input=data,
+                stdout=out,
+                stderr=subprocess.DEVNULL,
+                env={"HOME": sandbox_temp, "LANG": "C", "PATH": "/usr/bin"},
+                check=True,
+                timeout=18,
+            )
+        except subprocess.SubprocessError as exc:
+            raise ValueError(
+                "PDF processing failed. Check the file and local Poppler support."
+            ) from exc
+        if out.tell() >= _FILTER_BYTES:
+            raise ValueError("PDF reader output exceeded the limit.")
+        out.seek(0)
+        return out.read()
 
 
 @dataclass
@@ -133,7 +198,7 @@ def plan(tsv: bytes, fields: set[str]) -> tuple[list[Page], dict[str, int]]:
 
 
 def _render(data: bytes, n: int, page: Page) -> Image.Image:
-    with Image.open(io.BytesIO(gate.pdf_filter(data, "render", n)), formats=["PNG"]) as original:
+    with Image.open(io.BytesIO(extract(data, "render", n)), formats=["PNG"]) as original:
         if original.size != (math.ceil(page.width * 3), math.ceil(page.height * 3)):
             raise ValueError("Rendering does not match text coordinates.")
         clean = Image.new("RGB", original.size)
@@ -155,10 +220,10 @@ def redact(data: bytes, fields: set[str]) -> documents.Conversion:
     """
     if (
         not data.startswith(b"%PDF-")
-        or len(gate.pdf_filter(data, "images").splitlines()) != _IMAGE_HEADER_ROWS
+        or len(extract(data, "images").splitlines()) != _IMAGE_HEADER_ROWS
     ):
         raise ValueError("Requires a PDF without embedded images.")
-    pages, counts = plan(gate.pdf_filter(data, "layout"), fields)
+    pages, counts = plan(extract(data, "layout"), fields)
     rendered = [_render(data, n, page) for n, page in enumerate(pages, 1)]
     out = io.BytesIO()
     rendered[0].save(
@@ -171,12 +236,12 @@ def redact(data: bytes, fields: set[str]) -> documents.Conversion:
         subsampling=0,
     )
     result = out.getvalue()
-    if gate.pdf_filter(result, "text").strip():
+    if extract(result, "text").strip():
         raise ValueError("Unexpected text in output.")
     return result, len(pages), counts
 
 
-def operation(root: Path, access: documents.Access) -> Operation:
+def operation(root: Path, access: documents.Workspace) -> Operation:
     """Register isolated PDF redaction."""
     return documents.operation(
         root,

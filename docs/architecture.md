@@ -33,20 +33,10 @@ See [ADR 0020](adr/0020-model-on-another-machine.md) and [privacy.md](privacy.md
 
 Paths are relative to either Python package.
 
-- `launch.py` and `client/releases.py` pin CLI releases ([ADR 0063](adr/0063-stage-cli-updates.md)).
-- Local forms in `document_tools.py`, `documents.py`, `document_create.py`, `forms.py`,
-  `pdf.py` and `office.py`.
-- `cli/commands.py` and `client/acp.py` share `coding.py`, `instructions.py`, `research.py`,
-  `spotify.py`, `project.py`, `checks.py` and `recovery.py`. `preview.py` isolates builds in
-  `preview_worker.py`. Editors use `acp_io.py`, `acp_session.py` and `acp_tools.py`.
-  `exchange.py` bounds model reads. `gateway_chat_socket.py` and `gateway_socket.py` carry native model traffic.
-- `tui/app.py` connects `composer.py`, `footer.py`, `picker.py`, `settings.py`, `panels.py`,
-  `viewport.py`, `media.py`, `pointer.py` and `slash.py`. Turns use `live.py`, `activity.py`
-  and `followups.py`. Output uses `frames.py`, `console.py`, `transcript.py`, `tool_output.py`,
-  `diff.py`, `sources.py` and `changes.py`.
-  Status: `monitor.py`, `client/gate.py`, `windows_metrics.py`. State: `sessions.py`, `modes.py`.
-- Voice uses `voice_client/errors.py`, `voice_client/packages.py`, `mic.py`, `vad.py`, `wake.py` and `ptt.py`.
-  `ws.py` streams it and `tts.py` plays replies.
+- The terminal client is `cli-rs/`, a separate Rust program ([its README](../cli-rs/README.md),
+  [ADR 0065](adr/0065-native-client.md)). Nothing here is part of it.
+- `client/` holds the web chat's document tools: `document_tools.py`, `documents.py`, `document_create.py`,
+  `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists the web lookups a gateway accepts.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
   `gateway_voice.py` serve devices. `wake_listen.py` detects wake words ([ADR 0062](adr/0062-cli-split-inline-tui-and-server-side-wake.md)).
 
@@ -195,10 +185,9 @@ Detail: [Services, CLI and front ends](reference/services-and-cli.md).
 
 ### Terminal and editor sessions
 
-The [CLI](reference/chat.md) and gateway ACP share `client/runtime.py`. Shell commands run locally.
+The [CLI](reference/chat.md) (`cli-rs/`) serves the terminal and editors. Shell commands run locally.
 The gateway receives conversations and tool results and checks device access to web research,
 speech, Spotify and remote files. Host `jarvisctl acp` uses Strata directly and stores sessions separately.
-`client/timestamps.py` formats CLI times without changing stored data.
 
 ### PC operations
 
@@ -238,8 +227,7 @@ Detail: [Support, threads and state](reference/support-and-state.md).
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `writes.py`, `auth.py`, `chat.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat and sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `worker.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `usrview.py`, `profile.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `wire.py` | Isolated workers | |
 | `webchat/`: `speech.py`, `listen.py`, `dictation.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
-| `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py` | Sign-in, gateway, limits, sites | [Testers](testers.md) |
-| `client/`: `build_info.py`, `creds.py`, `trust.py`, `client.py`, `gate.py`, `runtime.py`, `cli.py` | Tester CLI and gateway | [Testers](testers.md) |
+| `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py` | Sign-in, gateway, limits, sites | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox: the choice, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes and text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |

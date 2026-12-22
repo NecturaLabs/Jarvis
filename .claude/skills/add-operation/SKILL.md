@@ -13,8 +13,8 @@ agent before merging.
 
 ## Client operations
 
-For the standalone CLI, register the operation in `client/runtime.py` and its
-optional group in `client/coding.py`. Keep the names in `cli/commands.py` and
+For the terminal client, describe the operation in `cli-rs/contracts/catalog.json`, name it in
+`ORDER` in `cli-rs/src/tools.rs` and run it in `cli-rs/src/agent.rs`. Keep the names in
 `tools/audit_stats.py` current. The client has its own approval rules. Keep host
 imports and host skills out of it. State the destination and the safe recovery
 step. Preserve literal payloads, hash sensitive fields and name only real targets.
@@ -22,8 +22,8 @@ step. Preserve literal payloads, hash sensitive fields and name only real target
 Test the real registry with a scripted model in Ask, Auto-accept, YOLO, read-only,
 one-shot and editor sessions. Check untrusted folders, early refusals and stale
 revisions. Measure the schemas with `tools/prompt_size.py --client --json`.
-Build with `tools/build_user_wheel.py`, install the wheel in a clean environment
-and run `tools/check_user_package.py --wheel PATH` plus `tests/test_tester_build.py`.
+Run `cargo test --locked` in `cli-rs/`, and `tests/test_native_client.py`, which checks that the client
+carries nothing of the host.
 The remaining host registration steps apply only to host operations.
 ## 1. The operation
 

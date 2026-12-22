@@ -1,4 +1,4 @@
-//! Render clap's parsed arguments and diagnostics using the public Python CLI contract.
+//! Render clap's parsed arguments and diagnostics with the public help text.
 use crate::{Args, Reply, storage};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Arg, ArgAction, CommandFactory, FromArgMatches};
@@ -6,7 +6,6 @@ use serde_json::Value;
 use std::ffi::{OsStr, OsString};
 use std::sync::LazyLock;
 
-// Regenerate with python cli-rs/contracts/export_help.py > cli-rs/contracts/help.json.
 pub(crate) static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../contracts/help.json")).expect("embedded CLI help")
 });

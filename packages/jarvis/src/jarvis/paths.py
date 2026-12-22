@@ -128,15 +128,6 @@ def live_state_dir() -> Path:
     return xdg_state_home() / _app[0]
 
 
-def cache_dir() -> Path:
-    """Return the active app's native cache directory."""
-    if _env_abs("XDG_CACHE_HOME") is not None:
-        return xdg_cache_home() / _app[0]
-    if os.name == "nt":
-        return live_state_dir() / "Cache"
-    return xdg_cache_home() / _app[0]
-
-
 def sandbox_config_dir() -> Path:
     """Return the sandbox's own config folder."""
     return live_config_dir() / SANDBOX
@@ -197,21 +188,6 @@ def default_data_dir() -> Path:
 def config_file() -> Path:
     """Return the path of `config.toml`."""
     return config_dir() / "config.toml"
-
-
-def vad_cache_file() -> Path:
-    """Return the cached path of the public MIT Silero VAD model used by `jarvis` voice client."""
-    return cache_dir() / "vad" / "silero_vad.onnx"
-
-
-def tui_sessions_dir() -> Path:
-    """Return the folder keeping local `jarvis` interactive TUI sessions for `-c`/`-r`/`/resume`."""
-    return state_dir() / "sessions"
-
-
-def tui_history_file() -> Path:
-    """Return the persistent prompt history file for the `jarvis` inline TUI."""
-    return state_dir() / "tui-history"
 
 
 def strata_key_file() -> Path:

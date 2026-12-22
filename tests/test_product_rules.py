@@ -33,8 +33,6 @@ HTTPX_FILES = {
     "jarvis/web/guard.py": "the client that reaches only public addresses, for every outside web "
     "service",
     "jarvis/web/page.py": "reads a web page a search returned, through web/guard.py's client",
-    "jarvis/client/client.py": "user CLI gateway, device sign-in, Spotify, voice and usage client "
-    "(ADRs 0061 and 0062)",
     "jarvis_host/audio/speechserver.py": "the client of the owner's own speech-to-text server, at "
     "an address on their private network only (ADR 0057)",
     "jarvis_host/webchat/auth.py": "Discord and Google sign-in for approved users (ADRs 0046 and "
@@ -54,8 +52,7 @@ HTTPCORE_FILES = {
 
 # Files that may import subprocess: the only places that start another program.
 SUBPROCESS_FILES = {
-    "jarvis/client/gate.py": "user CLI local shell command runner gated by folder trust and "
-    "y/a/n confirmation or --yolo (ADRs 0061 and 0062)",
+    "jarvis/client/pdf.py": "Poppler's readers in an offline bwrap namespace, for a PDF copy",
     "jarvis_host/webchat/sandbox.py": "each browser chat turn's worker, in its own systemd scope "
     "and bwrap with only its profile mounted (ADR 0046)",
     "jarvis_host/webchat/shell.py": "the browser profile's typed `run_command`, in a network "

@@ -13,8 +13,7 @@ finishes. Check the draft, active selection, shortcuts, session title and footer
 Close each panel and check the banner divider still spans the window once, with
 no extra lines. Below six rows the prompt borders give way to the controls.
 
-Run `uv run pytest -q tests/test_tui_resize.py tests/test_tui_monitor.py tests/test_tui_interactions.py` with audio
-disabled. Check both the terminal writes and the live screen. A screen snapshot alone
+Run `cargo test --locked -p jarvis-terminal` in `cli-rs/` with audio disabled. Check both the terminal writes and the live screen. A screen snapshot alone
 can miss a second banner pushed into scrollback. In a private tmux session with
 isolated state, resize a tall terminal down by five rows and back, then type `/` at
 80 columns by 12 rows. Check the suggestions, draft and permission row together.
@@ -128,11 +127,8 @@ workflow artifacts with `--client-dir`. Never use the disposable distribution te
 ## Check a CLI repair
 
 1. Run `uv run python tools/prompt_size.py --client --json` in the checkout.
-   It captures synthetic preferences and the initial and optional schemas separately.
-   These are estimates. For server token counts, use `client_screen` in
-   `tools/router_bench.py` with a loaded model. Keep model, effort, permission mode
-   and context fixed. Use `client_variants` with a frozen capture for prompt-only,
-   tool-only and combined runs. The screen records choices without executing them.
+   It estimates the prompt and each tool group's schemas from `cli-rs/contracts/catalog.json`.
+   Keep model, effort, permission mode and context fixed between runs you compare.
 2. Exercise a new project, a blind review and a guided repair in separate disposable
    folders, then run the same sequence in one conversation. Include a non-UI repair,
    an interrupted append and a read-only request. Keep expected outputs outside the
