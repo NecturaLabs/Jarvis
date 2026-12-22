@@ -55,7 +55,8 @@ class Relay[C]:
         super().__init__()
         self._network = network
         self._server = socket.create_server(("127.0.0.1", 0))
-        threading.Thread(target=self._serve, daemon=True).start()
+        self._serving = threading.Thread(target=self._serve, daemon=True)
+        self._serving.start()
         networks = folder / "net"
         networks.mkdir(exist_ok=True)
         for name in ("route", "fib_trie"):
@@ -72,6 +73,9 @@ class Relay[C]:
     def close(self) -> None:
         """End the build and stop listening."""
         self.program.close()
+        # The thread first: the next relay may get this socket's number and so its connections.
+        self._server.shutdown(socket.SHUT_RDWR)
+        self._serving.join()
         self._server.close()
 
     def _serve(self) -> None:

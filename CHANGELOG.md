@@ -1212,6 +1212,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A new conversation starts without the cookies that sites set in the one before.
 - A page that sends Jarvis on to a broken address (`//[`) is reported as unreadable, instead of failing without a
   reason.
+- A page with a broken picture address in it can be read.
 - Pages can no longer be read from two more address ranges that are never public sites: `5f00::/16` and
   `100:0:0:1::/64`.
 - Jarvis no longer sends you to the chat window, which is gone: PC audio is turned on in its settings

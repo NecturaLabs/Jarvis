@@ -132,7 +132,7 @@ def _picture_address(image: str, page: str) -> str:
         return ""
     try:
         return check_url(urljoin(page, image.strip()))
-    except PageError:
+    except PageError, ValueError:  # the second from `urljoin`, for `//[`
         return ""
 
 
@@ -587,6 +587,23 @@ def _markdown(text: str) -> tuple[str, str]:
     return "", text
 
 
+def _title_and_picture(trafilatura: ModuleType, source: object, url: str) -> tuple[str, str]:
+    """Return a page's title and its own picture's address as the page writes it.
+
+    Read from a copy, since a reader may trim the tree it is given.
+    """
+    try:
+        meta = trafilatura.extract_metadata(copy.deepcopy(source), default_url=url)
+    except ValueError:
+        # A picture address like `//[`: trafilatura joins it to the page's own, which it finds in a
+        # `<link>` or is told.
+        tree = copy.deepcopy(source)
+        for link in cast("_Element", tree).xpath("//link"):
+            link.drop_tree()
+        meta = trafilatura.extract_metadata(tree)
+    return str(meta.title or ""), str(meta.image or "")
+
+
 def _extract(html: str, url: str) -> tuple[str, str, str, tuple[tuple[str, str], ...]]:
     """Return the page's title, main text, own picture and the pictures it shows.
 
@@ -598,11 +615,8 @@ def _extract(html: str, url: str) -> tuple[str, str, str, tuple[tuple[str, str],
     if tree is not None:
         _without_hidden_and_excess(cast("_Element", tree))
         images = _pictures(cast("_Element", tree), url)
-    # The title too comes from what is shown (trafilatura takes it from an `<h1>`); a copy,
-    # since either reader may trim the tree it is given.
-    meta = trafilatura.extract_metadata(
-        copy.deepcopy(tree) if tree is not None else html, default_url=url
-    )
+    # The title too comes from what is shown (trafilatura takes it from an `<h1>`).
+    title, image = _title_and_picture(trafilatura, tree if tree is not None else html, url)
     text = _main_text(
         trafilatura, copy.deepcopy(tree) if tree is not None else html, url, precise=True
     )
@@ -610,14 +624,13 @@ def _extract(html: str, url: str) -> tuple[str, str, str, tuple[tuple[str, str],
         # A listing page (an index of articles or releases) has no one main text for precision
         # to keep, though it shows plenty; recall keeps its entries, from the same shown tree.
         text = _main_text(trafilatura, tree if tree is not None else html, url, precise=False)
-    title = meta.title or ""
     if not text.strip():
         # Nothing shown to read: a page built by scripts often keeps its content as data for
         # search engines or for its own framework (`jarvis.web.structured`).
         data_title, text = structured.read(html)
         title = title or data_title
-    image = _picture_address(str(meta.image or ""), url)
-    return " ".join(title.split())[:MAX_TITLE], text or "", image, images
+    own = _picture_address(image, url)
+    return " ".join(title.split())[:MAX_TITLE], text or "", own, images
 
 
 class PageReader:

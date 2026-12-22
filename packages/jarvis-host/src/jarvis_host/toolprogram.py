@@ -15,6 +15,7 @@ import json
 import logging
 import queue
 import socket
+import struct
 import threading
 import time
 from dataclasses import dataclass, field
@@ -36,6 +37,7 @@ LOG = logging.getLogger(__name__)
 PROTOCOL: Final = 1
 NAME: Final = "jarvis-tools"
 BUILT = hostprogram.BUILT / NAME
+SEND_S = 5.0  # for the program to take a line
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
 CRASH_WINDOW_S = 60.0
 # As `LONGEST_LINE` in host-rs/tools/src/lib.rs, which ends at a longer one.
@@ -187,8 +189,9 @@ class ToolProgram:
             running.waiting[ident] = answers
             try:
                 running.link.sendall(line)
-            except OSError:
+            except OSError:  # it ended, or stopped reading for `SEND_S`
                 running.waiting.pop(ident, None)
+                self._replace(running)
                 return None
             return running
 
@@ -199,7 +202,7 @@ class ToolProgram:
             try:
                 running.link.sendall(_line(**said))
             except OSError:
-                return  # it ended, which its reader notices
+                self._replace(running)
 
     def _start(self) -> _Running | None:
         """Start the program; None when it cannot run, or crashed too often (the lock is held)."""
@@ -231,7 +234,11 @@ class ToolProgram:
             reader.close()
             end(process)
             return self._give_up(f"{self._path} did not get ready")
+        # The reader waits for as long as it takes, and only what is sent has a limit.
         link.settimeout(None)
+        whole, part = divmod(SEND_S, 1)
+        limit = struct.pack("ll", int(whole), int(part * 1_000_000))
+        link.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, limit)
         running = _Running(process, link)
         threading.Thread(
             target=self._listen, args=(running, reader), name=NAME, daemon=True

@@ -298,6 +298,19 @@ def test_a_program_that_hangs_is_replaced(program: _Make) -> None:
     assert script.starts == 2
 
 
+def test_a_program_that_stopped_reading_blocks_no_call(
+    program: _Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(toolprogram, "SEND_S", 0.2)
+    script = program("while True: time.sleep(9)\n")
+    text = "x" * 250_000  # more than the socket holds
+
+    for _ in range(2):
+        assert script.link.call("x", {"a": text}, session="s", within=5.0) is None
+
+    assert script.starts == 2  # each time a new one
+
+
 def test_a_line_longer_than_the_program_reads_is_not_sent(program: _Make) -> None:
     script = program("while True: answer(hear(), ok=True)\n")
     address = U + "\N{SMILING FACE WITH OPEN MOUTH}" * 65_514  # which `check_url` takes
@@ -464,7 +477,7 @@ def test_a_crash_after_a_while_is_a_failed_call(
     monkeypatch.setattr("jarvis_host.web.rustclients.AGAIN_S", 0.2)
     web = _Web()
     script = program("hear()\ntime.sleep(0.4)\n")
-    archive, _, _ = _archive(script, web)
+    archive, _, waits = _archive(script, web)
 
     tools = RustTools(script.link)
     calls: dict[str, Callable[[], object]] = {
@@ -477,6 +490,11 @@ def test_a_crash_after_a_while_is_a_failed_call(
         calls[name]()
 
     assert web.asked == []
+    if name == "reddit":
+        script.path.write_text("", encoding="utf-8")
+        script.link.close()
+        archive.top_comments("abc", 1)  # another look-up of the same archive
+        assert waits == [SHORT_BUSY_S]
 
 
 def test_a_failed_search_still_says_which_engines_answered(

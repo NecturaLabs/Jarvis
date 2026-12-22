@@ -212,6 +212,7 @@ class RustArchive(ArcticShift):
         except TimeoutError as exc:
             down = _SAID["reddit"]["down"]
             self._leave(path, BUSY_UNSAID_S, down)
+            self._hold_back(SHORT_BUSY_S)
             raise RedditUnavailableError(down) from exc
         if said is None:
             return None

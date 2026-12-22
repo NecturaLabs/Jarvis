@@ -46,7 +46,7 @@ put two large changes in one step. The web server's program faces the internet a
 - A program that says nothing in time is ended and replaced. Its call has failed and is not made again.
 - After five such ends in a minute, or when the program cannot start, Python answers until Jarvis starts again.
 - A site whose encryption the program does not know is also read by Python, under Python's own guard.
-- Cookies go when a new conversation starts, in both languages. Connections are shared, as they carry nothing of it.
+- The cookies of pages go when a new conversation starts, in both languages. Connections are shared, as they carry nothing of it.
 - Jarvis Web's sandboxed worker stays on Python, because its sandbox does not hold the program.
 
 ## Consequences
