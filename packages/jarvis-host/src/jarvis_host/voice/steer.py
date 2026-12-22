@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal, override
 from jarvis.agent import Steer
 from jarvis.policy import Origin
 from jarvis_host.audio import AudioError, is_phantom
+from jarvis_host.audioerror import SpeechServerError
 from jarvis_host.voice.parts import Steering
 from jarvis_host.voice.request import VoiceRequest
 
@@ -46,8 +47,9 @@ class VoiceSteer(VoiceRequest):
         audio's steer only a request PC audio began; over the owner's the speech goes on
         ("resume") and the refusal is audited. A copy of words PC audio's own watcher takes
         (`_pc_steer`) goes too. Nothing made out goes on as a wake
-        word alone does; a transcription that fails leaves the words to be answered on their own,
-        and so do words said at the lock screen (`audio.listen_when_locked`), which ignores them.
+        word alone does; a transcription that fails leaves the words to be answered on their own
+        (when the speech server missed them, by saying so), and so do words said at the lock
+        screen (`audio.listen_when_locked`), which ignores them.
         """
         with self._steer_lock:
             if not self._steerable:
@@ -209,12 +211,17 @@ class VoiceSteer(VoiceRequest):
         self._barge_later(samples, capture_s, wake_at)
 
     def _steer_words(self, samples: NDArray[np.int16]) -> str | None:
-        """Make out words said over Jarvis; None when transcription failed."""
+        """Make out words said over Jarvis; None when transcription failed.
+
+        When the speech server missed them, that is what they are answered with (`keep`).
+        """
         try:
             early = self._early.take(samples)
             return self._transcribe(samples) if early is None else early
         except AudioError as exc:
             log.warning("could not make out what was said over Jarvis: %s", exc)
+            if isinstance(exc, SpeechServerError):
+                self._early.keep(samples, exc)
             return None
 
     def _end_steer(self, wake_at: float, outcome: RequestEnd) -> None:

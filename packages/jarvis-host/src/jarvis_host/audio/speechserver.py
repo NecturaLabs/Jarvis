@@ -26,7 +26,7 @@ from jarvis.addresses import loopback
 from jarvis.jsonutil import obj
 from jarvis_host.audio.base import RATE
 from jarvis_host.audio.stt import is_phantom, stop_asked, write_wav
-from jarvis_host.audioerror import AudioError, AudioProgramStoppedError
+from jarvis_host.audioerror import AudioProgramStoppedError, SpeechServerError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -75,24 +75,13 @@ def parts(samples: NDArray[np.int16]) -> list[NDArray[np.int16]]:
     return [*found, samples]
 
 
-def _check_stop() -> None:
-    """Give up when the run was stopped.
-
-    Raises:
-        AudioProgramStoppedError: it was.
-    """
-    if stop_asked():
-        msg = "the transcription was stopped: its speech went on"
-        raise AudioProgramStoppedError(msg)
-
-
-def _unless_stopped[T](ask: Callable[[], T]) -> T:
-    """Return what `ask` does, or stop waiting for it once the run was stopped.
+def _unless_stopped[T](ask: Callable[[], T], check_stop: Callable[[], None]) -> T:
+    """Return what `ask` does, or stop waiting for it once `check_stop` raises.
 
     It runs on a thread of its own, since a socket being read can't be told to give up: a stopped
-    one is left to end by itself, its answer dropped, and `AudioProgramStoppedError` says so.
+    one is left to end by itself, its answer dropped.
     """
-    _check_stop()
+    check_stop()
     answer: Future[T] = Future()
 
     # Each side drops the future once it has a failure: the failure holds their frames, and the
@@ -109,14 +98,10 @@ def _unless_stopped[T](ask: Callable[[], T]) -> T:
     ).start()
     try:
         while not wait([answer], STOP_POLL_S).done:
-            _check_stop()
+            check_stop()
         return answer.result()
     finally:
         del answer
-
-
-class SpeechServerError(AudioError):
-    """The speech server gave no transcript."""
 
 
 class _ServerFaultError(ValueError):
@@ -151,6 +136,21 @@ class SpeechServer:
         self._clock = clock
         self._pause = pause
         self._rests_until = float("-inf")
+        self._ended = threading.Event()
+
+    def stop(self) -> None:
+        """End every wait for the server, and ask it nothing more: this process is ending."""
+        self._ended.set()
+
+    def _check_stop(self) -> None:
+        """Give up when the run was stopped, or the process is ending.
+
+        Raises:
+            AudioProgramStoppedError: it was, or it is.
+        """
+        if stop_asked() or self._ended.is_set():
+            msg = "the transcription was stopped: its speech went on, or Jarvis is ending"
+            raise AudioProgramStoppedError(msg)
 
     def transcribe(
         self,
@@ -188,7 +188,7 @@ class SpeechServer:
                 self._rests_until = self._clock() + PASSING_REST_S
                 msg = f"the speech server gave no transcript: {type(exc).__name__}"
                 raise SpeechServerError(msg) from exc
-            _check_stop()
+            self._check_stop()
             # For a stretch of quiet Whisper writes a full stop, or a phrase such as "Thank you.".
             if any(map(str.isalnum, text)) and not (len(sound) > 1 and is_phantom(text)):
                 heard += text.split()
@@ -235,12 +235,12 @@ class SpeechServer:
             tell_language=tell_language,
         )
         try:
-            return _unless_stopped(ask)
+            return _unless_stopped(ask, self._check_stop)
         except (httpx.TransportError, _ServerFaultError) as exc:
             if passing or isinstance(exc, httpx.ReadTimeout | httpx.WriteTimeout):
                 raise
         self._pause(AGAIN_S)
-        return _unless_stopped(ask)
+        return _unless_stopped(ask, self._check_stop)
 
     def wake(self) -> threading.Thread:
         """Have the server ready for a request being said.
@@ -254,6 +254,8 @@ class SpeechServer:
                 self.transcribe(np.zeros(RATE // 2, np.int16), ["en"], passing=True)
             except SpeechServerError as exc:
                 log.warning("%s", exc)
+            except AudioProgramStoppedError:
+                log.debug("the speech server was not woken: Jarvis is ending")
 
         thread = threading.Thread(target=ping, name="jarvis-speech-server-wake", daemon=True)
         thread.start()

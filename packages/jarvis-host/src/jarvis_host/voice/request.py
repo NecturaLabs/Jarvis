@@ -15,7 +15,7 @@ from jarvis_host.audio import (
     AudioError,
     is_phantom,
 )
-from jarvis_host.audio.speechserver import SpeechServerError
+from jarvis_host.audioerror import SpeechServerError
 from jarvis_host.echo import OVERLAP_S, echo_of
 from jarvis_host.levels import levels
 from jarvis_host.voice.acknowledge import VoiceAcknowledge

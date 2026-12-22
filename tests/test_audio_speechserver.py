@@ -7,6 +7,7 @@ import socket
 import threading
 import time
 import wave
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, override
 
 import httpx
@@ -30,6 +31,7 @@ from jarvis_host.audioerror import AudioProgramStoppedError
 from jarvis_host.cli import common, doctor
 from jarvis_host.cli.run import transcribers
 from jarvis_host.media import watch
+from jarvis_host.speechproc.engine import SpeechEngine
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -329,6 +331,35 @@ def test_a_stop_ends_the_wait_for_an_answer_at_once() -> None:
         answer.set()
 
 
+def test_the_end_of_the_service_ends_the_wait_for_an_answer_at_once() -> None:
+    # systemd kills a service that has not ended 15 seconds after it was told to.
+    asked, answer = threading.Event(), threading.Event()
+
+    def hang(_request: httpx.Request) -> httpx.Response:
+        asked.set()
+        answer.wait(5)
+        return httpx.Response(200, json={"text": "too late"})
+
+    client = SpeechServer(URL, transport=httpx.MockTransport(hang))
+
+    def end() -> None:
+        asked.wait(5)
+        client.stop()
+
+    ending = threading.Thread(target=end)
+    ending.start()
+    began = time.monotonic()
+    try:
+        with pytest.raises(AudioProgramStoppedError):
+            client.transcribe(SOUND, ["en"])
+        assert time.monotonic() - began < 2
+        with pytest.raises(AudioProgramStoppedError):  # nor is anything sent after it
+            client.transcribe(SOUND, ["en"])
+    finally:
+        answer.set()
+        ending.join(5)
+
+
 def test_a_stop_before_the_second_try_sends_no_more() -> None:
     stop = StopRun()
     server = _Server(httpx.ConnectError("off"))
@@ -589,6 +620,23 @@ def test_a_request_is_heard_by_the_server_and_nothing_runs_here(
     assert (request(SAMPLES), answer(SAMPLES)) == ("play jazz", "yes")
     assert asked.calls == [("en", "Jarvis."), ("en", "")]
     assert not voxtype
+
+
+def test_only_words_heard_while_they_are_said_are_passing(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[bool] = []
+
+    def transcribe(*_heard: object, passing: bool = False) -> str:
+        asked.append(passing)
+        return "play jazz"
+
+    server = SimpleNamespace(transcribe=transcribe)
+    monkeypatch.setattr("jarvis_host.audio.speechserver.speech_server", lambda _url: server)
+    cfg = config.Config(audio=_audio())
+    request, answer = transcribers(cfg, lambda: "")
+
+    live = SpeechEngine(cfg).live(SAMPLES)
+    assert live == request(SAMPLES) == answer(SAMPLES) == "play jazz"
+    assert asked == [True, False, False]
 
 
 def _voxtype_files() -> list[str]:

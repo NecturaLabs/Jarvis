@@ -152,7 +152,7 @@ it separately when you no longer need it.
 
 By default the model runs in the `jarvis-strata` service on `127.0.0.1` and model requests stay on this PC.
 With `audio.speech_server` set (off by default), every recording Jarvis transcribes goes to that machine of
-yours first: your requests, requests and listens in PC audio with other people's voices in them, the web
+yours: your requests, requests and listens in PC audio with other people's voices in them, the web
 chat's recordings and the sound of videos. The vocabulary hint, with your artist names, goes along. It travels
 inside Tailscale's encrypted link and nowhere else. When the machine does not answer, nothing is transcribed.
 The service Jarvis ships for it keeps no recording and no transcript ([speech-server.md](speech-server.md)).

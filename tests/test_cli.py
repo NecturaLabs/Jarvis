@@ -2804,7 +2804,8 @@ def test_with_a_speech_server_the_run_wakes_it_and_reads_no_model_here(
     woken: list[None] = []
     read: list[object] = []
 
-    server = SimpleNamespace(wake=lambda: woken.append(None))
+    stopped = threading.Event()
+    server = SimpleNamespace(wake=lambda: woken.append(None), stop=stopped.set)
     monkeypatch.setattr("jarvis_host.audio.speechserver.speech_server", lambda _url: server)
     monkeypatch.setattr(
         audio_module,
@@ -2824,6 +2825,9 @@ def test_with_a_speech_server_the_run_wakes_it_and_reads_no_model_here(
         cached = run.loops[0]["speech_model_cached"]
         assert callable(cached)
         assert cached() is None
+        assert not stopped.is_set()
+        run.handlers[signal.SIGTERM](signal.SIGTERM, None)
+        assert stopped.wait(5)  # a wait for the server's answer must not outlast the service
 
     audio = config.AudioConfig(
         speech_server="http://100.64.0.9:8178",

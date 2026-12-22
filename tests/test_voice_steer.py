@@ -32,7 +32,8 @@ from jarvis.audit import AuditLog
 from jarvis.operations import Registry
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
-from jarvis_host.voice import PcListener, VoiceLoop
+from jarvis_host.audioerror import SpeechServerError
+from jarvis_host.voice import UNHEARD, PcListener, VoiceLoop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -170,6 +171,34 @@ def test_a_wake_word_alone_over_the_reply_lets_it_go_on_unsteered() -> None:
 
     assert seen == [False]
     assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 1, 0)
+
+
+def test_words_over_a_reply_that_the_speech_server_missed_are_said_to_be_lost() -> None:
+    speaker = Playing()
+    speaker.on_hush = speaker.release.set
+    asked: list[None] = []
+
+    def hear() -> str:
+        asked.append(None)
+        if len(asked) == 1:
+            return "tell me a story"
+        msg = "the speech server gave no transcript: ReadTimeout"
+        raise SpeechServerError(msg)
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        assert hooks.speak is not None
+        hooks.speak("Once upon a time.")
+        until(hooks.cancelled)()
+        return ""
+
+    agent = Agent(reply)
+    mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, *REQUEST[1:])
+
+    _run(_voice(agent, mic, speaker, iter(hear, "")))
+
+    assert len(agent.calls) == 1
+    assert speaker.said == ["Once upon a time.", UNHEARD]
+    assert len(asked) == 2  # the words over the reply once, not again as a request of their own
 
 
 def test_pc_audio_never_steers_the_owners_reply_and_the_reply_goes_on() -> None:

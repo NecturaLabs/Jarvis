@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import numpy as np
 
 from jarvis_host.audio import AudioError, StopRun, keyword_tail, stoppable, write_wav
+from jarvis_host.audioerror import SpeechServerError
 from jarvis_host.voice.constants import (
     EARLY_AFTER_S,
     END_OF_SPEECH,
@@ -78,7 +79,8 @@ class EarlyTranscript:
         self._last: object | None = None  # the capture's last pause, told apart by identity
         self._run: _EarlyRun | None = None
         self._ready: NDArray[np.int16] | None = None  # the capture the result belongs to
-        self._known: tuple[NDArray[np.int16], str] | None = None  # a transcript made already
+        # A transcript made already, or that the speech server gave none.
+        self._known: tuple[NDArray[np.int16], str | SpeechServerError] | None = None
         self._runs = 0  # transcriptions started for the capture
 
     @property
@@ -162,8 +164,10 @@ class EarlyTranscript:
         if run is not None:
             run.thread.join()
 
-    def keep(self, samples: NDArray[np.int16], text: str) -> None:
+    def keep(self, samples: NDArray[np.int16], text: str | SpeechServerError) -> None:
         """Keep `text`, made already, as the transcript `take` gives for `samples`, once.
+
+        A `SpeechServerError` is raised by `take` instead: the server is not asked again.
 
         Words said over Jarvis are made out to steer the request in flight; when it cannot take
         them they are answered on their own, and are not transcribed twice (`VoiceSteer`).
@@ -176,6 +180,8 @@ class EarlyTranscript:
 
         A transcription made for other speech is stopped, and waited for only as long as it
         takes to end, so two never run at once. One kept for `samples` (`keep`) is given first.
+        When the speech server had these samples and gave no transcript, its error is raised: it
+        was asked twice where that could help, so another round would only be more silence.
         """
         with self._lock:
             run, ready, known = self._run, self._ready, self._known
@@ -186,12 +192,15 @@ class EarlyTranscript:
                 run.stop.stop()
             run.thread.join()
         if known is not None and kept:
-            return known[1]
-        if run is None:
+            made = known[1]
+        elif run is None or ready is not samples or not run.out:
             return None
-        if ready is not samples or not run.out or isinstance(run.out[0], AudioError):
-            return None  # a failed early run: the request is transcribed again on its own
-        return run.out[0]
+        else:
+            made = run.out[0]
+        if isinstance(made, SpeechServerError):
+            raise made
+        # Any other failed early run: the request is transcribed again on its own.
+        return None if isinstance(made, AudioError) else made
 
 
 @dataclass(slots=True)

@@ -6087,6 +6087,23 @@ def test_a_request_the_speech_server_does_not_hear_is_said_so() -> None:
     assert speaker.said == [voice.UNHEARD]
 
 
+def test_a_pause_before_the_end_does_not_ask_a_silent_speech_server_again() -> None:
+    # The server had it at the pause, with a second try of its own: another round would only add
+    # as much silence again before Jarvis says so.
+    sent: list[None] = []
+
+    def transcribe(samples: NDArray[np.int16]) -> str:
+        sent.append(None)
+        return _unreached(samples)
+
+    speaker = Speaker()
+
+    _run(_loop(Agent(), Mic(WAKE, *[SPEECH] * 3, *END), speaker, cfg=EARLY, transcribe=transcribe))
+
+    assert speaker.said == [voice.UNHEARD]
+    assert len(sent) == 1
+
+
 def test_a_follow_up_the_speech_server_does_not_hear_is_said_so_and_opens_no_other() -> None:
     sent: list[None] = []
 

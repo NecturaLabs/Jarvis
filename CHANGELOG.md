@@ -878,7 +878,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Speech can be transcribed by another machine of yours (`audio.speech_server`, ADR 0057): a Whisper server
   that keeps its model loaded on its own graphics card, reached over Tailscale. Spoken requests, PC audio, the
   web chat's microphone and the sound of videos go to it, so transcribing takes nothing from the local model on
-  this PC, and a short request is transcribed in about 0.4 s. Voxtype still transcribes here when that machine does not
+  this PC, and a short request is transcribed in about 0.4 s. Nothing is transcribed while that machine does not
   answer. `deploy/speech/jarvis-speech.service` is the unit for it, `docs/speech-server.md` its setup, and
   `jarvis doctor` says whether it answers. It runs Whisper `large-v3`, compressed and with beam search, which
   hears artist names better than turbo (475 of 770 against 444), and takes about 2 GiB of graphics memory. A
@@ -1088,9 +1088,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Changed
 
-- The web chat's diagnostics show the speech server's model as the speech-to-text model, with this PC's own on a
-  line beneath it as the fallback, and name the spoken replies row Speech. The server's model is named in the new
-  `audio.speech_server_model`.
+- The web chat's diagnostics show the speech server's model as the speech-to-text model and name
+  the spoken replies row Speech. The server's model is named in the new `audio.speech_server_model`.
 
 - Dependencies moved to their latest releases: `aioquic` 1.9.3, `livekit-wakeword` 2.1.4 (the version that trains wake
   models), `piper-tts` 1.9.0 (Jarvis imports it as `piper_tts` now, the package's new name), and `coverage` and

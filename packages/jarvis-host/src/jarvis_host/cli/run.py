@@ -822,6 +822,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     speaker = _speaker(cfg, recording)
     start.phase("speaker")
     stop_requested, refresh_stop = threading.Event(), threading.Event()
+    server = speech_server(cfg.audio.speech_server)
 
     def stop(_signum: int, _frame: object) -> None:
         # A signal handler interrupts whatever the main thread holds (the speaker's lock, say),
@@ -837,6 +838,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         mic.stop()
         stop_pc()
         listening.hearing.stop()
+        if server is not None:
+            server.stop()
 
     stopping = threading.Thread(target=stopper, name="jarvis-stopper", daemon=True)
     stopping.start()
@@ -848,7 +851,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         jarvis.ops.start_refresh(refresh_stop)
     model_file = speech_model_file(cfg.audio)  # none with a speech server
     read_ahead = FileWarmer(model_file).start  # from the disk while the request is still being said
-    server = speech_server(cfg.audio.speech_server)
     ready_speech = read_ahead if server is None else server.wake
     mic.start()
     pinned = _pin_speech_model(cfg.audio, model_file)  # held for as long as the service runs

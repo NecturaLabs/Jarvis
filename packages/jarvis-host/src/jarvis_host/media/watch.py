@@ -117,6 +117,9 @@ QUIET_RMS = 30.0  # a piece this quiet throughout holds no speech: not transcrib
 TRANSCRIBE_FLOOR_S = 60.0  # Voxtype's time for one piece: at least this, and
 TRANSCRIBE_PER_S = 0.5  # this much per second of sound in it
 MAX_TRANSCRIPT_CHARS = 60_000
+NOT_HEARD = "(this part could not be transcribed)"
+# After two pieces in a row the rest is not tried: each may be waited for as long as a request.
+NOTHING_MORE_HEARD = "(nothing from here on could be transcribed)"
 CUT_SCENE = 0.30  # FFmpeg's scene score above which a frame starts a new shot
 KEEP_PROBE = 262_144  # bytes of FFprobe's answer kept
 KEEP_PASS = 16_384
@@ -766,9 +769,12 @@ class Watcher:
                 text = self._transcribe(
                     piece.tobytes(), max(TRANSCRIBE_FLOOR_S, seconds * TRANSCRIBE_PER_S)
                 ).strip()
-            except AudioError as exc:  # no transcript: say so, go on
+            except AudioError as exc:  # no transcript: say so, go on unless it is one after another
                 log.warning("a piece of a video's sound was not transcribed: %s", exc)
-                text = "(this part could not be transcribed)"
+                if lines and lines[-1].endswith(NOT_HEARD):
+                    lines[-1] = lines[-1].replace(NOT_HEARD, NOTHING_MORE_HEARD)
+                    break
+                text = NOT_HEARD
             if text:
                 lines.append(f"[{clock(begin + first / SAMPLE_RATE)}] {text}")
         return "\n".join(lines)[:MAX_TRANSCRIPT_CHARS]
