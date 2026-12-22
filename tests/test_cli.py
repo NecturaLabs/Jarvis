@@ -36,6 +36,7 @@ from jarvis import (
 from jarvis.agent import Hooks, Progress
 from jarvis.audit import AuditLog
 from jarvis.cliout import strip
+from jarvis.config_tools import ToolsConfig
 from jarvis.memory import Conversation, Turn
 from jarvis.operations import OperationError, request_scope, validate_args
 from jarvis.secretfile import ensure_api_key, write_private, write_private_json
@@ -681,7 +682,8 @@ def voxtype_lists_no_models(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _doctor_config(data: Path) -> None:
-    config.save(config.Config(data_dir=data, spotify=config.SpotifyConfig(client_id="abc")))
+    spotify, tools = config.SpotifyConfig(client_id="abc"), ToolsConfig(spotify="python")
+    config.save(config.Config(data_dir=data, spotify=spotify, tools=tools))
 
 
 def _doctor_output(capsys: pytest.CaptureFixture[str]) -> list[str]:
@@ -4168,7 +4170,8 @@ def test_doctor_asks_for_the_playlist_changing_permissions_only_when_they_are_on
     home: Path, capsys: pytest.CaptureFixture[str], *, changes: bool
 ) -> None:
     spotify = config.SpotifyConfig(client_id="abc", playlist_changes=changes)
-    config.save(config.Config(data_dir=home / "models", spotify=spotify))
+    tools = ToolsConfig(spotify="python")
+    config.save(config.Config(data_dir=home / "models", spotify=spotify, tools=tools))
     _login(9.5)
     stored = json.loads(paths.spotify_token_file().read_text(encoding="utf-8"))
     granted = " ".join(SCOPES)  # everything but changing playlists

@@ -4,10 +4,20 @@ Words that Spotify wrote (error messages, names) are untrusted: an error built f
 `origin=Origin.SPOTIFY`; Jarvis's own fixed sentences keep the default trusted origin.
 """
 
+from typing import Final
+
+from jarvis import contract
 from jarvis.operations import OperationError
 from jarvis.policy import Origin
 
-LOGIN_AGAIN = "Tell the owner Spotify needs them to log in again."
+LIMITS: Final = contract.SPOTIFY["limits"]
+_SAID: Final[dict[str, dict[str, str]]] = contract.SPOTIFY["said"]
+LOGIN_AGAIN: Final = _SAID["step"]["login"]
+
+
+def say(about: str, name: str, /, **fill: object) -> str:
+    """Return the words both sides have for `name`, with each `{key}` filled in."""
+    return _SAID[about][name].format(**fill)
 
 
 class SpotifyError(OperationError):

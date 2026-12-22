@@ -22,37 +22,33 @@ import urllib.parse
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Final, override
 
 import httpx
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.jsonutil import obj
 from jarvis.policy import Origin
 from jarvis.secretfile import read_private, write_private_json
-from jarvis_host.spotify.errors import LOGIN_AGAIN, SpotifyAuthError, SpotifyLoginExpired
+from jarvis_host.spotify.errors import (
+    LIMITS,
+    LOGIN_AGAIN,
+    SpotifyAuthError,
+    SpotifyLoginExpired,
+    say,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
-AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
-TOKEN_URL = "https://accounts.spotify.com/api/token"  # ruff: ignore[hardcoded-password-string] - an endpoint, not a secret
-SCOPES = (
-    "user-read-playback-state",
-    "user-modify-playback-state",
-    "user-read-currently-playing",
-    "user-library-read",
-    "user-library-modify",
-    "playlist-read-private",
-    "playlist-read-collaborative",
-    "user-top-read",
-    "user-follow-read",
-    "user-read-recently-played",
-)
+AUTHORIZE_URL: Final = contract.SPOTIFY["authorize"]
+TOKEN_URL: Final = contract.SPOTIFY["token"]
+SCOPES: Final[tuple[str, ...]] = tuple(contract.SPOTIFY["scopes"])
 # Asked for only with `spotify.playlist_changes` on: adding the song playing to a playlist.
-PLAYLIST_CHANGE_SCOPES = ("playlist-modify-private", "playlist-modify-public")
-_EXPIRY_MARGIN_S = 60
+PLAYLIST_CHANGE_SCOPES: Final[tuple[str, ...]] = tuple(contract.SPOTIFY["playlist_scopes"])
+_EXPIRY_MARGIN_S = LIMITS["expiry_margin_s"]
+_TOKEN_S = LIMITS["token_s"]
 GRANT_LIFETIME_DAYS = 183
 _DAY_S = 86400.0
 _CALLBACK_IDLE_S = 5
@@ -247,7 +243,7 @@ def save_callback(  # ruff: ignore[too-many-parameters] - one authorization code
         },
     )
     if grant.refresh_token is None:
-        msg = "Spotify sent no refresh token"
+        msg = say("login", "no_refresh")
         raise SpotifyAuthError(msg)
     now = clock()
     TokenStore(client_id, token_path, http, clock=clock).store_login(
@@ -298,31 +294,31 @@ def _token_request(http: httpx.Client | None, form: dict[str, str]) -> _Grant:
     refreshing = form["grant_type"] == "refresh_token"
     try:
         response = (
-            http.post(TOKEN_URL, data=form, timeout=20.0)
+            http.post(TOKEN_URL, data=form, timeout=_TOKEN_S)
             if http
-            else httpx.post(TOKEN_URL, data=form, timeout=20.0, trust_env=False)
+            else httpx.post(TOKEN_URL, data=form, timeout=_TOKEN_S, trust_env=False)
         )
     except httpx.HTTPError as exc:
-        msg = f"Spotify's token service could not be reached. {wording.NO_RETRY}"
+        msg = say("login", "down", step=wording.NO_RETRY)
         raise SpotifyAuthError(msg) from exc
     status = response.status_code
     if status >= _SERVER_ERROR:
-        msg = f"Spotify's token service could not be reached. {wording.NO_RETRY}"
+        msg = say("login", "down", step=wording.NO_RETRY)
         raise SpotifyAuthError(msg)
     if status != HTTPStatus.OK:
         code = _error_code(_json(response).get("error"))
         if refreshing and status == HTTPStatus.BAD_REQUEST and code == "invalid_grant":
-            msg = f"Spotify's login has expired. {LOGIN_AGAIN}"
+            msg = say("login", "expired", step=LOGIN_AGAIN)
             raise SpotifyLoginExpired(msg)
         if code is None:
-            msg = "Spotify's token service refused the request"
+            msg = say("login", "refused")
             raise SpotifyAuthError(msg)
-        msg = f"Spotify's token service refused the request ({code})"
+        msg = say("login", "refused_why", code=code)
         raise SpotifyAuthError(msg, origin=Origin.SPOTIFY)
     body = _json(response)
     access, expires_in = body.get("access_token"), _number(body.get("expires_in"))
     if not isinstance(access, str) or not access or expires_in is None:
-        msg = "Spotify's token answer was not usable"
+        msg = say("login", "unusable")
         raise SpotifyAuthError(msg)
     refresh, scope = body.get("refresh_token"), body.get("scope")
     return _Grant(
@@ -350,7 +346,7 @@ def _parse_record(text: str) -> _Record:
     if not (isinstance(access, str) and access and isinstance(refresh, str) and refresh):
         expires_at = None
     if expires_at is None:
-        msg = f"Spotify's saved login is damaged. {LOGIN_AGAIN}"
+        msg = say("login", "damaged", step=LOGIN_AGAIN)
         raise SpotifyAuthError(msg)
     return _Record(
         str(access),
@@ -477,13 +473,13 @@ class TokenStore:
         try:
             text = read_private(self._path)
         except OSError as exc:
-            msg = f"Spotify's saved login can't be read. {LOGIN_AGAIN}"
+            msg = say("login", "unreadable", step=LOGIN_AGAIN)
             raise SpotifyAuthError(msg) from exc
         except ValueError:  # not UTF-8; the decoder's message would quote file bytes
-            msg = f"Spotify's saved login is damaged. {LOGIN_AGAIN}"
+            msg = say("login", "damaged", step=LOGIN_AGAIN)
             raise SpotifyAuthError(msg) from None
         if text is None:
-            msg = f"Spotify is not connected. {LOGIN_AGAIN}"
+            msg = say("login", "missing", step=LOGIN_AGAIN)
             raise SpotifyAuthError(msg)
         return _parse_record(text)
 

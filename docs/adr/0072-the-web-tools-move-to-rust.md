@@ -69,6 +69,7 @@ put two large changes in one step. The web server's program faces the internet a
 
 ## Related
 
+- [ADR 0075](0075-spotify-moves-to-rust.md): the next group, Spotify
 - [ADR 0068](0068-one-contract-folder.md): where shared facts live
 - [ADR 0070](0070-the-web-server-moves-to-rust.md): the workspace, and the program that holds the web server's address
 - `host-rs/tools-web/`, `host-rs/tools/`, `toolprogram.py`, `hostprogram.py`, `web/rustclients.py`

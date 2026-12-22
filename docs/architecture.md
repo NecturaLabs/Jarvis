@@ -38,7 +38,7 @@ Paths are relative to either Python package.
   [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for
   Jarvis Web if set ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Jarvis Web's address
-  (ADR 0070) and `jarvis-tools` for the web tools
+  (ADR 0070) and `jarvis-tools` for web and Spotify tools
   (ADR 0072).
 - `client/` has the document tools: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists a gateway's web lookups.
@@ -113,10 +113,10 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `spotify/ops.py` | `SpotifyOps`: the `spotify_*` operations. | Call Spotify but through `spotify/api.py`. |
-| `spotify/api.py` | The Web API client: retries and rate limits. | Replay a request of unknown outcome. |
+| `spotify/ops.py`, `rustspotify.py` | `SpotifyOps`, the `spotify_*` operations. | Call Spotify but by `api.py` or Rust. |
+| `spotify/api.py` | The Web API client: retries, limits. | Replay a request of unknown outcome. |
 | `spotify/auth.py` | The PKCE login on loopback and `TokenStore`. | Use a client secret; listen beyond `127.0.0.1`. |
-| `spotify/errors.py` | `SpotifyError` and friends, with their words' origin. | Mark Spotify's text trusted. |
+| `spotify/errors.py` | `SpotifyError` and friends, their words' origin. | Mark Spotify's text trusted. |
 
 ### The time, weather, web and Reddit
 
