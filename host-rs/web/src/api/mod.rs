@@ -283,6 +283,7 @@ impl Api {
                     issuers: accounts.google_issuers,
                     pictures: accounts.google_pictures,
                 },
+                accounts.discord_pictures,
             )?,
             discord: accounts.discord,
             google: accounts.google,
@@ -303,7 +304,8 @@ impl Api {
             api.answer_now(&wanted, &body)
         });
         done.await
-            .unwrap_or_else(|failed| Err(Halt::Broken(failed.into())))
+            // What a panic says may hold part of a request: its place is in the log already.
+            .unwrap_or_else(|_| Err(Halt::Broken(anyhow::anyhow!("it panicked"))))
     }
 
     fn answer_now(&self, wanted: &Wanted, body: &[u8]) -> Answer {

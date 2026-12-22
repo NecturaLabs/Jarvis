@@ -246,7 +246,8 @@ impl Devices {
             }
             if allow {
                 let count: i64 = db.query_row(
-                    "SELECT COUNT(*) FROM computer WHERE profile = ?",
+                    "SELECT (SELECT COUNT(*) FROM computer WHERE profile = ?1) + \
+                     (SELECT COUNT(*) FROM pending WHERE profile = ?1 AND state = 'allowed')",
                     [profile],
                     |row| row.get(0),
                 )?;

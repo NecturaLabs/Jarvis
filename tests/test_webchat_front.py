@@ -473,3 +473,24 @@ def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) ->
     assert "there is no program at" in what
     assert "cargo build" in fix
     assert not doctor.web_program_check(Config())
+
+
+@needs_program
+def test_a_request_that_came_without_its_socket_ends_nothing(
+    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    receive = socket.recv_fds
+    lost: list[int] = []
+
+    def none_left(*args: object, **more: object) -> tuple[bytes, list[int], int, object]:
+        said, sockets, flags, address = receive(*args, **more)  # ty: ignore[invalid-argument-type] - as it was called
+        if sockets and not lost:
+            lost.extend(sockets)
+            os.close(sockets.pop())
+        return said, sockets, flags, address
+
+    monkeypatch.setattr(front.socket, "recv_fds", none_left)
+    replies = [_get(rust.port, "/api/me") for _ in range(3)]
+    assert lost
+    assert replies.count(b"") == 1
+    assert sum(b"terms" in reply for reply in replies) == 2

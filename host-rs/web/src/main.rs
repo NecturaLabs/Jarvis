@@ -9,6 +9,7 @@ mod door;
 mod files;
 mod head;
 mod link;
+mod log;
 mod plain;
 mod pyjson;
 mod quic;
@@ -42,11 +43,7 @@ fn main() -> ExitCode {
         eprintln!("jarvis-web takes no arguments but --version: `jarvisctl webchat` starts it");
         return ExitCode::from(2);
     }
-    // What a panic says may hold part of a request, which never goes to the log.
-    std::panic::set_hook(Box::new(|panic| match panic.location() {
-        Some(place) => eprintln!("jarvis-web: a request failed at {place}"),
-        None => eprintln!("jarvis-web: a request failed"),
-    }));
+    std::panic::set_hook(Box::new(log::panicked));
     let served = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(THREADS)
         .enable_all()
@@ -56,7 +53,7 @@ fn main() -> ExitCode {
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("jarvis-web: {error:#}");
+            log::ended(&error);
             ExitCode::FAILURE
         }
     }

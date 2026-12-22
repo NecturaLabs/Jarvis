@@ -416,6 +416,34 @@ def test_an_account_changes_and_signs_out_over_a_stream(
     assert json.loads(ask("/api/me")[2])["name"] is None
 
 
+@pytest.mark.parametrize("protocol", ["h2", "h3"])
+def test_cookies_in_fields_of_their_own_are_one_header(
+    accounts_server: tuple[Secure, Path, str, str], protocol: str
+) -> None:
+    """Browsers split them so that each compresses well (RFC 9113 section 8.2.3)."""
+    srv, cert, origin, cookie = accounts_server
+    fields = [("cookie", "a=b"), ("cookie", cookie), ("cookie", "c=d"), ("origin", origin)]
+    fields += [("content-type", "application/json"), ("content-length", "2")]
+
+    def ask(method: str, path: str, body: bytes = b"") -> tuple[int, str]:
+        sent = fields if body else fields[:4]
+        if protocol == "h2":
+            context = ssl.create_default_context(cafile=str(cert))
+            with httpx.Client(http2=True, verify=context, trust_env=False) as client:
+                reply = client.request(method, f"{origin}{path}", headers=sent, content=body)
+            return reply.status_code, reply.text
+        pairs = [(name.encode(), value.encode()) for name, value in sent]
+        got, text = asyncio.run(_h3_call(srv.port, cert, method, path, headers=pairs, body=body))
+        return int(got[":status"]), text.decode()
+
+    for path in ("/api/me", "/api/me?init=1"):  # the second is always the Python server's
+        assert json.loads(ask("GET", path)[1])["name"] == "Someone"
+    assert ask("POST", "/auth/logout", b"{}") == (204, "")
+    store = srv.site.auth_store
+    assert store is not None
+    assert store.session(cookie.partition("=")[2]) is None
+
+
 def test_http2_an_upload_refused_early_hears_why(h3_server: tuple[Secure, Path, str]) -> None:
     _, cert, origin = h3_server
     context = ssl.create_default_context(cafile=str(cert))

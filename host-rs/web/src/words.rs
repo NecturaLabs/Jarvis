@@ -1,7 +1,11 @@
 //! Words as Python reads them, for what both servers must read alike.
 
+use jarvis_contracts::Json;
 use regex_lite::Regex;
 use serde::Deserialize;
+
+/// What both servers tell people about their accounts.
+pub const TEXTS: Json = jarvis_contracts::TEXTS.at("accounts");
 
 /// Drops the white space around `words`: Python counts four control characters more than Rust.
 pub fn strip(words: &str) -> &str {

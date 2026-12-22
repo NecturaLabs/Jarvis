@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 DISCORD = re.compile(contract.PATTERNS["discord_id"])
 EMAIL = re.compile(contract.PATTERNS["email"])
 EMAIL_HASH = re.compile(r"[0-9a-f]{64}")
+TEXTS: dict[str, str] = contract.TEXTS["accounts"]
 MAX_EMAIL: int = contract.LIMITS["account"]["email_characters"]
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION_COOKIE = "jarvis-chat"
@@ -34,6 +35,7 @@ VIEWER_FLOW_PREFIX = "viewer:"
 MAX_OAUTH_CODE = 2048
 FLOW_AGE = 600
 LAST_SEEN_INTERVAL = 60
+DISCORD_PICTURES = "https://cdn.discordapp.com"
 GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
 GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
 # What the providers have heard from Jarvis until now: the Rust server says the same.
@@ -631,6 +633,7 @@ class AuthStore(BrowserSessions):
             key = _digest(address)
             now = _now()
             with self._open() as db:
+                db.execute("BEGIN IMMEDIATE")
                 existing = db.execute(
                     "SELECT 1 FROM email_access WHERE email = ? AND permitted = 1", (key,)
                 ).fetchone()
@@ -649,6 +652,7 @@ class AuthStore(BrowserSessions):
                 raise ValueError
             now = _now()
             with self._open() as db:
+                db.execute("BEGIN IMMEDIATE")
                 existing = db.execute(
                     "SELECT 1 FROM discord_access WHERE principal = ?", (cleaned,)
                 ).fetchone()
@@ -701,12 +705,12 @@ class AuthStore(BrowserSessions):
             node = "google:" + (
                 cleaned if EMAIL_HASH.fullmatch(cleaned) else _digest(_email(cleaned))
             )
-            missing = "No approved Google account matched that email or ID."
+            missing = TEXTS["revoke_no_google"]
         elif provider == "discord":
             if not DISCORD.fullmatch(cleaned):
                 raise ValueError
             node = "discord:" + cleaned
-            missing = "No approved Discord account matched that ID."
+            missing = TEXTS["revoke_no_discord"]
         else:
             raise ValueError
         with self._open() as db:
@@ -717,10 +721,10 @@ class AuthStore(BrowserSessions):
             if person is None:
                 raise LookupError(missing)
             if person.owner:
-                msg = "Owner accounts can only be changed from the server CLI."
+                msg = TEXTS["revoke_owner"]
                 raise PermissionError(msg)
             if caller_profile and caller_profile in person.profiles:
-                msg = "You cannot revoke your own access from the browser."
+                msg = TEXTS["revoke_self"]
                 raise PermissionError(msg)
             for item in person.approvals:
                 if item.provider == "google":
@@ -1061,7 +1065,7 @@ def _identity(data: object) -> Identity:
     label = " ".join(name.split())[:80] if isinstance(name, str) else ""
     avatar = data.get("avatar")
     if isinstance(avatar, str) and re.fullmatch(r"(?:a_)?[a-f0-9]{32}", avatar):
-        picture = f"https://cdn.discordapp.com/avatars/{discord}/{avatar}.webp?size=64"
+        picture = f"{DISCORD_PICTURES}/avatars/{discord}/{avatar}.webp?size=64"
     else:
         discriminator = data.get("discriminator")
         index = (
@@ -1069,5 +1073,5 @@ def _identity(data: object) -> Identity:
             if isinstance(discriminator, str) and re.fullmatch(r"[0-9]{4}", discriminator)
             else (int(discord) >> 22) % 6
         )
-        picture = f"https://cdn.discordapp.com/embed/avatars/{index}.png"
+        picture = f"{DISCORD_PICTURES}/embed/avatars/{index}.png"
     return Identity(discord, label or "Discord tester", picture, email=_email(email))

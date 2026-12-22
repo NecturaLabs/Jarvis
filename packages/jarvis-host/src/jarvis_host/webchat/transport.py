@@ -226,7 +226,12 @@ def encode_http1_request(headers: Sequence[tuple[bytes, bytes]]) -> bytes:
         raise ValueError(msg)
 
     lines = [b" ".join((method, target, b"HTTP/1.1")), b"host: " + authority]
-    lines.extend(name + b": " + value for name, value in regular if name != b"host")
+    lines.extend(
+        name + b": " + value for name, value in regular if name not in {b"host", b"cookie"}
+    )
+    # Browsers send each cookie in a field of its own (RFC 9113 section 8.2.3).
+    if cookies := [value for name, value in regular if name == b"cookie"]:
+        lines.append(b"cookie: " + b"; ".join(cookies))
     lines.append(b"connection: close")
     return b"\r\n".join(lines) + b"\r\n\r\n"
 

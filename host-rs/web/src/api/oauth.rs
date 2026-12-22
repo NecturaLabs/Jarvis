@@ -47,10 +47,16 @@ pub struct Exchange {
     tls: TlsConnector,
     user_agent: String,
     google: Google,
+    discord_pictures: String,
 }
 
 impl Exchange {
-    pub fn new(certificates: &Path, user_agent: String, google: Google) -> anyhow::Result<Self> {
+    pub fn new(
+        certificates: &Path,
+        user_agent: String,
+        google: Google,
+        discord_pictures: String,
+    ) -> anyhow::Result<Self> {
         let mut roots = RootCertStore::empty();
         let read = CertificateDer::pem_file_iter(certificates);
         for certificate in read.context("no certificate authorities")? {
@@ -65,6 +71,7 @@ impl Exchange {
             tls: Arc::new(tls).into(),
             user_agent,
             google,
+            discord_pictures,
         })
     }
 
@@ -109,7 +116,7 @@ impl Exchange {
             }
             let bearer = Some(format!("Bearer {access}"));
             let user = self.ask(&provider.user_url, bearer, None).await.ok()?;
-            discord_user(&user, patterns)
+            discord_user(&user, &self.discord_pictures, patterns)
         })
     }
 
@@ -248,7 +255,7 @@ impl Google {
     }
 }
 
-fn discord_user(user: &Value, patterns: &Patterns) -> Option<Verified> {
+fn discord_user(user: &Value, pictures: &str, patterns: &Patterns) -> Option<Verified> {
     let words = |name: &str| user.get(name).and_then(Value::as_str);
     let id = words("id").filter(|id| patterns.is_discord(id))?;
     let is_bot = user.get("bot").is_some_and(is_truthy);
@@ -264,7 +271,7 @@ fn discord_user(user: &Value, patterns: &Patterns) -> Option<Verified> {
     });
     let avatar = match avatar {
         Some(avatar) => {
-            format!("https://cdn.discordapp.com/avatars/{id}/{avatar}.webp?size=64")
+            format!("{pictures}/avatars/{id}/{avatar}.webp?size=64")
         }
         None => {
             // Accounts from before 2023 have a four-digit number, which chose their picture.
@@ -274,7 +281,7 @@ fn discord_user(user: &Value, patterns: &Patterns) -> Option<Verified> {
                 Some(number) => number.parse::<u128>().ok()? % 5,
                 None => (id.parse::<u128>().ok()? >> 22) % 6,
             };
-            format!("https://cdn.discordapp.com/embed/avatars/{picture}.png")
+            format!("{pictures}/embed/avatars/{picture}.png")
         }
     };
     Some(Verified {
@@ -376,7 +383,7 @@ mod tests {
             "id": "4194304", "username": "u", "global_name": "", "email": "a@b.test",
             "verified": true, "discriminator": "0",
         });
-        let read = |user: &Value| discord_user(user, &patterns());
+        let read = |user: &Value| discord_user(user, "https://pictures.test", &patterns());
         let user = read(&good).unwrap();
         assert_eq!(
             (user.principal.as_str(), user.name.as_str()),

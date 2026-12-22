@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import socket
+import sqlite3
 import threading
 import time
 from dataclasses import replace
@@ -30,6 +31,7 @@ from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
 from jarvis_host.webchat import devices, webprefs
 from jarvis_host.webchat.auth import (
+    DISCORD_PICTURES,
     GOOGLE_AVATAR_ORIGIN,
     GOOGLE_ISSUERS,
     USER_AGENT,
@@ -57,6 +59,7 @@ LOG = logging.getLogger(__name__)
 PROTOCOL: Final = 3
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
+REQUEST: Final = b"request"  # what comes with the socket of one
 LARGEST_QUESTION: Final = 64 * 1024
 BACKLOG: Final = 128  # connections that may wait while the program is started again
 CRASHES: int = 5  # within `CRASH_WINDOW_S`, and the Python server takes over
@@ -218,7 +221,11 @@ def prepare(site: Site) -> bool:
 def _accounts(site: Site) -> dict[str, object] | None:
     """Return where the accounts are kept and how they sign in, None for the Python server's."""
     store, usage = site.auth_store, site.usage_store()
-    if store is None or not prepare(site):
+    try:
+        if store is None or not prepare(site):
+            return None
+    except sqlite3.Error, OSError:  # it serves the rest, and the Python server says what is wrong
+        LOG.exception("Jarvis Web's front program leaves accounts to the Python server.")
         return None
     return {
         "profiles": str((site.root / "profiles").absolute()),
@@ -233,6 +240,7 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "discord": provider(site.auth, DiscordAuth.user_url),
         "google": provider(site.google),
         "certificates": certifi.where(),
+        "discord_pictures": DISCORD_PICTURES,
         "google_issuers": GOOGLE_ISSUERS,
         "google_pictures": GOOGLE_AVATAR_ORIGIN,
         "user_agent": USER_AGENT,
@@ -363,8 +371,10 @@ class FrontServer:
             if sockets:
                 os.set_inheritable(sockets[0], False)  # ruff: ignore[boolean-positional-value-in-call] - as sockets made here are
                 self._take(socket.socket(fileno=sockets[0]))
-            else:
+            elif said != REQUEST:
                 self._ask(link, json.loads(said))
+            else:  # no descriptor was left for its socket: the client's connection ends
+                LOG.error("A web request came without its socket: too many files are open.")
         link.close()
         code = end(self._process)
         with self._lock:

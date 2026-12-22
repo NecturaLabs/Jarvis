@@ -1000,7 +1000,7 @@ class Handler(HttpHandler):
         try:
             self._site.terms().accept(self._profile(user), body.get("version"))
         except ValueError:
-            self._error(HTTPStatus.CONFLICT, "The terms changed. Reload the page to read them.")
+            self._error(HTTPStatus.CONFLICT, contract.TEXTS["accounts"]["terms_changed"])
         else:
             self._json({})
 
@@ -1023,7 +1023,7 @@ class Handler(HttpHandler):
         elif provider == "discord":
             auth = self._site.auth
         if not session_key or auth is None or user.provider == provider:
-            self._error(HTTPStatus.BAD_REQUEST, "Choose another available sign-in method.")
+            self._error(HTTPStatus.BAD_REQUEST, contract.TEXTS["accounts"]["link_other"])
             return
         auth = replace(auth, redirect_uri=self._origin() + auth.callback)
         location, state = auth.begin(session_key)

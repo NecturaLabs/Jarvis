@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension as _, Transaction, params};
 use serde_json::{Value, json};
 
 use super::{Db, hashed, now, token};
-use crate::words::{Patterns, lower, strip};
+use crate::words::{Patterns, TEXTS, lower, strip};
 
 pub const SESSION_SECONDS: i64 = 14 * 86_400;
 pub const FLOW_SECONDS: i64 = 600;
@@ -466,11 +466,11 @@ impl Access {
                 } else {
                     self.patterns.email(target).map(|email| hashed(&email))
                 };
-                (id, "No approved Google account matched that email or ID.")
+                (id, TEXTS.at("revoke_no_google").words())
             }
             "discord" => (
                 self.patterns.is_discord(target).then(|| target.to_owned()),
-                "No approved Discord account matched that ID.",
+                TEXTS.at("revoke_no_discord").words(),
             ),
             _ => (None, ""),
         };
@@ -486,11 +486,11 @@ impl Access {
                 return Ok(Err(Kept::Missing(missing)));
             };
             if person.owner {
-                let words = "Owner accounts can only be changed from the server CLI.";
+                let words = TEXTS.at("revoke_owner").words();
                 return Ok(Err(Kept::Forbidden(words)));
             }
             if person.profiles.contains(asking) {
-                let words = "You cannot revoke your own access from the browser.";
+                let words = TEXTS.at("revoke_self").words();
                 return Ok(Err(Kept::Forbidden(words)));
             }
             for approval in &person.approvals {

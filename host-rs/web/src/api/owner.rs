@@ -16,13 +16,14 @@ use crate::{
         clock,
         usage::TIERS,
     },
+    words::TEXTS,
 };
 
 const ACCOUNT: jarvis_contracts::Json = jarvis_contracts::TEXTS.at("account");
 const CHANGES_SHOWN: i64 = 50;
 
 fn not_the_owner() -> Said {
-    let words = "Only the owner can manage the whitelist.";
+    let words = TEXTS.at("owner_only").words();
     Said::error(StatusCode::FORBIDDEN, words)
 }
 
@@ -52,7 +53,7 @@ impl Api {
         }
         let (Some(provider), Some(account)) = (asked.words("provider"), asked.words("account"))
         else {
-            return Ok(bad("Choose a provider and enter an account."));
+            return Ok(bad(TEXTS.at("allow_missing").words()));
         };
         let Some((id, already)) = self.access.approve(provider, account)? else {
             return Ok(bad(match provider {
@@ -79,7 +80,7 @@ impl Api {
         };
         let profiles = match self.access.revoke(provider, target, &user.profile)? {
             Ok(profiles) => profiles,
-            Err(Kept::Invalid) => return Ok(bad("Enter a valid account to revoke.")),
+            Err(Kept::Invalid) => return Ok(bad(TEXTS.at("revoke_invalid").words())),
             Err(Kept::Missing(words)) => return Ok(Said::error(StatusCode::NOT_FOUND, words)),
             Err(Kept::Forbidden(words)) => return Ok(bad(words)),
         };
@@ -142,7 +143,7 @@ impl Api {
             let names: BTreeSet<_> = asked.body.keys().map(String::as_str).collect();
             let confirmed = asked.body.get("confirm") == Some(&Value::Bool(true));
             if !confirmed || names != BTreeSet::from(["confirm", "window"]) {
-                return Ok(bad("Confirm the reset for everyone."));
+                return Ok(bad(TEXTS.at("reset_confirm").words()));
             }
             let known: Vec<_> = known.iter().map(String::as_str).collect();
             self.reset(&known, window)?
@@ -159,7 +160,7 @@ impl Api {
                         self.usage.pause(profile, paused)?;
                         ""
                     }
-                    None => "Say whether to pause the account.",
+                    None => TEXTS.at("pause_missing").words(),
                 },
                 _ => self.unlink(profile, asked.body.get("computer"))?,
             }
@@ -187,7 +188,7 @@ impl Api {
         Ok(if self.usage.reset(profiles, window)? {
             ""
         } else {
-            "Choose a usage window or all counters."
+            TEXTS.at("reset_window").words()
         })
     }
 
@@ -203,7 +204,7 @@ impl Api {
         Ok(if self.devices.revoke(computer, profile)? {
             ""
         } else {
-            "That computer is not signed in to this account."
+            TEXTS.at("computer_unknown").words()
         })
     }
 }

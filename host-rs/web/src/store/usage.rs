@@ -15,7 +15,7 @@ const WEEK: f64 = 7.0 * 86_400.0;
 /// Who the record of changes names.
 const ACTOR: &str = "owner on Jarvis web";
 
-pub const TIERS: [&str; 4] = ["T0", "T1", "T2", "T3"];
+pub const TIERS: [&str; 4] = jarvis_contracts::CHOICES.at("usage_tier").names();
 
 /// One tier's limits in tokens; without one there is no limit.
 #[derive(Clone, Copy, Default, Deserialize)]

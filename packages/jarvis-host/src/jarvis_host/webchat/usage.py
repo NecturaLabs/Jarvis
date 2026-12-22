@@ -16,6 +16,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, get_args
 
+from jarvis import contract
 from jarvis.config_testers import TestersConfig, TierLimits
 
 if TYPE_CHECKING:
@@ -488,7 +489,7 @@ class UsageStore:
         """
         statement = _RESETS.get(window)
         if statement is None:
-            msg = "Choose a usage window or all counters."
+            msg = contract.TEXTS["accounts"]["reset_window"]
             raise ValueError(msg)
         with self._open() as db:
             for profile in sorted(profiles):

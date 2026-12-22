@@ -77,6 +77,8 @@ pub struct Accounts {
     pub patterns: Written,
     pub discord: Option<Provider>,
     pub google: Option<Provider>,
+    /// Where pictures of Discord accounts come from.
+    pub discord_pictures: String,
     /// The names Google gives itself in what it signs.
     pub google_issuers: Vec<String>,
     /// Where pictures of Google accounts come from.
@@ -200,11 +202,14 @@ impl Link {
         let (answer, answered) = oneshot::channel();
         lock(&self.open).insert(ask, answer);
         let answer = match self.send(&words, None).await {
-            Ok(()) => timeout(LONGEST_ANSWER, answered).await.ok()?.ok(),
-            Err(_) => None,
+            Ok(()) => timeout(LONGEST_ANSWER, answered).await,
+            Err(_) => {
+                lock(&self.open).remove(&ask);
+                return None;
+            }
         };
-        lock(&self.open).remove(&ask);
-        answer.filter(|answer| answer != "null")
+        lock(&self.open).remove(&ask); // it is still there when no answer came
+        answer.ok()?.ok().filter(|answer| answer != "null")
     }
 
     /// The public status as JSON, or `None` when the Python server could not tell it.

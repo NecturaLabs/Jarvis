@@ -24,6 +24,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
 | `api/own.rs`, `owner.rs` | What an account sees and changes of itself, and the owner's pages |
 | `store/` | The files of accounts: access list and sessions, computers, consent, usage and settings |
+| `log.rs` | What the program says to the log |
 | `words.rs`, `pyjson.rs` | Text read and JSON written exactly as Python does |
 
 `link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.

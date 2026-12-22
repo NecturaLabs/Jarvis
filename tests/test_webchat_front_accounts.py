@@ -3,7 +3,9 @@
 import base64
 import hashlib
 import json
+import os
 import re
+import signal
 import socket
 import sqlite3
 import ssl
@@ -26,6 +28,7 @@ from jarvis.model import StrataModel
 from jarvis_host.webchat import front, webprefs
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.devices import MAX_COMPUTERS
 from jarvis_host.webchat.front import FrontServer
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -127,6 +130,7 @@ class Side:
     site: Site
     handed_on: list[bytes]
     kept: dict[str, str] = field(default_factory=dict)
+    front: FrontServer | None = None
 
     def send(self, request: str) -> bytes:
         with socket.create_connection(("127.0.0.1", self.port), timeout=8) as client:
@@ -204,6 +208,7 @@ def _serving(root: Path, *, rust: bool) -> Generator[Side]:
         backend.process_request = counted  # ty: ignore[invalid-assignment] - for this test alone
     _seed(side)
     running = FrontServer(program(), backend, [backend.socket]) if rust else backend
+    side.front = running if isinstance(running, FrontServer) else None
     with running:
         thread = threading.Thread(target=running.serve_forever, daemon=True)
         thread.start()
@@ -795,3 +800,50 @@ def test_a_store_that_is_missing_or_damaged_is_left_to_the_python_server(
     rust.site.terms().file.write_bytes(b"not a database, but long enough to look like one" * 90)
     rust.send(get("/api/usage", "tester")(rust))
     assert len(rust.handed_on) == 2
+
+
+def test_a_code_allowed_but_not_used_yet_counts_as_a_computer(sides: tuple[Side, Side]) -> None:
+    for side in sides:
+        profile = side.kept["tester profile"]
+        store = side.site.computers()
+        said = [
+            side.send(
+                post(DEVICES + "allow", {"code": store.start("PC", "", "")[1]}, "tester")(side)
+            )
+            for _ in range(MAX_COMPUTERS + 1)
+        ]
+        assert [reply.split()[1] for reply in said] == [b"200"] * MAX_COMPUTERS + [b"409"]
+        assert not store.computers(profile)
+
+
+def test_a_sign_in_to_see_something_shared_ends_in_the_python_server(
+    sides: tuple[Side, Side],
+) -> None:
+    for side in sides:
+        google = side.site.google
+        assert google is not None
+        back = replace(google, redirect_uri=SITE + google.callback)
+        side.kept["state"] = back.begin("viewer:shared")[1]
+        reply = side.send(_google("tester")(side)).decode()
+        assert "\r\nLocation: /a/shared\r\n" in reply
+        assert "jarvis-chat" not in reply
+    assert len(sides[1].handed_on) == 1
+
+
+def test_a_damaged_file_of_accounts_leaves_them_to_the_python_server(tmp_path: Path) -> None:
+    with _serving(tmp_path, rust=True) as side:
+        usage = side.site.usage_store().file
+        for file in usage.parent.glob(f"{usage.name}*"):
+            file.unlink()
+        usage.write_bytes(b"not a database, but long enough to look like one" * 90)
+        for _ in range(2):  # at its start, and when it starts again after a crash
+            assert side.front is not None
+            before = side.front.pid
+            os.kill(before, signal.SIGKILL)
+            assert b"200 OK" in side.send(get("/api/status")(side))
+            assert side.front.pid != before
+            handed_on = len(side.handed_on)
+            assert b'"consented": true' in side.send(get("/api/me", "tester")(side))
+            assert len(side.handed_on) == handed_on + 1
+    running = front.serve_http(program(), 0, side.site)
+    running.server_close()

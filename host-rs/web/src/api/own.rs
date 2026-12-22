@@ -14,11 +14,11 @@ use crate::{
         devices::Refused,
         settings,
     },
+    words::TEXTS,
 };
 
-const WRONG_CODES: &str =
-    "Too many wrong codes. Sign out of the web chat and in again to try more.";
-const TOO_MANY: &str = "This account has the most computers it may have. Sign one out first.";
+const WRONG_CODES: &str = TEXTS.at("device_wrong_codes").words();
+const TOO_MANY: &str = TEXTS.at("device_most").words();
 
 impl Api {
     pub(super) fn me(&self, asked: &Asked<'_>) -> Answer {
@@ -70,17 +70,14 @@ impl Api {
     pub(super) fn preferences(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
         // A page left open while another account signed in still shows the first one's settings.
         if asked.words("subject") != Some(&subject(user)) {
-            let words = "Another account is signed in now. Reload the page.";
+            let words = TEXTS.at("account_changed").words();
             return Ok(Said::error(StatusCode::CONFLICT, words));
         }
         let chosen = asked.body.get("preferences").unwrap_or(&Value::Null);
         let folder = self.profiles.join(&user.profile);
         Ok(match settings::change(&folder, &self.settings, chosen)? {
             Some(kept) => Said::json(StatusCode::OK, &json!({"preferences": kept})),
-            None => Said::error(
-                StatusCode::BAD_REQUEST,
-                "Choose one of the listed settings.",
-            ),
+            None => Said::error(StatusCode::BAD_REQUEST, TEXTS.at("unknown_setting").words()),
         })
     }
 
@@ -161,7 +158,7 @@ impl Api {
         if let Some(browser) = browsers.iter().find(|browser| browser.id() == id) {
             self.end_session(&user.profile, &browser.key)?;
         } else if !self.devices.revoke(id, &user.profile)? {
-            let words = "That device is already signed out.";
+            let words = TEXTS.at("device_gone").words();
             return Ok(Said::error(StatusCode::NOT_FOUND, words));
         }
         let devices = self.devices_of(asked, user);
@@ -171,7 +168,7 @@ impl Api {
 }
 
 fn not_waiting() -> Said {
-    let words = "No sign-in is waiting for that code.";
+    let words = TEXTS.at("device_no_code").words();
     Said::error(StatusCode::NOT_FOUND, words)
 }
 

@@ -33,6 +33,10 @@ SENTENCE = 30  # characters from which words are a sentence that only one langua
 SENTENCE_WORDS = 5
 # Sentences written out in two languages, for the next reader to move into the contracts. None now.
 SHARED_SENTENCES = 0
+# Until the Python half of the web server goes (ADR 0070), both halves run the same SQL on the same
+# files. That is code, not words: `test_webchat_front_accounts.py` compares what the two do.
+SQL_OF_BOTH_SERVERS = "host-rs/web/src/store/"
+_SQL = re.compile(r"(?:select|insert|update|delete) .*\b(?:from|into|set)\b")
 # Words of a name that say how a number is counted, not what it is about.
 UNITS = {"bytes", "characters", "chars", "s", "ms", "hz", "max", "min", "default", "of", "per"}
 # Constants with the number and a word of a contract that are about something else, and what. Each
@@ -173,6 +177,7 @@ def test_no_sentence_is_written_in_two_languages() -> None:
         words: (said[one][words], said[other][words])
         for one, other in (("Python", "Rust"), ("Python", "page"), ("Rust", "page"))
         for words in said[one].keys() & said[other].keys()
+        if not (_SQL.match(words) and said[other][words].startswith(SQL_OF_BOTH_SERVERS))
     }
     assert len(shared) <= SHARED_SENTENCES, f"write these once, in contracts/texts.json: {shared}"
 

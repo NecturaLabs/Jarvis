@@ -13,6 +13,7 @@ use crate::{
         devices::{self, ACCESS_SECONDS, CODE_SECONDS, Grant, POLL_SECONDS},
         hashed, random, sha256, token,
     },
+    words::TEXTS,
 };
 
 /// What marks a sign-in only to see something shared, which the Python server finishes.
@@ -81,7 +82,7 @@ impl Api {
         let name = asked.words("provider").unwrap_or_default();
         let provider = self.provider(name).filter(|_| user.provider() != name);
         let Some(provider) = provider else {
-            let words = "Choose another available sign-in method.";
+            let words = TEXTS.at("link_other").words();
             return Ok(Said::error(StatusCode::BAD_REQUEST, words));
         };
         let (to, cookie) = self.begin(asked, provider, &asked.session())?;
@@ -173,7 +174,7 @@ impl Api {
             return Ok(Said::error(StatusCode::UNAUTHORIZED, SIGN_IN_FIRST));
         };
         if asked.words("version") != Some(&self.consent.version) {
-            let words = "The terms changed. Reload the page to read them.";
+            let words = TEXTS.at("terms_changed").words();
             return Ok(Said::error(StatusCode::CONFLICT, words));
         }
         self.consent.accept(&user.profile)?;
@@ -187,7 +188,7 @@ impl Api {
             return Err(Halt::HandOn);
         }
         let Ok((device, code)) = self.devices.start(of)? else {
-            let words = "Too many sign-ins are waiting. Try again in a minute.";
+            let words = TEXTS.at("device_busy").words();
             return Ok(refused(StatusCode::TOO_MANY_REQUESTS, "slow_down", words));
         };
         let site = if self.page.is_empty() {
@@ -227,13 +228,13 @@ impl Api {
         if let Some((computer, profile)) = self.devices.holder(token)? {
             if !self.access.approved(&profile)? {
                 self.devices.end(&computer)?;
-                let words = "This account no longer has access. Ask the owner.";
+                let words = TEXTS.at("revoked").words();
                 return Ok(refused(StatusCode::BAD_REQUEST, "invalid_grant", words));
             }
             let words = if !self.consent.accepted(&profile)? {
-                "The terms of use changed. Open the web chat and accept them, then try again."
+                TEXTS.at("terms").words()
             } else if self.usage.paused(&profile)? {
-                "The owner paused this account. Ask the owner."
+                TEXTS.at("paused").words()
             } else {
                 ""
             };

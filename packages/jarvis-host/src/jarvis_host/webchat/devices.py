@@ -408,8 +408,11 @@ class DeviceStore:
         with self._open() as db:
             db.execute("BEGIN IMMEDIATE")
             if allow:
+                # One allowed and not yet signed in counts: otherwise many could wait and all do so.
                 (count,) = db.execute(
-                    "SELECT COUNT(*) FROM computer WHERE profile = ?", (profile,)
+                    "SELECT (SELECT COUNT(*) FROM computer WHERE profile = ?1) + "
+                    "(SELECT COUNT(*) FROM pending WHERE profile = ?1 AND state = 'allowed')",
+                    (profile,),
                 ).fetchone()
                 if count >= MAX_COMPUTERS:
                     raise DevicesBusyError

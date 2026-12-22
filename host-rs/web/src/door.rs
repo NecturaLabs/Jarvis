@@ -14,6 +14,7 @@ use crate::{
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
+    log,
     words::strip,
 };
 
@@ -150,7 +151,7 @@ impl Door {
                 Ok(said) => Answered::Reply(self.reply(wanted, said)),
                 Err(Halt::HandOn) => Answered::HandOn,
                 Err(Halt::Broken(error)) => {
-                    eprintln!("jarvis-web: {} was not finished: {error:#}", wanted.path);
+                    log::unfinished(&wanted.path, &error);
                     Answered::Failed
                 }
             };
