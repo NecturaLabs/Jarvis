@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import ipaddress
 import itertools
+import json
 import socket
 import socketserver
 import ssl
 import stat
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from waiting import settle, wait_until
@@ -26,6 +29,9 @@ from jarvis_host.web.proxy import EgressProxy
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+CASES: Final[dict[str, Any]] = json.loads(
+    (Path(__file__).parent.parent / "contracts" / "cases" / "web_proxy.json").read_text("utf-8")
+)
 PUBLIC = "93.184.215.14"
 NAMES = {
     "site.example": [PUBLIC],
@@ -170,6 +176,55 @@ def test_a_plain_request_to_this_pc_or_the_network_is_refused(
 
     assert answer.startswith(b"HTTP/1.1 403")
     assert upstream.received == []
+
+
+@pytest.mark.parametrize("case", CASES["requests"], ids=lambda case: ascii(case["asked"][:60]))
+def test_a_request_goes_where_the_shared_case_says(case: dict[str, Any]) -> None:
+    # `host-rs/tools-web/tests/proxy.rs` holds the Rust proxy to the same ones.
+    reached: list[str] = []
+    sent: list[bytes] = []
+
+    def resolve(host: str, port: int, **_kw: object) -> list[tuple[Any, ...]]:
+        addresses = CASES["names"].get(host)
+        if addresses is None:
+            try:
+                addresses = [str(ipaddress.ip_address(host))]
+            except ValueError:
+                raise socket.gaierror from None
+        return [(0, socket.SOCK_STREAM, 6, "", (address, port)) for address in addresses]
+
+    def connect(address: str, port: int, timeout: float) -> socket.socket:
+        reached.append(f"[{address}]:{port}" if ":" in address else f"{address}:{port}")
+        ours, theirs = socket.socketpair()
+
+        def answer() -> None:
+            with theirs:
+                theirs.settimeout(timeout)
+                sent.append(theirs.recv(65536))
+                theirs.sendall(b"HTTP/1.1 204 No Content\r\n\r\n")
+
+        threading.Thread(target=answer, daemon=True).start()
+        return ours
+
+    egress = EgressProxy(resolve=resolve, connect=connect)
+    egress.start()
+    try:
+        with socket.create_connection(("127.0.0.1", egress.port), timeout=5) as client:
+            client.sendall(_signed(egress, case["asked"].encode("latin-1")))
+            said = client.recv(4096)
+            if case.get("tunnel"):
+                assert said.startswith(b"HTTP/1.1 200 ")
+                client.sendall(b"\x16hello")
+                assert client.recv(4096).startswith(b"HTTP/1.1 204 ")
+                assert sent == [b"\x16hello"]
+            elif "sent" in case:
+                assert said.startswith(b"HTTP/1.1 204 ")
+                assert sent == [case["sent"].encode("latin-1")]
+            else:
+                assert said.startswith(f"HTTP/1.1 {case['status']} ".encode())
+    finally:
+        egress.stop()
+    assert reached == case.get("reached", [])
 
 
 def test_a_refused_host_is_remembered_for_the_browser_to_tell_apart(proxy: EgressProxy) -> None:

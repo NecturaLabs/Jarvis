@@ -84,4 +84,5 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0073](0073-jarvis-web-on-the-rust-engine.md) | Answer Jarvis Web with the Rust engine, one account at a time (amends 0048) | proposed |
 | [0074](0074-one-log-format-for-every-program.md) | One log format for every program, without anybody's words | accepted |
 | [0075](0075-spotify-moves-to-rust.md) | Run each Spotify operation whole in Rust, on the login Python also uses | accepted |
+| [0076](0076-videos-move-to-rust.md) | Download and watch videos in Rust, with the sandbox and its proxy | accepted |
 | [0077](0077-builds-of-the-rust-programs.md) | Bring built Rust programs with an update, found by their sources and checked (amends 0070 and 0019) | proposed |

@@ -1,6 +1,7 @@
 //! What every Rust program that Python starts has in common.
 
 pub mod build;
+pub mod request;
 
 use std::process::ExitCode;
 

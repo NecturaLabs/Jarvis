@@ -1,7 +1,8 @@
-"""How this process starts the Rust programs of `host-rs/` (ADR 0070, 0072, 0073, 0075, 0077).
+"""How this process starts the Rust programs of `host-rs/` (ADR 0070, 0072, 0073, 0075-0077).
 
 A program gets nothing of this process but one end of a private pair of sockets, as its standard
-input. When either end closes, the other reads its end, so neither outlives the other.
+input, and the way to the user's systemd if it starts programs itself. When either end closes, the
+other reads its end, so neither outlives the other.
 
 A program carries a digest of the sources it was built from. One that lies in a checkout is used
 only while that checkout has the same sources, so that no older guard answers after an update.
@@ -76,6 +77,7 @@ CHECKOUT = checkout_above(Path(__file__))
 BUILT = CHECKOUT / "host-rs" / "target" / "release"
 LIST: Final = "contracts/programs.json"  # what `host-rs/` builds, and from what
 MOST_LINKS: Final = 40  # on one path, as in Linux itself
+SESSION: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")  # how to reach the user's systemd
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
 
@@ -196,11 +198,13 @@ def _is_current(said: list[str], checkout: Path) -> bool:
         return False
 
 
-def start(path: Path, theirs: socket.socket) -> Process:
+def start(path: Path, theirs: socket.socket, *, session: bool = False) -> Process:
     """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
 
-    A file that cannot be started raises `OSError`.
+    With `session` it can start scopes with the user's systemd (`SESSION`). A file that cannot be
+    started raises `OSError`.
     """
+    env = {name: os.environ[name] for name in SESSION if session and name in os.environ}
     said = ChildLog(path.name, trusted=True)
     try:
         process = subprocess.Popen(
@@ -208,7 +212,7 @@ def start(path: Path, theirs: socket.socket) -> Process:
             stdin=theirs.fileno(),
             stdout=subprocess.DEVNULL,
             stderr=said.fileno(),
-            env={},
+            env=env,
             cwd="/",
         )
     except BaseException:

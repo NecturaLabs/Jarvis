@@ -62,7 +62,7 @@ from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.askowner import Questions
-from jarvis_host.media import download, watch
+from jarvis_host.media import download, rustmedia
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
@@ -967,8 +967,9 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             and any(op.name == "run_command" for op in additional),
         ).operations(),
         profileops.operation(),
-        *download.operations(),
-        *watch.operations(config.audio, online.admit, files_boundary(config).readable),
+        *rustmedia.operations(
+            config.tools, config.audio, online.admit, files_boundary(config).readable
+        ),
         *ScheduleOps(
             JobStore(paths.schedule_file()),
             twelve_hour=config.clock.twelve_hour,
