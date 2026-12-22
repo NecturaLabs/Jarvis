@@ -13,6 +13,7 @@ import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -22,9 +23,10 @@ from jarvis import config
 from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
 from jarvis.audit import AuditLog
 from jarvis.model import ModelCancelledError, ModelError
+from jarvis.pictures import Picture
 from jarvis.ratelimit import ActionRate
 from jarvis.transcript import Transcript
-from jarvis_host.enginelink import MAX_TOKENS
+from jarvis_host.enginelink import MAX_TOKENS, PROTOCOL
 from jarvis_host.webchat import engine, engine_turn
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.engine_sandbox import Prepared
@@ -36,6 +38,7 @@ from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import clean_checkpoint
+from jarvis_host.webchat.worker import UNREAD_PICTURES
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -795,6 +798,48 @@ def test_only_calls_the_model_made_are_shown(line: Line) -> None:
     assert [step["kind"] for step in tools] == ["tool", "tool_done"]
     assert line.todos == [[{"content": "Look", "status": "completed"}]]
     assert line.stats["outcomes"] == {"ok": 1}
+
+
+@pytest.mark.parametrize("trimmed", [False, True])
+def test_the_page_is_told_when_the_oldest_exchanges_were_left_out(
+    line: Line, *, trimmed: bool
+) -> None:
+    told: list[dict[str, object]] = []
+    event = {"type": "compacted", "of": "chat", "before": 9, "after": 3, "failed": False}
+    line.ask({"type": "event", "event": {**event, "trimmed": trimmed}}, DONE, compacted=told.append)
+    kept = {"before": 9, "after": 3, "conversation": True}
+    assert told == [{**kept, **({"trimmed": True} if trimmed else {})}]
+
+
+def test_python_answers_while_the_engines_program_is_gone(
+    line: Line, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    program = line.root / "jarvis-engine"
+    program.write_text("one build")
+    python = SimpleNamespace(reply=lambda *_a, **_k: "The worker's.")
+    sandbox = EngineSandbox(cast("Any", python), program)
+
+    def ask() -> str:
+        profile = line.root / "profiles" / "p1"
+        model = with_model(monkeypatch, ListModel([]))
+        picture = Picture("A tide", "image/png", b"", 1, 1)
+        said = sandbox.reply(
+            profile, model, [], "When?",
+            cancelled=lambda: False, draft=lambda _text: None, pictures=[picture],
+        )  # fmt: skip
+        return "engine" if said == UNREAD_PICTURES else said
+
+    assert ask() == "engine"
+    program.unlink()
+    assert [ask(), ask()] == ["The worker's."] * 2
+    told = [r.getMessage() for r in caplog.records if "does not answer" in r.getMessage()]
+    assert len(told) == 1
+    assert str(line.root) not in told[0]
+    program.write_text("a build of another version")
+    assert ask() == "The worker's."
+    program.write_text(f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {PROTOCOL}\n")
+    program.chmod(0o755)
+    assert ask() == "engine"
 
 
 def test_added_words_reach_the_engine_and_the_tools(line: Line) -> None:

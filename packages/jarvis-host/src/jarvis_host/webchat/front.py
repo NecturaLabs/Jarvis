@@ -1,10 +1,10 @@
 """Let the Rust program `jarvis-web` hold Jarvis Web's address (ADR 0070).
 
 The program serves the page's files, the public status and what an account sees and changes of
-itself: signing in and out, its devices, settings, use, saved chats and files, and the owner's
-pages. Every other request comes back here on a socket of its own and is answered as if its client
-had connected to it. The two talk over a private pair of sockets: when either ends, the other reads
-its end.
+itself: signing in and out, its devices, settings, use, saved chats and files (for its computers,
+too), and the owner's pages. Every other request comes back here on a socket of its own and is
+answered as if its client had connected to it. The two talk over a private pair of sockets: when
+either ends, the other reads its end.
 
 The listening sockets stay open here. While the program is started again, new connections wait in
 them, and when it cannot be started the Python server serves the same address.
@@ -18,6 +18,7 @@ import functools
 import json
 import logging
 import os
+import select
 import socket
 import sqlite3
 import threading
@@ -26,10 +27,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self, cast
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import certifi
 
 from jarvis import contract, logfiles
+from jarvis.addresses import loopback
 from jarvis.logline import event
 from jarvis_host import hostprogram
 from jarvis_host.hostprogram import END_S, START_S, end
@@ -50,7 +53,7 @@ from jarvis_host.webchat.auth import (
     DiscordAuth,
     GoogleAuth,
 )
-from jarvis_host.webchat.chat import ChatBusyError
+from jarvis_host.webchat.chat import ChatBusyError, ChatDrainingError, ChatStoppedError
 from jarvis_host.webchat.http_base import PERMISSIONS, Handed
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
@@ -65,12 +68,13 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from jarvis.config_webchat import WebchatConfig
+    from jarvis.model import StrataModel
     from jarvis_host.webchat.auth import OAuthProvider
     from jarvis_host.webchat.server import Site
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/web/src/link.rs.
-PROTOCOL: Final = 6
+PROTOCOL: Final = 7
 NAME: Final = "jarvis-web"
 BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
@@ -257,6 +261,34 @@ def _large_download(_site: Site, question: dict[str, object], held: socket.socke
             workspace_api.LARGE.free(profile)
 
 
+def _model_turn(site: Site, question: dict[str, object], held: socket.socket) -> None:
+    """Hold a turn of the model for a computer's call, until the program closes `held`."""
+
+    def say(answer: dict[str, object]) -> None:
+        held.sendall(json.dumps(answer).encode() + b"\n")
+
+    def gone(_place: int = 0) -> bool:  # it says nothing on `held`, so whatever is there is its end
+        return bool(select.select([held], [], [], 0)[0])
+
+    line_key = f"{question['profile']}:cli"
+    with held, contextlib.suppress(OSError, ChatStoppedError):  # the computer or program is gone
+        if site.chat.holds(line_key):
+            say({"why": "running"})
+            return
+        try:
+            with site.chat.claim(line_key, uuid4().hex, threading.Event(), gone):
+                model, effort = site.chat.model, question["effort"]
+                say(
+                    {
+                        "model": model.config.model,
+                        "effort": None if effort is None else model.route_effort(str(effort)),
+                    }
+                )
+                held.recv(1)
+        except ChatBusyError, ChatDrainingError:
+            say({"why": "busy"})
+
+
 def _root(site: Site, question: dict[str, object]) -> Path:
     return site.root / "profiles" / str(question["profile"])
 
@@ -269,6 +301,7 @@ ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
     "stop_profiles": _stop_profiles,
     "chats": _chats,
     "chat": _chat,
+    "workspaces": lambda site, _question: site.chat.sandbox is not None,
     "workspace": _workspace,
     "holds": lambda site, question: site.chat.holds(str(question["profile"])),
     "drop_queues": _drop_queues,
@@ -278,6 +311,7 @@ ANSWERS: Final[dict[str, Callable[[Site, dict[str, object]], object]]] = {
 HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]] = {
     "workspace_change": _lend,
     "large_download": _large_download,
+    "model_turn": _model_turn,
 }
 
 
@@ -296,6 +330,23 @@ def provider(auth: OAuthProvider | None, user_url: str = "") -> dict[str, object
         "user_url": user_url,
         # A test's stand-in for a provider only works in this process.
         "exchange": type(auth) in {DiscordAuth, GoogleAuth} and auth.transport is None,
+    }
+
+
+def _model(model: StrataModel) -> dict[str, object] | None:
+    """Return the model server for computers' calls, None when only this process may ask it.
+
+    That is one on another machine, whose address and certificate are checked here for each call,
+    and a test's stand-in.
+    """
+    address = model.config.base_url
+    host = urlsplit(address).hostname or ""
+    if model.remote or model.transport or not address.startswith("http://") or not loopback(host):
+        return None
+    return {
+        "address": address,
+        "key": model.api_key,
+        "patience_s": model.config.request_timeout_s,
     }
 
 
@@ -349,6 +400,7 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "google_issuers": GOOGLE_ISSUERS,
         "google_pictures": GOOGLE_AVATAR_ORIGIN,
         "user_agent": USER_AGENT,
+        "model": _model(site.chat.model),
     }
 
 

@@ -528,7 +528,7 @@ class EngineLines:
         elif kind == "progress" and event.get("phase") == "compacting":
             self._show({"kind": "status", "label": COMPACTING["memory_summarizing"]})
         elif kind == "compacted":
-            after = {key: event.get(key) for key in ("before", "after", "failed")}
+            after = {key: event.get(key) for key in ("before", "after", "failed", "trimmed")}
             self._tell({"compacted": {**after, "conversation": event.get("of") == "chat"}})
 
     def _meter(self, event: dict[str, Any]) -> None:

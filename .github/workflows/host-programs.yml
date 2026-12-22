@@ -19,6 +19,7 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
@@ -51,6 +52,7 @@ on:
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
+      - "tests/test_engine*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
@@ -63,6 +65,7 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
+      - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
@@ -92,6 +95,7 @@ on:
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
+      - "tests/test_engine*.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
@@ -153,7 +157,9 @@ jobs:
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_front.py \
             tests/test_webchat_front_accounts.py tests/test_webchat_front_chats.py \
-            tests/test_webchat_front_files.py tests/test_webchat_http3.py
+            tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
+            tests/test_webchat_front_calls.py \
+            tests/test_webchat_http3.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front.*|http3)\.py')
           printf '%s\n' "${servers[@]}"
@@ -240,7 +246,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the engine, and web requests on it and on the Python worker
+      - name: Test the engine, and requests on it and on Python
         run: |
           set -euo pipefail
           chown -R me: .
@@ -252,5 +258,5 @@ jobs:
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
           uv sync --locked
-          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py
+          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py
           EOF

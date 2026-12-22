@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass, replace
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -48,8 +49,8 @@ from jarvis.toolgroups import USE_TOOLS
 from jarvis.transcript import Index, Transcript, TranscriptSearch
 from jarvis.web.guard import public_client
 from jarvis.web.page import PageReader
-from jarvis_host import modes as mode_state
 from jarvis_host import (
+    enginechoice,
     osskills,
     plugins,
     privacy,
@@ -59,6 +60,7 @@ from jarvis_host import (
     skills,
     voices,
 )
+from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
@@ -1551,7 +1553,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         )
     start = mode or conversation_mode
     normal = agent_modes.setup(start or "normal") if agent_modes is not None else setup("normal")
-    agent = Agent(
+    # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`).
+    made = Agent if web_turn else partial(enginechoice.agent_for, config.agent)
+    agent = made(
         # A fixed mode talks to the server as that mode's config sets it, not as the mode file says.
         (normal.model or model) if mode is not None and not model.remote else model,
         normal.registry,
