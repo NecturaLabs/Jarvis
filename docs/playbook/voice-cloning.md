@@ -64,6 +64,9 @@ Aim for clean, wide-band (`44.1` or `48 kHz`) speech with minimal reverb, music 
 
 ### 2. Build and fit a voice
 
+A voice that is there is never written over: `build` stops when the name is taken. Give each try a name of its own,
+or move the old file away.
+
 Recommended high-accuracy recipe (British RP example; omit `--accent` for US English):
 
 ```sh

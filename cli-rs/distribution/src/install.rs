@@ -363,12 +363,8 @@ impl Install {
         Ok(())
     }
 
+    /// Remove the installed client. Nothing of the user's own is touched.
     pub fn uninstall(&self) -> Result<()> {
-        self.remove::<fn(&Path) -> Result<()>>(None)
-    }
-
-    /// Reject removal of a leased release before purging any shared profile data.
-    pub fn remove<F: FnOnce(&Path) -> Result<()>>(&self, purge: Option<F>) -> Result<()> {
         let _writer = self.writer()?;
         self.check_launcher(&self.launcher())?;
         let alias = self.root.join("alias").try_exists()?;
@@ -382,11 +378,6 @@ impl Install {
             .map(|d| lock(&d.join("lease"), false))
             .collect::<Result<Vec<_>>>()
             .context("close other Jarvis sessions before uninstalling")?;
-        if let Some(purge) = purge {
-            let current = self.current()?;
-            self.verified(&current.active)?;
-            purge(&self.program(&current.active))?;
-        }
         // The exclusive selection lock prevents new pins. Windows needs
         // every handle closed before removing the containing directory.
         drop(leases);

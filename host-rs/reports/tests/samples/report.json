@@ -1,0 +1,56 @@
+{
+ "kind": "report",
+ "title": "Reading saved articles offline",
+ "status": "Moderate",
+ "facts": [
+  {
+   "label": "Date",
+   "value": "12 June 2026"
+  },
+  {
+   "label": "Scope",
+   "value": "Text articles"
+  }
+ ],
+ "sections": [
+  {
+   "name": "Executive summary",
+   "icon": "summary",
+   "content": "> **Keep a local copy.** A saved link helps readers find an article again. Only a copy lets them finish it without a connection.\n\nThis illustrative study compares three ways to save a reading list. The deciding test was whether a reader could reopen the full text after restarting offline.\n\n```figures\nText recovered: 8 of 8\nSpace saved: 90%\nMissing diagrams: 2 of 2\n```"
+  },
+  {
+   "name": "Key findings",
+   "icon": "findings",
+   "content": "1. **Links depend on the network.** None of the eight bookmarks reopened after the browser cache was cleared. [1]\n2. **Text copies were the smallest complete option.** All eight retained the article body at roughly one tenth the size of full pages. [2]\n3. **Images change the result.** Two articles needed diagrams to explain a step. Their text copies were readable but incomplete as instructions. [1]"
+  },
+  {
+   "name": "Evidence & comparison",
+   "icon": "comparison",
+   "content": "Each row covers the same eight articles. Storage includes the saved content and its index.\n\n| Format | Bodies offline | Diagrams kept | Total size |\n|---|---|---|---|\n| Bookmark | 0 of 8 | 0 of 2 | 4 KB |\n| **Text copy** Recommended | 8 of 8 | 0 of 2 | 320 KB |\n| Full page | 8 of 8 | 2 of 2 | 3.2 MB |"
+  },
+  {
+   "name": "Methodology & sources",
+   "icon": "sources",
+   "content": "Save each format in a fresh profile. Clear the browser cache, disconnect, restart and compare the first and last paragraphs and every diagram with the original.\n\nCompare both sizes in kilobytes to calculate the savings.\n\n```python\n# Sizes in kilobytes\ntext, full = 320, 3200\nsaved = 1 - text / full\nprint(f\"{saved:.0%}\")\n```"
+  },
+  {
+   "name": "Next steps & trade-offs",
+   "icon": "steps",
+   "content": "Save text by default and show the capture date beside the title. Keep the original link for updates. When an article contains diagrams, offer to include them and show the extra space required.\n\nCopies can become stale. Refresh only on request so a reader can finish the version they started."
+  },
+  {
+   "name": "Open questions & limitations",
+   "icon": "questions",
+   "content": "The sample excludes interactive articles and restricted pages. How often do readers need diagrams? Repeat the test with illustrated guides before setting a storage budget."
+  }
+ ],
+ "sources": [
+  {
+   "text": "Test team. Offline reopening log, 11 June 2026. Sample observations for eight articles across three formats."
+  },
+  {
+   "text": "Test team. Storage inventory, 11 June 2026. Sample file totals before compression.",
+   "url": "https://example.org/storage"
+  }
+ ]
+}

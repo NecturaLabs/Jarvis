@@ -40,7 +40,7 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0029](0029-refuse-a-load-that-does-not-fit.md) | Refuse to start or load the model when the memory available would be left below a margin | accepted |
 | [0030](0030-one-conversation-across-voice-and-chat.md) | One conversation across voice and chat, each answered the way it was asked (amends 0028) | superseded by 0062 |
 | [0031](0031-pc-audio-authority.md) | Grant the monitored PC-audio sources tool access until revoked by microphone (amends 0003) | accepted, amended by 0033; amended by 0041; amended 2026-12-03: playlist changes have their own switch; amended by 0043: in the sandbox, a contained operation needs no grant; amended by 0078 |
-| [0032](0032-jarvis-keeps-strata-current.md) | Jarvis keeps the local Strata current and removes its old versions (amends 0019) | accepted |
+| [0032](0032-jarvis-keeps-strata-current.md) | Jarvis keeps the local Strata current and removes its old versions (amends 0019) | accepted; amended 2026-12-23: a version with a model of the user in it stays |
 | [0033](0033-serious-actions-and-coding-commands.md) | Serious actions always need the owner's yes; bypass skips every other question; a sandboxed shell for coding work and power changes (amends 0002, 0016, 0031) | accepted; amended 2026-12-02: Jarvis's own command is serious unless it only reports; amended 2026-12-03: a `jarvis` file outside a `bin` folder counts after a wrapper; amended 2026-12-03: a brace expansion is unreadable and more package runners start a command; amended by 0041; amended 2026-12-03: a serious call over other audio, with PC audio not listened to, is refused; amended by 0056 |
 | [0034](0034-configurable-persona.md) | A configurable AI-assistant persona: name, personality, traits and form of address in `[persona]` | accepted |
 | [0035](0035-one-session-for-voice-and-chat.md) | One session for voice and chat: one conversation file both keep, speech like dictation into the chat, no idle reset (supersedes the sharing of 0030) | superseded by 0062 |
@@ -90,3 +90,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0080](0080-the-pc-tools-move-to-rust.md) | Use the PC from Rust, with the rules that guard it first | accepted |
 | [0081](0081-one-definition-of-the-settings.md) | Write what each setting may be once, and read it in Rust | proposed |
 | [0078](0078-callers-talk-to-the-terminal-client.md) | Let the people in a call talk to Jarvis through a fixed mode of the terminal client (amends 0003, 0031, 0062) | accepted |
+| [0085](0085-artifacts-are-filled-templates.md) | Build every report and plan from our template, and make every other page a Site (amends 0061) | proposed |

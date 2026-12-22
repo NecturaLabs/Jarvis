@@ -690,6 +690,53 @@ def test_a_request_pc_audio_began_never_reaches_the_engine_once_the_owner_took_i
         assert words.count("CALLER") == words.count("<heard>CALLER")
 
 
+def _says_over(*words: str) -> tuple[Hooks, list[str]]:
+    """Return the hooks of a voice over whose answers this is said, and the words nobody took."""
+    later, waits = list(words), list[str]()
+
+    def until_heard() -> bool:
+        waits.extend(later[:1])
+        del later[:1]
+        return bool(waits)
+
+    def take() -> list[str | Steer]:
+        taken, waits[:] = list[str | Steer](waits), []
+        return taken
+
+    return Hooks(steer=take, steering=lambda: bool(waits), until_heard=until_heard), waits
+
+
+@pytest.mark.timeout(10)  # it began again without end
+def test_words_said_over_an_answer_that_no_engine_gave_do_not_begin_it_again(
+    tmp_path: Path,
+) -> None:
+    run = _plays(tmp_path)
+    run.agent.use_engine(tmp_path / "none")
+    hooks, untaken = _says_over("and Spain")
+
+    assert run.agent.handle("the capital?", hooks) == NO_ENGINE
+
+    assert untaken == ["and Spain"]  # the voice answers them as a request of their own
+    assert [e["started"] for e in run.events("engine_lost")] == [False]
+
+
+@pytest.mark.timeout(20)
+def test_a_request_whose_engine_was_lost_does_nothing_twice_for_words_said_over_it(
+    tmp_path: Path,
+) -> None:
+    sent: list[object] = []
+    send = _op("send", lambda args: sent.append(args) or Result("Sent."), side_effect=True)
+    dies = [*_calls("send", what="late"), {"dies": True}]
+    run = _plays(tmp_path, dies, ops=[send])
+    hooks, untaken = _says_over("and hurry")
+
+    said = run.agent.handle("say that I am late", hooks)
+
+    assert said == f"I made a change first. {LOST_AFTER}"
+    assert len(sent) == 1
+    assert untaken == ["and hurry"]
+
+
 def test_the_next_request_reads_what_a_tool_did_after_the_stop(tmp_path: Path) -> None:
     stopped = threading.Event()
 

@@ -15,7 +15,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Semaphore,
-    time::{Instant, timeout},
+    time::timeout,
 };
 
 use crate::{
@@ -93,12 +93,13 @@ where
     let mut whole = Bytes::new();
     if let Some(wanted) = wanted {
         let (head, length) = wanted.body().unwrap_or_default();
-        let patience = api::patience(&wanted.path, length);
+        let mut patience = api::patience(&wanted.path, length);
         let mut unread = 0;
         let gathered = match door.takes(&wanted, length, &mut told).await {
             Ok(mut place) => {
                 let size = head + length;
-                let gathered = gather(&mut client, &mut read, size, &mut place, patience).await?;
+                let gathered =
+                    gather(&mut client, &mut read, size, &mut place, &mut patience).await?;
                 if matches!(gathered, Gathered::NoRoom) {
                     unread = size.saturating_sub(read.len());
                     read = BytesMut::new();
@@ -141,7 +142,7 @@ where
                 } else {
                     told.failed(CUT);
                 }
-                drain(&mut client, unread, patience).await;
+                drain(&mut client, unread, api::patience(&wanted.path, unread)).await;
                 return Ok(());
             }
             Answered::Failed => return client.shutdown().await,
@@ -161,11 +162,10 @@ async fn left(client: &mut (impl AsyncRead + Unpin)) {
 
 /// Reads and drops the `left` bytes of a body once its answer is sent. A client may send all of it
 /// before it reads the answer, which a connection that closes earlier would lose.
-async fn drain(client: &mut (impl AsyncRead + Unpin), mut left: usize, patience: Patience) {
-    let start = Instant::now();
+async fn drain(client: &mut (impl AsyncRead + Unpin), mut left: usize, mut patience: Patience) {
     let mut dropped = vec![0; if left > 0 { PIECE } else { 0 }];
     while left > 0
-        && let Ok(Ok(read @ 1..)) = timeout(patience.left(start), client.read(&mut dropped)).await
+        && let Ok(Ok(read @ 1..)) = timeout(patience.left(left), client.read(&mut dropped)).await
     {
         left = left.saturating_sub(read);
     }
@@ -187,11 +187,10 @@ async fn gather(
     read: &mut BytesMut,
     whole: usize,
     place: &mut Place,
-    patience: Patience,
+    patience: &mut Patience,
 ) -> io::Result<Gathered> {
-    let start = Instant::now();
     while read.len() < whole {
-        match timeout(patience.left(start), client.read_buf(read)).await {
+        match timeout(patience.left(whole - read.len()), client.read_buf(read)).await {
             Ok(Ok(0)) => return Ok(Gathered::Short),
             Ok(Ok(count)) if !place.grow(count) => return Ok(Gathered::NoRoom),
             Ok(Ok(_)) => {}

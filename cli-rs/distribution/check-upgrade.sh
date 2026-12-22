@@ -47,12 +47,15 @@ grep -F '"ok":false' "${work}/failed"
 "${exe}" --agent update --offline "${dist}/2" | grep -F '"updated":false'
 "${exe}" rollback | grep -F 'build 2'
 "${exe}" update --help | grep -F 'update'
-"${exe}" uninstall --help | grep -F 'purge-state'
-if "${exe}" uninstall --purge-state; then
-  echo 'Removal requires confirmation.' >&2
-  exit 1
-fi
+"${exe}" uninstall --help | grep -F 'uninstall'
+# The option of earlier releases removes nothing, the client included.
+code=0
+"${exe}" uninstall --yes --purge-state || code=$?
+[[ ${code} == 2 && -e ${exe} ]]
+# Uninstalling keeps what is the user's and says where it is.
+"${exe}" --agent uninstall --yes >"${work}/removed"
+grep -F '"kept":["' "${work}/removed"
+[[ ! -e ${exe} ]]
 grep -qx 'saved work' "${XDG_STATE_HOME}/jarvis/sessions/fixture"
-"${exe}" uninstall --yes --purge-state
-[[ ! -e ${exe} && ! -d ${XDG_STATE_HOME}/jarvis/sessions && ! -d ${XDG_CACHE_HOME}/jarvis/vad ]]
+grep -qx 'cached' "${XDG_CACHE_HOME}/jarvis/vad/fixture"
 grep -qx 'test profile' "${XDG_STATE_HOME}/jarvis/tester-auth.json"

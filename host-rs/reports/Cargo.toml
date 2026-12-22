@@ -1,0 +1,19 @@
+[package]
+name = "jarvis-reports"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "Writes the page of a report or plan from its facts and Markdown"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+jarvis-contracts = { path = "../../cli-rs/contracts" }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order", "raw_value"] }
+sha2 = { version = "=0.11.3", default-features = false }
+

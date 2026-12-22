@@ -67,6 +67,7 @@ class EngineAgent(EngineTold):
     engine: EngineProgram
     _busy: threading.Lock  # one request at a time is all an engine takes
     _read: Sequence[dict[str, Any]] = ()  # the tools the model last read in a request
+    _left: TurnState | None = None  # the last request whose engine was lost
 
     def use_engine(self, path: Path) -> None:
         """Have the engine at `path` answer from now on. It starts at once and stays."""
@@ -98,6 +99,8 @@ class EngineAgent(EngineTold):
             what = "the engine was lost during a request" if started else "no engine for a request"
             log.error(what)  # ruff: ignore[logging-error-instead-of-exception] - the audit has it
             self._audit.record("engine_lost", started=started)
+            if not request.late:
+                self._left = turn
             return self._lost(turn, hooks, late=request.late, started=started)
         finally:
             self._busy.release()
@@ -139,8 +142,11 @@ class EngineAgent(EngineTold):
 
     @override
     def _steered_over(self, reply: str, hooks: Hooks, turn: TurnState) -> bool:
-        # The engine asked whether its answer was heard (`_heard_out`) before it ended.
-        return not turn.said and super()._steered_over(reply, hooks, turn)
+        # The engine asked whether its answer was heard (`_heard_out`) before it ended. Words said
+        # over a request whose engine was lost are the next request: this one, begun again, might
+        # find no engine for ever, and would do again what it had done.
+        over = not turn.said and super()._steered_over(reply, hooks, turn)
+        return over and turn is not self._left
 
     # Reading ahead
 

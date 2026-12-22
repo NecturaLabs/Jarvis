@@ -805,41 +805,56 @@ fn public_receipts_separate_tool_status_from_audit_details() {
 }
 
 #[test]
-fn native_purge_reports_only_removed_directories_and_keeps_shared_state() {
+fn uninstall_deletes_nothing_and_says_where_everything_is() {
     let (tmp, client, _socket) = fixture();
-    let state = tmp.path().join("state").join("jarvis");
-    let sessions = state.join("sessions");
-    let vad = tmp.path().join("cache").join("jarvis").join("vad");
-    let auth = state.join("tester-auth.json");
+    let own = |kind: &str| tmp.path().join(kind).join("jarvis");
+    let files = [
+        own("state").join("sessions/chat.json"),
+        own("state").join("tui-history"),
+        own("cache").join("vad/model.onnx"),
+        own("cache").join("vad/of-mine.gguf"),
+    ];
+    for file in &files {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, b"the user's").unwrap();
+    }
+    let auth = own("state").join("tester-auth.json");
     let before = fs::read(&auth).unwrap();
-    for folder in [&sessions, &vad] {
-        fs::create_dir_all(folder).unwrap();
-        fs::write(folder.join("fixture"), b"data").unwrap();
-    }
-    let history = state.join("tui-history");
-    fs::write(&history, b"keep").unwrap();
-    let mut client = client;
-    let output = client
-        .args(["uninstall", "--yes", "--purge-state"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let report = String::from_utf8(output.stdout).unwrap();
-    for folder in [&sessions, &vad] {
-        assert!(!folder.exists());
+    let ask = |args: &[&str]| {
+        Command::new(client.get_program())
+            .envs(client.get_envs().filter_map(|(k, v)| Some((k, v?))))
+            .env_remove("JARVIS_AGENT_FORMAT")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &["uninstall", "--yes", "--purge-state"][..],
+        &["uninstall", "--purge-state"],
+        &["--agent", "uninstall", "--purge-state", "--yes"],
+    ] {
+        let output = ask(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8(said).unwrap();
         assert!(
-            report.contains(&folder.display().to_string()),
-            "missing removal"
+            said.contains("There is no --purge-state any more"),
+            "{said}"
         );
-        fs::write(folder, b"unrelated").unwrap();
     }
-    let again = client.output().unwrap();
-    assert!(again.status.success());
-    for file in [&sessions, &vad] {
-        assert_eq!(fs::read(file).unwrap(), b"unrelated");
+    for args in [&["uninstall"][..], &["uninstall", "--yes"]] {
+        let output = ask(args);
+        assert!(output.status.success());
+        let said = String::from_utf8(output.stdout).unwrap();
+        for kind in ["state", "config", "cache"] {
+            assert!(said.contains(&own(kind).display().to_string()), "{said}");
+        }
+        assert!(said.contains("forget --everything first"), "{said}");
+    }
+    for file in &files {
+        assert_eq!(fs::read(file).unwrap(), b"the user's");
     }
     assert_eq!(fs::read(auth).unwrap(), before);
-    assert_eq!(fs::read(history).unwrap(), b"keep");
 }
 
 #[test]

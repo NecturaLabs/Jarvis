@@ -16,12 +16,14 @@ import termios
 import threading
 import time
 from datetime import UTC, datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast, override
 
 import pytest
 
 from jarvis import __version__, contract, logread, paths
+from jarvis.secretfile import write_private
 from jarvis_host import services
 from jarvis_host.cli import parser, start
 
@@ -71,12 +73,13 @@ def state(host_namespace: None) -> Path:
 
 
 def _ask(environment: Path, *words: str | bytes, **env: str) -> subprocess.CompletedProcess[str]:
+    """Ask the program, always in this test's own folders and never in those of the user."""
     done = subprocess.run(
         [NAMED, "command", environment, *words],
         capture_output=True,
         text=True,
         errors="surrogateescape",
-        env=env,
+        env=dict(os.environ) | env,
         check=False,
         timeout=20,
     )
@@ -116,7 +119,7 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
     "words",
     [
         [],
-        ["status", "--json"],
+        ["pause", "--json"],
         ["statu"],
         ["statu", "--help"],
         ["webchat", "nothing", "--help"],
@@ -162,7 +165,7 @@ def test_a_program_of_other_sources_leaves_all_to_python(environment: Path) -> N
 def test_without_any_python_the_reason_is_said(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 
-    done = _ask(environment, "status")
+    done = _ask(environment, "pause")  # one that Python always answers
 
     assert done.returncode == 127
     assert "cannot be started" in done.stderr
@@ -172,7 +175,7 @@ def _same(
     environment: Path, capsys: pytest.CaptureFixture[str], *words: str, **env: str
 ) -> subprocess.CompletedProcess[str]:
     """Ask both, and return the answer they agree on. The stand-in for Python would end with 7."""
-    got = _ask(environment, *words, **(dict(os.environ) | env))
+    got = _ask(environment, *words, **env)
     with pytest.MonkeyPatch.context() as patch:
         for name, value in env.items():
             patch.setenv(name, value)
@@ -291,7 +294,7 @@ def test_python_reads_the_log_lines_it_reads_differently(
 ) -> None:
     (logs / str(NOW.date()) / "run-2.jsonl").write_text(f"{line}\n", encoding="utf-8")
 
-    assert _ask(environment, "logs", "--files", **os.environ).returncode == 7
+    assert _ask(environment, "logs", "--files").returncode == 7
 
 
 @pytest.mark.parametrize(
@@ -307,8 +310,6 @@ def test_python_reads_the_log_lines_it_reads_differently(
         ["logs", "--files", "more"],
         ["logs", "--files=yes"],
         ["logs", "--limit"],
-        ["status", "--performance"],
-        ["status"],  # the service does not run
     ],
 )
 def test_python_does_what_the_program_does_not_read(
@@ -316,13 +317,13 @@ def test_python_does_what_the_program_does_not_read(
 ) -> None:
     assert logs.is_dir()
 
-    assert _ask(environment, *words, **os.environ).returncode == 7
+    assert _ask(environment, *words).returncode == 7
 
 
 def test_the_sandbox_is_left_to_python(environment: Path, logs: Path) -> None:
     (logs.parent / "profile").write_text("sandbox\n", encoding="utf-8")
 
-    assert _ask(environment, "logs", "--files", **os.environ).returncode == 7
+    assert _ask(environment, "logs", "--files").returncode == 7
 
 
 UNIT = {"_SYSTEMD_USER_UNIT": services.JARVIS_UNIT, "PRIORITY": "6"}
@@ -583,7 +584,7 @@ def test_a_running_service_says_the_same_through_both(
 )
 def test_python_tells_of_a_service_that_answers_otherwise(environment: Path, reply: bytes) -> None:
     with _service(reply):
-        assert _ask(environment, "status", **os.environ).returncode == 7
+        assert _ask(environment, "status").returncode == 7
 
 
 @pytest.mark.usefixtures("state")
@@ -595,7 +596,7 @@ def test_python_reads_other_settings_for_the_status(environment: Path, settings:
     (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
 
     with _service(json.dumps(STATUS).encode() + b"\n"):
-        assert _ask(environment, "status", **os.environ).returncode == 7
+        assert _ask(environment, "status").returncode == 7
 
 
 @pytest.mark.usefixtures("state")
@@ -603,12 +604,240 @@ def test_a_service_that_answers_slowly_is_left_to_python_soon(environment: Path)
     """Python waits for it again, and longer, so a wait here comes on top."""
     with _service(json.dumps(STATUS).encode() + b"\n", pause=0.05):  # 6 s and more in all
         began = time.monotonic()
-        assert _ask(environment, "status", **os.environ).returncode == 7
+        assert _ask(environment, "status").returncode == 7
         assert time.monotonic() - began < 3
 
 
-@pytest.mark.usefixtures("state")
-def test_a_service_with_too_many_waiting_is_left_to_python(environment: Path) -> None:
+class _ModelServer(ThreadingHTTPServer):
+    """A model server as far as `status` asks it: answers by path, and who asked."""
+
+    def __init__(self, answers: dict[str, object]) -> None:
+        super().__init__(("127.0.0.1", 0), _Answers)
+        self.answers = answers
+        self.asked: list[tuple[str, str | None]] = []
+
+
+class _Answers(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        server = cast("_ModelServer", self.server)
+        server.asked.append((self.path, self.headers.get("Authorization")))
+        answer = server.answers.get(self.path)
+        if isinstance(answer, bytes):
+            self.wfile.write(answer)
+            self.close_connection = True
+            return
+        body = json.dumps(answer).encode()
+        self.send_response(404 if answer is None else 200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        """Say nothing."""
+
+
+@pytest.fixture
+def model_server(state: Path) -> Generator[_ModelServer]:
+    """The server the settings name, with its key and a model file that is there."""
+    model = state / "model.gguf"
+    model.touch()
+    run = {"exe": "component:strata-x", "args": ["--native", str(model)]}
+    (state / "run.json").write_text(json.dumps(run), encoding="utf-8")
+    write_private(state / "strata.env", "# the key\nSTRATA_API_KEY='a-key'\n")
+    listed = {"data": [{"id": "m", "status": {"value": "loaded"}}]}
+    with _ModelServer({"/v1/models": listed}) as server:
+        paths.config_dir().mkdir(parents=True, exist_ok=True)
+        (paths.config_dir() / "config.toml").write_text(
+            f'[strata]\nport = {server.server_port}\nrun_config = "{state / "run.json"}"\n',
+            encoding="utf-8",
+        )
+        serving = threading.Thread(target=server.serve_forever, args=(0.01,))
+        serving.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            serving.join()
+
+
+@pytest.mark.parametrize(
+    ("listed", "ends"),
+    [
+        ({"data": [{"status": {"value": "loaded"}}]}, ("loaded", 0)),
+        ({"data": []}, ("unloaded", 0)),
+        ({"data": [{"id": "m"}]}, ("server unreachable", 1)),
+        (None, ("server unreachable", 1)),
+    ],
+)
+def test_without_the_service_the_model_servers_state_is_told(
+    environment: Path,
+    model_server: _ModelServer,
+    capsys: pytest.CaptureFixture[str],
+    listed: object,
+    ends: tuple[str, int],
+) -> None:
+    model_server.answers["/v1/models"] = listed
+
+    done = _same(environment, capsys, "status")
+
+    said = f"jarvis: not running, model: {ends[0]}, profile: live\n"
+    assert (done.stdout, done.returncode) == (said, ends[1])
+    assert _same(environment, capsys, "status", "--json").returncode == 0
+    assert _same(environment, capsys, "status", "--agent").returncode == 0
+    assert model_server.asked == [("/v1/models", "Bearer a-key")] * 6
+
+
+def test_a_model_file_that_is_gone_is_told(
+    environment: Path, model_server: _ModelServer, state: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model_server.answers.clear()
+    (state / "model.gguf").unlink()
+
+    assert "is its drive mounted?" in _same(environment, capsys, "status").stdout
+
+
+def test_no_request_is_sent_without_a_key(
+    environment: Path, model_server: _ModelServer, state: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (state / "strata.env").unlink()
+
+    assert "unreachable" in _same(environment, capsys, "status", "--performance").stdout
+    assert not model_server.asked
+
+
+@pytest.mark.parametrize("wrong", ["open to others", "a link", "blank", "ends in a space"])
+def test_a_key_that_is_not_as_written_is_left_to_python(
+    environment: Path, model_server: _ModelServer, state: Path, wrong: str
+) -> None:
+    keys = state / "strata.env"
+    if wrong == "open to others":
+        keys.chmod(0o644)
+    elif wrong == "a link":
+        keys.rename(state / "elsewhere")
+        keys.symlink_to(state / "elsewhere")
+    else:
+        write_private(keys, f'STRATA_API_KEY="{"  " if wrong == "blank" else "a-key "}"\n')
+
+    assert _ask(environment, "status").returncode == 7
+    assert not model_server.asked
+
+
+LOADED = b'{"data": [{"status": {"value": "loaded"}}]}'
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b"HTTP/1.1 200 OK\r\n\r\n" + LOADED + b" " * (9 << 20),
+        b"HTTP/1.1 200 OK\r\n" + b"X: y\r\n" * 150 + b"\r\n" + LOADED,
+        b"HTTP/2.0 200 OK\r\n\r\n" + LOADED,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n" + LOADED,
+        b"HTTP/1.1 200 OK\r\n\r\nno JSON",
+    ],
+    ids=["long", "many headers", "another HTTP", "cut short", "no JSON"],
+)
+def test_an_unusual_answer_of_the_model_server_is_left_to_python(
+    environment: Path, model_server: _ModelServer, answer: bytes
+) -> None:
+    model_server.answers["/v1/models"] = answer
+
+    assert _ask(environment, "status").returncode == 7
+
+
+def test_the_key_goes_to_the_model_server_alone(
+    environment: Path, model_server: _ModelServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No redirect is followed and no proxy is used."""
+    model_server.answers["/elsewhere"] = json.loads(LOADED)
+    with _ModelServer({}) as other:
+        proxy = f"http://127.0.0.1:{other.server_port}"
+        serving = threading.Thread(target=other.serve_forever, args=(0.01,))
+        serving.start()
+        proxies = dict.fromkeys(("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"), proxy)
+        assert "loaded" in _same(environment, capsys, "status", **proxies).stdout
+        for place in ("/elsewhere", f"{proxy}/elsewhere"):
+            model_server.answers["/v1/models"] = (
+                f"HTTP/1.1 302 Found\r\nLocation: {place}\r\nContent-Length: 0\r\n\r\n"
+            ).encode()
+            assert "unreachable" in _same(environment, capsys, "status").stdout
+        other.shutdown()
+        serving.join()
+
+    assert not other.asked
+    assert model_server.asked == [("/v1/models", "Bearer a-key")] * 6
+
+
+@pytest.mark.parametrize("path", ["/v1//", "//v1", "/a//v1"])
+def test_an_address_with_two_slashes_in_a_row_is_left_to_python(
+    environment: Path, model_server: _ModelServer, path: str
+) -> None:
+    (paths.config_dir() / "config.toml").write_text(
+        f'[model]\nbase_url = "http://127.0.0.1:{model_server.server_port}{path}"\n',
+        encoding="utf-8",
+    )
+
+    assert _ask(environment, "status").returncode == 7
+    assert not model_server.asked
+
+
+@pytest.mark.parametrize("odd", ["9223372036854775809", "-0", "-0.0"])
+def test_a_number_python_shows_in_its_own_way_is_left_to_it(
+    environment: Path, model_server: _ModelServer, odd: str
+) -> None:
+    metrics = f'{{"engine": {{"max_context": {odd}}}}}'
+    model_server.answers["/metrics"] = b"HTTP/1.1 200 OK\r\n\r\n" + metrics.encode()
+
+    assert _ask(environment, "status", "--performance").returncode == 7
+
+
+@pytest.mark.parametrize(
+    "metrics",
+    [
+        {
+            "engine": {"max_context": 131072, "drafting": "mtp"},
+            "hardware": {"ram_used": 98_765_432_109, "gpu_mem_used": 1_310_720},
+            "requests": [
+                {
+                    "first_engine_token_s": 0.123456,
+                    "prompt_ms": 1234567.891,
+                    "prompt_tokens": 3,
+                    "reused": 2,
+                    "output_tokens": 0.125,
+                    "decode_ms": 1000,
+                    "drafts_accepted": 5,
+                    "drafts_offered": 4,
+                }
+            ],
+        },
+        {"engine": {"drafting": "other", "max_context": True}, "requests": [5, {"reused": -1}]},
+        [],
+        None,
+    ],
+)
+def test_the_last_requests_measurements_are_told(
+    environment: Path,
+    model_server: _ModelServer,
+    capsys: pytest.CaptureFixture[str],
+    metrics: object,
+) -> None:
+    model_server.answers["/metrics"] = metrics
+
+    said = _same(environment, capsys, "status", "--performance").stdout
+
+    assert said.startswith("Strata context ")
+    assert said.endswith("jarvis: not running, model: loaded, profile: live\n")
+    told = _same(environment, capsys, "status", "--performance", "--json").stdout
+    assert len(json.loads(told)["performance"]) == 11
+    with _service(json.dumps(STATUS).encode() + b"\n"):
+        assert _same(environment, capsys, "status", "--performance").stdout.count("\n") == 4
+
+
+@pytest.mark.usefixtures("model_server")
+def test_a_service_with_too_many_waiting_counts_as_none(
+    environment: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Python does not wait for room either."""
     paths.runtime_dir().mkdir(parents=True, exist_ok=True)
     place = str(paths.runtime_dir() / "control.sock")
     with socket.socket(socket.AF_UNIX) as door, contextlib.ExitStack() as waiting:
@@ -620,4 +849,4 @@ def test_a_service_with_too_many_waiting_is_left_to_python(environment: Path) ->
             with contextlib.suppress(BlockingIOError):
                 one.connect(place)
 
-        assert _ask(environment, "status", **os.environ).returncode == 7
+        assert "not running, model: loaded" in _same(environment, capsys, "status").stdout
