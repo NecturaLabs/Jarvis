@@ -14,8 +14,46 @@ fn safe(text: &str) -> String {
     storage::redacted(&clean(text))
 }
 
-fn count(n: usize, noun: &str) -> String {
-    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+fn count(n: usize, noun: &str, numbers: &str) -> String {
+    let shown = jarvis_terminal::figures(&jarvis_terminal::grouped(n as u64), numbers);
+    format!("{shown} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+/// What a preview call did, in place of the handles and hashes meant for the model.
+fn previewed(name: &str, args: &Value) -> String {
+    let text = |key: &str| args[key].as_str().unwrap_or_default();
+    match (name, text("action")) {
+        ("preview_open", _) => text("path").into(),
+        ("preview_inspect", _) => match text("requirement") {
+            "" => text("metric").into(),
+            wanted => wanted.into(),
+        },
+        ("preview_close", _) => "close".into(),
+        (_, "key") => format!("press {}", text("key")),
+        (_, "type") => format!("type into {}", text("ref")),
+        (_, "wheel") => "scroll".into(),
+        (_, "viewport") => format!("resize to {} wide", args["width"]),
+        (_, action @ ("click" | "focus")) => format!("{action} {}", text("ref")),
+        (_, action) => action.into(),
+    }
+}
+
+/// Errors the page reported, from the observation below the model's note.
+fn page_state(detail: &str, numbers: &str) -> String {
+    let seen: Value = detail
+        .split_once('\n')
+        .and_then(|(_, seen)| serde_json::from_str(seen).ok())
+        .unwrap_or_default();
+    let errors = seen["errors"]
+        .as_str()
+        .and_then(|list| serde_json::from_str::<Vec<Value>>(list).ok())
+        .map(|list| list.len());
+    let failed = seen["measurements"]["networkErrors"].as_u64().unwrap_or(0) as usize;
+    match errors {
+        Some(n) if n + failed > 0 => format!("Page has {}", count(n + failed, "error", numbers)),
+        Some(_) => "Page has no errors".into(),
+        None => "Done".into(),
+    }
 }
 
 fn title(name: &str) -> String {
@@ -52,7 +90,7 @@ fn change(old: &str, new: &str) -> (Vec<Value>, usize, usize) {
     (rows, gone.len(), fresh.len())
 }
 
-fn wrote(input: &str, result: &Value) -> Option<(&'static str, String, Vec<Value>)> {
+fn wrote(input: &str, result: &Value, numbers: &str) -> Option<(&'static str, String, Vec<Value>)> {
     let old = result["change"][0].as_str()?;
     let new = safe(result["change"][1].as_str()?);
     if old.is_empty() {
@@ -61,21 +99,25 @@ fn wrote(input: &str, result: &Value) -> Option<(&'static str, String, Vec<Value
             .enumerate()
             .map(|(i, line)| json!([i + 1, " ", line]))
             .collect::<Vec<_>>();
-        let summary = format!("Wrote {} to {input}", count(rows.len(), "line"));
+        let summary = format!("Wrote {} to {input}", count(rows.len(), "line", numbers));
         return Some(("Write", summary, rows));
     }
     let (rows, gone, fresh) = change(&safe(old), &new);
     let summary = match (fresh, gone) {
         (0, 0) => "No lines changed".into(),
-        (n, 0) => format!("Added {}", count(n, "line")),
-        (0, n) => format!("Removed {}", count(n, "line")),
-        (n, m) => format!("Added {}, removed {}", count(n, "line"), count(m, "line")),
+        (n, 0) => format!("Added {}", count(n, "line", numbers)),
+        (0, n) => format!("Removed {}", count(n, "line", numbers)),
+        (n, m) => format!(
+            "Added {}, removed {}",
+            count(n, "line", numbers),
+            count(m, "line", numbers)
+        ),
     };
     Some(("Update", summary, rows))
 }
 
 /// Adds the display fields to a tool event. The full result stays in `detail`.
-pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Value) {
+pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Value, numbers: &str) {
     let ok = event["outcome"] == "ok";
     let detail = event["detail"].as_str().unwrap_or_default().to_owned();
     let lines = detail.lines().filter(|s| !s.trim().is_empty()).count();
@@ -92,9 +134,13 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         "create_document" => "output",
         _ => "path",
     };
-    let mut input = safe(args[key].as_str().unwrap_or_default())
-        .trim()
-        .to_owned();
+    let preview = name.starts_with("preview_");
+    let mut input = if preview {
+        safe(&previewed(name, args))
+    } else {
+        safe(args[key].as_str().unwrap_or_default())
+    };
+    input = input.trim().to_owned();
     if input.chars().count() > MAX_INPUT {
         input = input.chars().take(MAX_INPUT).chain(['…']).collect();
     }
@@ -109,6 +155,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         "read_guide" => "Guide".into(),
         "remember" if args["action"] == "forget" => "Forget".into(),
         "other" => "Unknown action".into(),
+        _ if preview => "Preview".into(),
         _ => title(name),
     };
     let mut rows = Vec::new();
@@ -138,7 +185,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
             first
         }
     } else if name == "write_file"
-        && let Some((verb, text, change)) = wrote(&input, result)
+        && let Some((verb, text, change)) = wrote(&input, result, numbers)
     {
         label = verb.into();
         rows = change;
@@ -146,10 +193,10 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
         text
     } else {
         match name {
-            "read_file" => format!("Read {}", count(lines, "line")),
-            "list_files" => format!("Listed {}", count(lines, "path")),
-            "search_files" => format!("Found {}", count(lines, "line")),
-            "web_read" | "reddit_read" => format!("Received {}", count(lines, "line")),
+            "read_file" => format!("Read {}", count(lines, "line", numbers)),
+            "list_files" => format!("Listed {}", count(lines, "path", numbers)),
+            "search_files" => format!("Found {}", count(lines, "line", numbers)),
+            "web_read" | "reddit_read" => format!("Received {}", count(lines, "line", numbers)),
             "web_search" | "reddit_search" => {
                 let found = detail
                     .lines()
@@ -159,9 +206,11 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
                         })
                     })
                     .count();
-                format!("Found {}", count(found, "result"))
+                format!("Found {}", count(found, "result", numbers))
             }
             "read_guide" => "Loaded guide".into(),
+            "preview_close" => "Closed".into(),
+            _ if preview => page_state(&detail, numbers),
             _ => detail.lines().next().unwrap_or("Done").to_owned(),
         }
     };
@@ -179,7 +228,7 @@ mod tests {
 
     fn shown(name: &str, outcome: &str, args: Value, result: Value) -> Value {
         let mut event = json!({"outcome":outcome,"detail":safe(result["text"].as_str().unwrap())});
-        describe(&mut event, name, &args, &result);
+        describe(&mut event, name, &args, &result, "comma");
         event
     }
 
@@ -212,6 +261,28 @@ mod tests {
             json!({"text":"exit 0","exit_code":0}),
         );
         assert_eq!(event["summary"], "(No output)");
+    }
+
+    #[test]
+    fn a_preview_says_what_was_done_and_how_the_page_is() {
+        let page = "Local handle 0123456789abcdef. Build abc.\n{\"errors\":\"[]\",\"measurements\":{\"networkErrors\":0}}";
+        let event = shown(
+            "preview_interact",
+            "ok",
+            json!({"handle":"0123456789abcdef","action":"key","key":"ArrowLeft"}),
+            json!({"text":page}),
+        );
+        assert_eq!(event["label"], "Preview");
+        assert_eq!(event["input"], "press ArrowLeft");
+        assert_eq!(event["summary"], "Page has no errors");
+        let event = shown(
+            "preview_open",
+            "ok",
+            json!({"path":"dist"}),
+            json!({"text":page.replace("Errors\":0", "Errors\":2")}),
+        );
+        assert_eq!(event["input"], "dist");
+        assert_eq!(event["summary"], "Page has 2 errors");
     }
 
     #[test]

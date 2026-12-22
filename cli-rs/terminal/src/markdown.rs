@@ -333,7 +333,7 @@ pub(crate) fn markdown(s: &str) -> Row {
                 } else if language.is_some() {
                     literal.push_str(&value);
                 } else if matches!(event, Event::Code(_)) {
-                    doc.current.push(&value, Ink::Code);
+                    doc.current.push(&value, Ink::Name);
                 } else {
                     doc.current.prose(&value, ink);
                 }

@@ -168,7 +168,10 @@ fn readings(data: &Value) -> Vec<Reading> {
                 } else {
                     format!("{used:.0}")
                 };
-                Some(format!("{used}/{total:.0} GB ({percent})"))
+                Some(crate::figures(
+                    &format!("{used}/{total:.0} GB ({percent})"),
+                    field(data, "number_format"),
+                ))
             }
             _ => None,
         };
@@ -434,6 +437,7 @@ fn status(data: &Value, w: usize) -> Vec<Row> {
         ("Permissions", "mode"),
         ("Voice", "voice"),
         ("Time format", "time_format"),
+        ("Number format", "number_format"),
         ("Spotify", "spotify_linked"),
         ("CI", "ci"),
         ("Revision", "revision"),
@@ -566,10 +570,11 @@ fn window(data: &Value, key: &str, label: &str, bytes: bool, w: usize, compact: 
     let ratio = limit.map(|n| used as f64 / n as f64);
     let pct = 100. * ratio.unwrap_or_default();
     let ink = if pct < 80. { Ink::Plain } else { tone(pct) };
-    let mut figures = Row::new(&amount(used, bytes), ink);
+    let shown = |n| crate::figures(&amount(n, bytes), field(data, "number_format"));
+    let mut figures = Row::new(&shown(used), ink);
     if let Some(max) = limit {
         figures.push(" / ", Ink::Muted);
-        figures.push(&amount(max, bytes), Ink::Plain);
+        figures.push(&shown(max), Ink::Plain);
     }
     if !bytes {
         figures.push(

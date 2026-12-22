@@ -71,7 +71,7 @@
         "type": "function",
         "function": {
           "name": "remember",
-          "description": "Keep one short note for later chats, or forget one. Only for what the user said should last. Current notes are in the instructions.",
+          "description": "Keep one short note for later chats, or forget one. Only for what the user said should last. Nothing is saved without this call. Current notes are in the instructions.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -292,7 +292,11 @@
                   "PageUp",
                   "Space",
                   "End",
-                  "Home"
+                  "Home",
+                  "ArrowLeft",
+                  "ArrowRight",
+                  "ArrowUp",
+                  "ArrowDown"
                 ]
               },
               "text": {
@@ -488,7 +492,7 @@
         "type": "function",
         "function": {
           "name": "write_file",
-          "description": "Send one short section per response, under 3000 characters. Use \"mode\":\"create\" once per new file. Continue with \"mode\":\"append\" on the same path and only the next section in content. Read pre-existing files before editing. Use literal angle brackets in code. For mode=edit set find to a unique exact fragment smaller than the file and content to its replacement. Write needs a reason and review. Restore with empty content.",
+          "description": "Create, change or replace one text file. Send a new file whole, with mode=create, when it has fewer than about 12000 characters. Continue a longer one with mode=append on the same path and only the next section in content. Read a file you did not write before you change it. For mode=edit set find to a unique exact fragment smaller than the file and content to its replacement. mode=write replaces the whole file and needs a reason when the user reviews changes. Use literal angle brackets in code. Restore with empty content.",
           "parameters": {
             "type": "object",
             "properties": {

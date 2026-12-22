@@ -14,6 +14,10 @@ macro_rules! pattern {
 pub struct Guard {
     worked: bool,
     wins: usize,
+    /// Successful actions of earlier requests, which a recap may name.
+    earlier: usize,
+    /// Every tool this conversation called.
+    called: HashSet<String>,
     sources: usize,
     uncertain: bool,
     missed: HashSet<(String, String)>,
@@ -30,11 +34,32 @@ const SCOPE: &str = "Report what the runner observed and what remains unchecked.
 const SITE: &str = "Lead with the checked URL and say when the server stops. Briefly state any real failure or unchecked behavior. Avoid broad testing claims.";
 
 impl Guard {
+    /// What earlier requests did, from the record and not from what their answers said.
+    pub fn after(turns: &[Value]) -> Self {
+        let mut guard = Self::default();
+        for turn in turns {
+            let actions = turn["actions"].as_str().unwrap_or_default();
+            for name in actions.split(", ").filter(|name| !name.is_empty()) {
+                guard.earlier += 1;
+                guard.called.insert(name.to_owned());
+            }
+            for message in turn["work"].as_array().into_iter().flatten() {
+                for call in message["tool_calls"].as_array().into_iter().flatten() {
+                    if let Some(name) = call["function"]["name"].as_str() {
+                        guard.called.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+        guard
+    }
+
     /// Read only the runner's status fields. The text may come from a file, command or website.
     pub fn observe(&mut self, name: &str, args: &Value, result: &Value) {
         let Some(spec) = crate::tools::lookup(name) else {
             return;
         };
+        self.called.insert(name.to_owned());
         if matches!(
             name,
             "no_action" | "todo_write" | "use_tools" | "read_guide"
@@ -59,7 +84,12 @@ impl Guard {
             .iter()
             .find_map(|key| args[*key].as_str())
             .unwrap_or_default();
-        let attempt = (name.to_owned(), target.to_owned());
+        // Each look at a preview gets a new handle, so any later one that works settles it.
+        let attempt = if name.starts_with("preview_") {
+            ("preview".to_owned(), String::new())
+        } else {
+            (name.to_owned(), target.to_owned())
+        };
         if name == "run_command" && result["exit_code"].is_i64() {
             if let Some(counts) = result["test_tail"]
                 .as_str()
@@ -115,7 +145,13 @@ impl Guard {
     pub fn caveat(&self, reply: &str) -> String {
         let words = visible(reply, false);
         let prose = code().replace_all(&words, "`code`");
-        if words.is_empty() || !self.worked || invalid_citation(&prose, self.sources).is_some() {
+        if words.is_empty()
+            || !self.worked && !self.recap(&prose)
+            || invalid_citation(&prose, self.sources).is_some()
+        {
+            return self.fallback();
+        }
+        if self.uncalled(&words).is_some() {
             return self.fallback();
         }
         let note = if self.uncertain {
@@ -141,16 +177,15 @@ impl Guard {
     fn with_site(&self, words: String) -> String {
         let Some(port) = self.port else { return words };
         let url = format!("http://127.0.0.1:{port}/");
-        let links = pattern!(r"(?i)https?://(?:localhost|127\.0\.0\.1):[^\s)>`]+");
+        let links = pattern!(r"(?i)https?://(?:localhost|127\.0\.0\.1):\d+");
         let receipt = format!("Bun served the page at {url}\nKeep this chat open to use it.");
-        if words.is_empty()
-            || links
-                .find_iter(&words)
-                .any(|m| m.as_str().trim_end_matches(['.', ',', '!']) != url)
-        {
+        if words.is_empty() {
             format!("{receipt}\nI could only confirm that the page loaded.")
         } else if links.is_match(&words) {
-            words
+            // Only the address that was checked reaches the user. The rest of the answer stays.
+            links
+                .replace_all(&words, format!("http://127.0.0.1:{port}"))
+                .into_owned()
         } else {
             format!("{receipt}\n\n{words}")
         }
@@ -175,6 +210,32 @@ impl Guard {
         Some(words)
     }
 
+    /// The answer talks about earlier requests, and some of them did something.
+    fn recap(&self, words: &str) -> bool {
+        self.earlier > 0 && pattern!(r"(?i)\b(?:earlier|previously|so far)\b").is_match(words)
+    }
+
+    /// A tool that acts, which the answer says was called although it never was.
+    fn uncalled(&self, words: &str) -> Option<String> {
+        let clauses = pattern!(r"[.!?;:,]\s+|\s[‒–—―-]+\s|\n+");
+        let named = pattern!(r#"\b([a-z]+(?:_[a-z]+)*)[`"*]* tool\b"#);
+        let past = pattern!(
+            r"(?i)\b(?:called|did call|used|did use|ran|invoked|returned|saved|succeeded|completed|confirmed)\b"
+        );
+        let unsure = pattern!(
+            r"(?i)\b(?:not|no|never|nothing|without|if|can|could|will|would|should|must|cannot)\b|n['’]t\b"
+        );
+        clauses
+            .split(words)
+            .filter(|clause| past.is_match(clause) && !unsure.is_match(clause))
+            .flat_map(|clause| named.captures_iter(clause))
+            .map(|cap| cap[1].to_owned())
+            .find(|name| {
+                !self.called.contains(name)
+                    && crate::tools::lookup(name).is_some_and(|spec| spec["effect"] == true)
+            })
+    }
+
     fn check(&self, words: &str) -> Result<(), String> {
         if words.is_empty() {
             return Err(
@@ -194,6 +255,11 @@ impl Guard {
                     self.sources
                 )
             });
+        }
+        if let Some(name) = self.uncalled(words) {
+            return Err(format!(
+                "No {name} call was made in this conversation, so it returned nothing and saved nothing. If the user asked for it, call {name} now. Otherwise say plainly that it was not done."
+            ));
         }
         let unresolved = self.uncertain || !self.missed.is_empty();
         let report = if unresolved {
@@ -218,11 +284,75 @@ impl Guard {
         if deeds > 0 && unresolved {
             return Err("An action failed, was refused or has an uncertain outcome. Describe the failure and what remains unresolved. Do not claim completion.".into());
         }
-        if deeds > self.wins {
-            return Err("The successful actions do not support that report. State only what the tool results show, including anything left undone.".into());
+        let recap = if self.recap(&report) { self.earlier } else { 0 };
+        if deeds > self.wins + recap {
+            return Err(if self.wins == 0 {
+                "No action has run in this request. If the user asked for one, call the tool now and answer after its result. If you mean earlier requests, say so with the word earlier. Otherwise do not say it is done."
+            } else {
+                "The successful actions do not support that report. State only what the tool results show, including anything left undone."
+            }
+            .into());
         }
         Ok(())
     }
+}
+
+/// `[S1]` means nothing to a reader, so each label becomes a link to its page or the file's path.
+pub fn cited(reply: &str, places: &[String]) -> String {
+    let mut out = String::new();
+    let mut from = 0;
+    for run in prose_tags(pattern!(r"[ \t]*\[S\d+\](?:[ \t,]*\[S\d+\])*"), reply) {
+        let mut names: Vec<&str> = vec![];
+        for cap in pattern!(r"\[S(\d+)\]").captures_iter(run.as_str()) {
+            let place = cap[1]
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| places.get(n.checked_sub(1)?));
+            if let Some(place) = place.filter(|p| !p.is_empty() && !names.contains(&p.as_str())) {
+                names.push(place);
+            }
+        }
+        out.push_str(&reply[from..run.start()]);
+        if !names.is_empty() {
+            let gap = if out.is_empty() || out.ends_with('\n') {
+                ""
+            } else {
+                " "
+            };
+            out.push_str(&format!("{gap}({})", names.join(", ")));
+        }
+        from = run.end();
+    }
+    out.push_str(&reply[from..]);
+    out
+}
+
+/// How an answer names what a read opened: a web page by its site, a file by its path.
+pub fn place(name: &str, args: &Value) -> String {
+    if name == "read_file" {
+        let path = args["path"].as_str().unwrap_or_default().trim();
+        return if path.is_empty() || path.contains(['`', '\n']) {
+            String::new()
+        } else {
+            format!("`{path}`")
+        };
+    }
+    let raw = args["url"].as_str().unwrap_or_default();
+    let Ok(mut page) = url::Url::parse(raw.trim()) else {
+        return String::new();
+    };
+    if !matches!(page.scheme(), "http" | "https") {
+        return String::new();
+    }
+    let _ = page.set_username("");
+    let _ = page.set_password(None);
+    let Some(host) = page.host_str().map(str::to_owned) else {
+        return String::new();
+    };
+    let link = crate::storage::redacted(page.as_str())
+        .replace('(', "%28")
+        .replace(')', "%29");
+    format!("[{}]({link})", host.trim_start_matches("www."))
 }
 
 fn all_passed(counts: &str) -> bool {
@@ -313,6 +443,12 @@ pub fn spoken(raw: &str) -> String {
 
 // Tool markup written as prose never ran. Code spans in a coding answer are literal.
 fn visible(raw: &str, streaming: bool) -> String {
+    let start = raw.trim_start().to_ascii_lowercase();
+    if streaming && !start.is_empty() && "[thinking]".starts_with(&start) {
+        return String::new(); // Wait until it is clear what this is.
+    }
+    let raw = pattern!(r"(?i)^\s*\[/?think(?:ing)?\]\s*").replace(raw, "");
+    let raw = raw.as_ref();
     let tags = pattern!(r"(?i)</?(?:think(?:ing)?|tool_call|function(?:=[^>\s]*)?)\s*>");
     let mut words = String::new();
     let mut from = 0;
@@ -840,6 +976,7 @@ mod tests {
             ("Yes. </tool_call>", "Yes."),
             ("Yes. <function=read_file>", "Yes."),
             ("Yes. <thinking>hidden", "Yes."),
+            ("[thinking] The page is open.", "The page is open."),
         ] {
             assert_eq!(guard.review(raw).unwrap(), expected);
             for (index, _) in raw.char_indices() {
@@ -873,6 +1010,23 @@ mod tests {
                 .unwrap()
                 .contains("4123")
         );
+        let words = "The game is ready at **http://localhost:51000**. Arrow keys move the piece.";
+        let shown = guard.review(words).unwrap();
+        assert!(shown.contains("**http://127.0.0.1:51000**"), "{shown}");
+        assert!(shown.contains("Arrow keys move the piece."), "{shown}");
+        // A look at an old build is settled by a later one that works.
+        let look = |ok: bool, handle: &str| {
+            (
+                json!({"handle":handle,"action":"key"}),
+                json!({"ok":ok,"started":true}),
+            )
+        };
+        let (args, result) = look(false, "a");
+        guard.observe("preview_interact", &args, &result);
+        assert!(!guard.missed.is_empty());
+        let (args, result) = look(true, "b");
+        guard.observe("preview_interact", &args, &result);
+        assert!(guard.missed.is_empty());
     }
 
     #[test]
@@ -966,5 +1120,73 @@ mod tests {
         assert_eq!(guard.review(prose).unwrap(), prose);
         assert!(guard.review("I found it and fixed it.").is_err());
         assert!(guard.review("I verified it.").is_err());
+    }
+
+    #[test]
+    fn a_call_that_was_never_made_cannot_be_reported() {
+        let mut guard = Guard::default();
+        for words in [
+            "The `remember` tool call for \"heron\" returned only an exit status (`exit 0`).",
+            "I did call the `remember` tool with scope \"everywhere\" and it returned `exit 0`.",
+            "5. You asked me to keep heron → I saved it with the remember tool.",
+        ] {
+            let why = guard.review(words).unwrap_err();
+            assert!(why.contains("No remember call was made"), "{words}: {why}");
+            assert!(!guard.caveat(words).contains("exit"), "{words}");
+        }
+        for words in [
+            "I never called the `remember` tool, so heron is only in this chat.",
+            "I can use the remember tool if you want it in every chat.",
+        ] {
+            assert!(guard.review(words).is_ok(), "{words}");
+        }
+        guard.observe("remember", &json!({"note":"heron"}), &json!({"ok":true}));
+        assert!(
+            guard
+                .review("The `remember` tool returned and heron is kept.")
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_recap_may_name_what_earlier_requests_did() {
+        let turns = [
+            json!({"actions":"write_file, run_command","work":[],"reply":"I saved a note."}),
+            json!({"actions":"","work":[{"role":"assistant","tool_calls":[{"function":{"name":"remember"}}]}]}),
+        ];
+        let guard = Guard::after(&turns);
+        let recap = "What we did earlier:\n1. I created index.html.\n2. I saved the notes.";
+        assert!(guard.review(recap).is_ok());
+        assert!(guard.review("I created index.html.").is_err());
+        assert!(Guard::default().review(recap).is_err());
+        assert!(
+            guard
+                .review("Earlier I used the `remember` tool for it.")
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn citations_become_the_page_or_file_they_stand_for() {
+        let places = [
+            super::place(
+                "web_read",
+                &json!({"url":"https://www.example.com/a_(b)?x=1"}),
+            ),
+            super::place("read_file", &json!({"path":"src/app.ts"})),
+            super::place("web_read", &json!({"url":"javascript:alert(1)"})),
+        ];
+        let show = |words: &str| super::cited(words, &places);
+        assert_eq!(
+            show("It is cold [S1]."),
+            "It is cold ([example.com](https://www.example.com/a_%28b%29?x=1))."
+        );
+        assert_eq!(
+            show("Set in one place.[S2][S2]"),
+            "Set in one place. (`src/app.ts`)"
+        );
+        assert_eq!(show("Odd [S3]."), "Odd.");
+        assert_eq!(show("Literal `[S1]` stays."), "Literal `[S1]` stays.");
+        assert_eq!(show("No source."), "No source.");
     }
 }

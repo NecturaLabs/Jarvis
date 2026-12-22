@@ -186,6 +186,8 @@ pub(crate) enum Ink {
     Error,
     Danger,
     Code,
+    /// Inline code in prose.
+    Name,
     Link,
     Selected,
 }

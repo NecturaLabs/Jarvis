@@ -81,7 +81,7 @@ fn commands(data: &Value) -> Vec<(String, String)> {
 }
 
 pub(crate) fn initial(data: &Value) -> Value {
-    let mut state = json!({"model":"Jarvis","mode":"ask","effort":"high","time_format":"12h","voice":"off","while_working":"steer"});
+    let mut state = json!({"model":"Jarvis","mode":"ask","effort":"high","time_format":"12h","number_format":"comma","voice":"off","while_working":"steer"});
     merge(&mut state, data);
     state
 }
@@ -106,6 +106,10 @@ fn merge(data: &mut Value, event: &Value) {
     {
         data["while_working"] = json!(setting);
     }
+}
+/// A command that only opens a screen says nothing in the conversation, as in Claude Code.
+fn opens_panel(text: &str) -> bool {
+    matches!(text, "/config" | "/options" | "/status" | "/usage")
 }
 fn help_entries(data: &Value) -> Vec<(String, String)> {
     let mut lines = vec![("Commands".into(), String::new())];
@@ -332,7 +336,8 @@ impl Busy {
         let seconds = self.start.elapsed().as_secs();
         let mut parts = vec![format_elapsed(seconds)];
         let quiet = self.changed.elapsed().as_secs();
-        if quiet >= 10 {
+        // A summary arrives in one piece, so a quiet spell there is no sign of trouble.
+        if quiet >= if self.phase == "Compacting" { 60 } else { 10 } {
             parts.push(format!("no update for {}", format_elapsed(quiet)));
         }
         if self.steps > 0 {
@@ -344,7 +349,7 @@ impl Busy {
         }
         let tokens = self.tokens();
         if tokens > 0 {
-            parts.push(format!("~{tokens} tokens"));
+            parts.push(format!("~{} tokens", crate::grouped(tokens)));
         }
         if quiet < 10
             && let Some(rate) = self.rate()
@@ -542,6 +547,7 @@ impl App {
                     .iter()
                     .any(|&key| !event[key].is_null() && event[key] != self.data[key]);
                 merge(&mut self.data, &event);
+                self.history.numbers = field(&self.data, "number_format").into();
                 if event["trusted"] == true {
                     self.awaiting_trust = false;
                 }
@@ -1002,14 +1008,16 @@ impl App {
         self.edited();
         self.history.follow();
         let slash = text.starts_with('/');
-        self.history.push(
-            if slash || text.starts_with('!') {
-                Role::Command
-            } else {
-                Role::Question
-            },
-            shown,
-        );
+        if !opens_panel(&text) {
+            self.history.push(
+                if slash || text.starts_with('!') {
+                    Role::Command
+                } else {
+                    Role::Question
+                },
+                shown,
+            );
+        }
         match text.as_str() {
             "/help" => {
                 self.history.show_help(help_entries(&self.data));
@@ -1084,7 +1092,9 @@ impl App {
                 };
                 self.edited();
                 self.history.follow();
-                self.history.push(Role::Command, shown);
+                if !opens_panel(&text) {
+                    self.history.push(Role::Command, shown);
+                }
                 match text.as_str() {
                     "/help" => {
                         self.history.show_help(help_entries(&self.data));

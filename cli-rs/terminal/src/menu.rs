@@ -597,11 +597,12 @@ impl Picker {
 const TABS: [&str; 3] = ["Status", "Config", "Usage"];
 /// Settings without a slash command. Typed text cannot start with this.
 pub(crate) const SETTING: &str = "set:";
-const SETTINGS: [(&str, &str, &str); 8] = [
+const SETTINGS: [(&str, &str, &str); 9] = [
     ("Thinking effort", "effort", "/effort"),
     ("Wake listening", "voice", "/wake"),
     ("Model", "model", "/model"),
     ("Time format", "time_format", "set:time_format"),
+    ("Number format", "number_format", "set:number_format"),
     ("Enter while working", "while_working", "set:while_working"),
     ("Spotify", "spotify", "/spotify"),
     ("Session status", "", "/status"),
@@ -698,6 +699,7 @@ impl Config {
             "voice" if data["no_voice"] == true => vec![],
             "voice" => vec![("off", "Off"), ("on", "On")],
             "time_format" => vec![("12h", "12-hour"), ("24h", "24-hour")],
+            "number_format" => vec![("comma", "Comma (1,234.5)"), ("dot", "Dot (1.234,5)")],
             "while_working" => vec![
                 ("steer", "Steer this turn"),
                 ("queue", "Queue for the next turn"),
@@ -765,7 +767,8 @@ impl Config {
                 "" => return Action::Stay,
                 "/usage" => return self.open(2, false),
                 "/status" => return self.open(0, false),
-                "/effort" | "set:time_format" | "/wake" | "set:while_working" | "/spotify" => {
+                "/effort" | "set:time_format" | "set:number_format" | "/wake"
+                | "set:while_working" | "/spotify" => {
                     self.editing = Some((self.matches()[self.selected], self.selected));
                     self.selected = self
                         .options(data)

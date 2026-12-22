@@ -184,7 +184,7 @@ impl Terminal {
         }
         let mut data = json!({"type":"status","model":rt.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.conv.sid,
             "title":rt.conv.meta["title"],"context_pct":percent,
-            "time_format":rt.p.text("chat","time_format","12h"),"while_working":rt.p.text("chat","while_working","steer"),
+            "time_format":rt.p.text("chat","time_format","12h"),"number_format":rt.p.text("chat","number_format","comma"),"while_working":rt.p.text("chat","while_working","steer"),
             "media_dir":rt.conv.media_dir(),"trusted":rt.local.allowed(),"shell_allowed":rt.local.commands_approved(),"vision":rt.vision});
         match update {
             StatusUpdate::Refresh => {}
@@ -368,7 +368,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         .setting("chat", "toolbar")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let mut initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"plan":conv.data["plan"],"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"].as_bool(),"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
+    let mut initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"plan":conv.data["plan"],"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"number_format":p.text("chat","number_format","comma"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"].as_bool(),"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
     // A startup status event can be mistaken for the first slash reply by a
     // line reader. Supply trusted sessions' estimates with the initial frame.
     enum Startup {
@@ -524,8 +524,8 @@ fn setting_label(key: &str, value: &str) -> String {
     let name = match key {
         "effort" => "Effort",
         "time_format" => "Time format",
+        "number_format" => "Number format",
         "while_working" => "Enter while working",
-
         _ => unreachable!(),
     };
     format!("{name} · {value}")
@@ -556,13 +556,14 @@ fn handle_busy_slash(
                 snap.context_report
             });
         }
-        "/effort" | "set:time_format" | "set:while_working" => {
+        "/effort" | "set:time_format" | "set:number_format" | "set:while_working" => {
             let Some(mut p) = snap.profile.clone() else {
                 return;
             };
             let (section, key, choices) = match cmd {
                 "/effort" => ("client", "effort", &["none", "low", "medium", "high"][..]),
                 "set:time_format" => ("chat", "time_format", &["12h", "24h"][..]),
+                "set:number_format" => ("chat", "number_format", &["comma", "dot"][..]),
                 _ => ("chat", "while_working", &["steer", "queue"][..]),
             };
             if arg.is_empty() {
@@ -804,7 +805,7 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
                     rt.p.settings["client"][key] = toml_edit::value(value);
                     rt.effort = value.to_owned();
                 }
-                "time_format" | "while_working" => {
+                "time_format" | "number_format" | "while_working" => {
                     rt.p.settings["chat"][key] = toml_edit::value(value);
                 }
                 "title" => {
@@ -1031,10 +1032,11 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                 ui.send_status(rt, false, StatusUpdate::ModelSelected);
             }
         }
-        "/effort" | "set:time_format" | "set:while_working" => {
+        "/effort" | "set:time_format" | "set:number_format" | "set:while_working" => {
             let choices = match cmd {
                 "/effort" => vec!["none", "low", "medium", "high"],
                 "set:time_format" => vec!["12h", "24h"],
+                "set:number_format" => vec!["comma", "dot"],
                 _ => vec!["steer", "queue"],
             };
             let choice = if arg.is_empty() {
@@ -1053,6 +1055,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             let (section, key) = match cmd {
                 "/effort" => ("client", "effort"),
                 "set:time_format" => ("chat", "time_format"),
+                "set:number_format" => ("chat", "number_format"),
                 _ => ("chat", "while_working"),
             };
             rt.p.set_text(section, key, &choice)
@@ -1076,8 +1079,11 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                     ui.notice("No saved sessions here.");
                     return Ok(());
                 }
-                let choices =
-                    sessions::resume_labels(&rows, rt.p.text("chat", "time_format", "12h"));
+                let choices = sessions::resume_labels(
+                    &rows,
+                    rt.p.text("chat", "time_format", "12h"),
+                    rt.p.text("chat", "number_format", "comma"),
+                );
                 let Some(choice) = ui.choose(false, "Resume", &choices) else {
                     return Ok(());
                 };

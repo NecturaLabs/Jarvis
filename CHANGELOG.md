@@ -14,6 +14,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   progress line. Long commands fold to two lines and project paths are relative.
 - The CLI keeps an unfinished task list on screen between requests and when you
   resume a chat, and reminds Jarvis to update a list it has left unchanged.
+- `/config` in the CLI has a **Number format** setting: `1,234.5` or `1.234,5`. Token counts are written
+  in full with separators.
 - The CLI renames a chat when its topic changes. A name you chose stays.
 - Tell the CLI to remember something and it keeps a note for every folder or for this project. It saves
   only your own words, shows each note as it saves it, and forgets one when you ask.
@@ -1069,6 +1071,27 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The CLI summarized long work at about 71% of the context window. It now waits for the share set in
+  `chat.auto_compact_percent`, 80% by default.
+- After a rebuild, the CLI refused to open the browser preview again and kept looking at the old page.
+- A CLI answer that named the served page with a slightly different address lost all its other words.
+- The browser preview can press the arrow keys. The transcript says what each preview step did instead of
+  showing internal identifiers.
+- The CLI asks Jarvis to try out what it built, and sends files of up to 12,000 characters in one call.
+- Inline code in CLI answers no longer has the colour of a warning, and Jarvis no longer names its internal
+  tools to you.
+- `/config`, `/status` and `/usage` no longer leave a line in the CLI conversation.
+- The CLI no longer refuses its own next change to a file with "File or folder changed" after it
+  rewrote the file or reread part of it. In automatic modes it can replace a file it has read in one
+  call. A change by anyone else still stops it.
+- The CLI no longer says it saved something when it called no tool. It makes the call first, or says
+  it was not done. A recap may still name what earlier requests did.
+- CLI answers name the page or file they rely on instead of showing labels such as `[S1]`.
+- The CLI stops rereading a web page that gave the same text before.
+- The CLI reminder about an outdated task list never reached Jarvis during a long request. It now
+  comes after two steps of work, as a message of its own.
+- In the CLI, a waiting message looks like a message and sits apart from the task list. The conversation
+  keeps a blank line below the header at every scroll position. Every compaction shows the same notice.
 - A CLI command that started a server in the background kept Jarvis waiting until it ran out of time.
   On Linux and macOS the command now returns when it is over, and the server runs until the chat closes.
 - A command that ran out of time ended the whole request. Jarvis now hears about it and carries on.

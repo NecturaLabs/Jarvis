@@ -172,6 +172,10 @@ fn request(name: &str, args: &Value) -> Result<Value> {
                     | "Space"
                     | "End"
                     | "Home"
+                    | "ArrowLeft"
+                    | "ArrowRight"
+                    | "ArrowUp"
+                    | "ArrowDown"
             ) {
                 return Err(INVALID);
             }
@@ -493,11 +497,12 @@ impl Previews {
             note.push_str(" Check links and download labels. Keep mock profiles as plain text. Remove unavailable downloads or offer a working print action.");
         }
         if stale {
-            note.push_str(" Source changed or could not be checked. Rebuild.");
+            note.push_str(" This is the page as it was before the files changed. Build if the project needs it, then call preview_open again.");
         } else if capture && picture.is_none() {
             note.push_str(" Screenshot unavailable. Use measurements only.");
         }
-        if !bound {
+        // Said when the page opens. Repeating it with every key press only takes room.
+        if !bound && !stale && name != "preview_interact" {
             note.push_str(" Build unverified. Use observations only for plain HTML. For compiled sites run a direct build check and reopen its output.");
         }
         let reason = if name == "preview_inspect" && args.get("expected").is_some() {

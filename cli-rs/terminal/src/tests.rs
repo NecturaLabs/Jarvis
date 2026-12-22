@@ -237,10 +237,20 @@ fn never_execute_commands_or_send_media_as_followups() {
         json!({"type":"queue","text":"/clear","id":"ui-1","kind":"command","session_id":"fixture"})
     );
     assert!(app.draft.text.is_empty());
+    // It waits right above the input, apart from the progress line, dressed as a message.
+    let page = screen(&mut app, 80, 30);
+    let at = page
+        .iter()
+        .position(|row| row.contains("❯ /clear"))
+        .unwrap();
+    assert!(page[at].contains("after this reply"));
+    assert_eq!(page[at - 1].trim(), "");
+    assert!(page[at + 1].contains("Ctrl+P to edit, remove or send now"));
+    assert_eq!(page[at + 2].trim(), "");
     assert!(
-        screen(&mut app, 80, 18)
-            .join("")
-            .contains("Queue 1/1  /clear")
+        page[..at]
+            .iter()
+            .any(|row| row.contains("Working") || row.contains("Thinking"))
     );
     // Editing is separate from removal and never submits a command.
     key(&mut app, K::Up);
@@ -1386,6 +1396,66 @@ fn short_settings_keep_action_keys_and_scroll_range_visible() {
             .text()
             .contains("4-6/6")
     );
+}
+
+#[test]
+fn numbers_follow_the_chosen_format() {
+    assert_eq!(crate::grouped(950), "950");
+    assert_eq!(crate::grouped(1_234_567), "1,234,567");
+    assert_eq!(
+        crate::figures("~33,365 tokens · 80.6 TPS", "dot"),
+        "~33.365 tokens · 80,6 TPS"
+    );
+    assert_eq!(
+        crate::figures("Done. Next, 3:24", "dot"),
+        "Done. Next, 3:24"
+    );
+    let (mut app, rx) = start();
+    enter(&mut app, "Count them");
+    app.receive(json!({"type":"progress","phase":"generating","estimated_tokens":33365}));
+    assert!(screen(&mut app, 80, 24).join("").contains("~33,365 tokens"));
+    app.receive(json!({"type":"status","number_format":"dot"}));
+    assert!(screen(&mut app, 80, 24).join("").contains("~33.365 tokens"));
+    app.receive(json!({"type":"answer","text":"There are 1,234.","timing":"Done in 6.65s · 80.6 TPS · 03:24"}));
+    let page = screen(&mut app, 80, 24).join("\n");
+    assert!(
+        page.contains("There are 1,234.") && page.contains("6,65s · 80,6 TPS"),
+        "{page}"
+    );
+    rx.try_iter().for_each(drop);
+    // Opening settings leaves nothing in the conversation.
+    enter(&mut app, "/config");
+    assert!(app.panel.is_some());
+    key(&mut app, K::Esc);
+    key(&mut app, K::Esc);
+    let page = screen(&mut app, 80, 24).join("\n");
+    assert!(!page.contains("/config"), "{page}");
+}
+
+#[test]
+fn the_conversation_never_touches_what_surrounds_it() {
+    let (mut app, _rx) = start();
+    enter(&mut app, "Count them");
+    let lines: Vec<_> = (0..60).map(|n| format!("- line {n}")).collect();
+    app.receive(json!({"type":"message","text":lines.join("\n")}));
+    app.receive(json!({"type":"plan","entries":[{"content":"Count","status":"in_progress"}]}));
+    for scrolled in [false, true] {
+        if scrolled {
+            key(&mut app, K::PageUp);
+        }
+        let page = screen(&mut app, 80, 34);
+        assert!(page[3].starts_with('▁'));
+        assert_eq!(page[4].trim(), "", "{page:?}");
+        if scrolled {
+            // The question stays in view, apart from the lines that scroll below it.
+            assert!(page[5].contains("Count them"), "{page:?}");
+            assert_eq!(page[6].trim(), "", "{page:?}");
+            let jump = page.iter().position(|row| row.contains("Jump to bottom"));
+            assert_eq!(page[jump.unwrap() - 1].trim(), "", "{page:?}");
+        }
+    }
+    // A small window spends no row on it.
+    assert_ne!(screen(&mut app, 80, 14)[4].trim(), "");
 }
 
 #[test]

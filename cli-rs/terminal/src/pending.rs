@@ -1,6 +1,6 @@
 //! The core owns dispatch. A selection stays bound to its ID as snapshots arrive.
 use super::*;
-use crate::text::{Ink, Row, fit};
+use crate::text::{Ink, Row, cells, fit};
 
 pub(super) struct Pending {
     pub id: String,
@@ -268,35 +268,43 @@ impl App {
             "↕ · Enter edit · Del remove · Ctrl+Enter now"
         } else {
             if self.pending.jobs.is_empty() {
-                "Ctrl+P · Edit, remove or send now"
+                "Ctrl+P to edit, remove or send now"
             } else {
-                "Ctrl+P · Manage queue and running checks"
+                "Ctrl+P to manage messages and running checks"
             }
         };
         let count = room.saturating_sub(1).min(3);
         let start = (focused.unwrap_or_default() + 1).saturating_sub(count);
         for i in start..total.min(start + count) {
             let selected = focused == Some(i);
-            let prefix = if selected { "❯" } else { "·" };
-            let ink = if selected { Ink::Selected } else { Ink::Plain };
+            let ink = if selected { Ink::Selected } else { Ink::Muted };
             let Some(p) = items.get(i) else {
                 let name = &self.pending.jobs[i - items.len()].1;
-                let line = format!("{prefix} Running {}/{}  {name}", i + 1, total);
+                let prefix = if selected { "❯" } else { "·" };
+                let line = format!("{prefix} Running {name}");
                 rows.push(Row::new(&fit(&line, width), ink));
                 continue;
             };
-            let label = if p.steer {
-                "Steer"
-            } else if p.kind == "compact" {
-                "Compact"
+            // The message looks as it will in the conversation, dimmed until Jarvis reads it.
+            let prefix = if selected || focused.is_none() {
+                "❯"
             } else {
-                "Queue"
+                " "
+            };
+            let when = if p.steer {
+                "  next step"
+            } else {
+                "  after this reply"
             };
             let text = masked(&p.draft.text).replace(['\n', '\t'], " ");
-            let line = format!("{prefix} {label} {}/{}  {text}", i + 1, total);
-            rows.push(Row::new(&fit(&line, width), ink));
+            let line = format!("{prefix} {text}");
+            let tail = if width >= 48 { when } else { "" };
+            let mut row = Row::new(&fit(&line, width - cells(tail)), ink);
+            row.push(tail, Ink::Muted);
+            row.question = true;
+            rows.push(row);
         }
-        rows.push(Row::new(&fit(hint, width), Ink::Muted));
+        rows.push(Row::new(&fit(&format!("  {hint}"), width), Ink::Muted));
         rows
     }
 }

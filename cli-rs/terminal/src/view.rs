@@ -73,7 +73,7 @@ impl App {
         let approval = self.approval();
         let trust = self.awaiting_trust;
         let top = if !trust && h >= if approval { 15 } else { 12 } {
-            4
+            4 + usize::from(h >= 20)
         } else {
             0
         };
@@ -90,7 +90,7 @@ impl App {
             && (panel
                 || editor.rows.len() + bottom + 3 < space
                 || self.hint.is_some()
-                || self.history.reading());
+                || self.history.away());
         let available = space - bottom - 2 * usize::from(rules) - usize::from(gap_row);
         let count = if panel || trust {
             usize::from(rules)
@@ -148,10 +148,17 @@ impl App {
         let queue = if panel || trust {
             vec![]
         } else {
-            self.queue_rows(w, room - used)
+            self.queue_rows(w, (room - used).saturating_sub(usize::from(roomy)))
         };
-        let history_height = if trust { 0 } else { room - used - queue.len() };
-        let mut page = self
+        // Also between the task list and the offer to jump back down.
+        let apart =
+            usize::from(roomy && (!queue.is_empty() || thinking && self.history.away() && gap_row));
+        let history_height = if trust {
+            0
+        } else {
+            room - used - queue.len() - apart
+        };
+        let page = self
             .history
             .page(w, history_height, field(&self.data, "time_format"));
         let mut rows = if top > 0 {
@@ -162,21 +169,15 @@ impl App {
         if top > 0 {
             rows.push(Row::new(&"▁".repeat(w), Ink::Rule));
         }
-        // A short conversation starts below the banner, not against it.
-        if top > 0
-            && history_height >= 7
-            && page.rows.len() < history_height
-            && page.rows.first().is_some_and(|r| r.question)
-        {
-            page.rows.insert(0, Row::default());
-            page.toggles.insert(0, None);
-        }
+        // The conversation scrolls below the banner, never against it.
+        rows.resize(top, Row::default());
         let history = rows.len()..rows.len() + page.rows.len();
         rows.extend(page.rows);
         rows.resize(top + history_height, Row::default());
         rows.extend(vec![Row::default(); above]);
-        rows.extend(queue);
         rows.extend(progress);
+        rows.extend(vec![Row::default(); apart]);
+        rows.extend(queue);
         if trust && !panel && room > 0 {
             rows.push(Row::new(&fit("Opening session…", w), Ink::Muted));
         }
@@ -318,7 +319,10 @@ impl App {
             ("Thinking" | "Working" | "Running a tool", Some(i)) => &self.plan[i].text,
             _ => b.phase,
         };
-        let details = format!(" ({})", b.details());
+        let details = format!(
+            " ({})",
+            crate::figures(&b.details(), field(&self.data, "number_format"))
+        );
         let label = format!("{icon} {phase}…");
         // A long task name gives way to the figures.
         let room = w.saturating_sub(cells(&details)).max(w.min(12));

@@ -226,7 +226,11 @@ impl Local {
             content
                 .char_indices()
                 .nth(start)
-                .ok_or_else(|| Error::invalid("No text at this position."))?
+                .ok_or_else(|| {
+                    Error::invalid(
+                        "The file ends before that offset. An offset counts characters. To start at a line, use from_line.",
+                    )
+                })?
                 .0
         };
         let mut room = self.budget.saturating_sub(204);
@@ -259,6 +263,16 @@ impl Local {
                 Inspection {
                     revision: info.revision.clone(),
                     end,
+                    message: self.turn.message,
+                },
+            );
+        } else if seen.is_some_and(|s| s.revision != info.revision) {
+            // A page from the middle shows the file as it is now, though not all of it.
+            self.turn.inspections.insert(
+                label.clone(),
+                Inspection {
+                    revision: info.revision.clone(),
+                    end: 0,
                     message: self.turn.message,
                 },
             );
@@ -513,20 +527,38 @@ impl Local {
         let old = before.as_ref().map(|(s, _)| s.as_str());
         let automatic = !self.editor && (self.mode.automatic() || self.mode == crate::Mode::Auto);
         let mut normalized = normalized(args, &label, automatic, old)?;
+        // Whoever read the file knows it exists, so a whole new text is meant to replace it.
+        if automatic
+            && normalized["mode"].as_str().unwrap_or("create") == "create"
+            && let (Some((_, now)), Some(seen)) = (&before, self.turn.inspections.get(&label))
+            && seen.revision == now.revision
+        {
+            normalized["mode"] = json!("write");
+        }
         let mode = normalized["mode"].as_str().unwrap_or("create");
         let content = normalized["content"].as_str().unwrap();
         let reason = normalized["reason"].as_str().unwrap_or("");
         let own = old.is_some_and(|s| self.turn.created.get(&label) == Some(&digest(s)));
         let replace = old.is_some() && mode == "write";
+        let mut known = own;
         let mut ready = !self.editor && own && matches!(mode, "append" | "edit");
         if !ready {
             let current = before.as_ref().map(|(_, i)| &i.revision);
             if let Some(seen) = self.turn.inspections.get(&label) {
-                if Some(&seen.revision) != current || replace && seen.end != old.unwrap_or("").len()
-                {
+                let current_read = Some(&seen.revision) == current;
+                // A later search or listing shows the file as it is now as well.
+                if !current_read && self.turn.entries.get(&label) != current {
                     return Err(Error::stale());
                 }
-                ready = seen.end == old.unwrap_or("").len() && seen.message < self.turn.message;
+                known = current_read && seen.end == old.unwrap_or("").len();
+                if replace && !known && !self.mode.automatic() {
+                    return Err(Error::new(
+                        "stale",
+                        "read_required",
+                        "Only part of this file was read. Read the rest before replacing it, or change one part with mode=edit.",
+                    ));
+                }
+                ready = known && seen.message < self.turn.message;
             } else if let Some(rev) = self.turn.entries.get(&label)
                 && Some(rev) != current
             {
@@ -541,7 +573,7 @@ impl Local {
             (None, _) => return Err(Error::invalid("Read an existing file first.")),
             (Some(_), "create") => {
                 return Err(Error::invalid(
-                    "File exists. Read it, then use one unique exact edit.",
+                    "File exists. Read it first. Then replace it with mode=write, or change one part with mode=edit.",
                 ));
             }
             (Some(s), "restore") if content.is_empty() => self.journal.restore(&label, s)?,
@@ -669,6 +701,23 @@ impl Local {
         result?;
         if own || edit.before.is_none() {
             self.turn.created.insert(label.clone(), digest(&edit.after));
+        }
+        // Its own write is no change by someone else: the next one starts from here.
+        let known = known || replace || edit.before.is_none();
+        self.turn.entries.remove(&label);
+        self.turn.inspections.remove(&label);
+        if !self.editor
+            && let Ok((data, info)) = storage::read(path, LIMIT)
+            && data == edit.after.as_bytes()
+        {
+            self.turn.inspections.insert(
+                label.clone(),
+                Inspection {
+                    revision: info.revision,
+                    end: if known { data.len() } else { 0 },
+                    message: 0,
+                },
+            );
         }
         let bytes = edit.after.len();
         let note = if append || edit.before.is_none() {

@@ -13,6 +13,9 @@ use crate::{Reply, help::CONTRACT, storage::redacted};
 
 const SCHEMA: i64 = 4;
 const CONFIG: &str = "config.toml";
+/// Settings only this client has. The host on the same PC refuses a `config.toml` with keys it
+/// does not know, so an older one would stop starting.
+const OWN: &str = "cli.toml";
 #[derive(Clone)]
 pub struct Profile {
     pub config: PathBuf,
@@ -92,17 +95,12 @@ impl Profile {
                     cache.join("jarvis")
                 }
             });
-        let result = match ProfileDir::open(&config, false) {
-            Ok(dir) => read_config(&dir),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((DocumentMut::new(), None)),
-            Err(error) => Err(error.to_string()),
-        };
-        let (settings, configured) = result.map_err(|error| config_error(&config, &error))?;
+        let settings = load(&config)?;
         Ok(Self {
             config,
             state,
             cache,
-            settings: runtime_settings(settings, configured),
+            settings,
         })
     }
     pub fn setting(&self, section: &str, key: &str) -> Option<&Item> {
@@ -134,6 +132,14 @@ impl Profile {
         let dir = ProfileDir::open(&self.config, true).map_err(|e| e.to_string())?;
         dir.restrict().map_err(|e| e.to_string())?;
         let _guard = config_lock(&dir)?;
+        if (section, key) == ("chat", "number_format") {
+            let mut own = read_own(&dir).unwrap_or_default();
+            own[key] = value(text);
+            dir.private(OWN, own.to_string().as_bytes())
+                .map_err(|e| e.to_string())?;
+            self.settings = with_numbers(std::mem::take(&mut self.settings), &dir);
+            return Ok(());
+        }
         // Read again while holding Python's lock. Other sessions may have edited the file.
         let (mut settings, _) = read_config(&dir)?;
         add_schema(&mut settings);
@@ -175,7 +181,7 @@ impl Profile {
         let configured = validate(&settings)?;
         dir.private(CONFIG, settings.to_string().as_bytes())
             .map_err(|e| e.to_string())?;
-        self.settings = runtime_settings(settings, configured);
+        self.settings = with_numbers(runtime_settings(settings, configured), &dir);
         Ok(())
     }
     pub fn server_command(&mut self, url: Option<&str>, reset: bool) -> Result<Reply, String> {
@@ -265,6 +271,18 @@ impl Profile {
     }
 }
 
+/// The settings saved in this folder, or none when it does not exist yet.
+pub(crate) fn load(config: &Path) -> Result<DocumentMut, String> {
+    match ProfileDir::open(config, false) {
+        Ok(dir) => read_config(&dir).map(|(settings, configured)| {
+            with_numbers(runtime_settings(settings, configured), &dir)
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(DocumentMut::new()),
+        Err(error) => Err(error.to_string()),
+    }
+    .map_err(|error| config_error(config, &error))
+}
+
 // Normalize in memory only. A save edits a fresh document with the original formatting.
 fn runtime_settings(mut settings: DocumentMut, configured: Option<String>) -> DocumentMut {
     if settings
@@ -273,6 +291,29 @@ fn runtime_settings(mut settings: DocumentMut, configured: Option<String>) -> Do
         .is_some()
     {
         settings["client"]["server_url"] = value(configured.unwrap_or_default());
+    }
+    settings
+}
+
+fn read_own(dir: &ProfileDir) -> Option<DocumentMut> {
+    let (bytes, _) = dir.read(OWN, 64 * 1024).ok()?;
+    std::str::from_utf8(&bytes).ok()?.parse().ok()
+}
+
+/// Add this client's own setting in memory, beside the ones from `config.toml`.
+fn with_numbers(mut settings: DocumentMut, dir: &ProfileDir) -> DocumentMut {
+    let own = read_own(dir);
+    if let Some(format) = own
+        .as_ref()
+        .and_then(|own| own.get("number_format")?.as_str())
+        .filter(|s| matches!(*s, "comma" | "dot"))
+    {
+        if !settings.contains_key("chat") {
+            settings["chat"] = Item::Table(Table::new());
+        }
+        if let Some(chat) = settings["chat"].as_table_like_mut() {
+            chat.insert("number_format", value(format));
+        }
     }
     settings
 }

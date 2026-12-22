@@ -90,7 +90,7 @@ impl Chat {
 
     fn reload(&self) -> Result<Profile> {
         let mut p = self.rt.p.clone();
-        p.settings = fs::read_to_string(p.config.join("config.toml"))?.parse()?;
+        p.settings = crate::profile::load(&p.config).map_err(anyhow::Error::msg)?;
         Ok(p)
     }
 }
@@ -618,8 +618,8 @@ fn assert_context(rt: &Runtime, status: &Value) {
     let estimate = rt.context_estimate();
     assert!(estimate.report.starts_with(&format!(
         "Context  {} / {} tokens  ·  {expected}%",
-        fixed + memory,
-        rt.context
+        jarvis_terminal::grouped((fixed + memory) as u64),
+        jarvis_terminal::grouped(rt.context as u64)
     )));
 }
 
@@ -1051,7 +1051,7 @@ fn session_choices_disambiguate_ids_and_keep_private_values_out() {
         json!({"session_id":"abcd12340001","title":"My title","updated_at":1_700_000_000,"context_tokens":32}),
         json!({"session_id":"abcd12340002","title":"token=private-marker","updated_at":1_700_000_000}),
     ];
-    let labels = sessions::resume_labels(&rows, "24h");
+    let labels = sessions::resume_labels(&rows, "24h", "comma");
     assert!(labels[0].starts_with("My title · #abcd12340001 · 2023-"));
     assert!(labels[0].ends_with("Conversation ~32 tokens"));
     assert!(labels[1].contains("#abcd12340002"));
@@ -2038,6 +2038,27 @@ fn compaction_trigger_and_recent_file_references() -> Result<()> {
 }
 
 #[test]
+fn the_number_format_stays_out_of_the_file_the_host_reads() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.p.set_text("chat", "time_format", "24h").unwrap();
+    chat.command("set:number_format dot")?;
+    // An older host refuses unknown settings, and another save must not lose the choice.
+    let shared = fs::read_to_string(chat.rt.p.config.join("config.toml"))?;
+    assert!(!shared.contains("number_format"), "{shared}");
+    chat.rt
+        .p
+        .set_text("chat", "while_working", "queue")
+        .unwrap();
+    for p in [&chat.reload()?, &chat.rt.p] {
+        assert_eq!(p.text("chat", "number_format", "comma"), "dot");
+        assert_eq!(p.text("chat", "time_format", "12h"), "24h");
+    }
+    chat.command("set:number_format comma")?;
+    assert_eq!(chat.reload()?.text("chat", "number_format", "dot"), "comma");
+    Ok(())
+}
+
+#[test]
 fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
@@ -2075,7 +2096,7 @@ fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
         .collect();
     assert_eq!(words, ["Writing the page.", "I tested it."]);
     let steps: Vec<_> = events.iter().filter(|e| e["type"] == "tool").collect();
-    assert_eq!(steps[0]["summary"], "Wrote 1000 lines to page");
+    assert_eq!(steps[0]["summary"], "Wrote 1,000 lines to page");
     assert_eq!(fs::read_to_string(chat.rt.folder.join("page"))?, long);
     assert_eq!(steps[1]["outcome"], "failed");
     assert_eq!(steps[1]["summary"], "Error: Not run: path is missing.");

@@ -25,6 +25,8 @@ const SUMMARY_RESULT_CHARS: usize = 700;
 const SUMMARY_NOTE_CHARS: usize = 600;
 /// What an old result keeps when the window is really full. The rest stays readable on disk.
 const CLEARED_CHARS: usize = 400;
+/// How far the learned token count is raised, so a request is never larger than expected.
+const CUSHION: f64 = 1.05;
 /// Failed work summaries in one request before older results are only shortened.
 const MAX_FAILURES: u8 = 3;
 /// Summaries in a row that each made room for only one more step.
@@ -484,6 +486,8 @@ pub(super) struct Window {
     attempted: usize,
     immediate_refills: usize,
     trigger: usize,
+    /// Characters the next request holds besides its work.
+    pending: usize,
     failures: u8,
     /// The earlier conversation was already summarized, or tried, for this request.
     pub(super) history_tried: bool,
@@ -511,11 +515,17 @@ impl Window {
         (tokens as f64 / self.ratio()) as usize
     }
 
+    /// The same without the cushion. Compaction is due at the share the user set, not before it.
+    fn due(&self, tokens: usize) -> usize {
+        let ratio = self.ratio.map_or(1.0, |ratio| ratio / CUSHION);
+        (tokens as f64 / ratio) as usize
+    }
+
     /// Learn how the server counts this text. Keep a cushion, and ignore a count no text explains.
     pub(super) fn calibrate(&mut self, counted: u64) {
         let ratio = counted as f64 / self.sent.max(1) as f64;
         if self.sent >= 2000 && (0.4..=4.0).contains(&ratio) {
-            self.ratio = Some((ratio * 1.05).max(0.7));
+            self.ratio = Some((ratio * CUSHION).max(0.7));
         }
     }
 
@@ -701,6 +711,10 @@ impl Window {
             // old results be shortened) until a summary covers more than one step again.
             if self.immediate_refills < MAX_REFILLS {
                 self.attempted = self.through + end;
+                // The figure on screen is still the last request's. Show the one that is too large.
+                let used = (self.pending + self.work_chars(work)).div_ceil(3) as f64 * self.ratio();
+                let percent = (used * 100. / rt.context as f64).round().min(100.);
+                ui.emit(json!({"type":"status","background":true,"context_pct":percent as u64}));
                 ui.emit(json!({"type":"progress","phase":"compacting"}));
                 let folded = self.fold(rt, work, &mut tail, end, request, rehydration, cancel);
                 ensure!(
@@ -709,7 +723,7 @@ impl Window {
                 );
                 ensure!(rt.active(), "Session changed");
                 let text = if folded {
-                    "Summarized earlier work to make room."
+                    "Conversation compacted"
                 } else {
                     self.failures += 1;
                     self.attempted += 4; // two more steps before the next try
@@ -752,9 +766,12 @@ impl Window {
         // Three characters per token. Fixed prompt and prior history count too.
         let fixed = Self::fixed(header, offered) + message_chars(&suffix);
         let (reply, think) = super::budget(&rt.p, &rt.effort);
-        let reserve = (reply + think).min(rt.context / 2);
+        // A reply takes what is left, so room for the longest one never brings compaction forward.
+        let reserve = (reply + think)
+            .min(rt.context - rt.compact_at())
+            .max(rt.context / 8);
         let capacity = (self.fits(rt.context - reserve) * 3).saturating_sub(fixed);
-        let room = (self.fits(rt.compact_at()) * 3).saturating_sub(fixed);
+        let room = (self.due(rt.compact_at()) * 3).saturating_sub(fixed);
         let history = |limit: usize| message_chars(&rt.conv.messages(limit));
         let mut history_size = history(self.history.unwrap_or(rt.memory_budget() * 3));
         // Without this the earlier conversation could leave the work no room at all, and every
@@ -770,6 +787,7 @@ impl Window {
             history_size = history(room / 3);
         }
         self.trigger = capacity.min(room.saturating_sub(history_size).max(MIN_PREFIX));
+        self.pending = fixed + history_size;
         let previously = self.through;
         let failures = self.failures;
         let prior_notes = message_chars(&self.notes);

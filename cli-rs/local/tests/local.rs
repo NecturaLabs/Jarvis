@@ -1535,6 +1535,116 @@ fn cursors_are_scoped_even_for_empty_pages() {
 }
 
 #[test]
+fn jarviss_own_write_never_counts_as_a_change_by_someone_else() {
+    for mode in ["yolo", "yolofr"] {
+        let f = Fixture::new();
+        let mut l = f.local(mode, false);
+        fs::write(f.root.join("app"), "one\ntwo\nthree\n").unwrap();
+        call(&mut l, "search_files", json!({"path":"app","query":"two"}));
+        call(&mut l, "read_file", json!({"path":"app"}));
+        for (args, now) in [
+            (
+                json!({"path":"app","mode":"write","content":"four\nfive\n"}),
+                "four\nfive\n",
+            ),
+            (
+                json!({"path":"app","mode":"edit","find":"five","content":"six"}),
+                "four\nsix\n",
+            ),
+            (
+                json!({"path":"app","mode":"write","content":"seven\n"}),
+                "seven\n",
+            ),
+            (
+                json!({"path":"app","mode":"append","content":"eight\n"}),
+                "seven\neight\n",
+            ),
+        ] {
+            let result = call(&mut l, "write_file", args);
+            assert_eq!(result["ok"], true, "{mode}: {result}");
+            assert_eq!(fs::read_to_string(f.root.join("app")).unwrap(), now);
+        }
+        // A change by anyone else still stops the next write.
+        fs::write(f.root.join("app"), "theirs\n").unwrap();
+        let result = call(
+            &mut l,
+            "write_file",
+            json!({"path":"app","mode":"write","content":"nine\n"}),
+        );
+        assert_eq!(result["reason"], "stale", "{mode}: {result}");
+        assert_eq!(fs::read_to_string(f.root.join("app")).unwrap(), "theirs\n");
+    }
+}
+
+#[test]
+fn rereading_part_of_a_changed_file_is_enough_to_edit_it() {
+    let f = Fixture::new();
+    let mut l = f.local("yolofr", false);
+    fs::write(f.root.join("app"), "one\ntwo\nthree\n").unwrap();
+    call(&mut l, "read_file", json!({"path":"app"}));
+    fs::write(f.root.join("app"), "one\n2\nthree\n").unwrap();
+    let change = json!({"path":"app","mode":"edit","find":"2","content":"two"});
+    assert_eq!(
+        call(&mut l, "write_file", change.clone())["reason"],
+        "stale"
+    );
+    call(
+        &mut l,
+        "read_file",
+        json!({"path":"app","from_line":2,"lines":1}),
+    );
+    let result = call(&mut l, "write_file", change);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(
+        fs::read_to_string(f.root.join("app")).unwrap(),
+        "one\ntwo\nthree\n"
+    );
+    // A search that finds the new text counts as well.
+    fs::write(f.root.join("app"), "one\n2\nthree\n").unwrap();
+    let change = json!({"path":"app","mode":"edit","find":"2","content":"two"});
+    assert_eq!(
+        call(&mut l, "write_file", change.clone())["reason"],
+        "stale"
+    );
+    call(&mut l, "search_files", json!({"path":"app","query":"2"}));
+    let result = call(&mut l, "write_file", change);
+    assert_eq!(result["ok"], true, "{result}");
+}
+
+#[test]
+fn a_file_that_was_read_can_be_replaced_in_one_call() {
+    let f = Fixture::new();
+    let mut l = f.local("yolofr", false);
+    let new = json!({"path":"app","mode":"create","content":"new\n"});
+    fs::write(f.root.join("app"), "one\ntwo\nthree\n").unwrap();
+    // Unread, `create` may be a mistake about what is there.
+    let result = call(&mut l, "write_file", new.clone());
+    assert!(
+        result["text"].as_str().unwrap().contains("mode=write"),
+        "{result}"
+    );
+    call(&mut l, "read_file", json!({"path":"app","lines":1}));
+    let result = call(&mut l, "write_file", new);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(fs::read_to_string(f.root.join("app")).unwrap(), "new\n");
+
+    // Where the user reviews each change, a file read in part is not called changed.
+    let mut l = f.local("ask", false);
+    fs::write(f.root.join("app"), "one\ntwo\nthree\n").unwrap();
+    call(&mut l, "read_file", json!({"path":"app","lines":1}));
+    let result = call(
+        &mut l,
+        "write_file",
+        json!({"path":"app","mode":"write","reason":"Rewrite","content":"new\n"}),
+    );
+    assert_eq!(result["reason"], "read_required", "{result}");
+    assert!(
+        result["text"].as_str().unwrap().contains("Only part"),
+        "{result}"
+    );
+}
+
+#[test]
 fn sections_of_a_file_never_share_a_line() {
     let f = Fixture::new();
     let mut l = f.local("yolofr", false);

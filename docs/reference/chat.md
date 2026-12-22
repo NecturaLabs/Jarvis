@@ -53,6 +53,8 @@ number for a cited read and keep the file body private.
 Enter steers the current turn by default. Pick **Enter while working** in
 `/config` to queue the message instead. For text messages, Ctrl+S steers and Ctrl+Q queues regardless of the Enter setting.
 Once the answer starts appearing, new steers go to the front of the queue.
+A waiting message shows dimmed above the message box, below the task list, with
+when Jarvis will read it. Press Ctrl+P to edit, remove or send it now.
 Press Up in an empty prompt to edit a pending message.
 
 Ctrl+Enter prioritizes one message. The others remain separate.
@@ -251,8 +253,8 @@ session has no project guides, local files, commands or previews, even with `--y
 
 Use the optional `path` in `search_files` to limit results to a file or folder.
 
-A write creates a file by default. Jarvis asks for one section per response,
-up to 3,000 characters, and explains how to append the next section. For a
+A write creates a file by default. Jarvis sends a file of up to about 12,000
+characters in one call and appends the rest of a longer one. For a
 larger complete call, the CLI splits the text at line or UTF-8 boundaries and
 applies the whole change atomically after review. An incomplete call leaves
 previous chunks intact. The CLI accepts `append: true` as an alternative
@@ -377,8 +379,6 @@ a saved sign-in, the client checks that it can write to the file and its directo
 text. It never runs a tool or reads files. The local writer supplies the original and committed text.
 The turn runner in `tui/live.py` decides when to print each result. By default, writes
 show line counts. Empty lists and searches show a count of zero.
-Successful commands, guides, site launches and previews keep their output in `/steps`.
-Unverified previews also keep detailed measurements there.
 Related local reads, searches, directory listings and commands share a summary
 with their counts, time spent thinking and any failures. A progress message
 starts a new group. Writes stay separate. Consecutive web searches and page reads share one summary. It counts
@@ -386,20 +386,10 @@ only searches that ran. Expand it to see the links and any failed reads.
 Click a summary to expand it. Click the first line of the details to collapse it.
 Ctrl+O toggles all details,
 including during a reply. Only links in user messages and replies open on click.
-`/steps` shows up to 64 of the last turn’s
-tool results. Choose one for numbered detail, limited to 8,192 characters with
-recognizable tokens masked. This view stays in memory and resets with the next turn.
-
-Use `/sources` to choose a read snapshot or `/sources S1` to open a reference
-like `[S1]`. The CLI asks for a separate lookup for each distinct fact. It
-assigns a label to each successful local file or web page read with text.
-File labels include the path, starting line and a revision prefix. Web labels
-omit the query and fragment. Search snippets and failed reads get no label.
-An excerpt shows what the model received at read time, with recognizable
-tokens masked and up to 8,192 characters shown. A reference identifies a
-source. Check the excerpt to see whether it supports the claim. Unknown
-labels are flagged. The list holds up to 64 snapshots and clears on the next
-turn or session change. Opening one never reads the file or fetches the page again.
+When an answer relies on a file or page Jarvis read, it names the page as a link
+or the file by its path. Jarvis labels each read for the model, checks that a
+cited label exists and replaces it with the link or path before you see the
+answer. A link shows where Jarvis looked. Open it to check that it supports the claim.
 
 After a turn with local text edits, **File changes** groups attempts by path.
 It compares the first and last confirmed versions, flags a gap between edits

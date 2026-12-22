@@ -13,6 +13,46 @@ mod plain;
 mod platform;
 mod status;
 
+/// A count with a comma between thousands. `figures` adapts it to the user's setting.
+pub fn grouped(count: u64) -> String {
+    let digits = count.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Swap the comma and dot inside numbers when the user reads them the other way round. Give it
+/// only text the CLI wrote, never a path or a reply.
+pub fn figures(text: &str, format: &str) -> String {
+    if format != "dot" {
+        return text.into();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |i: Option<usize>| {
+        i.and_then(|i| chars.get(i))
+            .is_some_and(char::is_ascii_digit)
+    };
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| match c {
+            ',' | '.' if digit(i.checked_sub(1)) && digit(Some(i + 1)) => {
+                if c == ',' {
+                    '.'
+                } else {
+                    ','
+                }
+            }
+            _ => c,
+        })
+        .collect()
+}
+
 /// Format a completion once for the live view and subsequent replays.
 pub fn reply_timing(event: &serde_json::Value, elapsed: std::time::Duration) -> String {
     reply_timing_with_estimate(event, elapsed, None)
@@ -575,7 +615,7 @@ fn draw(
             match span.ink {
                 Ink::Pink => "3",
                 Ink::Bold => "1",
-                Ink::Code => "7",
+                Ink::Code | Ink::Name => "7",
                 Ink::Link => "4",
                 Ink::Active => "1;4",
                 _ => "",
@@ -601,6 +641,8 @@ fn draw(
                 Ink::Danger => "1;31",
                 Ink::Error => "31",
                 Ink::Code => "33",
+                // A calm colour of its own: yellow is for warnings.
+                Ink::Name => "94",
                 Ink::Link => "4;36",
                 Ink::Selected if palette == Palette::Ansi => "7",
                 Ink::Selected if palette == Palette::TrueColor => "38;2;238;234;255;48;2;56;51;84",

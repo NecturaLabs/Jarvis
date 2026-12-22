@@ -547,6 +547,22 @@ fn a_summary_allows_each_look_up_once_more_and_never_an_action() {
 }
 
 #[test]
+fn a_rebuilt_page_can_be_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, state) = (dir.path().join("work"), dir.path().join("state"));
+    std::fs::create_dir(&root).unwrap();
+    jarvis_local::trust(&root, &state).unwrap();
+    let local = jarvis_local::Local::new(root, state, "012345abcdef", "yolofr", false).unwrap();
+    let mut turn = Turn::default();
+    let page = json!({"path":"dist"});
+    assert!(turn.new_call("preview_open", &page));
+    assert!(!turn.new_call("preview_open", &page));
+    let build = json!({"command":"bun run build"});
+    turn.file_revision(&local, "run_command", &build, &json!({"started":true}));
+    assert!(turn.new_call("preview_open", &page));
+}
+
+#[test]
 fn a_task_list_left_behind_is_shown_to_the_model_again() {
     let conv = Conversation::new(std::path::Path::new("."), "low");
     let mut turn = Turn {
@@ -556,18 +572,17 @@ fn a_task_list_left_behind_is_shown_to_the_model_again() {
         ]),
         ..Default::default()
     };
-    assert_eq!(turn.stale_list("write_file", true, &conv), None);
+    // Reading comes first and is no progress yet. After a change, a round of it is one step.
     assert_eq!(turn.stale_list("read_file", true, &conv), None);
-    assert_eq!(turn.stale_list("write_file", true, &conv), None);
-    // It waits for the last call of a group.
-    assert_eq!(turn.stale_list("run_command", false, &conv), None);
-    let note = turn.stale_list("write_file", true, &conv).unwrap();
+    assert_eq!(turn.stale_list("run_command", true, &conv), None);
+    assert_eq!(turn.stale_list("read_file", false, &conv), None);
+    let note = turn.stale_list("read_file", true, &conv).unwrap();
     assert!(note.contains("- [>] Set up\n- [ ] Test it"), "{note}");
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
     assert_eq!(turn.stale_list("todo_write", true, &conv), None);
-    for _ in 0..2 {
-        assert_eq!(turn.stale_list("write_file", true, &conv), None);
-    }
+    // It waits for the last call of a group.
+    assert_eq!(turn.stale_list("write_file", false, &conv), None);
+    assert_eq!(turn.stale_list("write_file", false, &conv), None);
     turn.plan_entries = Some(vec![json!({"content":"Set up","status":"completed"})]);
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
 }

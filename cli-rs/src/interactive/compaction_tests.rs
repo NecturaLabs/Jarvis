@@ -198,7 +198,7 @@ fn a_long_conversation_makes_room_for_the_request_instead_of_failing_it() -> Res
         // One long exchange is summarized as well as several.
         assert!(!chat.rt.conv.data["summary"].as_str().unwrap().is_empty());
         let said = notices(&chat).join("\n");
-        assert!(said.contains("Summarized earlier conversation"), "{said}");
+        assert!(said.contains("Conversation compacted"), "{said}");
     }
     Ok(())
 }
@@ -413,8 +413,28 @@ fn automatic_summaries_show_a_phase_and_say_when_they_are_done() -> Result<()> {
     let text = json!(events).to_string();
     assert!(phases >= 2, "{phases}");
     assert!(
-        text.contains("Summarized earlier conversation")
-            && text.contains("Summarized earlier work")
+        text.matches("Conversation compacted").count() >= 2,
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn work_is_summarized_only_once_the_window_is_as_full_as_the_setting_says() -> Result<()> {
+    let (addr, _) = serve((0..14).map(read).collect(), NOTES, false);
+    let mut chat = long_chat(&addr, 0, 0)?;
+    chat.rt.effort = "high".into();
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    run(&mut chat, "Count the words in every file")?;
+    let events: Vec<Value> = chat.events.try_iter().collect();
+    let full: Vec<_> = events
+        .windows(2)
+        .filter(|pair| pair[1]["phase"] == "compacting")
+        .map(|pair| pair[0]["context_pct"].as_u64().unwrap())
+        .collect();
+    assert!(
+        !full.is_empty() && full.iter().all(|&pct| pct >= 80),
+        "{full:?}"
     );
     Ok(())
 }
@@ -516,6 +536,79 @@ fn a_typed_compact_tries_again_after_a_failure() -> Result<()> {
     BUSY.store(false, Ordering::Release);
     chat.command("/compact")?;
     assert!(field(&chat.rt.conv.data, "summary").contains("half painted"));
+    Ok(())
+}
+
+#[test]
+fn an_outdated_task_list_is_named_in_a_message_of_its_own() -> Result<()> {
+    let write = |n: usize| {
+        let args = json!({"path":format!("part{n}"),"mode":"create","content":"text"});
+        call(n, "write_file", args)
+    };
+    let plan = json!({"todos":[
+        {"content":"Write the parts","status":"in_progress"},
+        {"content":"Check them","status":"pending"},
+    ]});
+    let done = json!({"todos":[
+        {"content":"Write the parts","status":"completed"},
+        {"content":"Check them","status":"completed"},
+    ]});
+    let steps = vec![
+        call(1, "todo_write", plan),
+        write(2),
+        write(3),
+        call(4, "todo_write", done),
+        json!({"role":"assistant","content":"Both parts are there."}),
+    ];
+    let (server, seen) = serve(steps, NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    chat.rt.conv.meta["title"] = json!("Fixture");
+    let mode = json!({"type":"mode","mode":"yolofr"});
+    handle(&mut chat.rt, &mut chat.ui, mode)?;
+    run(&mut chat, "Write both parts and check them")?;
+    let requests = seen.lock().unwrap();
+    let nudged: Vec<_> = requests
+        .iter()
+        .filter_map(|r| r["messages"].as_array()?.last())
+        .filter(|m| m["role"] == "user" && field(m, "content").contains("[>] Write the parts"))
+        .collect();
+    assert_eq!(nudged.len(), 1, "{nudged:?}");
+    // Tool results are data to the model, so nothing is asked of it there.
+    assert!(requests.iter().all(|r| {
+        let messages = r["messages"].as_array().unwrap();
+        messages
+            .iter()
+            .all(|m| m["role"] != "tool" || !field(m, "content").contains("task list"))
+    }));
+    Ok(())
+}
+
+#[test]
+fn a_save_that_was_only_claimed_is_made_before_the_answer() -> Result<()> {
+    let steps = vec![
+        json!({"role":"assistant","content":"I've saved the word heron for every chat."}),
+        call(
+            1,
+            "remember",
+            json!({"note":"Remember the word heron","scope":"everywhere"}),
+        ),
+        json!({"role":"assistant","content":"Saved: heron."}),
+    ];
+    let (server, seen) = serve(steps, NOTES, false);
+    let mut chat = Chat::with_server(&server)?;
+    let reply = run(&mut chat, "Remember the word heron in every chat.")?;
+    let sent = seen.lock().unwrap()[1]["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let correction = sent.last().unwrap()["content"].as_str().unwrap();
+    assert!(correction.contains("call the tool now"), "{correction}");
+    assert_eq!(reply, "Saved: heron.");
+    assert!(
+        chat.rt
+            .system_prompt_for_test()
+            .contains("- Remember the word heron")
+    );
     Ok(())
 }
 

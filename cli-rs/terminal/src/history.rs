@@ -155,7 +155,7 @@ impl Block {
         }
     }
     /// A tool call as Claude Code shows it: the call, then its result on a branch below.
-    fn tool(&self, width: usize) -> Vec<Row> {
+    fn tool(&self, width: usize, numbers: &str) -> Vec<Row> {
         let mut head = Row::new(&self.text, Ink::Bold);
         let hidden = self.lines.len().saturating_sub(self.fold);
         // One more line takes no more room than saying that it is hidden.
@@ -230,7 +230,10 @@ impl Block {
             body.push((row, !self.expanded));
         }
         if hidden > 0 {
-            let text = format!("… +{hidden} lines{UNFOLD}");
+            let text = format!(
+                "… +{} lines{UNFOLD}",
+                crate::figures(&crate::grouped(hidden as u64), numbers)
+            );
             body.push((Row::new(&text, Ink::Muted), true));
         }
         if self.expanded && self.lines.is_empty() && self.detail != self.summary {
@@ -261,12 +264,12 @@ impl Block {
             format!("{}({})", self.text, self.input)
         }
     }
-    fn layout(&mut self, width: usize, mode: &str) {
+    fn layout(&mut self, width: usize, mode: &str, numbers: &str) {
         if !self.rows.is_empty() {
             return;
         }
         if self.role == Role::Tool {
-            self.rows = self.tool(width);
+            self.rows = self.tool(width, numbers);
             return;
         }
         let (body, marker, ink) = match self.role {
@@ -333,7 +336,10 @@ impl Block {
             let mut gap = Row::default();
             gap.start = end + 1;
             self.rows.push(gap);
-            let timing = Row::new(&retime(&self.timing, mode), Ink::Muted);
+            let timing = Row::new(
+                &crate::figures(&retime(&self.timing, mode), numbers),
+                Ink::Muted,
+            );
             for mut row in timing.wrap(width, "✻ ", Ink::Muted) {
                 row.start += end + 2;
                 self.rows.push(row);
@@ -353,6 +359,9 @@ pub(crate) struct History {
     stream: Option<usize>,
     width: usize,
     time_format: String,
+    /// How the user writes numbers, and how the rows were last laid out.
+    pub numbers: String,
+    laid_numbers: String,
     anchor: Option<(usize, usize)>,
     scroll: isize,
     all_open: bool,
@@ -380,7 +389,10 @@ impl History {
         })
     }
     pub fn load(&mut self, messages: &Value) {
-        *self = Self::default();
+        *self = Self {
+            numbers: std::mem::take(&mut self.numbers),
+            ..Self::default()
+        };
         for entry in messages.as_array().into_iter().flatten() {
             let content = field(entry, "content");
             let mut block = match field(entry, "role") {
@@ -603,18 +615,24 @@ impl History {
     pub fn reading(&self) -> bool {
         self.anchor.is_some()
     }
+    /// Reading back, or about to once the next page is laid out.
+    pub fn away(&self) -> bool {
+        self.reading() || self.scroll < 0
+    }
     pub fn scroll(&mut self, rows: isize) {
         self.scroll = self.scroll.saturating_add(rows);
     }
 
     fn layout(&mut self, width: usize, mode: &str) {
         let resize = self.width != width;
+        let renumber = self.numbers != self.laid_numbers;
         for b in &mut self.blocks {
-            if resize || (!b.timing.is_empty() && mode != self.time_format) {
+            if resize || renumber || (!b.timing.is_empty() && mode != self.time_format) {
                 b.rows.clear();
             }
-            b.layout(width, mode);
+            b.layout(width, mode, &self.numbers);
         }
+        self.laid_numbers.clone_from(&self.numbers);
         self.width = width;
         self.time_format = mode.into();
     }
@@ -626,7 +644,12 @@ impl History {
         };
         match (self.blocks[index].role, next.role) {
             (Role::Help, Role::Help) | (_, Role::Aside) => false,
-            (Role::Command, role) => matches!(role, Role::Question | Role::Command | Role::Reply),
+            (Role::Command, role) => {
+                matches!(
+                    role,
+                    Role::Question | Role::Command | Role::Reply | Role::Tool
+                )
+            }
             _ => true,
         }
     }
@@ -683,6 +706,14 @@ impl History {
         {
             page.rows.push(question.rows[0].clone());
             page.toggles.push(None);
+            let clear = self.blocks[first]
+                .rows
+                .get(top - starts[first])
+                .is_none_or(|row| row.width == 0);
+            if roomy && !clear {
+                page.rows.push(Row::default());
+                page.toggles.push(None);
+            }
         }
         for (i, b) in self.blocks.iter().enumerate().skip(first) {
             let blank = Row::default();
@@ -708,7 +739,7 @@ impl History {
         for block in &mut self.blocks {
             if matches!(block.role, Role::Command | Role::Question) {
                 block.rows.clear();
-                block.layout(usize::MAX / 2, mode);
+                block.layout(usize::MAX / 2, mode, &self.numbers);
             }
         }
         self.width = 0;

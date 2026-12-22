@@ -361,7 +361,7 @@ pub fn list(p: &Profile, folder: &Path) -> Result<Vec<Value>> {
     });
     Ok(entries)
 }
-pub fn resume_labels(rows: &[Value], clock: &str) -> Vec<String> {
+pub fn resume_labels(rows: &[Value], clock: &str, numbers: &str) -> Vec<String> {
     let format = if clock == "24h" {
         "%Y-%m-%d %H:%M"
     } else {
@@ -397,7 +397,12 @@ pub fn resume_labels(rows: &[Value], clock: &str) -> Vec<String> {
                 .unwrap_or_else(|| "Time unavailable".into());
             let size = row["context_tokens"]
                 .as_u64()
-                .map(|n| format!("Conversation ~{n} tokens"))
+                .map(|n| {
+                    format!(
+                        "Conversation ~{} tokens",
+                        jarvis_terminal::figures(&jarvis_terminal::grouped(n), numbers)
+                    )
+                })
                 .unwrap_or_else(|| "Conversation size unknown".into());
             if title.is_empty() {
                 format!("{activity} · #{short} · {size}")

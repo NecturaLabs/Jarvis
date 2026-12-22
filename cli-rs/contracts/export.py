@@ -16,7 +16,8 @@ REMEMBER: dict[str, object] = {
             "name": "remember",
             "description": (
                 "Keep one short note for later chats, or forget one. Only for what the user said "
-                "should last. Current notes are in the instructions."
+                "should last. Nothing is saved without this call. Current notes are in the "
+                "instructions."
             ),
             "parameters": {
                 "type": "object",
@@ -97,6 +98,17 @@ def capture(root: Path) -> str:
                 )
                 fields["offset"]["description"] = (
                     "Start at zero. Continue at the returned offset with the same id and target."
+                )
+            elif name == "write_file":
+                schema["function"]["description"] = (
+                    "Create, change or replace one text file. Send a new file whole, with "
+                    "mode=create, when it has fewer than about 12000 characters. Continue a longer "
+                    "one with mode=append on the same path and only the next section in content. "
+                    "Read a file you did not write before you change it. For mode=edit set find to "
+                    "a unique exact fragment smaller than the file and content to its "
+                    "replacement. "
+                    "mode=write replaces the whole file and needs a reason when the user reviews "
+                    "changes. Use literal angle brackets in code. Restore with empty content."
                 )
             elif name == "web_search":
                 schema["function"]["description"] = (
