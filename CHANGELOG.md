@@ -1263,7 +1263,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or
+  keep it busy for minutes (a long run of `[`). Whoever had the link could cause it.
 - A request in Jarvis Web no longer hangs when the model writes half of an emoji. A � stands in its place.
+- When a request in Jarvis Web fails after it began to run a command or a tool, the chat keeps it. The next request
+  knows what may already have been done, and the audit log says that the outcome is unknown.
+- The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
+- A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
+  damaged file.
 - `jarvisctl update --apply` removes an old Strata engine again when another kind of engine has a folder of the same
   name. An engine made for one kind of model is kept while the model's run config names a file in it.
 - Jarvis sees a fullscreen game on a workspace you gave a name of its own. Since Hyprland 0.57 it was missed there, so a

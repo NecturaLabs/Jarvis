@@ -38,6 +38,7 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis.steplog import ENGINE
 from jarvis_host.activity import progress_parts
+from jarvis_host.enginelink import decision
 from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_receipts import Receipts
@@ -82,12 +83,11 @@ READS: Final = {
 # The lines of the tools' sandbox that the page or this server acts on. It may write no others.
 RELAYED: Final = frozenset({"shown_image", "caption", "watch"})
 CHECKS_AT_ONCE: Final = 4  # the engine asks one at a time
-MAX_AUDIT_FIELDS: Final = 24
-MAX_AUDIT_TEXT: Final = 2000
 ORIGINS: Final = frozenset(origin.value for origin in Origin)
 _PRIVATE: Final = frozenset(origin.value for origin in PRIVATE_ORIGINS)
 UNCHECKED: Final = "Not run: what this request may change could not be checked."
 _LAST_WORDS: Final = frozenset({"event", "audit", "steered", "alive", "cancel"})
+_BROKE: Final = frozenset({"invalid_start", "ended"})  # no reply: `_failed` raises for these
 # What the audit log keeps of an argument only as a digest, as the Python worker's tools say.
 HASHED: Final = frozenset({"command", "content", "find"})
 LONGEST_ARGUMENT: Final = 1000
@@ -223,6 +223,7 @@ class EngineLines:
         default_factory=dict[str, tuple[str, dict[str, Any]]]
     )
     _unstarted: list[str] = field(default_factory=list[str])
+    _running: dict[str, str] = field(default_factory=dict[str, str])  # begun, no end told yet
     _answers: int = 0
     _checkpoint: dict[str, object] | None = None
     _origins: set[str] = field(default_factory=set[str])
@@ -549,6 +550,7 @@ class EngineLines:
             told.update({k: v for k, v in short.items() if k not in HASHED})
             made_up = {} if name in HERE else {"by": ENGINE}  # a tool nobody has: not for the log
             self.kept.audit.record("tool_call", op=op, args=told, **made_up)
+        self._running[key] = op
         self.steps.call(CallShown(op, args, key))
         self._show(self.steps.event({"event": "tool_call", "op": op, "action": key, "args": args}))
 
@@ -561,6 +563,7 @@ class EngineLines:
             return
         if key in self._unstarted:
             self._started(key)
+        self._running.pop(key, None)
         op, ok = STEP_NAMES.get(name, name), outcome == "ok"
         text = str(event.get("text", ""))
         # The text may be cut, so nothing longer than this is known to hold no outside text.
@@ -583,6 +586,12 @@ class EngineLines:
         shown = Origin.TOOL_STATUS.value if came == "own" else came
         self.kept.transcript.tool_result(self.kept.session, key, name, text, ok=ok, origin=shown)
 
+    def lost(self) -> None:
+        """Record of each call that began and never told its end that nobody knows what it did."""
+        for key, op in self._running.items():
+            self.kept.audit.record("tool_outcome", op=op, action=key[:80], outcome="uncertain")
+        self._running.clear()
+
     def _steered(self, message: dict[str, Any]) -> None:
         ids = message.get("ids")
         fresh = self._sent[self._taken :][: len(ids) if isinstance(ids, list) else 0]
@@ -602,15 +611,9 @@ class EngineLines:
     # What is kept
 
     def _audit(self, message: dict[str, Any]) -> None:
-        """Keep an event of the engine's own, marked as its word and not this server's."""
-        event = obj(message.get("event"))
-        name = str(event.pop("event", ""))[:40] or "engine"
-        told = {
-            key[:40]: value[:MAX_AUDIT_TEXT] if isinstance(value, str) else value
-            for key, value in list(event.items())[:MAX_AUDIT_FIELDS]
-            if isinstance(value, str | int | float) and key not in {"ts", "event", "by", "self"}
-        }
-        self.kept.audit.record(name, by=ENGINE, **told)
+        """Keep a decision of the engine's own, marked as its word; no other event is one."""
+        if (made := decision(obj(message.get("event")))) is not None:
+            self.kept.audit.record(made[0], by=ENGINE, **made[1])
 
     def begin(self, resume: Mapping[str, object] | None) -> None:
         """Note, before the engine starts, that it is the one that answers this request."""
@@ -686,10 +689,13 @@ class EngineLines:
         self.seen = obj(message.get("proof"))
         self.receipts.wrote |= bool(self.seen.get("changed"))  # before a restart too
         memory = self._remembered(message.get("turn"))
-        if self.outcome == "stopped" or code == "revoked":
+        stopped = self.outcome == "stopped" or code == "revoked"
+        if stopped or code in _BROKE:
             if self.events.web_turn is not None and memory is not None:
-                self.events.web_turn.memory = _stopped(memory, objs(message.get("receipts")))
-            raise ModelCancelledError
+                how, open_ended = "stopped" if stopped else "failed", objs(message.get("receipts"))
+                self.events.web_turn.memory = _cut_short(memory, open_ended, how)
+            if stopped:
+                raise ModelCancelledError
         if self.outcome == "completed":
             reply = str(message.get("reply", ""))
         else:
@@ -786,12 +792,12 @@ def read_by_engine(name: str, heard: Heard, args: Mapping[str, object]) -> Heard
     return heard._replace(listing=True, entries=tuple(entries), prose="\n".join(prose))
 
 
-def _stopped(turn: dict[str, Any], receipts: list[dict[str, Any]]) -> dict[str, Any]:
-    """Return the turn of a stopped request, with the calls that may have done something."""
+def _cut_short(turn: dict[str, Any], receipts: list[dict[str, Any]], how: str) -> dict[str, Any]:
+    """Return the turn of a request cut short, with the calls that may have done something."""
     open_ended = [f"{r.get('op')} (unconfirmed)" for r in receipts if r.get("certain") is False]
     done = [part for part in (str(turn.get("actions") or ""),) if part]
     named = [*done, *(one for one in open_ended if one not in ", ".join(done))]
-    return {**turn, "actions": ", ".join(named), "unfinished": "stopped"}
+    return {**turn, "actions": ", ".join(named), "unfinished": how}
 
 
 def _failed(code: str, error: str) -> str:

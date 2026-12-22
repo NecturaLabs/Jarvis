@@ -292,7 +292,7 @@ fn verify_vad(p: &Profile, g: &Gateway, cancel: &AtomicBool) -> Result<()> {
     use jarvis_contracts::LIMITS;
     use sha2::{Digest, Sha256};
     const HASH: &str = LIMITS.at("speech_detector").at("sha256").words();
-    let verified = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == HASH;
+    let verified = |bytes: &[u8]| jarvis_contracts::words::hex(&Sha256::digest(bytes)) == HASH;
     let path = p.vad_path();
     if path
         .symlink_metadata()
