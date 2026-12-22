@@ -30,7 +30,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
         "assets": {}, "connections": 8, "largest_body": 1, "tls": null, "log_level": "INFO",
         "accounts": {
             "profiles": folder, "access": file("a"), "consent": file("c"), "devices": file("d"),
-            "usage": file("u"), "maintenance": file("m"), "terms": "",
+            "usage": file("u"), "maintenance": file("m"), "artifacts": file("s"), "terms": "",
             "shown": {"private": [], "receipt_label": "", "receipt": ""},
             "limits": {
                 "t1": tier, "t2": tier, "t3": tier, "upload_bytes_per_hour": 1,

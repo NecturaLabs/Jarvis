@@ -12,6 +12,7 @@ from jarvis import contract
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Iterable
     from contextlib import AbstractContextManager
 
 # A sign-in ends when it is unused for so long.
@@ -107,6 +108,17 @@ class BrowserSessions:
                 (SESSION_IDLE, profile, int(time.time())),
             ).fetchall()
         return [Browser(str(row[0]), str(row[1]), str(row[2]), int(row[3])) for row in rows]
+
+    def signs_in_as(self, principal: str, addresses: Iterable[str]) -> bool:
+        """Say whether a Google account signs in with one of `addresses`, kept only as hashes."""
+        with self._open() as db:
+            row = db.execute(
+                "SELECT email FROM email_account WHERE principal = ? AND provider = 'google'",
+                (principal,),
+            ).fetchone()
+        return row is not None and row[0] in {
+            hashlib.sha256(address.encode()).hexdigest() for address in addresses
+        }
 
     def close(self, token: str) -> None:
         """Expire the browser's current session."""

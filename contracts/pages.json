@@ -1,0 +1,80 @@
+{
+  "artifact": {
+    "page": [
+      "<!doctype html>",
+      "<html lang=\"en\">",
+      "<head>",
+      "  <meta charset=\"utf-8\">",
+      "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+      "  <meta name=\"color-scheme\" content=\"light dark\">",
+      "  <meta name=\"referrer\" content=\"same-origin\">",
+      "  <title>{title} · Jarvis Artifact</title>",
+      "  <link rel=\"icon\" href=\"/mark.svg\" type=\"image/svg+xml\">",
+      "  <script src=\"/theme.js\"></script>",
+      "  <link rel=\"stylesheet\" href=\"/chat.css\">",
+      "</head>",
+      "<body>",
+      "  <div class=\"doc-shell\">",
+      "    <header class=\"doc-bar\">",
+      "      <span class=\"brand\"><span class=\"wordmark\" translate=\"no\">Jarvis</span>Artifact</span>",
+      "      {right}",
+      "    </header>",
+      "    <main class=\"document\" tabindex=\"-1\">",
+      "{body}",
+      "    </main>",
+      "  </div>",
+      "</body>",
+      "</html>",
+      ""
+    ],
+    "untitled": [
+      "Artifact"
+    ],
+    "artifact": [
+      "<h1>{title}</h1>",
+      "<p class=\"version-note\">{path} · {kind} · Read-only view</p>",
+      "{content}"
+    ],
+    "markdown": [
+      "<article class=\"artifact-markdown\">{content}</article>"
+    ],
+    "html": [
+      "<iframe title=\"{title}\" class=\"artifact-frame\" sandbox=\"\" srcdoc=\"{content}\"></iframe>"
+    ],
+    "code": [
+      "<pre class=\"artifact-code\"><code>{content}</code></pre>"
+    ],
+    "visitor": [
+      "<form method=\"post\" action=\"/artifact-auth/logout?artifact={id}\"><span class=\"version-note\">{who} · View only</span> <button type=\"submit\" class=\"plain\">Sign out</button></form>"
+    ],
+    "gate_title": [
+      "Sign in to view artifact"
+    ],
+    "gate": [
+      "<h1>Sign in to view artifact</h1>",
+      "{notice}",
+      "{unavailable}{actions}"
+    ],
+    "signed_out": [
+      "<p>This shared artifact is restricted to specific people. Sign in below to view it. This sign-in is view-only and separate from Jarvis chat access.</p>"
+    ],
+    "signed_in": [
+      "<p class=\"artifact-gate-notice\">Signed in as <strong>{who}</strong>, which is not on this artifact's share list.</p>"
+    ],
+    "unavailable": [
+      "<p>No sign-in provider is configured.</p>"
+    ],
+    "actions": [
+      "<div class=\"artifact-gate-actions\">{actions}</div>"
+    ],
+    "google": [
+      "<a class=\"primary\" href=\"/artifact-auth/google/start?artifact={id}\">Sign in with Google</a>"
+    ],
+    "discord": [
+      "<a class=\"primary\" href=\"/artifact-auth/discord/start?artifact={id}\">Sign in with Discord</a>"
+    ],
+    "switch": [
+      "<form method=\"post\" action=\"/artifact-auth/logout?artifact={id}\"><button type=\"submit\" class=\"artifact-gate-switch\">Sign out and try another account</button></form>"
+    ]
+  }
+}
