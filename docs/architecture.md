@@ -42,7 +42,6 @@ Paths are relative to either Python package.
   `forms.py`, `pdf.py` and `office.py`. `client/research.py` lists a gateway's web lookups.
 - `cli/webchat_cmd.py` manages the host. `webchat/gateway_spotify.py`, `gateway_research.py` and
   `gateway_voice.py` serve devices. `wake_listen.py` detects wake words (ADR 0062).
-  `front_speech.py` serves `jarvis-web`.
 
 ### Voice pipeline
 
