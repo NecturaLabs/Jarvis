@@ -6,10 +6,10 @@ from datetime import UTC, datetime
 from string import octdigits
 from typing import cast
 
-from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 
 FIELDS = "MESSAGE,PRIORITY,_SYSTEMD_USER_UNIT,USER_UNIT,COREDUMP_USER_UNIT"
-_SOURCES = {JARVIS_UNIT: "Jarvis", STRATA_UNIT: "Strata"}
+_SOURCES = {JARVIS_UNIT: "Jarvis", STRATA_UNIT: "Strata", SPEECH_UNIT: "Speech"}
 _PRIORITIES = ("CRIT", "CRIT", "CRIT", "ERROR", "WARN", "NOTE", "INFO", "DEBUG")
 _PYTHON_LEVELS = {"CRITICAL": "CRIT", "WARNING": "WARN"}
 _PYTHON_LOG = re.compile(r"^(DEBUG|INFO|WARNING|ERROR|CRITICAL) ([\w.]+): ")
@@ -18,7 +18,7 @@ _TERMINAL_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\
 _CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
 _MAX_OCTET = 255
 _TRACEBACK = "Traceback (most recent call last):"
-_SOURCE_COLOURS = {"Jarvis": "1;36", "Strata": "1;35"}
+_SOURCE_COLOURS = {"Jarvis": "1;36", "Strata": "1;35", "Speech": "1;34"}
 _LEVEL_COLOURS = {
     "CRIT": "1;31",
     "ERROR": "1;31",

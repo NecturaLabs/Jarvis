@@ -121,6 +121,13 @@ class Acknowledgements:
         made = self._current()
         return made is not None and made.complete
 
+    def retry(self) -> None:
+        """Make the lines after all where making them failed: what speaks them is there again."""
+        with self._lock:
+            failed, self._failed = self._failed, None
+        if failed is not None:
+            self.refresh()
+
     def _current(self) -> _Made | None:
         """Return the lines made for the voice and name in use, maybe only the plain wake lines.
 

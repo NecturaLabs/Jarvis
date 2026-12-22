@@ -616,7 +616,11 @@ def test_the_programs_protected_by_their_name_s_start(name: str) -> None:
 
 
 def test_the_jarvis_units_are_protected() -> None:
-    assert set(PROTECTED_UNITS) == {"jarvis.service", "jarvis-strata.service"}
+    assert set(PROTECTED_UNITS) == {
+        "jarvis.service",
+        "jarvis-speech.service",
+        "jarvis-strata.service",
+    }
 
 
 @pytest.mark.parametrize(

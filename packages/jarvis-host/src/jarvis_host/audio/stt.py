@@ -19,9 +19,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Self, cast
 
 from jarvis.jsonutil import obj, objs
-from jarvis_host.audio.base import RATE, AudioError, AudioProgramStoppedError
+from jarvis_host.audio.base import RATE
 from jarvis_host.audio.cardroom import NO_CARD
 from jarvis_host.audio.textlang import other_language
+from jarvis_host.audioerror import AudioError, AudioProgramStoppedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence

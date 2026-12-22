@@ -22,8 +22,9 @@ import numpy as np
 
 from jarvis.addresses import loopback
 from jarvis.jsonutil import obj
-from jarvis_host.audio.base import RATE, AudioError, AudioProgramStoppedError
+from jarvis_host.audio.base import RATE
 from jarvis_host.audio.stt import is_phantom, stop_asked, write_wav
+from jarvis_host.audioerror import AudioError, AudioProgramStoppedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

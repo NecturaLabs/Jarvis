@@ -26,6 +26,7 @@ known-first-party = ["jarvis", "jarvis_host"]
 "tests/gateway_client.py" = ["INP001"]
 "tests/strata_fixture.py" = ["INP001"]
 "tests/scripted_model.py" = ["INP001"]
+"tests/speech_paths.py" = ["INP001"]
 "tests/waiting.py" = ["INP001"]
 # The OAuth callback test makes a real request to the in-process loopback server with the standard
 # library's client (the tests keep httpx out of it); tests/conftest.py allows only loopback ports a test bound.

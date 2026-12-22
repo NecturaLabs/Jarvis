@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from jarvis_host.audio.base import FRAME, RATE, STOP_WAIT_S, AudioError
+from jarvis_host.audio.base import FRAME, RATE, STOP_WAIT_S
 from jarvis_host.audio.graph import pw_record_command
+from jarvis_host.audioerror import AudioError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

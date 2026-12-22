@@ -44,7 +44,7 @@ from jarvis_host.pc.crashrisk import marked_game, may_be_game
 from jarvis_host.pc.hyprland import HYPR_TIMEOUT_S
 from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, refuse_unless_owner
 from jarvis_host.pc.spawned import SPAWNS, CallerSpawns
-from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -124,6 +124,7 @@ PROTECTED_PREFIXES = {
 PROTECTED_UNITS = {
     JARVIS_UNIT: "Jarvis's voice service",
     STRATA_UNIT: "the model server Jarvis thinks with",
+    SPEECH_UNIT: "the speech models Jarvis talks with",
 }
 
 # Processes never stopped (as above) for what they are, whatever their name.

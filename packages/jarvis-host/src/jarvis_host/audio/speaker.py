@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
 
-from jarvis_host.audio.base import AudioError, AudioProgramStoppedError
+from jarvis_host.audioerror import AudioError, AudioProgramStoppedError
 from jarvis_host.espeak import letter_a
 from jarvis_host.pcm import joined, nothing, to_int16
 

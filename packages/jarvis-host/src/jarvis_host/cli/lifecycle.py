@@ -16,7 +16,7 @@ from jarvis.paths import strata_key_file
 from jarvis_host import loadbar, logview, modes, ramguard, services
 from jarvis_host.cli.common import load_config, strata_client
 from jarvis_host.cli.units import RUNNING, SYSTEMCTL_QUERY_S, reset_failed, systemctl, unit_state
-from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT, parse_systemd_time
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, parse_systemd_time
 
 if TYPE_CHECKING:
     import argparse
@@ -196,7 +196,7 @@ def _split_lifecycle(action: str, cfg: config.Config) -> int:
             )
             return 1
         reset_failed(unit)
-    code = systemctl(action, unit)
+    code = _restart_voice() if remote and action == "restart" else systemctl(action, unit)
     label = "jarvis" if remote else "Strata backend"
     print(f"{label}: {unit_state(unit)}")
     return code or int(action != "stop" and not remote and _not_started(cfg, action))
@@ -263,6 +263,14 @@ def _refresh_strata() -> None:
     systemctl("daemon-reload")
 
 
+def _restart_voice() -> int:
+    """Restart the voice service, and the speech process it uses when that runs."""
+    reset_failed(JARVIS_UNIT)
+    if (services.unit_dir() / SPEECH_UNIT).is_file():
+        systemctl("try-restart", SPEECH_UNIT)
+    return systemctl("restart", JARVIS_UNIT)
+
+
 def cmd_restart(_args: argparse.Namespace) -> int:
     """Restart the voice service; restart Strata too when its settings changed since it started.
 
@@ -274,14 +282,12 @@ def cmd_restart(_args: argparse.Namespace) -> int:
     be opened, which is said.
     """
     if paths.profile() == paths.SANDBOX:  # the sandbox's settings never reach the shared server
-        reset_failed(JARVIS_UNIT)
-        return systemctl("restart", JARVIS_UNIT)
+        return _restart_voice()
     try:
         cfg = config.load()
     except config.ConfigError as exc:
         print(f"jarvis: the model server's settings were left as they were: {exc}")
-        reset_failed(JARVIS_UNIT)
-        return systemctl("restart", JARVIS_UNIT)
+        return _restart_voice()
     if cfg.strata.mode != "local":
         return _split_lifecycle("restart", cfg)
     reset_failed(STRATA_UNIT, JARVIS_UNIT)
@@ -303,7 +309,7 @@ def cmd_restart(_args: argparse.Namespace) -> int:
         if not code and _not_started(cfg, "restart"):
             print("jarvis: the voice service was not restarted", file=sys.stderr)
             return 1
-    code = code or systemctl("restart", JARVIS_UNIT)
+    code = code or _restart_voice()
     print(f"jarvis: {unit_state(JARVIS_UNIT)}" + (", model server restarted" if changed else ""))
     if cut:
         print("jarvis: a request that was being answered was cut off by the model server's restart")
@@ -345,11 +351,14 @@ def cmd_logs(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    cfg = load_config()
     units = {
         "local": ["-u", JARVIS_UNIT, "-u", STRATA_UNIT],
         "remote": ["-u", JARVIS_UNIT],
         "backend": ["-u", STRATA_UNIT],
-    }[load_config().strata.mode]
+    }[cfg.strata.mode]
+    if cfg.audio.speech_process:
+        units += ["-u", SPEECH_UNIT]
     cmd = [
         "journalctl",
         "--user",

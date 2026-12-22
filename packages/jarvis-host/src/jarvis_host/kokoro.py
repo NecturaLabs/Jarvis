@@ -211,8 +211,12 @@ class Kokoro:
             "speed": np.array([speed], dtype=self._speed_type),
         }
 
-    def timed(self, text: str, *, speed: float = 1.0) -> list[Timed]:
+    def timed(
+        self, text: str, *, speed: float = 1.0, between: Callable[[], object] = nothing
+    ) -> list[Timed]:
         """Return each chunk of `text` spoken at `speed`, with its symbols and their lengths.
+
+        `between` is called before each chunk, as `pieces` does.
 
         Raises:
             ValueError: the model gives no duration per symbol (an older build).
@@ -220,6 +224,7 @@ class Kokoro:
         symbols = {index: symbol for symbol, index in self._vocab.items()}
         out: list[Timed] = []
         for ids in self.tokens(text):
+            between()
             outputs = self._session.run(None, self._feed(ids, speed))
             if len(outputs) < 2:  # ruff: ignore[magic-value-comparison] - audio, then durations
                 msg = "this Kokoro model gives no duration per phoneme"

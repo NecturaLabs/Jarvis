@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import numpy as np
 
-from jarvis_host.audio.base import FRAME, RATE, AudioError, quiet_session_options, to_16k
+from jarvis_host.audio.base import FRAME, RATE, quiet_session_options, to_16k
+from jarvis_host.audioerror import AudioError
 
 if TYPE_CHECKING:
     import re

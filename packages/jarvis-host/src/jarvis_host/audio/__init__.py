@@ -14,9 +14,6 @@ from jarvis_host.audio.base import RESAMPLE_BETA as RESAMPLE_BETA
 from jarvis_host.audio.base import RESAMPLE_BLOCK as RESAMPLE_BLOCK
 from jarvis_host.audio.base import RESAMPLE_ZERO_CROSSINGS as RESAMPLE_ZERO_CROSSINGS
 from jarvis_host.audio.base import STOP_WAIT_S as STOP_WAIT_S
-from jarvis_host.audio.base import AudioError as AudioError
-from jarvis_host.audio.base import AudioProgramStoppedError as AudioProgramStoppedError
-from jarvis_host.audio.base import ControlTimeoutError as ControlTimeoutError
 from jarvis_host.audio.base import quiet_session_options as quiet_session_options
 from jarvis_host.audio.base import resample_pcm as resample_pcm
 from jarvis_host.audio.base import to_16k as to_16k
@@ -150,3 +147,6 @@ from jarvis_host.audio.warm import in_memory as in_memory
 from jarvis_host.audio.warm import model_file as model_file
 from jarvis_host.audio.warm import pin_into_memory as pin_into_memory
 from jarvis_host.audio.warm import read_into_memory as read_into_memory
+from jarvis_host.audioerror import AudioError as AudioError
+from jarvis_host.audioerror import AudioProgramStoppedError as AudioProgramStoppedError
+from jarvis_host.audioerror import ControlTimeoutError as ControlTimeoutError

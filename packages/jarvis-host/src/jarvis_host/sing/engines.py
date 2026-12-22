@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from jarvis.config import Config
     from jarvis_host.sing.ops import Singer
     from jarvis_host.sing.psola import PsolaSinger
+    from jarvis_host.speechproc.base import Lane
 
 log = logging.getLogger(__name__)
 
@@ -33,8 +34,10 @@ def kokoro_voice(cfg: Config) -> str:
     )
 
 
-def speech_singer(cfg: Config) -> PsolaSinger:
+def speech_singer(cfg: Config, lane: Lane = "tool") -> PsolaSinger:
     """Return the singer that uses the Kokoro voice (`jarvis_host.sing.psola`).
+
+    The speech process speaks its words when it is used, for `lane`.
 
     Raises:
         OperationError: the Kokoro files are not installed.
@@ -47,6 +50,10 @@ def speech_singer(cfg: Config) -> PsolaSinger:
     if not model.is_file() or not voices.is_file():
         msg = f"I can't sing: the Kokoro voice is not installed ({model.parent})."
         raise OperationError(msg)
+    if cfg.audio.speech_process:
+        from jarvis_host.speechproc.remote import RemoteKokoro, shared  # ruff: ignore[import-outside-top-level] - as above
+
+        return PsolaSinger(RemoteKokoro(shared(cfg, lane), KOKORO_PREFIX + kokoro_voice(cfg)))
     try:
         voice = Kokoro(model, voices, kokoro_voice(cfg), phoneme_map=cfg.audio.kokoro_phoneme_map)
     except ValueError as exc:
@@ -64,7 +71,11 @@ def singer_for(cfg: Config, *, voice: Callable[[], str] | None = None) -> Callab
     def make() -> Singer:
         from jarvis_host.sing import soulx  # ruff: ignore[import-outside-top-level] - only when Jarvis first sings
 
-        speech = speech_singer(cfg if voice is None else with_voice(cfg, voice()))
+        speech = (
+            speech_singer(cfg)
+            if voice is None
+            else speech_singer(with_voice(cfg, voice()), "voice")
+        )
         found = soulx.files(cfg.data_dir)
         if cfg.sing.engine == "speech":
             return speech

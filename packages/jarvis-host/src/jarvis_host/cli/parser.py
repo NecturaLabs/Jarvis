@@ -103,6 +103,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("run", "run the voice loop in this terminal (jarvis.service runs it)"),
             ("speech-test", "record your own voice and score how well it is heard"),
             ("say", "speak text into a WAV file, with the time of each word"),
+            ("speech", "serve the speech models (jarvis-speech.service runs it)"),
         ),
     ),
 )

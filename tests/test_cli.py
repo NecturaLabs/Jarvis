@@ -2587,7 +2587,7 @@ def test_the_spoken_voice_change_saves_only_after_the_new_voice_loads(
             swap,
             raising=False,
         )
-        monkeypatch.setattr(cli_run, "_speech_synthesizer", load)
+        monkeypatch.setattr(cli_run, "speech_synthesizer", load)
         operation = control.operation()
         args = validate_args(operation, {"voice": "bf_emma"})
         with request_scope(foreign=False, words="Use a gentle British voice"):
@@ -2976,7 +2976,7 @@ def test_voice_and_speed_replace_the_running_synthesis_without_restarting(
         (voice_control,) = run.voice_controls
         assert voice_control is not None
         monkeypatch.setattr(speaker, "set_synthesizer", swap, raising=False)
-        monkeypatch.setattr(cli_run, "_speech_synthesizer", load)
+        monkeypatch.setattr(cli_run, "speech_synthesizer", load)
         assert main(["speed", "1.5"]) == 0
         assert main(["voice", "bf_emma"]) == 0
         assert voice_control.setting() == "kokoro:bf_emma"

@@ -16,6 +16,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Change what a reply means, or call anything outside the text it is given.
 
+### `speechproc/`
+
+**Owns.** The speech models at work ([ADR 0069](../adr/0069-one-speech-process.md)). `engine.py` (`SpeechEngine`) speaks, hears, dictates and listens for the web's wake words; `bank.py` keeps up to 16 voices loaded, each once, and loads one again when its file changes; `turns.py` decides whose speech is made next; `dictation.py` finds the words of a recording still being made. `server.py` (`SpeechProcess`) answers with these over the socket whose messages `wire.py` reads and writes. `client.py` asks it, keeps its connections and has the voices loaded again after a restart. `backend.py` gives the web server the engine or the client by `audio.speech_process`; `remote.py` gives the voice service, songs and `jarvisctl say` a synthesizer, a noise removal and a timed Kokoro voice.
+
+**Must not.** Log or keep words or sound, answer another user, or decide who may ask: the web server keeps the limits per person. `wire.py`, `client.py`, `base.py`, `turns.py` and `backend.py` import no NumPy, so the web server loads none.
+
 ### `voice/constants.py`
 
 **Owns.** The voice loop's `State`, its timings (`FRAME_S`, the least speech in a request, the pre-roll, the wake dedupe window, the resume, barge-in, early-transcript and PC-audio waits, the screen-check pauses and the working-line gaps), the lines it says on its own (the greetings, the model-waking line, the internal-error apology) and `time_asleep`, how long the PC has been suspended.

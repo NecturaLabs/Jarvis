@@ -30,18 +30,6 @@ def quiet_session_options(threads: int = 1) -> ort.SessionOptions:
     return options
 
 
-class AudioError(Exception):
-    """The microphone, transcriber or speaker failed."""
-
-
-class AudioProgramStoppedError(AudioError):
-    """An audio program was ended because its request was cancelled."""
-
-
-class ControlTimeoutError(AudioError):
-    """A sound or media command was sent and did not answer in time: it may have taken effect."""
-
-
 RESAMPLE_ZERO_CROSSINGS = 32  # sinc lobes each side of a sample: a transition band about 1 kHz wide
 RESAMPLE_BETA = 8.6  # Kaiser window shape: stopband about 80 dB down
 RESAMPLE_BLOCK = 8000  # output samples worked on at a time

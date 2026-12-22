@@ -39,6 +39,8 @@ if TYPE_CHECKING:
 
 STRATA_UNIT = "jarvis-strata.service"
 JARVIS_UNIT = "jarvis.service"
+SPEECH_UNIT = "jarvis-speech.service"  # with `audio.speech_process`
+WEBCHAT_UNIT = "jarvis-webchat.service"  # written by whoever serves the web chat, not by Jarvis
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _NEEDS_QUOTES = re.compile(r"""[\s"'\\;]""")
@@ -1035,6 +1037,50 @@ TimeoutStopSec=15
 [Install]
 WantedBy=graphical-session.target
 """
+
+
+SPEECH_MEMORY_GIB = 8  # the speech process's cap: the voices, and Voxtype for the web's requests
+
+
+def speech_unit() -> str:
+    """Return the `jarvis-speech.service` unit text (the speech process).
+
+    The voice service and the web chat's each bring it up and it ends with the last of them. They
+    go on without it: a crash restarts it for as long as it takes, soon at first. It plays nothing,
+    so it has no way to PipeWire.
+    """
+    exe = exec_program(str(Path(sys.executable).parent / "jarvisctl"), "jarvisctl executable")
+    users = f"{JARVIS_UNIT} {WEBCHAT_UNIT}"
+    return f"""[Unit]
+Description=Jarvis speech models
+Before={users}
+StopWhenUnneeded=yes
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+{xdg_environment()}{environment_line("PIPEWIRE_REMOTE", "/nonexistent")}
+{environment_line("PULSE_SERVER", "unix:/nonexistent")}
+ExecStart={exe} speech
+Restart=on-failure
+RestartPreventExitStatus={_SETUP_ERROR}
+RestartSec=1
+RestartSteps=5
+RestartMaxDelaySec=30
+MemoryMax={SPEECH_MEMORY_GIB}G
+CPUWeight={_CPU_WEIGHT}
+TimeoutStopSec=15
+{_HARDENING}{_HARDENING_VOICE}
+[Install]
+WantedBy={users}
+"""
+
+
+def write_speech_unit() -> Path:
+    """Write `jarvis-speech.service` and return its path."""
+    path = unit_dir() / SPEECH_UNIT
+    _write_if_changed(path, speech_unit())
+    return path
 
 
 def unit_dir() -> Path:

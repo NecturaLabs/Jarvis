@@ -21,7 +21,7 @@ from jarvis_host.choices import TRAIT_SEPARATOR
 from jarvis_host.cli.common import load_config, pinned_bytes
 from jarvis_host.cli.units import SYSTEMCTL_S, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
-from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 from jarvis_host.spotify.auth import SpotifyAuthError, login, redirect_uri, scopes
 
 if TYPE_CHECKING:
@@ -170,6 +170,7 @@ def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None
         services.due_expert_seed(modes.effective(updated, "coding"))
     services.strata_unit(modes.effective(updated, modes.current()), strata_key_file())
     services.jarvis_unit()
+    services.speech_unit()
 
 
 def _setup_local(args: argparse.Namespace, updated: config.Config, current: config.Config) -> int:
@@ -197,10 +198,11 @@ def _setup_local(args: argparse.Namespace, updated: config.Config, current: conf
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
-    _record_setup(updated, args, STRATA_UNIT, JARVIS_UNIT)
+    speech = speech_unit(updated)
+    _record_setup(updated, args, STRATA_UNIT, JARVIS_UNIT, *speech)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}")
-    print("units: " + ", ".join(str(u) for u in units))
-    result = _setup_units(STRATA_UNIT, JARVIS_UNIT, enable=args.enable)
+    print("units: " + ", ".join(str(u) for u in (*units, *speech.values())))
+    result = _setup_units(STRATA_UNIT, JARVIS_UNIT, *speech, enable=args.enable)
     _setup_spotify(updated, failed=result)
     return result
 
@@ -281,6 +283,23 @@ def _installer_files() -> tuple[Path | None, Path | None]:
         return venv, link
     print(f"jarvis: {link} is not Jarvis's link, so it stays; run {target} instead")
     return venv, None
+
+
+def speech_unit(cfg: config.Config) -> dict[str, Path]:
+    """Write the speech process's unit when the setting is on, else take it away.
+
+    It is enabled at once, which starts nothing by itself: the voice service and the web chat's
+    bring it up. Return the unit by name when it is there.
+    """
+    path = services.unit_dir() / SPEECH_UNIT
+    if cfg.audio.speech_process:
+        services.write_speech_unit()
+        systemctl("enable", SPEECH_UNIT)
+        return {SPEECH_UNIT: path}
+    if path.is_file():
+        systemctl("disable", "--now", SPEECH_UNIT)
+        path.unlink(missing_ok=True)
+    return {}
 
 
 def _setup_units(*units: str, enable: bool) -> int:
@@ -402,10 +421,11 @@ def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.
             services.write_remote_key(cfg, key)
         config.save(cfg, base=current)
     _setup_workspace(cfg)
-    _record_setup(cfg, args, JARVIS_UNIT)
+    speech = speech_unit(cfg)
+    _record_setup(cfg, args, JARVIS_UNIT, *speech)
     print(f"config: {paths.config_file()}\nvoice unit: {unit}")
     active = args.enable and unit_state(JARVIS_UNIT) == "active"
-    code = _setup_units(JARVIS_UNIT, enable=args.enable)
+    code = _setup_units(JARVIS_UNIT, *speech, enable=args.enable)
     if code == 0 and active:
         code = systemctl("restart", JARVIS_UNIT)
     _setup_spotify(cfg, failed=code)
