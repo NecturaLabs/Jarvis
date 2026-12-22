@@ -14,7 +14,7 @@ use std::{
 };
 
 use http::{Request, header};
-use http_body_util::{BodyExt as _, Empty, Limited};
+use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::{body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use jarvis_services::{Place, Strata, read_run_config};
@@ -31,6 +31,8 @@ use crate::{performance, private};
 /// How long it has to list its model, and to tell its measurements.
 const LISTED: Duration = Duration::from_secs(5);
 const MEASURED: Duration = Duration::from_secs(2);
+/// How long it has to free the model.
+const FREED: Duration = Duration::from_secs(30);
 /// More than any answer.
 const LONGEST: usize = 8 << 20;
 
@@ -49,6 +51,15 @@ enum Said {
     Answer(Value),
     /// It is not there, it refused, or it said nothing.
     Nothing,
+}
+
+/// What came of a request.
+enum Came {
+    Answer(Bytes),
+    /// Nothing, or a refusal.
+    Nothing,
+    /// The begin of an answer, or it could not be asked at all.
+    Broken,
 }
 
 impl Server {
@@ -117,18 +128,42 @@ impl Server {
         }
     }
 
+    /// Asks it to free the model, once, and whether it did. An answer that breaks off is none.
+    pub fn unload(&self) -> bool {
+        let path = format!("{}/unload", self.base);
+        let request = Request::post(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Bytes::from_static(b"{}").into());
+        let sent = request.ok().map(|request| self.send(request, FREED));
+        matches!(sent, Some(Came::Answer(_)))
+    }
+
     /// What it answers. `None` for Python, when something came that is no plain answer in time.
     fn get(&self, path: &str, wait: Duration) -> Option<Said> {
+        let request = Request::get(path).body(Full::default()).ok()?;
+        match self.send(request, wait) {
+            Came::Answer(body) => Some(Said::Answer(serde_json::from_slice(&body).ok()?)),
+            Came::Nothing => Some(Said::Nothing),
+            Came::Broken => None,
+        }
+    }
+
+    /// Sends a request with the key. The wait is for all of the answer.
+    fn send(&self, mut request: Request<Full<Bytes>>, wait: Duration) -> Came {
         // Python's client sends no request without a key. The server would refuse it.
         if self.key.is_empty() {
-            return Some(Said::Nothing);
+            return Came::Nothing;
         }
-        let request = Request::get(path)
-            .header(header::HOST, self.address.to_string())
-            .header(header::ACCEPT, "application/json")
-            .header(header::AUTHORIZATION, format!("Bearer {}", self.key))
-            .body(Empty::<Bytes>::new())
-            .ok()?;
+        for (name, value) in [
+            (header::HOST, self.address.to_string()),
+            (header::ACCEPT, "application/json".into()),
+            (header::AUTHORIZATION, format!("Bearer {}", self.key)),
+        ] {
+            let Ok(value) = value.try_into() else {
+                return Came::Broken;
+            };
+            request.headers_mut().insert(name, value);
+        }
         let spoke = Arc::new(AtomicBool::new(false));
         let answer = async {
             let stream = TcpStream::connect(self.address).await.ok()?;
@@ -137,21 +172,19 @@ impl Server {
             tokio::spawn(connection);
             let answer = sender.send_request(request).await.ok()?;
             if !answer.status().is_success() {
-                return Some(None);
+                return Some(Came::Nothing);
             }
-            let body = Limited::new(answer.into_body(), LONGEST);
-            body.collect().await.ok().map(Some)
+            let body = Limited::new(answer.into_body(), LONGEST).collect().await;
+            Some(Came::Answer(body.ok()?.to_bytes()))
         };
-        let runtime = runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .ok()?;
+        let runtime = runtime::Builder::new_current_thread().enable_all().build();
+        let Ok(runtime) = runtime else {
+            return Came::Broken;
+        };
         match runtime.block_on(async { timeout(wait, answer).await }) {
-            Ok(Some(Some(body))) => {
-                Some(Said::Answer(serde_json::from_slice(&body.to_bytes()).ok()?))
-            }
-            Ok(Some(None)) => Some(Said::Nothing),
-            Ok(None) | Err(_) => (!spoke.load(Ordering::Relaxed)).then_some(Said::Nothing),
+            Ok(Some(came)) => came,
+            Ok(None) | Err(_) if spoke.load(Ordering::Relaxed) => Came::Broken,
+            Ok(None) | Err(_) => Came::Nothing,
         }
     }
 }

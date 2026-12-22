@@ -204,7 +204,7 @@ def test_a_program_of_other_sources_leaves_all_to_python(environment: Path) -> N
 def test_without_any_python_the_reason_is_said(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 
-    done = _ask(environment, "unload")  # one that Python always answers
+    done = _ask(environment, "acp")  # one that Python always answers
 
     assert done.returncode == 127
     assert "cannot be started" in done.stderr
@@ -687,6 +687,11 @@ class _Answers(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        self.path += f" {self.headers['Content-Type']} {body}"
+        self.do_GET()
+
     @override
     def log_message(self, format: str, *args: object) -> None:
         """Say nothing."""
@@ -750,6 +755,60 @@ def test_a_model_file_that_is_gone_is_told(
     (state / "model.gguf").unlink()
 
     assert "is its drive mounted?" in _same(environment, capsys, "status").stdout
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ({"ok": True}, 0),
+        (b"HTTP/1.1 204 No Content\r\n\r\n", 0),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nno", 0),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{", 1),
+        (b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n", 1),
+        (b"HTTP/1.1 302 Found\r\nLocation: /v1/models\r\nContent-Length: 0\r\n\r\n", 1),
+        (b"no HTTP", 1),
+        (b"", 1),
+        (None, 1),
+    ],
+)
+def test_the_model_is_unloaded_by_one_request(
+    environment: Path,
+    model_server: _ModelServer,
+    capsys: pytest.CaptureFixture[str],
+    answer: object,
+    *,
+    code: int,
+) -> None:
+    asked = "/v1/unload application/json {}"
+    model_server.answers[asked] = answer
+
+    got = _ask(environment, "unload")
+
+    assert model_server.asked == [(asked, "Bearer a-key")]
+    assert got.returncode == code
+    assert _same(environment, capsys, "unload").stdout == got.stdout
+    assert _same(environment, capsys, "unload", "--agent").returncode == code
+    assert model_server.asked == [(asked, "Bearer a-key")] * 5
+
+
+@pytest.mark.usefixtures("state")
+def test_a_model_that_cannot_be_asked_is_not_unloaded(
+    environment: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    settings = paths.config_dir() / "config.toml"
+    with socket.create_server(("127.0.0.1", 0)) as once:
+        port = once.getsockname()[1]  # no one listens there any more
+    settings.write_text(f"[strata]\nport = {port}\n", encoding="utf-8")
+
+    assert "could not unload" in _same(environment, capsys, "unload").stdout  # there is no key
+    write_private(paths.strata_key_file(), "STRATA_API_KEY=a-key\n")
+    assert _same(environment, capsys, "unload").returncode == 1
+    assert _ask(environment, "unload", "now").returncode == 7
+    settings.write_text(
+        '[strata]\nmode = "remote"\n[model]\nbase_url = "https://x.example/v1"\n', encoding="utf-8"
+    )
+    assert _ask(environment, "unload").returncode == 7
 
 
 def test_no_request_is_sent_without_a_key(

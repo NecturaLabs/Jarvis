@@ -244,7 +244,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
-- `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume` and `hush`, and `speed`,
+- `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer. The same program writes `archive`, and one that is broken off leaves no file. It

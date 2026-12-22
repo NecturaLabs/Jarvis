@@ -239,14 +239,17 @@ def cmd_hush(_args: argparse.Namespace) -> int:
     return _control("hush", lambda _r: "hush")
 
 
+_UNLOAD: dict[str, str] = contract.jarvisctl()["unload"]
+
+
 def cmd_unload(_args: argparse.Namespace) -> int:
     """Free the model now."""
     cfg = load_config()
     if cfg.strata.mode == "remote":
-        print("The remote model is managed on the backend. Run jarvisctl unload there.")
+        print(_UNLOAD["remote"])
         return 1
     ok = strata_client(cfg).unload()
-    print("model unloaded" if ok else "could not unload (busy or unreachable)")
+    print(_UNLOAD["done" if ok else "failed"])
     return 0 if ok else 1
 
 

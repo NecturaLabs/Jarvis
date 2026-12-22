@@ -70,6 +70,11 @@
       "jarvis_wav": "Jarvis WAV saved: {file}"
     }
   },
+  "unload": {
+    "done": "model unloaded",
+    "failed": "could not unload (busy or unreachable)",
+    "remote": "The remote model is managed on the backend. Run jarvisctl unload there."
+  },
   "control": {
     "line": "jarvis: {said}",
     "not_running": "not running (start it with `jarvisctl start`)",
