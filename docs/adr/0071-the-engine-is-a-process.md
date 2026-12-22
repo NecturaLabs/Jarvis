@@ -137,8 +137,8 @@ The released `jarvis` client links the engine directly and does not contain this
 - **Bad:** one more program to build and ship with the host, and a protocol to keep compatible while the server
   and the process are updated at different moments. The engine repeats the whole conversation in each
   `model_call`, so long requests write megabytes to the pipe. Jarvis Web can use the
-  process ([ADR 0073](0073-jarvis-web-on-the-rust-engine.md)), and so can your own requests
-  (`engine = "rust"` under `[agent]`, off by default).
+  process ([ADR 0073](0073-jarvis-web-on-the-rust-engine.md)), and so do your own requests,
+  spoken and typed (`engine` under `[agent]`, `rust` by default).
 
 ## Amendment (2026-12-22): a site the user asks for goes out, whatever the request has read
 
