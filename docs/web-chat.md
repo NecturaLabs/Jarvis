@@ -106,10 +106,11 @@ took is still answered, and the messages waiting in a chat's queue are not start
 Shared artifacts and sites stay online. `off` opens it again, and without either word the command says which it is.
 It works at once, needs no restart and stays on through one.
 
-A browser stays signed in until Jarvis is unused there for 14 days. Every request it sends starts the 14 days again, so
-an open page counts as use. The server counts them, not the browser: the cookie is set for 400 days, the longest a browser keeps one.
-A page that loads gets the cookie again when a week or less of it may be left. Safari and every browser on an iPhone keep
-a cookie from such a background request for a week only, but the one from the sign-in in full. Signing out, a revoked access or a
+A browser stays signed in until Jarvis is unused there for 14 days. Every request that needs the sign-in starts the 14 days
+again, and an open page sends one all the time. The server counts them, not the browser: the cookie is set for 400 days, the
+longest a browser keeps one. A page gets the cookie again, when it loads and while it is open, once a week or less of it may be
+left. Safari and every browser on an iPhone keep a cookie from such a background request for a week only, but the one from the
+sign-in in full. So there, from about 13 months after a sign-in on, a week without use may end it. Signing out, a revoked access or a
 thirteenth sign-in with the same login ends a session earlier; the thirteenth ends the one unused longest.
 
 An existing Cloudflare Tunnel connector on the tailnet can route the public hostname to a

@@ -278,6 +278,7 @@ PHONE = (
     "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 "
     "(KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1"
 )
+FIREFOX_ON_A_PHONE = PHONE.replace("Version/19.0", "FxiOS/140.0")
 
 
 @pytest.mark.parametrize(
@@ -455,24 +456,66 @@ def test_the_sign_in_least_used_makes_room_for_one_too_many(
     assert [store.session(other) is None for other in others].count(True) == 1
 
 
+def _signed_in_before(file: Path, agent: str, days_left: int) -> None:
+    """Leave every sign-in as an earlier version did: no more than its end, and its browser."""
+    name, system = browser_of(agent)
+    now = int(time.time())
+    with closing(sqlite3.connect(file)) as db, db:
+        db.execute("DROP TABLE IF EXISTS session_cookie")
+        db.execute("UPDATE email_session SET expires = ?", (now + days_left * 86_400,))
+        db.execute("DELETE FROM session_browser")
+        if name:
+            db.execute(
+                "INSERT INTO session_browser SELECT token, ?, ?, 0 FROM email_session",
+                (name, system),
+            )
+    shutil.copy(file, file.with_name("copy"))
+    file.with_name("copy").replace(file)  # as a server that starts finds it
+
+
 @pytest.mark.usefixtures("ready")
-def test_a_sign_in_from_before_goes_on_from_its_last_use(running: Running, tmp_path: Path) -> None:
-    """Its cookie ends when it always would have: a week before, it is given again."""
-    file, day = tmp_path / "access.sqlite3", 86_400
-    key, now = hashlib.sha256(running.tester_cookie.encode()).hexdigest(), int(time.time())
+@pytest.mark.parametrize("agent", [PHONE, FIREFOX_ON_A_PHONE, ""])
+def test_a_sign_in_from_before_goes_on_from_its_last_use(
+    running: Running, tmp_path: Path, agent: str
+) -> None:
+    """Its cookie ends when it always would have: a week before, it is given again.
+
+    Sooner would shorten it: these browsers keep the new one for a week only.
+    """
+    file = tmp_path / "access.sqlite3"
+    key = hashlib.sha256(running.tester_cookie.encode()).hexdigest()
     for left, again in ((8, False), (5, True)):
-        with closing(sqlite3.connect(file)) as db, db:
-            db.execute("DROP TABLE IF EXISTS session_cookie")
-            db.execute("DELETE FROM session_browser")
-            db.execute("UPDATE email_session SET expires = ?", (now + left * day,))
-        shutil.copy(file, tmp_path / "copy")
-        (tmp_path / "copy").replace(file)  # as a server that starts finds it
+        _signed_in_before(file, agent, left)
         with running.page(running.tester_cookie) as page:
             assert ("set-cookie" in page.get("/api/me").headers) is again
             assert "set-cookie" not in page.get("/api/me").headers
         with closing(sqlite3.connect(file)) as db, db:
             row = db.execute("SELECT expires FROM email_session WHERE token = ?", (key,)).fetchone()
-        assert row[0] - now >= 14 * day
+        assert row[0] - int(time.time()) >= 14 * 86_400 - 5
+
+
+@pytest.mark.usefixtures("ready")
+def test_a_sign_in_from_before_gets_the_long_cookie_where_the_browser_keeps_it(
+    running: Running, tmp_path: Path
+) -> None:
+    """Else it would end 14 days after the sign-in, however lately the browser was used."""
+    _signed_in_before(tmp_path / "access.sqlite3", FIREFOX, 10)
+    with running.page(running.tester_cookie) as page:
+        given = page.get("/api/me").headers["set-cookie"]
+        assert f"={running.tester_cookie}; " in given
+        assert "; Max-Age=34560000; " in given
+        assert "set-cookie" not in page.get("/api/me").headers
+
+
+@pytest.mark.usefixtures("ready")
+def test_a_page_that_stays_open_gets_its_cookie_again_too(running: Running, tmp_path: Path) -> None:
+    """It asks who is signed in only when it loads, but how much is used all the time."""
+    _signed_in_before(tmp_path / "access.sqlite3", PHONE, 5)
+    with running.page(running.tester_cookie) as page:
+        assert (
+            f"={running.tester_cookie}; " in page.get("/api/usage?status=1").headers["set-cookie"]
+        )
+        assert "set-cookie" not in page.get("/api/usage?status=1").headers
 
 
 def test_a_sign_out_while_a_request_is_checked_is_no_error(

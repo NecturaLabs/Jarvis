@@ -181,9 +181,15 @@ class AuthStore(BrowserSessions):
                                 REFERENCES email_session(token) ON DELETE CASCADE,
                             until INTEGER NOT NULL
                         );
-                        -- A sign-in from before this table has a cookie that ends with it.
+                        -- A sign-in from before this table has a cookie that ends with it, so it
+                        -- is given again at once: but not to Safari and what may be Safari, which
+                        -- would keep the new one for a week only (`COOKIE_LEAST`).
                         INSERT OR IGNORE INTO session_cookie
-                            SELECT token, expires FROM email_session;
+                            SELECT s.token, CASE
+                                WHEN COALESCE(b.name, '') IN ('', 'Safari')
+                                    OR b.system IN ('iPhone', 'iPad') THEN s.expires
+                                ELSE 0 END
+                            FROM email_session s LEFT JOIN session_browser b ON b.token = s.token;
                         CREATE VIEW IF NOT EXISTS approved_email AS
                             SELECT email FROM email_access WHERE permitted = 1
                             UNION

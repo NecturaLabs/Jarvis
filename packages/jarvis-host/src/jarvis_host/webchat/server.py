@@ -286,11 +286,6 @@ class Handler(HttpHandler):
             return None
         return hashlib.sha256(f"web-ui:{user.profile}".encode()).hexdigest()[:16]
 
-    def _session_key(self) -> str:
-        """Hash the current session cookie so requests bind to this exact browser session."""
-        token = self._cookie(SESSION_COOKIE)
-        return hashlib.sha256(token.encode()).hexdigest() if token else ""
-
     def _consented(self, user: Identity) -> bool:
         return self._site.terms().accepted(self._profile(user))
 
@@ -430,9 +425,7 @@ class Handler(HttpHandler):
         cookies: tuple[str, ...] = ()
         if user is not None and (store := self._site.auth_store):
             store.saw_browser(self._session_key(), self.headers.get("User-Agent", ""))
-            if store.cookie_due(self._session_key()):
-                token = self._cookie(SESSION_COOKIE)
-                cookies = (self._set_cookie(SESSION_COOKIE, token, COOKIE_AGE),)
+            cookies = self._kept_cookie()
         if user is not None and consented:
             root = self._history(self._profile(user)).file.parent
             payload["preferences"] = webprefs.read(root)
@@ -481,7 +474,8 @@ class Handler(HttpHandler):
                 "subject": self._subject(user),
                 "preferences": webprefs.read(self._history(account).file.parent),
             }
-            self._json(*accounts.usage_page(self._site.usage_store(), account, extra))
+            page = accounts.usage_page(self._site.usage_store(), account, extra)
+            self._json(*page, cookies=self._kept_cookie())
             return
         if path in accounts.READS:
             self._json(*accounts.read(self._site, user, account, path))
