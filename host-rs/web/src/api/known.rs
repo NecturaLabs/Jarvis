@@ -154,6 +154,49 @@ pub fn nests_deeper(json: &[u8], most: usize) -> bool {
     false
 }
 
+/// Whether all of `json` can be read as it stands: each number is finite, and no letter is half of
+/// one. A check of its form alone lets both through.
+pub fn can_be_read(json: &str) -> bool {
+    let bytes = json.as_bytes();
+    let code = |at: usize| {
+        let digits = json.get(at..at + 6)?.strip_prefix("\\u")?;
+        u16::from_str_radix(digits, 16).ok()
+    };
+    let (mut at, mut in_text) = (0, false);
+    while let Some(byte) = bytes.get(at) {
+        match byte {
+            b'"' => in_text = !in_text,
+            b'\\' => {
+                match code(at) {
+                    None => at += 1,
+                    Some(0xd800..0xdc00) => {
+                        if !matches!(code(at + 6), Some(0xdc00..0xe000)) {
+                            return false;
+                        }
+                        at += 11;
+                    }
+                    Some(0xdc00..0xe000) => return false,
+                    Some(_) => at += 5,
+                };
+            }
+            b'-' | b'0'..=b'9' if !in_text => {
+                let rest = &bytes[at..];
+                let ends =
+                    |byte: &u8| !matches!(byte, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-');
+                let length = rest.iter().position(ends).unwrap_or(rest.len());
+                let is_fraction = rest[..length].iter().any(|byte| b".eE".contains(byte));
+                if is_fraction && serde_json::from_str::<f64>(&json[at..at + length]).is_err() {
+                    return false;
+                }
+                at += length - 1;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    true
+}
+
 /// How long `json` is as Python writes it: a space after each comma and colon, and only ASCII.
 /// Numbers are taken as they stand.
 pub fn length_in_python(json: &str) -> usize {
@@ -239,6 +282,27 @@ mod tests {
                 pyjson::dumps(&value).len(),
                 "{json}"
             );
+        }
+    }
+
+    #[test]
+    fn half_a_letter_or_a_number_without_end_cannot_be_read() {
+        for good in [
+            r#"{"a": [-1.5e3, 0, 1e308, 99999999999999999999999], "b": "1e999 \\ud83d \" \/"}"#,
+            r#"["\ud83d\ude00", "é", "\u00e9", "\\\\"]"#,
+        ] {
+            assert!(can_be_read(good), "{good}");
+        }
+        for bad in [
+            "[1e999]",
+            "{\"a\": -1E+400}",
+            r#"["\ud83d"]"#,
+            r#"["\ud83d x"]"#,
+            r#"["\ud83d\u0041"]"#,
+            r#"["\ude00"]"#,
+            r#"["\ud83d\ud83d\ude00"]"#,
+        ] {
+            assert!(!can_be_read(bad), "{bad}");
         }
     }
 }
