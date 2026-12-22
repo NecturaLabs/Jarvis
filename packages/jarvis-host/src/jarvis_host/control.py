@@ -46,9 +46,9 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from jarvis import paths, statusbell
+from jarvis import contract, paths, statusbell
 from jarvis.jsonutil import obj
 from jarvis.operations import OperationError, OperationStoppedError
 from jarvis.paths import runtime_dir
@@ -75,6 +75,8 @@ MUTES: dict[str, tuple[Input, bool]] = {
     "mute_pc": ("pc", True),
     "unmute_pc": ("pc", False),
 }
+# What `jarvisctl` says of the commands and of a service that does not answer.
+SAID: Final[dict[str, str]] = contract.jarvisctl()["control"]
 COMMANDS = ("status", "pause", "resume", "hush", PLAY_SONG, RELOAD_PC_AUDIO, RELOAD_SPEECH, *MUTES)
 SUBSCRIBE = "subscribe"  # the one request that stays open and streams announcements
 MAX_SUBSCRIBERS = 8
@@ -902,11 +904,11 @@ def _exchange(
                 conn.sendall(json.dumps(request).encode() + b"\n")
             line = _read_reply(conn)
         except OSError:
-            return {"ok": False, "error": "Jarvis did not answer in time"}
+            return {"ok": False, "error": SAID["no_answer"]}
     try:
         return obj(json.loads(line))
     except ValueError:
-        return {"ok": False, "error": "Jarvis's answer could not be read"}
+        return {"ok": False, "error": SAID["unreadable"]}
 
 
 class Feed:

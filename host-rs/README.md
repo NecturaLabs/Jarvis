@@ -113,11 +113,16 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 ## `ctl`: `jarvisctl`
 
-The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that way yet.
+The program `jarvis-ctl`, behind the command `jarvisctl`. The script
+[`packages/jarvis-host/scripts/jarvisctl`](../packages/jarvis-host/scripts/jarvisctl), which the package installs under
+that name, starts it, and starts Python where it cannot run. `update`, `doctor` and `restart` always go to Python there, so
+that a broken program never keeps an install from being mended.
+It starts the program only when that says its version within two seconds, and only in the `.venv` of a checkout: the
+checkout, the program and every folder between them belong to the user, and no one else, a group included, may write there.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent, Python), `logs` of the
-  journal and the log files, and `status` with a model server on this computer. For every other line, for a log line, setting or answer
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `pc-audio` and `wake` without a value, and `pause`, `resume` and `hush`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
@@ -128,6 +133,11 @@ The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that
 | `ctl/src/door.rs` | Which commands it answers, and the way to Python |
 | `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
 | `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
+| `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
+| `ctl/src/control.rs` | `pause`, `resume` and `hush`: sent once at most, and never left to Python after that |
+| `ctl/src/agent.rs` | An answer as one line of JSON for an agent |
+| `ctl/src/shown.rs` | `speed`, `pc-audio` and `wake` when they only show the setting |
+| `ctl/src/private.rs` | The user's own private files, read only when no one else can |
 | `ctl/src/strata.rs`, `performance.rs` | What the model server says of its model and of its last request |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
@@ -136,7 +146,7 @@ The program `jarvis-ctl`, behind the command `jarvisctl`. Nothing starts it that
 | `settings/src/write.rs` | A change to a file that leaves the rest of it alone |
 | `settings/src/folders.rs`, `words.rs` | Folders, paths and text as Python reads them |
 
-Raise `PROTOCOL` in `ctl/src/main.rs` and `settingscheck.py` when the answer changes its form. A new setting goes
+Raise `PROTOCOL` in `ctl/src/main.rs`, `settingscheck.py` and the script `jarvisctl` when the answer changes its form. A new setting goes
 into the contract, the Python model, `docs/configuration.md` and `config.example.toml`; `tests/test_settings_definition.py` says what is missing.
 
 ## `services`: the units, and what starts and stops them
