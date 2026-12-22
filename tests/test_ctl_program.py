@@ -155,6 +155,13 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
         ["help", "me"],
         ["--version", "--version"],
         ["say", "two words", "--wav", "a b"],
+        # What units, editors and other programs start: it ends as Python, and stays one process.
+        ["run"],
+        ["speech"],
+        ["webchat", "serve"],
+        ["acp"],
+        ["-p"],
+        ["-p", "two words"],
     ],
 )
 def test_python_takes_over_what_the_program_does_not_answer(
