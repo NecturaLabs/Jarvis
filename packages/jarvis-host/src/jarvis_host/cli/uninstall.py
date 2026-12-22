@@ -10,7 +10,6 @@ workspace, Strata and its model, the speech and voice models the config names by
 anything else Jarvis did not make.
 """
 
-import os
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -67,7 +66,7 @@ def _within(folder: Path, protected: list[Path]) -> list[Path]:
         return []
     # Reached through a link, it holds files that are protected by their real path. Where it is a
     # link itself, only the link would go.
-    names = (folder, folder.parent.resolve() / folder.name)
+    names = (folder, installed.real_place(folder))
     inside = [p for p in protected if any(p == name or name in p.parents for name in names)]
     if not inside:
         return [folder]
@@ -119,8 +118,8 @@ def _venv(record: installed.Installed | None, notes: list[str]) -> Path | None:
 
 
 def _points_into(link: Path, folder: Path) -> bool:
-    target = Path(os.path.normpath(link.parent / link.readlink()))
-    return folder in target.parents
+    target = installed.real_place(link.parent / link.readlink())
+    return folder.resolve() in target.parents
 
 
 def _link(record: installed.Installed | None, notes: list[str]) -> Path | None:

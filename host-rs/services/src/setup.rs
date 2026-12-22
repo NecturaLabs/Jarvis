@@ -37,8 +37,8 @@ use crate::{
 };
 
 /// The units of updates, which run by a timer.
-const TIMER: &str = "jarvis-update.timer";
-const UPDATE: &str = "jarvis-update.service";
+pub(crate) const TIMER: &str = "jarvis-update.timer";
+pub(crate) const UPDATE: &str = "jarvis-update.service";
 /// The engines of Voxtype whose model is one file, beside Whisper's.
 const FILE_ENGINES: [&str; 3] = ["parakeet", "cohere", "gguf"];
 /// The code of a command that was called wrongly or cannot go on.
@@ -638,7 +638,7 @@ impl Setup<'_> {
             fs::create_dir_all(at.parent().unwrap_or(at))?;
             symlink(&program, at)?;
         }
-        if fs::read_link(at).is_ok_and(|target| target == Path::new(&program)) {
+        if record::target(at) == Some(record::real_place(Path::new(&program))) {
             self.talk.say_of("command", &link);
             return Ok((Some(venv), Some(link)));
         }

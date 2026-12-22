@@ -1274,6 +1274,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl uninstall --remove-models` keeps every file that Strata serves your models with. A picture model, an expert
   pack or coding mode's own model was deleted when it lay in Jarvis's model folder. When a run config or the settings
   cannot be read, all model folders stay, and the command says why.
+- `jarvisctl setup` and `uninstall` know the `jarvisctl` link in `~/.local/bin` when the checkout is reached through a
+  linked folder. They took it for somebody else's.
 - `jarvisctl setup` saves a relative path you give it, such as `--data-dir models`, as the full path. It was saved as
   written and meant another folder wherever Jarvis ran.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or

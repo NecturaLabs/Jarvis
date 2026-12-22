@@ -1,9 +1,12 @@
 //! The record of what an install made, which is all that `jarvisctl uninstall` removes (ADR 0019).
 
-use std::io;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use jarvis_program::pyjson;
-use jarvis_settings::folders::pure;
+use jarvis_settings::folders::{pure, real};
 use serde_json::{Map, Value, json};
 
 use crate::{Refused, contract::refused, files, place::Place, python::trouble};
@@ -30,6 +33,21 @@ pub fn file(place: &Place) -> String {
 /// Where the installer puts the command, among the user's programs.
 pub fn link_file(place: &Place) -> String {
     format!("{}/.local/bin/jarvisctl", place.folders.home.display())
+}
+
+/// A path with the links on the way to it followed, but not one at its own name. A checkout reached
+/// through a linked folder has two paths, and this is the same for both.
+pub fn real_place(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(above), Some(name)) => real(above).join(name),
+        _ => real(path),
+    }
+}
+
+/// Where the link at `path` leads, as such a place. `None` when it is no link.
+pub fn target(path: &Path) -> Option<PathBuf> {
+    let target = fs::read_link(path).ok()?;
+    Some(real_place(&path.parent()?.join(target)))
 }
 
 /// Reads the record. `None` when there is none, as in an install from before it.

@@ -281,7 +281,8 @@ def _installer_files() -> tuple[Path | None, Path | None]:
     if not link.is_symlink() and not link.exists():
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(target)
-    if link.is_symlink() and link.readlink() == target:
+    real_place = installed.real_place
+    if link.is_symlink() and real_place(link.parent / link.readlink()) == real_place(target):
         print(f"command: {link}")
         return venv, link
     print(f"jarvis: {said('not_our_link', link=link, command=target)}")

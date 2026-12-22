@@ -27,6 +27,14 @@ def link_file() -> Path:
     return Path.home() / ".local" / "bin" / "jarvisctl"
 
 
+def real_place(path: Path) -> Path:
+    """Return `path` with the links on the way to it followed, but not one at its own name.
+
+    A checkout reached through a linked folder has two paths, and this is the same for both.
+    """
+    return path.parent.resolve() / path.name
+
+
 def record_file() -> Path:
     """Return the install record, `installed.json` in the state folder."""
     return paths.state_dir() / "installed.json"
