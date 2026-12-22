@@ -466,8 +466,11 @@ def _signed_in_before(file: Path, days_left: int) -> None:
         db.execute("DELETE FROM session_browser")
         now = int(time.time())
         db.execute("UPDATE email_session SET expires = ?", (now + days_left * 86_400,))
-    shutil.copy(file, file.with_name("copy"))
-    file.with_name("copy").replace(file)  # as a server that starts finds it
+    # A new file, as a server that starts finds it. The one before stays: with its inode free, the
+    # new one could get that and pass for it.
+    kept = file.with_name(f"before-{time.monotonic_ns()}")
+    file.rename(kept)
+    shutil.copy(kept, file)
 
 
 @pytest.mark.usefixtures("ready")
