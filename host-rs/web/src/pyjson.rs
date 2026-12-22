@@ -1,0 +1,125 @@
+//! JSON as Python's `json.dumps` writes it, so that a reply is the same bytes whoever answers.
+
+use std::fmt::Write as _;
+
+use serde_json::{Number, Value};
+
+/// Writes `value` with a space after each comma and colon, and in ASCII alone.
+pub fn dumps(value: &Value) -> String {
+    let mut out = String::new();
+    write(&mut out, value);
+    out
+}
+
+fn write(out: &mut String, value: &Value) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(yes) => out.push_str(if *yes { "true" } else { "false" }),
+        Value::Number(number) => write_number(out, number),
+        Value::String(words) => write_words(out, words),
+        Value::Array(items) => {
+            out.push('[');
+            for (at, item) in items.iter().enumerate() {
+                if at > 0 {
+                    out.push_str(", ");
+                }
+                write(out, item);
+            }
+            out.push(']');
+        }
+        Value::Object(items) => {
+            out.push('{');
+            for (at, (name, item)) in items.iter().enumerate() {
+                if at > 0 {
+                    out.push_str(", ");
+                }
+                write_words(out, name);
+                out.push_str(": ");
+                write(out, item);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn write_number(out: &mut String, number: &Number) {
+    match number.as_f64().filter(|_| number.is_f64()) {
+        Some(float) => out.push_str(&repr(float)),
+        None => {
+            let _ = write!(out, "{number}"); // to a string, which takes everything
+        }
+    }
+}
+
+/// A float as Python writes it: the shortest digits that read back as it, and an exponent for the
+/// very large and very small.
+fn repr(float: f64) -> String {
+    let plain = format!("{float:?}");
+    let size = float.abs();
+    if float == 0.0 || (1e-4..1e16).contains(&size) {
+        let whole = format!("{float}");
+        return if whole.contains('.') {
+            whole
+        } else {
+            whole + ".0"
+        };
+    }
+    let (digits, exponent) = plain.split_once('e').map_or_else(
+        || {
+            let written = format!("{float:e}");
+            let (digits, exponent) = written.split_once('e').unwrap_or((&written, "0"));
+            (digits.to_owned(), exponent.to_owned())
+        },
+        |(digits, exponent)| {
+            let digits = digits.strip_suffix(".0").unwrap_or(digits);
+            (digits.to_owned(), exponent.to_owned())
+        },
+    );
+    let (sign, exponent) = match exponent.strip_prefix('-') {
+        Some(rest) => ('-', rest),
+        None => ('+', exponent.as_str()),
+    };
+    format!("{digits}e{sign}{exponent:0>2}")
+}
+
+fn write_words(out: &mut String, words: &str) {
+    out.push('"');
+    for letter in words.chars() {
+        match letter {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            ' '..='~' => out.push(letter),
+            _ => {
+                for unit in letter.encode_utf16(&mut [0; 2]) {
+                    let _ = write!(out, "\\u{unit:04x}");
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_writes_what_python_writes() {
+        // Left: what `json.dumps(json.loads(it))` gives back unchanged.
+        for text in [
+            r#"{"b": [1, -2, true, null], "a": {}, "c": []}"#,
+            r#""\u00e9\ud83d\ude00\u007f\u0000 \"\\/\n\r\t\b\f~""#,
+            "[1734870000.123456, 0.1, 1.0, -0.0, 100000.0, 0.0001, 1e-05, 1.5e-07]",
+            "[1e+16, 1.2345e+22, 1234567890123456.0, 5e-324, 1.7976931348623157e+308]",
+            "[18446744073709551615, -9223372036854775808]",
+        ] {
+            let read: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(dumps(&read), text);
+        }
+    }
+}

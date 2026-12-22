@@ -4,13 +4,19 @@
 //! gives it the address to serve and what to know (`link`). A request this program does not answer
 //! itself goes back to the Python server on a socket of its own.
 
+mod api;
 mod door;
 mod files;
 mod head;
 mod link;
+mod log;
 mod plain;
+mod pyjson;
+mod quic;
+mod store;
 mod streams;
 mod tls;
+mod words;
 
 use std::{process::ExitCode, sync::Arc, time::Duration};
 
@@ -37,7 +43,7 @@ fn main() -> ExitCode {
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("jarvis-web: {error:#}");
+            log::ended(&error);
             ExitCode::FAILURE
         }
     }
@@ -59,7 +65,7 @@ async fn serve() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let tls = hello.tls.as_ref().map(tls::Tls::load).transpose()?;
     let connections = hello.connections;
-    let door = Arc::new(Door::new(hello, Arc::clone(&link)));
+    let door = Arc::new(Door::new(hello, Arc::clone(&link))?);
     let quic = match (&tls, sockets.pop()) {
         (Some(tls), Some(socket)) => Some(tls.quic(socket.into())?),
         _ => None,

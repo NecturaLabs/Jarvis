@@ -204,6 +204,15 @@ def test_every_request_gets_the_same_bytes_from_both(tmp_path: Path) -> None:
             assert rows == [(TERMS_VERSION,)]
 
 
+@pytest.mark.parametrize("line", ["GET /\r\n", "GET /api/me\r\n\r\n"])
+def test_a_request_without_a_version_ends_without_an_answer_or_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str
+) -> None:
+    with _serving(tmp_path, rust=False) as python:
+        assert _exchange(python.server_address[1], line, stop=True) == b""
+    assert "Traceback" not in capsys.readouterr().err
+
+
 @needs_program
 def test_many_who_ask_for_the_status_cost_one_answer(
     rust: FrontServer, monkeypatch: pytest.MonkeyPatch
@@ -303,7 +312,7 @@ def test_a_status_without_a_thread_to_tell_it_is_still_answered(
     start = threading.Thread.start
 
     def none_left(thread: threading.Thread) -> None:
-        if thread.name == "jarvis-web-status":
+        if thread.name == "jarvis-web-answer":
             raise RuntimeError
         start(thread)
 
@@ -470,3 +479,24 @@ def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) ->
     assert note.startswith("note Jarvis Web's Rust program: there is no program at")
     assert note.endswith("so Python does this")
     assert doctor.web_program_check(Config()) == ([], [])
+
+
+@needs_program
+def test_a_request_that_came_without_its_socket_ends_nothing(
+    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    receive = socket.recv_fds
+    lost: list[int] = []
+
+    def none_left(*args: object, **more: object) -> tuple[bytes, list[int], int, object]:
+        said, sockets, flags, address = receive(*args, **more)  # ty: ignore[invalid-argument-type] - as it was called
+        if sockets and not lost:
+            lost.extend(sockets)
+            os.close(sockets.pop())
+        return said, sockets, flags, address
+
+    monkeypatch.setattr(front.socket, "recv_fds", none_left)
+    replies = [_get(rust.port, "/api/me") for _ in range(3)]
+    assert lost
+    assert replies.count(b"") == 1
+    assert sum(b"terms" in reply for reply in replies) == 2

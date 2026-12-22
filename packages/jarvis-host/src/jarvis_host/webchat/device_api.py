@@ -9,6 +9,7 @@ from http import HTTPStatus
 from operator import itemgetter
 from typing import TYPE_CHECKING, Final, Literal
 
+from jarvis import contract
 from jarvis_host.webchat.devices import (
     CODE_SECONDS,
     DEVICE_GRANT,
@@ -30,17 +31,15 @@ type Reply = tuple[dict[str, object], int]
 # Whether an account may use the gateway: gone for good, or waiting on new terms or the owner.
 type Standing = Literal["ok", "revoked", "terms", "paused"]
 
+TEXTS: Final[dict[str, str]] = contract.TEXTS["accounts"]
 PAGE_ROUTES: Final = frozenset(
     {"/api/devices/code", "/api/devices/allow", "/api/devices/deny", "/api/devices/revoke"}
 )
 STANDING_WORDS: Final[dict[str, str]] = {
-    "revoked": "This account no longer has access. Ask the owner.",
-    "terms": "The terms of use changed. Open the web chat and accept them, then try again.",
-    "paused": "The owner paused this account. Ask the owner.",
+    "revoked": TEXTS["revoked"],
+    "terms": TEXTS["terms"],
+    "paused": TEXTS["paused"],
 }
-WRONG_CODES_WORDS: Final = (
-    "Too many wrong codes. Sign out of the web chat and in again to try more."
-)
 
 
 def _error(code: str, words: str = "", status: int = HTTPStatus.BAD_REQUEST) -> Reply:
@@ -65,7 +64,7 @@ def _start(store: DeviceStore, call: CliCall) -> Reply:
     try:
         device, code = store.start(body.get("name"), body.get("system"), body.get("version"))
     except DevicesBusyError:
-        return _error("slow_down", "Too many sign-ins are waiting. Try again in a minute.", 429)
+        return _error("slow_down", TEXTS["device_busy"], 429)
     return {
         "device_code": device,
         "user_code": code,
@@ -150,7 +149,7 @@ def _revoke(caller: Caller, device: object) -> Reply:
     if browser is not None:
         end_session(replace(caller, session=browser.key))
     elif not isinstance(device, str) or not caller.site.computers().revoke(device, caller.profile):
-        return {"error": "That device is already signed out."}, HTTPStatus.NOT_FOUND
+        return {"error": TEXTS["device_gone"]}, HTTPStatus.NOT_FOUND
     return devices_payload(caller), HTTPStatus.OK
 
 
@@ -161,16 +160,14 @@ def page_reply(caller: Caller, path: str, body: dict[str, object]) -> Reply:
     try:
         return _decide(caller, path, body.get("code"))
     except WrongCodesError:
-        return {"error": WRONG_CODES_WORDS}, HTTPStatus.TOO_MANY_REQUESTS
+        return {"error": TEXTS["device_wrong_codes"]}, HTTPStatus.TOO_MANY_REQUESTS
     except DevicesBusyError:
-        return {
-            "error": "This account has the most computers it may have. Sign one out first."
-        }, HTTPStatus.CONFLICT
+        return {"error": TEXTS["device_most"]}, HTTPStatus.CONFLICT
 
 
 def _decide(caller: Caller, path: str, code: object) -> Reply:
     store, profile, session = caller.site.computers(), caller.profile, caller.session
-    missing: Reply = {"error": "No sign-in is waiting for that code."}, HTTPStatus.NOT_FOUND
+    missing: Reply = {"error": TEXTS["device_no_code"]}, HTTPStatus.NOT_FOUND
     if path == "/api/devices/code":
         waiting = store.waiting(code, session)
         if waiting is None:

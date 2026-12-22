@@ -36,8 +36,9 @@ curl --http3-only --cacert /path/to/preview-state/tls/cert.pem \
 
 Jarvis Web's server is moving to Rust one group of addresses at a time
 ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` can hold the address
-today: it serves the page's files and `/api/status` and hands every other request to the Python
-server. Build it in the checkout, then set `server = "rust"` under `[webchat]` in the
+today. It serves the page's files and `/api/status`. It signs people and their computers in and out,
+and answers for their settings, devices and usage and for the owner's access and accounts pages. Every other
+request goes to the Python server, and so does one it cannot read with certainty. Build it in the checkout, then set `server = "rust"` under `[webchat]` in the
 [configuration](configuration.md#webchat-the-server-at-jarvis-webs-address) and start the server as before:
 
 ~~~sh

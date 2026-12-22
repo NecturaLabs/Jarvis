@@ -113,7 +113,8 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 SPOTIFY_COOKIE = "jarvis-spotify"
 MAX_CONNECTIONS = 32 + gateway_socket.MAX_SOCKETS + MAX_DICTATIONS + MAX_WAKE_SESSIONS  # at once
-MAX_BODY = 64_000
+MAX_BODY: int = contract.LIMITS["json_body"]["bytes"]
+MAX_DEVICE_BODY: int = contract.LIMITS["json_body"]["device_bytes"]
 MAX_EDIT_BODY = MAX_EDIT_BYTES * 2 + 4096
 # Base64 of a 16 MiB document plus a bounded path and JSON envelope.
 MAX_DOCUMENT_BODY: int = 4 * ((contract.LIMITS["document"]["bytes"] + 2) // 3) + 4096
@@ -979,7 +980,7 @@ class Handler(HttpHandler):
     def _device_cli(self) -> None:
         """Answer the CLI's device sign-in routes: no cookie, no page origin (ADR 0061)."""
         try:
-            body = self._body(max_bytes=4096)
+            body = self._body(max_bytes=MAX_DEVICE_BODY)
         except ValueError, TypeError, TimeoutError:
             self._json({"error": "invalid_request"}, HTTPStatus.BAD_REQUEST)
             return
@@ -1000,7 +1001,7 @@ class Handler(HttpHandler):
         try:
             self._site.terms().accept(self._profile(user), body.get("version"))
         except ValueError:
-            self._error(HTTPStatus.CONFLICT, "The terms changed. Reload the page to read them.")
+            self._error(HTTPStatus.CONFLICT, contract.TEXTS["accounts"]["terms_changed"])
         else:
             self._json({})
 
@@ -1023,7 +1024,7 @@ class Handler(HttpHandler):
         elif provider == "discord":
             auth = self._site.auth
         if not session_key or auth is None or user.provider == provider:
-            self._error(HTTPStatus.BAD_REQUEST, "Choose another available sign-in method.")
+            self._error(HTTPStatus.BAD_REQUEST, contract.TEXTS["accounts"]["link_other"])
             return
         auth = replace(auth, redirect_uri=self._origin() + auth.callback)
         location, state = auth.begin(session_key)

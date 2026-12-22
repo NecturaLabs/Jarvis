@@ -27,15 +27,21 @@ if TYPE_CHECKING:
 DISCORD = re.compile(contract.PATTERNS["discord_id"])
 EMAIL = re.compile(contract.PATTERNS["email"])
 EMAIL_HASH = re.compile(r"[0-9a-f]{64}")
+TEXTS: dict[str, str] = contract.TEXTS["accounts"]
 MAX_EMAIL: int = contract.LIMITS["account"]["email_characters"]
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION_COOKIE = "jarvis-chat"
 VIEWER_FLOW_PREFIX = "viewer:"
 MAX_OAUTH_CODE = 2048
-FLOW_AGE = 600
-LAST_SEEN_INTERVAL = 60
-DISCORD_API = "https://discord.com/api/v10"
+FLOW_AGE: int = contract.LIMITS["session"]["flow_s"]
+LAST_SEEN_INTERVAL: int = contract.LIMITS["session"]["seen_s"]
+MAX_FLOWS: int = contract.LIMITS["session"]["flows"]
+MAX_SESSIONS: int = contract.LIMITS["session"]["per_sign_in"]
+DISCORD_PICTURES = "https://cdn.discordapp.com"
 GOOGLE_AVATAR_ORIGIN = "https://lh3.googleusercontent.com"
+GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
+# What the providers have heard from Jarvis until now: the Rust server says the same.
+USER_AGENT = f"python-httpx/{httpx.__version__}"
 _READY_LOCK = threading.Lock()
 _READY: set[tuple[Path, int, int]] = set()
 
@@ -188,6 +194,11 @@ class AuthStore(BrowserSessions):
         finally:
             db.close()
 
+    def prepare(self) -> None:
+        """Make the file and its tables, which the Rust server uses but never makes."""
+        with self._open():
+            pass
+
     @staticmethod
     def _ensure_columns(db: sqlite3.Connection) -> None:
         migrations = (
@@ -278,13 +289,15 @@ class AuthStore(BrowserSessions):
                 db.execute(
                     "DELETE FROM flow WHERE rowid IN ("
                     "SELECT rowid FROM flow WHERE verifier LIKE '%:%' "
-                    "ORDER BY rowid DESC LIMIT -1 OFFSET 256)"
+                    "ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                    (MAX_FLOWS,),
                 )
             else:
                 db.execute(
                     "DELETE FROM flow WHERE rowid IN ("
                     "SELECT rowid FROM flow WHERE verifier NOT LIKE '%:%' "
-                    "ORDER BY rowid DESC LIMIT -1 OFFSET 256)"
+                    "ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                    (MAX_FLOWS,),
                 )
 
     def take(self, state: str) -> str | None:
@@ -369,8 +382,8 @@ class AuthStore(BrowserSessions):
             )
             db.execute(
                 "DELETE FROM email_session WHERE rowid IN (SELECT rowid FROM email_session "
-                "WHERE principal = ? ORDER BY rowid DESC LIMIT -1 OFFSET 12)",
-                (user.principal,),
+                "WHERE principal = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                (user.principal, MAX_SESSIONS),
             )
         return token
 
@@ -624,6 +637,7 @@ class AuthStore(BrowserSessions):
             key = _digest(address)
             now = _now()
             with self._open() as db:
+                db.execute("BEGIN IMMEDIATE")
                 existing = db.execute(
                     "SELECT 1 FROM email_access WHERE email = ? AND permitted = 1", (key,)
                 ).fetchone()
@@ -642,6 +656,7 @@ class AuthStore(BrowserSessions):
                 raise ValueError
             now = _now()
             with self._open() as db:
+                db.execute("BEGIN IMMEDIATE")
                 existing = db.execute(
                     "SELECT 1 FROM discord_access WHERE principal = ?", (cleaned,)
                 ).fetchone()
@@ -694,12 +709,12 @@ class AuthStore(BrowserSessions):
             node = "google:" + (
                 cleaned if EMAIL_HASH.fullmatch(cleaned) else _digest(_email(cleaned))
             )
-            missing = "No approved Google account matched that email or ID."
+            missing = TEXTS["revoke_no_google"]
         elif provider == "discord":
             if not DISCORD.fullmatch(cleaned):
                 raise ValueError
             node = "discord:" + cleaned
-            missing = "No approved Discord account matched that ID."
+            missing = TEXTS["revoke_no_discord"]
         else:
             raise ValueError
         with self._open() as db:
@@ -710,10 +725,10 @@ class AuthStore(BrowserSessions):
             if person is None:
                 raise LookupError(missing)
             if person.owner:
-                msg = "Owner accounts can only be changed from the server CLI."
+                msg = TEXTS["revoke_owner"]
                 raise PermissionError(msg)
             if caller_profile and caller_profile in person.profiles:
-                msg = "You cannot revoke your own access from the browser."
+                msg = TEXTS["revoke_self"]
                 raise PermissionError(msg)
             for item in person.approvals:
                 if item.provider == "google":
@@ -834,6 +849,7 @@ class OAuthProvider:
     store: AuthStore
     transport: httpx.BaseTransport | None = None
     authorization_url: ClassVar[str]
+    exchange_url: ClassVar[str]
     callback: ClassVar[str]
     flow_cookie: ClassVar[str]
     scope: ClassVar[str]
@@ -932,6 +948,8 @@ class DiscordAuth(OAuthProvider):
     """Server-side Discord authorization for a dedicated Discord application."""
 
     authorization_url = "https://discord.com/oauth2/authorize"
+    exchange_url = "https://discord.com/api/v10/oauth2/token"
+    user_url: ClassVar[str] = "https://discord.com/api/v10/users/@me"
     callback = "/auth/callback"
     flow_cookie = "jarvis-discord"
     scope = "identify email"
@@ -940,7 +958,7 @@ class DiscordAuth(OAuthProvider):
     @override
     def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
         token = client.post(
-            f"{DISCORD_API}/oauth2/token",
+            self.exchange_url,
             data={
                 "grant_type": "authorization_code",
                 "code": code,
@@ -953,9 +971,7 @@ class DiscordAuth(OAuthProvider):
         access = token.json()["access_token"]
         if not isinstance(access, str) or not re.fullmatch(r"[A-Za-z0-9_.~-]{1,1024}", access):
             raise AuthError
-        response = client.get(
-            f"{DISCORD_API}/users/@me", headers={"Authorization": f"Bearer {access}"}
-        )
+        response = client.get(self.user_url, headers={"Authorization": f"Bearer {access}"})
         response.raise_for_status()
         return _identity(response.json())
 
@@ -964,6 +980,7 @@ class GoogleAuth(OAuthProvider):
     """Verify a Google identity received from Google's TLS token endpoint."""
 
     authorization_url = "https://accounts.google.com/o/oauth2/v2/auth"
+    exchange_url = "https://oauth2.googleapis.com/token"
     callback = "/auth/google/callback"
     flow_cookie = "jarvis-google"
     scope = "openid email profile"
@@ -974,7 +991,7 @@ class GoogleAuth(OAuthProvider):
     @override
     def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
         response = client.post(
-            "https://oauth2.googleapis.com/token",
+            self.exchange_url,
             data={
                 "client_id": self.client_id,
                 "client_secret": self.client_secret,
@@ -999,7 +1016,7 @@ class GoogleAuth(OAuthProvider):
         issuer = claims.get("iss")
         if (
             not isinstance(issuer, str)
-            or issuer not in {"https://accounts.google.com", "accounts.google.com"}
+            or issuer not in GOOGLE_ISSUERS
             or claims.get("aud") != self.client_id
             or claims.get("azp", self.client_id) != self.client_id
             or claims.get("nonce") != _digest("nonce:" + verifier)
@@ -1052,7 +1069,7 @@ def _identity(data: object) -> Identity:
     label = " ".join(name.split())[:80] if isinstance(name, str) else ""
     avatar = data.get("avatar")
     if isinstance(avatar, str) and re.fullmatch(r"(?:a_)?[a-f0-9]{32}", avatar):
-        picture = f"https://cdn.discordapp.com/avatars/{discord}/{avatar}.webp?size=64"
+        picture = f"{DISCORD_PICTURES}/avatars/{discord}/{avatar}.webp?size=64"
     else:
         discriminator = data.get("discriminator")
         index = (
@@ -1060,5 +1077,5 @@ def _identity(data: object) -> Identity:
             if isinstance(discriminator, str) and re.fullmatch(r"[0-9]{4}", discriminator)
             else (int(discord) >> 22) % 6
         )
-        picture = f"https://cdn.discordapp.com/embed/avatars/{index}.png"
+        picture = f"{DISCORD_PICTURES}/embed/avatars/{index}.png"
     return Identity(discord, label or "Discord tester", picture, email=_email(email))

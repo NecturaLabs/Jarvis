@@ -9,6 +9,7 @@ import time
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final, cast, get_args
 
+from jarvis import contract
 from jarvis_host.webchat.usage import Tier, WindowName
 
 if TYPE_CHECKING:
@@ -31,6 +32,7 @@ WRITES: Final = frozenset(
         "/api/accounts/unlink",
     }
 )
+TEXTS: Final[dict[str, str]] = contract.TEXTS["accounts"]
 ACTOR: Final = "owner on Jarvis web"
 _NOT_FOUND: Final[Reply] = ({"error": "Page not found."}, HTTPStatus.NOT_FOUND)
 
@@ -51,7 +53,7 @@ def write(site: Site, user: Identity, path: str, body: dict[str, object]) -> Rep
     known = {profile for _person, profiles in store.accounts() for profile in profiles}
     if path == "/api/accounts/reset-all":
         if body.get("confirm") is not True or set(body) != {"confirm", "window"}:
-            return {"error": "Confirm the reset for everyone."}, HTTPStatus.BAD_REQUEST
+            return {"error": TEXTS["reset_confirm"]}, HTTPStatus.BAD_REQUEST
         error = _reset(known, body, usage)
     elif not isinstance(profile, str) or profile not in known:
         return {"error": "Choose an account."}, HTTPStatus.BAD_REQUEST
@@ -104,7 +106,7 @@ def _tier(profile: str, body: dict[str, object], usage: UsageStore, _devices: De
 def _reset(profiles: set[str], body: dict[str, object], usage: UsageStore) -> str:
     window = body.get("window")
     if window not in get_args(WindowName):
-        return "Choose a usage window or all counters."
+        return TEXTS["reset_window"]
     usage.reset_many(profiles, cast("WindowName", window), actor=ACTOR)
     return ""
 
@@ -112,7 +114,7 @@ def _reset(profiles: set[str], body: dict[str, object], usage: UsageStore) -> st
 def _pause(profile: str, body: dict[str, object], usage: UsageStore, _devices: DeviceStore) -> str:
     paused = body.get("paused")
     if not isinstance(paused, bool):
-        return "Say whether to pause the account."
+        return TEXTS["pause_missing"]
     usage.pause(profile, paused=paused, actor=ACTOR)
     return ""
 
@@ -123,7 +125,7 @@ def _unlink(profile: str, body: dict[str, object], _usage: UsageStore, devices: 
         devices.revoke_profile(profile)
         return ""
     if not isinstance(computer, str) or not devices.revoke(computer, profile):
-        return "That computer is not signed in to this account."
+        return TEXTS["computer_unknown"]
     return ""
 
 
