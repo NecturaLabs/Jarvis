@@ -618,12 +618,16 @@ class RestartError(Exception):
 def test_a_restart_goes_on_without_doing_anything_twice(web: Program) -> None:
     files, saved = web.files(), cast("list[dict[str, object]]", [])
 
+    restarted = threading.Event()
+
     def keep(snapshot: dict[str, object]) -> None:
-        saved.append(json.loads(json.dumps(snapshot)))
-        if (files / "log").exists() and len(model.asked) > 1:
+        saved.append(json.loads(text := json.dumps(snapshot)))
+        counted = cast("dict[str, int]", snapshot.get("budget", {}))  # what the worker saves
+        if counted.get("calls") or '"role": "tool"' in text:  # the command's result is in it
             raise RestartError
 
     def slow(_messages: object) -> dict[str, Any]:
+        restarted.wait(60)  # no step may follow the one that was saved
         return web.called("read_file", path="log")
 
     model = ListModel(
@@ -632,6 +636,7 @@ def test_a_restart_goes_on_without_doing_anything_twice(web: Program) -> None:
     words = "Add a line to the log."
     with pytest.raises(RestartError):
         web.ask(model, words, checkpoint=keep)
+    restarted.set()
     kept = clean_checkpoint(saved[-1])
     assert kept is not None
     model = ListModel([said("It is added.")])

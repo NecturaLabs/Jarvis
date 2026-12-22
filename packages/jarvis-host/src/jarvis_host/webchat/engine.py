@@ -34,7 +34,7 @@ from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import CommandNetwork
 from jarvis_host.webchat.engine_sandbox import held, prepared
-from jarvis_host.webchat.engine_scope import RequestLimits
+from jarvis_host.webchat.engine_scope import Lookups, RequestLimits
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
 from jarvis_host.webchat.engine_turn import HERE, LONGEST_LINE, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
@@ -249,6 +249,7 @@ class EngineSandbox:
         prior = turn.prior_summary if turn is not None else None
         run.window = window or config.Config().strata.context
         run.session, run.words, run.effort = session, words, effort
+        run.lookups = Lookups(budgets.max_lookups, budgets.thorough_lookups)
         folded = prior.get("folded") if isinstance(prior, dict) else 0
         unfolded = history[folded * 2 :] if type(folded) is int and folded > 0 else history
         waiting = run.steers if run.resume is not None and not run.resumed() else []
@@ -355,6 +356,7 @@ class _Run:
     session: str = ""
     effort: str = ""
     words: str = ""
+    lookups: Lookups = field(default_factory=Lookups)
     chat: dict[str, Any] = field(default_factory=dict[str, Any])  # as the engine is given it
     process: Process | None = None
     pending: bytearray = field(default_factory=bytearray)  # the start of a line of the engine
@@ -454,6 +456,7 @@ class _Run:
                 steering=self.events.steering,
                 steers=self.steers,
                 chat=self.chat,
+                lookups=self.lookups,
             )
             for mark in marks(self.chat):
                 request.saw(mark)

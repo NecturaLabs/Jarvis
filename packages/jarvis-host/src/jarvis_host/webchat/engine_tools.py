@@ -27,7 +27,6 @@ from jarvis.jsonutil import obj, objs
 from jarvis.model import ModelCancelledError
 from jarvis_host.childlog import ChildLog
 from jarvis_host.hostprogram import log_level
-from jarvis_host.webchat.engine_scope import ACTION_LIMIT
 from jarvis_host.webchat.sandbox import WRITE_S, ended, open_sandbox, write_within
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -46,7 +45,7 @@ END_S: Final = 1.0
 DESCRIBED: Final = 64  # profiles whose tools and instructions are remembered
 LONGEST: Final = 16 * 1024 * 1024
 REQUEST_ONLY: Final = frozenset({"words", "run_id", "sites", "web_state", "describe", "began"})
-MOST_WAITING: Final = 8  # calls of one request; the engine makes one at a time
+MOST_WAITING: Final = 8  # calls of one request
 FINISH_S: Final = 60.0  # to compare a finished site and ask the model once whether it is done
 
 
@@ -168,12 +167,13 @@ class HostTools:
         call: Mapping[str, object],
         heard: list[Heard],
         request: Request,
-        refused: Callable[[str], str],
+        barred: Callable[[str, bool], tuple[str, str]],
     ) -> None:
         """Run a call. Its result, or that nobody knows it, comes in `results`.
 
         `heard` is the outside text of `request` that the tools do not know yet, by this server's
-        record. It is emptied once they are told. `refused` says why an action has no place left.
+        record. It is emptied once they are told. `barred` says why a tool may not run
+        now, and the reason in one word; it gets the name and whether the tool changes something.
 
         Raises:
             WorkspaceError: more calls wait than the engine ever makes at once.
@@ -184,16 +184,17 @@ class HostTools:
                 raise WorkspaceError
             self._asked[question] = (str(call.get("call") or ""), name)
         if name not in self.names:
-            self._over(question, _failed("Not run: there is no such tool.", started=False))
+            self._over(question, failed("Not run: there is no such tool.", started=False))
             return
-        if name in self.acting and (full := refused(name)):
-            self._over(question, _failed(full, started=False) | {"reason": ACTION_LIMIT})
+        text, reason = barred(name, name in self.acting)
+        if text:
+            self._over(question, failed(text, started=False, reason=reason))
             return
         self._started()
         with self._lock:
             gone = self._gone
         if gone:  # a call begun before it ended is answered by `_read`
-            self._over(question, _failed("Not run: the tools ended early.", started=False))
+            self._over(question, failed("Not run: the tools ended early.", started=False))
             return
         asked = {"id": question, "name": name, "args": call.get("args")}
         marks = {
@@ -212,12 +213,12 @@ class HostTools:
         self.write({"words": words})
 
     def cancel(self, question: str) -> None:
-        """Have a call stop: the host runs one at a time."""
+        """Have one call stop, or never begin if it still waits there."""
         if question in self._asked:
-            self.stop()
+            self.write({"cancel": question})
 
     def stop(self) -> None:
-        """Have whatever runs there stop."""
+        """Have whatever runs there stop, and nothing begin any more."""
         if self._asked:
             self.write({"stop": True})
 
@@ -276,7 +277,11 @@ class HostTools:
             for question in left:  # nobody knows what became of them
                 self._over(
                     question,
-                    _failed("The tools ended early. What this call did is unknown.", started=True),
+                    failed(
+                        "The tools ended early. What this call did is unknown.",
+                        started=True,
+                        reason="cancelled",
+                    ),
                 )
 
     def _line(self, line: bytes) -> None:
@@ -301,19 +306,20 @@ class HostTools:
 
     def _over(self, question: str, result: dict[str, Any]) -> None:
         with self._lock:
-            call, name = self._asked.pop(question, ("", ""))
-        if not name:
+            asked = self._asked.pop(question, None)
+        if asked is None:
             return  # no such call was made
-        self.results.put((question, call, result))
+        self.results.put((question, asked[0], result))
         self.wake()
 
 
-def _failed(text: str, *, started: bool) -> dict[str, Any]:
+def failed(text: str, *, started: bool, reason: str = "denied") -> dict[str, Any]:
+    """Return the result of a call that did not run, or of which nobody knows what it did."""
     return {
         "ok": False,
         "started": started,
         "uncertain": started,
-        "reason": "cancelled" if started else "denied",
+        "reason": reason,
         "text": text,
         "origin": "own",
     }

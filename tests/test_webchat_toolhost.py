@@ -4,13 +4,20 @@ import json
 import os
 import queue
 import threading
+import time
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, TextIO
 
 import pytest
 
 from jarvis import config
-from jarvis.operations import Operation, OperationError, Result, UncertainOutcomeError
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+)
 from jarvis_host.webchat import download, toolhost, worker
 
 if TYPE_CHECKING:
@@ -173,6 +180,38 @@ def test_a_tool_that_fails_is_a_result(
     ended = host.call("workspace_download", url="https://tides.example/a.pdf", path="a.pdf")
     assert (ended["ok"], ended["uncertain"]) == (False, uncertain)
     assert "secret detail" not in ended["text"]
+
+
+def test_only_the_call_that_was_withdrawn_ends(
+    serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    began, real = threading.Event(), download.operation
+
+    def slow(_args: dict[str, Any]) -> Result:
+        began.set()
+        while not (request := current_request()) or not request.cancelled():
+            time.sleep(0.01)
+        return Result("Ended.", ok=False)
+
+    def slower(*args: Any, **more: Any) -> Operation:  # ruff: ignore[any-type] - passed on
+        return replace(real(*args, **more), run=slow, prepare=None)
+
+    monkeypatch.setattr(download, "operation", slower)
+    host = serve()
+    host.next("ready")
+    args = {"url": "https://tides.example/a.pdf", "path": "a.pdf"}
+    host.send(call={"id": "a", "name": "workspace_download", "args": args})
+    host.next("scope")
+    host.send(scoped={"label": "CHANGE", "task": {"words": "Save the tides."}})
+    assert began.wait(20)
+    for question in ("b", "c"):
+        host.send(call={"id": question, "name": "time_now", "args": {}})
+    host.send(cancel="b")
+    host.send(cancel="a")
+    first, second, third = (host.next("result") for _ in "abc")
+    assert (first["id"], first["text"]) == ("a", "Ended.")
+    assert (second["id"], second["ok"], second["started"]) == ("b", False, False)
+    assert (third["id"], third["ok"]) == ("c", True)
 
 
 def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> None:

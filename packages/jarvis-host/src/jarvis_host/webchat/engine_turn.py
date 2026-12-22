@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis.agent.constants import MAINTENANCE
+from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
 from jarvis.agent.content import ON_THE_PC_VALUES
 from jarvis.agent.hooks import CallShown, Progress, with_digests
 from jarvis.agent.longrun import heard_again, heard_row, take_in
@@ -40,7 +40,8 @@ from jarvis_host.activity import progress_parts
 from jarvis_host.webchat.engine_chat import kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_receipts import Receipts
-from jarvis_host.webchat.engine_scope import ACTION_LIMIT, WORKSPACE
+from jarvis_host.webchat.engine_scope import ACTION_LIMIT, STOPPED, WORKSPACE, Lookups
+from jarvis_host.webchat.engine_tools import MOST_WAITING, failed
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
 from jarvis_host.webchat.turn_memory import clean_turn_memory
@@ -157,6 +158,12 @@ class Kept:
             self.audit.record("action_limit", op=op, limit=limit, window_s=window_s)
             return self.actions.refusal()
 
+    def capped(self, op: str, lookups: int) -> None:
+        """Note that a tool was refused as the request has looked enough up (`max_lookups`)."""
+        with self._lock:
+            if not self.ended:
+                self.audit.record("lookups_capped", op=op[:80], lookups=lookups)
+
     def end(self) -> None:
         """Let no check that is still under way write here: the folders are about to be closed."""
         with self._lock:
@@ -188,6 +195,7 @@ class EngineLines:
     began: int = field(default_factory=lambda: int(time.time()))  # also before a restart
     done: dict[str, object] = field(default_factory=dict[str, object])  # for the chat
     asked: set[str] = field(default_factory=set[str])  # the names of the tools that ran there
+    lookups: Lookups = field(default_factory=Lookups)
     steps: OperationSteps = field(default_factory=OperationSteps)
     receipts: Receipts = field(default_factory=Receipts)
     _sent: list[str] = field(default_factory=list[str])  # steers sent, by their place
@@ -197,6 +205,8 @@ class EngineLines:
     _checks: threading.Semaphore = field(
         default_factory=lambda: threading.BoundedSemaphore(CHECKS_AT_ONCE)
     )
+    _open: dict[str, str] = field(default_factory=dict[str, str])  # tools under way, by question
+    _held: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # not begun yet
     _calls: dict[str, tuple[str, dict[str, Any]]] = field(
         default_factory=dict[str, tuple[str, dict[str, Any]]]
     )
@@ -314,8 +324,13 @@ class EngineLines:
         self.model.ask(Call(_key(message), obj(message.get("body")), seconds))
 
     def _cancel(self, message: dict[str, Any]) -> None:
-        self.model.cancel(message.get("id"))
-        self.tools.cancel(_key(message))
+        key = _key(message)
+        self.model.cancel(key)
+        self.tools.cancel(key)
+        for asked in [held for held in self._held if held["id"] == key]:
+            self._held.remove(asked)
+            withdrawn = failed(STOPPED, started=False, reason="cancelled")
+            self._tool_ended(key, str(asked.get("call") or ""), withdrawn)
 
     def _answered(self, call: Call) -> None:
         self.model.over()
@@ -364,10 +379,37 @@ class EngineLines:
     # Tools
 
     def _tool_call(self, message: dict[str, Any]) -> None:
-        """Start a tool of this server. `HostTools` refuses one this request does not have."""
+        """Start a tool of this server. `HostTools` refuses one this request does not have.
+
+        Raises:
+            WorkspaceError: the question is open already, or more wait than an engine ever asks.
+        """
         self._stop_check()
-        self.asked.add(str(message.get("name", "")))
-        self.tools.start(_key(message), message, self._heard, self.request, self.kept.refused)
+        key = _key(message)
+        if key in self._open or any(held["id"] == key for held in self._held):
+            raise WorkspaceError
+        if len(self._open) + len(self._held) >= MOST_WAITING:
+            raise WorkspaceError
+        self._held.append(message)
+        self._start_held()
+
+    def _start_held(self) -> None:
+        """Start what waits, but nothing beyond the last look-ups until their results are here."""
+        while self._held and not self.lookups.last(len(self._open)):
+            if self.stopping or self.cancelled():
+                return
+            message = self._held.pop(0)
+            key, name = _key(message), str(message.get("name", ""))
+            self._open[key] = name
+            self.asked.add(name)
+            self.tools.start(key, message, self._heard, self.request, self._barred)
+
+    def _barred(self, name: str, acting: bool) -> tuple[str, str]:  # ruff: ignore[boolean-annotated-positional-parameter] - `HostTools.start` calls it
+        """Return why a tool may not run now, and the reason in one word; "" when it may."""
+        if self.lookups.spent():
+            self.kept.capped(name, self.lookups.done)
+            return LOOKED_ENOUGH, "blocked"
+        return (self.kept.refused(name) if acting else ""), ACTION_LIMIT
 
     def _check(self, message: dict[str, Any]) -> None:
         """Say whether an edit or command of the engine may begin. The model may be asked.
@@ -383,12 +425,7 @@ class EngineLines:
         def decide() -> None:
             answer: dict[str, object] = {"ok": False, "text": UNCHECKED, "reason": "incomplete"}
             try:
-                allowed = self.limits.allows(name, args)
-                # A yes only once the action has its place.
-                if allowed.get("ok") is True and name not in _CHECKED:
-                    allowed = answer  # a name of the sandbox's choosing reaches no log
-                full = self.kept.refused(name) if allowed.get("ok") is True else ""
-                answer = {"ok": False, "text": full, "reason": ACTION_LIMIT} if full else allowed
+                answer = self._allowed(name, args)
             except Exception:  # the engine waits for a word
                 log.exception("What a web request may change could not be checked.")
             finally:
@@ -397,8 +434,22 @@ class EngineLines:
 
         threading.Thread(target=carrying(decide), name="jarvis-web-check", daemon=True).start()
 
+    def _allowed(self, name: str, args: dict[str, Any]) -> dict[str, object]:
+        """Return the answer to a check: a yes only once the action has its place."""
+        if name not in _CHECKED:  # a name of the sandbox's choosing reaches no log
+            return {"ok": False, "text": UNCHECKED, "reason": "incomplete"}
+        if self.lookups.spent():  # the model need not read the user's words for this
+            text, reason = self._barred(name, acting=False)
+            return {"ok": False, "text": text, "reason": reason}
+        allowed = self.limits.allows(name, args)
+        if allowed.get("ok") is not True:
+            return allowed
+        text, reason = self._barred(name, acting=True)
+        return {"ok": False, "text": text, "reason": reason} if text else allowed
+
     def _tool_ended(self, question: str, call: str, result: dict[str, object]) -> None:
         self._tell({"web_state": result.pop("web_state", None)})
+        began = self._open.pop(question, "")
         origin = self._from[call] = str(result.get("origin", ""))
         if origin != "own":
             origin = self._from[call] = origin if origin in ORIGINS else Origin.WEB.value
@@ -406,10 +457,15 @@ class EngineLines:
             self._private |= origin in _PRIVATE
             # What only this text names is no wish of the user's, for a command's hosts either.
             self._saw(Heard(origin, str(result.get("text", ""))))
-        if call and self._checkpoint is not None:  # a restart from now on finds it
-            obj(self._checkpoint["finished"])[call] = result
+        if origin == Origin.WEB and result.get("ok") is True and began not in self.tools.acting:
+            name, args = self._calls.get(call, ("", {}))
+            self.lookups.ended(args if name == began else {})
+        if self._checkpoint is not None:  # a restart from now on finds it
+            if call:
+                obj(self._checkpoint["finished"])[call] = result
             self._save()
         self._say("tool_result", id=question, result=result)
+        self._start_held()
 
     def _saw(self, heard: Heard) -> None:
         """Keep what the request read from outside, for the checks here and those of the tools."""
@@ -513,6 +569,8 @@ class EngineLines:
         ids = message.get("ids")
         fresh = self._sent[self._taken :][: len(ids) if isinstance(ids, list) else 0]
         self._taken += len(fresh)
+        if fresh:  # new words may be looked up anew, as the Python agent has it
+            self.lookups.done = 0
         for words in fresh:
             self.steers.append(words)
             self.request.added(words)
@@ -542,6 +600,9 @@ class EngineLines:
         work = obj(self._checkpoint.get("work"))
         self.receipts.restore(obj(work.get("receipts")))
         self.asked.update(obj(work.get("asked")))
+        match work.get("lookups"):
+            case [int(done), bool(thorough)]:
+                self.lookups.done, self.lookups.thorough = done, thorough
         for key, row in obj(work.get("open")).items():
             match row:
                 case [str(name), str(raw)]:
@@ -565,6 +626,7 @@ class EngineLines:
         waiting = {key: self._calls[key] for key in self._unstarted}
         return {
             "began": self.began,
+            "lookups": [self.lookups.done, self.lookups.thorough],
             "asked": dict.fromkeys(self.asked, True),
             "receipts": self.receipts.kept(),
             "open": {key: [name, json.dumps(args)] for key, (name, args) in waiting.items()},

@@ -6,9 +6,9 @@ same user. Nothing here talks to a model or decides what to do next.
 
 One JSON object per line. The server sends the set-up first, then `{"call": {...}}`,
 `{"words": ...}` for what the user added, the answers `watched`, `scoped` and `verified`,
-`{"finish": ...}` once the engine has replied, and `{"stop": true}`. This program writes `ready`,
-`result`, `finished`, the questions `scope` and `verify`, and the worker's own lines `alive`,
-`watch` and `shown_image`.
+`{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
+for all. This program writes `ready`, `result`, `finished`, the questions `scope` and `verify`, and
+the worker's own lines `alive`, `watch` and `shown_image`.
 """
 
 import base64
@@ -38,6 +38,8 @@ from jarvis.policy import Origin, Verdict, action_hash, decide
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
 from jarvis_host.webchat import download, shell, worker
+from jarvis_host.webchat.engine_scope import STOPPED
+from jarvis_host.webchat.engine_tools import failed
 from jarvis_host.webchat.proof import UNFINISHED, WRITERS, Proof
 from jarvis_host.webchat.reply_images import ShownImages
 from jarvis_host.webchat.site_tools import SiteTools
@@ -90,10 +92,16 @@ NO_LIMIT_S = 86_400.0
 
 @dataclass(slots=True)
 class Clock:
-    """How long the current call may take, and whether the request was stopped."""
+    """How long the current call may take, and whether it or the request was stopped."""
 
     ends: float = math.inf
     stopped: threading.Event = field(default_factory=threading.Event)
+    withdrawn: set[str] = field(default_factory=set[str])  # calls, also ones not begun yet
+    call: str = ""
+
+    def over(self) -> bool:
+        """Whether the current call must end, by itself or with the request."""
+        return self.stopped.is_set() or self.call in self.withdrawn
 
     def left(self) -> float:
         """Return the seconds the current call still has."""
@@ -299,6 +307,8 @@ class Inbox:
                     self.videos.answer(message["watched"])
                 elif message.get("stop") is True:
                     self.clock.stopped.set()
+                elif "cancel" in message:
+                    self.clock.withdrawn.add(str(message["cancel"]))
                 elif "scoped" in message or "verified" in message:
                     self.answers.put(message)
                 else:
@@ -413,7 +423,7 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
         foreign=False,
         words=str(first.get("words", "")),
         time_left=clock.left,
-        cancelled=clock.stopped.is_set,
+        cancelled=clock.over,
     ) as request:
         host = set_up(first, request, inbox)
         emit({"ready": host.described() if first.get("describe") is True else {}})
@@ -433,7 +443,11 @@ def serve(emit: Callable[[dict[str, object]], None] = worker.emit) -> None:
                 seconds = call.get("seconds")
                 left = float(seconds) if isinstance(seconds, int | float) else NO_LIMIT_S
                 clock.ends = time.monotonic() + left
-                result = host.call(str(call.get("name", "")), call.get("args"))
+                clock.call = str(call.get("id", ""))
+                if clock.over():  # while it waited its turn
+                    result = failed(STOPPED, started=False, reason="cancelled")
+                else:
+                    result = host.call(str(call.get("name", "")), call.get("args"))
                 emit({"result": {"id": call.get("id"), **result}})
         finally:
             host.jarvis.agent.release_operations()
