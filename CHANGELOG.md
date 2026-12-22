@@ -246,6 +246,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   ("4111 1111 1111 1111 12/27") or a house number before it. Before, most of these were kept, and a web search that held
   one was sent. Two phone numbers with only a space between them are also refused more often, 18 in 100 instead of 10.
   What is already kept stays as it is.
+- The terminal client's input history leaves out every line that gives a value to the name of a secret, such as
+  `cookie: ...`, `passwd=...` or a password in JSON. Before, it knew only `token`, `api_key`, `password` and `secret`.
 - `jarvis memory correct` sees that a memory is already kept in Hindi and other scripts with vowel signs, as `jarvisctl`
   does. Before, it kept the same words twice.
 - When a step is refused or fails, the terminal client's model is told which one, why, and what it may do next. An

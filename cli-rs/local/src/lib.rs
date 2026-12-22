@@ -24,7 +24,7 @@ mod trust;
 pub use args::TOOLS;
 pub use calc::Sources as Numbers;
 pub use folders::Folders;
-pub use jarvis_secrets::credential_input;
+pub use jarvis_secrets::{credential_input, is_secret_field};
 pub use notes::{note_block, outside_note};
 pub use provenance::{from_outside, owned, owns_effect, repeats};
 pub use trust::{

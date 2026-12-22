@@ -3,11 +3,13 @@ use crate::{Profile, storage};
 use anyhow::{Context, Result, bail, ensure};
 use jarvis_engine::conversation::{Conversation, digest, id, now};
 use jarvis_local::ProfileDir;
+use regex::Regex;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     fs, io,
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -133,18 +135,26 @@ fn read_json(path: &Path) -> Result<Value> {
 const INPUT_LIMIT: usize = 200;
 const OWNER_PREFIX: &str = "# jarvis-owner ";
 
+/// Whether a message may be kept for the next session. This is stricter than masking: what gives a
+/// value to the name of a secret stays out, however short the value is.
 fn eligible_input(text: &str) -> bool {
-    static SENSITIVE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(concat!(
-        r"(?i:\b(?:\w*token|api[_-]?key|password|secret)\s*[:=]|\bbearer\s+\S+|data:(?:image|video)/)",
-        r"|\[Image #|\[Video #|\[Pasted text #|\[redacted\]|[\u202a-\u202e\u2066-\u2069]"
-    )).unwrap()
+    static NAMED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"([\w-]+)["']?\s*[:=]"#).unwrap());
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i:\bbearer\s+\S+|data:(?:image|video)/)",
+            r"|\[Image #|\[Video #|\[Pasted text #|\[redacted\]|[\u202a-\u202e\u2066-\u2069]"
+        ))
+        .unwrap()
     });
     !text.trim().is_empty()
         && text.chars().nth(500).is_none()
         && text.lines().nth(5).is_none()
         && !jarvis_local::credential_input(text)
-        && !SENSITIVE.is_match(text)
+        && !OTHER.is_match(text)
+        && !NAMED
+            .captures_iter(text)
+            .any(|named| jarvis_local::is_secret_field(&named[1]))
         && storage::redacted(text) == text
 }
 
@@ -1178,6 +1188,10 @@ mod tests {
         for text in [
             "[Video #1]",
             "[Image #1]",
+            "Cookie: theme=dark",
+            "db_passwd : hunter2",
+            "my-api-key=x",
+            "{\"password\": \"x\"}",
             "[Pasted text #3 +6 lines]",
             "password = fixture",
             "echo fixture | sudo -S true",
