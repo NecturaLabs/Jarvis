@@ -1,14 +1,16 @@
 //! One local tool loop for terminal, one-shot and ACP turns.
 pub(crate) mod context;
+pub(crate) mod conversation;
 mod intent;
 mod shown;
 mod title;
 use crate::{
     Profile,
-    sessions::{Conversation, digest, folder_id, id},
+    sessions::{Session, folder_id},
     storage, tools,
 };
 use anyhow::{Context, Result, ensure};
+use conversation::{Conversation, digest, id};
 use jarvis_gateway::{Gateway, SearchLimits};
 use jarvis_local::Local;
 use serde_json::{Value, json};
@@ -76,7 +78,7 @@ const MAX_WRITE: u64 = 64 * 1024;
 pub struct Host {
     pub p: Profile,
     pub folder: PathBuf,
-    pub conv: Conversation,
+    pub session: Session,
     pub gateway: Gateway,
     pub local: Local,
     pub model: String,
@@ -148,7 +150,7 @@ impl Runtime {
         channel: &'static str,
         mode: &str,
         effort: &str,
-        conv: Conversation,
+        session: Session,
     ) -> Result<Self> {
         let folder = storage::canonical(&folder)?;
         let mut gateway = Gateway::new(p.state.clone()).map_err(anyhow::Error::msg)?;
@@ -159,7 +161,7 @@ impl Runtime {
             access || channel == "editor",
             "Trust the starting folder in a terminal first"
         );
-        let sid = &conv.sid[conv.sid.len().saturating_sub(12)..];
+        let sid = &session.conv.sid[session.conv.sid.len().saturating_sub(12)..];
         let mut local = Local::new(
             folder.clone(),
             p.state.clone(),
@@ -176,7 +178,7 @@ impl Runtime {
             .unwrap_or(20000)
             .clamp(500, 200000) as usize;
         local.set_budget(budget);
-        let _ = local.bind_scratch(&p.temp_dir(), &conv.sid);
+        let _ = local.bind_scratch(&p.temp_dir(), &session.conv.sid);
         let disabled = tools::CATALOG["tools"]
             .as_array()
             .unwrap()
@@ -189,7 +191,7 @@ impl Runtime {
             host: Host {
                 p,
                 folder,
-                conv,
+                session,
                 gateway,
                 local,
                 model: String::new(),
@@ -215,8 +217,8 @@ impl Runtime {
         })
     }
     pub fn active(&self) -> bool {
-        self.host.conv.retained()
-            && self.host.conv.current_owner(&self.host.p)
+        self.host.session.retained()
+            && self.host.session.current_owner(&self.host.p)
             && folder_id(&self.host.folder).is_ok_and(|v| v == self.host.identity)
             && (!self.host.access || self.host.local.allowed())
             && self.host.gateway.active()
@@ -266,7 +268,9 @@ impl Runtime {
             &[],
         );
         // The model server's own count, once known, so the figure does not jump when a task ends.
-        let ratio = self.host.conv.meta["token_ratio"].as_f64().unwrap_or(1.);
+        let ratio = self.host.session.conv.meta["token_ratio"]
+            .as_f64()
+            .unwrap_or(1.);
         let counted = |estimate: usize| (estimate as f64 * ratio).ceil() as usize;
         let fixed = counted(
             (self.system().chars().count() + json!(schemas).to_string().chars().count())
@@ -276,6 +280,7 @@ impl Runtime {
         let budget = self.memory_budget();
         let memory = self
             .host
+            .session
             .conv
             .messages(budget * 3)
             .iter()
@@ -290,9 +295,9 @@ impl Runtime {
         let memory = counted(memory);
         let used = fixed + memory;
         let percent = ((used as f64 * 100. / self.context.max(1) as f64).round() as usize).min(100);
-        let turns = self.host.conv.turns().len();
+        let turns = self.host.session.conv.turns().len();
         let suffix = if turns == 1 { "" } else { "s" };
-        let summary = if self.host.conv.data["summary"]
+        let summary = if self.host.session.conv.data["summary"]
             .as_str()
             .is_some_and(|s| !s.is_empty())
         {
@@ -313,6 +318,7 @@ impl Runtime {
         let mut report = report;
         if let Some(metrics) = self
             .host
+            .session
             .conv
             .active_turns()
             .iter()
@@ -541,7 +547,7 @@ impl Runtime {
     /// Text the user did not write: what tools returned in this chat, and answers drawn from it.
     fn seen_text(&self, t: &Turn) -> Vec<String> {
         let mut seen = t.results.clone();
-        for turn in self.host.conv.turns() {
+        for turn in self.host.session.conv.turns() {
             let work = turn["work"].as_array().into_iter().flatten();
             seen.extend(
                 work.filter(|m| m["role"] == "tool")
@@ -551,8 +557,11 @@ impl Runtime {
                 seen.extend(turn["reply"].as_str().map(str::to_owned));
             }
         }
-        for summary in [&self.host.conv.data["summary"], &json!(t.window.summary)] {
-            if self.host.conv.data["summary_outside"] == true || !t.outside.is_empty() {
+        for summary in [
+            &self.host.session.conv.data["summary"],
+            &json!(t.window.summary),
+        ] {
+            if self.host.session.conv.data["summary_outside"] == true || !t.outside.is_empty() {
                 seen.extend(summary.as_str().map(str::to_owned));
             }
         }
@@ -632,7 +641,7 @@ impl Runtime {
         {
             ui.emit(json!({"type":"notice","text":format!("Could not save the unfinished request. {error}")}));
         }
-        if self.host.conv.retained() && !self.receipts.is_empty() {
+        if self.host.session.retained() && !self.receipts.is_empty() {
             self.host
                 .local
                 .finish_turn(result.is_err())
@@ -731,14 +740,14 @@ impl Runtime {
                     self.active() && !cancel.load(Ordering::Acquire),
                     Cancelled("Cancelled")
                 );
-                self.host.conv.verify_revision()?;
+                self.host.session.verify_revision()?;
                 "Could not summarize earlier turns. History unchanged."
             }
         };
         let quiet = text == "Conversation compacted";
         let mut notice = json!({"type":"notice","text":text,"quiet":quiet});
         if quiet {
-            notice["summary"] = self.host.conv.data["summary"].clone();
+            notice["summary"] = self.host.session.conv.data["summary"].clone();
         }
         ui.emit(notice);
         Ok(())
@@ -774,8 +783,8 @@ impl Runtime {
         };
         messages.push(json!({"role":"system","content":self.system()}));
         *request = input.to_owned();
-        self.host.conv.verify_revision()?;
-        if !self.host.conv.active_turns().is_empty()
+        self.host.session.verify_revision()?;
+        if !self.host.session.conv.active_turns().is_empty()
             && self.context_estimate().used >= self.compact_at()
         {
             state.window.history_tried = true;
@@ -819,7 +828,7 @@ impl Runtime {
             .number("chat", "max_tool_calls", 40)
             .clamp(1, 200);
         let mut calls = 0;
-        let mut guard = crate::claims::Guard::after(self.host.conv.turns());
+        let mut guard = crate::claims::Guard::after(self.host.session.conv.turns());
         if let Some((args, result)) = ran.take() {
             messages[begin - 1]["content"] = json!(format!("{input}\n\n{TYPED_COMMAND}"));
             messages.extend(typed_call(&args, &result));
@@ -885,7 +894,7 @@ impl Runtime {
                 state.window.history_tried = true;
                 self.compact_earlier(cancel, ui)?;
             }
-            let rehydration = state.rehydration(&self.host.conv);
+            let rehydration = state.rehydration(&self.host.session.conv);
             let through = state.window.through;
             let mut body = state.window.request(
                 self,
@@ -1009,7 +1018,7 @@ impl Runtime {
             if let Some(count) = response["usage"]["prompt_tokens"].as_u64() {
                 state.window.calibrate(count);
                 if let Some(ratio) = state.window.ratio {
-                    self.host.conv.meta["token_ratio"] = json!(ratio);
+                    self.host.session.conv.meta["token_ratio"] = json!(ratio);
                 }
             }
             if let Some(metrics) = &mut state.window.metrics
@@ -1478,7 +1487,7 @@ impl Runtime {
                 }
                 if ok
                     && let Some(list) =
-                        state.stale_list(name, at + 1 == tools.len(), &self.host.conv)
+                        state.stale_list(name, at + 1 == tools.len(), &self.host.session.conv)
                 {
                     reminder = Some(list);
                 }
@@ -1622,7 +1631,7 @@ impl Runtime {
         unfinished: Option<&str>,
     ) -> Result<()> {
         let keep = self.host.p.text("chat", "memory_detail", "full") == "full";
-        self.host.conv.append(
+        self.host.session.conv.append(
             input,
             reply,
             if keep {
@@ -1654,7 +1663,7 @@ impl Runtime {
             && unfinished.is_none()
             && state.outside.is_empty()
             && !state.thought.trim().is_empty()
-            && let Some(last) = self.host.conv.data["turns"]
+            && let Some(last) = self.host.session.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
@@ -1662,14 +1671,14 @@ impl Runtime {
             last["thought"] = json!(storage::redacted(&thought));
         }
         if let Some(kind) = unfinished
-            && let Some(last) = self.host.conv.data["turns"]
+            && let Some(last) = self.host.session.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
             last["unfinished"] = json!(kind);
         }
         if let Some(metrics) = &state.window.metrics
-            && let Some(last) = self.host.conv.data["turns"]
+            && let Some(last) = self.host.session.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
@@ -1677,7 +1686,7 @@ impl Runtime {
         }
         if keep
             && state.window.through > 0
-            && let Some(last) = self.host.conv.data["turns"]
+            && let Some(last) = self.host.session.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
@@ -1694,18 +1703,18 @@ impl Runtime {
         if self.channel == "editor"
             && keep
             && !state.activity.is_empty()
-            && let Some(last) = self.host.conv.data["turns"]
+            && let Some(last) = self.host.session.conv.data["turns"]
                 .as_array_mut()
                 .and_then(|v| v.last_mut())
         {
             last["activity"] = json!(state.activity);
         }
         if let Some(entries) = &state.plan_entries {
-            self.host.conv.set_plan(entries.clone());
+            self.host.session.conv.set_plan(entries.clone());
         }
-        self.host.conv.record_touched(&state.touched);
-        self.host.conv.meta["effort"] = json!(self.effort);
-        self.host.conv.save_turn(&self.host.p, &state.media)
+        self.host.session.conv.record_touched(&state.touched);
+        self.host.session.conv.meta["effort"] = json!(self.effort);
+        self.host.session.save_turn(&self.host.p, &state.media)
     }
     fn execute(
         &mut self,
@@ -1779,7 +1788,7 @@ impl Runtime {
                 };
                 if !self.host.gateway.active()
                     || !self.host.local.allowed()
-                    || !self.host.conv.retained()
+                    || !self.host.session.retained()
                     || cancel.load(Ordering::Acquire)
                 {
                     return "deny".into();
@@ -2911,7 +2920,7 @@ impl Turn {
         if !files.is_empty() {
             sections.push(format!(
                 "Files written in this chat: {}",
-                files[files.len().saturating_sub(crate::sessions::MAX_FILES)..].join(", ")
+                files[files.len().saturating_sub(conversation::MAX_FILES)..].join(", ")
             ));
         }
         sections.join("\n\n")

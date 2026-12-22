@@ -362,7 +362,7 @@ fn one_shot(
         jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
     }
     let effort = args.effort.clone().unwrap_or_else(|| p.effort().into());
-    let conv = sessions::Conversation::new(&folder, &effort);
+    let conv = sessions::Session::new(&folder, &effort);
     let mut runtime = match agent::Runtime::open(p, folder, "one-shot", mode, &effort, conv) {
         Ok(rt) => rt,
         Err(e) => {

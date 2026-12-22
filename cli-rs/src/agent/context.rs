@@ -1,6 +1,6 @@
 //! Bound model input independently of the durable session.
+use super::conversation::{message_chars, now, take_escaped};
 use super::{Interaction, Runtime, inert};
-use crate::sessions::{message_chars, take_escaped};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -432,7 +432,7 @@ impl Runtime {
     /// newest stay word for word while they are small. A long one is summarized as well: kept
     /// whole, it alone would fill the window again.
     pub fn fold_count(&self) -> Option<usize> {
-        let active = self.host.conv.active_turns();
+        let active = self.host.session.conv.active_turns();
         let small = self.context * 3 * KEEP_PERCENT / 100;
         (0..active.len().min(3)).rev().find_map(|keep| {
             let fold = active.len() - keep;
@@ -460,17 +460,17 @@ impl Runtime {
         let Some(fold_count) = self.fold_count() else {
             return Ok(false);
         };
-        let (items, _) = self.summary_items(&self.host.conv.active_turns()[..fold_count]);
+        let (items, _) = self.summary_items(&self.host.session.conv.active_turns()[..fold_count]);
         if items.is_empty() {
             return Ok(false);
         }
-        let _lease = self.host.conv.compact_lease()?;
-        let previous = self.host.conv.data["summary"]
+        let _lease = self.host.session.compact_lease()?;
+        let previous = self.host.session.conv.data["summary"]
             .as_str()
             .unwrap_or("")
             .to_owned();
         let focus = clean_focus(focus);
-        let boundary = self.host.conv.summary_upto();
+        let boundary = self.host.session.conv.summary_upto();
         let claim_input = json!({
             "previous": previous,
             "boundary": boundary,
@@ -481,7 +481,7 @@ impl Runtime {
         if !requested
             && !self
                 .host
-                .conv
+                .session
                 .check_compaction_claim(&self.host.p, &claim_input)?
         {
             anyhow::bail!("Already attempted to compact this history.");
@@ -497,7 +497,7 @@ impl Runtime {
                 if !cancel.load(Ordering::Acquire) && self.active() {
                     let _ = self
                         .host
-                        .conv
+                        .session
                         .record_compaction_attempt(&self.host.p, &claim_input);
                 }
                 return Err(err);
@@ -508,7 +508,7 @@ impl Runtime {
         if summary.chars().count() + 256 >= total_input_chars {
             let _ = self
                 .host
-                .conv
+                .session
                 .record_compaction_attempt(&self.host.p, &claim_input);
             return Ok(false);
         }
@@ -516,23 +516,23 @@ impl Runtime {
             !cancel.load(Ordering::Acquire) && self.active(),
             "Compaction cancelled"
         );
-        self.host.conv.backup_for_compaction(&self.host.p)?;
-        let old = self.host.conv.data.clone();
-        let meta = self.host.conv.meta.clone();
+        self.host.session.backup_for_compaction(&self.host.p)?;
+        let old = self.host.session.conv.data.clone();
+        let meta = self.host.session.conv.meta.clone();
         let new_boundary = boundary + fold_count;
-        self.host.conv.data["summary"] = json!(summary);
-        self.host.conv.data["summary_outside"] = json!(true);
-        self.host.conv.data["summary_private"] = json!(true);
-        self.host.conv.data["summary_upto"] = json!(new_boundary);
-        self.host.conv.data["compact_meta"] = json!({
-            "at": crate::sessions::now(),
+        self.host.session.conv.data["summary"] = json!(summary);
+        self.host.session.conv.data["summary_outside"] = json!(true);
+        self.host.session.conv.data["summary_private"] = json!(true);
+        self.host.session.conv.data["summary_upto"] = json!(new_boundary);
+        self.host.session.conv.data["compact_meta"] = json!({
+            "at": now(),
             "folded": new_boundary,
             "focus": focus,
         });
-        if let Err(e) = self.host.conv.save(&self.host.p) {
-            if self.host.conv.data["revision"] == old["revision"] {
-                self.host.conv.data = old;
-                self.host.conv.meta = meta;
+        if let Err(e) = self.host.session.save(&self.host.p) {
+            if self.host.session.conv.data["revision"] == old["revision"] {
+                self.host.session.conv.data = old;
+                self.host.session.conv.meta = meta;
             }
             return Err(e);
         }
@@ -631,11 +631,11 @@ impl Window {
     /// Whether the earlier conversation leaves this request too little room for its own work.
     pub(super) fn crowded(&self, rt: &Runtime, messages: &[Value], schemas: &[Value]) -> bool {
         let (header, work) = messages.split_at(2);
-        if self.history_tried || work.is_empty() || rt.host.conv.active_turns().is_empty() {
+        if self.history_tried || work.is_empty() || rt.host.session.conv.active_turns().is_empty() {
             return false;
         }
         let room = (self.fits(rt.compact_at()) * 3).saturating_sub(Self::fixed(header, schemas));
-        let history = message_chars(&rt.host.conv.messages(rt.memory_budget() * 3));
+        let history = message_chars(&rt.host.session.conv.messages(rt.memory_budget() * 3));
         history > room / 3 && history + self.chars_without(work, newest_step(work)) > room
     }
 
@@ -731,7 +731,7 @@ impl Window {
     ) -> bool {
         let room = rt.summary_room().0;
         let lines = format_work_lines(&tail[..end], result_limit(tail[..end].iter(), room / 2));
-        let brief = task_brief(request, rt.host.conv.turns().last(), room / 6);
+        let brief = task_brief(request, rt.host.session.conv.turns().last(), room / 6);
         if lines.is_empty() {
             return false;
         }
@@ -859,7 +859,7 @@ impl Window {
             .max(rt.context / 8);
         let capacity = (self.fits(rt.context - reserve) * 3).saturating_sub(fixed);
         let room = (self.due(rt.compact_at()) * 3).saturating_sub(fixed);
-        let history = |limit: usize| message_chars(&rt.host.conv.messages(limit));
+        let history = |limit: usize| message_chars(&rt.host.session.conv.messages(limit));
         let mut history_size = history(self.history.unwrap_or(rt.memory_budget() * 3));
         // One step can think for a fifth of the window. Its call and result say what came of it.
         if history_size + self.work_chars(work) > room.min(capacity) {
@@ -884,7 +884,7 @@ impl Window {
         let prior_notes = message_chars(&self.notes);
         let started = std::time::Instant::now();
         let fitted = self.fit_work(rt, work, request, rehydration, capacity, cancel, ui)?;
-        let history = rt.host.conv.messages(
+        let history = rt.host.session.conv.messages(
             self.history
                 .unwrap_or(rt.memory_budget() * 3)
                 .min(capacity.saturating_sub(message_chars(&fitted))),

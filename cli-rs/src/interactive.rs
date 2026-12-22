@@ -8,7 +8,7 @@ mod slash_tests;
 use crate::{
     Args, Profile, Reply, account,
     agent::{self, ContextEstimate, Interaction, Runtime},
-    sessions::{self, Conversation},
+    sessions::{self, Session},
     storage,
 };
 use anyhow::{Context, Result, ensure};
@@ -47,16 +47,16 @@ struct LiveSnapshot {
 impl LiveSnapshot {
     fn sync(&mut self, rt: &Runtime, wake_listening: bool, context: ContextEstimate) {
         self.profile = Some(rt.host.p.clone());
-        if self.session_id != rt.host.conv.sid {
+        if self.session_id != rt.host.session.conv.sid {
             #[cfg(target_os = "linux")]
             self.jobs.shutdown();
             self.followups = followups::Followups::default();
-            self.session_id = rt.host.conv.sid.clone();
+            self.session_id = rt.host.session.conv.sid.clone();
         }
-        self.title = field(&rt.host.conv.meta, "title").to_owned();
+        self.title = field(&rt.host.session.conv.meta, "title").to_owned();
         self.selected = rt.selected.clone();
         self.gateway_server = rt.host.gateway.server().to_owned();
-        self.media_dir = rt.host.conv.media_dir();
+        self.media_dir = rt.host.session.media_dir();
         self.config_file = rt.host.p.config.join("config.toml");
         self.audit_file = rt.host.p.state.join("audit.jsonl");
         self.context_report = context.report;
@@ -108,7 +108,7 @@ impl Terminal {
             else {
                 return;
             };
-            if !rt.active() || next["session_id"] != rt.host.conv.sid {
+            if !rt.active() || next["session_id"] != rt.host.session.conv.sid {
                 self.notice("Session changed. The pending request was not sent.");
                 return;
             }
@@ -148,7 +148,7 @@ impl Terminal {
         if choices.is_empty() {
             return None;
         }
-        let key = sessions::id();
+        let key = agent::conversation::id();
         self.emit(json!({"type":if approval{"approval"}else{"picker"},"id":key,"text":prompt,"choices":choices}));
         while let Ok(event) = self.rx.recv() {
             if matches!(field(&event, "type"), "cancel" | "exit" | "interrupt") {
@@ -182,10 +182,10 @@ impl Terminal {
         if let Ok(mut live) = self.live.lock() {
             live.sync(rt, wake_listening, context);
         }
-        let mut data = json!({"type":"status","model":rt.host.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.host.conv.sid,
-            "title":rt.host.conv.meta["title"],"context_pct":percent,
+        let mut data = json!({"type":"status","model":rt.host.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.host.session.conv.sid,
+            "title":rt.host.session.conv.meta["title"],"context_pct":percent,
             "time_format":rt.host.p.text("chat","time_format","12h"),"number_format":rt.host.p.text("chat","number_format","comma"),"while_working":rt.host.p.text("chat","while_working","steer"),
-            "media_dir":rt.host.conv.media_dir(),"trusted":rt.host.local.allowed(),"shell_allowed":rt.host.local.commands_approved(),"vision":rt.vision});
+            "media_dir":rt.host.session.media_dir(),"trusted":rt.host.local.allowed(),"shell_allowed":rt.host.local.commands_approved(),"vision":rt.vision});
         match update {
             StatusUpdate::Refresh => {}
             StatusUpdate::Background => data["background"] = json!(true),
@@ -193,8 +193,8 @@ impl Terminal {
             StatusUpdate::ModelSelected => data["model_selected"] = json!(rt.host.model),
         }
         if load {
-            data["history"] = json!(rt.host.conv.history());
-            data["plan"] = rt.host.conv.data["plan"].clone();
+            data["history"] = json!(rt.host.session.history());
+            data["plan"] = rt.host.session.conv.data["plan"].clone();
         }
         self.emit(data)
     }
@@ -350,7 +350,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
             None
         }
     });
-    let conv = Conversation::terminal(
+    let session = Session::terminal(
         &p,
         &folder,
         &effort,
@@ -365,7 +365,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     };
     let model_name = model["name"].as_str().unwrap_or("Jarvis");
     ensure!(
-        conv.retained() && conv.current_owner(&p) && gateway.active(),
+        session.retained() && session.current_owner(&p) && gateway.active(),
         "Sign-in or session changed"
     );
     let wake_at_start = !args.no_voice && (args.listen || p.enabled("client", "wake_enabled"));
@@ -373,12 +373,12 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         .setting("chat", "toolbar")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let mut initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":conv.history(),"plan":conv.data["plan"],"input_history":sessions::input_history(&p),"title":conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"number_format":p.text("chat","number_format","comma"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"].as_bool(),"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
+    let mut initial = json!({"version":crate::display_version(),"build":option_env!("JARVIS_BUILD_NUMBER").unwrap_or("dev"),"date":option_env!("JARVIS_BUILD_DATE").unwrap_or("development"),"folder":folder,"session_id":session.conv.sid,"model":model_name,"effort":effort,"mode":mode,"history":session.history(),"plan":session.conv.data["plan"],"input_history":sessions::input_history(&p),"title":session.conv.meta["title"],"trusted":trusted||forced,"time_format":p.text("chat","time_format","12h"),"number_format":p.text("chat","number_format","comma"),"while_working":p.text("chat","while_working","steer"),"spotify_linked":spotify["linked"].as_bool(),"voice":"off","ptt_key":p.text("client","ptt_key","c-g"),"no_voice":args.no_voice,"vision":model["pictures"],"attachments":true,"monitor_resources":monitor,"starting_wake":wake_at_start});
     // A startup status event can be mistaken for the first slash reply by a
     // line reader. Supply trusted sessions' estimates with the initial frame.
     enum Startup {
         Ready(Box<Runtime>),
-        Review(Box<Conversation>),
+        Review(Box<Session>),
     }
     let mut snapshot = LiveSnapshot::default();
     let startup = if trusted || forced {
@@ -388,7 +388,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
             "interactive",
             mode,
             &effort,
-            conv,
+            session,
         )?;
         apply_model(&mut rt, &model);
         let context = rt.context_estimate();
@@ -396,7 +396,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         snapshot.sync(&rt, false, context);
         Startup::Ready(Box::new(rt))
     } else {
-        Startup::Review(Box::new(conv))
+        Startup::Review(Box::new(session))
     };
     let (events, input) = mpsc::channel::<Value>();
     let (relay, rx) = mpsc::channel();
@@ -474,13 +474,13 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
         };
         let (mut rt, model) = match startup {
             Startup::Ready(rt) => (*rt, model),
-            Startup::Review(conv) => {
+            Startup::Review(session) => {
                 let choice=ui.choose(true,&format!("Trust folder {}?\nJarvis can then read and edit the files here, run commands and follow the project's own instructions. Trust only files you recognize. Your yes is remembered for this folder.",folder.display()),&["deny".into(),"Trust this folder".into()]);
                 if choice.as_deref() != Some("Trust this folder") {
                     return Ok(());
                 }
                 jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
-                let mut rt = Runtime::open(p, folder, "interactive", mode, &effort, *conv)?;
+                let mut rt = Runtime::open(p, folder, "interactive", mode, &effort, *session)?;
                 let (model, spotify) = service_status(&rt.host.gateway, None, &ui.cancel);
                 apply_model(&mut rt, &model);
                 ui.emit(json!({"type":"status","spotify_linked":spotify["linked"].as_bool()}));
@@ -724,15 +724,15 @@ fn handle_busy_slash(
     }
 }
 fn rename(rt: &mut Runtime, title: &str) -> Result<()> {
-    let previous = rt.host.conv.meta["title"].take();
-    rt.host.conv.meta["title"] = json!(
+    let previous = rt.host.session.conv.meta["title"].take();
+    rt.host.session.conv.meta["title"] = json!(
         storage::redacted(title)
             .chars()
             .take(40)
             .collect::<String>()
     );
-    if let Err(error) = rt.host.conv.save(&rt.host.p) {
-        rt.host.conv.meta["title"] = previous;
+    if let Err(error) = rt.host.session.save(&rt.host.p) {
+        rt.host.session.conv.meta["title"] = previous;
         return Err(error);
     }
     Ok(())
@@ -901,14 +901,15 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         && rt.active()
         && let Some(uid) = rt
             .host
+            .session
             .conv
             .turns()
             .last()
             .and_then(|t| t["uid"].as_str())
             .map(String::from)
     {
-        rt.host.conv.meta["timings"][uid] = json!(timing);
-        if let Err(error) = rt.host.conv.save(&rt.host.p) {
+        rt.host.session.conv.meta["timings"][uid] = json!(timing);
+        if let Err(error) = rt.host.session.save(&rt.host.p) {
             ui.notice(format!(
                 "Reply saved, but timing could not be updated. {error}"
             ));
@@ -918,6 +919,7 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
     if !files.is_empty()
         && let Some(note) = rt
             .host
+            .session
             .conv
             .turns()
             .last()
@@ -949,9 +951,9 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         "/status" => {
             let (model, spotify) =
                 service_status(&rt.host.gateway, rt.selected.as_deref(), &cancel);
-            ui.emit(json!({"type":"status","session_id":rt.host.conv.sid,"title":rt.host.conv.meta["title"],"model":model["name"].as_str().unwrap_or("unreachable"),
+            ui.emit(json!({"type":"status","session_id":rt.host.session.conv.sid,"title":rt.host.session.conv.meta["title"],"model":model["name"].as_str().unwrap_or("unreachable"),
                 "context_pct":rt.context_estimate().percent,"time_format":rt.host.p.text("chat","time_format","12h"),"spotify_linked":spotify["linked"].as_bool(),
-                "gateway":rt.host.gateway.server(),"media_dir":rt.host.conv.media_dir(),"config_file":rt.host.p.config.join("config.toml"),"audit_file":rt.host.p.state.join("audit.jsonl")}));
+                "gateway":rt.host.gateway.server(),"media_dir":rt.host.session.media_dir(),"config_file":rt.host.p.config.join("config.toml"),"audit_file":rt.host.p.state.join("audit.jsonl")}));
         }
         "/usage" => match rt.host.gateway.usage(&cancel) {
             Ok(v) => ui.emit(json!({"type":"status","usage":v})),
@@ -964,7 +966,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
         "/compact" => {
             ui.emit(json!({"type":"progress","phase":"compacting"}));
             if rt.compact_on_request(arg, &cancel)? {
-                ui.emit(json!({"type":"compacted","summary":rt.host.conv.data["summary"]}));
+                ui.emit(json!({"type":"compacted","summary":rt.host.session.conv.data["summary"]}));
                 ui.status(rt, false);
             } else {
                 ui.notice("There is too little conversation to save space by compacting.");
@@ -996,7 +998,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                     ui.notice("Wake-word listening is already active.");
                     return Ok(());
                 }
-                let id = sessions::id();
+                let id = agent::conversation::id();
                 ui.emit(json!({"type":"notice","text":crate::audio::DISCLOSURE,"disclosure":id}));
                 while let Ok(event) = ui.rx.recv() {
                     if event["type"] == "displayed" && event["id"] == id {
@@ -1109,7 +1111,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
                     .context("Unknown session")?;
                 prefix = field(&rows[index], "session_id").to_owned();
             }
-            let next = Conversation::terminal(
+            let next = Session::terminal(
                 &rt.host.p,
                 &rt.host.folder,
                 &rt.effort,
@@ -1163,7 +1165,7 @@ mod tests {
             config: tmp.path().join("config"),
             settings: Default::default(),
         };
-        let conv = Conversation::new(&folder, "low");
+        let conv = Session::new(&folder, "low");
         let mut rt = Runtime::open(p, folder, "interactive", "ask", "low", conv).unwrap();
         let (tx, updates) = mpsc::channel();
         let (relay, rx) = mpsc::channel();

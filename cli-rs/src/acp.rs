@@ -2,9 +2,8 @@
 //! and permission responses while an outstanding request waits for the gateway.
 use crate::{
     Profile,
-    agent::{Interaction, Runtime, inert},
-    sessions::{Conversation, id},
-    storage,
+    agent::{Interaction, Runtime, conversation::id, inert},
+    sessions, storage,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -92,7 +91,7 @@ fn replay_activity(out: &Writer, sid: &str, activity: &Value) {
 }
 
 fn acp_mode(rt: &Runtime) -> &'static str {
-    if rt.host.conv.meta["mode"].as_str() == Some("planning") {
+    if rt.host.session.conv.meta["mode"].as_str() == Some("planning") {
         "planning"
     } else {
         "coding"
@@ -474,7 +473,7 @@ fn open_response(
         return None;
     }
     if replay {
-        for row in rt.host.conv.history() {
+        for row in rt.host.session.history() {
             if cancel.load(Ordering::Acquire) {
                 return None;
             }
@@ -540,7 +539,8 @@ impl Server {
         let owner = g.account();
         let trusted = storage::trusted(&p)?.contains(folder.to_string_lossy().as_ref());
         let effort = self.effort.as_deref().unwrap_or(p.effort());
-        let Ok(conv) = Conversation::editor(&p, &folder, effort, sid, &owner, trusted) else {
+        let Ok(session) = sessions::Session::editor(&p, &folder, effort, sid, &owner, trusted)
+        else {
             if let Some(id) = sid {
                 missing(&self.out, key, id);
             } else {
@@ -548,14 +548,17 @@ impl Server {
             }
             return Ok(());
         };
-        let sid = conv.sid.clone();
-        let effort = conv.meta["effort"].as_str().unwrap_or(effort).to_owned();
-        let rt_mode = if conv.meta["mode"].as_str() == Some("planning") {
+        let sid = session.conv.sid.clone();
+        let effort = session.conv.meta["effort"]
+            .as_str()
+            .unwrap_or(effort)
+            .to_owned();
+        let rt_mode = if session.conv.meta["mode"].as_str() == Some("planning") {
             "plan"
         } else {
             self.mode.as_str()
         };
-        let mut rt = Runtime::open(p, folder, "editor", rt_mode, &effort, conv)?;
+        let mut rt = Runtime::open(p, folder, "editor", rt_mode, &effort, session)?;
         if !rt.active() {
             missing(&self.out, key, &sid);
             return Ok(());
@@ -754,11 +757,11 @@ impl Server {
                         && params["configId"] == "effort"
                         && matches!(value.as_str(), Some("none" | "low" | "medium" | "high"))
                     {
-                        let previous = rt.host.conv.meta["effort"].take();
-                        rt.host.conv.meta["effort"] = value.clone();
+                        let previous = rt.host.session.conv.meta["effort"].take();
+                        rt.host.session.conv.meta["effort"] = value.clone();
                         let p = rt.host.p.clone();
-                        if rt.host.conv.save(&p).is_err() {
-                            rt.host.conv.meta["effort"] = previous;
+                        if rt.host.session.save(&p).is_err() {
+                            rt.host.session.conv.meta["effort"] = previous;
                             return error(&self.out, key, -32603, "Could not save settings.");
                         }
                         rt.effort = value.as_str().unwrap().into();
@@ -766,11 +769,11 @@ impl Server {
                         && params["configId"] == "mode"
                         && matches!(value.as_str(), Some("coding" | "planning"))
                     {
-                        let previous = rt.host.conv.meta["mode"].take();
-                        rt.host.conv.meta["mode"] = value.clone();
+                        let previous = rt.host.session.conv.meta["mode"].take();
+                        rt.host.session.conv.meta["mode"] = value.clone();
                         let p = rt.host.p.clone();
-                        if rt.host.conv.save(&p).is_err() {
-                            rt.host.conv.meta["mode"] = previous;
+                        if rt.host.session.save(&p).is_err() {
+                            rt.host.session.conv.meta["mode"] = previous;
                             return error(&self.out, key, -32603, "Could not save settings.");
                         }
                         let next_mode = if value == "planning" {

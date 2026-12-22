@@ -175,7 +175,7 @@ impl Supervisor for Runner {
                 json!({"ok":false,"reason":"unavailable","category":"blocked","dispatched":false,"text":"Isolated check not started."}),
             );
         }
-        let id = sessions::id();
+        let id = agent::conversation::id();
         let (send, wait) = mpsc::channel();
         let phase = Arc::new(AtomicU8::new(FOREGROUND));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -276,8 +276,8 @@ pub(super) fn install(ui: &Terminal, rt: &mut Runtime) {
     let jobs = ui.live.lock().unwrap().jobs.clone();
     rt.host.local.supervisor = Some(Arc::new(Runner {
         jobs,
-        session: rt.host.conv.sid.clone(),
-        active: rt.host.conv.job_guard(rt.host.p.clone()),
+        session: rt.host.session.conv.sid.clone(),
+        active: rt.host.session.job_guard(rt.host.p.clone()),
         tx: ui.tx.clone(),
     }));
 }

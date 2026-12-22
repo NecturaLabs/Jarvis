@@ -40,7 +40,7 @@ impl Chat {
             .as_bytes(),
         )?;
         jarvis_local::trust(&folder, &p.state).unwrap();
-        let conv = Conversation::terminal(&p, &folder, "low", None)?;
+        let conv = Session::terminal(&p, &folder, "low", None)?;
         let rt = Runtime::open(p, folder, "interactive", "ask", "low", conv)?;
         let (tx, events) = mpsc::channel();
         let ui = Terminal {
@@ -102,12 +102,13 @@ fn clear_starts_fresh_and_preserves_saved_history() -> Result<()> {
     let mut chat = Chat::new()?;
     let rt = &mut chat.rt;
     rt.host
+        .session
         .conv
         .append("Earlier question", "Earlier answer", vec![], "", "");
-    rt.host.conv.data["summary"] = json!("Earlier summary");
-    rt.host.conv.save(&rt.host.p)?;
-    let old = rt.host.conv.sid.clone();
-    let saved = rt.host.conv.history();
+    rt.host.session.conv.data["summary"] = json!("Earlier summary");
+    rt.host.session.save(&rt.host.p)?;
+    let old = rt.host.session.conv.sid.clone();
+    let saved = rt.host.session.history();
     assert!(!saved.is_empty());
     let other = chat.tmp.path().join("other");
     fs::create_dir(&other)?;
@@ -138,15 +139,15 @@ fn clear_starts_fresh_and_preserves_saved_history() -> Result<()> {
         .try_iter()
         .find(|e| e["type"] == "status" && e.get("session_id").is_some())
         .unwrap();
-    assert_ne!(rt.host.conv.sid, old);
-    assert_eq!(status["session_id"], rt.host.conv.sid);
+    assert_ne!(rt.host.session.conv.sid, old);
+    assert_eq!(status["session_id"], rt.host.session.conv.sid);
     assert_eq!(status["history"], json!([]));
     assert_context(rt, &status);
     assert_eq!(status["shell_allowed"], false);
     assert_eq!(read(&mut rt.host.local, "third", "deny")["ok"], false);
     assert!(rt.sources.is_empty());
-    assert_eq!(rt.host.conv.data["summary"], "");
-    let restored = Conversation::terminal(&rt.host.p, &rt.host.folder, &rt.effort, Some(&old))?;
+    assert_eq!(rt.host.session.conv.data["summary"], "");
+    let restored = Session::terminal(&rt.host.p, &rt.host.folder, &rt.effort, Some(&old))?;
     assert_eq!(restored.history(), saved);
     Ok(())
 }
@@ -214,6 +215,7 @@ fn context_reports_turns_budgets_and_summary_state() -> Result<()> {
     chat.rt.context = 8192;
     chat.rt
         .host
+        .session
         .conv
         .append("Question", "Answer", vec![], "", "");
     let first = chat.notice("/context")?.replace(',', "");
@@ -228,7 +230,7 @@ fn context_reports_turns_budgets_and_summary_state() -> Result<()> {
     ] {
         assert!(first.contains(label), "{first}");
     }
-    chat.rt.host.conv.data["summary"] = json!("private summary contents");
+    chat.rt.host.session.conv.data["summary"] = json!("private summary contents");
     let second = chat.notice("/context")?;
     assert!(second.contains("Summarized"), "{second}");
     assert!(!second.contains("private summary contents"));
@@ -262,44 +264,46 @@ fn compact_keeps_the_latest_exchange_and_refreshes_saved_context() -> Result<()>
     let server = gateway::serve(socket, vec![json!({"role":"assistant","content":summary})]);
     let rt = &mut chat.rt;
     rt.context = 8192;
-    rt.host.conv.data["summary"] = json!("Previous decision");
+    rt.host.session.conv.data["summary"] = json!("Previous decision");
     rt.host
+        .session
         .conv
         .append(&"Old question".repeat(400), "Old answer", vec![], "", "");
     rt.host
+        .session
         .conv
         .append("Latest question", "Latest answer", vec![], "", "");
-    let latest = rt.host.conv.turns()[1].clone();
-    rt.host.conv.save(&rt.host.p)?;
+    let latest = rt.host.session.conv.turns()[1].clone();
+    rt.host.session.save(&rt.host.p)?;
     slash(rt, &mut chat.ui, "/compact")?;
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 1);
     let input = requests[0]["messages"][1]["content"].as_str().unwrap();
     assert!(input.contains("Previous decision") && input.contains("Old answer"));
     assert!(!input.contains("Latest question") && !input.contains("Latest answer"));
-    let saved = Conversation::terminal(
+    let saved = Session::terminal(
         &rt.host.p,
         &rt.host.folder,
         &rt.effort,
-        Some(&rt.host.conv.sid),
+        Some(&rt.host.session.conv.sid),
     )?;
-    assert_eq!(saved.turns().len(), 2);
-    assert_eq!(saved.summary_upto(), 1);
-    assert_eq!(saved.active_turns(), &[latest]);
-    assert_eq!(saved.data["summary"], summary.trim());
+    assert_eq!(saved.conv.turns().len(), 2);
+    assert_eq!(saved.conv.summary_upto(), 1);
+    assert_eq!(saved.conv.active_turns(), &[latest]);
+    assert_eq!(saved.conv.data["summary"], summary.trim());
     assert_eq!(saved.history()[2]["role"], "summary");
     assert!(!json!(saved.history()).to_string().contains(summary.trim()));
-    let model_msgs = json!(saved.messages(usize::MAX)).to_string();
+    let model_msgs = json!(saved.conv.messages(usize::MAX)).to_string();
     assert!(model_msgs.contains("Latest question") && !model_msgs.contains("Old question"));
     let backup: Value = serde_json::from_slice(&fs::read(
         rt.host
             .p
             .state
             .join("sessions")
-            .join(format!("{}.before-compact", saved.sid)),
+            .join(format!("{}.before-compact", saved.conv.sid)),
     )?)?;
     assert_eq!(backup["turns"].as_array().unwrap().len(), 2);
-    let used = saved.meta["context_tokens"].as_u64().unwrap() as usize;
+    let used = saved.conv.meta["context_tokens"].as_u64().unwrap() as usize;
     assert!(
         used >= summary.len().div_ceil(4),
         "summary missing from {used} tokens"
@@ -320,19 +324,22 @@ fn compact_preserves_history_on_empty_summary_or_concurrent_save() -> Result<()>
         let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
         let rt = &mut chat.rt;
         rt.host
+            .session
             .conv
             .append(&"First".repeat(900), "One", vec![], "", "");
-        rt.host.conv.append("Second", "Two", vec![], "", "");
-        rt.host.conv.save(&rt.host.p)?;
-        let original = rt.host.conv.data.clone();
-        let mut saved = Conversation::terminal(
+        rt.host.session.conv.append("Second", "Two", vec![], "", "");
+        rt.host.session.save(&rt.host.p)?;
+        let original = rt.host.session.conv.data.clone();
+        let mut saved = Session::terminal(
             &rt.host.p,
             &rt.host.folder,
             &rt.effort,
-            Some(&rt.host.conv.sid),
+            Some(&rt.host.session.conv.sid),
         )?;
         if conflict {
-            saved.append("Third", "From another terminal", vec![], "", "");
+            saved
+                .conv
+                .append("Third", "From another terminal", vec![], "", "");
             saved.save(&rt.host.p)?;
         }
         let summary = if conflict { "Stale summary" } else { " " };
@@ -346,12 +353,12 @@ fn compact_preserves_history_on_empty_summary_or_concurrent_save() -> Result<()>
         );
         assert!(slash(rt, &mut chat.ui, "/compact").is_err());
         assert_eq!(server.join().unwrap().len(), usize::from(!conflict));
-        assert_eq!(rt.host.conv.data, original);
-        let reopened = Conversation::terminal(
+        assert_eq!(rt.host.session.conv.data, original);
+        let reopened = Session::terminal(
             &rt.host.p,
             &rt.host.folder,
             &rt.effort,
-            Some(&rt.host.conv.sid),
+            Some(&rt.host.session.conv.sid),
         )?;
         assert_eq!(reopened.history(), saved.history());
     }
@@ -361,10 +368,14 @@ fn compact_preserves_history_on_empty_summary_or_concurrent_save() -> Result<()>
 #[test]
 fn compact_without_older_turns_keeps_the_current_exchange() -> Result<()> {
     let mut chat = Chat::new()?;
-    chat.rt.host.conv.append("Latest", "Answer", vec![], "", "");
-    let before = chat.rt.host.conv.data.clone();
+    chat.rt
+        .host
+        .session
+        .conv
+        .append("Latest", "Answer", vec![], "", "");
+    let before = chat.rt.host.session.conv.data.clone();
     assert_eq!(chat.command("/compact")?["type"], "notice");
-    assert_eq!(chat.rt.host.conv.data, before);
+    assert_eq!(chat.rt.host.session.conv.data, before);
     Ok(())
 }
 
@@ -452,7 +463,7 @@ fn submitted_media_is_private_reusable_and_referenced_after_resume() -> Result<(
     let clipboard = bytes.clone();
     bytes.extend_from_slice(b"private trailer");
     fs::write(&source, &bytes)?;
-    chat.rt.host.conv.meta["title"] = json!("Pictures");
+    chat.rt.host.session.conv.meta["title"] = json!("Pictures");
     let server = gateway::serve(
         socket,
         vec![json!({"role":"assistant","content":"Received."})],
@@ -484,10 +495,10 @@ fn submitted_media_is_private_reusable_and_referenced_after_resume() -> Result<(
     assert!(staged.contains(&clipboard) && staged.contains(&bytes));
     assert!(requests[0].to_string().contains("$TMPDIR/attachment-"));
     fs::remove_file(&source)?;
-    let sid = chat.rt.host.conv.sid.clone();
-    let saved = Conversation::terminal(&chat.rt.host.p, &chat.rt.host.folder, "low", Some(&sid))?;
+    let sid = chat.rt.host.session.conv.sid.clone();
+    let saved = Session::terminal(&chat.rt.host.p, &chat.rt.host.folder, "low", Some(&sid))?;
     let message = saved.history()[0]["content"].as_str().unwrap().to_owned();
-    let uid = saved.turns()[0]["uid"].as_str().unwrap();
+    let uid = saved.conv.turns()[0]["uid"].as_str().unwrap();
     for (n, expected) in [(1, &bytes), (2, &clipboard)] {
         let path = format!("sessions/{sid}/media/{uid}-{n}.png");
         assert!(message.contains(&format!("Image {n}: {path}")), "{message}");
@@ -509,10 +520,10 @@ fn submitted_media_is_private_reusable_and_referenced_after_resume() -> Result<(
             1
         );
     }
-    let future = json!(saved.messages(100000)).to_string();
+    let future = json!(saved.conv.messages(100000)).to_string();
     for forbidden in ["data:image/", "private trailer", "sensitive original", png] {
         assert!(!future.contains(forbidden));
-        assert!(!saved.data.to_string().contains(forbidden));
+        assert!(!saved.conv.data.to_string().contains(forbidden));
     }
     assert!(chat.events.try_iter().any(|e| {
         e["text"]
@@ -654,7 +665,7 @@ fn system_prompt_is_stable_across_sessions() -> Result<()> {
 fn the_context_figure_uses_the_servers_own_count() -> Result<()> {
     let mut chat = Chat::new()?;
     let plain = chat.rt.context_estimate().used;
-    chat.rt.host.conv.meta["token_ratio"] = json!(0.8);
+    chat.rt.host.session.conv.meta["token_ratio"] = json!(0.8);
     let counted = chat.rt.context_estimate().used;
     assert!(counted.abs_diff(plain * 4 / 5) <= 2, "{plain} {counted}");
     Ok(())
@@ -674,6 +685,7 @@ fn assert_context(rt: &Runtime, status: &Value) {
     let fixed = (prompt + tools).div_ceil(3) + 8;
     let memory: usize = rt
         .host
+        .session
         .conv
         .messages(rt.memory_budget() * 3)
         .iter()
@@ -757,7 +769,7 @@ fn mixed_results_and_stream_rate_follow_the_saved_turn_only() -> Result<()> {
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
     fs::write(chat.rt.host.folder.join("notes"), "token=private-marker")?;
-    chat.rt.host.conv.meta["title"] = json!("Notes");
+    chat.rt.host.session.conv.meta["title"] = json!("Notes");
     let call = |index: usize, id: &str, name: &str, args: Value| json!({"index":index,"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}});
     let (seen, wait) = mpsc::channel();
     let server = gateway::serve_with(
@@ -830,11 +842,11 @@ fn mixed_results_and_stream_rate_follow_the_saved_turn_only() -> Result<()> {
     }
     assert_eq!(replies[1]["blocked"], 0);
     assert!(!field(replies[1], "timing").contains("TPS"));
-    let restored = Conversation::terminal(
+    let restored = Session::terminal(
         &chat.rt.host.p,
         &chat.rt.host.folder,
         "low",
-        Some(&chat.rt.host.conv.sid),
+        Some(&chat.rt.host.session.conv.sid),
     )?;
     assert_eq!(restored.history()[1]["timing"], timing);
     assert_context(
@@ -899,7 +911,7 @@ fn cancellation_is_neutral_before_and_after_the_first_word() -> Result<()> {
         assert_eq!(events[0]["text"], "");
         // Nothing came of it, so it goes back into the message box.
         assert_eq!(events[0]["restore"], true);
-        assert_eq!(chat.rt.host.conv.turns().len(), 0, "asked: {asked}");
+        assert_eq!(chat.rt.host.session.conv.turns().len(), 0, "asked: {asked}");
         assert_eq!(chat.ui.pending[0]["text"], "later");
     }
     let mut chat = Chat::new()?;
@@ -929,7 +941,7 @@ fn failed_title_generation_still_offers_a_dated_resume_choice() -> Result<()> {
         json!({"type":"submit","text":"private-marker"}),
     )?;
     assert_eq!(server.join().unwrap().len(), 2);
-    let saved = chat.rt.host.conv.sid.clone();
+    let saved = chat.rt.host.session.conv.sid.clone();
     let _ = chat.events.try_iter().count();
     chat.command("/clear")?;
     let _ = chat.events.try_iter().count();
@@ -946,7 +958,7 @@ fn failed_title_generation_still_offers_a_dated_resume_choice() -> Result<()> {
         slash(&mut chat.rt, &mut chat.ui, "/resume")?;
         picker.join().unwrap()
     })?;
-    assert_eq!(chat.rt.host.conv.sid, saved);
+    assert_eq!(chat.rt.host.session.conv.sid, saved);
     assert_context(
         &chat.rt,
         &chat
@@ -1047,16 +1059,16 @@ fn busy_setting_sync_does_not_overwrite_a_later_change() -> Result<()> {
 fn failed_rename_keeps_the_previous_session_name() -> Result<()> {
     let mut chat = Chat::new()?;
     chat.command("/rename Previous")?;
-    let mut concurrent = Conversation::terminal(
+    let mut concurrent = Session::terminal(
         &chat.rt.host.p,
         &chat.rt.host.folder,
         "low",
-        Some(&chat.rt.host.conv.sid),
+        Some(&chat.rt.host.session.conv.sid),
     )?;
-    concurrent.append("Question", "Reply", vec![], "", "");
+    concurrent.conv.append("Question", "Reply", vec![], "", "");
     concurrent.save(&chat.rt.host.p)?;
     assert!(slash(&mut chat.rt, &mut chat.ui, "/rename Rejected").is_err());
-    assert_eq!(chat.rt.host.conv.meta["title"], "Previous");
+    assert_eq!(chat.rt.host.session.conv.meta["title"], "Previous");
     assert!(chat.events.try_recv().is_err());
     Ok(())
 }
@@ -1124,7 +1136,7 @@ fn cancelling_a_long_command_review_emits_only_one_neutral_outcome() -> Result<(
     assert_eq!(chat.rt.receipts[0]["started"], false);
     // The command never ran.
     assert_eq!(events[0]["restore"], true);
-    assert_eq!(chat.rt.host.conv.turns().len(), 0);
+    assert_eq!(chat.rt.host.session.conv.turns().len(), 0);
     Ok(())
 }
 
@@ -1150,7 +1162,7 @@ fn session_choices_disambiguate_ids_and_keep_private_values_out() {
 fn escape_before_worker_dispatch_cancels_only_the_submitted_turn() -> Result<()> {
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
-    chat.rt.host.conv.meta["title"] = json!("A title");
+    chat.rt.host.session.conv.meta["title"] = json!("A title");
     let server = gateway::serve(socket, vec![json!({"content":"Second answer."})]);
     chat.ui.cancel.store(true, Ordering::Release);
     chat.ui.process(
@@ -1159,7 +1171,7 @@ fn escape_before_worker_dispatch_cancels_only_the_submitted_turn() -> Result<()>
     );
     let first = chat.events.try_recv()?;
     assert_eq!(first["cancelled"], true, "{first}");
-    assert!(chat.rt.host.conv.turns().is_empty());
+    assert!(chat.rt.host.session.conv.turns().is_empty());
     chat.ui.process(
         &mut chat.rt,
         json!({"type":"queue","text":"Second request"}),
@@ -1286,7 +1298,7 @@ fn cancelling_the_next_submission_during_title_generation_survives_worker_handof
     let event = chat.ui.rx.try_recv()?;
     chat.ui.process(&mut chat.rt, event);
     assert!(chat.events.try_iter().any(|e| e["cancelled"] == true));
-    assert_eq!(chat.rt.host.conv.turns().len(), 1);
+    assert_eq!(chat.rt.host.session.conv.turns().len(), 1);
     Ok(())
 }
 
@@ -1296,10 +1308,11 @@ fn retained_tool_arguments_count_toward_live_context() -> Result<()> {
     let call = json!({"role":"assistant","content":"","tool_calls":[{"function":{"name":"write_file","arguments":"x"}}]});
     chat.rt
         .host
+        .session
         .conv
         .append("Request", "Reply", vec![call], "", "");
     let before = chat.rt.context_estimate().percent;
-    chat.rt.host.conv.data["turns"][0]["work"][0]["tool_calls"][0]["function"]["arguments"] =
+    chat.rt.host.session.conv.data["turns"][0]["work"][0]["tool_calls"][0]["function"]["arguments"] =
         json!("x".repeat(12001));
     let after = chat.rt.context_estimate().percent;
     assert!(after > before, "{before} → {after}");
@@ -1313,9 +1326,12 @@ fn compact_refuses_tiny_or_truncated_history_and_keeps_the_original() -> Result<
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
     let rt = &mut chat.rt;
-    rt.host.conv.append("tiny", "answer", vec![], "", "");
-    rt.host.conv.append("new", "answer", vec![], "", "");
-    rt.host.conv.save(&rt.host.p)?;
+    rt.host
+        .session
+        .conv
+        .append("tiny", "answer", vec![], "", "");
+    rt.host.session.conv.append("new", "answer", vec![], "", "");
+    rt.host.session.save(&rt.host.p)?;
     let server = gateway::serve(
         socket,
         vec![
@@ -1324,13 +1340,14 @@ fn compact_refuses_tiny_or_truncated_history_and_keeps_the_original() -> Result<
         ],
     );
     slash(rt, &mut chat.ui, "/compact")?;
-    assert_eq!(rt.host.conv.turns().len(), 2);
+    assert_eq!(rt.host.session.conv.turns().len(), 2);
     rt.host
+        .session
         .conv
         .append(&"more".repeat(1500), "ok", vec![], "web", "read_file");
-    rt.host.conv.append("latest", "ok", vec![], "", "");
+    rt.host.session.conv.append("latest", "ok", vec![], "", "");
     rt.selected = Some("chosen".into());
-    rt.host.conv.save(&rt.host.p)?;
+    rt.host.session.save(&rt.host.p)?;
     assert!(slash(rt, &mut chat.ui, "/compact").is_err());
     let requests = server.join().unwrap();
     assert_eq!(requests[0]["model"], "chosen");
@@ -1340,13 +1357,13 @@ fn compact_refuses_tiny_or_truncated_history_and_keeps_the_original() -> Result<
             .unwrap()
             .contains("read_file")
     );
-    let saved = Conversation::terminal(
+    let saved = Session::terminal(
         &rt.host.p,
         &rt.host.folder,
         &rt.effort,
-        Some(&rt.host.conv.sid),
+        Some(&rt.host.session.conv.sid),
     )?;
-    assert_eq!(saved.turns().len(), 4);
+    assert_eq!(saved.conv.turns().len(), 4);
     Ok(())
 }
 
@@ -1354,19 +1371,19 @@ fn compact_refuses_tiny_or_truncated_history_and_keeps_the_original() -> Result<
 fn history_keeps_dialogue_before_work_and_labels_the_summary() -> Result<()> {
     let mut chat = Chat::new()?;
     let rt = &mut chat.rt;
-    rt.host.conv.append(
+    rt.host.session.conv.append(
         "remember this",
         "recent",
         vec![json!({"role":"tool","content":"x".repeat(120000)})],
         "",
         "",
     );
-    rt.host.conv.data["summary"] = json!("old <note>");
-    rt.host.conv.data["summary_outside"] = json!(true);
-    let kept = rt.host.conv.messages(1000);
+    rt.host.session.conv.data["summary"] = json!("old <note>");
+    rt.host.session.conv.data["summary_outside"] = json!(true);
+    let kept = rt.host.session.conv.messages(1000);
     assert!(json!(kept).to_string().contains("remember this"));
     assert!(json!(kept).to_string().contains("&lt;note&gt;"));
-    assert_eq!(rt.host.conv.history()[0]["role"], "summary");
+    assert_eq!(rt.host.session.history()[0]["role"], "summary");
     rt.context = 8192;
     assert!(rt.memory_budget() > 0);
     Ok(())
@@ -1376,20 +1393,26 @@ fn history_keeps_dialogue_before_work_and_labels_the_summary() -> Result<()> {
 fn conflict_does_not_keep_an_unsaved_turn_in_memory() -> Result<()> {
     let mut chat = Chat::new()?;
     let rt = &mut chat.rt;
-    rt.host.conv.append("original", "first", vec![], "", "");
-    rt.host.conv.save(&rt.host.p)?;
-    let mut other = Conversation::terminal(
+    rt.host
+        .session
+        .conv
+        .append("original", "first", vec![], "", "");
+    rt.host.session.save(&rt.host.p)?;
+    let mut other = Session::terminal(
         &rt.host.p,
         &rt.host.folder,
         &rt.effort,
-        Some(&rt.host.conv.sid),
+        Some(&rt.host.session.conv.sid),
     )?;
-    other.append("new", "winner", vec![], "", "");
+    other.conv.append("new", "winner", vec![], "", "");
     other.save(&rt.host.p)?;
-    rt.host.conv.append("stale", "unpublished", vec![], "", "");
-    assert!(rt.host.conv.save_turn(&rt.host.p, &[]).is_err());
+    rt.host
+        .session
+        .conv
+        .append("stale", "unpublished", vec![], "", "");
+    assert!(rt.host.session.save_turn(&rt.host.p, &[]).is_err());
     assert!(
-        !json!(rt.host.conv.messages(1000))
+        !json!(rt.host.session.conv.messages(1000))
             .to_string()
             .contains("unpublished")
     );
@@ -1401,7 +1424,7 @@ fn large_snapshot_stays_readable_after_saving() -> Result<()> {
     let mut chat = Chat::new()?;
     let rt = &mut chat.rt;
     for _ in 0..34 {
-        rt.host.conv.append(
+        rt.host.session.conv.append(
             "question",
             "answer",
             vec![json!({"role":"tool","content":"x".repeat(1000000)})],
@@ -1409,30 +1432,30 @@ fn large_snapshot_stays_readable_after_saving() -> Result<()> {
             "",
         );
     }
-    rt.host.conv.save(&rt.host.p)?;
-    rt.host.conv.save(&rt.host.p)?;
-    let saved = Conversation::terminal(
+    rt.host.session.save(&rt.host.p)?;
+    rt.host.session.save(&rt.host.p)?;
+    let saved = Session::terminal(
         &rt.host.p,
         &rt.host.folder,
         &rt.effort,
-        Some(&rt.host.conv.sid),
+        Some(&rt.host.session.conv.sid),
     )?;
-    assert_eq!(saved.turns().len(), 34);
-    assert_eq!(saved.turns().last().unwrap()["reply"], "answer");
+    assert_eq!(saved.conv.turns().len(), 34);
+    assert_eq!(saved.conv.turns().last().unwrap()["reply"], "answer");
     Ok(())
 }
 
 #[test]
 fn recent_dialogue_and_escaped_summary_survive_rounding() -> Result<()> {
     let mut chat = Chat::new()?;
-    let conv = &mut chat.rt.host.conv;
+    let conv = &mut chat.rt.host.session.conv;
     conv.append(&"x".repeat(2000), &"y".repeat(2000), vec![], "web", "");
     for limit in 995..1007 {
         assert_eq!(conv.messages(limit).len(), 2);
         conv.data["summary"] = json!("old </data>");
         let items = conv.messages(limit);
         assert_eq!(items.len(), 4);
-        assert!(crate::sessions::message_chars(&items) <= limit);
+        assert!(crate::agent::conversation::message_chars(&items) <= limit);
         assert!(
             items[0]["content"]
                 .as_str()
@@ -1448,7 +1471,7 @@ fn recent_dialogue_and_escaped_summary_survive_rounding() -> Result<()> {
 #[test]
 fn media_and_steers_are_not_counted_as_base64_or_repeated() -> Result<()> {
     let mut chat = Chat::new()?;
-    let conv = &mut chat.rt.host.conv;
+    let conv = &mut chat.rt.host.session.conv;
     conv.append(
         "hello\nsteer",
         "yes",
@@ -1460,7 +1483,7 @@ fn media_and_steers_are_not_counted_as_base64_or_repeated() -> Result<()> {
     assert_eq!(json!(items).to_string().matches("steer").count(), 1);
     assert_eq!(items.len(), 2);
     let media = json!({"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"a".repeat(500000)}}]});
-    assert!(crate::sessions::message_chars(&[media]) < 20000);
+    assert!(crate::agent::conversation::message_chars(&[media]) < 20000);
     Ok(())
 }
 
@@ -1469,14 +1492,14 @@ fn compact_only_once_and_include_useful_work() -> Result<()> {
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
     let rt = &mut chat.rt;
-    rt.host.conv.append("read","ok",vec![json!({"role":"tool","content":"useful".repeat(600),"reasoning_content":"hidden thought"})],"","");
-    rt.host.conv.append("last", "yes", vec![], "", "");
-    rt.host.conv.save(&rt.host.p)?;
-    let other = Conversation::terminal(
+    rt.host.session.conv.append("read","ok",vec![json!({"role":"tool","content":"useful".repeat(600),"reasoning_content":"hidden thought"})],"","");
+    rt.host.session.conv.append("last", "yes", vec![], "", "");
+    rt.host.session.save(&rt.host.p)?;
+    let other = Session::terminal(
         &rt.host.p,
         &rt.host.folder,
         &rt.effort,
-        Some(&rt.host.conv.sid),
+        Some(&rt.host.session.conv.sid),
     )?;
     let held = other.compact_lease()?;
     let cancel = AtomicBool::new(false);
@@ -1513,10 +1536,11 @@ fn length_continuation_is_bounded_and_saved_once() -> Result<()> {
     assert_eq!(requests.len(), 2);
     assert!(requests[1].get("tools").is_none());
     for req in requests {
-        let used = crate::sessions::message_chars(req["messages"].as_array().unwrap()) / 3;
+        let used =
+            crate::agent::conversation::message_chars(req["messages"].as_array().unwrap()) / 3;
         assert!(used + req["max_tokens"].as_u64().unwrap() as usize <= chat.rt.context);
     }
-    assert_eq!(chat.rt.host.conv.turns().len(), 1);
+    assert_eq!(chat.rt.host.session.conv.turns().len(), 1);
     Ok(())
 }
 
@@ -1524,20 +1548,21 @@ fn length_continuation_is_bounded_and_saved_once() -> Result<()> {
 fn failed_publication_retains_original_work_and_revision() -> Result<()> {
     let mut chat = Chat::new()?;
     let rt = &mut chat.rt;
-    rt.host.conv.append(
+    rt.host.session.conv.append(
         "question",
         "answer",
         vec![json!({"role":"tool","content":"x".repeat(1024)})],
         "",
         "",
     );
-    rt.host.conv.save(&rt.host.p)?;
-    let before = rt.host.conv.data.clone();
+    rt.host.session.save(&rt.host.p)?;
+    let before = rt.host.session.conv.data.clone();
     rt.host
+        .session
         .conv
         .append("too large", &"y".repeat(32 * 1024 * 1024), vec![], "", "");
-    assert!(rt.host.conv.save_turn(&rt.host.p, &[]).is_err());
-    assert_eq!(rt.host.conv.data, before);
+    assert!(rt.host.session.save_turn(&rt.host.p, &[]).is_err());
+    assert_eq!(rt.host.session.conv.data, before);
     Ok(())
 }
 
@@ -1545,20 +1570,23 @@ fn failed_publication_retains_original_work_and_revision() -> Result<()> {
 fn interrupted_snapshot_publication_recovers_matching_metadata() -> Result<()> {
     let mut chat = Chat::new()?;
     let rt = &mut chat.rt;
-    rt.host.conv.append("question", "answer", vec![], "", "");
-    rt.host.conv.save(&rt.host.p)?;
+    rt.host
+        .session
+        .conv
+        .append("question", "answer", vec![], "", "");
+    rt.host.session.save(&rt.host.p)?;
     let dir = rt.host.p.state.join("sessions");
-    let mut meta = rt.host.conv.meta.clone();
+    let mut meta = rt.host.session.conv.meta.clone();
     meta["title"] = json!("recovered");
-    let pending = json!({"session":rt.host.conv.sid,"revision":rt.host.conv.data["revision"],"metadata":meta});
+    let pending = json!({"session":rt.host.session.conv.sid,"revision":rt.host.session.conv.data["revision"],"metadata":meta});
     crate::profile::atomic(&dir.join(".pending"), pending.to_string().as_bytes())?;
-    let saved = Conversation::terminal(
+    let saved = Session::terminal(
         &rt.host.p,
         &rt.host.folder,
         &rt.effort,
-        Some(&rt.host.conv.sid),
+        Some(&rt.host.session.conv.sid),
     )?;
-    assert_eq!(saved.meta["title"], "recovered");
+    assert_eq!(saved.conv.meta["title"], "recovered");
     assert!(!dir.join(".pending").exists());
     Ok(())
 }
@@ -1570,13 +1598,14 @@ fn nonshrinking_compaction_keeps_original() -> Result<()> {
     let server = gateway::serve(socket, vec![json!({"content":"z".repeat(2900)})]);
     let rt = &mut chat.rt;
     rt.host
+        .session
         .conv
         .append("old", &"a".repeat(2700), vec![], "", "");
-    rt.host.conv.append("new", "answer", vec![], "", "");
-    rt.host.conv.save(&rt.host.p)?;
-    let before = rt.host.conv.data.clone();
+    rt.host.session.conv.append("new", "answer", vec![], "", "");
+    rt.host.session.save(&rt.host.p)?;
+    let before = rt.host.session.conv.data.clone();
     assert!(!rt.compact("", &AtomicBool::new(false))?);
-    assert_eq!(rt.host.conv.data, before);
+    assert_eq!(rt.host.session.conv.data, before);
     assert_eq!(server.join().unwrap().len(), 1);
     Ok(())
 }
@@ -1587,10 +1616,11 @@ fn failed_compaction_is_not_chained_on_the_same_revision() -> Result<()> {
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
     let rt = &mut chat.rt;
     rt.host
+        .session
         .conv
         .append("old", &"x".repeat(3400), vec![], "", "");
-    rt.host.conv.append("new", "latest", vec![], "", "");
-    rt.host.conv.save(&rt.host.p)?;
+    rt.host.session.conv.append("new", "latest", vec![], "", "");
+    rt.host.session.save(&rt.host.p)?;
     let server = gateway::serve(
         socket,
         vec![
@@ -1601,11 +1631,11 @@ fn failed_compaction_is_not_chained_on_the_same_revision() -> Result<()> {
     let cancel = AtomicBool::new(false);
     assert!(rt.compact("", &cancel).is_err());
     assert_eq!(server.join().unwrap().len(), 2);
-    rt.host.conv = Conversation::terminal(
+    rt.host.session = Session::terminal(
         &rt.host.p,
         &rt.host.folder,
         &rt.effort,
-        Some(&rt.host.conv.sid),
+        Some(&rt.host.session.conv.sid),
     )?;
     assert!(
         rt.compact("", &cancel)
@@ -1656,7 +1686,7 @@ fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()
             !fail
         );
         assert!(requests[3].to_string().contains("start two"));
-        let work = &rt.host.conv.turns()[0]["work"];
+        let work = &rt.host.session.conv.turns()[0]["work"];
         assert_eq!(work.as_array().unwrap().len(), 4);
         assert!(work[1]["content"].as_str().unwrap().len() > 10000);
         assert!(
@@ -1664,13 +1694,13 @@ fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()
                 .to_string()
                 .contains("First file reviewed and measured.")
         );
-        let saved = Conversation::terminal(
+        let saved = Session::terminal(
             &rt.host.p,
             &rt.host.folder,
             &rt.effort,
-            Some(&rt.host.conv.sid),
+            Some(&rt.host.session.conv.sid),
         )?;
-        let replay = json!(saved.messages(100_000)).to_string();
+        let replay = json!(saved.conv.messages(100_000)).to_string();
         assert_eq!(replay.contains("First file reviewed and measured."), !fail);
         assert_eq!(replay.contains("start one"), fail);
         assert!(replay.contains("start two"));
@@ -1691,15 +1721,15 @@ fn tiny_window_progresses_with_multibyte_summary_and_escaped_delimiters() -> Res
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
     let rt = &mut chat.rt;
     rt.context = 1024;
-    rt.host.conv.append(
+    rt.host.session.conv.append(
         &("a".repeat(2050) + &"a<界>".repeat(70)),
         "old",
         vec![],
         "",
         "",
     );
-    rt.host.conv.append("new", "latest", vec![], "", "");
-    rt.host.conv.save(&rt.host.p)?;
+    rt.host.session.conv.append("new", "latest", vec![], "", "");
+    rt.host.session.save(&rt.host.p)?;
     let server = gateway::serve(
         socket,
         vec![
@@ -1741,22 +1771,28 @@ fn compact_supports_focus_length_retry_and_rehydration() -> Result<()> {
     );
     let rt = &mut chat.rt;
     rt.context = 8192;
-    rt.host.conv.data["summary"] = json!("Earlier goal");
-    rt.host.conv.set_plan(vec![
+    rt.host.session.conv.data["summary"] = json!("Earlier goal");
+    rt.host.session.conv.set_plan(vec![
         json!({"status":"completed","content":"Read auth.rs"}),
         json!({"status":"in_progress","content":"Fix token check"}),
     ]);
-    rt.host.conv.record_touched(&["src/auth.rs".into()]);
-    rt.host.conv.append(
+    rt.host.session.conv.record_touched(&["src/auth.rs".into()]);
+    rt.host.session.conv.append(
         &"Old turn ".repeat(350),
         "Old reply",
         vec![],
         "",
         "write_file",
     );
-    rt.host.conv.append("Recent 1", "Answer 1", vec![], "", "");
-    rt.host.conv.append("Recent 2", "Answer 2", vec![], "", "");
-    rt.host.conv.save(&rt.host.p)?;
+    rt.host
+        .session
+        .conv
+        .append("Recent 1", "Answer 1", vec![], "", "");
+    rt.host
+        .session
+        .conv
+        .append("Recent 2", "Answer 2", vec![], "", "");
+    rt.host.session.save(&rt.host.p)?;
     slash(rt, &mut chat.ui, "/compact preserve auth token changes")?;
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 2);
@@ -1770,9 +1806,9 @@ fn compact_supports_focus_length_retry_and_rehydration() -> Result<()> {
             .unwrap()
             .contains("Be even more concise")
     );
-    assert_eq!(rt.host.conv.summary_upto(), 1);
-    assert_eq!(rt.host.conv.active_turns().len(), 2);
-    let model_text = json!(rt.host.conv.messages(8000)).to_string();
+    assert_eq!(rt.host.session.conv.summary_upto(), 1);
+    assert_eq!(rt.host.session.conv.active_turns().len(), 2);
+    let model_text = json!(rt.host.session.conv.messages(8000)).to_string();
     assert!(model_text.contains("Fix token check"));
     assert!(model_text.contains("src/auth.rs"));
     assert!(model_text.contains("Recent 1") && model_text.contains("Recent 2"));
@@ -1847,7 +1883,7 @@ fn scratch_persists_tool_output_and_keeps_tool_results_read_only() -> Result<()>
 fn queue_controls_resolve_ids_and_never_consume_a_second_copy() -> Result<()> {
     let mut chat = Chat::new()?;
     chat.ui.status(&chat.rt, false);
-    let sid = chat.rt.host.conv.sid.clone();
+    let sid = chat.rt.host.session.conv.sid.clone();
     for id in ["one", "two", "three"] {
         chat.ui
             .defer(json!({"type":"queue","id":id,"kind":"message","session_id":sid,"text":"same"}));
@@ -1930,7 +1966,7 @@ fn preauthorized_discovery_is_isolated_from_the_start() -> Result<()> {
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
     chat.rt.change_mode("yolo")?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     chat.ui.status(&chat.rt, false);
     fs::write(
         chat.rt.host.folder.join("test_fixture.py"),
@@ -1986,7 +2022,7 @@ fn send_now_transfers_one_isolated_process_and_records_one_outcome() -> Result<(
         chat.rt.change_mode("yolo")?;
         chat.ui.status(&chat.rt, false);
         jobs::install(&chat.ui, &mut chat.rt);
-        let sid = chat.rt.host.conv.sid.clone();
+        let sid = chat.rt.host.session.conv.sid.clone();
         let long = matches!(
             terminal,
             "timeout" | "revoked" | "cancelled" | "expired" | "teardown"
@@ -2160,10 +2196,11 @@ fn compaction_trigger_and_recent_file_references() -> Result<()> {
     assert_eq!(chat.rt.compact_at(), 39321);
     chat.rt
         .host
+        .session
         .conv
         .record_touched(&(0..8).map(|i| format!("file{i}")).collect::<Vec<_>>());
     assert_eq!(
-        chat.rt.host.conv.rehydration_note(),
+        chat.rt.host.session.conv.rehydration_note(),
         "Files written in this chat: file0, file1, file2, file3, file4, file5, file6, file7"
     );
     Ok(())
@@ -2199,7 +2236,7 @@ fn the_number_format_stays_out_of_the_file_the_host_reads() -> Result<()> {
 fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
-    chat.rt.host.conv.meta["title"] = json!("Page");
+    chat.rt.host.session.conv.meta["title"] = json!("Page");
     handle(
         &mut chat.rt,
         &mut chat.ui,
@@ -2245,7 +2282,7 @@ fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
     assert!(field(answer, "text").starts_with(claim), "{answer}");
     assert!(field(answer, "text").contains("Note: I couldn't confirm"));
     assert_eq!(answer["blocked"], 0);
-    let saved = chat.rt.host.conv.turns().last().unwrap().clone();
+    let saved = chat.rt.host.session.conv.turns().last().unwrap().clone();
     assert!(!saved["work"].to_string().contains(claim), "{saved}");
     Ok(())
 }
@@ -2254,7 +2291,7 @@ fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
 fn a_document_tool_on_a_text_file_points_to_the_right_one() -> Result<()> {
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
-    chat.rt.host.conv.meta["title"] = json!("Notes");
+    chat.rt.host.session.conv.meta["title"] = json!("Notes");
     fs::write(chat.rt.host.folder.join("notes.md"), "one\ntwo\nthree\n")?;
     handle(
         &mut chat.rt,

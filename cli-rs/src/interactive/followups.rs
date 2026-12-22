@@ -68,7 +68,7 @@ impl Followups {
                     return None;
                 }
                 let id = if id.is_empty() {
-                    sessions::id()
+                    agent::conversation::id()
                 } else {
                     id.to_owned()
                 };

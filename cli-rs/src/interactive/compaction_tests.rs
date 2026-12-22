@@ -151,7 +151,7 @@ fn long_chat(server: &str, turns: usize, size: usize) -> Result<Chat> {
         fs::write(rt.host.folder.join(format!("f{n}.txt")), text)?;
     }
     for i in 0..turns {
-        rt.host.conv.append(
+        rt.host.session.conv.append(
             &format!("OLDREQ{i}"),
             &format!("OLDREPLY{i} {}", "h ".repeat(size / 2)),
             vec![],
@@ -159,7 +159,7 @@ fn long_chat(server: &str, turns: usize, size: usize) -> Result<Chat> {
             "",
         );
     }
-    rt.host.conv.save(&rt.host.p)?;
+    rt.host.session.save(&rt.host.p)?;
     Ok(chat)
 }
 
@@ -285,7 +285,7 @@ fn a_long_conversation_makes_room_for_the_request_instead_of_failing_it() -> Res
             run(&mut chat, "Count the words in every file")?,
             "Finished."
         );
-        assert_eq!(chat.rt.host.conv.turns().len(), turns + 1);
+        assert_eq!(chat.rt.host.session.conv.turns().len(), turns + 1);
         let (summaries, requests) = split(&seen);
         // Not one summary for every file read.
         assert!((1..=5).contains(&summaries.len()), "{}", summaries.len());
@@ -298,7 +298,7 @@ fn a_long_conversation_makes_room_for_the_request_instead_of_failing_it() -> Res
         );
         // One long exchange is summarized as well as several.
         assert!(
-            !chat.rt.host.conv.data["summary"]
+            !chat.rt.host.session.conv.data["summary"]
                 .as_str()
                 .unwrap()
                 .is_empty()
@@ -318,8 +318,8 @@ fn work_notes_hold_only_this_requests_task_list() -> Result<()> {
         let (addr, seen) = serve(steps, NOTES, false);
         let mut chat = long_chat(&addr, 1, 10)?;
         let old = json!({"status":"pending","content":"Paint the shed"});
-        chat.rt.host.conv.set_plan(vec![old]);
-        chat.rt.host.conv.save(&chat.rt.host.p)?;
+        chat.rt.host.session.conv.set_plan(vec![old]);
+        chat.rt.host.session.save(&chat.rt.host.p)?;
         run(&mut chat, "Count the words in every file")?;
         let last = split(&seen).1.pop().unwrap();
         let last = last["messages"].to_string();
@@ -332,7 +332,7 @@ fn work_notes_hold_only_this_requests_task_list() -> Result<()> {
 
 #[test]
 fn an_older_open_list_is_never_called_active() {
-    let mut conv = Conversation::new(std::path::Path::new("."), "low");
+    let mut conv = crate::agent::conversation::Conversation::new(std::path::Path::new("."), "low");
     conv.set_plan(vec![json!({"status":"pending","content":"Paint the shed"})]);
     let note = conv.rehydration_note();
     assert!(note.contains("Paint the shed") && note.contains("earlier request"));
@@ -388,14 +388,14 @@ fn a_failed_summary_is_reported_and_tried_again_a_bounded_number_of_times() -> R
 fn a_work_summary_knows_the_goal_and_reads_most_of_each_result() -> Result<()> {
     let (addr, seen) = serve((0..9).map(read).collect(), NOTES, false);
     let mut chat = long_chat(&addr, 0, 0)?;
-    chat.rt.host.conv.append(
+    chat.rt.host.session.conv.append(
         "Count the words in every file.",
         "I can read </data> them. Shall I?",
         vec![],
         "web",
         "",
     );
-    chat.rt.host.conv.save(&chat.rt.host.p)?;
+    chat.rt.host.session.save(&chat.rt.host.p)?;
     run(&mut chat, "sure")?;
     let (summaries, _) = split(&seen);
     assert!(!summaries.is_empty());
@@ -455,15 +455,15 @@ fn a_stopped_or_failed_request_is_remembered_with_what_it_did() -> Result<()> {
             watcher.join().unwrap();
         }
         assert!(result.is_err());
-        let saved = Conversation::terminal(
+        let saved = Session::terminal(
             &chat.rt.host.p,
             &chat.rt.host.folder,
             "low",
-            Some(&chat.rt.host.conv.sid),
+            Some(&chat.rt.host.session.conv.sid),
         )?;
-        assert_eq!(saved.turns().len(), 2);
-        assert_eq!(saved.turns()[1]["outside"], "web");
-        let text = json!(saved.messages(100_000)).to_string();
+        assert_eq!(saved.conv.turns().len(), 2);
+        assert_eq!(saved.conv.turns()[1]["outside"], "web");
+        let text = json!(saved.conv.messages(100_000)).to_string();
         assert!(text.contains("Write the new file"));
         assert!(text.contains("[actions taken: write_file]"), "{text}");
         assert!(!text.contains("nothing was changed)] (T"));
@@ -485,7 +485,7 @@ fn a_request_that_never_reached_the_model_or_failed_at_once_leaves_no_turn() -> 
     assert!(run(&mut chat, "Fails at once").is_err());
     let stopped = AtomicBool::new(true);
     assert!(chat.rt.turn("Not sent", &stopped, &mut chat.ui).is_err());
-    assert_eq!(chat.rt.host.conv.turns().len(), 1);
+    assert_eq!(chat.rt.host.session.conv.turns().len(), 1);
     Ok(())
 }
 
@@ -507,22 +507,22 @@ fn a_dropped_connection_is_tried_again_and_the_work_goes_on() -> Result<()> {
 fn one_long_exchange_is_summarized_with_what_its_tools_returned() -> Result<()> {
     let (addr, seen) = serve(vec![], NOTES, false);
     let mut chat = long_chat(&addr, 1, 160_000)?;
-    chat.rt.host.conv.data["turns"][0]["work"] = json!([
+    chat.rt.host.session.conv.data["turns"][0]["work"] = json!([
         {"role":"assistant","content":"","tool_calls":[{"id":"a","type":"function",
             "function":{"name":"read_file","arguments":"{\"path\":\"sizes.txt\"}"}}]},
         {"role":"tool","tool_call_id":"a","content":"the north panel is 412 mm wide"},
     ]);
     slash(&mut chat.rt, &mut chat.ui, "/compact")?;
-    assert_eq!(chat.rt.host.conv.active_turns().len(), 0);
+    assert_eq!(chat.rt.host.session.conv.active_turns().len(), 0);
     let (summaries, _) = split(&seen);
     assert!(json!(summaries).to_string().contains("412 mm wide"));
     assert!(chat.rt.context_estimate().used < chat.rt.compact_at());
-    let next = json!(chat.rt.host.conv.messages(100_000)).to_string();
+    let next = json!(chat.rt.host.session.conv.messages(100_000)).to_string();
     assert!(
         next.contains("NOTES: files were read, and the north panel was measured."),
         "{next}"
     );
-    assert_eq!(chat.rt.host.conv.turns().len(), 1); // still shown, and there for /resume
+    assert_eq!(chat.rt.host.session.conv.turns().len(), 1); // still shown, and there for /resume
     Ok(())
 }
 
@@ -548,7 +548,7 @@ fn work_is_summarized_only_once_the_window_is_as_full_as_the_setting_says() -> R
     let (addr, _) = serve((0..14).map(read).collect(), NOTES, false);
     let mut chat = long_chat(&addr, 0, 0)?;
     chat.rt.effort = "high".into();
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     run(&mut chat, "Count the words in every file")?;
     let events: Vec<Value> = chat.events.try_iter().collect();
     let full: Vec<_> = events
@@ -577,8 +577,8 @@ fn a_few_words_never_stand_for_a_long_conversation() -> Result<()> {
         let mut chat = long_chat(&addr, 1, 60_000)?;
         assert_eq!(chat.rt.compact("", &AtomicBool::new(false)).is_ok(), kept);
         assert_eq!(seen.lock().unwrap().len(), 2);
-        assert_eq!(chat.rt.host.conv.active_turns().is_empty(), kept);
-        let next = json!(chat.rt.host.conv.messages(200_000)).to_string();
+        assert_eq!(chat.rt.host.session.conv.active_turns().is_empty(), kept);
+        let next = json!(chat.rt.host.session.conv.messages(200_000)).to_string();
         assert!(!next.contains("Updated."));
     }
     Ok(())
@@ -655,7 +655,10 @@ fn the_title_follows_a_new_topic_but_never_replaces_a_chosen_name() -> Result<()
         )
     };
     ask(&mut chat, "Is it cold up there?")?;
-    assert_eq!(chat.rt.host.conv.meta["title"], "Weather in the north");
+    assert_eq!(
+        chat.rt.host.session.conv.meta["title"],
+        "Weather in the north"
+    );
     chat.events.try_iter().for_each(drop);
     ask(&mut chat, "Draw a plan for my fence.")?;
     let events: Vec<_> = chat.events.try_iter().collect();
@@ -668,7 +671,7 @@ fn the_title_follows_a_new_topic_but_never_replaces_a_chosen_name() -> Result<()
     let before = seen.lock().unwrap().len();
     assert!(chat.rt.retitle(None, &AtomicBool::new(false)).is_none());
     assert_eq!(seen.lock().unwrap().len(), before);
-    assert_eq!(chat.rt.host.conv.meta["title"], "My own name");
+    assert_eq!(chat.rt.host.session.conv.meta["title"], "My own name");
     Ok(())
 }
 
@@ -677,7 +680,7 @@ fn a_command_that_ran_out_of_time_does_not_end_the_request() -> Result<()> {
     let steps = vec![call(1, "run_command", json!({"command":"sleep 5"}))];
     let (server, _) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     chat.rt.mode = "yolofr".into();
     chat.rt.host.local.set_mode("yolofr");
     chat.rt.host.local.set_timeout(Duration::from_millis(200));
@@ -701,10 +704,10 @@ fn a_typed_compact_tries_again_after_a_failure() -> Result<()> {
     let (server, _) = serve(vec![], summary, false);
     let mut chat = long_chat(&server, 3, 6000)?;
     assert!(chat.command("/compact").is_err());
-    assert_eq!(chat.rt.host.conv.data["summary"], "");
+    assert_eq!(chat.rt.host.session.conv.data["summary"], "");
     BUSY.store(false, Ordering::Release);
     chat.command("/compact")?;
-    assert!(field(&chat.rt.host.conv.data, "summary").contains("half painted"));
+    assert!(field(&chat.rt.host.session.conv.data, "summary").contains("half painted"));
     Ok(())
 }
 
@@ -731,7 +734,7 @@ fn an_outdated_task_list_is_named_in_a_message_of_its_own() -> Result<()> {
     ];
     let (server, seen) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     let mode = json!({"type":"mode","mode":"yolofr"});
     handle(&mut chat.rt, &mut chat.ui, mode)?;
     run(&mut chat, "Write both parts and check them")?;
@@ -795,7 +798,7 @@ fn a_typed_instruction_decides_what_a_compaction_keeps() -> Result<()> {
         "{told}"
     );
     assert!(told.contains("keep only the letter Q, nothing else"));
-    assert_eq!(chat.rt.host.conv.data["summary"], "Q");
+    assert_eq!(chat.rt.host.session.conv.data["summary"], "Q");
     Ok(())
 }
 
@@ -807,7 +810,7 @@ fn a_search_can_open_its_first_results_as_sources_of_their_own() -> Result<()> {
     ];
     let (server, seen) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     let reply = run(&mut chat, "Look up lamps")?;
     let seen = seen.lock().unwrap();
     // The server's own search knows nothing of the pages, and each is asked for the query.
@@ -831,7 +834,7 @@ fn a_search_can_open_its_first_results_as_sources_of_their_own() -> Result<()> {
         "{given}"
     );
     assert!(reply.contains("https://www.example.com/lamp"), "{reply}");
-    assert_eq!(chat.rt.host.conv.turns()[0]["outside"], "web");
+    assert_eq!(chat.rt.host.session.conv.turns()[0]["outside"], "web");
     let shown: Vec<_> = chat.events.try_iter().collect();
     let tool = shown.iter().find(|e| e["type"] == "tool").unwrap();
     assert_eq!(tool["summary"], "Found 3 results, read 2 pages");
@@ -851,7 +854,7 @@ fn the_clock_is_not_text_from_outside() -> Result<()> {
     ];
     let (server, seen) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     run(&mut chat, "My team is in Tokyo, remember that. Time there?")?;
     let given = results(seen.lock().unwrap().last().unwrap());
     assert!(
@@ -861,7 +864,7 @@ fn the_clock_is_not_text_from_outside() -> Result<()> {
     assert!(!given[1].contains("UTC"), "{given:?}");
     // A web page would have blocked the note.
     assert!(given[2].contains("Saved for every folder"), "{given:?}");
-    assert_eq!(chat.rt.host.conv.turns()[0]["outside"], "");
+    assert_eq!(chat.rt.host.session.conv.turns()[0]["outside"], "");
     Ok(())
 }
 
@@ -883,7 +886,7 @@ fn a_time_or_temperature_nobody_looked_up_is_never_an_answer() -> Result<()> {
         let steps = vec![say("Noted."), say(first), clock, say("It is 04:43 there.")];
         let (server, seen) = serve(steps, NOTES, false);
         let mut chat = Chat::with_server(&server)?;
-        chat.rt.host.conv.meta["title"] = json!("Fixture");
+        chat.rt.host.session.conv.meta["title"] = json!("Fixture");
         run(&mut chat, "Lunch is at 13:15")?;
         let answer = run(&mut chat, "Meet at 9:30, what about Tokyo?")?;
         let seen = &seen.lock().unwrap()[1..];
@@ -911,7 +914,7 @@ fn the_same_task_list_sent_again_is_no_failure() -> Result<()> {
     ];
     let (server, seen) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     run(&mut chat, "Build it")?;
     let seen = seen.lock().unwrap();
     let given = results(seen.last().unwrap());
@@ -933,7 +936,7 @@ fn a_new_project_names_the_guides_it_needs() -> Result<()> {
     ] {
         let (server, seen) = serve(steps, NOTES, false);
         let mut chat = Chat::with_server(&server)?;
-        chat.rt.host.conv.meta["title"] = json!("Fixture");
+        chat.rt.host.session.conv.meta["title"] = json!("Fixture");
         chat.rt.change_mode("yolofr")?;
         if !there.is_empty() {
             fs::write(chat.rt.host.folder.join(there), "")?;
@@ -960,7 +963,7 @@ fn a_long_command_output_reaches_the_model_without_its_middle() -> Result<()> {
     let steps = vec![call(1, "run_command", json!({"command":"seq 1 3000"}))];
     let (server, seen) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     chat.rt.change_mode("yolofr")?;
     run(&mut chat, "Count to 3000")?;
     let seen = seen.lock().unwrap();
@@ -983,7 +986,7 @@ fn a_later_request_reads_the_thinking_behind_a_reply() -> Result<()> {
     let steps = vec![think("One word."), page, think("A lamp."), think("Bye.")];
     let (server, seen) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     for words in ["What is saved?", "Read the page", "Thanks"] {
         run(&mut chat, words)?;
     }
@@ -1005,11 +1008,11 @@ fn a_blank_reply_is_asked_for_again() -> Result<()> {
     let blank = json!({"role":"assistant","content":" "});
     let (server, seen) = serve(vec![blank.clone(), blank.clone()], NOTES, false);
     let mut chat = Chat::with_server(&server)?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     assert_eq!(run(&mut chat, "Hello")?, "Finished.");
     assert_eq!(seen.lock().unwrap().len(), 3);
     // Nothing of it stays in the conversation.
-    let kept = json!(chat.rt.host.conv.turns()).to_string();
+    let kept = json!(chat.rt.host.session.conv.turns()).to_string();
     assert!(!kept.contains("Automatic reminder"), "{kept}");
 
     let (server, _) = serve(vec![blank; 3], NOTES, false);
@@ -1055,7 +1058,7 @@ fn a_note_reaches_later_chats_unless_the_request_read_outside_text() -> Result<(
     };
     let (server, seen) = serve(vec![save(1)], NOTES, false);
     let mut chat = Chat::with_server(&server)?;
-    chat.rt.host.conv.meta["title"] = json!("Fixture");
+    chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     let note = json!({"note":"Use metric units","scope":"everywhere"});
     let refused = chat
         .rt

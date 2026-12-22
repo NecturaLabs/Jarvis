@@ -1,6 +1,6 @@
 //! Exclusive microphone ownership. Only an explicit toggle starts a capture.
 //! A dictation is draft text, and a wake transcript never executes a shortcut.
-use crate::{Args, Console, Profile, Reply, agent::Runtime, sessions::Conversation, storage};
+use crate::{Args, Console, Profile, Reply, agent::Runtime, sessions::Session, storage};
 use anyhow::{Result, ensure};
 use jarvis_gateway::Gateway;
 use serde_json::{Value, json};
@@ -144,7 +144,7 @@ pub fn listen(p: Profile, args: &Args, no_speak: bool, cancel: &AtomicBool) -> R
         jarvis_local::trust(&folder, &p.state).map_err(anyhow::Error::msg)?;
     }
     let effort = args.effort.clone().unwrap_or_else(|| p.effort().into());
-    let conv = Conversation::new(&folder, &effort);
+    let conv = Session::new(&folder, &effort);
     let mut rt = match Runtime::open(p, folder, "listen", args.mode(), &effort, conv) {
         Ok(v) => v,
         Err(e) => return Ok(Reply::error(2, format!("jarvis: {e}"))),
